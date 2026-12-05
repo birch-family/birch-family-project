@@ -1,27 +1,35 @@
 :root {
-  --bg: #f6f7f4;
+  --bg: #fbf9f4;
   --surface: #ffffff;
-  --surface-muted: #eef2ec;
-  --text: #1b241f;
-  --text-muted: #526158;
-  --accent: #2d6a4f;
-  --accent-soft: #d8f3dc;
-  --border: #dce3dc;
-  --shadow: 0 2px 10px rgba(27, 36, 31, 0.06);
-  --radius: 14px;
+  --surface-tint: #f5f2ea;
+  --text: #1c241e;
+  --text-muted: #58635a;
+  --pine: #1b4332;
+  --pine-bright: #2d6a4f;
+  --pine-soft: #e6f0ea;
+  --berry: #a42429;
+  --berry-soft: #fbeaea;
+  --gold: #c6972c;
+  --border: #e5dfd2;
+  --shadow: 0 4px 18px rgba(27, 67, 50, 0.06);
+  --radius: 16px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #111814;
-    --surface: #1a241e;
-    --surface-muted: #212e26;
-    --text: #edf3ef;
-    --text-muted: #a6b7ad;
-    --accent: #52b788;
-    --accent-soft: #1e3a2b;
-    --border: #2c3b32;
-    --shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
+    --bg: #0d1712;
+    --surface: #14221b;
+    --surface-tint: #192b22;
+    --text: #f3efe6;
+    --text-muted: #aab8af;
+    --pine: #52b788;
+    --pine-bright: #74c69d;
+    --pine-soft: #1b3428;
+    --berry: #e26468;
+    --berry-soft: #351a1d;
+    --gold: #e6be5a;
+    --border: #273c30;
+    --shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
   }
 }
 
@@ -39,44 +47,98 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   background: var(--bg);
   color: var(--text);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .container {
-  width: min(960px, 100% - 2rem);
+  width: min(920px, 100% - 2rem);
   margin-inline: auto;
 }
 
+/* Festive clean hero */
 .hero {
-  background: linear-gradient(135deg, var(--accent-soft), var(--surface));
+  position: relative;
+  background:
+    radial-gradient(circle at 12% 20%, rgba(198, 151, 44, 0.14), transparent 42%),
+    radial-gradient(circle at 88% 15%, rgba(164, 36, 41, 0.1), transparent 40%),
+    linear-gradient(180deg, var(--pine-soft), var(--surface) 92%);
   border-bottom: 1px solid var(--border);
-  padding: 2.25rem 0 2rem;
+  padding: 2.5rem 0 2.25rem;
+}
+
+.hero::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 3px;
+  background: linear-gradient(90deg, var(--pine-bright), var(--gold), var(--berry), var(--pine-bright));
+  opacity: 0.75;
+}
+
+.hero-inner {
+  display: flex;
+  align-items: center;
+  gap: 1.35rem;
+}
+
+.monogram {
+  flex: 0 0 auto;
+  filter: drop-shadow(0 6px 14px rgba(27, 67, 50, 0.18));
+}
+
+.monogram-bg {
+  fill: #1b4332;
+}
+
+.monogram-letter {
+  font-family: "Palatino Linotype", "Book Antiqua", Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-size: 40px;
+  font-weight: 700;
 }
 
 .eyebrow {
   margin: 0 0 0.35rem;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--berry);
 }
 
 h1 {
   margin: 0;
-  font-size: clamp(1.75rem, 4vw, 2.4rem);
+  font-size: clamp(1.7rem, 4vw, 2.35rem);
   line-height: 1.15;
+  letter-spacing: -0.015em;
+}
+
+.brand-line {
+  display: inline-block;
+}
+
+.fancy-b {
+  font-family: "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  font-style: italic;
+  font-weight: 700;
+  font-size: 1.16em;
+  color: var(--pine-bright);
+  text-shadow: 0 1px 0 rgba(198, 151, 44, 0.35);
+  padding-right: 0.03em;
 }
 
 .subtitle {
   margin: 0.65rem 0 0;
-  max-width: 60ch;
+  max-width: 56ch;
   color: var(--text-muted);
+  font-size: 0.98rem;
 }
 
 main {
   flex: 1;
-  padding: 2rem 0 3rem;
+  padding: 2.25rem 0 3rem;
 }
 
 .section-header {
@@ -84,74 +146,106 @@ main {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  margin-bottom: 1rem;
+  margin-bottom: 1.1rem;
 }
 
 h2 {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: 1.2rem;
+  letter-spacing: -0.01em;
 }
 
 .badge {
-  font-size: 0.8rem;
-  font-weight: 600;
-  padding: 0.25rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.25rem 0.7rem;
   border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--pine-soft);
+  color: var(--pine);
+  border: 1px solid rgba(45, 106, 79, 0.2);
 }
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+  gap: 1.1rem;
 }
 
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 1.25rem;
+  padding: 1.35rem;
   box-shadow: var(--shadow);
+  transition: transform 0.16s ease, border-color 0.16s ease;
 }
 
-.card-placeholder {
-  border-style: dashed;
+.card:hover {
+  transform: translateY(-2px);
+  border-color: var(--gold);
 }
 
-.card-info {
-  background: var(--surface-muted);
+.card-calendar {
+  border-top: 3px solid var(--berry);
+}
+
+.card-tip {
+  background: var(--surface-tint);
+  border-top: 3px solid var(--pine-bright);
 }
 
 .card-top {
-  margin-bottom: 0.65rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.8rem;
+}
+
+.card-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--berry-soft);
+  color: var(--berry);
+}
+
+.card-icon-pine {
+  background: var(--pine-soft);
+  color: var(--pine);
 }
 
 .tag {
   display: inline-block;
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   font-weight: 700;
-  padding: 0.2rem 0.55rem;
-  border-radius: 6px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  letter-spacing: 0.02em;
+  padding: 0.22rem 0.6rem;
+  border-radius: 999px;
 }
 
-.tag-muted {
-  background: var(--surface);
-  color: var(--text-muted);
-  border: 1px solid var(--border);
+.tag-holiday {
+  background: var(--berry-soft);
+  color: var(--berry);
+}
+
+.tag-pine {
+  background: var(--pine-soft);
+  color: var(--pine);
 }
 
 .card h3 {
-  margin: 0 0 0.4rem;
-  font-size: 1.1rem;
+  margin: 0 0 0.45rem;
+  font-size: 1.12rem;
 }
 
 .card p {
   margin: 0;
   color: var(--text-muted);
-  font-size: 0.95rem;
+  font-size: 0.94rem;
 }
 
 .footer {
@@ -166,11 +260,23 @@ h2 {
 }
 
 .footer a {
-  color: var(--accent);
+  color: var(--pine-bright);
   text-decoration: none;
   font-weight: 600;
 }
 
 .footer a:hover {
   text-decoration: underline;
+}
+
+@media (max-width: 560px) {
+  .hero {
+    padding: 1.75rem 0 1.6rem;
+  }
+
+  .hero-inner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1rem;
+  }
 }

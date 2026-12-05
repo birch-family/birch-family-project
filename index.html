@@ -3,19 +3,45 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#2d6a4f" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#14281d" media="(prefers-color-scheme: dark)">
-  <title>Birch Family Hub</title>
+  <meta name="theme-color" content="#1b4332" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d1712" media="(prefers-color-scheme: dark)">
+  <title>Welcome to the Birch Family Hub!</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="hero">
-    <div class="container">
-      <p class="eyebrow">Birch Family Project</p>
-      <h1>Birch Family Hub</h1>
-      <p class="subtitle">
-        A shared home for our family’s AI-built tools, planners, and experiments—built for Fire Tablet, iPhone, and MacBook.
-      </p>
+    <div class="container hero-inner">
+      <div class="monogram" aria-hidden="true">
+        <svg viewBox="0 0 80 80" width="72" height="72" role="img">
+          <defs>
+            <linearGradient id="goldTrim" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#f3d98b"/>
+              <stop offset="50%" stop-color="#d4a63a"/>
+              <stop offset="100%" stop-color="#f6e3a1"/>
+            </linearGradient>
+          </defs>
+          <circle cx="40" cy="40" r="36" class="monogram-bg"/>
+          <circle cx="40" cy="40" r="33" fill="none" stroke="url(#goldTrim)" stroke-width="1.75"/>
+          <circle cx="40" cy="40" r="29" fill="none" stroke="url(#goldTrim)" stroke-width="0.6" stroke-dasharray="2 3" opacity="0.75"/>
+          <!-- Fancy decorative serif B -->
+          <text x="40" y="53" text-anchor="middle" class="monogram-letter" fill="url(#goldTrim)">B</text>
+          <!-- Subtle holly berries at top -->
+          <circle cx="40" cy="11" r="2.2" fill="#c13438"/>
+          <circle cx="36.2" cy="12.5" r="1.7" fill="#c13438"/>
+          <circle cx="43.8" cy="12.5" r="1.7" fill="#c13438"/>
+        </svg>
+      </div>
+
+      <div class="hero-copy">
+        <p class="eyebrow">Birch Family Project &middot; Holiday Edition</p>
+        <h1>
+          Welcome to the
+          <span class="brand-line"><span class="fancy-b">B</span>irch Family Hub!</span>
+        </h1>
+        <p class="subtitle">
+          A cozy home for our family’s AI-built tools, planners, and seasonal experiments—made for Fire Tablet, iPhone, and MacBook.
+        </p>
+      </div>
     </div>
   </header>
 
@@ -27,9 +53,17 @@
       </div>
 
       <div class="grid">
-        <article class="card card-placeholder">
+        <article class="card card-calendar">
           <div class="card-top">
-            <span class="tag">Coming Soon</span>
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="18" rx="3"/>
+                <line x1="16" y1="2" x2="16" y2="6"/>
+                <line x1="8" y1="2" x2="8" y2="6"/>
+                <line x1="3" y1="10" x2="21" y2="10"/>
+              </svg>
+            </span>
+            <span class="tag tag-holiday">Coming Soon</span>
           </div>
           <h3>Family Calendar</h3>
           <p>
@@ -37,9 +71,15 @@
           </p>
         </article>
 
-        <article class="card card-info">
+        <article class="card card-tip">
           <div class="card-top">
-            <span class="tag tag-muted">How it works</span>
+            <span class="card-icon card-icon-pine" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6" y="2" width="12" height="20" rx="2.5"/>
+                <line x1="11" y1="18" x2="13" y2="18"/>
+              </svg>
+            </span>
+            <span class="tag tag-pine">How it works</span>
           </div>
           <h3>Add to Home Screen</h3>
           <p>
@@ -51,7 +91,7 @@
   </main>
 
   <footer class="footer">
-    <div class="container">
+    <div class="container footer-inner">
       <p>
         Hosted on GitHub Pages from
         <a href="https://github.com/birch-family/birch-family-project" target="_blank" rel="noopener">birch-family/birch-family-project</a>.
