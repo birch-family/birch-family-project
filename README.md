@@ -1,2 +1,45 @@
 # birch-family-project
+
 a place for our family to try out ai-built applications to help run our house and have fun
+
+- **Live Hub (GitHub Pages):** `https://birch-family.github.io/birch-family-project/` *(enable GitHub Pages on `main` / root in repository Settings → Pages after merging the foundation PR)*
+- **Workflow & Rules:** See [AGENTS.md](AGENTS.md)
+
+---
+
+## Apps
+
+| App | Folder | Backend | Status |
+| --- | --- | --- | --- |
+| Family Hub | `/` ([`index.html`](index.html)) | Static (GitHub Pages) | Starter hub |
+
+*(New apps will live in their own subfolder—e.g. `calendar/`, `chores/`—and be linked from the Family Hub.)*
+
+---
+
+## How this project works
+
+- **Frontend hosting:** Free **GitHub Pages** from `main` (root), using plain HTML, CSS, and ES modules with no build step—designed to run on **Fire Tablet, iPhone, and MacBook** (and pin to Home Screen as a web app).
+- **Default backend (first apps):** **Google Sheets** + **Google Apps Script** managed with [`clasp`](https://github.com/google/clasp) under `jaybeecpsu@gmail.com`.
+- **Real-time option (later apps):** **Firebase Spark** (free tier) when an app needs instant live syncing across devices.
+- **Changes via Pull Requests:** Every feature is built on a branch, tested locally, opened with `gh pr create`, and merged into `main`.
+
+---
+
+## Local setup status (Windows)
+
+Configured tools on this machine:
+- **Git** (`user.name = JB Birch`, `user.email = jb.birch@yahoo.com`)
+- **GitHub CLI (`gh`)** authenticated as `birch-family` (`gh auth setup-git` configured)
+- **Node.js & `@google/clasp`** authenticated as `jaybeecpsu@gmail.com` (Apps Script API enabled)
+- **Antigravity Google Sheets plugin (`gsheets`)** connected as `jaybeecpsu@gmail.com`
+
+### Preview locally
+
+Serve the root folder with any static server, for example:
+
+```powershell
+npx --yes serve . -l 8080
+```
+
+Then open `http://localhost:8080`.
