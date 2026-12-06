@@ -84,6 +84,23 @@ export class PinballAudio {
         case 'scoopEject':
           this.playTone(260, 0.12, 'triangle', 0.14, 620);
           break;
+        case 'ramp':
+          this.playTone(392, 0.14, 'sine', 0.14, 880);
+          this.playTone(587.33, 0.18, 'triangle', 0.1, 1174, 0.06);
+          break;
+        case 'modeStart':
+          [440, 554.37, 659.25, 880].forEach((f, idx) => {
+            this.playTone(f, 0.2, 'sawtooth', 0.1, null, idx * 0.055);
+          });
+          break;
+        case 'modeComplete':
+          [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98].forEach((f, idx) => {
+            this.playTone(f, 0.24, 'triangle', 0.13, null, idx * 0.05);
+          });
+          break;
+        case 'modeTimeout':
+          this.playTone(330, 0.2, 'triangle', 0.09, 165);
+          break;
         case 'multiball':
         case 'extraBall':
           [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, idx) => {
