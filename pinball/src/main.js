@@ -9,13 +9,14 @@ import {
   triggerNudge,
 } from './physics.js';
 import { renderPinballTable } from './renderer.js';
+import { PinballRenderer3D } from './renderer3d.js';
+import { CinematicDirector } from './cinematics.js';
 import { PinballAudio } from './audio.js';
 import { PinballGamepad } from './gamepad.js';
 
-const MACHINE_PREF_KEY = 'starlight_pinball_machine_v2';
+const MACHINE_PREF_KEY = 'starlight_pinball_machine_v3';
 
 const canvas = document.getElementById('pinballCanvas');
-const ctx = canvas.getContext('2d');
 
 const scoreVal = document.getElementById('scoreVal');
 const modePill = document.getElementById('modePill');
@@ -30,15 +31,24 @@ const gameOverOverlay = document.getElementById('gameOverOverlay');
 const machineGrid = document.getElementById('machineGrid');
 const pauseMachineDesc = document.getElementById('pauseMachineDesc');
 
+const cinemaOverlay = document.getElementById('cinemaOverlay');
+const cinemaBarTop = document.getElementById('cinemaBarTop');
+const cinemaBarBot = document.getElementById('cinemaBarBot');
+const cinemaCaption = document.getElementById('cinemaCaption');
+const cinemaTitle = document.getElementById('cinemaTitle');
+const cinemaSubtext = document.getElementById('cinemaSubtext');
+
 const sideMachineName = document.getElementById('sideMachineName');
 const sideMachineTagline = document.getElementById('sideMachineTagline');
 const sideModeTitle = document.getElementById('sideModeTitle');
 const sideModeTimer = document.getElementById('sideModeTimer');
 const sideModeBar = document.getElementById('sideModeBar');
 const sideModeSub = document.getElementById('sideModeSub');
+const statWheel = document.getElementById('statWheel');
+const statCrate = document.getElementById('statCrate');
+const statKickback = document.getElementById('statKickback');
 const statRamps = document.getElementById('statRamps');
 const statTargets = document.getElementById('statTargets');
-const statModes = document.getElementById('statModes');
 const statCombo = document.getElementById('statCombo');
 const sourceBreakdown = document.getElementById('sourceBreakdown');
 
@@ -58,6 +68,7 @@ const changeTableEndBtn = document.getElementById('changeTableEndBtn');
 const resumeBtn = document.getElementById('resumeBtn');
 const restartBtn = document.getElementById('restartBtn');
 const playAgainBtn = document.getElementById('playAgainBtn');
+const cinemaBtn = document.getElementById('cinemaBtn');
 const muteBtn = document.getElementById('muteBtn');
 const pauseBtn = document.getElementById('pauseBtn');
 const padBadge = document.getElementById('padBadge');
@@ -69,7 +80,17 @@ const nudgeBtn = document.getElementById('nudgeBtn');
 
 const audio = new PinballAudio();
 const gamepad = new PinballGamepad();
-let selectedMachineId = 'pirate';
+const cinematics = new CinematicDirector();
+
+let renderer3d = null;
+let ctx2d = null;
+try {
+  renderer3d = new PinballRenderer3D(canvas);
+} catch {
+  ctx2d = canvas.getContext('2d');
+}
+
+let selectedMachineId = 'cybergrid';
 try {
   const savedId = window.localStorage.getItem(MACHINE_PREF_KEY);
   if (savedId) selectedMachineId = getMachineById(savedId).id;
@@ -112,17 +133,21 @@ function getCombinedInput(padState) {
   return { left, right, plunger };
 }
 
-function resizeCanvasDpr() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = TABLE_WIDTH * dpr;
-  canvas.height = TABLE_HEIGHT * dpr;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+function handleResize() {
+  if (renderer3d) {
+    renderer3d.resize();
+  } else if (ctx2d) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = TABLE_WIDTH * dpr;
+    canvas.height = TABLE_HEIGHT * dpr;
+    ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
 }
 
 function updateMachineUI() {
   const machine = getMachineById(selectedMachineId);
   machineTitleBadge.textContent = machine.name.toUpperCase();
-  sideMachineName.textContent = `${machine.name}`;
+  sideMachineName.textContent = machine.name;
   sideMachineTagline.textContent = machine.tagline;
   pauseMachineDesc.textContent = `${machine.name} (${machine.subtitle}) — ${machine.tagline}`;
   startBtn.textContent = `Play ${machine.name}`;
@@ -142,6 +167,7 @@ function selectMachine(machineId) {
   } catch {
     // Ignore storage errors
   }
+  cinematics.reset();
   state = createGameState(selectedMachineId);
   updateMachineUI();
 }
@@ -224,6 +250,7 @@ function renderLeaderboards() {
 
 function showMachinePicker() {
   paused = false;
+  cinematics.reset();
   pauseOverlay.classList.add('hidden');
   gameOverOverlay.classList.add('hidden');
   startOverlay.classList.remove('hidden');
@@ -235,11 +262,14 @@ function beginGame() {
   audio.unlock();
   paused = false;
   gameOverHandled = false;
+  cinematics.reset();
   state = startNewGame(selectedMachineId);
   startOverlay.classList.add('hidden');
   pauseOverlay.classList.add('hidden');
   gameOverOverlay.classList.add('hidden');
   newHighScoreBox.classList.add('hidden');
+  handleResize();
+  canvas.focus({ preventScroll: true });
 }
 
 function togglePause(force) {
@@ -248,7 +278,22 @@ function togglePause(force) {
   pauseOverlay.classList.toggle('hidden', !paused);
 }
 
-function updateHud(combined) {
+function updateCinemaOverlay(cinemaFrame) {
+  if (!cinemaFrame || !cinemaFrame.active) {
+    cinemaOverlay.classList.add('hidden');
+    return;
+  }
+  cinemaOverlay.classList.remove('hidden');
+  const barH = Math.round(cinemaFrame.letterbox * 32);
+  cinemaBarTop.style.height = `${barH}px`;
+  cinemaBarBot.style.height = `${barH}px`;
+  cinemaTitle.textContent = cinemaFrame.title;
+  cinemaSubtext.textContent = cinemaFrame.subtext;
+  cinemaCaption.style.opacity = String(Math.min(1, cinemaFrame.blend * 1.4));
+  cinemaCaption.style.transform = `scale(${0.92 + cinemaFrame.blend * 0.08})`;
+}
+
+function updateHud(combined, cinemaFrame) {
   scoreVal.textContent = state.score.toLocaleString();
   ballVal.textContent =
     state.balls.length > 1
@@ -256,7 +301,6 @@ function updateHud(combined) {
       : `BALL ${state.ballNumber}/${state.totalBalls}`;
   multVal.textContent = `${state.multiplier}X`;
 
-  // Live DMD Mode Pill
   if (state.mode.active) {
     modePill.classList.add('is-active');
     modePill.textContent = `${state.mode.progress}/${state.mode.goal} · ${Math.ceil(state.mode.timeLeft)}S`;
@@ -265,7 +309,6 @@ function updateHud(combined) {
     modePill.textContent = `RAMP ${Math.min(2, state.rampCharge)}/2`;
   }
 
-  // Side Panel Mission & Run Tracker
   const mg = state.table.machine.minigame;
   sideModeTitle.textContent = mg.name;
   if (state.mode.active) {
@@ -279,15 +322,18 @@ function updateHud(combined) {
     sideModeSub.textContent = mg.triggerDesc;
   }
 
+  const litWedges = state.wheelWedges.filter(Boolean).length;
+  statWheel.textContent = `${litWedges}/8`;
+  statCrate.textContent = state.bashToy.openTimer > 0 ? 'OPEN!' : `${state.bashToy.hp} HP`;
+  statKickback.textContent = state.kickbackLit ? 'LIT' : 'USED';
   statRamps.textContent = String(state.stats.ramps);
   statTargets.textContent = String(state.stats.targets + state.stats.toyHits);
-  statModes.textContent = String(state.stats.modesWon);
   statCombo.textContent = `${state.stats.maxCombo}X`;
 
   const pts = state.stats.pointsBySource;
   sourceBreakdown.innerHTML =
     `<div class="source-row"><span>Ramps</span><span>${pts.ramps.toLocaleString()}</span></div>` +
-    `<div class="source-row"><span>Minigames/Scoop</span><span>${pts.modes.toLocaleString()}</span></div>` +
+    `<div class="source-row"><span>Minigames/Vault</span><span>${pts.modes.toLocaleString()}</span></div>` +
     `<div class="source-row"><span>Targets &amp; Toys</span><span>${pts.targets.toLocaleString()}</span></div>` +
     `<div class="source-row"><span>Bumpers &amp; Skill</span><span>${(pts.bumpers + pts.skill).toLocaleString()}</span></div>`;
 
@@ -315,6 +361,8 @@ function updateHud(combined) {
   );
   launchBtn.classList.toggle('is-idle', !ballWaiting);
   launchBtn.textContent = state.plunger.pulling ? 'RELEASE!' : ballWaiting ? 'HOLD PULL' : 'PLUNGER';
+
+  updateCinemaOverlay(cinemaFrame);
 
   if (state.phase === 'gameover' && !gameOverHandled) {
     gameOverHandled = true;
@@ -361,6 +409,9 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyM') {
     const muted = audio.setMuted(!audio.muted);
     muteBtn.textContent = muted ? '🔇' : '🔊';
+  } else if (e.code === 'KeyC') {
+    const enabled = cinematics.setEnabled(!cinematics.enabled);
+    cinemaBtn.classList.toggle('is-off', !enabled);
   }
 });
 
@@ -430,6 +481,11 @@ restartBtn.addEventListener('click', beginGame);
 playAgainBtn.addEventListener('click', beginGame);
 pauseBtn.addEventListener('click', () => togglePause());
 
+cinemaBtn.addEventListener('click', () => {
+  const enabled = cinematics.setEnabled(!cinematics.enabled);
+  cinemaBtn.classList.toggle('is-off', !enabled);
+});
+
 muteBtn.addEventListener('click', () => {
   const muted = audio.setMuted(!audio.muted);
   muteBtn.textContent = muted ? '🔇' : '🔊';
@@ -443,11 +499,11 @@ saveScoreBtn.addEventListener('click', () => {
   renderLeaderboards();
 });
 
-window.addEventListener('resize', resizeCanvasDpr);
+window.addEventListener('resize', handleResize);
 
 function gameLoop(timestamp) {
   if (!lastFrameTime) lastFrameTime = timestamp;
-  const dt = Math.min(0.05, (timestamp - lastFrameTime) / 1000);
+  const realDt = Math.min(0.05, (timestamp - lastFrameTime) / 1000);
   lastFrameTime = timestamp;
 
   const padState = gamepad.poll();
@@ -478,17 +534,30 @@ function gameLoop(timestamp) {
   }
 
   const combined = getCombinedInput(padState);
+  const cinemaFrame = paused ? null : cinematics.update(realDt, state);
+  const timeScale = cinemaFrame ? cinemaFrame.timeScale : 1.0;
+
   if (!paused) {
-    stepGame(state, combined, dt);
+    stepGame(state, combined, realDt * timeScale);
     audio.handleEvents(state.events);
+    for (const ev of state.events) {
+      if (ev.type === 'cinematic' && cinematics.trigger(ev)) {
+        audio.handleEvents([{ type: 'cinematic' }]);
+      }
+    }
   }
 
-  renderPinballTable(ctx, state);
-  updateHud(combined);
+  if (renderer3d) {
+    renderer3d.render(state, cinemaFrame);
+  } else if (ctx2d) {
+    renderPinballTable(ctx2d, state);
+  }
+
+  updateHud(combined, cinemaFrame);
   requestAnimationFrame(gameLoop);
 }
 
-resizeCanvasDpr();
+handleResize();
 buildMachineSelector();
 renderLeaderboards();
 requestAnimationFrame(gameLoop);

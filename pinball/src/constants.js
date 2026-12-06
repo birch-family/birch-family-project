@@ -1,21 +1,21 @@
-export const TABLE_WIDTH = 480;
-export const TABLE_HEIGHT = 820;
+export const TABLE_WIDTH = 640;
+export const TABLE_HEIGHT = 1120;
 
 export const BALL_RADIUS = 11;
-export const GRAVITY = 780; // px/s^2 along playfield slope
-export const MAX_BALL_SPEED = 1480;
-export const AIR_DRAG = 0.9992; // per physics tick (120Hz)
+export const GRAVITY = 880; // px/s^2 along playfield slope
+export const MAX_BALL_SPEED = 1780;
+export const AIR_DRAG = 0.9994; // per physics tick (120Hz)
 
 export const FIXED_DT = 1 / 120;
 export const SUBSTEPS = 4;
 
-export const PLUNGER_MIN_SPEED = 520;
-export const PLUNGER_MAX_SPEED = 1340;
+export const PLUNGER_MIN_SPEED = 660;
+export const PLUNGER_MAX_SPEED = 1620;
 
-export const FLIPPER_REST_ANGLE_LEFT = 0.47; // ~27 deg down-right
-export const FLIPPER_ACTIVE_ANGLE_LEFT = -0.52; // ~-30 deg up-right
-export const FLIPPER_REST_ANGLE_RIGHT = Math.PI - 0.47;
-export const FLIPPER_ACTIVE_ANGLE_RIGHT = Math.PI + 0.52;
+export const FLIPPER_REST_ANGLE_LEFT = 0.45;
+export const FLIPPER_ACTIVE_ANGLE_LEFT = -0.54;
+export const FLIPPER_REST_ANGLE_RIGHT = Math.PI - 0.45;
+export const FLIPPER_ACTIVE_ANGLE_RIGHT = Math.PI + 0.54;
 export const FLIPPER_SPEED_UP = 22.0; // rad/s
 export const FLIPPER_SPEED_DOWN = 14.0; // rad/s
 
@@ -42,6 +42,11 @@ export const SCORES = {
   RAMP_BASE: 2000,
   RAMP_COMBO: 4000,
   MOVING_TARGET: 1200,
+  BASH_TOY_HIT: 1500,
+  BASH_TOY_BREAK: 6000,
+  DISC_SPIN: 400,
+  KICKBACK_SAVE: 1000,
+  WIZARD_MODE: 30000,
   SKILL_SHOT: 3000,
   EXTRA_BALL_SCORE: 50000,
 };
