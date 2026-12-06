@@ -1,0 +1,17 @@
+{
+  "name": "Starlight Pinball",
+  "short_name": "Pinball",
+  "description": "Retro-arcade pinball machine with S-T-A-R multipliers, drop targets, multiball frenzy, and crisp flipper physics.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#090d1e",
+  "theme_color": "#090d1e",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
