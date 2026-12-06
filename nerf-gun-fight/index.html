@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FOAM BLITZ — Nerf Gun Fight Arena</title>
+  <script>
+    if (!location.pathname.endsWith('/') && !location.pathname.endsWith('.html')) {
+      location.replace(location.pathname + '/' + location.search + location.hash);
+    }
+  </script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- In-Game HUD -->
+    <div id="hud" class="hidden">
+      <div class="hud-top">
+        <div class="hud-card score-board">
+          <div class="team-score blue">
+            <span class="team-label" id="blueLabel">BLUE SQUAD</span>
+            <span class="score-val" id="blueScore">0</span>
+          </div>
+          <div class="match-center">
+            <div class="mode-badge" id="hudModeBadge">SQUAD 3v3</div>
+            <div class="timer-val" id="hudTimer">02:00</div>
+          </div>
+          <div class="team-score orange">
+            <span class="score-val" id="orangeScore">0</span>
+            <span class="team-label" id="orangeLabel">ORANGE SQUAD</span>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <button id="hudPadBadge" class="pad-badge hidden" title="Toggle Input Lock (Controller Only vs Mouse+KB)">🎮 PS5</button>
+          <button id="muteBtn" class="icon-btn" title="Toggle Sound (M)">🔊</button>
+          <button id="pauseBtn" class="icon-btn" title="Pause (Esc / P / Options)">⏸</button>
+        </div>
+      </div>
+
+      <!-- Kill / Tag Feed -->
+      <div id="tagFeed" class="tag-feed"></div>
+
+      <!-- Wave / Announcement Banner -->
+      <div id="banner" class="banner hidden"></div>
+
+      <!-- Bottom HUD -->
+      <div class="hud-bottom">
+        <div class="hud-card status-panel">
+          <div class="bar-group">
+            <div class="bar-header">
+              <span>FOAM ARMOR</span>
+              <span id="shieldText">50 / 50</span>
+            </div>
+            <div class="bar-track">
+              <div id="shieldBar" class="bar-fill shield"></div>
+            </div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-header">
+              <span>STAMINA / TAGS</span>
+              <span id="hpText">100 / 100</span>
+            </div>
+            <div class="bar-track">
+              <div id="hpBar" class="bar-fill hp"></div>
+            </div>
+          </div>
+          <div class="abilities-row">
+            <div class="ability-pill" id="dashPill">
+              <span class="key-cap">SPACE</span>
+              <span>Dive Roll</span>
+              <div class="cd-overlay" id="dashCd"></div>
+            </div>
+            <div class="ability-pill" id="nadePill">
+              <span class="key-cap">E / RMB</span>
+              <span>Dart Bomb</span>
+              <div class="cd-overlay" id="nadeCd"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-card weapons-panel">
+          <div class="weapon-slots" id="weaponSlots"></div>
+          <div class="ammo-readout">
+            <div class="ammo-numbers">
+              <span id="magAmmo">6</span>
+              <span class="ammo-sep">/</span>
+              <span id="reserveAmmo">30</span>
+            </div>
+            <div class="ammo-sub" id="blasterName">STRONGBOLT PISTOL</div>
+            <div class="reload-hint" id="reloadHint">Press [R] to Reload • Walk over darts to scavenge!</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Start / Title Screen -->
+    <div id="startScreen" class="overlay">
+      <div class="menu-panel">
+        <div class="hub-nav">
+          <a class="hub-back-link" href="../index.html">&larr; Family Hub</a>
+        </div>
+        <div class="logo-wrap">
+          <div class="logo-tag">TOP-DOWN TACTICAL FOAM WARFARE</div>
+          <h1 class="game-title">FOAM <span>BLITZ</span></h1>
+          <p class="subtitle">Load up, dive behind couch cushions, scavenge floor darts, and tag the rival squad!</p>
+        </div>
+
+        <div class="config-grid">
+          <div class="config-section">
+            <label class="section-label">GAME MODE</label>
+            <div class="option-pills" id="modeOptions">
+              <button class="pill active" data-mode="squad">
+                <strong>Squad 3v3</strong>
+                <span>First to 15 Tags</span>
+              </button>
+              <button class="pill" data-mode="ffa">
+                <strong>Free-For-All</strong>
+                <span>6 Players • 10 Tags</span>
+              </button>
+              <button class="pill" data-mode="waves">
+                <strong>Wave Defense</strong>
+                <span>Survive + Bosses</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="config-section">
+            <label class="section-label">ARENA MAP</label>
+            <div class="option-pills" id="mapOptions">
+              <button class="pill active" data-map="livingroom">
+                <strong>Cardboard Fort Lawn</strong>
+                <span>3 Enterable Forts</span>
+              </button>
+              <button class="pill" data-map="backyard">
+                <strong>Backyard Blitz</strong>
+                <span>Clubhouses &amp; Dome</span>
+              </button>
+              <button class="pill" data-map="warehouse">
+                <strong>Turf Compound</strong>
+                <span>Bunkers &amp; Towers</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="config-section">
+            <label class="section-label">DIFFICULTY</label>
+            <div class="option-pills compact" id="diffOptions">
+              <button class="pill" data-diff="casual">Casual</button>
+              <button class="pill active" data-diff="normal">Standard</button>
+              <button class="pill" data-diff="pro">Pro Nerfer</button>
+            </div>
+          </div>
+
+          <div class="config-section">
+            <label class="section-label">INPUT MODE</label>
+            <div class="option-pills compact" id="inputModeOptions">
+              <button class="pill active" data-input="auto">Auto (Switch)</button>
+              <button class="pill" data-input="controller">Controller Only</button>
+              <button class="pill" data-input="mouse">Mouse + KB</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls-legend">
+          <div><kbd>W A S D</kbd> / <kbd>L-Stick</kbd> Move</div>
+          <div><kbd>Mouse</kbd> / <kbd>R-Stick</kbd> Aim &amp; <kbd>R2</kbd> Shoot</div>
+          <div><kbd>1 - 4</kbd> / <kbd>△</kbd> Switch Blaster</div>
+          <div><kbd>R</kbd> / <kbd>□</kbd> Reload</div>
+          <div><kbd>Space</kbd> / <kbd>○</kbd> Dive Roll</div>
+          <div><kbd>E</kbd> / <kbd>L2</kbd> Dart Bomb</div>
+        </div>
+
+        <div class="pad-status-bar" id="menuPadStatus">
+          🎮 Controller: Press any button on your PS5 DualSense to activate
+        </div>
+
+        <div class="menu-footer">
+          <button id="startBtn" class="primary-btn">LAUNCH NERF BATTLE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pause Overlay -->
+    <div id="pauseScreen" class="overlay hidden">
+      <div class="menu-panel small">
+        <h2>BATTLE PAUSED</h2>
+        <p class="subtitle">Catch your breath and check your dart supply.</p>
+        <div class="stack-btns">
+          <button id="resumeBtn" class="primary-btn">RESUME FIGHT</button>
+          <button id="restartBtn" class="secondary-btn">RESTART MATCH</button>
+          <button id="quitBtn" class="secondary-btn">MAIN MENU</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Match Over Overlay -->
+    <div id="gameOverScreen" class="overlay hidden">
+      <div class="menu-panel small">
+        <div class="result-badge" id="resultBadge">VICTORY!</div>
+        <h2 id="resultTitle">BLUE SQUAD WINS!</h2>
+        <p id="resultSubtitle" class="subtitle"></p>
+        <div class="stats-grid" id="endStats"></div>
+        <div class="stack-btns">
+          <button id="playAgainBtn" class="primary-btn">PLAY AGAIN</button>
+          <button id="menuBtn" class="secondary-btn">CHANGE MODE / MAP</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/constants.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/gamepad.js"></script>
+  <script src="js/entities.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/renderer.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>
