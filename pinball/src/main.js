@@ -75,6 +75,7 @@ const changeTableEndBtn = document.getElementById('changeTableEndBtn');
 const resumeBtn = document.getElementById('resumeBtn');
 const restartBtn = document.getElementById('restartBtn');
 const playAgainBtn = document.getElementById('playAgainBtn');
+const fullscreenBtn = document.getElementById('fullscreenBtn');
 const cinemaBtn = document.getElementById('cinemaBtn');
 const muteBtn = document.getElementById('muteBtn');
 const pauseBtn = document.getElementById('pauseBtn');
@@ -489,6 +490,8 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyC') {
     const enabled = cinematics.setEnabled(!cinematics.enabled);
     cinemaBtn.classList.toggle('is-off', !enabled);
+  } else if (e.code === 'KeyF') {
+    toggleFullscreen();
   } else if (e.code === 'KeyR' && (paused || state.phase === 'gameover')) {
     beginGame();
   }
@@ -569,6 +572,69 @@ cinemaBtn.addEventListener('click', () => {
   const enabled = cinematics.setEnabled(!cinematics.enabled);
   cinemaBtn.classList.toggle('is-off', !enabled);
 });
+
+function getFullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+function isFullscreenSupported() {
+  const root = document.documentElement;
+  const hasRequest = Boolean(root && (root.requestFullscreen || root.webkitRequestFullscreen));
+  const enabled = document.fullscreenEnabled !== false && document.webkitFullscreenEnabled !== false;
+  return hasRequest && enabled;
+}
+
+function updateFullscreenButton() {
+  if (!fullscreenBtn) return;
+  const active = Boolean(getFullscreenElement());
+  fullscreenBtn.classList.toggle('is-active', active);
+  fullscreenBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  fullscreenBtn.title = active ? 'Exit Fullscreen (F)' : 'Toggle Fullscreen (F)';
+}
+
+async function toggleFullscreen() {
+  if (!isFullscreenSupported()) {
+    state.callout = {
+      text: 'FULLSCREEN TIP',
+      subtext: 'USE SHARE → ADD TO HOME SCREEN',
+      timer: 3.2,
+    };
+    return;
+  }
+  try {
+    if (getFullscreenElement()) {
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    } else {
+      const root = document.documentElement;
+      if (root.requestFullscreen) await root.requestFullscreen({ navigationUI: 'hide' });
+      else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+    }
+  } catch {
+    // Ignore browser gesture/permission errors
+  }
+  updateFullscreenButton();
+  handleResize();
+  setTimeout(handleResize, 80);
+}
+
+if (fullscreenBtn) {
+  if (!isFullscreenSupported()) {
+    fullscreenBtn.classList.add('hidden');
+  } else {
+    fullscreenBtn.addEventListener('click', toggleFullscreen);
+    document.addEventListener('fullscreenchange', () => {
+      updateFullscreenButton();
+      handleResize();
+      setTimeout(handleResize, 80);
+    });
+    document.addEventListener('webkitfullscreenchange', () => {
+      updateFullscreenButton();
+      handleResize();
+      setTimeout(handleResize, 80);
+    });
+  }
+}
 
 muteBtn.addEventListener('click', () => {
   const muted = audio.setMuted(!audio.muted);
