@@ -107,6 +107,18 @@ export function createGameState(tableOrMachineId = 'cybergrid') {
       pulling: false,
       wasPulling: false,
     },
+    launch: {
+      phase: 'idle', // 'idle' | 'pullback' | 'aiming' | 'launched'
+      pullbackElapsed: 0,
+      pullbackDuration: 0.52,
+      aimElapsed: 0,
+      meterPos: 0.12,
+      meterDir: 1,
+      meterSpeed: 1.55,
+      lastGrade: null,
+      celebrationTimer: 0,
+      prevTriggerInput: false,
+    },
     starLit: [false, false, false, false],
     dropTargetsDown: [false, false, false],
     dropResetTimer: 0,
@@ -153,6 +165,8 @@ export function createGameState(tableOrMachineId = 'cybergrid') {
       targets: 0,
       bumpers: 0,
       toyHits: 0,
+      upperDeckHits: 0,
+      perfectLaunches: 0,
       modesWon: 0,
       maxCombo: 0,
       pointsBySource: {
@@ -173,6 +187,7 @@ export function createGameState(tableOrMachineId = 'cybergrid') {
     },
     flashTimers: {
       bumpers: table.bumpers.map(() => 0),
+      upperBumpers: table.upperDeck ? table.upperDeck.bumpers.map(() => 0) : [],
       slings: [0, 0],
       dropTargets: [0, 0, 0],
       rightTargets: [0, 0, 0],
@@ -661,8 +676,11 @@ export function sampleRampPoint(ramp, dist) {
   return { x: last.x, y: last.y, z: last.z || 0 };
 }
 
-function stepRampBall(state, ball, subDt) {
-  const ramp = state.table.ramps.find((r) => r.id === ball.rampId);
+function stepRampBall(state, ball, subDt, rng) {
+  const ramp =
+    ball.rampId === 'upper-return' && state.table.upperDeck
+      ? state.table.upperDeck.returnRamp
+      : state.table.ramps.find((r) => r.id === ball.rampId);
   if (!ramp) {
     ball.layer = 'ground';
     ball.z = 0;
@@ -674,12 +692,33 @@ function stepRampBall(state, ball, subDt) {
     const endPt = ramp.path[ramp.path.length - 1];
     ball.x = endPt.x;
     ball.y = endPt.y;
+    ball.rampId = null;
+    ball.rampDist = 0;
+
+    if (ramp.dropsToUpperDeck && state.table.upperDeck) {
+      const deck = state.table.upperDeck;
+      ball.layer = 'upper_deck';
+      ball.z = deck.z;
+      ball.vx = ramp.exitVx;
+      ball.vy = ramp.exitVy;
+      ball.upperDeckTimer = 0;
+      setCallout(state, `${deck.name}!`, '2ND LEVEL MINI-PLAYFIELD!', 2.2);
+      spawnParticles(state, ball.x, ball.y, deck.color, 14, rng);
+      state.events.push({
+        type: 'cinematic',
+        kind: 'upper_deck_drop',
+        ballId: ball.id,
+        x: ball.x,
+        y: ball.y,
+        z: deck.z,
+      });
+      return;
+    }
+
     ball.z = 0;
     ball.vx = ramp.exitVx;
     ball.vy = ramp.exitVy;
     ball.layer = 'ground';
-    ball.rampId = null;
-    ball.rampDist = 0;
     ball.rampCooldown = 0.6;
     return;
   }
@@ -690,6 +729,62 @@ function stepRampBall(state, ball, subDt) {
   ball.z = pos.z;
   ball.vx = 0;
   ball.vy = 0;
+}
+
+function stepUpperDeckBall(state, ball, subDt, rng) {
+  const deck = state.table.upperDeck;
+  if (!deck) {
+    ball.layer = 'ground';
+    ball.z = 0;
+    return;
+  }
+
+  ball.z = deck.z;
+  ball.upperDeckTimer = (ball.upperDeckTimer || 0) + subDt;
+  ball.vy += GRAVITY * 0.8 * subDt;
+  ball.vx *= AIR_DRAG;
+  ball.vy *= AIR_DRAG;
+  ball.x += ball.vx * subDt;
+  ball.y += ball.vy * subDt;
+
+  const { left, right, top } = deck.bounds;
+  const ex = deck.exitHole;
+  // Upper deck perimeter + angled bottom funnel walls straight into exitHole
+  const deckWalls = [
+    { x1: left, y1: top, x2: right, y2: top },
+    { x1: left, y1: top, x2: left, y2: 214 },
+    { x1: right, y1: top, x2: right, y2: 214 },
+    { x1: left, y1: 214, x2: ex.x - 14, y2: ex.y + 12 },
+    { x1: right, y1: 214, x2: ex.x + 14, y2: ex.y + 12 },
+  ];
+  for (const w of deckWalls) {
+    resolveSegmentCollision(ball, w.x1, w.y1, w.x2, w.y2, 3, 0.55);
+  }
+
+  // 2 Rooftop Mini-Bumpers
+  for (let i = 0; i < deck.bumpers.length; i += 1) {
+    const b = deck.bumpers[i];
+    const hit = resolveCircleCollision(ball, b.x, b.y, b.r, 0.75, b.kickSpeed);
+    if (hit && !state.nudge.tilted) {
+      state.flashTimers.upperBumpers[i] = 0.22;
+      state.stats.upperDeckHits += 1;
+      addScore(state, SCORES.UPPER_DECK_BUMPER, b.x, b.y - b.r, b.color, 'DECK ', 'ramps');
+      spawnParticles(state, b.x, b.y, b.color, 10, rng);
+      state.events.push({ type: 'bumper', index: i });
+      advanceMinigame(state, 'bumper', state.mode.id === 'summit_rush' ? 800 : 1, b.x, b.y, rng);
+    }
+  }
+
+  // Exit Drop-Chute (or 6.5s failsafe) -> glide down upper-return wireform to Left Inlane
+  const distToExit = Math.hypot(ball.x - ex.x, ball.y - ex.y);
+  if (distToExit <= ex.r || ball.upperDeckTimer >= 6.5) {
+    addScore(state, SCORES.UPPER_DECK_EXIT, ex.x, ex.y, deck.color, 'EXIT ', 'ramps');
+    ball.layer = 'ramp';
+    ball.rampId = 'upper-return';
+    ball.rampDist = 0;
+    ball.upperDeckTimer = 0;
+    state.events.push({ type: 'ramp', index: 0 });
+  }
 }
 
 function handlePlayfieldTriggers(state, ball, rng) {
@@ -722,6 +817,13 @@ function handlePlayfieldTriggers(state, ball, rng) {
       setCallout(state, 'KICKBACK SAVED!', 'COMPLETE RIGHT TARGETS TO RELIGHT', 2.4);
       spawnParticles(state, kb.x, kb.y, '#34d399', 16, rng);
       state.events.push({ type: 'kickback' });
+      state.events.push({
+        type: 'cinematic',
+        kind: 'kickback_save',
+        x: kb.x,
+        y: kb.y,
+        z: 16,
+      });
     }
   }
 
@@ -863,6 +965,15 @@ function handlePlayfieldTriggers(state, ball, rng) {
       const spinPower = Math.min(48, Math.abs(ball.vy) * 0.055);
       state.spinners[i].angularVel = Math.max(state.spinners[i].angularVel, spinPower);
       state.events.push({ type: 'spinner' });
+      if (spinPower >= 30) {
+        state.events.push({
+          type: 'cinematic',
+          kind: 'spinner_rip',
+          x: sp.cx,
+          y: sp.cy,
+          z: 22,
+        });
+      }
     }
   }
 
@@ -995,7 +1106,12 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
     }
 
     if (ball.layer === 'ramp') {
-      stepRampBall(state, ball, subDt);
+      stepRampBall(state, ball, subDt, rng);
+      continue;
+    }
+
+    if (ball.layer === 'upper_deck') {
+      stepUpperDeckBall(state, ball, subDt, rng);
       continue;
     }
 
@@ -1088,6 +1204,13 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
         spawnParticles(state, hit.cx, hit.cy, table.movingTarget.color, 14, rng);
         lightWheelWedge(state, 4, rng);
         state.events.push({ type: 'dropTarget', index: 0 });
+        state.events.push({
+          type: 'cinematic',
+          kind: 'toy_smash',
+          x: hit.cx,
+          y: hit.cy,
+          z: 22,
+        });
         advanceMinigame(state, 'toy', state.mode.id === 'summit_rush' ? 1500 : 1, hit.cx, hit.cy, rng);
       }
     }
@@ -1217,26 +1340,140 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
   handleBallToBallCollisions(state.balls);
 }
 
-function handlePlunger(state, input, dt, rng) {
-  const { table } = state;
+export function evaluateLaunchZone(pos) {
+  const dist = Math.abs(pos - 0.5);
+  if (dist <= 0.085) return 'perfect';
+  if (dist <= 0.24) return 'great';
+  return 'wild';
+}
+
+function smoothstep01(t) {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
+}
+
+/**
+ * Runs the interactive Red-Yellow-Green timing-bar launch minigame in real unscaled time.
+ * Returns an array of audio/cinematic events emitted during this real-time step.
+ */
+export function stepLaunchMinigame(state, input, realDt, rng = Math.random) {
+  const events = [];
+  const dt = Math.min(realDt, 0.05);
+  const { table, launch } = state;
+
+  if (launch.celebrationTimer > 0) {
+    launch.celebrationTimer = Math.max(0, launch.celebrationTimer - dt);
+  }
+
+  const triggerDown = Boolean(input && input.plunger);
+  const triggerJustPressed = triggerDown && !launch.prevTriggerInput;
+  launch.prevTriggerInput = triggerDown;
+
+  if (state.phase !== 'playing') {
+    return events;
+  }
+
   const ballInLane = state.balls.find(
-    (b) => b.x > table.plunger.laneLeft && b.y > table.plunger.restY - 60
+    (b) =>
+      b.layer === 'ground' &&
+      b.x > table.plunger.laneLeft &&
+      b.y > table.plunger.restY - 60 &&
+      Math.abs(b.vy) < 60
   );
 
-  if (input.plunger && ballInLane) {
-    state.plunger.pulling = true;
-    state.plunger.pull = Math.min(1, Math.max(0.15, state.plunger.pull + dt * 1.25));
-  } else {
-    if (state.plunger.pulling && state.plunger.pull > 0.04 && ballInLane) {
-      const power = state.plunger.pull;
-      const launchSpeed = PLUNGER_MIN_SPEED + power * (PLUNGER_MAX_SPEED - PLUNGER_MIN_SPEED);
-      ballInLane.vy = -launchSpeed;
-      ballInLane.vx = (rng() - 0.5) * 14;
-      state.events.push({ type: 'plungerLaunch', power });
-    }
-    state.plunger.pulling = false;
-    state.plunger.pull = Math.max(0, state.plunger.pull - dt * 12);
+  // Reset launch minigame cleanly whenever a fresh ball rests on the plunger
+  if (launch.phase === 'launched' && ballInLane) {
+    launch.phase = 'idle';
+    state.plunger.pull = 0;
   }
+
+  if (!ballInLane) {
+    if (launch.phase === 'pullback' || launch.phase === 'aiming') {
+      launch.phase = 'launched';
+      state.plunger.pull = 0;
+    }
+    return events;
+  }
+
+  if (launch.phase === 'idle') {
+    state.plunger.pull = 0;
+    if (triggerJustPressed) {
+      launch.phase = 'pullback';
+      launch.pullbackElapsed = 0;
+      launch.lastGrade = null;
+      events.push({ type: 'launchPullStart' });
+    }
+  } else if (launch.phase === 'pullback') {
+    launch.pullbackElapsed += dt;
+    const u = launch.pullbackElapsed / launch.pullbackDuration;
+    state.plunger.pull = smoothstep01(u);
+    if (launch.pullbackElapsed >= launch.pullbackDuration) {
+      state.plunger.pull = 1;
+      launch.phase = 'aiming';
+      launch.aimElapsed = 0;
+      launch.meterPos = 0.08;
+      launch.meterDir = 1;
+    }
+  } else if (launch.phase === 'aiming') {
+    state.plunger.pull = 1;
+    launch.aimElapsed = (launch.aimElapsed || 0) + dt;
+    launch.meterPos += launch.meterDir * launch.meterSpeed * dt;
+    if (launch.meterPos >= 1) {
+      launch.meterPos = 1;
+      launch.meterDir = -1;
+    } else if (launch.meterPos <= 0) {
+      launch.meterPos = 0;
+      launch.meterDir = 1;
+    }
+
+    if (triggerJustPressed && launch.aimElapsed >= 0.14) {
+      const grade = evaluateLaunchZone(launch.meterPos);
+      launch.phase = 'launched';
+      launch.lastGrade = grade;
+      state.plunger.pull = 0;
+
+      if (grade === 'perfect') {
+        ballInLane.vy = -1580;
+        ballInLane.vx = 0;
+        launch.celebrationTimer = 2.6;
+        state.stats.perfectLaunches += 1;
+        state.ballSaverTimer = Math.max(state.ballSaverTimer, 14);
+        addScore(state, SCORES.PERFECT_LAUNCH, ballInLane.x - 40, ballInLane.y - 30, '#fde047', 'PERFECT ', 'skill');
+        const firstUnlit = state.wheelWedges.findIndex((w) => !w);
+        if (firstUnlit >= 0) {
+          lightWheelWedge(state, firstUnlit, rng);
+        }
+        setCallout(state, 'PERFECT LAUNCH! +5,000', 'FREE WHEEL WEDGE · 14S SAVER!', 3.2);
+        spawnParticles(state, ballInLane.x, ballInLane.y, '#fde047', 36, rng);
+        events.push({ type: 'perfectLaunch' });
+        events.push({
+          type: 'cinematic',
+          kind: 'perfect_launch',
+          ballId: ballInLane.id,
+          x: ballInLane.x,
+          y: ballInLane.y,
+          z: 18,
+          title: 'PERFECT LAUNCH!',
+          subtext: '+5,000 · FREE WHEEL WEDGE!',
+        });
+      } else if (grade === 'great') {
+        ballInLane.vy = -1390;
+        ballInLane.vx = (rng() - 0.5) * 16;
+        addScore(state, SCORES.GREAT_LAUNCH, ballInLane.x - 40, ballInLane.y - 30, '#38bdf8', 'GREAT ', 'skill');
+        setCallout(state, 'GREAT LAUNCH! +2,000', 'AIM FOR GREEN NEXT BALL!', 2.2);
+        spawnParticles(state, ballInLane.x, ballInLane.y, '#38bdf8', 16, rng);
+        events.push({ type: 'greatLaunch' });
+      } else {
+        ballInLane.vy = launch.meterPos < 0.5 ? -1090 : -1680;
+        ballInLane.vx = (rng() - 0.5) * 55;
+        setCallout(state, 'WILD LAUNCH!', 'TAP GREEN FOR +5,000 BONUS!', 2.0);
+        events.push({ type: 'wildLaunch' });
+      }
+      events.push({ type: 'plungerLaunch', grade });
+    }
+  }
+
+  return events;
 }
 
 function handleDrains(state) {
@@ -1336,6 +1573,9 @@ export function stepGame(state, input, dt, rng = Math.random) {
 
   for (let i = 0; i < state.flashTimers.bumpers.length; i += 1) {
     state.flashTimers.bumpers[i] = Math.max(0, state.flashTimers.bumpers[i] - clampedDt);
+  }
+  for (let i = 0; i < state.flashTimers.upperBumpers.length; i += 1) {
+    state.flashTimers.upperBumpers[i] = Math.max(0, state.flashTimers.upperBumpers[i] - clampedDt);
   }
   for (let i = 0; i < state.flashTimers.slings.length; i += 1) {
     state.flashTimers.slings[i] = Math.max(0, state.flashTimers.slings[i] - clampedDt);
@@ -1489,15 +1729,13 @@ export function stepGame(state, input, dt, rng = Math.random) {
       ball.stuckTimer = 0;
     }
 
-    if (ball.inPlayfield && (speed > 220 || ball.layer === 'ramp')) {
+    if ((ball.inPlayfield || state.launch.celebrationTimer > 0) && (speed > 220 || ball.layer !== 'ground')) {
       ball.trail.push({ x: ball.x, y: ball.y, z: ball.z || 0 });
-      if (ball.trail.length > 8) ball.trail.shift();
+      if (ball.trail.length > 10) ball.trail.shift();
     } else if (ball.trail.length > 0) {
       ball.trail.shift();
     }
   }
-
-  handlePlunger(state, input, clampedDt, rng);
 
   const stepCount = Math.max(1, Math.round(clampedDt / FIXED_DT));
   const tickDt = clampedDt / stepCount;

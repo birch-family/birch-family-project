@@ -6,6 +6,7 @@ import {
   saveHighScore,
   startNewGame,
   stepGame,
+  stepLaunchMinigame,
   triggerNudge,
 } from './physics.js';
 import { renderPinballTable } from './renderer.js';
@@ -38,6 +39,10 @@ const cinemaCaption = document.getElementById('cinemaCaption');
 const cinemaTitle = document.getElementById('cinemaTitle');
 const cinemaSubtext = document.getElementById('cinemaSubtext');
 
+const launchMeterOverlay = document.getElementById('launchMeterOverlay');
+const launchMeterLabel = document.getElementById('launchMeterLabel');
+const launchNeedle = document.getElementById('launchNeedle');
+
 const sideMachineName = document.getElementById('sideMachineName');
 const sideMachineTagline = document.getElementById('sideMachineTagline');
 const sideModeTitle = document.getElementById('sideModeTitle');
@@ -47,9 +52,9 @@ const sideModeSub = document.getElementById('sideModeSub');
 const statWheel = document.getElementById('statWheel');
 const statCrate = document.getElementById('statCrate');
 const statKickback = document.getElementById('statKickback');
+const statUpper = document.getElementById('statUpper');
 const statRamps = document.getElementById('statRamps');
-const statTargets = document.getElementById('statTargets');
-const statCombo = document.getElementById('statCombo');
+const statPerfect = document.getElementById('statPerfect');
 const sourceBreakdown = document.getElementById('sourceBreakdown');
 
 const finalScoreText = document.getElementById('finalScoreText');
@@ -279,18 +284,32 @@ function togglePause(force) {
 }
 
 function updateCinemaOverlay(cinemaFrame) {
-  if (!cinemaFrame || !cinemaFrame.active) {
+  if (!cinemaFrame || !cinemaFrame.active || !cinemaFrame.showCaption) {
     cinemaOverlay.classList.add('hidden');
     return;
   }
   cinemaOverlay.classList.remove('hidden');
-  const barH = Math.round(cinemaFrame.letterbox * 32);
+  const barH = Math.round(cinemaFrame.letterbox * 30);
   cinemaBarTop.style.height = `${barH}px`;
   cinemaBarBot.style.height = `${barH}px`;
   cinemaTitle.textContent = cinemaFrame.title;
   cinemaSubtext.textContent = cinemaFrame.subtext;
   cinemaCaption.style.opacity = String(Math.min(1, cinemaFrame.blend * 1.4));
   cinemaCaption.style.transform = `scale(${0.92 + cinemaFrame.blend * 0.08})`;
+}
+
+function updateLaunchMeterOverlay() {
+  const show = state.phase === 'playing' && (state.launch.phase === 'pullback' || state.launch.phase === 'aiming');
+  launchMeterOverlay.classList.toggle('hidden', !show);
+  if (!show) return;
+
+  if (state.launch.phase === 'pullback') {
+    launchMeterLabel.textContent = 'PULLING SPRING BACK... GET READY!';
+    launchNeedle.style.left = '8%';
+  } else {
+    launchMeterLabel.textContent = 'TAP SPACE / PULL ON GREEN FOR PERFECT!';
+    launchNeedle.style.left = `${(state.launch.meterPos * 100).toFixed(1)}%`;
+  }
 }
 
 function updateHud(combined, cinemaFrame) {
@@ -326,9 +345,9 @@ function updateHud(combined, cinemaFrame) {
   statWheel.textContent = `${litWedges}/8`;
   statCrate.textContent = state.bashToy.openTimer > 0 ? 'OPEN!' : `${state.bashToy.hp} HP`;
   statKickback.textContent = state.kickbackLit ? 'LIT' : 'USED';
+  statUpper.textContent = String(state.stats.upperDeckHits);
   statRamps.textContent = String(state.stats.ramps);
-  statTargets.textContent = String(state.stats.targets + state.stats.toyHits);
-  statCombo.textContent = `${state.stats.maxCombo}X`;
+  statPerfect.textContent = String(state.stats.perfectLaunches);
 
   const pts = state.stats.pointsBySource;
   sourceBreakdown.innerHTML =
@@ -357,12 +376,22 @@ function updateHud(combined, cinemaFrame) {
   launchBtn.classList.toggle('is-down', combined.plunger);
 
   const ballWaiting = state.balls.some(
-    (b) => b.x > state.table.plunger.laneLeft && b.y > state.table.plunger.restY - 60
+    (b) => b.layer === 'ground' && b.x > state.table.plunger.laneLeft && b.y > state.table.plunger.restY - 60 && Math.abs(b.vy) < 60
   );
-  launchBtn.classList.toggle('is-idle', !ballWaiting);
-  launchBtn.textContent = state.plunger.pulling ? 'RELEASE!' : ballWaiting ? 'HOLD PULL' : 'PLUNGER';
+  const isAiming = state.launch.phase === 'aiming';
+  const isPullback = state.launch.phase === 'pullback';
+  launchBtn.classList.toggle('is-idle', !ballWaiting && !isAiming && !isPullback);
+  launchBtn.classList.toggle('is-aiming', isAiming);
+  launchBtn.textContent = isAiming
+    ? 'TAP GREEN!'
+    : isPullback
+      ? 'PULLING...'
+      : ballWaiting
+        ? 'START PULL'
+        : 'PLUNGER';
 
   updateCinemaOverlay(cinemaFrame);
+  updateLaunchMeterOverlay();
 
   if (state.phase === 'gameover' && !gameOverHandled) {
     gameOverHandled = true;
@@ -534,15 +563,28 @@ function gameLoop(timestamp) {
   }
 
   const combined = getCombinedInput(padState);
+
+  if (!paused) {
+    const launchEvents = stepLaunchMinigame(state, combined, realDt);
+    audio.handleEvents(launchEvents);
+    for (const ev of launchEvents) {
+      if (ev.type === 'cinematic' && cinematics.trigger(ev)) {
+        audio.handleEvents([{ type: 'cinematic' }]);
+      }
+    }
+  }
+
   const cinemaFrame = paused ? null : cinematics.update(realDt, state);
   const timeScale = cinemaFrame ? cinemaFrame.timeScale : 1.0;
 
-  if (!paused) {
+  if (!paused && timeScale > 0) {
     stepGame(state, combined, realDt * timeScale);
     audio.handleEvents(state.events);
     for (const ev of state.events) {
       if (ev.type === 'cinematic' && cinematics.trigger(ev)) {
-        audio.handleEvents([{ type: 'cinematic' }]);
+        if (ev.kind !== 'kickback_save' && ev.kind !== 'spinner_rip' && ev.kind !== 'toy_smash' && ev.kind !== 'upper_deck_drop') {
+          audio.handleEvents([{ type: 'cinematic' }]);
+        }
       }
     }
   }

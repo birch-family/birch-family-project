@@ -185,6 +185,21 @@ export function createTableDefinition(machineId = 'cybergrid') {
   const bashToy = machine.bashToy ? { ...machine.bashToy } : null;
   const spinnerDisc = machine.spinnerDisc ? { ...machine.spinnerDisc } : null;
   const landmark = machine.landmark ? { ...machine.landmark } : null;
+  const upperDeck = machine.upperDeck
+    ? {
+        ...machine.upperDeck,
+        bumpers: machine.upperDeck.bumpers.map((b) => ({ ...b })),
+        returnRamp: buildRampMetrics({
+          id: 'upper-return',
+          name: `${machine.upperDeck.name} RETURN`,
+          color: machine.upperDeck.color,
+          speed: 580,
+          exitVx: 22,
+          exitVy: 220,
+          path: machine.upperDeck.returnPath,
+        }),
+      }
+    : null;
 
   const flippers = [
     {
@@ -232,6 +247,7 @@ export function createTableDefinition(machineId = 'cybergrid') {
     bashToy,
     spinnerDisc,
     landmark,
+    upperDeck,
     centerPost: { x: 295, y: 1044, r: 10, restitution: 0.78 },
     kickback: { x: 32, y: 875, r: 22 },
     flippers,

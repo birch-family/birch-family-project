@@ -40,6 +40,201 @@ function createStudioEnvironment(renderer) {
   return rt;
 }
 
+function createBackboardTexture(table) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 320;
+  const ctx = canvas.getContext('2d');
+  const { id, theme } = table.machine;
+
+  const sky = ctx.createLinearGradient(0, 0, 0, 320);
+  sky.addColorStop(0, '#020617');
+  sky.addColorStop(0.6, theme.bgMid);
+  sky.addColorStop(1, theme.bgTop);
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 1024, 320);
+
+  // Stars
+  ctx.fillStyle = 'rgba(255,255,255,0.65)';
+  for (let i = 0; i < 65; i += 1) {
+    const sx = (i * 173) % 1024;
+    const sy = (i * 59) % 180;
+    ctx.beginPath();
+    ctx.arc(sx, sy, (i % 3) * 0.7 + 0.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (id === 'cybergrid') {
+    // Glowing synthwave sunset orb
+    const sun = ctx.createRadialGradient(512, 165, 10, 512, 165, 120);
+    sun.addColorStop(0, 'rgba(232, 121, 249, 0.85)');
+    sun.addColorStop(0.55, 'rgba(244, 63, 94, 0.45)');
+    sun.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = sun;
+    ctx.beginPath();
+    ctx.arc(512, 165, 120, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Neon skyscraper silhouettes with lit windows
+    const heights = [140, 210, 120, 245, 175, 260, 190, 235, 130, 200, 155];
+    heights.forEach((bh, idx) => {
+      const bx = 25 + idx * 90;
+      ctx.fillStyle = '#090d1f';
+      ctx.fillRect(bx, 320 - bh, 72, bh);
+      ctx.strokeStyle = idx % 2 === 0 ? '#22d3ee' : '#e879f9';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(bx, 320 - bh, 72, bh);
+      ctx.fillStyle = idx % 2 === 0 ? 'rgba(34,211,238,0.65)' : 'rgba(232,121,249,0.65)';
+      for (let wy = 320 - bh + 14; wy < 305; wy += 18) {
+        ctx.fillRect(bx + 10, wy, 52, 5);
+      }
+    });
+  } else if (id === 'pirate') {
+    // Full harvest moon + dark ocean cliffs
+    const moon = ctx.createRadialGradient(740, 105, 8, 740, 105, 76);
+    moon.addColorStop(0, '#fef08a');
+    moon.addColorStop(0.45, 'rgba(245, 158, 11, 0.55)');
+    moon.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = moon;
+    ctx.beginPath();
+    ctx.arc(740, 105, 76, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#041218';
+    ctx.beginPath();
+    ctx.moveTo(0, 320);
+    ctx.lineTo(0, 210);
+    ctx.lineTo(180, 150);
+    ctx.lineTo(360, 230);
+    ctx.lineTo(540, 215);
+    ctx.lineTo(740, 165);
+    ctx.lineTo(1024, 225);
+    ctx.lineTo(1024, 320);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(45, 212, 191, 0.55)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, 280);
+    ctx.quadraticCurveTo(512, 250, 1024, 285);
+    ctx.stroke();
+  } else {
+    // Aurora ribbon + snow-capped alpine peaks
+    const aurora = ctx.createLinearGradient(120, 30, 900, 160);
+    aurora.addColorStop(0, 'rgba(52, 211, 153, 0)');
+    aurora.addColorStop(0.35, 'rgba(52, 211, 153, 0.45)');
+    aurora.addColorStop(0.65, 'rgba(230, 190, 90, 0.35)');
+    aurora.addColorStop(1, 'rgba(52, 211, 153, 0)');
+    ctx.fillStyle = aurora;
+    ctx.beginPath();
+    ctx.moveTo(0, 130);
+    ctx.bezierCurveTo(300, 20, 720, 175, 1024, 70);
+    ctx.lineTo(1024, 155);
+    ctx.bezierCurveTo(700, 220, 310, 95, 0, 185);
+    ctx.closePath();
+    ctx.fill();
+
+    const peaks = [
+      [140, 125, 220],
+      [380, 90, 270],
+      [660, 105, 260],
+      [900, 130, 210],
+    ];
+    for (const [px, py, baseW] of peaks) {
+      ctx.fillStyle = '#091f15';
+      ctx.beginPath();
+      ctx.moveTo(px - baseW * 0.5, 320);
+      ctx.lineTo(px, py);
+      ctx.lineTo(px + baseW * 0.5, 320);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
+      ctx.beginPath();
+      ctx.moveTo(px - baseW * 0.14, py + 52);
+      ctx.lineTo(px, py);
+      ctx.lineTo(px + baseW * 0.14, py + 52);
+      ctx.lineTo(px, py + 40);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // Title banner
+  ctx.fillStyle = theme.gold;
+  ctx.font = '900 44px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.shadowColor = theme.accent;
+  ctx.shadowBlur = 18;
+  ctx.fillText(table.machine.name.toUpperCase(), 512, 82);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createBumperCapTexture(color, valueText = '250') {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+
+  const g = ctx.createRadialGradient(64, 64, 8, 64, 64, 64);
+  g.addColorStop(0, '#ffffff');
+  g.addColorStop(0.35, color);
+  g.addColorStop(0.85, '#0f172a');
+  g.addColorStop(1, '#ffffff');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(64, 64, 48, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#020617';
+  ctx.font = '900 32px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(valueText, 64, 66);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createLampLabelTexture(label, color) {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+
+  const g = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+  g.addColorStop(0, '#ffffff');
+  g.addColorStop(0.55, color);
+  g.addColorStop(1, '#0f172a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+
+  ctx.strokeStyle = '#020617';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(64, 64, 58, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#020617';
+  ctx.font = label.length > 2 ? '900 26px system-ui, sans-serif' : '900 54px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 64, 66);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createPlayfieldTexture(table) {
   const w = 1024;
   const h = Math.round((TABLE_HEIGHT / TABLE_WIDTH) * w); // 1792
@@ -109,7 +304,7 @@ function createPlayfieldTexture(table) {
   }
   ctx.restore();
 
-  // Central 8-Wedge Mode Wheel Art (around 295, 725)
+  // Central 8-Wedge Mode Wheel Art
   const wheelCx = 295 * sx;
   const wheelCy = 725 * sy;
   const wheelR = 118 * sx;
@@ -156,13 +351,13 @@ function createPlayfieldTexture(table) {
   ctx.fillText('8-WEDGE WHEEL', 0, 14);
   ctx.restore();
 
-  // Radiating shot arrows pointing to ramps, scoop, bash toy
+  // Radiating shot arrows pointing to ramps & bash toy
   const drawShotArrow = (x, y, ang, label, color) => {
     ctx.save();
     ctx.translate(x * sx, y * sy);
     ctx.rotate(ang);
     ctx.fillStyle = color;
-    ctx.globalAlpha = 0.85;
+    ctx.globalAlpha = 0.88;
     ctx.beginPath();
     ctx.moveTo(0, -34);
     ctx.lineTo(18, 12);
@@ -173,7 +368,7 @@ function createPlayfieldTexture(table) {
     ctx.restore();
 
     ctx.save();
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = '#f8fafc';
     ctx.font = '900 15px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(label, x * sx, (y + 28) * sy);
@@ -229,8 +424,8 @@ function createPlayfieldTexture(table) {
     96,
     1042,
     0.66,
-    'WIDEBODY 3D PINBALL',
-    'RAMPS + CRATE → MULTIBALL'
+    'TAP GREEN LAUNCH',
+    'LEFT RAMP → 2ND LEVEL'
   );
   drawApron(
     [
@@ -273,7 +468,6 @@ function makeFlipperGroup(def, theme) {
   const group = new THREE.Group();
   group.position.set(toWorldX(def.x), 0, toWorldZ(def.y));
 
-  // Tapered extruded bat shape along +X from 0 to def.length
   const shape = new THREE.Shape();
   const r1 = def.baseRadius;
   const r2 = def.tipRadius;
@@ -320,9 +514,65 @@ function makeFlipperGroup(def, theme) {
   return { group, rubberMat };
 }
 
+function buildWireformRamp(ramp, wireMat, group) {
+  const centerPts = ramp.path.map((p) => new THREE.Vector3(toWorldX(p.x), (p.z || 0) + 4, toWorldZ(p.y)));
+  const curve = new THREE.CatmullRomCurve3(centerPts);
+  const samples = curve.getSpacedPoints(44);
+
+  for (const offset of [-11, 11]) {
+    const railPts = samples.map((pt, idx) => {
+      const next = samples[Math.min(samples.length - 1, idx + 1)];
+      const prev = samples[Math.max(0, idx - 1)];
+      const tx = next.x - prev.x;
+      const tz = next.z - prev.z;
+      const len = Math.hypot(tx, tz) || 1;
+      return new THREE.Vector3(pt.x + (-tz / len) * offset, pt.y + 7, pt.z + (tx / len) * offset);
+    });
+    const railCurve = new THREE.CatmullRomCurve3(railPts);
+    const tubeGeo = new THREE.TubeGeometry(railCurve, 48, 2.2, 8, false);
+    const tubeMesh = new THREE.Mesh(tubeGeo, wireMat);
+    tubeMesh.castShadow = true;
+    group.add(tubeMesh);
+  }
+
+  const ribbonGeo = new THREE.TubeGeometry(curve, 44, 8.5, 6, false);
+  ribbonGeo.scale(1, 0.16, 1);
+  const ribbonMat = new THREE.MeshStandardMaterial({
+    color: ramp.color,
+    emissive: ramp.color,
+    emissiveIntensity: 0.32,
+    transparent: true,
+    opacity: 0.35,
+    roughness: 0.2,
+  });
+  group.add(new THREE.Mesh(ribbonGeo, ribbonMat));
+
+  for (const idx of [12, 24, 36]) {
+    const pt = samples[idx];
+    if (pt && pt.y > 14) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.6, pt.y, 8), wireMat);
+      post.position.set(pt.x, pt.y * 0.5, pt.z);
+      group.add(post);
+    }
+  }
+
+  if (ramp.entry) {
+    const archGeo = new THREE.TorusGeometry(ramp.entry.r * 0.9, 3, 8, 20, Math.PI);
+    const archMat = new THREE.MeshStandardMaterial({
+      color: ramp.color,
+      emissive: ramp.color,
+      emissiveIntensity: 1.2,
+    });
+    const arch = new THREE.Mesh(archGeo, archMat);
+    arch.position.set(toWorldX(ramp.entry.x), 8, toWorldZ(ramp.entry.y));
+    group.add(arch);
+  }
+}
+
 function buildLandmarkMesh(landmark) {
   const group = new THREE.Group();
-  if (!landmark) return group;
+  let beaconPivot = null;
+  if (!landmark) return { group, beaconPivot };
   group.position.set(toWorldX(landmark.x), 0, toWorldZ(landmark.y));
 
   const mainMat = new THREE.MeshStandardMaterial({
@@ -352,11 +602,14 @@ function buildLandmarkMesh(landmark) {
     mid.position.y = 76;
     mid.castShadow = true;
 
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 4, 24, 8), neonMat);
-    spire.position.y = 105;
+    const helipad = new THREE.Mesh(new THREE.TorusGeometry(11, 1.5, 8, 20), neonMat);
+    helipad.rotation.x = Math.PI / 2;
+    helipad.position.y = 94;
 
-    group.add(base, mid, spire);
-    // Glowing window bands
+    const spire = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 4, 24, 8), accentMat);
+    spire.position.y = 106;
+
+    group.add(base, mid, helipad, spire);
     for (let row = 0; row < 4; row += 1) {
       const band = new THREE.Mesh(new THREE.BoxGeometry(48, 3.5, 36), row % 2 === 0 ? neonMat : accentMat);
       band.position.y = 16 + row * 12;
@@ -370,21 +623,72 @@ function buildLandmarkMesh(landmark) {
     beacon.position.y = 94;
     const roof = new THREE.Mesh(new THREE.ConeGeometry(16, 18, 16), accentMat);
     roof.position.y = 108;
-    group.add(tower, beacon, roof);
+
+    // Rotating translucent volumetric spotlight cone
+    beaconPivot = new THREE.Group();
+    beaconPivot.position.y = 94;
+    const beamGeo = new THREE.ConeGeometry(52, 260, 20, 1, true);
+    beamGeo.translate(0, -130, 0);
+    beamGeo.rotateX(-Math.PI / 2);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: '#fde047',
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+    beaconPivot.add(beamMesh);
+
+    group.add(tower, beacon, roof, beaconPivot);
   } else {
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(58, 44, 38), new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.7 }));
+    const cabin = new THREE.Mesh(
+      new THREE.BoxGeometry(58, 44, 38),
+      new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.7 })
+    );
     cabin.position.y = 22;
     cabin.castShadow = true;
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(42, 34, 4), new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.5 }));
+    const roof = new THREE.Mesh(
+      new THREE.ConeGeometry(44, 34, 4),
+      new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.5 })
+    );
     roof.position.y = 60;
     roof.rotation.y = Math.PI / 4;
     roof.castShadow = true;
-    const win = new THREE.Mesh(new THREE.BoxGeometry(32, 14, 40), neonMat);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(34, 15, 40), neonMat);
     win.position.y = 24;
-    group.add(cabin, roof, win);
+    const chimney = new THREE.Mesh(new THREE.BoxGeometry(10, 28, 10), mainMat);
+    chimney.position.set(18, 56, -8);
+
+    // Flanking snow-tipped pine trees
+    const pineMat = new THREE.MeshStandardMaterial({ color: '#166534', roughness: 0.75 });
+    const snowMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.6 });
+    for (const sideX of [-42, 42]) {
+      const tree = new THREE.Mesh(new THREE.ConeGeometry(13, 38, 8), pineMat);
+      tree.position.set(sideX, 19, -4);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(6, 13, 8), snowMat);
+      cap.position.set(sideX, 34, -4);
+      group.add(tree, cap);
+    }
+
+    group.add(cabin, roof, win, chimney);
   }
 
-  return group;
+  return { group, beaconPivot };
+}
+
+function buildHelixSpringMesh(length, radius, turns, material) {
+  const pts = [];
+  const totalPts = turns * 12;
+  for (let i = 0; i <= totalPts; i += 1) {
+    const t = i / totalPts;
+    const angle = t * turns * Math.PI * 2;
+    pts.push(new THREE.Vector3(Math.cos(angle) * radius, Math.sin(angle) * radius, t * length));
+  }
+  const curve = new THREE.CatmullRomCurve3(pts);
+  const geo = new THREE.TubeGeometry(curve, totalPts, 2.0, 6, false);
+  return new THREE.Mesh(geo, material);
 }
 
 export class PinballRenderer3D {
@@ -397,7 +701,7 @@ export class PinballRenderer3D {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.18;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -408,9 +712,9 @@ export class PinballRenderer3D {
     this.scene.environment = this.envTarget.texture;
 
     this.camera = new THREE.PerspectiveCamera(42, 1, 10, 4000);
-    this.baseCamPos = new THREE.Vector3(0, 960, 820);
-    this.baseLookAt = new THREE.Vector3(0, 0, 20);
-    this.baseFov = 42;
+    this.baseCamPos = new THREE.Vector3(0, 960, 840);
+    this.baseLookAt = new THREE.Vector3(0, 10, 28);
+    this.baseFov = 39;
 
     this.tableGroup = new THREE.Group();
     this.scene.add(this.tableGroup);
@@ -419,9 +723,10 @@ export class PinballRenderer3D {
     this.scene.add(this.dynamicGroup);
 
     this.tableKey = null;
-    this.playfieldTex = null;
+    this.tableTextures = [];
     this.dynamicObjects = {};
     this.ballMeshes = new Map();
+    this.trailPool = [];
     this.particlePool = [];
 
     this._setupLights();
@@ -429,7 +734,7 @@ export class PinballRenderer3D {
   }
 
   _setupLights() {
-    const hemi = new THREE.HemisphereLight('#cbd5e1', '#0f172a', 0.9);
+    const hemi = new THREE.HemisphereLight('#cbd5e1', '#0f172a', 0.92);
     this.scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight('#ffffff', 1.9);
@@ -461,7 +766,6 @@ export class PinballRenderer3D {
     const aspect = w / h;
     this.camera.aspect = aspect;
 
-    // Fit full widebody cabinet cleanly for both portrait mobile & widescreen desktop
     if (aspect < 0.72) {
       this.baseFov = 43;
       this.baseCamPos.set(0, 1010, 800);
@@ -489,24 +793,27 @@ export class PinballRenderer3D {
     }
   }
 
+  _trackTex(tex) {
+    this.tableTextures.push(tex);
+    return tex;
+  }
+
   _buildTableScene(state) {
     const { table } = state;
     const theme = table.machine.theme;
 
     this._clearGroup(this.tableGroup);
-    if (this.playfieldTex) {
-      this.playfieldTex.dispose();
-      this.playfieldTex = null;
-    }
+    for (const tex of this.tableTextures) tex.dispose();
+    this.tableTextures = [];
 
     this.accentLight.color.set(theme.accent);
 
-    // 1. Playfield Deck
-    this.playfieldTex = createPlayfieldTexture(table);
+    // 1. Glossy Playfield Deck
+    const playfieldTex = this._trackTex(createPlayfieldTexture(table));
     const deckGeo = new THREE.BoxGeometry(TABLE_WIDTH, 16, TABLE_HEIGHT);
     const deckMat = new THREE.MeshStandardMaterial({
-      map: this.playfieldTex,
-      roughness: 0.24,
+      map: playfieldTex,
+      roughness: 0.22,
       metalness: 0.12,
     });
     const deckMesh = new THREE.Mesh(deckGeo, deckMat);
@@ -514,35 +821,42 @@ export class PinballRenderer3D {
     deckMesh.receiveShadow = true;
     this.tableGroup.add(deckMesh);
 
-    // 2. Outer Wood/Metal Cabinet Rails & Lockdown Bar
+    // 2. Outer Cabinet Rails, Brushed Lockdown Bar & Illuminated 3D Backboard Art Panel
     const railMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.35, metalness: 0.7 });
-    const leftSide = new THREE.Mesh(new THREE.BoxGeometry(22, 72, TABLE_HEIGHT + 24), railMat);
-    leftSide.position.set(-HALF_W - 10, 24, 0);
-    const rightSide = new THREE.Mesh(new THREE.BoxGeometry(22, 72, TABLE_HEIGHT + 24), railMat);
-    rightSide.position.set(HALF_W + 10, 24, 0);
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(TABLE_WIDTH + 44, 110, 24), railMat);
-    backWall.position.set(0, 44, -HALF_H - 8);
+    const leftSide = new THREE.Mesh(new THREE.BoxGeometry(22, 74, TABLE_HEIGHT + 24), railMat);
+    leftSide.position.set(-HALF_W - 10, 25, 0);
+    const rightSide = new THREE.Mesh(new THREE.BoxGeometry(22, 74, TABLE_HEIGHT + 24), railMat);
+    rightSide.position.set(HALF_W + 10, 25, 0);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(TABLE_WIDTH + 44, 150, 22), railMat);
+    backWall.position.set(0, 64, -HALF_H - 10);
+
+    const backboardTex = this._trackTex(createBackboardTexture(table));
+    const backboardPanel = new THREE.Mesh(
+      new THREE.PlaneGeometry(TABLE_WIDTH + 6, 156),
+      new THREE.MeshBasicMaterial({ map: backboardTex })
+    );
+    backboardPanel.position.set(0, 74, -HALF_H + 2);
 
     const lockMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.85, roughness: 0.25 });
     const lockdownBar = new THREE.Mesh(new THREE.BoxGeometry(TABLE_WIDTH + 44, 34, 28), lockMat);
     lockdownBar.position.set(0, 14, HALF_H + 6);
-    this.tableGroup.add(leftSide, rightSide, backWall, lockdownBar);
+    this.tableGroup.add(leftSide, rightSide, backWall, backboardPanel, lockdownBar);
 
     // 3. Animated Side-Rail LED Strips (18 glowing orbs per side)
     const sideLeds = [];
-    const ledGeo = new THREE.SphereGeometry(4.5, 10, 10);
+    const ledGeo = new THREE.SphereGeometry(4.8, 10, 10);
     for (let i = 0; i < 18; i += 1) {
       const z = -HALF_H + 45 + (i * (TABLE_HEIGHT - 90)) / 17;
       for (const sideX of [-HALF_W + 2, HALF_W - 2]) {
         const mat = new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? theme.accent : theme.gold });
         const led = new THREE.Mesh(ledGeo, mat);
-        led.position.set(sideX, 40, z);
+        led.position.set(sideX, 42, z);
         this.tableGroup.add(led);
         sideLeds.push({ mesh: led, mat, idx: i });
       }
     }
 
-    // 4. Chrome Steel Walls & One-Way Gate
+    // 4. Chrome Steel Walls
     const wallMat = new THREE.MeshStandardMaterial({
       color: theme.wallInner,
       metalness: 0.85,
@@ -552,7 +866,7 @@ export class PinballRenderer3D {
       this.tableGroup.add(makeCapsuleMesh(w.x1, w.y1, w.x2, w.y2, w.r, 22, wallMat));
     }
 
-    // 5. Rubber Posts
+    // 5. Rubber Posts with Hex Bolts
     const postMat = new THREE.MeshStandardMaterial({ color: theme.gold, roughness: 0.35, metalness: 0.25 });
     const capMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.9, roughness: 0.15 });
     for (const p of table.posts) {
@@ -564,7 +878,7 @@ export class PinballRenderer3D {
       this.tableGroup.add(post, cap);
     }
 
-    // 6. 3D Acrylic Slingshot Plastics + Rubber Faces
+    // 6. 3D Acrylic Slingshot Plastics
     const slingMats = [];
     const slingDefs = [
       [
@@ -590,10 +904,10 @@ export class PinballRenderer3D {
       const mat = new THREE.MeshStandardMaterial({
         color: theme.accent,
         emissive: theme.accent,
-        emissiveIntensity: 0.25,
-        roughness: 0.2,
+        emissiveIntensity: 0.3,
+        roughness: 0.18,
         transparent: true,
-        opacity: 0.82,
+        opacity: 0.84,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.y = 22;
@@ -605,74 +919,101 @@ export class PinballRenderer3D {
     // 7. Elevated Twin-Rail 3D Wireform Ramps
     const wireMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.95, roughness: 0.1 });
     for (const ramp of table.ramps) {
-      const centerPts = ramp.path.map((p) => new THREE.Vector3(toWorldX(p.x), (p.z || 0) + 4, toWorldZ(p.y)));
-      const curve = new THREE.CatmullRomCurve3(centerPts);
-      const samples = curve.getSpacedPoints(48);
-
-      // Left & Right steel wireform rails
-      for (const offset of [-11, 11]) {
-        const railPts = samples.map((pt, idx) => {
-          const next = samples[Math.min(samples.length - 1, idx + 1)];
-          const prev = samples[Math.max(0, idx - 1)];
-          const tx = next.x - prev.x;
-          const tz = next.z - prev.z;
-          const len = Math.hypot(tx, tz) || 1;
-          return new THREE.Vector3(pt.x + (-tz / len) * offset, pt.y + 7, pt.z + (tx / len) * offset);
-        });
-        const railCurve = new THREE.CatmullRomCurve3(railPts);
-        const tubeGeo = new THREE.TubeGeometry(railCurve, 54, 2.2, 8, false);
-        const tubeMesh = new THREE.Mesh(tubeGeo, wireMat);
-        tubeMesh.castShadow = true;
-        this.tableGroup.add(tubeMesh);
-      }
-
-      // Translucent glowing ramp floor ribbon
-      const ribbonGeo = new THREE.TubeGeometry(curve, 48, 8.5, 6, false);
-      ribbonGeo.scale(1, 0.16, 1);
-      const ribbonMat = new THREE.MeshStandardMaterial({
-        color: ramp.color,
-        emissive: ramp.color,
-        emissiveIntensity: 0.3,
-        transparent: true,
-        opacity: 0.35,
-        roughness: 0.2,
-      });
-      const ribbonMesh = new THREE.Mesh(ribbonGeo, ribbonMat);
-      this.tableGroup.add(ribbonMesh);
-
-      // Vertical support stanchions
-      for (const idx of [14, 28, 40]) {
-        const pt = samples[idx];
-        if (pt.y > 14) {
-          const post = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.6, pt.y, 8), wireMat);
-          post.position.set(pt.x, pt.y * 0.5, pt.z);
-          this.tableGroup.add(post);
-        }
-      }
-
-      // Glowing Ramp Entry Arch
-      const archGeo = new THREE.TorusGeometry(ramp.entry.r * 0.9, 3, 8, 20, Math.PI);
-      const archMat = new THREE.MeshStandardMaterial({
-        color: ramp.color,
-        emissive: ramp.color,
-        emissiveIntensity: 1.2,
-      });
-      const arch = new THREE.Mesh(archGeo, archMat);
-      arch.position.set(toWorldX(ramp.entry.x), 8, toWorldZ(ramp.entry.y));
-      this.tableGroup.add(arch);
+      buildWireformRamp(ramp, wireMat, this.tableGroup);
     }
 
-    // 8. Center 3D Landmark Tower & Scoop Ring
-    this.tableGroup.add(buildLandmarkMesh(table.landmark));
+    // 8. 2nd-Tier Smoked-Glass Upper Mezzanine Deck + Return Wireform + Rooftop Mini-Bumpers
+    const upperBumperObjects = [];
+    if (table.upperDeck) {
+      const ud = table.upperDeck;
+      const { left, right, top, bottom } = ud.bounds;
+      const uW = right - left;
+      const uH = bottom - top;
+      const uCx = toWorldX((left + right) * 0.5);
+      const uCz = toWorldZ((top + bottom) * 0.5);
+
+      const glassMat = new THREE.MeshStandardMaterial({
+        color: '#0f172a',
+        emissive: ud.color,
+        emissiveIntensity: 0.12,
+        transparent: true,
+        opacity: 0.58,
+        roughness: 0.15,
+        metalness: 0.25,
+      });
+      const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(uW, 4, uH), glassMat);
+      floorMesh.position.set(uCx, ud.z - 2, uCz);
+      this.tableGroup.add(floorMesh);
+
+      // Glowing neon deck perimeter guardrails
+      const trimMat = new THREE.MeshStandardMaterial({
+        color: ud.color,
+        emissive: ud.color,
+        emissiveIntensity: 1.0,
+        roughness: 0.2,
+      });
+      this.tableGroup.add(makeCapsuleMesh(left, top, right, top, 2.5, 12, trimMat, ud.z));
+      this.tableGroup.add(makeCapsuleMesh(left, top, left, 214, 2.5, 12, trimMat, ud.z));
+      this.tableGroup.add(makeCapsuleMesh(right, top, right, 214, 2.5, 12, trimMat, ud.z));
+      this.tableGroup.add(makeCapsuleMesh(left, 214, ud.exitHole.x - 14, ud.exitHole.y + 12, 2.5, 12, trimMat, ud.z));
+      this.tableGroup.add(makeCapsuleMesh(right, 214, ud.exitHole.x + 14, ud.exitHole.y + 12, 2.5, 12, trimMat, ud.z));
+
+      // 4 Chrome support columns down to playfield
+      for (const [lx, ly] of [
+        [left + 4, top + 4],
+        [right - 4, top + 4],
+        [left + 4, 214],
+        [right - 4, 214],
+      ]) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.0, ud.z, 10), wireMat);
+        leg.position.set(toWorldX(lx), ud.z * 0.5, toWorldZ(ly));
+        this.tableGroup.add(leg);
+      }
+
+      // Glowing Exit Drop-Chute Ring
+      const exitRing = new THREE.Mesh(
+        new THREE.TorusGeometry(ud.exitHole.r * 0.9, 3, 10, 22),
+        new THREE.MeshStandardMaterial({ color: ud.color, emissive: ud.color, emissiveIntensity: 1.5 })
+      );
+      exitRing.rotation.x = Math.PI / 2;
+      exitRing.position.set(toWorldX(ud.exitHole.x), ud.z + 2, toWorldZ(ud.exitHole.y));
+      this.tableGroup.add(exitRing);
+
+      // 2 Rooftop Mini-Bumpers
+      for (const ub of ud.bumpers) {
+        const grp = new THREE.Group();
+        grp.position.set(toWorldX(ub.x), ud.z, toWorldZ(ub.y));
+        const capTex = this._trackTex(createBumperCapTexture(ub.color, '1K'));
+        const capMatU = new THREE.MeshStandardMaterial({
+          map: capTex,
+          emissive: ub.color,
+          emissiveIntensity: 0.45,
+          roughness: 0.2,
+        });
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(ub.r, ub.r * 1.05, 14, 18), capMatU);
+        cyl.position.y = 7;
+        grp.add(cyl);
+        this.tableGroup.add(grp);
+        upperBumperObjects.push({ grp, capMat: capMatU });
+      }
+
+      // Return Wireform descending from Upper Deck Drop-Chute to Left Inlane
+      buildWireformRamp(ud.returnRamp, wireMat, this.tableGroup);
+    }
+
+    // 9. Center 3D Landmark Tower (with optional Lighthouse Spotlight!) & Scoop Ring
+    const landmarkBuilt = buildLandmarkMesh(table.landmark);
+    this.tableGroup.add(landmarkBuilt.group);
+
     const scoopRing = new THREE.Mesh(
       new THREE.TorusGeometry(table.scoop.r, 3.5, 10, 24),
-      new THREE.MeshStandardMaterial({ color: theme.gold, emissive: theme.gold, emissiveIntensity: 0.8 })
+      new THREE.MeshStandardMaterial({ color: theme.gold, emissive: theme.gold, emissiveIntensity: 0.9 })
     );
     scoopRing.rotation.x = Math.PI / 2;
     scoopRing.position.set(toWorldX(table.scoop.x), 3, toWorldZ(table.scoop.y));
     this.tableGroup.add(scoopRing);
 
-    // 9. 3D Mushroom Pop Bumpers
+    // 10. 3D Mushroom Pop Bumpers with Starburst Decal Caps
     const bumperObjects = [];
     for (const b of table.bumpers) {
       const grp = new THREE.Group();
@@ -684,17 +1025,18 @@ export class PinballRenderer3D {
         emissiveIntensity: 0.65,
         roughness: 0.25,
       });
-      const skirt = new THREE.Mesh(new THREE.CylinderGeometry(b.r * 0.95, b.r * 1.05, 12, 20), skirtMat);
+      const skirt = new THREE.Mesh(new THREE.CylinderGeometry(b.r * 0.95, b.r * 1.06, 12, 20), skirtMat);
       skirt.position.y = 8;
 
+      const capTex = this._trackTex(createBumperCapTexture(b.color, '250'));
       const capMatB = new THREE.MeshStandardMaterial({
-        color: b.color,
+        map: capTex,
         emissive: b.color,
         emissiveIntensity: 0.35,
         roughness: 0.18,
-        metalness: 0.35,
+        metalness: 0.25,
       });
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(b.r * 0.78, b.r * 0.95, 14, 20), capMatB);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(b.r * 0.8, b.r * 0.96, 14, 20), capMatB);
       cap.position.y = 22;
       cap.castShadow = true;
 
@@ -703,7 +1045,7 @@ export class PinballRenderer3D {
       bumperObjects.push({ grp, skirtMat, capMat: capMatB, baseColor: b.color });
     }
 
-    // 10. 3D Destructible Bash Toy Crate / Vault with Hinged Lid
+    // 11. 3D Destructible Bash Toy Crate / Vault with Hinged Lid & Straps
     let bashToyObj = null;
     if (table.bashToy) {
       const bt = table.bashToy;
@@ -715,14 +1057,18 @@ export class PinballRenderer3D {
         metalness: 0.55,
         roughness: 0.35,
       });
+      const strapMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.85, roughness: 0.25 });
       const baseBox = new THREE.Mesh(new THREE.BoxGeometry(bt.halfW * 2, 24, bt.halfH * 2), bodyMat);
       baseBox.position.y = 12;
       baseBox.castShadow = true;
 
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(bt.halfW * 2.08, 6, bt.halfH * 2.08), strapMat);
+      strap.position.y = 12;
+
       const coreMat = new THREE.MeshStandardMaterial({
         color: bt.coreColor,
         emissive: bt.coreColor,
-        emissiveIntensity: 1.8,
+        emissiveIntensity: 1.9,
       });
       const coreMesh = new THREE.Mesh(new THREE.OctahedronGeometry(11, 0), coreMat);
       coreMesh.position.y = 18;
@@ -734,12 +1080,12 @@ export class PinballRenderer3D {
       lidMesh.castShadow = true;
       lidPivot.add(lidMesh);
 
-      grp.add(baseBox, coreMesh, lidPivot);
+      grp.add(baseBox, strap, coreMesh, lidPivot);
       this.tableGroup.add(grp);
       bashToyObj = { grp, lidPivot, coreMesh, bodyMat };
     }
 
-    // 11. 3D Spinning Medallion Disc
+    // 12. 3D Spinning Medallion Disc
     let discMesh = null;
     if (table.spinnerDisc) {
       const sd = table.spinnerDisc;
@@ -751,7 +1097,7 @@ export class PinballRenderer3D {
       );
       const cross1 = new THREE.Mesh(
         new THREE.BoxGeometry(sd.r * 1.7, 5.5, 5),
-        new THREE.MeshStandardMaterial({ color: sd.accent, emissive: sd.accent, emissiveIntensity: 0.7 })
+        new THREE.MeshStandardMaterial({ color: sd.accent, emissive: sd.accent, emissiveIntensity: 0.75 })
       );
       const cross2 = cross1.clone();
       cross2.rotation.y = Math.PI / 2;
@@ -760,20 +1106,20 @@ export class PinballRenderer3D {
       discMesh = discGrp;
     }
 
-    // 12. 3D Moving Toy (Interceptor / Ghost Galleon / Gondola)
+    // 13. 3D Sculpted Moving Toy (Cyber Interceptor / Ghost Galleon / Alpine Gondola)
     let movingToyGrp = null;
     if (table.movingTarget) {
       const mt = table.movingTarget;
       movingToyGrp = new THREE.Group();
       movingToyGrp.position.set(toWorldX(mt.baseX), 0, toWorldZ(mt.y));
       const hull = new THREE.Mesh(
-        new THREE.BoxGeometry(mt.halfWidth * 2, 18, 16),
+        new THREE.BoxGeometry(mt.halfWidth * 2, 16, 18),
         new THREE.MeshStandardMaterial({
           color: mt.color,
           emissive: mt.color,
-          emissiveIntensity: 0.45,
-          metalness: 0.5,
-          roughness: 0.3,
+          emissiveIntensity: 0.4,
+          metalness: 0.55,
+          roughness: 0.28,
         })
       );
       hull.position.y = 10;
@@ -781,43 +1127,90 @@ export class PinballRenderer3D {
       movingToyGrp.add(hull);
 
       if (mt.id === 'ghost-galleon') {
-        const sail = new THREE.Mesh(
-          new THREE.ConeGeometry(14, 28, 4),
-          new THREE.MeshStandardMaterial({ color: '#2dd4bf', emissive: '#2dd4bf', emissiveIntensity: 0.9 })
+        const sailMat = new THREE.MeshStandardMaterial({ color: '#2dd4bf', emissive: '#2dd4bf', emissiveIntensity: 0.95 });
+        const sail1 = new THREE.Mesh(new THREE.ConeGeometry(13, 28, 4), sailMat);
+        sail1.position.set(-7, 28, 0);
+        const sail2 = new THREE.Mesh(new THREE.ConeGeometry(10, 22, 4), sailMat);
+        sail2.position.set(10, 24, 0);
+        movingToyGrp.add(sail1, sail2);
+      } else if (mt.id === 'interceptor') {
+        const cockpit = new THREE.Mesh(
+          new THREE.BoxGeometry(22, 8, 12),
+          new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.9, roughness: 0.1 })
         );
-        sail.position.y = 28;
-        movingToyGrp.add(sail);
+        cockpit.position.y = 20;
+        const headlights = new THREE.Mesh(
+          new THREE.BoxGeometry(mt.halfWidth * 1.8, 4, 20),
+          new THREE.MeshBasicMaterial({ color: '#22d3ee' })
+        );
+        headlights.position.y = 11;
+        movingToyGrp.add(cockpit, headlights);
+      } else {
+        // Gondola windows + overhead cable bar
+        const win = new THREE.Mesh(
+          new THREE.BoxGeometry(mt.halfWidth * 1.6, 8, 19),
+          new THREE.MeshBasicMaterial({ color: '#fef08a' })
+        );
+        win.position.y = 12;
+        const cable = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 175, 8), wireMat);
+        cable.rotation.z = Math.PI / 2;
+        cable.position.set(toWorldX(mt.baseX), 36, toWorldZ(mt.y));
+        this.tableGroup.add(cable);
+        const hanger = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 18, 6), wireMat);
+        hanger.position.y = 27;
+        movingToyGrp.add(win, hanger);
       }
       this.tableGroup.add(movingToyGrp);
     }
 
-    // 13. Drop & Right Target Meshes
+    // 14. Drop & Right Targets
     const dropMeshes = table.dropTargets.map((dt) => {
-      const m = makeCapsuleMesh(dt.x1, dt.y1, dt.x2, dt.y2, dt.r, 20, new THREE.MeshStandardMaterial({ color: '#22d3ee', emissive: '#22d3ee', emissiveIntensity: 0.6 }));
+      const m = makeCapsuleMesh(
+        dt.x1,
+        dt.y1,
+        dt.x2,
+        dt.y2,
+        dt.r,
+        20,
+        new THREE.MeshStandardMaterial({ color: '#22d3ee', emissive: '#22d3ee', emissiveIntensity: 0.6 })
+      );
       this.tableGroup.add(m);
       return m;
     });
     const rightMeshes = table.rightTargets.map((rt) => {
-      const m = makeCapsuleMesh(rt.x1, rt.y1, rt.x2, rt.y2, rt.r, 20, new THREE.MeshStandardMaterial({ color: '#a855f7', emissive: '#a855f7', emissiveIntensity: 0.6 }));
+      const m = makeCapsuleMesh(
+        rt.x1,
+        rt.y1,
+        rt.x2,
+        rt.y2,
+        rt.r,
+        20,
+        new THREE.MeshStandardMaterial({ color: '#a855f7', emissive: '#a855f7', emissiveIntensity: 0.6 })
+      );
       this.tableGroup.add(m);
       return m;
     });
 
-    // 14. Orbit Spinners
+    // 15. Orbit Spinners
     const spinnerMeshes = table.spinners.map((sp) => {
       const plate = new THREE.Mesh(
         new THREE.BoxGeometry(38, 16, 4),
-        new THREE.MeshStandardMaterial({ color: theme.accent, metalness: 0.8, roughness: 0.2 })
+        new THREE.MeshStandardMaterial({ color: theme.accent, metalness: 0.85, roughness: 0.18 })
       );
       plate.position.set(toWorldX(sp.cx), 18, toWorldZ(sp.cy));
       this.tableGroup.add(plate);
       return plate;
     });
 
-    // 15. Lamp Inserts (4 Rollovers, 8 Mode Wheel Wedges, Saver, Kickback)
-    const lampGeo = new THREE.CylinderGeometry(12, 12, 2.5, 16);
+    // 16. Lettered 3D Lamp Inserts (Rollovers, 8 Mode Wheel Wedges, Saver, Kickback)
+    const lampGeo = new THREE.CylinderGeometry(13, 13, 2.5, 18);
     const rolloverLamps = table.rollovers.map((ro) => {
-      const mat = new THREE.MeshStandardMaterial({ color: theme.gold, emissive: theme.gold, emissiveIntensity: 0.15 });
+      const lTex = this._trackTex(createLampLabelTexture(ro.label, theme.gold));
+      const mat = new THREE.MeshStandardMaterial({
+        map: lTex,
+        emissive: theme.gold,
+        emissiveIntensity: 0.2,
+      });
       const m = new THREE.Mesh(lampGeo, mat);
       m.position.set(toWorldX(ro.x), 1, toWorldZ(ro.y));
       this.tableGroup.add(m);
@@ -834,17 +1227,19 @@ export class PinballRenderer3D {
       return mat;
     });
 
-    const saverMat = new THREE.MeshStandardMaterial({ color: '#34d399', emissive: '#34d399', emissiveIntensity: 0.15 });
+    const saverTex = this._trackTex(createLampLabelTexture('SAVED', '#34d399'));
+    const saverMat = new THREE.MeshStandardMaterial({ map: saverTex, emissive: '#34d399', emissiveIntensity: 0.15 });
     const saverLamp = new THREE.Mesh(new THREE.CylinderGeometry(20, 20, 2.5, 20), saverMat);
     saverLamp.position.set(toWorldX(295), 1.2, toWorldZ(1060));
     this.tableGroup.add(saverLamp);
 
-    const kickbackMat = new THREE.MeshStandardMaterial({ color: '#34d399', emissive: '#34d399', emissiveIntensity: 0.85 });
+    const kickTex = this._trackTex(createLampLabelTexture('KICK', '#34d399'));
+    const kickbackMat = new THREE.MeshStandardMaterial({ map: kickTex, emissive: '#34d399', emissiveIntensity: 0.85 });
     const kickbackLamp = new THREE.Mesh(new THREE.CylinderGeometry(16, 16, 2.5, 16), kickbackMat);
     kickbackLamp.position.set(toWorldX(table.kickback.x), 1.2, toWorldZ(table.kickback.y));
     this.tableGroup.add(kickbackLamp);
 
-    // 16. Pop-Up Center Save Post
+    // 17. Pop-Up Center Save Post
     const centerPostMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(table.centerPost.r, table.centerPost.r, 24, 16),
       new THREE.MeshStandardMaterial({ color: '#34d399', emissive: '#34d399', emissiveIntensity: 1.0 })
@@ -852,16 +1247,27 @@ export class PinballRenderer3D {
     centerPostMesh.position.set(toWorldX(table.centerPost.x), -14, toWorldZ(table.centerPost.y));
     this.tableGroup.add(centerPostMesh);
 
-    // 17. Plunger Assembly
+    // 18. True 3D Compressing Coiled Plunger Spring + Chrome Rod + Rubber Tip
+    const plungerX = toWorldX(table.plunger.x);
+    const springRestLen = 58;
+    const plungerSpring = buildHelixSpringMesh(springRestLen, 8.5, 7, wireMat);
+    plungerSpring.position.set(plungerX, 11, toWorldZ(table.plunger.restY + 6));
+    this.tableGroup.add(plungerSpring);
+
+    const plungerRod = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 84, 12), wireMat);
+    plungerRod.rotation.x = Math.PI / 2;
+    plungerRod.position.set(plungerX, 11, toWorldZ(table.plunger.restY + 46));
+    this.tableGroup.add(plungerRod);
+
     const plungerHead = new THREE.Mesh(
-      new THREE.CylinderGeometry(13, 13, 14, 16),
+      new THREE.CylinderGeometry(12, 12, 12, 16),
       new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.4 })
     );
     plungerHead.rotation.x = Math.PI / 2;
-    plungerHead.position.set(toWorldX(table.plunger.x), 11, toWorldZ(table.plunger.restY));
+    plungerHead.position.set(plungerX, 11, toWorldZ(table.plunger.restY));
     this.tableGroup.add(plungerHead);
 
-    // 18. 3D Flippers
+    // 19. 3D Flippers
     const flipperObjects = table.flippers.map((def) => {
       const f = makeFlipperGroup(def, theme);
       this.tableGroup.add(f.group);
@@ -872,6 +1278,8 @@ export class PinballRenderer3D {
       sideLeds,
       slingMats,
       bumperObjects,
+      upperBumperObjects,
+      beaconPivot: landmarkBuilt.beaconPivot,
       bashToyObj,
       discMesh,
       movingToyGrp,
@@ -884,11 +1292,13 @@ export class PinballRenderer3D {
       kickbackMat,
       centerPostMesh,
       plungerHead,
+      plungerRod,
+      plungerSpring,
       flipperObjects,
     };
   }
 
-  _syncBalls(state) {
+  _syncBallsAndTrails(state) {
     const activeIds = new Set(state.balls.map((b) => b.id));
     for (const [id, mesh] of this.ballMeshes.entries()) {
       if (!activeIds.has(id)) {
@@ -896,6 +1306,9 @@ export class PinballRenderer3D {
         this.ballMeshes.delete(id);
       }
     }
+
+    const trailPoints = [];
+    const trailColor = state.launch.celebrationTimer > 0 ? '#fde047' : state.table.machine.theme.accent;
 
     for (const ball of state.balls) {
       let mesh = this.ballMeshes.get(ball.id);
@@ -905,7 +1318,7 @@ export class PinballRenderer3D {
           color: '#f8fafc',
           metalness: 0.98,
           roughness: 0.06,
-          envMapIntensity: 1.7,
+          envMapIntensity: 1.75,
         });
         mesh = new THREE.Mesh(geo, mat);
         mesh.castShadow = true;
@@ -913,12 +1326,42 @@ export class PinballRenderer3D {
         this.ballMeshes.set(ball.id, mesh);
       }
       mesh.position.set(toWorldX(ball.x), ball.r + (ball.z || 0), toWorldZ(ball.y));
+
+      for (let i = 0; i < ball.trail.length; i += 1) {
+        trailPoints.push({
+          pt: ball.trail[i],
+          frac: (i + 1) / (ball.trail.length + 1),
+        });
+      }
+    }
+
+    while (this.trailPool.length < trailPoints.length) {
+      const m = new THREE.Mesh(
+        new THREE.SphereGeometry(7, 8, 8),
+        new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.35 })
+      );
+      this.dynamicGroup.add(m);
+      this.trailPool.push(m);
+    }
+
+    for (let i = 0; i < this.trailPool.length; i += 1) {
+      const m = this.trailPool[i];
+      if (i < trailPoints.length) {
+        const { pt, frac } = trailPoints[i];
+        m.visible = true;
+        m.position.set(toWorldX(pt.x), 11 + (pt.z || 0), toWorldZ(pt.y));
+        m.scale.setScalar(0.45 + frac * 0.65);
+        m.material.color.set(trailColor);
+        m.material.opacity = frac * 0.34;
+      } else {
+        m.visible = false;
+      }
     }
   }
 
   _syncParticles(state) {
     while (this.particlePool.length < state.particles.length) {
-      const geo = new THREE.SphereGeometry(3, 6, 6);
+      const geo = new THREE.SphereGeometry(3.2, 6, 6);
       const mat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
       const m = new THREE.Mesh(geo, mat);
       this.dynamicGroup.add(m);
@@ -949,14 +1392,24 @@ export class PinballRenderer3D {
     const { table, elapsed } = state;
     const theme = table.machine.theme;
 
-    // 1. Animated Side LEDs
-    const chaseSpeed = state.mode.active ? 16 : 6;
+    // 1. Animated Side LEDs (golden strobe wave during Perfect Launch celebration!)
+    const celebrating = state.launch && state.launch.celebrationTimer > 0;
+    const chaseSpeed = celebrating ? 22 : state.mode.active ? 16 : 6;
     for (const led of dyn.sideLeds) {
-      const on = Math.sin(elapsed * chaseSpeed - led.idx * 0.6) > -0.15;
-      led.mat.color.set(on ? (led.idx % 2 === 0 ? theme.accent : theme.gold) : '#1e293b');
+      const wave = Math.sin(elapsed * chaseSpeed - led.idx * 0.6);
+      if (celebrating) {
+        led.mat.color.set(wave > 0 ? '#fde047' : '#ffffff');
+      } else {
+        led.mat.color.set(wave > -0.15 ? (led.idx % 2 === 0 ? theme.accent : theme.gold) : '#1e293b');
+      }
     }
 
-    // 2. Flippers
+    // 2. Rotating Lighthouse Spotlight Cone (Pirate's Cove)
+    if (dyn.beaconPivot) {
+      dyn.beaconPivot.rotation.y = elapsed * 1.15;
+    }
+
+    // 3. Flippers
     for (let i = 0; i < table.flippers.length; i += 1) {
       const fState = state.flipperStates[i];
       const fObj = dyn.flipperObjects[i];
@@ -964,11 +1417,15 @@ export class PinballRenderer3D {
       fObj.rubberMat.emissiveIntensity = fState.active ? 1.1 : 0.25;
     }
 
-    // 3. Plunger
-    const plungerY = table.plunger.restY + state.plunger.pull * (table.plunger.maxPullY - table.plunger.restY);
+    // 4. 3D Compressing Coiled Plunger Spring & Rod
+    const pull = state.plunger.pull;
+    const plungerY = table.plunger.restY + pull * (table.plunger.maxPullY - table.plunger.restY);
     dyn.plungerHead.position.z = toWorldZ(plungerY);
+    dyn.plungerRod.position.z = toWorldZ(plungerY + 46);
+    dyn.plungerSpring.position.z = toWorldZ(plungerY + 6);
+    dyn.plungerSpring.scale.z = Math.max(0.28, 1 - pull * 0.65);
 
-    // 4. Bumpers + Dynamic Flash PointLight
+    // 5. Bumpers + Upper Deck Mini-Bumpers + Flash Light
     let anyFlash = false;
     for (let i = 0; i < dyn.bumperObjects.length; i += 1) {
       const flash = state.flashTimers.bumpers[i] > 0;
@@ -982,14 +1439,20 @@ export class PinballRenderer3D {
         this.bumperFlashLight.position.copy(bObj.grp.position).setY(80);
       }
     }
+    for (let i = 0; i < dyn.upperBumperObjects.length; i += 1) {
+      const flash = (state.flashTimers.upperBumpers[i] || 0) > 0;
+      const uObj = dyn.upperBumperObjects[i];
+      uObj.grp.scale.setScalar(flash ? 1.18 : 1.0);
+      uObj.capMat.emissiveIntensity = flash ? 1.8 : 0.45;
+    }
     this.bumperFlashLight.intensity = anyFlash ? 4.5 : 0;
 
-    // 5. Slingshot Flash
+    // 6. Slingshot Flash
     for (let i = 0; i < 2; i += 1) {
-      dyn.slingMats[i].emissiveIntensity = state.flashTimers.slings[i] > 0 ? 1.5 : 0.25;
+      dyn.slingMats[i].emissiveIntensity = state.flashTimers.slings[i] > 0 ? 1.5 : 0.3;
     }
 
-    // 6. Bash Toy (recoil & hinged lid open!)
+    // 7. Bash Toy (recoil & hinged lid)
     if (dyn.bashToyObj) {
       const bt = dyn.bashToyObj;
       const isOpen = state.bashToy.openTimer > 0;
@@ -999,7 +1462,7 @@ export class PinballRenderer3D {
       bt.grp.position.y = state.bashToy.recoil * 6;
     }
 
-    // 7. Spinning Disc & Spinners
+    // 8. Spinning Disc & Spinners
     if (dyn.discMesh) {
       dyn.discMesh.rotation.y = state.spinnerDisc.angle;
     }
@@ -1007,14 +1470,14 @@ export class PinballRenderer3D {
       dyn.spinnerMeshes[i].rotation.x = state.spinners[i].angle;
     }
 
-    // 8. Moving Toy
+    // 9. Moving Toy
     if (dyn.movingToyGrp && table.movingTarget) {
       const seg = getMovingTargetSegment(table.movingTarget, elapsed);
       dyn.movingToyGrp.position.x = toWorldX(seg.cx);
       dyn.movingToyGrp.scale.setScalar(state.flashTimers.movingTarget > 0 ? 1.15 : 1.0);
     }
 
-    // 9. Drop Targets & Right Targets
+    // 10. Drop Targets & Right Targets
     for (let i = 0; i < dyn.dropMeshes.length; i += 1) {
       dyn.dropMeshes[i].position.y = state.dropTargetsDown[i] ? -18 : 10;
     }
@@ -1026,26 +1489,26 @@ export class PinballRenderer3D {
       }
     }
 
-    // 10. Lamps & Pop-Up Center Save Post
+    // 11. Lamps & Pop-Up Center Save Post
     for (let i = 0; i < dyn.rolloverLamps.length; i += 1) {
       const lit = state.starLit[i] || state.flashTimers.rollovers[i] > 0;
-      dyn.rolloverLamps[i].emissiveIntensity = lit ? 1.8 : 0.15;
+      dyn.rolloverLamps[i].emissiveIntensity = lit ? 1.8 : 0.2;
     }
     for (let i = 0; i < 8; i += 1) {
       dyn.wheelLamps[i].emissiveIntensity = state.wheelWedges[i] ? 1.9 : 0.1;
     }
     dyn.saverMat.emissiveIntensity =
-      state.ballSaverTimer > 0 && (state.ballSaverTimer > 3 || Math.sin(elapsed * 16) > 0) ? 2.0 : 0.1;
-    dyn.kickbackMat.emissiveIntensity = state.kickbackLit ? 1.7 : 0.1;
+      state.ballSaverTimer > 0 && (state.ballSaverTimer > 3 || Math.sin(elapsed * 16) > 0) ? 2.0 : 0.12;
+    dyn.kickbackMat.emissiveIntensity = state.kickbackLit ? 1.7 : 0.12;
 
     const targetPostY = state.centerPostTimer > 0 ? 12 : -16;
     dyn.centerPostMesh.position.y += (targetPostY - dyn.centerPostMesh.position.y) * 0.25;
 
-    // 11. Balls & Particles
-    this._syncBalls(state);
+    // 12. Balls, Trails & Particles
+    this._syncBallsAndTrails(state);
     this._syncParticles(state);
 
-    // 12. Camera Blending (Playable <-> Smooth 3D Slow-Mo Cinematic) + Nudge Shake
+    // 13. Camera Blending (Playable <-> Launch Zoom <-> Short Micro-Moments <-> Hero Cinematics)
     const shakeX = state.nudge.shakeX * 0.6;
     const shakeZ = state.nudge.shakeY * 0.6;
 

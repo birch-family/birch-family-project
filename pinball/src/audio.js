@@ -131,6 +131,22 @@ export class PinballAudio {
         case 'plungerLaunch':
           this.playTone(130, 0.16, 'sawtooth', 0.12, 340);
           break;
+        case 'launchPullStart':
+          this.playTone(180, 0.24, 'triangle', 0.1, 95);
+          break;
+        case 'perfectLaunch':
+          [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, idx) => {
+            this.playTone(f, 0.22, 'triangle', 0.14, null, idx * 0.045);
+          });
+          this.playTone(150, 0.22, 'sawtooth', 0.15, 420);
+          break;
+        case 'greatLaunch':
+          this.playTone(440, 0.14, 'triangle', 0.12, 660);
+          this.playTone(140, 0.16, 'sawtooth', 0.12, 340);
+          break;
+        case 'wildLaunch':
+          this.playTone(115, 0.18, 'sawtooth', 0.12, 220);
+          break;
         case 'ballSaved':
           this.playTone(392, 0.12, 'sine', 0.13, 784);
           this.playTone(784, 0.18, 'sine', 0.13, 1046, 0.1);
