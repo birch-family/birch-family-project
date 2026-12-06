@@ -24,51 +24,47 @@ function buildArcSegments(cx, cy, rx, ry, startAngle, endAngle, steps, thickness
   return segments;
 }
 
+function buildRampMetrics(rampDef) {
+  const pts = rampDef.path;
+  const segLengths = [];
+  let totalLength = 0;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    segLengths.push(len);
+    totalLength += len;
+  }
+  return { ...rampDef, segLengths, totalLength };
+}
+
 /**
  * Builds the static and interactive geometry for the requested pinball machine.
  * Playfield space is 480x820; plunger lane is x = 424..468.
  */
-export function createTableDefinition(machineId = 'starlight') {
+export function createTableDefinition(machineId = 'pirate') {
   const machine = getMachineById(machineId);
 
   const walls = [
-    // Outer top dome arch (right plunger top at 468,205 -> top 242,27 -> left 16,205)
     ...buildArcSegments(242, 205, 226, 178, 0, -Math.PI, 28, 5),
-
-    // Right outer wall (plunger lane exterior)
     { x1: 468, y1: 205, x2: 468, y2: 785, r: 5, restitution: 0.45 },
-    // Plunger lane floor
     { x1: 424, y1: 785, x2: 468, y2: 785, r: 5, restitution: 0.3 },
-
-    // Plunger inner divider wall (leaves top opening y = 98..195 for ball exit)
     { x1: 424, y1: 195, x2: 424, y2: 785, r: 4, restitution: 0.5 },
-
-    // Left outer wall
     { x1: 16, y1: 205, x2: 16, y2: 675, r: 5, restitution: 0.5 },
 
-    // Bottom left & right apron funnels into the drain
     { x1: 16, y1: 675, x2: 130, y2: 775, r: 5, restitution: 0.4 },
     { x1: 130, y1: 775, x2: 165, y2: 816, r: 5, restitution: 0.35 },
     { x1: 424, y1: 675, x2: 310, y2: 775, r: 5, restitution: 0.4 },
     { x1: 310, y1: 775, x2: 275, y2: 816, r: 5, restitution: 0.35 },
 
-    // Left Outlane / Inlane divider & funnel rail to Left Flipper
     { x1: 56, y1: 560, x2: 56, y2: 668, r: 4, restitution: 0.5 },
     { x1: 56, y1: 668, x2: 124, y2: 711, r: 4, restitution: 0.42 },
-
-    // Right Outlane / Inlane divider & funnel rail to Right Flipper
     { x1: 384, y1: 560, x2: 384, y2: 668, r: 4, restitution: 0.5 },
     { x1: 384, y1: 668, x2: 316, y2: 711, r: 4, restitution: 0.42 },
 
-    // Left Slingshot passive sides
     { x1: 98, y1: 540, x2: 98, y2: 634, r: 4, restitution: 0.55 },
     { x1: 98, y1: 634, x2: 150, y2: 658, r: 4, restitution: 0.55 },
-
-    // Right Slingshot passive sides
     { x1: 342, y1: 540, x2: 342, y2: 634, r: 4, restitution: 0.55 },
     { x1: 342, y1: 634, x2: 290, y2: 658, r: 4, restitution: 0.55 },
 
-    // Top 4 Rollover Lane Fins
     { x1: 132, y1: 112, x2: 132, y2: 154, r: 4, restitution: 0.5 },
     { x1: 176, y1: 104, x2: 176, y2: 154, r: 4, restitution: 0.5 },
     { x1: 220, y1: 102, x2: 220, y2: 154, r: 4, restitution: 0.5 },
@@ -76,7 +72,6 @@ export function createTableDefinition(machineId = 'starlight') {
     { x1: 308, y1: 112, x2: 308, y2: 154, r: 4, restitution: 0.5 },
   ];
 
-  // Optional left target backing wedge
   if (machine.useLeftDropBank) {
     walls.push(
       { x1: 16, y1: 325, x2: 48, y2: 445, r: 4, restitution: 0.55 },
@@ -84,7 +79,6 @@ export function createTableDefinition(machineId = 'starlight') {
     );
   }
 
-  // Optional right target backing wedge
   if (machine.useRightTargetBank) {
     walls.push(
       { x1: 424, y1: 325, x2: 392, y2: 445, r: 4, restitution: 0.55 },
@@ -92,21 +86,13 @@ export function createTableDefinition(machineId = 'starlight') {
     );
   }
 
-  // Optional upper mini-flipper feed rail
   if (machine.upperFlipper && machine.upperFlipper.feedRail) {
     const fr = machine.upperFlipper.feedRail;
     walls.push({ x1: fr.x1, y1: fr.y1, x2: fr.x2, y2: fr.y2, r: 4, restitution: 0.4 });
   }
 
   const oneWayGates = [
-    {
-      x1: 424,
-      y1: 98,
-      x2: 424,
-      y2: 195,
-      r: 3,
-      blockSide: 'left',
-    },
+    { x1: 424, y1: 98, x2: 424, y2: 195, r: 3, blockSide: 'left' },
   ];
 
   const posts = [
@@ -178,6 +164,8 @@ export function createTableDefinition(machineId = 'starlight') {
   ];
 
   const scoop = { ...machine.scoop };
+  const ramps = (machine.ramps || []).map(buildRampMetrics);
+  const movingTarget = machine.movingTarget ? { ...machine.movingTarget } : null;
 
   const flippers = [
     {
@@ -220,6 +208,9 @@ export function createTableDefinition(machineId = 'starlight') {
     rightTargets,
     spinners,
     scoop,
+    ramps,
+    movingTarget,
+    centerPost: { x: 220, y: 766, r: 9, restitution: 0.78 },
     flippers,
     plunger: {
       x: 446,

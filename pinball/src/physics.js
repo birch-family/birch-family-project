@@ -33,16 +33,35 @@ export function createBall(x, y, vx = 0, vy = 0, inPlayfield = false) {
     vy,
     r: BALL_RADIUS,
     inPlayfield,
+    layer: 'ground', // 'ground' | 'ramp'
+    rampId: null,
+    rampDist: 0,
+    rampCooldown: 0,
     stuckTimer: 0,
     scoopHoldTimer: 0,
     scoopCooldown: 0,
+    movingTargetCooldown: 0,
     rolloverCooldowns: [0, 0, 0, 0],
     spinnerCooldowns: [0, 0],
     trail: [],
   };
 }
 
-export function createGameState(tableOrMachineId = 'starlight') {
+export function getMovingTargetSegment(movingTarget, elapsed) {
+  if (!movingTarget) return null;
+  const cx = movingTarget.baseX + Math.sin(elapsed * movingTarget.speed) * movingTarget.ampX;
+  return {
+    cx,
+    cy: movingTarget.y,
+    x1: cx - movingTarget.halfWidth,
+    y1: movingTarget.y,
+    x2: cx + movingTarget.halfWidth,
+    y2: movingTarget.y,
+    r: movingTarget.r,
+  };
+}
+
+export function createGameState(tableOrMachineId = 'pirate') {
   const table =
     typeof tableOrMachineId === 'string'
       ? createTableDefinition(tableOrMachineId)
@@ -57,9 +76,11 @@ export function createGameState(tableOrMachineId = 'starlight') {
     active: false,
   }));
 
+  const mg = table.machine.minigame;
+
   return {
     table,
-    machineId: table.machine ? table.machine.id : 'starlight',
+    machineId: table.machine ? table.machine.id : 'pirate',
     phase: 'ready', // 'ready' | 'playing' | 'bonus' | 'gameover'
     score: 0,
     bonusBank: 0,
@@ -85,12 +106,45 @@ export function createGameState(tableOrMachineId = 'starlight') {
     dropTargetsDown: [false, false, false],
     dropResetTimer: 0,
     rightTargetsLit: [false, false, false],
+    rightResetTimer: 0,
     multiballReady: false,
     skillShotReady: false,
     skillShotTimer: 0,
     ballSaverTimer: 0,
+    centerPostTimer: 0,
     bonusTimer: 0,
     lastBonusAward: 0,
+    rampCharge: 0,
+    rampComboTimer: 0,
+    rampStreak: 0,
+    mode: {
+      active: false,
+      id: mg.id,
+      name: mg.name,
+      progress: 0,
+      goal: mg.goal,
+      unit: mg.unit,
+      timeLeft: 0,
+      duration: mg.duration,
+      reward: mg.reward,
+      completedCount: 0,
+      nodesLit: [false, false, false, false],
+    },
+    stats: {
+      ramps: 0,
+      targets: 0,
+      bumpers: 0,
+      toyHits: 0,
+      modesWon: 0,
+      maxCombo: 0,
+      pointsBySource: {
+        bumpers: 0,
+        ramps: 0,
+        targets: 0,
+        modes: 0,
+        skill: 0,
+      },
+    },
     nudge: {
       heat: 0,
       warned: false,
@@ -105,6 +159,7 @@ export function createGameState(tableOrMachineId = 'starlight') {
       dropTargets: [0, 0, 0],
       rightTargets: [0, 0, 0],
       scoop: 0,
+      movingTarget: 0,
       rollovers: [0, 0, 0, 0],
     },
     spinners: [
@@ -115,7 +170,7 @@ export function createGameState(tableOrMachineId = 'starlight') {
     particles: [],
     callout: {
       text: `${(table.machine ? table.machine.name : 'PINBALL').toUpperCase()}`,
-      subtext: 'PULL PLUNGER TO LAUNCH!',
+      subtext: mg.triggerDesc,
       timer: 4,
     },
     events: [],
@@ -132,7 +187,7 @@ export function startNewGame(stateOrMachineId) {
   fresh.phase = 'playing';
   fresh.callout = {
     text: `${table.machine.name.toUpperCase()} — BALL 1`,
-    subtext: 'HOLD SPACE OR PULL PLUNGER',
+    subtext: table.machine.minigame.triggerDesc,
     timer: 3.5,
   };
   return fresh;
@@ -160,10 +215,13 @@ function setCallout(state, text, subtext = '', duration = 2.6) {
   state.callout = { text, subtext, timer: duration };
 }
 
-function addScore(state, basePoints, x, y, color = '#fde047', labelPrefix = '') {
+function addScore(state, basePoints, x, y, color = '#fde047', labelPrefix = '', source = 'targets') {
   const pts = Math.round(basePoints * state.multiplier);
   state.score += pts;
   state.bonusBank += Math.round(basePoints * 0.25);
+  if (state.stats.pointsBySource[source] !== undefined) {
+    state.stats.pointsBySource[source] += pts;
+  }
 
   const threshold = (state.extraBallsEarned + 1) * SCORES.EXTRA_BALL_SCORE;
   if (state.score >= threshold) {
@@ -203,6 +261,58 @@ function spawnParticles(state, x, y, color, count = 10, rng = Math.random) {
   }
 }
 
+export function startMinigame(state, rng = Math.random) {
+  if (state.mode.active) return false;
+  state.mode.active = true;
+  state.mode.progress = 0;
+  state.mode.timeLeft = state.mode.duration;
+  state.mode.nodesLit = [false, false, false, false];
+  state.rampCharge = 0;
+  state.centerPostTimer = Math.max(state.centerPostTimer, 16);
+
+  setCallout(state, `${state.mode.name} STARTED!`, `CENTER SAVE POST UP!`, 3.4);
+  spawnParticles(state, 220, 320, state.table.machine.theme.gold, 24, rng);
+  state.events.push({ type: 'modeStart', id: state.mode.id });
+  return true;
+}
+
+function advanceMinigame(state, eventKind, amount = 1, x = 220, y = 260, rng = Math.random) {
+  if (!state.mode.active) return;
+
+  if (state.mode.id === 'virus_purge') {
+    // 4 nodes: 0=rollover, 1=left ramp, 2=right ramp, 3=bumper/toy
+    let nodeIdx = -1;
+    if (eventKind === 'rollover') nodeIdx = 0;
+    else if (eventKind === 'ramp_0') nodeIdx = 1;
+    else if (eventKind === 'ramp_1') nodeIdx = 2;
+    else if (eventKind === 'bumper' || eventKind === 'toy' || eventKind === 'target') nodeIdx = 3;
+
+    if (nodeIdx >= 0 && !state.mode.nodesLit[nodeIdx]) {
+      state.mode.nodesLit[nodeIdx] = true;
+      state.mode.progress = state.mode.nodesLit.filter(Boolean).length;
+      addScore(state, 1500, x, y - 16, '#22d3ee', 'NODE ', 'modes');
+    }
+  } else if (state.mode.id === 'cannon_frenzy') {
+    if (eventKind === 'toy' || eventKind === 'bumper' || eventKind === 'ramp_0' || eventKind === 'target') {
+      state.mode.progress = Math.min(state.mode.goal, state.mode.progress + amount);
+      addScore(state, 1200, x, y - 16, '#f59e0b', 'CANNON ', 'modes');
+    }
+  } else if (state.mode.id === 'summit_rush') {
+    state.mode.progress = Math.min(state.mode.goal, state.mode.progress + amount);
+    addScore(state, Math.round(amount * 0.4), x, y - 16, '#e6be5a', 'CLIMB ', 'modes');
+  }
+
+  if (state.mode.progress >= state.mode.goal) {
+    state.mode.active = false;
+    state.mode.completedCount += 1;
+    state.stats.modesWon += 1;
+    const rewardPts = addScore(state, state.mode.reward, 220, 260, '#fde047', 'JACKPOT ', 'modes');
+    setCallout(state, `${state.mode.name} CLEARED!`, `+${rewardPts.toLocaleString()} JACKPOT!`, 3.6);
+    spawnParticles(state, 220, 260, '#fde047', 30, rng);
+    state.events.push({ type: 'modeComplete', id: state.mode.id });
+  }
+}
+
 export function triggerNudge(state, dirX = 0, dirY = -1, rng = Math.random) {
   if (state.phase !== 'playing' || state.nudge.tilted) return false;
 
@@ -212,7 +322,7 @@ export function triggerNudge(state, dirX = 0, dirY = -1, rng = Math.random) {
   state.nudge.shakeTimer = 0.22;
 
   for (const ball of state.balls) {
-    if (ball.inPlayfield && ball.scoopHoldTimer <= 0) {
+    if (ball.inPlayfield && ball.scoopHoldTimer <= 0 && ball.layer === 'ground') {
       ball.vx += dirX * NUDGE_IMPULSE_X + (rng() - 0.5) * 30;
       ball.vy += dirY * NUDGE_IMPULSE_Y;
     }
@@ -411,6 +521,52 @@ function updateFlippers(state, input, subDt) {
   }
 }
 
+function sampleRampPoint(ramp, dist) {
+  let remaining = Math.max(0, Math.min(ramp.totalLength, dist));
+  for (let i = 0; i < ramp.segLengths.length; i += 1) {
+    const segLen = ramp.segLengths[i];
+    if (remaining <= segLen || i === ramp.segLengths.length - 1) {
+      const t = segLen > 0 ? remaining / segLen : 0;
+      const a = ramp.path[i];
+      const b = ramp.path[i + 1];
+      return {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+      };
+    }
+    remaining -= segLen;
+  }
+  return ramp.path[ramp.path.length - 1];
+}
+
+function stepRampBall(state, ball, subDt) {
+  const ramp = state.table.ramps.find((r) => r.id === ball.rampId);
+  if (!ramp) {
+    ball.layer = 'ground';
+    return;
+  }
+
+  ball.rampDist += ramp.speed * subDt;
+  if (ball.rampDist >= ramp.totalLength) {
+    const endPt = ramp.path[ramp.path.length - 1];
+    ball.x = endPt.x;
+    ball.y = endPt.y;
+    ball.vx = ramp.exitVx;
+    ball.vy = ramp.exitVy;
+    ball.layer = 'ground';
+    ball.rampId = null;
+    ball.rampDist = 0;
+    ball.rampCooldown = 0.6;
+    return;
+  }
+
+  const pos = sampleRampPoint(ramp, ball.rampDist);
+  ball.x = pos.x;
+  ball.y = pos.y;
+  ball.vx = 0;
+  ball.vy = 0;
+}
+
 function handlePlayfieldTriggers(state, ball, rng) {
   const { table } = state;
   const saverSeconds = table.machine ? table.machine.ballSaverSeconds : BALL_SAVER_DURATION;
@@ -427,6 +583,57 @@ function handlePlayfieldTriggers(state, ball, rng) {
     }
   }
 
+  // Elevated Wireform Ramp Entry Gates
+  if (ball.rampCooldown <= 0 && !state.nudge.tilted) {
+    for (let rIdx = 0; rIdx < table.ramps.length; rIdx += 1) {
+      const ramp = table.ramps[rIdx];
+      const dist = Math.hypot(ball.x - ramp.entry.x, ball.y - ramp.entry.y);
+      if (dist <= ramp.entry.r && ball.vy <= ramp.entry.minVy) {
+        ball.layer = 'ramp';
+        ball.rampId = ramp.id;
+        ball.rampDist = 0;
+        state.stats.ramps += 1;
+
+        // Ramp Combo Streak!
+        if (state.rampComboTimer > 0) {
+          state.rampStreak += 1;
+        } else {
+          state.rampStreak = 1;
+        }
+        state.rampComboTimer = 6.0;
+        state.stats.maxCombo = Math.max(state.stats.maxCombo, state.rampStreak);
+
+        const basePts = state.rampStreak > 1 ? SCORES.RAMP_COMBO : SCORES.RAMP_BASE;
+        addScore(
+          state,
+          basePts,
+          ramp.entry.x,
+          ramp.entry.y - 16,
+          ramp.color,
+          state.rampStreak > 1 ? `${state.rampStreak}X COMBO ` : `${ramp.name} `,
+          'ramps'
+        );
+        spawnParticles(state, ramp.entry.x, ramp.entry.y, ramp.color, 16, rng);
+        state.events.push({ type: 'ramp', index: rIdx });
+
+        if (!state.mode.active) {
+          state.rampCharge += 1;
+          if (state.rampCharge >= 2) {
+            startMinigame(state, rng);
+          } else {
+            setCallout(state, `${ramp.name}!`, `1 MORE RAMP FOR ${state.mode.name}!`, 2.2);
+          }
+        } else {
+          advanceMinigame(state, `ramp_${rIdx}`, rIdx === 0 ? 1 : 2500, ramp.entry.x, ramp.entry.y, rng);
+          if (state.mode.id === 'summit_rush' && state.mode.active) {
+            // Summit rush already awarded inside advanceMinigame; avoid double if amount != 2500
+          }
+        }
+        return;
+      }
+    }
+  }
+
   // Top 4 Rollovers
   for (let i = 0; i < table.rollovers.length; i += 1) {
     if (ball.rolloverCooldowns[i] > 0) continue;
@@ -440,21 +647,23 @@ function handlePlayfieldTriggers(state, ball, rng) {
 
       if (state.skillShotReady) {
         state.skillShotReady = false;
-        addScore(state, SCORES.SKILL_SHOT, ro.x, ro.y, '#38bdf8', 'SKILL SHOT ');
+        addScore(state, SCORES.SKILL_SHOT, ro.x, ro.y, '#38bdf8', 'SKILL SHOT ', 'skill');
         setCallout(state, 'SKILL SHOT!', `+${(SCORES.SKILL_SHOT * state.multiplier).toLocaleString()}`, 2.4);
         spawnParticles(state, ro.x, ro.y, '#38bdf8', 16, rng);
         state.events.push({ type: 'skillShot' });
       } else {
-        addScore(state, wasLit ? SCORES.ROLLOVER_LIT : SCORES.ROLLOVER_NEW, ro.x, ro.y, '#a7f3d0');
+        addScore(state, wasLit ? SCORES.ROLLOVER_LIT : SCORES.ROLLOVER_NEW, ro.x, ro.y, '#a7f3d0', '', 'targets');
         state.events.push({ type: 'rollover', index: i });
       }
+
+      advanceMinigame(state, 'rollover', 500, ro.x, ro.y, rng);
 
       if (state.starLit.every(Boolean)) {
         state.starLit = [false, false, false, false];
         if (state.multiplier === 1) state.multiplier = 2;
         else if (state.multiplier === 2) state.multiplier = 3;
         else if (state.multiplier === 3) state.multiplier = 5;
-        addScore(state, SCORES.STAR_COMPLETE, 220, 140, '#fde047', `${laneName} `);
+        addScore(state, SCORES.STAR_COMPLETE, 220, 140, '#fde047', `${laneName} `, 'targets');
         setCallout(state, `${state.multiplier}X MULTIPLIER!`, `${laneName} LANES COMPLETE`, 2.8);
         spawnParticles(state, 220, 132, '#fde047', 22, rng);
         state.events.push({ type: 'multiplierUp', multiplier: state.multiplier });
@@ -496,13 +705,14 @@ function handlePlayfieldTriggers(state, ball, rng) {
 
       if (state.skillShotReady) {
         state.skillShotReady = false;
-        addScore(state, SCORES.SKILL_SHOT, sc.x, sc.y - 16, '#38bdf8', 'SKILL ');
+        addScore(state, SCORES.SKILL_SHOT, sc.x, sc.y - 16, '#38bdf8', 'SKILL ', 'skill');
       }
 
       if (state.multiballReady && state.balls.length === 1) {
         state.multiballReady = false;
-        addScore(state, SCORES.SCOOP_MULTIBALL, sc.x, sc.y, '#f43f5e', 'MULTIBALL ');
-        setCallout(state, 'MULTIBALL FRENZY!', '2 BALLS IN PLAY — DOUBLE CHAOS!', 3.6);
+        state.centerPostTimer = Math.max(state.centerPostTimer, 18);
+        addScore(state, SCORES.SCOOP_MULTIBALL, sc.x, sc.y, '#f43f5e', 'MULTIBALL ', 'modes');
+        setCallout(state, 'MULTIBALL FRENZY!', '2 BALLS + CENTER SAVE POST UP!', 3.6);
         spawnParticles(state, sc.x, sc.y, '#f43f5e', 28, rng);
         state.events.push({ type: 'multiball' });
 
@@ -517,10 +727,14 @@ function handlePlayfieldTriggers(state, ball, rng) {
         state.balls.push(extra);
         state.ballSaverTimer = Math.max(state.ballSaverTimer, 8.0);
       } else {
-        addScore(state, SCORES.SCOOP_HIT, sc.x, sc.y, '#fde047', `${sc.label} `);
-        setCallout(state, `${sc.label} SCOOP BONUS!`, 'DROP TARGETS FOR MULTIBALL', 2.4);
+        addScore(state, SCORES.SCOOP_HIT, sc.x, sc.y, '#fde047', `${sc.label} `, 'modes');
+        if (!state.mode.active && state.rampCharge >= 1) {
+          startMinigame(state, rng);
+        } else {
+          setCallout(state, `${sc.label} SCOOP BONUS!`, 'SHOOT RAMPS & TARGETS!', 2.4);
+          state.events.push({ type: 'scoop' });
+        }
         spawnParticles(state, sc.x, sc.y, '#fde047', 16, rng);
-        state.events.push({ type: 'scoop' });
       }
     }
   }
@@ -532,6 +746,7 @@ function handleBallToBallCollisions(balls) {
       const a = balls[i];
       const b = balls[j];
       if (a.scoopHoldTimer > 0 || b.scoopHoldTimer > 0) continue;
+      if (a.layer !== 'ground' || b.layer !== 'ground') continue;
 
       const dx = b.x - a.x;
       const dy = b.y - a.y;
@@ -574,6 +789,8 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
     table.plunger.restY +
     state.plunger.pull * (table.plunger.maxPullY - table.plunger.restY);
 
+  const movingSeg = getMovingTargetSegment(table.movingTarget, state.elapsed);
+
   for (const ball of state.balls) {
     if (ball.scoopHoldTimer > 0) {
       ball.scoopHoldTimer -= subDt;
@@ -586,6 +803,11 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
         ball.vy = Math.sin(kickAngle) * kickSpeed;
         state.events.push({ type: 'scoopEject' });
       }
+      continue;
+    }
+
+    if (ball.layer === 'ramp') {
+      stepRampBall(state, ball, subDt);
       continue;
     }
 
@@ -602,7 +824,37 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
       ball.vx *= 0.92;
     }
 
-    // Check flush-mounted drop & standup targets BEFORE backing walls
+    // Moving Dynamic Toy Target
+    if (movingSeg && ball.movingTargetCooldown <= 0) {
+      const hit = resolveSegmentCollision(
+        ball,
+        movingSeg.x1,
+        movingSeg.y1,
+        movingSeg.x2,
+        movingSeg.y2,
+        movingSeg.r,
+        0.9
+      );
+      if (hit && !state.nudge.tilted) {
+        ball.movingTargetCooldown = 0.18;
+        state.flashTimers.movingTarget = 0.28;
+        state.stats.toyHits += 1;
+        addScore(
+          state,
+          SCORES.MOVING_TARGET,
+          hit.cx,
+          hit.cy - 10,
+          table.movingTarget.color,
+          `${table.movingTarget.label} `,
+          'targets'
+        );
+        spawnParticles(state, hit.cx, hit.cy, table.movingTarget.color, 14, rng);
+        state.events.push({ type: 'dropTarget', index: 0 });
+        advanceMinigame(state, 'toy', state.mode.id === 'summit_rush' ? 1500 : 1, hit.cx, hit.cy, rng);
+      }
+    }
+
+    // Flush-mounted drop & standup targets BEFORE backing walls
     for (let i = 0; i < table.dropTargets.length; i += 1) {
       if (state.dropTargetsDown[i]) continue;
       const dtgt = table.dropTargets[i];
@@ -611,33 +863,41 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
         state.dropTargetsDown[i] = true;
         state.flashTimers.dropTargets[i] = 0.3;
         state.skillShotReady = false;
-        addScore(state, SCORES.DROP_TARGET, hit.cx + 12, hit.cy, '#22d3ee', 'DROP ');
+        state.stats.targets += 1;
+        addScore(state, SCORES.DROP_TARGET, hit.cx + 12, hit.cy, '#22d3ee', 'DROP ', 'targets');
         spawnParticles(state, hit.cx, hit.cy, '#22d3ee', 12, rng);
         state.events.push({ type: 'dropTarget', index: i });
+        advanceMinigame(state, 'target', state.mode.id === 'summit_rush' ? 1200 : 1, hit.cx, hit.cy, rng);
 
         if (state.dropTargetsDown.every(Boolean)) {
           state.multiballReady = true;
           state.dropResetTimer = 1.3;
-          addScore(state, SCORES.DROP_BANK_COMPLETE, 68, 388, '#f43f5e', 'BANK ');
+          addScore(state, SCORES.DROP_BANK_COMPLETE, 68, 388, '#f43f5e', 'BANK ', 'targets');
           setCallout(state, 'MULTIBALL LIT!', `SHOOT ${table.scoop.label} SCOOP!`, 3.2);
           state.events.push({ type: 'bankComplete' });
+          if (state.machineId === 'cybergrid' && !state.mode.active) {
+            startMinigame(state, rng);
+          }
         }
       }
     }
 
     for (let i = 0; i < table.rightTargets.length; i += 1) {
+      if (table.machine.rightBankIsDrop && state.rightTargetsLit[i]) continue;
       const rt = table.rightTargets[i];
       const hit = resolveSegmentCollision(ball, rt.x1, rt.y1, rt.x2, rt.y2, rt.r, 0.72);
       if (hit && !state.nudge.tilted) {
         state.rightTargetsLit[i] = true;
         state.flashTimers.rightTargets[i] = 0.3;
         state.skillShotReady = false;
-        addScore(state, SCORES.RIGHT_TARGET, hit.cx - 18, hit.cy, '#a855f7');
+        state.stats.targets += 1;
+        addScore(state, SCORES.RIGHT_TARGET, hit.cx - 18, hit.cy, '#a855f7', '', 'targets');
         spawnParticles(state, hit.cx, hit.cy, '#a855f7', 10, rng);
         state.events.push({ type: 'rightTarget', index: i });
+        advanceMinigame(state, 'target', state.mode.id === 'summit_rush' ? 1200 : 1, hit.cx, hit.cy, rng);
 
         if (state.rightTargetsLit.every(Boolean)) {
-          state.rightTargetsLit = [false, false, false];
+          state.rightResetTimer = 1.2;
           state.ballSaverTimer = Math.max(state.ballSaverTimer, saverSeconds);
           if (table.dropTargets.length === 0) {
             state.multiballReady = true;
@@ -645,7 +905,7 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
           } else {
             setCallout(state, 'BALL SAVER ACTIVE!', `${saverSeconds} SECONDS PROTECTION`, 2.6);
           }
-          addScore(state, SCORES.RIGHT_BANK_COMPLETE, 376, 388, '#34d399', 'SAVER ');
+          addScore(state, SCORES.RIGHT_BANK_COMPLETE, 376, 388, '#34d399', 'SAVER ', 'targets');
           state.events.push({ type: 'ballSaverLit' });
         }
       }
@@ -665,6 +925,17 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
       resolveCircleCollision(ball, post.x, post.y, post.r, post.restitution);
     }
 
+    // Pop-up Center Save Post when active
+    if (state.centerPostTimer > 0 && table.centerPost) {
+      resolveCircleCollision(
+        ball,
+        table.centerPost.x,
+        table.centerPost.y,
+        table.centerPost.r,
+        table.centerPost.restitution
+      );
+    }
+
     for (let i = 0; i < table.slingshots.length; i += 1) {
       const sl = table.slingshots[i];
       const hit = resolveSegmentCollision(ball, sl.x1, sl.y1, sl.x2, sl.y2, sl.r, 0.75);
@@ -674,7 +945,7 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
           ball.vx = sl.normalX * sl.kickSpeed + (rng() - 0.5) * 60;
           ball.vy = sl.normalY * sl.kickSpeed - 60;
           state.flashTimers.slings[i] = 0.22;
-          addScore(state, SCORES.SLINGSHOT, hit.cx, hit.cy, '#fb7185');
+          addScore(state, SCORES.SLINGSHOT, hit.cx, hit.cy, '#fb7185', '', 'targets');
           spawnParticles(state, hit.cx, hit.cy, '#fb7185', 8, rng);
           state.events.push({ type: 'slingshot', index: i });
         }
@@ -688,13 +959,14 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
       if (hit && !state.nudge.tilted) {
         state.flashTimers.bumpers[i] = 0.22;
         state.skillShotReady = false;
-        addScore(state, SCORES.BUMPER, b.x, b.y - b.r, b.color);
+        state.stats.bumpers += 1;
+        addScore(state, SCORES.BUMPER, b.x, b.y - b.r, b.color, '', 'bumpers');
         spawnParticles(state, b.x + hit.nx * b.r, b.y + hit.ny * b.r, b.color, 10, rng);
         state.events.push({ type: 'bumper', index: i });
+        advanceMinigame(state, 'bumper', state.mode.id === 'summit_rush' ? 600 : 1, b.x, b.y, rng);
       }
     }
 
-    // All flippers (2 main + optional upper mini-flipper)
     for (let i = 0; i < table.flippers.length; i += 1) {
       resolveFlipperCollision(ball, table.flippers[i], state.flipperStates[i]);
     }
@@ -781,6 +1053,12 @@ function advanceAfterBonus(state) {
   state.rightTargetsLit = [false, false, false];
   state.multiballReady = false;
   state.skillShotReady = false;
+  state.centerPostTimer = 0;
+  state.mode.active = false;
+  state.mode.timeLeft = 0;
+  state.rampCharge = 0;
+  state.rampStreak = 0;
+  state.rampComboTimer = 0;
 
   if (state.extraBallsRemaining > 0) {
     state.extraBallsRemaining -= 1;
@@ -796,7 +1074,7 @@ function advanceAfterBonus(state) {
     const nextBall = createBall(state.table.plunger.x, state.table.plunger.restY - BALL_RADIUS, 0, 0, false);
     state.balls = [nextBall];
     state.phase = 'playing';
-    setCallout(state, `BALL ${state.ballNumber} — READY!`, 'PULL PLUNGER TO LAUNCH', 3.0);
+    setCallout(state, `BALL ${state.ballNumber} — READY!`, state.table.machine.minigame.triggerDesc, 3.0);
   } else {
     state.phase = 'gameover';
     state.balls = [];
@@ -805,10 +1083,6 @@ function advanceAfterBonus(state) {
   }
 }
 
-/**
- * Advances game state by dt seconds.
- * input = { left: boolean, right: boolean, plunger: boolean }
- */
 export function stepGame(state, input, dt, rng = Math.random) {
   state.events = [];
   const clampedDt = Math.min(dt, 0.05);
@@ -830,6 +1104,7 @@ export function stepGame(state, input, dt, rng = Math.random) {
     state.flashTimers.rollovers[i] = Math.max(0, state.flashTimers.rollovers[i] - clampedDt);
   }
   state.flashTimers.scoop = Math.max(0, state.flashTimers.scoop - clampedDt);
+  state.flashTimers.movingTarget = Math.max(0, state.flashTimers.movingTarget - clampedDt);
 
   state.popups = state.popups
     .map((p) => ({ ...p, y: p.y - 26 * clampedDt, life: p.life - clampedDt }))
@@ -870,19 +1145,31 @@ export function stepGame(state, input, dt, rng = Math.random) {
     return state;
   }
 
-  if (state.ballSaverTimer > 0) {
-    state.ballSaverTimer = Math.max(0, state.ballSaverTimer - clampedDt);
+  if (state.ballSaverTimer > 0) state.ballSaverTimer = Math.max(0, state.ballSaverTimer - clampedDt);
+  if (state.centerPostTimer > 0) state.centerPostTimer = Math.max(0, state.centerPostTimer - clampedDt);
+  if (state.rampComboTimer > 0) {
+    state.rampComboTimer = Math.max(0, state.rampComboTimer - clampedDt);
+    if (state.rampComboTimer === 0) state.rampStreak = 0;
   }
   if (state.skillShotReady) {
     state.skillShotTimer -= clampedDt;
-    if (state.skillShotTimer <= 0) {
-      state.skillShotReady = false;
-    }
+    if (state.skillShotTimer <= 0) state.skillShotReady = false;
   }
   if (state.dropResetTimer > 0) {
     state.dropResetTimer -= clampedDt;
-    if (state.dropResetTimer <= 0) {
-      state.dropTargetsDown = [false, false, false];
+    if (state.dropResetTimer <= 0) state.dropTargetsDown = [false, false, false];
+  }
+  if (state.rightResetTimer > 0) {
+    state.rightResetTimer -= clampedDt;
+    if (state.rightResetTimer <= 0) state.rightTargetsLit = [false, false, false];
+  }
+
+  if (state.mode.active) {
+    state.mode.timeLeft = Math.max(0, state.mode.timeLeft - clampedDt);
+    if (state.mode.timeLeft === 0) {
+      state.mode.active = false;
+      setCallout(state, `${state.mode.name} ENDED`, 'SHOOT RAMPS TO TRY AGAIN!', 2.4);
+      state.events.push({ type: 'modeTimeout' });
     }
   }
 
@@ -895,7 +1182,10 @@ export function stepGame(state, input, dt, rng = Math.random) {
       while (sp.accum >= Math.PI) {
         sp.accum -= Math.PI;
         const loc = state.table.spinners[i];
-        addScore(state, SCORES.SPINNER_TICK, loc.cx, loc.cy - 14, '#38bdf8');
+        addScore(state, SCORES.SPINNER_TICK, loc.cx, loc.cy - 14, '#38bdf8', '', 'targets');
+        if (state.mode.active && state.mode.id === 'summit_rush') {
+          advanceMinigame(state, 'spinner', 300, loc.cx, loc.cy, rng);
+        }
         state.events.push({ type: 'spinnerTick' });
       }
       sp.angularVel *= Math.pow(0.28, clampedDt);
@@ -906,6 +1196,8 @@ export function stepGame(state, input, dt, rng = Math.random) {
 
   for (const ball of state.balls) {
     ball.scoopCooldown = Math.max(0, ball.scoopCooldown - clampedDt);
+    ball.rampCooldown = Math.max(0, ball.rampCooldown - clampedDt);
+    ball.movingTargetCooldown = Math.max(0, ball.movingTargetCooldown - clampedDt);
     for (let i = 0; i < 4; i += 1) {
       ball.rolloverCooldowns[i] = Math.max(0, ball.rolloverCooldowns[i] - clampedDt);
     }
@@ -914,7 +1206,14 @@ export function stepGame(state, input, dt, rng = Math.random) {
     }
 
     const speed = Math.hypot(ball.vx, ball.vy);
-    if (ball.inPlayfield && ball.scoopHoldTimer <= 0 && speed < 14 && !input.left && !input.right) {
+    if (
+      ball.inPlayfield &&
+      ball.layer === 'ground' &&
+      ball.scoopHoldTimer <= 0 &&
+      speed < 14 &&
+      !input.left &&
+      !input.right
+    ) {
       ball.stuckTimer += clampedDt;
       if (ball.stuckTimer > 1.5) {
         ball.stuckTimer = 0;
@@ -925,7 +1224,7 @@ export function stepGame(state, input, dt, rng = Math.random) {
       ball.stuckTimer = 0;
     }
 
-    if (ball.inPlayfield && speed > 220) {
+    if (ball.inPlayfield && (speed > 220 || ball.layer === 'ramp')) {
       ball.trail.push({ x: ball.x, y: ball.y });
       if (ball.trail.length > 8) ball.trail.shift();
     } else if (ball.trail.length > 0) {
@@ -964,7 +1263,7 @@ export function loadHighScores(storage) {
   }
 }
 
-export function saveHighScore(scores, initials, score, storage, machineName = 'Starlight') {
+export function saveHighScore(scores, initials, score, storage, machineName = "Pirate's Cove") {
   const cleanInitials = (initials || 'STR')
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')

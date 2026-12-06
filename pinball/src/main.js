@@ -12,12 +12,13 @@ import { renderPinballTable } from './renderer.js';
 import { PinballAudio } from './audio.js';
 import { PinballGamepad } from './gamepad.js';
 
-const MACHINE_PREF_KEY = 'starlight_pinball_machine_v1';
+const MACHINE_PREF_KEY = 'starlight_pinball_machine_v2';
 
 const canvas = document.getElementById('pinballCanvas');
 const ctx = canvas.getContext('2d');
 
 const scoreVal = document.getElementById('scoreVal');
+const modePill = document.getElementById('modePill');
 const ballVal = document.getElementById('ballVal');
 const multVal = document.getElementById('multVal');
 const calloutText = document.getElementById('calloutText');
@@ -27,13 +28,22 @@ const startOverlay = document.getElementById('startOverlay');
 const pauseOverlay = document.getElementById('pauseOverlay');
 const gameOverOverlay = document.getElementById('gameOverOverlay');
 const machineGrid = document.getElementById('machineGrid');
-const selectedSummary = document.getElementById('selectedSummary');
 const pauseMachineDesc = document.getElementById('pauseMachineDesc');
 
 const sideMachineName = document.getElementById('sideMachineName');
 const sideMachineTagline = document.getElementById('sideMachineTagline');
+const sideModeTitle = document.getElementById('sideModeTitle');
+const sideModeTimer = document.getElementById('sideModeTimer');
+const sideModeBar = document.getElementById('sideModeBar');
+const sideModeSub = document.getElementById('sideModeSub');
+const statRamps = document.getElementById('statRamps');
+const statTargets = document.getElementById('statTargets');
+const statModes = document.getElementById('statModes');
+const statCombo = document.getElementById('statCombo');
+const sourceBreakdown = document.getElementById('sourceBreakdown');
 
 const finalScoreText = document.getElementById('finalScoreText');
+const finalStatsBox = document.getElementById('finalStatsBox');
 const newHighScoreBox = document.getElementById('newHighScoreBox');
 const initialsInput = document.getElementById('initialsInput');
 const saveScoreBtn = document.getElementById('saveScoreBtn');
@@ -59,7 +69,7 @@ const nudgeBtn = document.getElementById('nudgeBtn');
 
 const audio = new PinballAudio();
 const gamepad = new PinballGamepad();
-let selectedMachineId = 'starlight';
+let selectedMachineId = 'pirate';
 try {
   const savedId = window.localStorage.getItem(MACHINE_PREF_KEY);
   if (savedId) selectedMachineId = getMachineById(savedId).id;
@@ -112,10 +122,9 @@ function resizeCanvasDpr() {
 function updateMachineUI() {
   const machine = getMachineById(selectedMachineId);
   machineTitleBadge.textContent = machine.name.toUpperCase();
-  sideMachineName.textContent = machine.name;
+  sideMachineName.textContent = `${machine.name}`;
   sideMachineTagline.textContent = machine.tagline;
-  pauseMachineDesc.textContent = `${machine.name} — ${machine.tagline}`;
-  selectedSummary.innerHTML = `<strong>${machine.name}:</strong> ${machine.tagline}`;
+  pauseMachineDesc.textContent = `${machine.name} (${machine.subtitle}) — ${machine.tagline}`;
   startBtn.textContent = `Play ${machine.name}`;
 
   const cards = machineGrid.querySelectorAll('.machine-card');
@@ -149,6 +158,9 @@ function buildMachineSelector() {
     const top = document.createElement('div');
     top.className = 'machine-card-top';
 
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'machine-card-title';
+
     const swatch = document.createElement('span');
     swatch.className = 'machine-swatch';
     swatch.style.background = m.theme.accent;
@@ -156,17 +168,29 @@ function buildMachineSelector() {
 
     const nameEl = document.createElement('span');
     nameEl.className = 'machine-name';
-    nameEl.textContent = m.name;
+    nameEl.textContent = `${m.name}: ${m.subtitle}`;
 
-    top.appendChild(swatch);
-    top.appendChild(nameEl);
+    titleWrap.appendChild(swatch);
+    titleWrap.appendChild(nameEl);
 
     const badge = document.createElement('span');
     badge.className = 'machine-badge';
-    badge.textContent = `${m.badge} · ${m.laneLabels.join('-')}`;
+    badge.textContent = m.badge;
+
+    top.appendChild(titleWrap);
+    top.appendChild(badge);
+
+    const desc = document.createElement('div');
+    desc.className = 'machine-desc';
+    desc.textContent = m.tagline;
+
+    const mg = document.createElement('div');
+    mg.className = 'machine-minigame';
+    mg.textContent = `Minigame: ${m.minigame.name} (${m.minigame.triggerDesc})`;
 
     btn.appendChild(top);
-    btn.appendChild(badge);
+    btn.appendChild(desc);
+    btn.appendChild(mg);
 
     btn.addEventListener('click', () => {
       audio.unlock();
@@ -232,17 +256,54 @@ function updateHud(combined) {
       : `BALL ${state.ballNumber}/${state.totalBalls}`;
   multVal.textContent = `${state.multiplier}X`;
 
+  // Live DMD Mode Pill
+  if (state.mode.active) {
+    modePill.classList.add('is-active');
+    modePill.textContent = `${state.mode.progress}/${state.mode.goal} · ${Math.ceil(state.mode.timeLeft)}S`;
+  } else {
+    modePill.classList.remove('is-active');
+    modePill.textContent = `RAMP ${Math.min(2, state.rampCharge)}/2`;
+  }
+
+  // Side Panel Mission & Run Tracker
+  const mg = state.table.machine.minigame;
+  sideModeTitle.textContent = mg.name;
+  if (state.mode.active) {
+    sideModeTimer.textContent = `${Math.ceil(state.mode.timeLeft)}S`;
+    const pct = Math.min(100, Math.round((state.mode.progress / state.mode.goal) * 100));
+    sideModeBar.style.width = `${pct}%`;
+    sideModeSub.textContent = `Progress: ${state.mode.progress.toLocaleString()} / ${state.mode.goal.toLocaleString()} ${state.mode.unit}`;
+  } else {
+    sideModeTimer.textContent = `RAMP ${Math.min(2, state.rampCharge)}/2`;
+    sideModeBar.style.width = `${Math.min(100, state.rampCharge * 50)}%`;
+    sideModeSub.textContent = mg.triggerDesc;
+  }
+
+  statRamps.textContent = String(state.stats.ramps);
+  statTargets.textContent = String(state.stats.targets + state.stats.toyHits);
+  statModes.textContent = String(state.stats.modesWon);
+  statCombo.textContent = `${state.stats.maxCombo}X`;
+
+  const pts = state.stats.pointsBySource;
+  sourceBreakdown.innerHTML =
+    `<div class="source-row"><span>Ramps</span><span>${pts.ramps.toLocaleString()}</span></div>` +
+    `<div class="source-row"><span>Minigames/Scoop</span><span>${pts.modes.toLocaleString()}</span></div>` +
+    `<div class="source-row"><span>Targets &amp; Toys</span><span>${pts.targets.toLocaleString()}</span></div>` +
+    `<div class="source-row"><span>Bumpers &amp; Skill</span><span>${(pts.bumpers + pts.skill).toLocaleString()}</span></div>`;
+
   const laneName = state.table.machine.laneLabels.join('-');
   if (state.callout.timer > 0) {
     calloutText.textContent = state.callout.subtext
       ? `${state.callout.text} · ${state.callout.subtext}`
       : state.callout.text;
+  } else if (state.mode.active) {
+    calloutText.textContent = `${state.mode.name}: ${state.mode.progress}/${state.mode.goal} ${state.mode.unit} · ${Math.ceil(state.mode.timeLeft)}S LEFT!`;
   } else if (state.multiballReady) {
     calloutText.textContent = `MULTIBALL LIT! SHOOT ${state.table.scoop.label} SCOOP!`;
   } else if (state.ballSaverTimer > 0) {
     calloutText.textContent = `BALL SAVER ACTIVE (${Math.ceil(state.ballSaverTimer)}S)`;
   } else {
-    calloutText.textContent = `COMPLETE ${laneName} FOR MULTIPLIER · HIT TARGETS FOR MULTIBALL`;
+    calloutText.textContent = `${laneName} FOR 5X · ${mg.triggerDesc.toUpperCase()}`;
   }
 
   leftFlipBtn.classList.toggle('is-down', combined.left);
@@ -258,6 +319,11 @@ function updateHud(combined) {
   if (state.phase === 'gameover' && !gameOverHandled) {
     gameOverHandled = true;
     finalScoreText.textContent = `${state.score.toLocaleString()} PTS`;
+    finalStatsBox.innerHTML =
+      `<div class="tracker-stat"><span>Ramps</span><strong>${state.stats.ramps}</strong></div>` +
+      `<div class="tracker-stat"><span>Targets/Toys</span><strong>${state.stats.targets + state.stats.toyHits}</strong></div>` +
+      `<div class="tracker-stat"><span>Modes Won</span><strong>${state.stats.modesWon}</strong></div>` +
+      `<div class="tracker-stat"><span>Max Combo</span><strong>${state.stats.maxCombo}X</strong></div>`;
     const qualifies =
       state.score > 0 &&
       (highScores.length < 5 || state.score > highScores[highScores.length - 1].score);
