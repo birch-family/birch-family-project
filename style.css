@@ -193,6 +193,10 @@ h2 {
   border-top: 3px solid var(--gold);
 }
 
+.card-nerf {
+  border-top: 3px solid #ff6b00;
+}
+
 .card-link {
   display: block;
   color: inherit;
