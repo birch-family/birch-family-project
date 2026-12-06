@@ -3,10 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#090d1e">
-  <title>Birch Arcade Pinball — Widebody 3D</title>
+  <meta name="theme-color" content="#05040f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Birch Arcade Pinball</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
   <script>
     if (!location.pathname.endsWith('/') && !location.pathname.endsWith('.html')) {
       location.replace(location.pathname + '/' + location.search + location.hash);
@@ -15,180 +18,99 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div id="appShell" class="app-shell">
-    <!-- Top Compact Header & DMD -->
-    <header class="cabinet-header">
-      <div class="top-bar">
-        <a href="../" class="hub-link" aria-label="Back to Birch Family Hub">← Hub</a>
-        <div class="brand-title" id="machineTitleBadge">CYBER GRID 2099</div>
-        <div class="top-actions">
-          <span id="padBadge" class="pad-badge hidden" title="Controller Connected">🎮 PS5</span>
-          <button id="tablesBtn" class="pill-btn" type="button" title="Switch Pinball Table">3 Tables</button>
-          <button id="fullscreenBtn" class="icon-btn" type="button" title="Toggle Fullscreen (F)" aria-label="Toggle fullscreen" aria-pressed="false">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
-            </svg>
-          </button>
-          <button id="cinemaBtn" class="icon-btn" type="button" title="Toggle 3D Slow-Mo Cinematics (C)" aria-label="Toggle cinematics">🎬</button>
-          <button id="muteBtn" class="icon-btn" type="button" title="Toggle Sound (M)" aria-label="Toggle sound">🔊</button>
-          <button id="pauseBtn" class="icon-btn" type="button" title="Pause (P)" aria-label="Pause game">⏸</button>
-        </div>
+  <div class="app">
+    <header class="hud">
+      <a href="../" class="chip hub" aria-label="Back to Birch Family Hub">‹ Hub</a>
+      <div class="dmd-wrap">
+        <canvas id="dmd" class="dmd" aria-hidden="true"></canvas>
+        <span id="tableName" class="sr-only"></span>
       </div>
-
-      <div class="dmd" aria-live="polite">
-        <div class="dmd-row">
-          <div class="dmd-score" id="scoreVal">0</div>
-          <div class="dmd-meta">
-            <span class="pill pill-mode" id="modePill">RAMP 0/2</span>
-            <span class="pill" id="ballVal">BALL 1/3</span>
-            <span class="pill pill-gold" id="multVal">1X</span>
-          </div>
-        </div>
-        <div class="dmd-callout" id="calloutText">WIDEBODY 3D PINBALL · SHOOT RAMPS &amp; CRATE!</div>
+      <div class="hud-actions">
+        <span id="padBadge" class="chip pad" hidden>🎮</span>
+        <button id="fsBtn" class="icon" type="button" title="Fullscreen (F)" aria-label="Toggle fullscreen">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+        </button>
+        <button id="cinemaBtn" class="icon" type="button" title="Cinematic camera (C)" aria-label="Toggle cinematic camera" aria-pressed="true">🎬</button>
+        <button id="muteBtn" class="icon" type="button" title="Sound (M)" aria-label="Toggle sound" aria-pressed="false">🔊</button>
+        <button id="pauseBtn" class="icon" type="button" title="Pause (P)" aria-label="Pause"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg></button>
       </div>
     </header>
 
-    <!-- Main 3D Playfield + Desktop Side Cabinet -->
-    <main class="cabinet-body">
-      <div class="playfield-stage">
-        <canvas id="pinballCanvas" tabindex="-1" aria-label="3D Pinball playfield"></canvas>
-        <div id="popupLayer" class="popup-layer" aria-hidden="true"></div>
+    <main id="stage" class="stage">
+      <canvas id="gl" aria-label="3D pinball table"></canvas>
+      <div class="letterbox top" aria-hidden="true"></div>
+      <div class="letterbox bottom" aria-hidden="true"></div>
+      <div id="caption" class="caption" aria-live="polite"><div id="capTitle" class="cap-title"></div><div id="capSub" class="cap-sub"></div></div>
+      <div id="pops" class="pops" aria-hidden="true"></div>
+      <div id="luClock" class="lu-clock" hidden><span>3X</span><b>50</b></div>
+      <div id="toast" class="toast" role="status"></div>
 
-        <!-- Seamless Slow-Mo 3D Cinematic Overlay -->
-        <div id="cinemaOverlay" class="cinema-overlay hidden" aria-hidden="true">
-          <div class="cinema-bar cinema-bar-top" id="cinemaBarTop"></div>
-          <div class="cinema-caption" id="cinemaCaption">
-            <div class="cinema-title" id="cinemaTitle">VAULT BREACHED!</div>
-            <div class="cinema-subtext" id="cinemaSubtext">MULTIBALL LIT</div>
-          </div>
-          <div class="cinema-bar cinema-bar-bot" id="cinemaBarBot"></div>
-        </div>
-
-        <!-- Timing-Bar Launch Minigame Overlay -->
-        <div id="launchMeterOverlay" class="launch-meter-overlay hidden" aria-live="polite">
-          <div class="launch-meter-card">
-            <div class="launch-meter-label" id="launchMeterLabel">TAP SPACE / PULL ON GREEN!</div>
-            <div class="launch-bar-track">
-              <div class="launch-zone zone-red-l"></div>
-              <div class="launch-zone zone-yellow-l"></div>
-              <div class="launch-zone zone-green"><span>PERFECT</span></div>
-              <div class="launch-zone zone-yellow-r"></div>
-              <div class="launch-zone zone-red-r"></div>
-              <div class="launch-needle" id="launchNeedle"></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Start / 3-Machine Widebody Selector Overlay -->
-        <div id="startOverlay" class="overlay">
-          <div class="overlay-card overlay-card-wide">
-            <p class="overlay-eyebrow">Birch Family Arcade &middot; Widebody 3D</p>
-            <h1>Choose Your Pinball</h1>
-            <div id="machineGrid" class="machine-grid" role="listbox" aria-label="Select a pinball machine"></div>
-            <div class="controls-strip">
-              <span><kbd>←</kbd>/<kbd>→</kbd> Flippers</span>
-              <span><kbd>Space</kbd>/<kbd>↓</kbd> Plunger</span>
-              <span><kbd>L2</kbd>/<kbd>R2</kbd> PS5 Triggers</span>
-              <span><kbd>C</kbd> Cinematics</span>
-            </div>
-            <button id="startBtn" class="primary-btn" type="button">Play Selected Table</button>
-          </div>
-        </div>
-
-        <!-- Pause / Rules Overlay -->
-        <div id="pauseOverlay" class="overlay hidden">
-          <div class="overlay-card">
-            <h2>Game Paused</h2>
-            <p class="overlay-desc" id="pauseMachineDesc"></p>
-            <ul class="rules-list">
-              <li><strong>Twin 3D Wireform Ramps:</strong> Climb glowing ramps to ride elevated steel tracks, stack Ramp Combos, and start each table's <strong>Minigame</strong>!</li>
-              <li><strong>Bash Crate / Vault:</strong> Smash the armored 3D crate 3 times to pop its lid open and light <strong>Multiball</strong>!</li>
-              <li><strong>8-Wedge Wheel:</strong> Light all 8 playfield wedges to unleash 3-Ball <strong>Wizard Mode</strong>!</li>
-              <li><strong>Slow-Mo 3D Cinematics:</strong> Trigger dynamic camera swoops on big plays (toggle with 🎬).</li>
-            </ul>
-            <div class="overlay-actions">
-              <button id="resumeBtn" class="primary-btn" type="button">Resume</button>
-              <button id="qualityBtn" class="secondary-btn" type="button">Graphics: Auto</button>
-              <button id="switchTableBtn" class="secondary-btn" type="button">Switch Table</button>
-              <button id="restartBtn" class="secondary-btn" type="button">Restart</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Game Over / High Score & Breakdown Overlay -->
-        <div id="gameOverOverlay" class="overlay hidden">
-          <div class="overlay-card">
-            <p class="overlay-eyebrow">Game Over</p>
-            <h2 id="finalScoreText">0</h2>
-            <div id="finalStatsBox" class="final-stats"></div>
-            <div id="newHighScoreBox" class="high-score-entry hidden">
-              <label for="initialsInput">New High Score! Enter Initials:</label>
-              <div class="initials-row">
-                <input id="initialsInput" type="text" maxlength="3" value="JBB" aria-label="3-letter initials">
-                <button id="saveScoreBtn" class="secondary-btn" type="button">Save</button>
-              </div>
-            </div>
-            <div class="leaderboard">
-              <h3>Top Arcade Scores</h3>
-              <ol id="leaderboardList"></ol>
-            </div>
-            <div class="overlay-actions">
-              <button id="changeTableEndBtn" class="secondary-btn" type="button">3 Tables</button>
-              <button id="playAgainBtn" class="primary-btn" type="button">Play Again</button>
-            </div>
-          </div>
-        </div>
+      <div id="touch" class="touch" aria-hidden="true">
+        <div class="zone left"><span>FLIP</span></div>
+        <div class="zone right"><span>FLIP</span></div>
       </div>
+      <button id="launch" class="launch" type="button" aria-label="Hold and release to launch">
+        <span class="launch-ring"></span><span class="launch-label">HOLD<br>&amp; RELEASE</span>
+      </button>
+      <button id="nudge" class="nudge" type="button" aria-label="Nudge the table">NUDGE</button>
 
-      <!-- Desktop Side Info & Live Tracking Panel -->
-      <aside class="side-panel" aria-label="Live mission tracker and high scores">
-        <section class="panel-card">
-          <div class="side-card-head">
-            <h3 id="sideMachineName">Cyber Grid 2099</h3>
-            <button id="sideTablesBtn" class="pill-btn" type="button">Switch</button>
-          </div>
-          <p class="side-tagline" id="sideMachineTagline"></p>
-          <div class="mission-box">
-            <div class="mission-head">
-              <span id="sideModeTitle">VIRUS PURGE</span>
-              <span id="sideModeTimer">RAMP 0/2</span>
+      <button id="demoHint" class="demo-hint" type="button" hidden>
+        <b>LEVEL UP preview</b><span>Tap to start, then launch the ball</span>
+      </button>
+
+      <section id="menu" class="overlay" aria-label="Choose a table">
+        <div class="card wide">
+          <p class="eyebrow">Birch Family Arcade</p>
+          <h1>Pinball</h1>
+          <div id="tables" class="tables"></div>
+          <div class="menu-foot">
+            <ol id="menuScores" class="scores"></ol>
+            <div class="keys">
+              <span><kbd>←</kbd> <kbd>→</kbd> flippers</span>
+              <span><kbd>Space</kbd> plunger</span>
+              <span><kbd>↑</kbd> nudge</span>
+              <span>Touch: left / right half</span>
+              <span>PS5: L2 / R2 · ✕ launch</span>
             </div>
-            <div class="progress-track">
-              <div id="sideModeBar" class="progress-fill"></div>
+          </div>
+          <button id="playBtn" class="primary" type="button">Play</button>
+        </div>
+      </section>
+
+      <section id="pauseMenu" class="overlay" hidden aria-label="Paused">
+        <div class="card">
+          <h2>Paused</h2>
+          <div id="rules" class="rules"></div>
+          <div class="row">
+            <button id="resumeBtn" class="primary" type="button">Resume</button>
+            <button id="restartBtn" class="secondary" type="button">Restart</button>
+            <button id="menuBtn" class="secondary" type="button">Tables</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="gameOver" class="overlay" hidden aria-label="Game over">
+        <div class="card">
+          <p class="eyebrow">Game over</p>
+          <h2 id="finalScore" class="final">0</h2>
+          <div id="finalStats" class="stats"></div>
+          <div id="entry" class="entry" hidden>
+            <label for="initials">High score! Your initials</label>
+            <div class="row">
+              <input id="initials" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="AAA">
+              <button id="saveBtn" class="secondary" type="button">Save</button>
             </div>
-            <div class="mission-sub" id="sideModeSub">Climb Ramps 2x or Breach Vault</div>
           </div>
-        </section>
-
-        <section class="panel-card">
-          <h3>Widebody Tracker</h3>
-          <div class="tracker-grid">
-            <div class="tracker-stat"><span>Mode Wheel</span><strong id="statWheel">0/8</strong></div>
-            <div class="tracker-stat"><span>Vault/Crate</span><strong id="statCrate">3 HP</strong></div>
-            <div class="tracker-stat"><span>Kickback</span><strong id="statKickback">LIT</strong></div>
-            <div class="tracker-stat"><span>Upper Deck</span><strong id="statUpper">0</strong></div>
-            <div class="tracker-stat"><span>Ramps</span><strong id="statRamps">0</strong></div>
-            <div class="tracker-stat"><span>Perfects</span><strong id="statPerfect">0</strong></div>
+          <ol id="board" class="scores"></ol>
+          <div class="row">
+            <button id="againBtn" class="primary" type="button">Play again</button>
+            <button id="tablesBtn" class="secondary" type="button">Tables</button>
           </div>
-          <div class="source-list" id="sourceBreakdown"></div>
-        </section>
-
-        <section class="panel-card">
-          <h3>High Scores</h3>
-          <ol id="sideLeaderboardList" class="side-scores"></ol>
-        </section>
-      </aside>
+        </div>
+      </section>
     </main>
-
-    <!-- Tactile Bottom Control Bar -->
-    <footer class="touch-controls" aria-label="Touch arcade controls">
-      <button id="leftFlipBtn" class="flip-btn" type="button">◀ FLIP</button>
-      <button id="nudgeBtn" class="utility-btn" type="button" title="Nudge Table (Up / W)">NUDGE</button>
-      <button id="launchBtn" class="launch-btn" type="button" title="Hold & Release to Launch (Space)">PULL</button>
-      <button id="rightFlipBtn" class="flip-btn" type="button">FLIP ▶</button>
-    </footer>
   </div>
-
+  <noscript>This game needs JavaScript and WebGL.</noscript>
   <script type="module" src="src/main.js"></script>
 </body>
 </html>
