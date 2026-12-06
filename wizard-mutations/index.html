@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1b4332" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d1712" media="(prefers-color-scheme: dark)">
+  <title>Wizard Mutations · Monster Quest</title>
+  <script>
+    if (!location.pathname.endsWith('/') && !location.pathname.endsWith('.html')) {
+      location.replace(location.pathname + '/' + location.search + location.hash);
+    }
+  </script>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="topbar-left">
+        <a class="back-link" href="../index.html">&larr; Family Hub</a>
+        <div class="brand">
+          <span class="brand-title">Wizard Mutations</span>
+          <span class="brand-sub" id="topbar-status">Choose Your Hero</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="pill-btn" id="sound-toggle" aria-pressed="false">
+          Sound: On
+        </button>
+        <button type="button" class="pill-btn pill-btn-danger" id="restart-btn" hidden>
+          New Run
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container game-shell" id="game-root" aria-live="polite"></main>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

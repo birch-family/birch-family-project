@@ -189,6 +189,16 @@ h2 {
   border-top: 3px solid var(--berry);
 }
 
+.card-game {
+  border-top: 3px solid var(--gold);
+}
+
+.card-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
 .card-tip {
   background: var(--surface-tint);
   border-top: 3px solid var(--pine-bright);

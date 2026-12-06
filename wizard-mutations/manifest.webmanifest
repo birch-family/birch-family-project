@@ -1,0 +1,17 @@
+{
+  "name": "Wizard Mutations",
+  "short_name": "Mutations",
+  "description": "Pick a hero, collect hilarious body mutations across 6 escalating levels, and battle Harry Potter movie monsters!",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0d1712",
+  "theme_color": "#1b4332",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
