@@ -15,13 +15,14 @@ function mulberry(seed) {
   };
 }
 
-export function playGames(tableId, games = 5, seed = 1, maxMinutes = 30) {
+export function playGames(tableId, games = 5, seed = 1, maxMinutes = 30, opts = {}) {
   const rng = mulberry(seed);
   const out = { games: [], violations: 0, shows: 0, declined: 0, counts: {} };
   for (let gi = 0; gi < games; gi += 1) {
-    const g = new Game(tableId, { rng });
+    const g = new Game(tableId, { rng, demo: opts.demo });
     g.startGame();
     const bot = [];
+    const wingBots = [[], []];
     let show = null; // {id, until, ballId, kind}
     let plungeT = 0.6 + rng(), pulling = false, pullFor = 0;
     let t = 0;
@@ -43,6 +44,14 @@ export function playGames(tableId, games = 5, seed = 1, maxMinutes = 30) {
       }
       // bot input
       botFlippers(g.world, bot, rng);
+      let left = g.world.flippers[0].pressed, right = g.world.flippers[1].pressed;
+      if (g.levelUp) {
+        g.levelUp.wings.forEach((wg, i) => {
+          botFlippers(wg.world, wingBots[i], rng);
+          left ||= wg.world.flippers[0].pressed;
+          right ||= wg.world.flippers[1].pressed;
+        });
+      }
       const inLane = g.world.balls.some((b) => b.mode === 'free' && b.x > 490 && b.y < 90 && Math.abs(b.vy) < 30);
       let plunge = false;
       if (inLane && !g.pendingLaunches.length) {
@@ -50,7 +59,7 @@ export function playGames(tableId, games = 5, seed = 1, maxMinutes = 30) {
         if (plungeT <= 0 && !pulling) { pulling = true; pullFor = 0.3 + rng() * 0.6; }
       }
       if (pulling) { pullFor -= PHYS.DT; plunge = pullFor > 0; if (!plunge) { pulling = false; plungeT = 0.6 + rng(); } }
-      g.setInput({ left: g.world.flippers[0].pressed, right: g.world.flippers[1].pressed, plunge });
+      g.setInput({ left, right, plunge });
       g.step(PHYS.DT);
       g.events.length = 0;
       g.msgs.length = 0;

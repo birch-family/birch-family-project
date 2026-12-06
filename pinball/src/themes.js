@@ -10,7 +10,8 @@ export const THEMES = {
     toy: 'core',
     laneLabels: ['N', 'E', 'O'],
     multiball: 'GRID LOCK MULTIBALL',
-    wizard: 'SYSTEM OVERLOAD',
+    wizard: 'LEVEL UP',
+    levelUp: true, // completing the missions unlocks the LEVEL UP table expansion
     jackpot: 'JACKPOT',
     missions: [
       { name: 'DATA HEIST', type: 'ramps', goal: 3, desc: 'Shoot 3 ramps' },

@@ -317,3 +317,69 @@ export function buildTable(id) {
   const fn = TABLE_BUILDERS[id] || buildCyber;
   return fn();
 }
+
+// ---------------------------------------------------------------------------------------------
+// LEVEL UP wing tables (Cyber Grid). Two mini playfields that unfold beside the main table for
+// the bonus window. Each wing is its own physics world in local coordinates (x 0..WING_W); the
+// renderer and events place it at `WING_OFFSETS[i]` along x. Wing drains are re-dropped by the
+// rules, so nothing on a wing can ever cost the player a ball.
+export const WING_W = 380;
+export const WING_H = 780;
+export const WING_OFFSETS = [-400, 556];
+export const WING_DROP = { x: 190, y: 700 };
+
+export function buildWing(side) {
+  const t = base(`wing-${side}`);
+  t.W = WING_W;
+  t.H = WING_H;
+  t.wing = side;
+  const C = WING_W / 2;
+  const mx = (x) => WING_W - x;
+  const W = t.walls;
+  const arc = arcPoints(C, 560, 182, 180, 0, 8);
+  W.push({ pts: [[8, -40], [8, 560], ...arc.slice(1, -1), [372, 560], [372, -40]], r: 5, e: 0.45, kind: 'outer' });
+  // flipper guides run straight into the side walls (no outlanes on a bonus wing)
+  const g = [[101, 133], [10, 214]];
+  W.push({ pts: g, r: 4, e: 0.35, kind: 'guide' });
+  W.push({ pts: g.map(([x, y]) => [mx(x), y]), r: 4, e: 0.35, kind: 'guide' });
+
+  const sling = (top, bl, br, id, sgn) => {
+    W.push({ pts: [top, bl, br], r: 5, e: 0.5, kind: 'sling' });
+    const fx = br[0] - top[0], fy = br[1] - top[1];
+    const fl = Math.hypot(fx, fy);
+    let nx = -fy / fl, ny = fx / fl;
+    if (nx * sgn < 0) { nx = -nx; ny = -ny; }
+    t.slings.push({ id, a: top, b: br, r: 6, n: [nx, ny], tri: [top, bl, br] });
+    t.posts.push({ x: top[0], y: top[1], r: 7, e: 0.7, kind: 'rubber' });
+    t.posts.push({ x: bl[0], y: bl[1], r: 6, e: 0.6, kind: 'rubber' });
+    t.posts.push({ x: br[0], y: br[1], r: 7, e: 0.7, kind: 'rubber' });
+  };
+  sling([54, 300], [54, 238], [96, 204], 'sling-left', 1);
+  sling([mx(54), 300], [mx(54), 238], [mx(96), 204], 'sling-right', -1);
+
+  const deg = Math.PI / 180;
+  t.flippers.push(
+    { id: 'left', side: 'left', x: 114, y: 112, len: 62, rb: 11.5, rt: 6.5, rest: -28 * deg, up: 32 * deg },
+    { id: 'right', side: 'right', x: mx(114), y: 112, len: 62, rb: 11.5, rt: 6.5, rest: Math.PI + 28 * deg, up: Math.PI - 32 * deg },
+  );
+  t.bumpers.push(
+    { id: 'bumper-0', x: 118, y: 520, r: 20, kick: 1250 },
+    { id: 'bumper-1', x: mx(118), y: 520, r: 20, kick: 1250 },
+    { id: 'bumper-2', x: C, y: 600, r: 20, kick: 1250 },
+  );
+  t.drops.push(
+    { id: 'drop-0', a: [154, 380], b: [176, 380], n: [0, -1] },
+    { id: 'drop-1', a: [179, 380], b: [201, 380], n: [0, -1] },
+    { id: 'drop-2', a: [204, 380], b: [226, 380], n: [0, -1] },
+  );
+  // stand-up "stars" flush against each side wall
+  t.standups.push(
+    { id: 'star-0', a: [19, 404], b: [19, 446], n: [1, 0] },
+    { id: 'star-1', a: [mx(19), 404], b: [mx(19), 446], n: [-1, 0] },
+  );
+  // no plunger on a wing: park it far away so the lane tests never match
+  t.plunger = { x: -9999, restY: -9999, travel: 0, laneL: 1e6, laneR: 1e6 + 1 };
+  t.kickback = null;
+  t.drainY = -30;
+  return t;
+}

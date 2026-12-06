@@ -3,10 +3,10 @@
 // custody (on a rail, held in the vault, or waiting in the shooter lane), and a held ball is not
 // released until its show has finished — so a cinematic can never cost the player a ball.
 
-import { buildTable, BALL_R } from './tables.js';
+import { buildTable, buildWing, BALL_R, WING_OFFSETS, WING_DROP } from './tables.js';
 import {
   PHYS, createWorld, stepWorld, addBallToShooter, setPlunger, autoLaunch, nudge as physNudge,
-  resetDrops, releaseHeld, predictRailExit, freeBallCount, ballInShooterLane,
+  resetDrops, releaseHeld, predictRailExit, freeBallCount, ballInShooterLane, addBall,
 } from './physics.js';
 import { THEMES } from '../themes.js';
 
@@ -34,7 +34,16 @@ export const SCORE = {
   skill: 150000,
   kickback: 5000,
   inlane: 1000,
+  levelUp: 2000000,
+  wingBumper: 2500,
+  wingDrop: 5000,
+  wingBank: 75000,
+  wingStar: 15000,
 };
+
+// LEVEL UP (Cyber Grid wizard mode). Physics is frozen during the build and collapse animations,
+// so the camera can do anything it likes without a ball ever being loose.
+export const LEVELUP = { build: 4.8, bonus: 50, collapse: 3.4, wave2: 20, maxBalls: 6, relaunchSave: 10, mult: 3 };
 
 const BALL_SAVE = 12;
 const GRACE_SAVE = 5;
@@ -61,6 +70,7 @@ export class Game {
     this.score = 0;
     this.ball = 0;
     this.nextShowId = 1;
+    this.demo = opts.demo || null;
     this.resetGameState();
   }
 
@@ -98,6 +108,9 @@ export class Game {
     this.stats = { ramps: 0, loops: 0, targets: 0, jackpots: 0, missions: 0, bestCombo: 0, bumpers: 0 };
     this.ballStats = { ramps: 0, loops: 0, targets: 0, missions: 0 };
     this.firstRampShown = false;
+    this.levelUp = null;
+    this.demoAt = null;
+    this.demoDone = false;
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -138,6 +151,11 @@ export class Game {
 
   add(points, x, y, label = '') {
     if (this.tilt.tilted || this.phase !== 'play') return 0;
+    const lu = this.levelUp;
+    if (lu && lu.phase === 'bonus') {
+      points *= LEVELUP.mult;
+      lu.total += points;
+    }
     this.score += points;
     if (x !== undefined) this.emit({ type: 'score', points, x, y, label });
     return points;
@@ -164,7 +182,13 @@ export class Game {
         if (!p && f.pressed) this.emit({ type: 'flip', side: f.side, up: false });
         f.pressed = p;
       }
-      if (this.phase === 'play') {
+      const lu = this.levelUp;
+      if (lu) {
+        for (const wg of lu.wings) {
+          for (const f of wg.world.flippers) f.pressed = lu.phase === 'bonus' && (f.side === 'left' ? !!inp.left : !!inp.right);
+        }
+      }
+      if (this.phase === 'play' && !(lu && lu.phase !== 'bonus')) {
         const inLane = this.world.balls.some((b) => ballInShooterLane(this.world, b) && b.y < 90);
         if (inp.plunge && inLane) setPlunger(this.world, true);
         else if (!inp.plunge && this.world.plunger.pulling) setPlunger(this.world, false);
@@ -226,6 +250,12 @@ export class Game {
   // ---------------------------------------------------------------- main step
   step(dt = PHYS.DT) {
     this.time += dt;
+    const lu = this.levelUp;
+    if (lu && lu.phase !== 'bonus') {
+      // build / collapse: the whole table is frozen while it transforms
+      this.tickLevelUp(dt);
+      return;
+    }
     const w = this.world;
     stepWorld(w, dt);
     const evs = w.events;
@@ -234,7 +264,16 @@ export class Game {
       this.events.push(e);
       this.handle(e);
     }
+    if (lu) {
+      lu.wings.forEach((wg, i) => {
+        stepWorld(wg.world, dt);
+        const wev = wg.world.events;
+        wg.world.events = [];
+        for (const e of wev) this.handleWing(wg, i, e);
+      });
+    }
     this.tick(dt);
+    if (this.levelUp) this.tickLevelUp(dt);
   }
 
   tick(dt) {
@@ -302,6 +341,11 @@ export class Game {
     // bonus counting
     if (this.phase === 'drained') this.tickBonus(dt);
 
+    if (this.demoAt !== null && this.time >= this.demoAt && this.phase === 'play' && !this.levelUp) {
+      this.demoAt = null;
+      this.startLevelUp();
+    }
+
     // stuck ball search
     for (const b of w.balls) {
       if (b.mode === 'free' && b.still > 3.5 && !ballInShooterLane(w, b) && !w.flippers.some((f) => f.pressed)) {
@@ -361,7 +405,7 @@ export class Game {
         this.add(SCORE.standup, e.x, e.y);
         if (this.standups.every(Boolean)) {
           this.standups = [false, false, false];
-          if (!this.mission && !this.missionLit && this.nextMission < 3 && !this.multiball) {
+          if (!this.mission && !this.missionLit && this.nextMission < 3 && !this.multiball && !this.levelUp && !this.wizardLit) {
             this.missionLit = true;
             this.msg('MISSION LIT', `SHOOT THE ${T.vault}`, 2.2, 'big');
             this.emit({ type: 'missionLit', x: 446, y: 588 });
@@ -452,6 +496,10 @@ export class Game {
         }
         break;
       case 'shooter-exit':
+        if (this.demo === 'levelup' && !this.demoDone && this.theme.levelUp) {
+          this.demoDone = true;
+          this.demoAt = this.time + 1.4;
+        }
         if (this.saveArmed) {
           this.ballSave = BALL_SAVE;
           this.saveArmed = false;
@@ -532,7 +580,7 @@ export class Game {
     }
 
     // lock progress
-    if (isRamp && !mb && !this.lockLit && this.locks < 3) {
+    if (isRamp && !mb && !this.levelUp && !this.lockLit && this.locks < 3) {
       this.rampsForLock += 1;
       if (this.rampsForLock >= 2) {
         this.rampsForLock = 0;
@@ -551,7 +599,7 @@ export class Game {
     }
 
     // Cinematic: only on a ramp (ball in custody on the rail) when no other ball is free.
-    if (isRamp && significant && ball && ball.mode === 'rail' && this.freeBalls() === 0 && !mb) {
+    if (isRamp && significant && ball && ball.mode === 'rail' && this.freeBalls() === 0 && !mb && !this.levelUp) {
       const deadline = predictRailExit(ball);
       this.requestShow({
         kind: 'ramp',
@@ -583,6 +631,7 @@ export class Game {
       this.mission = null;
       if (this.missionsDone.every(Boolean)) {
         this.wizardLit = true;
+        this.emit({ type: 'wizardLit' });
         this.msg(`${this.theme.wizard} LIT`, `SHOOT THE ${this.theme.vault}`, 3, 'big');
       }
       if (this.stats.missions === 2 && !this.extraAwarded) this.awardExtraBall();
@@ -609,6 +658,19 @@ export class Game {
     let after = null;
     let major = false;
 
+    if (this.levelUp) {
+      // during the bonus window the vault is just a big (3x) payout and a quick kick back out
+      this.add(SCORE.vaultBonus * 2, 250, 700, T.vault);
+      this.vaultQueue.push({ ballId, showId: -1, t: 0.3, resolved: true, after: null });
+      this.emit({ type: 'vault', kind: 'vault', x: 250, y: 688 });
+      return;
+    }
+    if (this.wizardLit && this.theme.levelUp && !this.multiball && !this.tilt.tilted) {
+      this.vaultQueue.push({ ballId, showId: -1, t: 0, resolved: false, after: null });
+      this.emit({ type: 'vault', kind: 'levelUp', x: 250, y: 688 });
+      this.startLevelUp();
+      return;
+    }
     if (this.multiball) {
       const mb = this.multiball;
       if (mb.superLit) {
@@ -681,11 +743,10 @@ export class Game {
     this.msg(title, sub, major ? 2.8 : 1.4, major ? 'big' : 'normal');
   }
 
-  startMultiball(kind) {
-    const extra = kind === 'wizard' ? 3 : 2;
+  startMultiball(kind, launches = kind === 'wizard' ? 3 : 2, save = MB_SAVE) {
     this.multiball = { kind, jackpots: 0, superLit: false, lit: { 'ramp-left': true, 'ramp-right': true, orbit: true } };
-    this.ballSave = Math.max(this.ballSave, MB_SAVE);
-    for (let i = 0; i < extra; i += 1) this.pendingLaunches.push({ at: this.time + 0.4 + i * 1.0, ball: null });
+    this.ballSave = Math.max(this.ballSave, save);
+    for (let i = 0; i < launches; i += 1) this.pendingLaunches.push({ at: this.time + 0.4 + i * 1.0, ball: null });
     this.mission = null;
     this.emit({ type: 'multiballStart', kind });
     // keep the vault open for super jackpots
@@ -704,6 +765,12 @@ export class Game {
   drain(e) {
     const w = this.world;
     if (this.phase !== 'play') return;
+    if (this.levelUp) {
+      // nothing drains during the bonus window: the ball is served straight back
+      this.pendingLaunches.push({ at: this.time + 0.5, ball: null });
+      this.emit({ type: 'ballSaved', quiet: true });
+      return;
+    }
     const saving = (this.ballSave > 0 || this.grace > 0) && !this.tilt.tilted;
     if (saving) {
       this.pendingLaunches.push({ at: this.time + 0.7, ball: null });
@@ -782,6 +849,254 @@ export class Game {
     this.startBall();
   }
 
+  // ---------------------------------------------------------------- LEVEL UP
+  startLevelUp() {
+    if (this.levelUp || !this.theme.levelUp) return false;
+    this.wizardLit = false;
+    this.mission = null;
+    this.combo = { n: 0, timer: 0 };
+    const wings = [0, 1].map((i) => {
+      const world = createWorld(buildWing(i));
+      world.rng = this.rng;
+      world.nextBallId = 1000 * (i + 1);
+      return { world, off: WING_OFFSETS[i], redrop: [], banks: 0 };
+    });
+    this.levelUp = { phase: 'build', t: 0, dur: LEVELUP.build, wings, total: 0, wave2: false, n: 0, transfer: null, ticks: 0 };
+    this.add(SCORE.levelUp, 250, 700, 'LEVEL UP');
+    this.stats.levelUps = (this.stats.levelUps || 0) + 1;
+    this.msg('LEVEL UP', 'THE GRID IS EXPANDING', LEVELUP.build - 0.4, 'jackpot');
+    this.emit({ type: 'levelUp', phase: 'build', dur: LEVELUP.build });
+    this.flash('multiball', LEVELUP.build);
+    return true;
+  }
+
+  /** 0 = normal table, 1 = fully expanded. Drives the renderer's transform animation. */
+  expansion() {
+    const lu = this.levelUp;
+    if (!lu) return 0;
+    if (lu.phase === 'build') return Math.min(1, lu.t / lu.dur);
+    if (lu.phase === 'bonus') return 1;
+    return Math.max(0, 1 - lu.t / lu.dur);
+  }
+
+  dropWingBall(wg, i) {
+    const vx = (this.rng() - 0.5) * 360;
+    const b = addBall(wg.world, WING_DROP.x + (this.rng() - 0.5) * 40, WING_DROP.y, vx, -150);
+    this.emit({ type: 'wingDrop', wing: i, x: WING_DROP.x + wg.off, y: WING_DROP.y });
+    return b;
+  }
+
+  handleWing(wg, i, e0) {
+    const e = e0.x !== undefined ? { ...e0, x: e0.x + wg.off, wing: i } : { ...e0, wing: i };
+    this.events.push(e);
+    switch (e.type) {
+      case 'bumper':
+        this.stats.bumpers += 1;
+        this.add(SCORE.wingBumper, e.x, e.y + 20);
+        break;
+      case 'sling':
+        this.add(SCORE.sling * 10);
+        break;
+      case 'standup':
+        this.add(SCORE.wingStar, e.x, e.y, 'STAR');
+        break;
+      case 'drop':
+        this.add(SCORE.wingDrop, e.x, e.y);
+        if (wg.world.drops.every((d) => !d.up)) {
+          wg.banks += 1;
+          const bank = SCORE.wingBank + 25000 * Math.min(4, wg.banks - 1);
+          this.add(bank, 190 + wg.off, 400, 'GRID BANK');
+          this.msg('GRID BANK', (bank * LEVELUP.mult).toLocaleString(), 1.4, 'big');
+          this.emit({ type: 'wingBank', wing: i, x: 190 + wg.off, y: 400 });
+          this.emit({ type: 'hitstop', dur: 0.05 });
+          resetDrops(wg.world);
+        }
+        break;
+      case 'drain':
+        wg.redrop.push(this.time + 0.6);
+        break;
+      default:
+        break;
+    }
+  }
+
+  tickLevelUp(dt) {
+    const lu = this.levelUp;
+    lu.t += dt;
+    if (lu.phase === 'build') {
+      if (lu.t >= lu.dur) this.beginBonus();
+      return;
+    }
+    if (lu.phase === 'bonus') {
+      const left = lu.dur - lu.t;
+      if (!lu.wave2 && lu.t >= LEVELUP.wave2) {
+        lu.wave2 = true;
+        lu.wings.forEach((wg, i) => this.dropWingBall(wg, i));
+        this.msg('OVERCLOCK', 'MORE BALLS!', 1.8, 'big');
+        this.emit({ type: 'wingWave' });
+      }
+      const sec = Math.ceil(left);
+      if (sec <= 5 && sec !== lu.lastCount && sec > 0) {
+        lu.lastCount = sec;
+        this.emit({ type: 'countdown', n: sec });
+      }
+      lu.wings.forEach((wg, i) => {
+        while (wg.redrop.length && this.time >= wg.redrop[0]) {
+          wg.redrop.shift();
+          this.dropWingBall(wg, i);
+        }
+        for (const b of wg.world.balls) {
+          if (b.mode === 'free' && b.still > 3.5 && !wg.world.flippers.some((f) => f.pressed)) {
+            b.vx += (this.rng() - 0.5) * 500;
+            b.vy += 400;
+            b.still = 0;
+          }
+        }
+      });
+      if (lu.t >= lu.dur) this.beginCollapse();
+      return;
+    }
+    if (lu.phase === 'collapse' && lu.t >= lu.dur) this.finishLevelUp();
+  }
+
+  beginBonus() {
+    const lu = this.levelUp;
+    lu.phase = 'bonus';
+    lu.t = 0;
+    lu.dur = LEVELUP.bonus;
+    // the vault ball goes back into play down its wire; one fresh ball per wing + one on the main
+    for (const vh of this.vaultQueue) {
+      vh.resolved = true;
+      vh.t = Math.max(vh.t, VAULT_MIN_HOLD);
+    }
+    lu.wings.forEach((wg, i) => this.dropWingBall(wg, i));
+    this.pendingLaunches.push({ at: this.time + 0.5, ball: null });
+    this.msg('BONUS ROUND', `${LEVELUP.mult}X SCORING  ·  ${LEVELUP.bonus} SECONDS`, 2.6, 'jackpot');
+    this.emit({ type: 'levelUp', phase: 'bonus', dur: LEVELUP.bonus });
+  }
+
+  beginCollapse() {
+    const lu = this.levelUp;
+    lu.phase = 'collapse';
+    lu.t = 0;
+    lu.dur = LEVELUP.collapse;
+    // every ball in play (and every ball owed to the player) is gathered for the relaunch
+    const src = [];
+    for (const b of this.world.balls) src.push({ x: b.x, y: b.y, z: b.mode === 'held' ? -9 : b.z });
+    lu.wings.forEach((wg) => {
+      for (const b of wg.world.balls) src.push({ x: b.x + wg.off, y: b.y, z: b.z });
+      for (let k = 0; k < wg.redrop.length; k += 1) src.push({ x: WING_DROP.x + wg.off, y: WING_DROP.y, z: 60 });
+      wg.redrop.length = 0;
+    });
+    for (let k = 0; k < this.pendingLaunches.length; k += 1) src.push({ x: 508, y: 60, z: 0 });
+    const n = Math.max(1, Math.min(LEVELUP.maxBalls, src.length));
+    // spawn ring at the open centre of the main playfield, each ball fired outward and upward
+    const angs = [];
+    for (let k = 0; k < n; k += 1) {
+      const a = (n === 1 ? 90 : 155 - (130 * k) / (n - 1)) + (this.rng() - 0.5) * 14;
+      angs.push((a * Math.PI) / 180);
+    }
+    // nearest sources first so the flight paths don't all cross
+    src.sort((a, b) => a.x - b.x);
+    lu.transfer = angs.map((a, k) => {
+      const s = src[Math.round((k * (src.length - 1)) / Math.max(1, n - 1))] || { x: 250, y: 450, z: 0 };
+      const sp = 1000 + this.rng() * 600;
+      return {
+        from: s,
+        to: { x: 250 + Math.cos(a) * 34, y: 440 + Math.sin(a) * 34 },
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        delay: 0.25 + k * 0.12,
+      };
+    });
+    lu.n = n;
+    this.world.balls.length = 0;
+    for (const wg of lu.wings) wg.world.balls.length = 0;
+    this.pendingLaunches.length = 0;
+    this.vaultQueue.length = 0;
+    this.world.plunger.pulling = false;
+    this.world.plunger.pull = 0;
+    for (const f of this.world.flippers) f.pressed = false;
+    this.msg('LEVEL UP TOTAL', lu.total.toLocaleString(), LEVELUP.collapse - 0.2, 'jackpot');
+    this.emit({ type: 'levelUp', phase: 'collapse', dur: LEVELUP.collapse, n, total: lu.total });
+  }
+
+  finishLevelUp() {
+    const lu = this.levelUp;
+    const w = this.world;
+    // objectives reset: back to a fresh Cyber Grid
+    this.lanes = [false, false, false];
+    this.standups = [false, false, false];
+    this.missionsDone = [false, false, false];
+    this.nextMission = 0;
+    this.missionLit = false;
+    this.mission = null;
+    this.wizardLit = false;
+    this.lockLit = false;
+    this.locks = 0;
+    this.rampsForLock = 0;
+    this.multiball = null;
+    this.combo = { n: 0, timer: 0 };
+    this.closeVault();
+    for (const d of w.drops) { d.up = true; d.pendingReset = false; }
+    w.kickbackLit = true;
+    this.levelUp = null;
+    for (const tr of lu.transfer) {
+      const b = addBall(w, tr.to.x, tr.to.y, tr.vx, tr.vy);
+      b.px = b.x; b.py = b.y;
+    }
+    const n = lu.transfer.length;
+    if (n > 1) {
+      this.startMultiball('mb', 0, LEVELUP.relaunchSave);
+      this.msg(`${n}-BALL MULTIBALL`, 'JACKPOTS ARE LIT', 2.4, 'big');
+    } else {
+      this.ballSave = Math.max(this.ballSave, LEVELUP.relaunchSave);
+      this.msg('GRID RESET', 'COMPLETE THE MISSIONS AGAIN', 2.2, 'big');
+    }
+    this.grace = Math.max(this.grace, LEVELUP.relaunchSave);
+    this.emit({ type: 'levelUp', phase: 'done', n });
+    this.emit({ type: 'relaunch', n, x: 250, y: 440 });
+    this.emit({ type: 'hitstop', dur: 0.08 });
+  }
+
+  /**
+   * Every ball to draw, in main-table coordinates (wing balls offset along x, collapse
+   * transfers interpolated in flight). Reuses `out`.
+   */
+  renderBalls(out = []) {
+    out.length = 0;
+    const lu = this.levelUp;
+    if (lu && lu.phase === 'collapse') {
+      for (let k = 0; k < lu.transfer.length; k += 1) {
+        const tr = lu.transfer[k];
+        const flight = lu.dur - 0.45 - tr.delay;
+        let u = (lu.t - tr.delay) / flight;
+        u = u < 0 ? 0 : u > 1 ? 1 : u;
+        const e = u * u * (3 - 2 * u);
+        const f = tr.from;
+        out.push({
+          id: -1 - k,
+          x: f.x + (tr.to.x - f.x) * e,
+          y: f.y + (tr.to.y - f.y) * e,
+          z: f.z * (1 - e) + Math.sin(e * Math.PI) * (180 + Math.abs(tr.to.x - f.x) * 0.35),
+          vx: (tr.to.x - f.x) * 0.6,
+          vy: (tr.to.y - f.y) * 0.6,
+          mode: 'flight',
+        });
+      }
+      return out;
+    }
+    for (const b of this.world.balls) out.push(b);
+    if (lu) {
+      for (const wg of lu.wings) {
+        for (const b of wg.world.balls) {
+          out.push({ id: b.id, x: b.x + wg.off, y: b.y, z: b.z, vx: b.vx, vy: b.vy, mode: b.mode, wing: true });
+        }
+      }
+    }
+    return out;
+  }
+
   // ---------------------------------------------------------------- lamps
   lamps(t) {
     const L = {};
@@ -801,7 +1116,7 @@ export class Game {
     for (let i = 0; i < 3; i += 1) {
       L[`mission-${i}`] = this.missionsDone[i] ? 1 : this.mission?.idx === i ? blink(4) : this.missionLit && this.missionsDone.findIndex((d) => !d) === i ? blink(1.5) : 0;
     }
-    L.wizard = this.wizardLit ? blink(3) : mb?.kind === 'wizard' ? blink(8) : 0;
+    L.wizard = this.wizardLit ? blink(3) : mb?.kind === 'wizard' || this.levelUp ? blink(8) : 0;
     for (let n = 2; n <= 5; n += 1) L[`bonus-${n}`] = on(this.bonusX >= n);
     L['extra-ball'] = on(this.extraBalls > 0);
     L['shoot-again'] = this.ballSave > 0 || this.grace > 0 ? blink(this.ballSave < 3 && this.grace <= 0 ? 6 : 2) : 0;
@@ -812,7 +1127,7 @@ export class Game {
     L['inlane-left'] = comboOn;
     L['inlane-right'] = comboOn;
 
-    if (this.phase === 'attract' || this.phase === 'gameover') {
+    if (this.phase === 'attract' || this.phase === 'gameover' || (this.levelUp && this.levelUp.phase !== 'bonus')) {
       // attract chase
       let k = 0;
       for (const id of Object.keys(L)) {
@@ -841,6 +1156,7 @@ export class Game {
    */
   safeWindow() {
     if (!this.custodySafe()) return 0;
+    if (this.levelUp) return 0;
     let win = Infinity;
     for (const b of this.world.balls) {
       if (b.mode === 'rail') win = Math.min(win, predictRailExit(b));
@@ -852,6 +1168,7 @@ export class Game {
 
   /** Is it safe for the director to take the camera and dilate time? */
   custodySafe() {
+    if (this.levelUp) return this.levelUp.phase !== 'bonus';
     return (
       this.world.balls.every((b) => b.mode !== 'free' || (ballInShooterLane(this.world, b) && Math.abs(b.vy) < 60 && b.y < 120)) &&
       this.pendingLaunches.length === 0
