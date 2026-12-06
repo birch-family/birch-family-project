@@ -10,6 +10,7 @@ import {
 } from './physics.js';
 import { renderPinballTable } from './renderer.js';
 import { PinballAudio } from './audio.js';
+import { PinballGamepad } from './gamepad.js';
 
 const MACHINE_PREF_KEY = 'starlight_pinball_machine_v1';
 
@@ -49,6 +50,7 @@ const restartBtn = document.getElementById('restartBtn');
 const playAgainBtn = document.getElementById('playAgainBtn');
 const muteBtn = document.getElementById('muteBtn');
 const pauseBtn = document.getElementById('pauseBtn');
+const padBadge = document.getElementById('padBadge');
 
 const leftFlipBtn = document.getElementById('leftFlipBtn');
 const rightFlipBtn = document.getElementById('rightFlipBtn');
@@ -56,6 +58,7 @@ const launchBtn = document.getElementById('launchBtn');
 const nudgeBtn = document.getElementById('nudgeBtn');
 
 const audio = new PinballAudio();
+const gamepad = new PinballGamepad();
 let selectedMachineId = 'starlight';
 try {
   const savedId = window.localStorage.getItem(MACHINE_PREF_KEY);
@@ -81,10 +84,21 @@ const inputSources = {
   canvasRightPointers: new Set(),
 };
 
-function getCombinedInput() {
-  const left = inputSources.kbLeft || inputSources.btnLeft || inputSources.canvasLeftPointers.size > 0;
-  const right = inputSources.kbRight || inputSources.btnRight || inputSources.canvasRightPointers.size > 0;
-  const plunger = inputSources.kbPlunger || inputSources.btnPlunger;
+function getCombinedInput(padState) {
+  const left =
+    inputSources.kbLeft ||
+    inputSources.btnLeft ||
+    inputSources.canvasLeftPointers.size > 0 ||
+    Boolean(padState && padState.left);
+  const right =
+    inputSources.kbRight ||
+    inputSources.btnRight ||
+    inputSources.canvasRightPointers.size > 0 ||
+    Boolean(padState && padState.right);
+  const plunger =
+    inputSources.kbPlunger ||
+    inputSources.btnPlunger ||
+    Boolean(padState && padState.plunger);
   return { left, right, plunger };
 }
 
@@ -370,7 +384,34 @@ function gameLoop(timestamp) {
   const dt = Math.min(0.05, (timestamp - lastFrameTime) / 1000);
   lastFrameTime = timestamp;
 
-  const combined = getCombinedInput();
+  const padState = gamepad.poll();
+  padBadge.classList.toggle('hidden', !padState.connected);
+  if (padState.connected) {
+    padBadge.textContent = padState.isDualSense ? '🎮 PS5' : '🎮 PAD';
+    if (state.phase === 'ready') {
+      if (padState.prevTableJustPressed || padState.nextTableJustPressed) {
+        const idx = MACHINES.findIndex((m) => m.id === selectedMachineId);
+        const delta = padState.nextTableJustPressed ? 1 : -1;
+        const nextIdx = (idx + delta + MACHINES.length) % MACHINES.length;
+        selectMachine(MACHINES[nextIdx].id);
+      } else if (padState.startJustPressed) {
+        beginGame();
+      }
+    } else if (state.phase === 'gameover' && padState.startJustPressed) {
+      beginGame();
+    } else {
+      if (padState.pauseJustPressed) {
+        togglePause();
+      }
+      if (padState.nudgeJustPressed && !paused) {
+        audio.unlock();
+        triggerNudge(state, padState.nudgeDirX, -1);
+        audio.handleEvents(state.events);
+      }
+    }
+  }
+
+  const combined = getCombinedInput(padState);
   if (!paused) {
     stepGame(state, combined, dt);
     audio.handleEvents(state.events);
