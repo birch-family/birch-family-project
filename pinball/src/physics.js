@@ -24,12 +24,33 @@ import { createTableDefinition } from './table.js';
 
 let nextBallId = 1;
 
+// Pre-allocated collision-normal scratch buffer to avoid GC churn inside 960Hz substeps
+const MAX_SCRATCH_CONTACTS = 16;
+const _contactPool = Array.from({ length: MAX_SCRATCH_CONTACTS }, () => ({ nx: 0, ny: 0 }));
+let _contactCount = 0;
+
+function resetContacts() {
+  _contactCount = 0;
+}
+
+function pushContact(nx, ny) {
+  if (_contactCount < MAX_SCRATCH_CONTACTS) {
+    const slot = _contactPool[_contactCount];
+    slot.nx = nx;
+    slot.ny = ny;
+    _contactCount += 1;
+  }
+}
+
 export function createBall(x, y, vx = 0, vy = 0, inPlayfield = false) {
   return {
     id: nextBallId++,
     x,
     y,
     z: 0,
+    prevX: x,
+    prevY: y,
+    prevZ: 0,
     vx,
     vy,
     r: BALL_RADIUS,
@@ -283,7 +304,10 @@ function addScore(state, basePoints, x, y, color = '#fde047', labelPrefix = '', 
 }
 
 function spawnParticles(state, x, y, color, count = 10, rng = Math.random) {
-  for (let i = 0; i < count; i += 1) {
+  const maxParticles = 56;
+  const budget = Math.max(0, maxParticles - state.particles.length);
+  const actualCount = Math.min(count, budget);
+  for (let i = 0; i < actualCount; i += 1) {
     const angle = rng() * Math.PI * 2;
     const speed = 80 + rng() * 260;
     state.particles.push({
@@ -447,7 +471,7 @@ function clampSpeed(ball) {
   }
 }
 
-function resolveSegmentCollision(ball, x1, y1, x2, y2, segRadius, restitution, contacts = null) {
+function resolveSegmentCollision(ball, x1, y1, x2, y2, segRadius, restitution, recordContacts = false) {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const lenSq = dx * dx + dy * dy;
@@ -468,8 +492,8 @@ function resolveSegmentCollision(ball, x1, y1, x2, y2, segRadius, restitution, c
   const nx = nxRaw / dist;
   const ny = nyRaw / dist;
 
-  if (contacts && minDist - dist > 0.12) {
-    contacts.push({ nx, ny });
+  if (recordContacts && minDist - dist > 0.12) {
+    pushContact(nx, ny);
   }
 
   ball.x = cx + nx * minDist;
@@ -486,7 +510,7 @@ function resolveSegmentCollision(ball, x1, y1, x2, y2, segRadius, restitution, c
   return null;
 }
 
-function resolveCircleCollision(ball, cx, cy, cr, restitution, kickSpeed = 0, contacts = null) {
+function resolveCircleCollision(ball, cx, cy, cr, restitution, kickSpeed = 0, recordContacts = false) {
   const dx = ball.x - cx;
   const dy = ball.y - cy;
   const distSq = dx * dx + dy * dy;
@@ -497,8 +521,8 @@ function resolveCircleCollision(ball, cx, cy, cr, restitution, kickSpeed = 0, co
   const nx = distSq > 1e-8 ? dx / dist : 0;
   const ny = distSq > 1e-8 ? dy / dist : -1;
 
-  if (contacts && kickSpeed === 0 && minDist - dist > 0.12) {
-    contacts.push({ nx, ny });
+  if (recordContacts && kickSpeed === 0 && minDist - dist > 0.12) {
+    pushContact(nx, ny);
   }
 
   ball.x = cx + nx * minDist;
@@ -569,7 +593,7 @@ function resolveBoxCollision(ball, boxX, boxY, halfW, halfH, restitution = 0.85)
   return null;
 }
 
-function resolveFlipperCollision(ball, flipperDef, flipperState, contacts = null) {
+function resolveFlipperCollision(ball, flipperDef, flipperState, recordContacts = false) {
   const { x: px, y: py, length, baseRadius, tipRadius } = flipperDef;
   const { angle, omega } = flipperState;
 
@@ -596,8 +620,8 @@ function resolveFlipperCollision(ball, flipperDef, flipperState, contacts = null
   const nx = nxRaw / dist;
   const ny = nyRaw / dist;
 
-  if (contacts && minDist - dist > 0.12) {
-    contacts.push({ nx, ny });
+  if (recordContacts && minDist - dist > 0.12) {
+    pushContact(nx, ny);
   }
 
   ball.x = cx + nx * minDist;
@@ -1329,22 +1353,33 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
       }
     }
 
-    const contacts = [];
+    resetContacts();
     let maxStaticImpact = 0;
+    const pad = ball.r + 1.5;
 
-    for (const w of table.walls) {
-      const hit = resolveSegmentCollision(ball, w.x1, w.y1, w.x2, w.y2, w.r, w.restitution, contacts);
+    for (let wi = 0; wi < table.walls.length; wi += 1) {
+      const w = table.walls[wi];
+      if (
+        w.minX !== undefined &&
+        (ball.x + pad < w.minX || ball.x - pad > w.maxX || ball.y + pad < w.minY || ball.y - pad > w.maxY)
+      ) {
+        continue;
+      }
+      const hit = resolveSegmentCollision(ball, w.x1, w.y1, w.x2, w.y2, w.r, w.restitution, true);
       if (hit && hit.impact > maxStaticImpact) maxStaticImpact = hit.impact;
     }
 
     for (const gate of table.oneWayGates) {
       if (ball.x < gate.x1 && ball.vx > 0) {
-        resolveSegmentCollision(ball, gate.x1, gate.y1, gate.x2, gate.y2, gate.r, 0.55, contacts);
+        resolveSegmentCollision(ball, gate.x1, gate.y1, gate.x2, gate.y2, gate.r, 0.55, true);
       }
     }
 
-    for (const post of table.posts) {
-      const hit = resolveCircleCollision(ball, post.x, post.y, post.r, post.restitution, 0, contacts);
+    for (let pi = 0; pi < table.posts.length; pi += 1) {
+      const post = table.posts[pi];
+      const maxD = ball.r + post.r;
+      if (Math.abs(ball.x - post.x) >= maxD || Math.abs(ball.y - post.y) >= maxD) continue;
+      const hit = resolveCircleCollision(ball, post.x, post.y, post.r, post.restitution, 0, true);
       if (hit && hit.impact > maxStaticImpact) maxStaticImpact = hit.impact;
     }
 
@@ -1356,14 +1391,14 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
         table.centerPost.r,
         table.centerPost.restitution,
         0,
-        contacts
+        true
       );
       if (hit && hit.impact > maxStaticImpact) maxStaticImpact = hit.impact;
     }
 
     for (let i = 0; i < table.slingshots.length; i += 1) {
       const sl = table.slingshots[i];
-      const hit = resolveSegmentCollision(ball, sl.x1, sl.y1, sl.x2, sl.y2, sl.r, 0.75, contacts);
+      const hit = resolveSegmentCollision(ball, sl.x1, sl.y1, sl.x2, sl.y2, sl.r, 0.75, true);
       if (hit) {
         const dotFront = hit.nx * sl.normalX + hit.ny * sl.normalY;
         if (dotFront > 0.35 && !state.nudge.tilted) {
@@ -1379,6 +1414,8 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
 
     for (let i = 0; i < table.bumpers.length; i += 1) {
       const b = table.bumpers[i];
+      const maxD = ball.r + b.r;
+      if (Math.abs(ball.x - b.x) >= maxD || Math.abs(ball.y - b.y) >= maxD) continue;
       const kick = state.nudge.tilted ? 0 : b.kickSpeed;
       const hit = resolveCircleCollision(ball, b.x, b.y, b.r, 0.75, kick);
       if (hit && !state.nudge.tilted) {
@@ -1396,7 +1433,7 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
     for (let i = 0; i < table.flippers.length; i += 1) {
       const prevX = ball.x;
       const prevY = ball.y;
-      if (resolveFlipperCollision(ball, table.flippers[i], state.flipperStates[i], contacts)) {
+      if (resolveFlipperCollision(ball, table.flippers[i], state.flipperStates[i], true)) {
         touchedFlipper = true;
       } else if (ball.x !== prevX || ball.y !== prevY) {
         touchedFlipper = true;
@@ -1406,11 +1443,21 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
     // Post-flipper static wall & post re-projection so a swinging paddle can NEVER push a ball
     // through a guide rail, ramp post, or housing wall.
     if (touchedFlipper) {
-      for (const w of table.walls) {
-        resolveSegmentCollision(ball, w.x1, w.y1, w.x2, w.y2, w.r, w.restitution, contacts);
+      for (let wi = 0; wi < table.walls.length; wi += 1) {
+        const w = table.walls[wi];
+        if (
+          w.minX !== undefined &&
+          (ball.x + pad < w.minX || ball.x - pad > w.maxX || ball.y + pad < w.minY || ball.y - pad > w.maxY)
+        ) {
+          continue;
+        }
+        resolveSegmentCollision(ball, w.x1, w.y1, w.x2, w.y2, w.r, w.restitution, true);
       }
-      for (const post of table.posts) {
-        resolveCircleCollision(ball, post.x, post.y, post.r, post.restitution, 0, contacts);
+      for (let pi = 0; pi < table.posts.length; pi += 1) {
+        const post = table.posts[pi];
+        const maxD = ball.r + post.r;
+        if (Math.abs(ball.x - post.x) >= maxD || Math.abs(ball.y - post.y) >= maxD) continue;
+        resolveCircleCollision(ball, post.x, post.y, post.r, post.restitution, 0, true);
       }
     }
 
@@ -1429,34 +1476,36 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
       ball.x > 175 &&
       ball.x < 415;
 
-    let pinchPair = null;
-    if (!inMainCradle && contacts.length >= 2) {
-      for (let a = 0; a < contacts.length && !pinchPair; a += 1) {
-        for (let b = a + 1; b < contacts.length; b += 1) {
-          const dot = contacts[a].nx * contacts[b].nx + contacts[a].ny * contacts[b].ny;
-          if (dot < -0.68) {
-            pinchPair = [contacts[a], contacts[b]];
+    let pinchC1 = null;
+    let pinchC2 = null;
+    if (!inMainCradle && _contactCount >= 2) {
+      for (let a = 0; a < _contactCount && !pinchC1; a += 1) {
+        const c1 = _contactPool[a];
+        for (let b = a + 1; b < _contactCount; b += 1) {
+          const c2 = _contactPool[b];
+          if (c1.nx * c2.nx + c1.ny * c2.ny < -0.68) {
+            pinchC1 = c1;
+            pinchC2 = c2;
             break;
           }
         }
       }
     }
 
-    if (pinchPair) {
+    if (pinchC1) {
       ball.pinchFrames = (ball.pinchFrames || 0) + 1;
       if (ball.pinchFrames >= 4) {
         ball.pinchFrames = 0;
-        const [c1, c2] = pinchPair;
-        let ex = c1.nx + c2.nx;
-        let ey = c1.ny + c2.ny;
+        let ex = pinchC1.nx + pinchC2.nx;
+        let ey = pinchC1.ny + pinchC2.ny;
         const eLen = Math.hypot(ex, ey);
         if (eLen > 0.06) {
           ex /= eLen;
           ey /= eLen;
         } else {
           // 180-degree parallel squeeze: escape perpendicular toward playfield interior
-          ex = -c1.ny;
-          ey = c1.nx;
+          ex = -pinchC1.ny;
+          ey = pinchC1.nx;
           const toCenter = ex * (295 - ball.x) + ey * (560 - ball.y);
           if (toCenter < 0) {
             ex = -ex;
@@ -1725,7 +1774,7 @@ function advanceAfterBonus(state) {
   }
 }
 
-export function stepGame(state, input, dt, rng = Math.random) {
+export function stepGame(state, input, dt, rng = Math.random, options = null) {
   state.events = [];
   const clampedDt = Math.min(dt, 0.05);
   state.elapsed += clampedDt;
@@ -1753,21 +1802,28 @@ export function stepGame(state, input, dt, rng = Math.random) {
   state.flashTimers.bashToy = Math.max(0, state.flashTimers.bashToy - clampedDt);
   state.flashTimers.kickback = Math.max(0, state.flashTimers.kickback - clampedDt);
 
-  state.popups = state.popups
-    .map((p) => ({ ...p, y: p.y - 28 * clampedDt, life: p.life - clampedDt }))
-    .filter((p) => p.life > 0);
+  // In-place compaction avoids per-frame array/object allocation GC stutter on tablets
+  for (let i = state.popups.length - 1; i >= 0; i -= 1) {
+    const p = state.popups[i];
+    p.y -= 28 * clampedDt;
+    p.life -= clampedDt;
+    if (p.life <= 0) {
+      state.popups.splice(i, 1);
+    }
+  }
 
-  state.particles = state.particles
-    .map((p) => ({
-      ...p,
-      x: p.x + p.vx * clampedDt,
-      y: p.y + p.vy * clampedDt,
-      z: Math.max(0, (p.z || 0) + (p.vz || 0) * clampedDt),
-      vz: (p.vz || 0) - 420 * clampedDt,
-      vy: p.vy + 220 * clampedDt,
-      life: p.life - clampedDt,
-    }))
-    .filter((p) => p.life > 0);
+  for (let i = state.particles.length - 1; i >= 0; i -= 1) {
+    const p = state.particles[i];
+    p.x += p.vx * clampedDt;
+    p.y += p.vy * clampedDt;
+    p.z = Math.max(0, (p.z || 0) + (p.vz || 0) * clampedDt);
+    p.vz = (p.vz || 0) - 420 * clampedDt;
+    p.vy += 220 * clampedDt;
+    p.life -= clampedDt;
+    if (p.life <= 0) {
+      state.particles.splice(i, 1);
+    }
+  }
 
   if (state.callout.timer > 0) {
     state.callout.timer = Math.max(0, state.callout.timer - clampedDt);
@@ -1858,7 +1914,13 @@ export function stepGame(state, input, dt, rng = Math.random) {
     }
   }
 
+  const substeps = options && options.substeps ? Math.max(3, Math.min(SUBSTEPS, options.substeps)) : SUBSTEPS;
+  const maxTrailLen = options && options.trailLen !== undefined ? options.trailLen : 10;
+
   for (const ball of state.balls) {
+    ball.prevX = ball.x;
+    ball.prevY = ball.y;
+    ball.prevZ = ball.z || 0;
     ball.scoopCooldown = Math.max(0, ball.scoopCooldown - clampedDt);
     ball.rampCooldown = Math.max(0, ball.rampCooldown - clampedDt);
     ball.movingTargetCooldown = Math.max(0, ball.movingTargetCooldown - clampedDt);
@@ -1899,9 +1961,13 @@ export function stepGame(state, input, dt, rng = Math.random) {
       ball.stuckTimer = 0;
     }
 
-    if ((ball.inPlayfield || state.launch.celebrationTimer > 0) && (speed > 220 || ball.layer !== 'ground')) {
+    if (
+      maxTrailLen > 0 &&
+      (ball.inPlayfield || state.launch.celebrationTimer > 0) &&
+      (speed > 220 || ball.layer !== 'ground')
+    ) {
       ball.trail.push({ x: ball.x, y: ball.y, z: ball.z || 0 });
-      if (ball.trail.length > 10) ball.trail.shift();
+      while (ball.trail.length > maxTrailLen) ball.trail.shift();
     } else if (ball.trail.length > 0) {
       ball.trail.shift();
     }
@@ -1909,10 +1975,10 @@ export function stepGame(state, input, dt, rng = Math.random) {
 
   const stepCount = Math.max(1, Math.round(clampedDt / FIXED_DT));
   const tickDt = clampedDt / stepCount;
-  const subDt = tickDt / SUBSTEPS;
+  const subDt = tickDt / substeps;
 
   for (let stepIdx = 0; stepIdx < stepCount; stepIdx += 1) {
-    for (let sub = 0; sub < SUBSTEPS; sub += 1) {
+    for (let sub = 0; sub < substeps; sub += 1) {
       stepPhysicsSubstep(state, input, subDt, rng);
     }
   }
