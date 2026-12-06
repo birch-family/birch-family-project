@@ -283,6 +283,13 @@ export function createTableDefinition(machineId = 'cybergrid') {
     flippers.push({ ...machine.upperFlipper });
   }
 
+  for (const w of walls) {
+    w.minX = Math.min(w.x1, w.x2) - w.r;
+    w.maxX = Math.max(w.x1, w.x2) + w.r;
+    w.minY = Math.min(w.y1, w.y2) - w.r;
+    w.maxY = Math.max(w.y1, w.y2) + w.r;
+  }
+
   return {
     machine,
     walls,

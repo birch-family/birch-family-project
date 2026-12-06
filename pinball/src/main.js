@@ -1,4 +1,4 @@
-import { TABLE_HEIGHT, TABLE_WIDTH } from './constants.js';
+import { FIXED_DT, TABLE_HEIGHT, TABLE_WIDTH } from './constants.js';
 import { MACHINES, getMachineById } from './machines.js';
 import {
   createGameState,
@@ -10,13 +10,16 @@ import {
   triggerNudge,
 } from './physics.js';
 import { renderPinballTable } from './renderer.js';
-import { PinballRenderer3D } from './renderer3d.js';
+import { PinballRenderer3D, isLowPowerDevice } from './renderer3d.js';
 import { CinematicDirector } from './cinematics.js';
 import { PinballAudio } from './audio.js';
 import { PinballGamepad } from './gamepad.js';
 
 const MACHINE_PREF_KEY = 'starlight_pinball_machine_v3';
+const QUALITY_PREF_KEY = 'starlight_pinball_quality_v1';
+const QUALITY_ORDER = ['auto', 'high', 'balanced', 'fast'];
 
+const appShell = document.getElementById('appShell');
 const canvas = document.getElementById('pinballCanvas');
 const popupLayer = document.getElementById('popupLayer');
 const popupPool = [];
@@ -73,6 +76,7 @@ const sideTablesBtn = document.getElementById('sideTablesBtn');
 const switchTableBtn = document.getElementById('switchTableBtn');
 const changeTableEndBtn = document.getElementById('changeTableEndBtn');
 const resumeBtn = document.getElementById('resumeBtn');
+const qualityBtn = document.getElementById('qualityBtn');
 const restartBtn = document.getElementById('restartBtn');
 const playAgainBtn = document.getElementById('playAgainBtn');
 const fullscreenBtn = document.getElementById('fullscreenBtn');
@@ -90,10 +94,20 @@ const audio = new PinballAudio();
 const gamepad = new PinballGamepad();
 const cinematics = new CinematicDirector();
 
+let qualityPref = 'auto';
+try {
+  const savedQuality = window.localStorage.getItem(QUALITY_PREF_KEY);
+  if (savedQuality && QUALITY_ORDER.includes(savedQuality)) {
+    qualityPref = savedQuality;
+  }
+} catch {
+  // Ignore storage errors
+}
+
 let renderer3d = null;
 let ctx2d = null;
 try {
-  renderer3d = new PinballRenderer3D(canvas);
+  renderer3d = new PinballRenderer3D(canvas, qualityPref);
 } catch {
   ctx2d = canvas.getContext('2d');
 }
@@ -111,6 +125,58 @@ let highScores = loadHighScores(window.localStorage);
 let paused = false;
 let gameOverHandled = false;
 let lastFrameTime = 0;
+let physicsAccum = 0;
+let expandedView = false;
+
+// Rolling frame-time telemetry for Auto quality step-down on slower tablets
+const perfMonitor = {
+  avgMs: 16.6,
+  slowFrames: 0,
+  autoDowngraded: false,
+};
+
+function updateQualityButton() {
+  if (!qualityBtn) return;
+  const activeLabel = renderer3d ? renderer3d.qualityProfile.label : '2D';
+  qualityBtn.textContent =
+    qualityPref === 'auto' ? `Graphics: Auto (${activeLabel})` : `Graphics: ${activeLabel}`;
+}
+
+function setQualityPreference(pref) {
+  qualityPref = QUALITY_ORDER.includes(pref) ? pref : 'auto';
+  try {
+    window.localStorage.setItem(QUALITY_PREF_KEY, qualityPref);
+  } catch {
+    // Ignore storage errors
+  }
+  perfMonitor.slowFrames = 0;
+  perfMonitor.autoDowngraded = false;
+  if (renderer3d) {
+    renderer3d.setQualityMode(qualityPref);
+  }
+  updateQualityButton();
+}
+
+const hudCache = {
+  score: '',
+  ball: '',
+  mult: '',
+  modeActive: null,
+  modePill: '',
+  sideModeTitle: '',
+  sideModeTimer: '',
+  sideModeBar: '',
+  sideModeSub: '',
+  wheel: '',
+  crate: '',
+  kickback: '',
+  upper: '',
+  ramps: '',
+  perfect: '',
+  breakdown: '',
+  callout: '',
+  launchLabel: '',
+};
 
 const inputSources = {
   kbLeft: false,
@@ -182,6 +248,7 @@ function selectMachine(machineId) {
     // Ignore storage errors
   }
   cinematics.reset();
+  physicsAccum = 0;
   state = createGameState(selectedMachineId);
   updateMachineUI();
 }
@@ -265,6 +332,7 @@ function renderLeaderboards() {
 function showMachinePicker() {
   paused = false;
   cinematics.reset();
+  physicsAccum = 0;
   pauseOverlay.classList.add('hidden');
   gameOverOverlay.classList.add('hidden');
   startOverlay.classList.remove('hidden');
@@ -277,6 +345,8 @@ function beginGame() {
   paused = false;
   gameOverHandled = false;
   cinematics.reset();
+  physicsAccum = 0;
+  perfMonitor.slowFrames = 0;
   state = startNewGame(selectedMachineId);
   startOverlay.classList.add('hidden');
   pauseOverlay.classList.add('hidden');
@@ -321,64 +391,93 @@ function updateLaunchMeterOverlay() {
   }
 }
 
+function setTextCached(key, el, val) {
+  if (hudCache[key] !== val) {
+    hudCache[key] = val;
+    el.textContent = val;
+  }
+}
+
 function updateHud(combined, cinemaFrame) {
-  scoreVal.textContent = state.score.toLocaleString();
-  ballVal.textContent =
+  setTextCached('score', scoreVal, state.score.toLocaleString());
+  const ballStr =
     state.balls.length > 1
       ? `MULTIBALL (${state.balls.length})`
       : `BALL ${state.ballNumber}/${state.totalBalls}`;
-  multVal.textContent = `${state.multiplier}X`;
+  setTextCached('ball', ballVal, ballStr);
+  setTextCached('mult', multVal, `${state.multiplier}X`);
 
-  if (state.mode.active) {
-    modePill.classList.add('is-active');
-    modePill.textContent = `${state.mode.progress}/${state.mode.goal} · ${Math.ceil(state.mode.timeLeft)}S`;
-  } else {
-    modePill.classList.remove('is-active');
-    modePill.textContent = `RAMP ${Math.min(2, state.rampCharge)}/2`;
+  if (hudCache.modeActive !== state.mode.active) {
+    hudCache.modeActive = state.mode.active;
+    modePill.classList.toggle('is-active', state.mode.active);
   }
+  const modePillStr = state.mode.active
+    ? `${state.mode.progress}/${state.mode.goal} · ${Math.ceil(state.mode.timeLeft)}S`
+    : `RAMP ${Math.min(2, state.rampCharge)}/2`;
+  setTextCached('modePill', modePill, modePillStr);
 
   const mg = state.table.machine.minigame;
-  sideModeTitle.textContent = mg.name;
+  setTextCached('sideModeTitle', sideModeTitle, mg.name);
   if (state.mode.active) {
-    sideModeTimer.textContent = `${Math.ceil(state.mode.timeLeft)}S`;
-    const pct = Math.min(100, Math.round((state.mode.progress / state.mode.goal) * 100));
-    sideModeBar.style.width = `${pct}%`;
-    sideModeSub.textContent = `Progress: ${state.mode.progress.toLocaleString()} / ${state.mode.goal.toLocaleString()} ${state.mode.unit}`;
+    setTextCached('sideModeTimer', sideModeTimer, `${Math.ceil(state.mode.timeLeft)}S`);
+    const pctStr = `${Math.min(100, Math.round((state.mode.progress / state.mode.goal) * 100))}%`;
+    if (hudCache.sideModeBar !== pctStr) {
+      hudCache.sideModeBar = pctStr;
+      sideModeBar.style.width = pctStr;
+    }
+    setTextCached(
+      'sideModeSub',
+      sideModeSub,
+      `Progress: ${state.mode.progress.toLocaleString()} / ${state.mode.goal.toLocaleString()} ${state.mode.unit}`
+    );
   } else {
-    sideModeTimer.textContent = `RAMP ${Math.min(2, state.rampCharge)}/2`;
-    sideModeBar.style.width = `${Math.min(100, state.rampCharge * 50)}%`;
-    sideModeSub.textContent = mg.triggerDesc;
+    setTextCached('sideModeTimer', sideModeTimer, `RAMP ${Math.min(2, state.rampCharge)}/2`);
+    const pctStr = `${Math.min(100, state.rampCharge * 50)}%`;
+    if (hudCache.sideModeBar !== pctStr) {
+      hudCache.sideModeBar = pctStr;
+      sideModeBar.style.width = pctStr;
+    }
+    setTextCached('sideModeSub', sideModeSub, mg.triggerDesc);
   }
 
-  const litWedges = state.wheelWedges.filter(Boolean).length;
-  statWheel.textContent = `${litWedges}/8`;
-  statCrate.textContent = state.bashToy.openTimer > 0 ? 'OPEN!' : `${state.bashToy.hp} HP`;
-  statKickback.textContent = state.kickbackLit ? 'LIT' : 'USED';
-  statUpper.textContent = String(state.stats.upperDeckHits);
-  statRamps.textContent = String(state.stats.ramps);
-  statPerfect.textContent = String(state.stats.perfectLaunches);
+  let litWedges = 0;
+  for (let i = 0; i < state.wheelWedges.length; i += 1) {
+    if (state.wheelWedges[i]) litWedges += 1;
+  }
+  setTextCached('wheel', statWheel, `${litWedges}/8`);
+  setTextCached('crate', statCrate, state.bashToy.openTimer > 0 ? 'OPEN!' : `${state.bashToy.hp} HP`);
+  setTextCached('kickback', statKickback, state.kickbackLit ? 'LIT' : 'USED');
+  setTextCached('upper', statUpper, String(state.stats.upperDeckHits));
+  setTextCached('ramps', statRamps, String(state.stats.ramps));
+  setTextCached('perfect', statPerfect, String(state.stats.perfectLaunches));
 
   const pts = state.stats.pointsBySource;
-  sourceBreakdown.innerHTML =
-    `<div class="source-row"><span>Ramps</span><span>${pts.ramps.toLocaleString()}</span></div>` +
-    `<div class="source-row"><span>Minigames/Vault</span><span>${pts.modes.toLocaleString()}</span></div>` +
-    `<div class="source-row"><span>Targets &amp; Toys</span><span>${pts.targets.toLocaleString()}</span></div>` +
-    `<div class="source-row"><span>Bumpers &amp; Skill</span><span>${(pts.bumpers + pts.skill).toLocaleString()}</span></div>`;
+  const breakdownKey = `${pts.ramps}|${pts.modes}|${pts.targets}|${pts.bumpers + pts.skill}`;
+  if (hudCache.breakdown !== breakdownKey) {
+    hudCache.breakdown = breakdownKey;
+    sourceBreakdown.innerHTML =
+      `<div class="source-row"><span>Ramps</span><span>${pts.ramps.toLocaleString()}</span></div>` +
+      `<div class="source-row"><span>Minigames/Vault</span><span>${pts.modes.toLocaleString()}</span></div>` +
+      `<div class="source-row"><span>Targets &amp; Toys</span><span>${pts.targets.toLocaleString()}</span></div>` +
+      `<div class="source-row"><span>Bumpers &amp; Skill</span><span>${(pts.bumpers + pts.skill).toLocaleString()}</span></div>`;
+  }
 
   const laneName = state.table.machine.laneLabels.join('-');
+  let calloutStr = '';
   if (state.callout.timer > 0) {
-    calloutText.textContent = state.callout.subtext
+    calloutStr = state.callout.subtext
       ? `${state.callout.text} · ${state.callout.subtext}`
       : state.callout.text;
   } else if (state.mode.active) {
-    calloutText.textContent = `${state.mode.name}: ${state.mode.progress}/${state.mode.goal} ${state.mode.unit} · ${Math.ceil(state.mode.timeLeft)}S LEFT!`;
+    calloutStr = `${state.mode.name}: ${state.mode.progress}/${state.mode.goal} ${state.mode.unit} · ${Math.ceil(state.mode.timeLeft)}S LEFT!`;
   } else if (state.multiballReady) {
-    calloutText.textContent = `MULTIBALL LIT! SHOOT ${state.table.scoop.label} SCOOP!`;
+    calloutStr = `MULTIBALL LIT! SHOOT ${state.table.scoop.label} SCOOP!`;
   } else if (state.ballSaverTimer > 0) {
-    calloutText.textContent = `BALL SAVER ACTIVE (${Math.ceil(state.ballSaverTimer)}S)`;
+    calloutStr = `BALL SAVER ACTIVE (${Math.ceil(state.ballSaverTimer)}S)`;
   } else {
-    calloutText.textContent = `${laneName} FOR 5X · ${mg.triggerDesc.toUpperCase()}`;
+    calloutStr = `${laneName} FOR 5X · ${mg.triggerDesc.toUpperCase()}`;
   }
+  setTextCached('callout', calloutText, calloutStr);
 
   leftFlipBtn.classList.toggle('is-down', combined.left);
   rightFlipBtn.classList.toggle('is-down', combined.right);
@@ -391,13 +490,14 @@ function updateHud(combined, cinemaFrame) {
   const isPullback = state.launch.phase === 'pullback';
   launchBtn.classList.toggle('is-idle', !ballWaiting && !isAiming && !isPullback);
   launchBtn.classList.toggle('is-aiming', isAiming);
-  launchBtn.textContent = isAiming
+  const launchStr = isAiming
     ? 'TAP GREEN!'
     : isPullback
       ? 'PULLING...'
       : ballWaiting
         ? 'START PULL'
         : 'PLUNGER';
+  setTextCached('launchLabel', launchBtn, launchStr);
 
   updateCinemaOverlay(cinemaFrame);
   updateLaunchMeterOverlay();
@@ -482,6 +582,8 @@ window.addEventListener('keydown', (e) => {
       audio.handleEvents(state.events);
     }
     e.preventDefault();
+  } else if (e.code === 'Escape' && expandedView && !getFullscreenElement()) {
+    exitAnyFullscreen();
   } else if (e.code === 'KeyP' || e.code === 'Escape') {
     togglePause();
   } else if (e.code === 'KeyM') {
@@ -492,6 +594,9 @@ window.addEventListener('keydown', (e) => {
     cinemaBtn.classList.toggle('is-off', !enabled);
   } else if (e.code === 'KeyF') {
     toggleFullscreen();
+  } else if (e.code === 'KeyQ') {
+    const nextIdx = (QUALITY_ORDER.indexOf(qualityPref) + 1) % QUALITY_ORDER.length;
+    setQualityPreference(QUALITY_ORDER[nextIdx]);
   } else if (e.code === 'KeyR' && (paused || state.phase === 'gameover')) {
     beginGame();
   }
@@ -564,6 +669,12 @@ switchTableBtn.addEventListener('click', showMachinePicker);
 changeTableEndBtn.addEventListener('click', showMachinePicker);
 
 resumeBtn.addEventListener('click', () => togglePause(false));
+if (qualityBtn) {
+  qualityBtn.addEventListener('click', () => {
+    const nextIdx = (QUALITY_ORDER.indexOf(qualityPref) + 1) % QUALITY_ORDER.length;
+    setQualityPreference(QUALITY_ORDER[nextIdx]);
+  });
+}
 restartBtn.addEventListener('click', beginGame);
 playAgainBtn.addEventListener('click', beginGame);
 pauseBtn.addEventListener('click', () => togglePause());
@@ -577,63 +688,104 @@ function getFullscreenElement() {
   return document.fullscreenElement || document.webkitFullscreenElement || null;
 }
 
-function isFullscreenSupported() {
-  const root = document.documentElement;
-  const hasRequest = Boolean(root && (root.requestFullscreen || root.webkitRequestFullscreen));
-  const enabled = document.fullscreenEnabled !== false && document.webkitFullscreenEnabled !== false;
-  return hasRequest && enabled;
-}
-
 function updateFullscreenButton() {
   if (!fullscreenBtn) return;
-  const active = Boolean(getFullscreenElement());
+  const nativeActive = Boolean(getFullscreenElement());
+  const active = nativeActive || expandedView;
+  if (appShell) {
+    appShell.classList.toggle('is-expanded', expandedView && !nativeActive);
+  }
   fullscreenBtn.classList.toggle('is-active', active);
   fullscreenBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
   fullscreenBtn.title = active ? 'Exit Fullscreen (F)' : 'Toggle Fullscreen (F)';
 }
 
-async function toggleFullscreen() {
-  if (!isFullscreenSupported()) {
-    state.callout = {
-      text: 'FULLSCREEN TIP',
-      subtext: 'USE SHARE → ADD TO HOME SCREEN',
-      timer: 3.2,
-    };
-    return;
-  }
+async function racePromise(maybePromise, timeoutMs = 200) {
+  if (!maybePromise || typeof maybePromise.then !== 'function') return;
+  await Promise.race([
+    maybePromise.catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+  ]);
+}
+
+async function exitAnyFullscreen() {
+  expandedView = false;
   try {
-    if (getFullscreenElement()) {
-      if (document.exitFullscreen) await document.exitFullscreen();
-      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-    } else {
-      const root = document.documentElement;
-      if (root.requestFullscreen) await root.requestFullscreen({ navigationUI: 'hide' });
-      else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+    if (document.fullscreenElement && document.exitFullscreen) {
+      await racePromise(document.exitFullscreen(), 200);
+    } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+      await racePromise(document.webkitExitFullscreen(), 200);
     }
   } catch {
-    // Ignore browser gesture/permission errors
+    // Ignore exit errors cleanly
   }
   updateFullscreenButton();
   handleResize();
   setTimeout(handleResize, 80);
 }
 
-if (fullscreenBtn) {
-  if (!isFullscreenSupported()) {
-    fullscreenBtn.classList.add('hidden');
-  } else {
-    fullscreenBtn.addEventListener('click', toggleFullscreen);
-    document.addEventListener('fullscreenchange', () => {
-      updateFullscreenButton();
-      handleResize();
-      setTimeout(handleResize, 80);
-    });
-    document.addEventListener('webkitfullscreenchange', () => {
-      updateFullscreenButton();
-      handleResize();
-      setTimeout(handleResize, 80);
-    });
+async function toggleFullscreen() {
+  if (getFullscreenElement() || expandedView) {
+    await exitAnyFullscreen();
+    return;
   }
+
+  // Invoke native requestFullscreen synchronously inside user gesture on container (.app-shell)
+  // like streaming video players, racing the Promise so hanging webviews still fall through cleanly.
+  const target = appShell || document.documentElement;
+  let fsPromise = null;
+  try {
+    if (target.requestFullscreen) {
+      fsPromise = target.requestFullscreen({ navigationUI: 'hide' });
+    } else if (target.webkitRequestFullscreen) {
+      fsPromise = target.webkitRequestFullscreen();
+    } else if (document.documentElement.requestFullscreen) {
+      fsPromise = document.documentElement.requestFullscreen();
+    } else if (document.documentElement.webkitRequestFullscreen) {
+      fsPromise = document.documentElement.webkitRequestFullscreen();
+    }
+  } catch {
+    try {
+      if (target.requestFullscreen) fsPromise = target.requestFullscreen();
+    } catch {
+      // Fall through cleanly to expanded view
+    }
+  }
+
+  await racePromise(fsPromise, 220);
+
+  // If browser or embedded host blocked native Fullscreen API, engage CSS Expanded View
+  // and display a helpful tip so the button always gives immediate full-bleed feedback!
+  if (!getFullscreenElement()) {
+    expandedView = true;
+    state.callout = {
+      text: 'EXPANDED VIEW ACTIVE',
+      subtext: isLowPowerDevice()
+        ? 'TIP: MENU → ADD TO HOME SCREEN HIDES BROWSER BAR'
+        : 'FULL-WIDTH CABINET MODE (ESC TO EXIT)',
+      timer: 4.0,
+    };
+  }
+
+  updateFullscreenButton();
+  handleResize();
+  setTimeout(handleResize, 80);
+}
+
+if (fullscreenBtn) {
+  fullscreenBtn.addEventListener('click', toggleFullscreen);
+  document.addEventListener('fullscreenchange', () => {
+    if (!getFullscreenElement()) expandedView = false;
+    updateFullscreenButton();
+    handleResize();
+    setTimeout(handleResize, 80);
+  });
+  document.addEventListener('webkitfullscreenchange', () => {
+    if (!getFullscreenElement()) expandedView = false;
+    updateFullscreenButton();
+    handleResize();
+    setTimeout(handleResize, 80);
+  });
 }
 
 muteBtn.addEventListener('click', () => {
@@ -653,8 +805,34 @@ window.addEventListener('resize', handleResize);
 
 function gameLoop(timestamp) {
   if (!lastFrameTime) lastFrameTime = timestamp;
-  const realDt = Math.min(0.05, (timestamp - lastFrameTime) / 1000);
+  const rawMs = timestamp - lastFrameTime;
+  const realDt = Math.min(0.05, Math.max(0, rawMs / 1000));
   lastFrameTime = timestamp;
+
+  // Auto-governor: if a Fire Tablet or low-power device averages >26ms/frame in Auto mode,
+  // step down graphics tier automatically so physics stays buttery!
+  if (
+    qualityPref === 'auto' &&
+    renderer3d &&
+    !paused &&
+    state.phase === 'playing' &&
+    rawMs > 0 &&
+    rawMs < 150
+  ) {
+    perfMonitor.avgMs = perfMonitor.avgMs * 0.92 + rawMs * 0.08;
+    if (perfMonitor.avgMs > 30 && renderer3d.qualityProfile.id !== 'fast') {
+      perfMonitor.slowFrames += 1;
+      if (perfMonitor.slowFrames >= 60) {
+        perfMonitor.slowFrames = 0;
+        const stepTo = renderer3d.qualityProfile.id === 'high' ? 'balanced' : 'fast';
+        renderer3d.setQualityMode(stepTo);
+        perfMonitor.autoDowngraded = true;
+        updateQualityButton();
+      }
+    } else {
+      perfMonitor.slowFrames = Math.max(0, perfMonitor.slowFrames - 1);
+    }
+  }
 
   const padState = gamepad.poll();
   padBadge.classList.toggle('hidden', !padState.connected);
@@ -703,20 +881,36 @@ function gameLoop(timestamp) {
   const cinemaFrame = paused ? null : cinematics.update(realDt, state);
   const timeScale = cinemaFrame ? cinemaFrame.timeScale : 1.0;
 
+  let renderAlpha = 1;
   if (!paused && timeScale > 0) {
-    stepGame(state, combined, realDt * timeScale);
-    audio.handleEvents(state.events);
-    for (const ev of state.events) {
-      if (ev.type === 'cinematic' && cinematics.trigger(ev)) {
-        if (ev.kind !== 'kickback_save' && ev.kind !== 'spinner_rip' && ev.kind !== 'toy_smash' && ev.kind !== 'upper_deck_drop') {
-          audio.handleEvents([{ type: 'cinematic' }]);
+    const profile = renderer3d ? renderer3d.qualityProfile : { substeps: 6, trailLen: 8 };
+    const stepOpts = { substeps: profile.substeps, trailLen: profile.trailLen };
+
+    physicsAccum = Math.min(FIXED_DT * 4, physicsAccum + realDt * timeScale);
+    while (physicsAccum >= FIXED_DT) {
+      stepGame(state, combined, FIXED_DT, Math.random, stepOpts);
+      physicsAccum -= FIXED_DT;
+      if (state.events.length > 0) {
+        audio.handleEvents(state.events);
+        for (const ev of state.events) {
+          if (ev.type === 'cinematic' && cinematics.trigger(ev)) {
+            if (
+              ev.kind !== 'kickback_save' &&
+              ev.kind !== 'spinner_rip' &&
+              ev.kind !== 'toy_smash' &&
+              ev.kind !== 'upper_deck_drop'
+            ) {
+              audio.handleEvents([{ type: 'cinematic' }]);
+            }
+          }
         }
       }
     }
+    renderAlpha = Math.max(0, Math.min(1, physicsAccum / FIXED_DT));
   }
 
   if (renderer3d) {
-    renderer3d.render(state, cinemaFrame);
+    renderer3d.render(state, cinemaFrame, renderAlpha);
   } else if (ctx2d) {
     renderPinballTable(ctx2d, state);
   }
@@ -726,6 +920,7 @@ function gameLoop(timestamp) {
 }
 
 handleResize();
+updateQualityButton();
 buildMachineSelector();
 renderLeaderboards();
 requestAnimationFrame(gameLoop);

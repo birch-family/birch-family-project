@@ -5,6 +5,161 @@ import { getMovingTargetSegment } from './physics.js';
 const HALF_W = TABLE_WIDTH * 0.5; // 320
 const HALF_H = TABLE_HEIGHT * 0.5; // 560
 
+const MAX_TRAIL_INSTANCES = 48;
+const MAX_PARTICLE_INSTANCES = 64;
+
+export const QUALITY_PROFILES = {
+  high: {
+    id: 'high',
+    label: 'High',
+    dprCap: 1.75,
+    shadows: true,
+    clearcoat: true,
+    substeps: 8,
+    trailLen: 10,
+    particleScale: 1.0,
+  },
+  balanced: {
+    id: 'balanced',
+    label: 'Balanced',
+    dprCap: 1.15,
+    shadows: false,
+    clearcoat: false,
+    substeps: 5,
+    trailLen: 6,
+    particleScale: 0.7,
+  },
+  fast: {
+    id: 'fast',
+    label: 'Fast',
+    dprCap: 0.95,
+    shadows: false,
+    clearcoat: false,
+    substeps: 4,
+    trailLen: 4,
+    particleScale: 0.45,
+  },
+};
+
+export function isLowPowerDevice() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/Silk|Kindle|KF[A-Z0-9]+|Android|Mobile|iPhone|iPad|iPod/i.test(ua)) {
+    return true;
+  }
+  if (
+    typeof window !== 'undefined' &&
+    navigator.maxTouchPoints > 1 &&
+    Math.min(window.screen?.width || 1280, window.screen?.height || 800) <= 920
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function mergeBakedGeometries(geometries) {
+  const nonIndexed = [];
+  let totalFloats = 0;
+
+  for (let i = 0; i < geometries.length; i += 1) {
+    const src = geometries[i];
+    const g = src.index ? src.toNonIndexed() : src;
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    const pos = g.getAttribute('position');
+    if (pos && pos.count > 0) {
+      totalFloats += pos.count * 3;
+      nonIndexed.push(g);
+    }
+    if (g !== src) src.dispose();
+  }
+
+  const posArr = new Float32Array(totalFloats);
+  const normArr = new Float32Array(totalFloats);
+  let offset = 0;
+
+  for (let i = 0; i < nonIndexed.length; i += 1) {
+    const g = nonIndexed[i];
+    const pos = g.getAttribute('position');
+    const norm = g.getAttribute('normal');
+    const len = pos.count * 3;
+    posArr.set(pos.array.subarray(0, len), offset);
+    if (norm) {
+      normArr.set(norm.array.subarray(0, len), offset);
+    }
+    offset += len;
+    g.dispose();
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+const _railUpAxis = new THREE.Vector3(0, 1, 0);
+const _railMat4 = new THREE.Matrix4();
+const _railPos = new THREE.Vector3();
+const _railQuat = new THREE.Quaternion();
+const _railScale = new THREE.Vector3(1, 1, 1);
+
+function pushBakedRailGeometries(x1, y1, x2, y2, radius, height, yOffset, outGeos) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.max(1, Math.hypot(dx, dy));
+  const cx = toWorldX((x1 + x2) * 0.5);
+  const cz = toWorldZ((y1 + y2) * 0.5);
+  const ang = Math.atan2(dy, dx);
+
+  _railPos.set(cx, yOffset, cz);
+  _railQuat.setFromAxisAngle(_railUpAxis, -ang);
+  _railMat4.compose(_railPos, _railQuat, _railScale);
+
+  const baseGeo = new THREE.BoxGeometry(len, height * 0.68, radius * 1.65);
+  baseGeo.translate(0, height * 0.34, 0);
+  baseGeo.applyMatrix4(_railMat4);
+
+  const topR = radius * 1.04;
+  const topCylGeo = new THREE.CylinderGeometry(topR, topR, len, 10);
+  topCylGeo.rotateZ(Math.PI / 2);
+  topCylGeo.translate(0, height * 0.78, 0);
+  topCylGeo.applyMatrix4(_railMat4);
+
+  const capAGeo = new THREE.CylinderGeometry(radius, radius, height * 0.78, 8);
+  capAGeo.translate(-len * 0.5, height * 0.39, 0);
+  capAGeo.applyMatrix4(_railMat4);
+
+  const capBGeo = new THREE.CylinderGeometry(radius, radius, height * 0.78, 8);
+  capBGeo.translate(len * 0.5, height * 0.39, 0);
+  capBGeo.applyMatrix4(_railMat4);
+
+  const domeAGeo = new THREE.SphereGeometry(topR, 8, 6);
+  domeAGeo.translate(-len * 0.5, height * 0.78, 0);
+  domeAGeo.applyMatrix4(_railMat4);
+
+  const domeBGeo = new THREE.SphereGeometry(topR, 8, 6);
+  domeBGeo.translate(len * 0.5, height * 0.78, 0);
+  domeBGeo.applyMatrix4(_railMat4);
+
+  outGeos.push(baseGeo, topCylGeo, capAGeo, capBGeo, domeAGeo, domeBGeo);
+}
+
+function createBallShadowTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 3, 32, 32, 30);
+  g.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
+  g.addColorStop(0.55, 'rgba(0, 0, 0, 0.32)');
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function toWorldX(x) {
   return x - HALF_W;
 }
@@ -647,10 +802,10 @@ function makeFlipperGroup(def, theme) {
   return { group, rubberMat };
 }
 
-function buildWireformRamp(ramp, wireMat, group) {
+function buildWireformRamp(ramp, wireGeos, group) {
   const centerPts = ramp.path.map((p) => new THREE.Vector3(toWorldX(p.x), (p.z || 0) + 4, toWorldZ(p.y)));
   const curve = new THREE.CatmullRomCurve3(centerPts);
-  const samples = curve.getSpacedPoints(44);
+  const samples = curve.getSpacedPoints(40);
 
   for (const offset of [-11, 11]) {
     const railPts = samples.map((pt, idx) => {
@@ -662,13 +817,11 @@ function buildWireformRamp(ramp, wireMat, group) {
       return new THREE.Vector3(pt.x + (-tz / len) * offset, pt.y + 7, pt.z + (tx / len) * offset);
     });
     const railCurve = new THREE.CatmullRomCurve3(railPts);
-    const tubeGeo = new THREE.TubeGeometry(railCurve, 48, 2.2, 8, false);
-    const tubeMesh = new THREE.Mesh(tubeGeo, wireMat);
-    tubeMesh.castShadow = true;
-    group.add(tubeMesh);
+    const tubeGeo = new THREE.TubeGeometry(railCurve, 44, 2.2, 7, false);
+    wireGeos.push(tubeGeo);
   }
 
-  const ribbonGeo = new THREE.TubeGeometry(curve, 44, 8.5, 6, false);
+  const ribbonGeo = new THREE.TubeGeometry(curve, 40, 8.5, 6, false);
   ribbonGeo.scale(1, 0.16, 1);
   const ribbonMat = new THREE.MeshStandardMaterial({
     color: ramp.color,
@@ -680,17 +833,17 @@ function buildWireformRamp(ramp, wireMat, group) {
   });
   group.add(new THREE.Mesh(ribbonGeo, ribbonMat));
 
-  for (const idx of [12, 24, 36]) {
+  for (const idx of [12, 24, 34]) {
     const pt = samples[idx];
     if (pt && pt.y > 14) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.6, pt.y, 8), wireMat);
-      post.position.set(pt.x, pt.y * 0.5, pt.z);
-      group.add(post);
+      const postGeo = new THREE.CylinderGeometry(2.2, 2.6, pt.y, 7);
+      postGeo.translate(pt.x, pt.y * 0.5, pt.z);
+      wireGeos.push(postGeo);
     }
   }
 
   if (ramp.entry) {
-    const archGeo = new THREE.TorusGeometry(ramp.entry.r * 0.9, 3, 8, 20, Math.PI);
+    const archGeo = new THREE.TorusGeometry(ramp.entry.r * 0.9, 3, 8, 18, Math.PI);
     const archMat = new THREE.MeshStandardMaterial({
       color: ramp.color,
       emissive: ramp.color,
@@ -825,18 +978,22 @@ function buildHelixSpringMesh(length, radius, turns, material) {
 }
 
 export class PinballRenderer3D {
-  constructor(canvas) {
+  constructor(canvas, initialQuality = 'auto') {
     this.canvas = canvas;
+    this.lowPowerHint = isLowPowerDevice();
+    this.qualityPref = initialQuality;
+    this.qualityProfile = this._resolveProfile(initialQuality);
+
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: !this.lowPowerHint,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.qualityProfile.dprCap));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = this.qualityProfile.shadows;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#050814');
@@ -859,12 +1016,78 @@ export class PinballRenderer3D {
     this.tableTextures = [];
     this.dynamicObjects = {};
     this.ballMeshes = new Map();
-    this.trailPool = [];
-    this.particlePool = [];
+    this.ballShadowPool = [];
+    this.ballShadowTex = createBallShadowTexture();
     this._projVec = new THREE.Vector3();
+    this._tmpColor = new THREE.Color();
+    this._tmpDummy = new THREE.Object3D();
+
+    // InstancedMesh pools for ball trails and sparks (2 total draw calls instead of 80+)
+    this.trailMesh = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(7, 8, 6),
+      new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.34, depthWrite: false }),
+      MAX_TRAIL_INSTANCES
+    );
+    this.trailMesh.count = 0;
+    this.trailMesh.frustumCulled = false;
+
+    this.particleMesh = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(3.2, 6, 5),
+      new THREE.MeshBasicMaterial({ color: '#ffffff' }),
+      MAX_PARTICLE_INSTANCES
+    );
+    this.particleMesh.count = 0;
+    this.particleMesh.frustumCulled = false;
+
+    this.dynamicGroup.add(this.trailMesh, this.particleMesh);
 
     this._setupLights();
     this.resize();
+  }
+
+  _resolveProfile(pref) {
+    if (pref === 'high' || pref === 'balanced' || pref === 'fast') {
+      return QUALITY_PROFILES[pref];
+    }
+    return this.lowPowerHint ? QUALITY_PROFILES.balanced : QUALITY_PROFILES.high;
+  }
+
+  setQualityMode(mode) {
+    this.qualityPref = mode;
+    const next = this._resolveProfile(mode);
+    const prev = this.qualityProfile;
+    this.qualityProfile = next;
+
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, next.dprCap));
+    this.renderer.shadowMap.enabled = next.shadows;
+    if (this.keyLight) {
+      this.keyLight.castShadow = next.shadows;
+    }
+
+    // Rebuild deck material cleanly only if clearcoat changed
+    if (prev.clearcoat !== next.clearcoat && this.dynamicObjects && this.dynamicObjects.deckMesh) {
+      const dm = this.dynamicObjects.deckMesh;
+      const oldMat = dm.material;
+      const mapTex = oldMat.map;
+      dm.material = next.clearcoat
+        ? new THREE.MeshPhysicalMaterial({
+            map: mapTex,
+            roughness: 0.26,
+            metalness: 0.06,
+            clearcoat: 0.88,
+            clearcoatRoughness: 0.12,
+            envMapIntensity: 0.42,
+          })
+        : new THREE.MeshStandardMaterial({
+            map: mapTex,
+            roughness: 0.2,
+            metalness: 0.14,
+            envMapIntensity: 0.72,
+          });
+      oldMat.dispose();
+    }
+    this.resize();
+    return next;
   }
 
   /**
@@ -887,14 +1110,15 @@ export class PinballRenderer3D {
 
     const keyLight = new THREE.DirectionalLight('#ffffff', 1.75);
     keyLight.position.set(-180, 760, 340);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.castShadow = this.qualityProfile.shadows;
+    keyLight.shadow.mapSize.set(768, 768);
     keyLight.shadow.camera.left = -400;
     keyLight.shadow.camera.right = 400;
     keyLight.shadow.camera.top = 620;
     keyLight.shadow.camera.bottom = -620;
     keyLight.shadow.camera.near = 100;
     keyLight.shadow.camera.far = 1600;
+    this.keyLight = keyLight;
     this.scene.add(keyLight);
 
     this.accentLight = new THREE.PointLight('#38bdf8', 2.4, 900, 1.4);
@@ -910,6 +1134,7 @@ export class PinballRenderer3D {
     const rect = this.canvas.getBoundingClientRect();
     const w = Math.max(240, rect.width || this.canvas.clientWidth || 480);
     const h = Math.max(320, rect.height || this.canvas.clientHeight || 820);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.qualityProfile.dprCap));
     this.renderer.setSize(w, h, false);
     const aspect = w / h;
     this.camera.aspect = aspect;
@@ -956,18 +1181,25 @@ export class PinballRenderer3D {
 
     this.accentLight.color.set(theme.accent);
 
-    // 1. Clearcoated Lacquered Playfield Deck + Shared Additive Neon Glow Texture
+    // 1. Clearcoated (High) or Glossy Standard (Balanced/Fast) Playfield Deck
     const glowTex = this._trackTex(createGlowHaloTexture());
     const playfieldTex = this._trackTex(createPlayfieldTexture(table));
     const deckGeo = new THREE.BoxGeometry(TABLE_WIDTH, 16, TABLE_HEIGHT);
-    const deckMat = new THREE.MeshPhysicalMaterial({
-      map: playfieldTex,
-      roughness: 0.26,
-      metalness: 0.06,
-      clearcoat: 0.88,
-      clearcoatRoughness: 0.12,
-      envMapIntensity: 0.42,
-    });
+    const deckMat = this.qualityProfile.clearcoat
+      ? new THREE.MeshPhysicalMaterial({
+          map: playfieldTex,
+          roughness: 0.26,
+          metalness: 0.06,
+          clearcoat: 0.88,
+          clearcoatRoughness: 0.12,
+          envMapIntensity: 0.42,
+        })
+      : new THREE.MeshStandardMaterial({
+          map: playfieldTex,
+          roughness: 0.2,
+          metalness: 0.14,
+          envMapIntensity: 0.72,
+        });
     const deckMesh = new THREE.Mesh(deckGeo, deckMat);
     deckMesh.position.set(0, -8, 0);
     deckMesh.receiveShadow = true;
@@ -975,12 +1207,13 @@ export class PinballRenderer3D {
 
     // 2. Outer Cabinet Rails, Brushed Lockdown Bar & Illuminated 3D Backboard Art Panel
     const railMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.35, metalness: 0.7 });
-    const leftSide = new THREE.Mesh(new THREE.BoxGeometry(22, 74, TABLE_HEIGHT + 24), railMat);
-    leftSide.position.set(-HALF_W - 10, 25, 0);
-    const rightSide = new THREE.Mesh(new THREE.BoxGeometry(22, 74, TABLE_HEIGHT + 24), railMat);
-    rightSide.position.set(HALF_W + 10, 25, 0);
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(TABLE_WIDTH + 44, 150, 22), railMat);
-    backWall.position.set(0, 64, -HALF_H - 10);
+    const leftSideGeo = new THREE.BoxGeometry(22, 74, TABLE_HEIGHT + 24);
+    leftSideGeo.translate(-HALF_W - 10, 25, 0);
+    const rightSideGeo = new THREE.BoxGeometry(22, 74, TABLE_HEIGHT + 24);
+    rightSideGeo.translate(HALF_W + 10, 25, 0);
+    const backWallGeo = new THREE.BoxGeometry(TABLE_WIDTH + 44, 150, 22);
+    backWallGeo.translate(0, 64, -HALF_H - 10);
+    this.tableGroup.add(new THREE.Mesh(mergeBakedGeometries([leftSideGeo, rightSideGeo, backWallGeo]), railMat));
 
     const backboardTex = this._trackTex(createBackboardTexture(table));
     const backboardPanel = new THREE.Mesh(
@@ -992,43 +1225,70 @@ export class PinballRenderer3D {
     const lockMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.85, roughness: 0.25 });
     const lockdownBar = new THREE.Mesh(new THREE.BoxGeometry(TABLE_WIDTH + 44, 34, 28), lockMat);
     lockdownBar.position.set(0, 14, HALF_H + 6);
-    this.tableGroup.add(leftSide, rightSide, backWall, backboardPanel, lockdownBar);
+    this.tableGroup.add(backboardPanel, lockdownBar);
 
-    // 3. Animated Side-Rail LED Strips (18 glowing orbs per side)
-    const sideLeds = [];
-    const ledGeo = new THREE.SphereGeometry(4.8, 10, 10);
+    // 3. Instanced Side-Rail LED Strips (36 orbs -> 1 single draw call!)
+    const sideLedMesh = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(4.8, 8, 8),
+      new THREE.MeshBasicMaterial({ color: '#ffffff' }),
+      36
+    );
+    sideLedMesh.frustumCulled = false;
+    const ledColor = new THREE.Color();
+    let ledInstanceIdx = 0;
     for (let i = 0; i < 18; i += 1) {
       const z = -HALF_H + 45 + (i * (TABLE_HEIGHT - 90)) / 17;
       for (const sideX of [-HALF_W + 2, HALF_W - 2]) {
-        const mat = new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? theme.accent : theme.gold });
-        const led = new THREE.Mesh(ledGeo, mat);
-        led.position.set(sideX, 42, z);
-        this.tableGroup.add(led);
-        sideLeds.push({ mesh: led, mat, idx: i });
+        this._tmpDummy.position.set(sideX, 42, z);
+        this._tmpDummy.scale.setScalar(1);
+        this._tmpDummy.updateMatrix();
+        sideLedMesh.setMatrixAt(ledInstanceIdx, this._tmpDummy.matrix);
+        ledColor.set(i % 2 === 0 ? theme.accent : theme.gold);
+        sideLedMesh.setColorAt(ledInstanceIdx, ledColor);
+        ledInstanceIdx += 1;
       }
     }
+    sideLedMesh.instanceMatrix.needsUpdate = true;
+    if (sideLedMesh.instanceColor) sideLedMesh.instanceColor.needsUpdate = true;
+    this.tableGroup.add(sideLedMesh);
 
-    // 4. Rounded Chrome Steel Guide Rails & Housing Walls
+    // 4. Merged Rounded Chrome Steel Guide Rails (~360 segments -> 1 single draw call!)
     const wallMat = new THREE.MeshStandardMaterial({
       color: theme.wallInner,
       metalness: 0.9,
       roughness: 0.15,
       envMapIntensity: 1.4,
     });
+    const wallGeos = [];
     for (const w of table.walls) {
-      this.tableGroup.add(makeRailMesh(w.x1, w.y1, w.x2, w.y2, w.r, 22, wallMat));
+      pushBakedRailGeometries(w.x1, w.y1, w.x2, w.y2, w.r, 22, 0, wallGeos);
+    }
+    if (wallGeos.length > 0) {
+      const mergedWalls = new THREE.Mesh(mergeBakedGeometries(wallGeos), wallMat);
+      mergedWalls.castShadow = true;
+      mergedWalls.receiveShadow = true;
+      this.tableGroup.add(mergedWalls);
     }
 
-    // 5. Rubber Posts with Hex Bolts
+    // 5. Merged Rubber Posts & Hex Bolt Caps (~24 meshes -> 2 draw calls!)
     const postMat = new THREE.MeshStandardMaterial({ color: theme.gold, roughness: 0.35, metalness: 0.25 });
     const capMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.9, roughness: 0.15 });
+    const postGeos = [];
+    const capGeos = [];
     for (const p of table.posts) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(p.r, p.r, 24, 14), postMat);
-      post.position.set(toWorldX(p.x), 12, toWorldZ(p.y));
-      post.castShadow = true;
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(p.r * 0.55, p.r * 0.55, 26, 8), capMat);
-      cap.position.set(toWorldX(p.x), 13, toWorldZ(p.y));
-      this.tableGroup.add(post, cap);
+      const pGeo = new THREE.CylinderGeometry(p.r, p.r, 24, 12);
+      pGeo.translate(toWorldX(p.x), 12, toWorldZ(p.y));
+      postGeos.push(pGeo);
+
+      const cGeo = new THREE.CylinderGeometry(p.r * 0.55, p.r * 0.55, 26, 8);
+      cGeo.translate(toWorldX(p.x), 13, toWorldZ(p.y));
+      capGeos.push(cGeo);
+    }
+    if (postGeos.length > 0) {
+      const postsMesh = new THREE.Mesh(mergeBakedGeometries(postGeos), postMat);
+      postsMesh.castShadow = true;
+      this.tableGroup.add(postsMesh);
+      this.tableGroup.add(new THREE.Mesh(mergeBakedGeometries(capGeos), capMat));
     }
 
     // 6. 3D Acrylic Slingshot Plastics
@@ -1069,10 +1329,11 @@ export class PinballRenderer3D {
       slingMats.push(mat);
     }
 
-    // 7. Elevated Twin-Rail 3D Wireform Ramps + Entry Neon Glow Pools
+    // 7. Elevated Twin-Rail 3D Wireform Ramps + Entry Neon Glow Pools (static tubes batched!)
     const wireMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.95, roughness: 0.09, envMapIntensity: 1.5 });
+    const wireGeos = [];
     for (const ramp of table.ramps) {
-      buildWireformRamp(ramp, wireMat, this.tableGroup);
+      buildWireformRamp(ramp, wireGeos, this.tableGroup);
       if (ramp.entry) {
         const g = makeGlowDisc(glowTex, ramp.color, ramp.entry.r * 1.9, toWorldX(ramp.entry.x), toWorldZ(ramp.entry.y), 0.7, 0.46);
         this.tableGroup.add(g.mesh);
@@ -1102,29 +1363,31 @@ export class PinballRenderer3D {
       floorMesh.position.set(uCx, ud.z - 2, uCz);
       this.tableGroup.add(floorMesh);
 
-      // Glowing neon deck perimeter guardrails
+      // Merged neon deck perimeter guardrails
       const trimMat = new THREE.MeshStandardMaterial({
         color: ud.color,
         emissive: ud.color,
         emissiveIntensity: 1.0,
         roughness: 0.2,
       });
-      this.tableGroup.add(makeRailMesh(left, top, right, top, 2.5, 12, trimMat, ud.z));
-      this.tableGroup.add(makeRailMesh(left, top, left, 214, 2.5, 12, trimMat, ud.z));
-      this.tableGroup.add(makeRailMesh(right, top, right, 214, 2.5, 12, trimMat, ud.z));
-      this.tableGroup.add(makeRailMesh(left, 214, ud.exitHole.x - 14, ud.exitHole.y + 12, 2.5, 12, trimMat, ud.z));
-      this.tableGroup.add(makeRailMesh(right, 214, ud.exitHole.x + 14, ud.exitHole.y + 12, 2.5, 12, trimMat, ud.z));
+      const trimGeos = [];
+      pushBakedRailGeometries(left, top, right, top, 2.5, 12, ud.z, trimGeos);
+      pushBakedRailGeometries(left, top, left, 214, 2.5, 12, ud.z, trimGeos);
+      pushBakedRailGeometries(right, top, right, 214, 2.5, 12, ud.z, trimGeos);
+      pushBakedRailGeometries(left, 214, ud.exitHole.x - 14, ud.exitHole.y + 12, 2.5, 12, ud.z, trimGeos);
+      pushBakedRailGeometries(right, 214, ud.exitHole.x + 14, ud.exitHole.y + 12, 2.5, 12, ud.z, trimGeos);
+      this.tableGroup.add(new THREE.Mesh(mergeBakedGeometries(trimGeos), trimMat));
 
-      // 4 Chrome support columns down to playfield
+      // 4 Chrome support columns baked into shared wireform mesh
       for (const [lx, ly] of [
         [left + 4, top + 4],
         [right - 4, top + 4],
         [left + 4, 214],
         [right - 4, 214],
       ]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.0, ud.z, 10), wireMat);
-        leg.position.set(toWorldX(lx), ud.z * 0.5, toWorldZ(ly));
-        this.tableGroup.add(leg);
+        const legGeo = new THREE.CylinderGeometry(2.6, 3.0, ud.z, 8);
+        legGeo.translate(toWorldX(lx), ud.z * 0.5, toWorldZ(ly));
+        wireGeos.push(legGeo);
       }
 
       // Glowing Exit Drop-Chute Ring
@@ -1155,7 +1418,13 @@ export class PinballRenderer3D {
       }
 
       // Return Wireform descending from Upper Deck Drop-Chute to Left Inlane
-      buildWireformRamp(ud.returnRamp, wireMat, this.tableGroup);
+      buildWireformRamp(ud.returnRamp, wireGeos, this.tableGroup);
+    }
+
+    if (wireGeos.length > 0) {
+      const mergedWireMesh = new THREE.Mesh(mergeBakedGeometries(wireGeos), wireMat);
+      mergedWireMesh.castShadow = true;
+      this.tableGroup.add(mergedWireMesh);
     }
 
     // 9. Center 3D Landmark Tower (with optional Lighthouse Spotlight!) & Scoop Ring
@@ -1440,7 +1709,8 @@ export class PinballRenderer3D {
     });
 
     this.dynamicObjects = {
-      sideLeds,
+      deckMesh,
+      sideLedMesh,
       slingMats,
       bumperObjects,
       upperBumperObjects,
@@ -1463,7 +1733,7 @@ export class PinballRenderer3D {
     };
   }
 
-  _syncBallsAndTrails(state) {
+  _syncBallsAndTrails(state, renderAlpha = 1) {
     const activeIds = new Set(state.balls.map((b) => b.id));
     for (const [id, mesh] of this.ballMeshes.entries()) {
       if (!activeIds.has(id)) {
@@ -1472,13 +1742,28 @@ export class PinballRenderer3D {
       }
     }
 
-    const trailPoints = [];
-    const trailColor = state.launch.celebrationTimer > 0 ? '#fde047' : state.table.machine.theme.accent;
+    while (this.ballShadowPool.length < state.balls.length) {
+      const shMat = new THREE.MeshBasicMaterial({
+        map: this.ballShadowTex,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      });
+      const sh = new THREE.Mesh(new THREE.PlaneGeometry(34, 34), shMat);
+      sh.rotation.x = -Math.PI / 2;
+      this.dynamicGroup.add(sh);
+      this.ballShadowPool.push(sh);
+    }
 
-    for (const ball of state.balls) {
+    const trailColor = state.launch.celebrationTimer > 0 ? '#fde047' : state.table.machine.theme.accent;
+    this._tmpColor.set(trailColor);
+    let trailCount = 0;
+
+    for (let bi = 0; bi < state.balls.length; bi += 1) {
+      const ball = state.balls[bi];
       let mesh = this.ballMeshes.get(ball.id);
       if (!mesh) {
-        const geo = new THREE.SphereGeometry(ball.r, 24, 24);
+        const geo = new THREE.SphereGeometry(ball.r, 20, 18);
         const mat = new THREE.MeshStandardMaterial({
           color: '#f8fafc',
           metalness: 0.98,
@@ -1490,64 +1775,75 @@ export class PinballRenderer3D {
         this.dynamicGroup.add(mesh);
         this.ballMeshes.set(ball.id, mesh);
       }
-      mesh.position.set(toWorldX(ball.x), ball.r + (ball.z || 0), toWorldZ(ball.y));
 
-      for (let i = 0; i < ball.trail.length; i += 1) {
-        trailPoints.push({
-          pt: ball.trail[i],
-          frac: (i + 1) / (ball.trail.length + 1),
-        });
+      // Smooth frame interpolation between fixed physics steps when ball hasn't teleported
+      let bx = ball.x;
+      let by = ball.y;
+      let bz = ball.z || 0;
+      if (renderAlpha < 1 && ball.prevX !== undefined) {
+        const dx = ball.x - ball.prevX;
+        const dy = ball.y - ball.prevY;
+        if (dx * dx + dy * dy < 7200) {
+          bx = ball.prevX + dx * renderAlpha;
+          by = ball.prevY + dy * renderAlpha;
+          bz = (ball.prevZ || 0) + (bz - (ball.prevZ || 0)) * renderAlpha;
+        }
+      }
+
+      const wx = toWorldX(bx);
+      const wz = toWorldZ(by);
+      mesh.position.set(wx, ball.r + bz, wz);
+
+      // Soft ground contact shadow disc (provides 3D depth even when shadow maps are off)
+      const sh = this.ballShadowPool[bi];
+      sh.visible = true;
+      sh.position.set(wx + 2, 0.85, wz + 3);
+      const heightShrink = Math.max(0.5, 1 - bz * 0.006);
+      sh.scale.setScalar(heightShrink);
+      sh.material.opacity = Math.max(0.22, 0.56 - bz * 0.004);
+
+      for (let i = 0; i < ball.trail.length && trailCount < MAX_TRAIL_INSTANCES; i += 1) {
+        const pt = ball.trail[i];
+        const frac = (i + 1) / (ball.trail.length + 1);
+        this._tmpDummy.position.set(toWorldX(pt.x), 11 + (pt.z || 0), toWorldZ(pt.y));
+        this._tmpDummy.scale.setScalar(0.42 + frac * 0.62);
+        this._tmpDummy.updateMatrix();
+        this.trailMesh.setMatrixAt(trailCount, this._tmpDummy.matrix);
+        this.trailMesh.setColorAt(trailCount, this._tmpColor);
+        trailCount += 1;
       }
     }
 
-    while (this.trailPool.length < trailPoints.length) {
-      const m = new THREE.Mesh(
-        new THREE.SphereGeometry(7, 8, 8),
-        new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.35 })
-      );
-      this.dynamicGroup.add(m);
-      this.trailPool.push(m);
+    for (let bi = state.balls.length; bi < this.ballShadowPool.length; bi += 1) {
+      this.ballShadowPool[bi].visible = false;
     }
 
-    for (let i = 0; i < this.trailPool.length; i += 1) {
-      const m = this.trailPool[i];
-      if (i < trailPoints.length) {
-        const { pt, frac } = trailPoints[i];
-        m.visible = true;
-        m.position.set(toWorldX(pt.x), 11 + (pt.z || 0), toWorldZ(pt.y));
-        m.scale.setScalar(0.45 + frac * 0.65);
-        m.material.color.set(trailColor);
-        m.material.opacity = frac * 0.34;
-      } else {
-        m.visible = false;
-      }
+    this.trailMesh.count = trailCount;
+    if (trailCount > 0) {
+      this.trailMesh.instanceMatrix.needsUpdate = true;
+      if (this.trailMesh.instanceColor) this.trailMesh.instanceColor.needsUpdate = true;
     }
   }
 
   _syncParticles(state) {
-    while (this.particlePool.length < state.particles.length) {
-      const geo = new THREE.SphereGeometry(3.2, 6, 6);
-      const mat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-      const m = new THREE.Mesh(geo, mat);
-      this.dynamicGroup.add(m);
-      this.particlePool.push(m);
+    const count = Math.min(state.particles.length, MAX_PARTICLE_INSTANCES);
+    for (let i = 0; i < count; i += 1) {
+      const p = state.particles[i];
+      this._tmpDummy.position.set(toWorldX(p.x), p.z || 10, toWorldZ(p.y));
+      this._tmpDummy.scale.setScalar(Math.max(0.2, p.life / p.maxLife));
+      this._tmpDummy.updateMatrix();
+      this.particleMesh.setMatrixAt(i, this._tmpDummy.matrix);
+      this._tmpColor.set(p.color);
+      this.particleMesh.setColorAt(i, this._tmpColor);
     }
-    for (let i = 0; i < this.particlePool.length; i += 1) {
-      const m = this.particlePool[i];
-      if (i < state.particles.length) {
-        const p = state.particles[i];
-        m.visible = true;
-        m.position.set(toWorldX(p.x), p.z || 10, toWorldZ(p.y));
-        m.material.color.set(p.color);
-        const s = Math.max(0.2, p.life / p.maxLife);
-        m.scale.setScalar(s);
-      } else {
-        m.visible = false;
-      }
+    this.particleMesh.count = count;
+    if (count > 0) {
+      this.particleMesh.instanceMatrix.needsUpdate = true;
+      if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
     }
   }
 
-  render(state, cinemaFrame) {
+  render(state, cinemaFrame, renderAlpha = 1) {
     if (this.tableKey !== state.machineId) {
       this.tableKey = state.machineId;
       this._buildTableScene(state);
@@ -1557,17 +1853,22 @@ export class PinballRenderer3D {
     const { table, elapsed } = state;
     const theme = table.machine.theme;
 
-    // 1. Animated Side LEDs (golden strobe wave during Perfect Launch celebration!)
+    // 1. Animated Instanced Side LEDs (36 orbs -> 1 draw call!)
     const celebrating = state.launch && state.launch.celebrationTimer > 0;
     const chaseSpeed = celebrating ? 22 : state.mode.active ? 16 : 6;
-    for (const led of dyn.sideLeds) {
-      const wave = Math.sin(elapsed * chaseSpeed - led.idx * 0.6);
+    let ledInstanceIdx = 0;
+    for (let i = 0; i < 18; i += 1) {
+      const wave = Math.sin(elapsed * chaseSpeed - i * 0.6);
       if (celebrating) {
-        led.mat.color.set(wave > 0 ? '#fde047' : '#ffffff');
+        this._tmpColor.set(wave > 0 ? '#fde047' : '#ffffff');
       } else {
-        led.mat.color.set(wave > -0.15 ? (led.idx % 2 === 0 ? theme.accent : theme.gold) : '#1e293b');
+        this._tmpColor.set(wave > -0.15 ? (i % 2 === 0 ? theme.accent : theme.gold) : '#1e293b');
       }
+      dyn.sideLedMesh.setColorAt(ledInstanceIdx, this._tmpColor);
+      dyn.sideLedMesh.setColorAt(ledInstanceIdx + 1, this._tmpColor);
+      ledInstanceIdx += 2;
     }
+    if (dyn.sideLedMesh.instanceColor) dyn.sideLedMesh.instanceColor.needsUpdate = true;
 
     // 2. Rotating Lighthouse Spotlight Cone (Pirate's Cove)
     if (dyn.beaconPivot) {
@@ -1671,8 +1972,8 @@ export class PinballRenderer3D {
     const targetPostY = state.centerPostTimer > 0 ? 12 : -16;
     dyn.centerPostMesh.position.y += (targetPostY - dyn.centerPostMesh.position.y) * 0.25;
 
-    // 12. Balls, Trails & Particles
-    this._syncBallsAndTrails(state);
+    // 12. Balls, Trails & Particles (with smooth interpolation alpha)
+    this._syncBallsAndTrails(state, renderAlpha);
     this._syncParticles(state);
 
     // 13. Camera Blending (Playable <-> Launch Zoom <-> Short Micro-Moments <-> Hero Cinematics)
