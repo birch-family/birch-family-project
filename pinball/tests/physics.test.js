@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { BALL_RADIUS, SCORES } from '../src/constants.js';
+import { BALL_RADIUS, SCORES, TABLE_WIDTH } from '../src/constants.js';
 import { MACHINES, getMachineById } from '../src/machines.js';
 import { createTableDefinition } from '../src/table.js';
 import {
@@ -270,5 +270,79 @@ test('moving toy smash, 8-wedge Wizard Mode, minigame, and flipper-proximity fas
     assert.equal(res.plunger, true);
   } finally {
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+  }
+});
+
+test('Catmull-Rom spline ramps, solenoid power window, and zero-trap chaos stress across all 3 tables', () => {
+  // 1. Verify Catmull-Rom spline ramp sampling produces smooth C1 curves matching 3D wireforms
+  for (const machine of MACHINES) {
+    const table = createTableDefinition(machine.id);
+    for (const ramp of table.ramps) {
+      assert.equal(ramp.samples.length, 65);
+      assert.equal(ramp.segLengths.length, 64);
+    }
+  }
+
+  // 2. Verify Solenoid Power Window fires balls crisply even at top-of-stroke + emits flipperRelease
+  const fState = startNewGame('cybergrid');
+  const leftFlip = fState.table.flippers[0];
+  fState.balls = [createBall(leftFlip.x + 48, leftFlip.y - 26, 0, 260, true)];
+  stepGame(fState, { left: true, right: false, plunger: false }, 1 / 60, fixedRng);
+  stepGame(fState, { left: true, right: false, plunger: false }, 1 / 60, fixedRng);
+  assert.ok(fState.balls[0].vy < -400, `Flipper solenoid shot should launch upward, got vy=${fState.balls[0].vy}`);
+  stepGame(fState, NO_INPUT, 1 / 60, fixedRng);
+  assert.ok(fState.events.some((e) => e.type === 'flipperRelease' && e.side === 'left'));
+
+  // 3. Zero-Trap Stress Test: fire balls into upper flipper housings (under & over), inlane seams,
+  // ramp mouths, bash crates, and bumper clusters while cycling/holding flippers!
+  let seed = 1337;
+  const detRng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+
+  for (const machine of MACHINES) {
+    const scenarios = [
+      // Under & above upper flipper housings (historic V-trap zone!)
+      { x: 548, y: 492, vx: 260, vy: -680, holdFlippers: true },
+      { x: 42, y: 496, vx: -260, vy: -680, holdFlippers: true },
+      { x: 540, y: 420, vx: 180, vy: 220, holdFlippers: false },
+      { x: 50, y: 425, vx: -180, vy: 220, holdFlippers: false },
+      // Slow roll down both inlane seams onto main flippers
+      { x: 72, y: 895, vx: 15, vy: 45, holdFlippers: false },
+      { x: 518, y: 895, vx: -15, vy: 45, holdFlippers: false },
+      // Grazing ramp entry posts & bash crate corners while toggling paddles
+      { x: machine.ramps[0].entry.x - 18, y: machine.ramps[0].entry.y + 24, vx: 90, vy: -740, cycle: true },
+      { x: machine.bashToy.x - machine.bashToy.halfW - 6, y: machine.bashToy.y, vx: 320, vy: -290, cycle: true },
+    ];
+
+    for (let sIdx = 0; sIdx < scenarios.length; sIdx += 1) {
+      const sc = scenarios[sIdx];
+      const st = startNewGame(machine.id);
+      st.ballSaverTimer = 0;
+      st.balls = [createBall(sc.x, sc.y, sc.vx, sc.vy, true)];
+
+      for (let frame = 0; frame < 420; frame += 1) {
+        const flipOn = sc.holdFlippers ? frame < 300 : Boolean(sc.cycle && frame % 28 < 10);
+        stepGame(st, { left: flipOn, right: flipOn, plunger: false }, 1 / 60, detRng);
+        for (const b of st.balls) {
+          assert.ok(Number.isFinite(b.x) && Number.isFinite(b.y), `NaN ball pos on ${machine.id} scenario ${sIdx}`);
+          assert.ok(Number.isFinite(b.vx) && Number.isFinite(b.vy), `NaN ball vel on ${machine.id} scenario ${sIdx}`);
+          assert.ok(b.x >= 8 && b.x <= TABLE_WIDTH, `Out-of-bounds x=${b.x} on ${machine.id} scenario ${sIdx}`);
+        }
+        if (st.balls.length === 0 || st.phase !== 'playing') break;
+      }
+
+      // At end of 7s window (after flippers released at frame 300), zero balls may sit dead/trapped!
+      for (const b of st.balls) {
+        if (b.layer === 'ground' && b.scoopHoldTimer <= 0) {
+          const speed = Math.hypot(b.vx, b.vy);
+          assert.ok(
+            speed >= 12 || b.y > 1020,
+            `Ball trapped on ${machine.id} scenario ${sIdx} at (${b.x.toFixed(1)}, ${b.y.toFixed(1)}) speed=${speed.toFixed(2)}`
+          );
+        }
+      }
+    }
   }
 });

@@ -18,6 +18,8 @@ import { PinballGamepad } from './gamepad.js';
 const MACHINE_PREF_KEY = 'starlight_pinball_machine_v3';
 
 const canvas = document.getElementById('pinballCanvas');
+const popupLayer = document.getElementById('popupLayer');
+const popupPool = [];
 
 const scoreVal = document.getElementById('scoreVal');
 const modePill = document.getElementById('modePill');
@@ -116,6 +118,9 @@ const inputSources = {
   btnLeft: false,
   btnRight: false,
   btnPlunger: false,
+  latchLeftTimer: 0,
+  latchRightTimer: 0,
+  latchPlungerFrames: 0,
   canvasLeftPointers: new Set(),
   canvasRightPointers: new Set(),
 };
@@ -124,16 +129,19 @@ function getCombinedInput(padState) {
   const left =
     inputSources.kbLeft ||
     inputSources.btnLeft ||
+    inputSources.latchLeftTimer > 0 ||
     inputSources.canvasLeftPointers.size > 0 ||
     Boolean(padState && padState.left);
   const right =
     inputSources.kbRight ||
     inputSources.btnRight ||
+    inputSources.latchRightTimer > 0 ||
     inputSources.canvasRightPointers.size > 0 ||
     Boolean(padState && padState.right);
   const plunger =
     inputSources.kbPlunger ||
     inputSources.btnPlunger ||
+    inputSources.latchPlungerFrames > 0 ||
     Boolean(padState && padState.plunger);
   return { left, right, plunger };
 }
@@ -392,6 +400,7 @@ function updateHud(combined, cinemaFrame) {
 
   updateCinemaOverlay(cinemaFrame);
   updateLaunchMeterOverlay();
+  syncScorePopups();
 
   if (state.phase === 'gameover' && !gameOverHandled) {
     gameOverHandled = true;
@@ -410,20 +419,59 @@ function updateHud(combined, cinemaFrame) {
   }
 }
 
+function syncScorePopups() {
+  if (!popupLayer) return;
+  const popups = state.phase === 'playing' || state.phase === 'bonus' ? state.popups : [];
+  while (popupPool.length < popups.length && popupPool.length < 24) {
+    const el = document.createElement('div');
+    el.className = 'score-popup';
+    popupLayer.appendChild(el);
+    popupPool.push(el);
+  }
+  const count = Math.min(popups.length, popupPool.length);
+  for (let i = 0; i < popupPool.length; i += 1) {
+    const el = popupPool[i];
+    if (i < count) {
+      const pop = popups[i];
+      const proj = renderer3d
+        ? renderer3d.projectToNormalized(pop.x, pop.y, 26)
+        : { u: pop.x / TABLE_WIDTH, v: pop.y / TABLE_HEIGHT, visible: true };
+      if (!proj.visible || proj.u < -0.05 || proj.u > 1.05 || proj.v < -0.05 || proj.v > 1.05) {
+        el.style.display = 'none';
+        continue;
+      }
+      const alpha = Math.max(0, Math.min(1, (pop.life / pop.maxLife) * 1.25));
+      const popScale = 0.88 + Math.sin((1 - pop.life / pop.maxLife) * Math.PI) * 0.22;
+      el.style.display = 'block';
+      el.textContent = pop.text;
+      el.style.color = pop.color || '#fde047';
+      el.style.opacity = alpha.toFixed(2);
+      el.style.left = `${(proj.u * 100).toFixed(2)}%`;
+      el.style.top = `${(proj.v * 100).toFixed(2)}%`;
+      el.style.transform = `translate(-50%, -50%) scale(${popScale.toFixed(2)})`;
+    } else {
+      el.style.display = 'none';
+    }
+  }
+}
+
 window.addEventListener('keydown', (e) => {
   if (document.activeElement === initialsInput) return;
   audio.unlock();
 
   if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'KeyZ' || e.code === 'ShiftLeft') {
+    if (!e.repeat) inputSources.latchLeftTimer = 0.036;
     inputSources.kbLeft = true;
     e.preventDefault();
   } else if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Slash' || e.code === 'ShiftRight') {
+    if (!e.repeat) inputSources.latchRightTimer = 0.036;
     inputSources.kbRight = true;
     e.preventDefault();
   } else if (e.code === 'Space' || e.code === 'ArrowDown' || e.code === 'KeyS') {
     if (state.phase === 'ready') {
       beginGame();
     } else {
+      if (!e.repeat) inputSources.latchPlungerFrames = 2;
       inputSources.kbPlunger = true;
     }
     e.preventDefault();
@@ -441,6 +489,8 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyC') {
     const enabled = cinematics.setEnabled(!cinematics.enabled);
     cinemaBtn.classList.toggle('is-off', !enabled);
+  } else if (e.code === 'KeyR' && (paused || state.phase === 'gameover')) {
+    beginGame();
   }
 });
 
@@ -460,8 +510,10 @@ canvas.addEventListener('pointerdown', (e) => {
   const rect = canvas.getBoundingClientRect();
   const relX = e.clientX - rect.left;
   if (relX < rect.width * 0.5) {
+    inputSources.latchLeftTimer = 0.036;
     inputSources.canvasLeftPointers.add(e.pointerId);
   } else {
+    inputSources.latchRightTimer = 0.036;
     inputSources.canvasRightPointers.add(e.pointerId);
   }
   canvas.setPointerCapture(e.pointerId);
@@ -479,6 +531,9 @@ function bindHoldButton(btn, key) {
     audio.unlock();
     e.preventDefault();
     inputSources[key] = true;
+    if (key === 'btnLeft') inputSources.latchLeftTimer = 0.036;
+    else if (key === 'btnRight') inputSources.latchRightTimer = 0.036;
+    else if (key === 'btnPlunger') inputSources.latchPlungerFrames = 2;
     btn.setPointerCapture(e.pointerId);
   });
   const release = () => {
@@ -563,6 +618,11 @@ function gameLoop(timestamp) {
   }
 
   const combined = getCombinedInput(padState);
+  inputSources.latchLeftTimer = Math.max(0, inputSources.latchLeftTimer - realDt);
+  inputSources.latchRightTimer = Math.max(0, inputSources.latchRightTimer - realDt);
+  if (inputSources.latchPlungerFrames > 0) {
+    inputSources.latchPlungerFrames -= 1;
+  }
 
   if (!paused) {
     const launchEvents = stepLaunchMinigame(state, combined, realDt);

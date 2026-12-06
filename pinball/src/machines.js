@@ -101,14 +101,15 @@ export const MACHINES = [
     upperFlipper: {
       id: 'upper-right',
       side: 'right',
-      x: 520,
+      x: 522,
       y: 448,
       length: 56,
       baseRadius: 9,
       tipRadius: 5.5,
       restAngle: Math.PI - 0.5,
       activeAngle: Math.PI + 0.56,
-      feedRail: { x1: 582, y1: 392, x2: 520, y2: 448 },
+      feedRail: { x1: 582, y1: 388, x2: 525, y2: 441 },
+      guardRail: { x1: 525, y1: 456, x2: 582, y2: 516 },
     },
     ramps: [
       {
@@ -253,7 +254,8 @@ export const MACHINES = [
       tipRadius: 5.5,
       restAngle: 0.5,
       activeAngle: -0.56,
-      feedRail: { x1: 8, y1: 398, x2: 68, y2: 455 },
+      feedRail: { x1: 8, y1: 395, x2: 65, y2: 448 },
+      guardRail: { x1: 65, y1: 463, x2: 8, y2: 522 },
     },
     ramps: [
       {

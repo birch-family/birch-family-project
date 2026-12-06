@@ -270,6 +270,33 @@ body {
   opacity: 0.48;
 }
 
+/* 3D-Projected Floating Hit Score Popups */
+.popup-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 5;
+}
+
+.score-popup {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 900;
+  font-size: clamp(0.72rem, 2vw, 0.92rem);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(2, 6, 23, 0.68);
+  text-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.95),
+    0 0 10px currentColor;
+  will-change: transform, opacity;
+}
+
 /* Seamless Slow-Mo 3D Cinematic Letterbox & Caption */
 .cinema-overlay {
   position: absolute;
