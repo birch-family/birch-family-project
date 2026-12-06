@@ -197,6 +197,10 @@ h2 {
   border-top: 3px solid #ff6b00;
 }
 
+.card-pinball {
+  border-top: 3px solid #38bdf8;
+}
+
 .card-link {
   display: block;
   color: inherit;

@@ -1,0 +1,387 @@
+import { TABLE_HEIGHT, TABLE_WIDTH } from './constants.js';
+import { MACHINES, getMachineById } from './machines.js';
+import {
+  createGameState,
+  loadHighScores,
+  saveHighScore,
+  startNewGame,
+  stepGame,
+  triggerNudge,
+} from './physics.js';
+import { renderPinballTable } from './renderer.js';
+import { PinballAudio } from './audio.js';
+
+const MACHINE_PREF_KEY = 'starlight_pinball_machine_v1';
+
+const canvas = document.getElementById('pinballCanvas');
+const ctx = canvas.getContext('2d');
+
+const scoreVal = document.getElementById('scoreVal');
+const ballVal = document.getElementById('ballVal');
+const multVal = document.getElementById('multVal');
+const calloutText = document.getElementById('calloutText');
+const machineTitleBadge = document.getElementById('machineTitleBadge');
+
+const startOverlay = document.getElementById('startOverlay');
+const pauseOverlay = document.getElementById('pauseOverlay');
+const gameOverOverlay = document.getElementById('gameOverOverlay');
+const machineGrid = document.getElementById('machineGrid');
+const selectedSummary = document.getElementById('selectedSummary');
+const pauseMachineDesc = document.getElementById('pauseMachineDesc');
+
+const sideMachineName = document.getElementById('sideMachineName');
+const sideMachineTagline = document.getElementById('sideMachineTagline');
+
+const finalScoreText = document.getElementById('finalScoreText');
+const newHighScoreBox = document.getElementById('newHighScoreBox');
+const initialsInput = document.getElementById('initialsInput');
+const saveScoreBtn = document.getElementById('saveScoreBtn');
+const leaderboardList = document.getElementById('leaderboardList');
+const sideLeaderboardList = document.getElementById('sideLeaderboardList');
+
+const startBtn = document.getElementById('startBtn');
+const tablesBtn = document.getElementById('tablesBtn');
+const sideTablesBtn = document.getElementById('sideTablesBtn');
+const switchTableBtn = document.getElementById('switchTableBtn');
+const changeTableEndBtn = document.getElementById('changeTableEndBtn');
+const resumeBtn = document.getElementById('resumeBtn');
+const restartBtn = document.getElementById('restartBtn');
+const playAgainBtn = document.getElementById('playAgainBtn');
+const muteBtn = document.getElementById('muteBtn');
+const pauseBtn = document.getElementById('pauseBtn');
+
+const leftFlipBtn = document.getElementById('leftFlipBtn');
+const rightFlipBtn = document.getElementById('rightFlipBtn');
+const launchBtn = document.getElementById('launchBtn');
+const nudgeBtn = document.getElementById('nudgeBtn');
+
+const audio = new PinballAudio();
+let selectedMachineId = 'starlight';
+try {
+  const savedId = window.localStorage.getItem(MACHINE_PREF_KEY);
+  if (savedId) selectedMachineId = getMachineById(savedId).id;
+} catch {
+  // Ignore storage errors
+}
+
+let state = createGameState(selectedMachineId);
+let highScores = loadHighScores(window.localStorage);
+let paused = false;
+let gameOverHandled = false;
+let lastFrameTime = 0;
+
+const inputSources = {
+  kbLeft: false,
+  kbRight: false,
+  kbPlunger: false,
+  btnLeft: false,
+  btnRight: false,
+  btnPlunger: false,
+  canvasLeftPointers: new Set(),
+  canvasRightPointers: new Set(),
+};
+
+function getCombinedInput() {
+  const left = inputSources.kbLeft || inputSources.btnLeft || inputSources.canvasLeftPointers.size > 0;
+  const right = inputSources.kbRight || inputSources.btnRight || inputSources.canvasRightPointers.size > 0;
+  const plunger = inputSources.kbPlunger || inputSources.btnPlunger;
+  return { left, right, plunger };
+}
+
+function resizeCanvasDpr() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = TABLE_WIDTH * dpr;
+  canvas.height = TABLE_HEIGHT * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function updateMachineUI() {
+  const machine = getMachineById(selectedMachineId);
+  machineTitleBadge.textContent = machine.name.toUpperCase();
+  sideMachineName.textContent = machine.name;
+  sideMachineTagline.textContent = machine.tagline;
+  pauseMachineDesc.textContent = `${machine.name} — ${machine.tagline}`;
+  selectedSummary.innerHTML = `<strong>${machine.name}:</strong> ${machine.tagline}`;
+  startBtn.textContent = `Play ${machine.name}`;
+
+  const cards = machineGrid.querySelectorAll('.machine-card');
+  for (const card of cards) {
+    const active = card.dataset.machineId === selectedMachineId;
+    card.classList.toggle('is-selected', active);
+    card.setAttribute('aria-selected', active ? 'true' : 'false');
+  }
+}
+
+function selectMachine(machineId) {
+  selectedMachineId = getMachineById(machineId).id;
+  try {
+    window.localStorage.setItem(MACHINE_PREF_KEY, selectedMachineId);
+  } catch {
+    // Ignore storage errors
+  }
+  state = createGameState(selectedMachineId);
+  updateMachineUI();
+}
+
+function buildMachineSelector() {
+  machineGrid.innerHTML = '';
+  for (const m of MACHINES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'machine-card';
+    btn.dataset.machineId = m.id;
+    btn.setAttribute('role', 'option');
+
+    const top = document.createElement('div');
+    top.className = 'machine-card-top';
+
+    const swatch = document.createElement('span');
+    swatch.className = 'machine-swatch';
+    swatch.style.background = m.theme.accent;
+    swatch.style.boxShadow = `0 0 8px ${m.theme.accent}`;
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'machine-name';
+    nameEl.textContent = m.name;
+
+    top.appendChild(swatch);
+    top.appendChild(nameEl);
+
+    const badge = document.createElement('span');
+    badge.className = 'machine-badge';
+    badge.textContent = `${m.badge} · ${m.laneLabels.join('-')}`;
+
+    btn.appendChild(top);
+    btn.appendChild(badge);
+
+    btn.addEventListener('click', () => {
+      audio.unlock();
+      selectMachine(m.id);
+    });
+
+    machineGrid.appendChild(btn);
+  }
+  updateMachineUI();
+}
+
+function renderLeaderboards() {
+  const renderList = (el) => {
+    if (!el) return;
+    el.innerHTML = '';
+    highScores.forEach((entry, i) => {
+      const li = document.createElement('li');
+      const nameSpan = document.createElement('span');
+      const machineTag = entry.machine ? ` (${entry.machine.split(' ')[0]})` : '';
+      nameSpan.textContent = `${i + 1}. ${entry.initials}${machineTag}`;
+      const scoreSpan = document.createElement('span');
+      scoreSpan.textContent = entry.score.toLocaleString();
+      li.appendChild(nameSpan);
+      li.appendChild(scoreSpan);
+      el.appendChild(li);
+    });
+  };
+  renderList(leaderboardList);
+  renderList(sideLeaderboardList);
+}
+
+function showMachinePicker() {
+  paused = false;
+  pauseOverlay.classList.add('hidden');
+  gameOverOverlay.classList.add('hidden');
+  startOverlay.classList.remove('hidden');
+  state = createGameState(selectedMachineId);
+  updateMachineUI();
+}
+
+function beginGame() {
+  audio.unlock();
+  paused = false;
+  gameOverHandled = false;
+  state = startNewGame(selectedMachineId);
+  startOverlay.classList.add('hidden');
+  pauseOverlay.classList.add('hidden');
+  gameOverOverlay.classList.add('hidden');
+  newHighScoreBox.classList.add('hidden');
+}
+
+function togglePause(force) {
+  if (state.phase === 'ready' || state.phase === 'gameover') return;
+  paused = typeof force === 'boolean' ? force : !paused;
+  pauseOverlay.classList.toggle('hidden', !paused);
+}
+
+function updateHud(combined) {
+  scoreVal.textContent = state.score.toLocaleString();
+  ballVal.textContent =
+    state.balls.length > 1
+      ? `MULTIBALL (${state.balls.length})`
+      : `BALL ${state.ballNumber}/${state.totalBalls}`;
+  multVal.textContent = `${state.multiplier}X`;
+
+  const laneName = state.table.machine.laneLabels.join('-');
+  if (state.callout.timer > 0) {
+    calloutText.textContent = state.callout.subtext
+      ? `${state.callout.text} · ${state.callout.subtext}`
+      : state.callout.text;
+  } else if (state.multiballReady) {
+    calloutText.textContent = `MULTIBALL LIT! SHOOT ${state.table.scoop.label} SCOOP!`;
+  } else if (state.ballSaverTimer > 0) {
+    calloutText.textContent = `BALL SAVER ACTIVE (${Math.ceil(state.ballSaverTimer)}S)`;
+  } else {
+    calloutText.textContent = `COMPLETE ${laneName} FOR MULTIPLIER · HIT TARGETS FOR MULTIBALL`;
+  }
+
+  leftFlipBtn.classList.toggle('is-down', combined.left);
+  rightFlipBtn.classList.toggle('is-down', combined.right);
+  launchBtn.classList.toggle('is-down', combined.plunger);
+
+  const ballWaiting = state.balls.some(
+    (b) => b.x > state.table.plunger.laneLeft && b.y > state.table.plunger.restY - 60
+  );
+  launchBtn.classList.toggle('is-idle', !ballWaiting);
+  launchBtn.textContent = state.plunger.pulling ? 'RELEASE!' : ballWaiting ? 'HOLD PULL' : 'PLUNGER';
+
+  if (state.phase === 'gameover' && !gameOverHandled) {
+    gameOverHandled = true;
+    finalScoreText.textContent = `${state.score.toLocaleString()} PTS`;
+    const qualifies =
+      state.score > 0 &&
+      (highScores.length < 5 || state.score > highScores[highScores.length - 1].score);
+    newHighScoreBox.classList.toggle('hidden', !qualifies);
+    renderLeaderboards();
+    gameOverOverlay.classList.remove('hidden');
+  }
+}
+
+window.addEventListener('keydown', (e) => {
+  if (document.activeElement === initialsInput) return;
+  audio.unlock();
+
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'KeyZ' || e.code === 'ShiftLeft') {
+    inputSources.kbLeft = true;
+    e.preventDefault();
+  } else if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Slash' || e.code === 'ShiftRight') {
+    inputSources.kbRight = true;
+    e.preventDefault();
+  } else if (e.code === 'Space' || e.code === 'ArrowDown' || e.code === 'KeyS') {
+    if (state.phase === 'ready') {
+      beginGame();
+    } else {
+      inputSources.kbPlunger = true;
+    }
+    e.preventDefault();
+  } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+    if (!e.repeat) {
+      triggerNudge(state, 0, -1);
+      audio.handleEvents(state.events);
+    }
+    e.preventDefault();
+  } else if (e.code === 'KeyP' || e.code === 'Escape') {
+    togglePause();
+  } else if (e.code === 'KeyM') {
+    const muted = audio.setMuted(!audio.muted);
+    muteBtn.textContent = muted ? '🔇' : '🔊';
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'KeyZ' || e.code === 'ShiftLeft') {
+    inputSources.kbLeft = false;
+  } else if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Slash' || e.code === 'ShiftRight') {
+    inputSources.kbRight = false;
+  } else if (e.code === 'Space' || e.code === 'ArrowDown' || e.code === 'KeyS') {
+    inputSources.kbPlunger = false;
+  }
+});
+
+canvas.addEventListener('pointerdown', (e) => {
+  audio.unlock();
+  if (state.phase !== 'playing' || paused) return;
+  const rect = canvas.getBoundingClientRect();
+  const relX = e.clientX - rect.left;
+  if (relX < rect.width * 0.5) {
+    inputSources.canvasLeftPointers.add(e.pointerId);
+  } else {
+    inputSources.canvasRightPointers.add(e.pointerId);
+  }
+  canvas.setPointerCapture(e.pointerId);
+});
+
+function releaseCanvasPointer(e) {
+  inputSources.canvasLeftPointers.delete(e.pointerId);
+  inputSources.canvasRightPointers.delete(e.pointerId);
+}
+canvas.addEventListener('pointerup', releaseCanvasPointer);
+canvas.addEventListener('pointercancel', releaseCanvasPointer);
+
+function bindHoldButton(btn, key) {
+  btn.addEventListener('pointerdown', (e) => {
+    audio.unlock();
+    e.preventDefault();
+    inputSources[key] = true;
+    btn.setPointerCapture(e.pointerId);
+  });
+  const release = () => {
+    inputSources[key] = false;
+  };
+  btn.addEventListener('pointerup', release);
+  btn.addEventListener('pointercancel', release);
+  btn.addEventListener('lostpointercapture', release);
+}
+
+bindHoldButton(leftFlipBtn, 'btnLeft');
+bindHoldButton(rightFlipBtn, 'btnRight');
+bindHoldButton(launchBtn, 'btnPlunger');
+
+nudgeBtn.addEventListener('click', () => {
+  audio.unlock();
+  triggerNudge(state, 0, -1);
+  audio.handleEvents(state.events);
+});
+
+startBtn.addEventListener('click', beginGame);
+tablesBtn.addEventListener('click', showMachinePicker);
+sideTablesBtn.addEventListener('click', showMachinePicker);
+switchTableBtn.addEventListener('click', showMachinePicker);
+changeTableEndBtn.addEventListener('click', showMachinePicker);
+
+resumeBtn.addEventListener('click', () => togglePause(false));
+restartBtn.addEventListener('click', beginGame);
+playAgainBtn.addEventListener('click', beginGame);
+pauseBtn.addEventListener('click', () => togglePause());
+
+muteBtn.addEventListener('click', () => {
+  const muted = audio.setMuted(!audio.muted);
+  muteBtn.textContent = muted ? '🔇' : '🔊';
+  if (!muted) audio.unlock();
+});
+
+saveScoreBtn.addEventListener('click', () => {
+  const machineName = getMachineById(selectedMachineId).name;
+  highScores = saveHighScore(highScores, initialsInput.value, state.score, window.localStorage, machineName);
+  newHighScoreBox.classList.add('hidden');
+  renderLeaderboards();
+});
+
+window.addEventListener('resize', resizeCanvasDpr);
+
+function gameLoop(timestamp) {
+  if (!lastFrameTime) lastFrameTime = timestamp;
+  const dt = Math.min(0.05, (timestamp - lastFrameTime) / 1000);
+  lastFrameTime = timestamp;
+
+  const combined = getCombinedInput();
+  if (!paused) {
+    stepGame(state, combined, dt);
+    audio.handleEvents(state.events);
+  }
+
+  renderPinballTable(ctx, state);
+  updateHud(combined);
+  requestAnimationFrame(gameLoop);
+}
+
+resizeCanvasDpr();
+buildMachineSelector();
+renderLeaderboards();
+requestAnimationFrame(gameLoop);

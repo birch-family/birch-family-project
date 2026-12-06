@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#090d1e">
+  <title>Birch Arcade Pinball — 10 Machines</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <script>
+    if (!location.pathname.endsWith('/') && !location.pathname.endsWith('.html')) {
+      location.replace(location.pathname + '/' + location.search + location.hash);
+    }
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Compact Header & DMD -->
+    <header class="cabinet-header">
+      <div class="top-bar">
+        <a href="../" class="hub-link" aria-label="Back to Birch Family Hub">← Hub</a>
+        <div class="brand-title" id="machineTitleBadge">STARLIGHT ARCADE</div>
+        <div class="top-actions">
+          <button id="tablesBtn" class="pill-btn" type="button" title="Switch Pinball Machine">10 Tables</button>
+          <button id="muteBtn" class="icon-btn" type="button" title="Toggle Sound (M)" aria-label="Toggle sound">🔊</button>
+          <button id="pauseBtn" class="icon-btn" type="button" title="Pause (P)" aria-label="Pause game">⏸</button>
+        </div>
+      </div>
+
+      <div class="dmd" aria-live="polite">
+        <div class="dmd-row">
+          <div class="dmd-score" id="scoreVal">0</div>
+          <div class="dmd-meta">
+            <span class="pill" id="ballVal">BALL 1/3</span>
+            <span class="pill pill-gold" id="multVal">1X</span>
+          </div>
+        </div>
+        <div class="dmd-callout" id="calloutText">PICK A MACHINE &amp; PULL PLUNGER!</div>
+      </div>
+    </header>
+
+    <!-- Main Playfield + Desktop Side Cabinet -->
+    <main class="cabinet-body">
+      <div class="playfield-stage">
+        <canvas id="pinballCanvas" width="480" height="820" aria-label="Pinball playfield"></canvas>
+
+        <!-- Start / 10-Machine Selector Overlay -->
+        <div id="startOverlay" class="overlay">
+          <div class="overlay-card overlay-card-wide">
+            <p class="overlay-eyebrow">Birch Family Arcade &middot; 10 Machines</p>
+            <h1>Choose Your Pinball</h1>
+            <div id="machineGrid" class="machine-grid" role="listbox" aria-label="Select a pinball machine"></div>
+            <div class="selected-summary" id="selectedSummary"></div>
+            <div class="controls-strip">
+              <span><kbd>←</kbd>/<kbd>→</kbd> Flippers</span>
+              <span><kbd>Space</kbd>/<kbd>↓</kbd> Plunger</span>
+              <span><kbd>↑</kbd> Nudge</span>
+              <span>Touch: Tap Left / Right</span>
+            </div>
+            <button id="startBtn" class="primary-btn" type="button">Play Selected Machine</button>
+          </div>
+        </div>
+
+        <!-- Pause / Rules Overlay -->
+        <div id="pauseOverlay" class="overlay hidden">
+          <div class="overlay-card">
+            <h2>Game Paused</h2>
+            <p class="overlay-desc" id="pauseMachineDesc"></p>
+            <ul class="rules-list">
+              <li><strong>Top Lanes:</strong> Rotate with flippers. Complete all 4 for 2X → 3X → 5X multiplier!</li>
+              <li><strong>Drop Targets:</strong> Clear left targets to light <strong>Multiball</strong> at the Scoop!</li>
+              <li><strong>Right Targets:</strong> Light all 3 to refresh the <strong>Ball Saver</strong>.</li>
+              <li><strong>Extra Ball:</strong> Awarded every 50,000 points!</li>
+            </ul>
+            <div class="overlay-actions">
+              <button id="resumeBtn" class="primary-btn" type="button">Resume</button>
+              <button id="switchTableBtn" class="secondary-btn" type="button">Switch Table</button>
+              <button id="restartBtn" class="secondary-btn" type="button">Restart</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Game Over / High Score Overlay -->
+        <div id="gameOverOverlay" class="overlay hidden">
+          <div class="overlay-card">
+            <p class="overlay-eyebrow">Game Over</p>
+            <h2 id="finalScoreText">0</h2>
+            <div id="newHighScoreBox" class="high-score-entry hidden">
+              <label for="initialsInput">New High Score! Enter Initials:</label>
+              <div class="initials-row">
+                <input id="initialsInput" type="text" maxlength="3" value="JBB" aria-label="3-letter initials">
+                <button id="saveScoreBtn" class="secondary-btn" type="button">Save</button>
+              </div>
+            </div>
+            <div class="leaderboard">
+              <h3>Top Arcade Scores</h3>
+              <ol id="leaderboardList"></ol>
+            </div>
+            <div class="overlay-actions">
+              <button id="changeTableEndBtn" class="secondary-btn" type="button">10 Tables</button>
+              <button id="playAgainBtn" class="primary-btn" type="button">Play Again</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Desktop Side Info Panel -->
+      <aside class="side-panel" aria-label="Pinball rules and high scores">
+        <section class="panel-card">
+          <h3 id="sideMachineName">Starlight Arcade</h3>
+          <p class="side-tagline" id="sideMachineTagline"></p>
+          <button id="sideTablesBtn" class="secondary-btn side-switch-btn" type="button">Switch Machine (10)</button>
+        </section>
+
+        <section class="panel-card">
+          <h3>High Scores</h3>
+          <ol id="sideLeaderboardList" class="side-scores"></ol>
+        </section>
+
+        <section class="panel-card">
+          <h3>Controls</h3>
+          <div class="controls-list">
+            <div><kbd>←</kbd> <kbd>A</kbd> <kbd>Z</kbd> Left Flipper</div>
+            <div><kbd>→</kbd> <kbd>D</kbd> <kbd>/</kbd> Right Flipper</div>
+            <div><kbd>Space</kbd> <kbd>↓</kbd> Hold &amp; Release Plunger</div>
+            <div><kbd>↑</kbd> <kbd>W</kbd> Nudge Table</div>
+            <div><kbd>P</kbd> Pause &middot; <kbd>M</kbd> Mute</div>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <!-- Tactile Bottom Control Bar -->
+    <footer class="touch-controls" aria-label="Touch arcade controls">
+      <button id="leftFlipBtn" class="flip-btn" type="button">◀ FLIP</button>
+      <button id="nudgeBtn" class="utility-btn" type="button" title="Nudge Table (Up / W)">NUDGE</button>
+      <button id="launchBtn" class="launch-btn" type="button" title="Hold & Release to Launch (Space)">PULL</button>
+      <button id="rightFlipBtn" class="flip-btn" type="button">FLIP ▶</button>
+    </footer>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
