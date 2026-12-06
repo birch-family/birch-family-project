@@ -29,6 +29,7 @@ export function createBall(x, y, vx = 0, vy = 0, inPlayfield = false) {
     id: nextBallId++,
     x,
     y,
+    z: 0,
     vx,
     vy,
     r: BALL_RADIUS,
@@ -41,6 +42,9 @@ export function createBall(x, y, vx = 0, vy = 0, inPlayfield = false) {
     scoopHoldTimer: 0,
     scoopCooldown: 0,
     movingTargetCooldown: 0,
+    bashCooldown: 0,
+    discCooldown: 0,
+    kickbackCooldown: 0,
     rolloverCooldowns: [0, 0, 0, 0],
     spinnerCooldowns: [0, 0],
     trail: [],
@@ -61,7 +65,7 @@ export function getMovingTargetSegment(movingTarget, elapsed) {
   };
 }
 
-export function createGameState(tableOrMachineId = 'pirate') {
+export function createGameState(tableOrMachineId = 'cybergrid') {
   const table =
     typeof tableOrMachineId === 'string'
       ? createTableDefinition(tableOrMachineId)
@@ -77,10 +81,11 @@ export function createGameState(tableOrMachineId = 'pirate') {
   }));
 
   const mg = table.machine.minigame;
+  const maxHp = table.bashToy ? table.bashToy.maxHp : 3;
 
   return {
     table,
-    machineId: table.machine ? table.machine.id : 'pirate',
+    machineId: table.machine ? table.machine.id : 'cybergrid',
     phase: 'ready', // 'ready' | 'playing' | 'bonus' | 'gameover'
     score: 0,
     bonusBank: 0,
@@ -107,6 +112,19 @@ export function createGameState(tableOrMachineId = 'pirate') {
     dropResetTimer: 0,
     rightTargetsLit: [false, false, false],
     rightResetTimer: 0,
+    wheelWedges: [false, false, false, false, false, false, false, false],
+    bashToy: {
+      hp: maxHp,
+      maxHp,
+      openTimer: 0,
+      recoil: 0,
+      brokenCount: 0,
+    },
+    spinnerDisc: {
+      angle: 0,
+      angularVel: 1.2,
+    },
+    kickbackLit: true,
     multiballReady: false,
     skillShotReady: false,
     skillShotTimer: 0,
@@ -160,6 +178,8 @@ export function createGameState(tableOrMachineId = 'pirate') {
       rightTargets: [0, 0, 0],
       scoop: 0,
       movingTarget: 0,
+      bashToy: 0,
+      kickback: 0,
       rollovers: [0, 0, 0, 0],
     },
     spinners: [
@@ -247,18 +267,61 @@ function addScore(state, basePoints, x, y, color = '#fde047', labelPrefix = '', 
 function spawnParticles(state, x, y, color, count = 10, rng = Math.random) {
   for (let i = 0; i < count; i += 1) {
     const angle = rng() * Math.PI * 2;
-    const speed = 70 + rng() * 220;
+    const speed = 80 + rng() * 260;
     state.particles.push({
       x,
       y,
+      z: 10 + rng() * 14,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
+      vz: 90 + rng() * 160,
       color,
-      size: 2 + rng() * 3,
-      life: 0.45 + rng() * 0.3,
-      maxLife: 0.75,
+      size: 2.2 + rng() * 3.2,
+      life: 0.45 + rng() * 0.35,
+      maxLife: 0.8,
     });
   }
+}
+
+export function lightWheelWedge(state, wedgeIndex, rng = Math.random) {
+  if (wedgeIndex < 0 || wedgeIndex >= 8) return false;
+  if (state.wheelWedges[wedgeIndex]) return false;
+  state.wheelWedges[wedgeIndex] = true;
+
+  if (state.wheelWedges.every(Boolean)) {
+    state.wheelWedges = [false, false, false, false, false, false, false, false];
+    state.centerPostTimer = Math.max(state.centerPostTimer, 25);
+    state.ballSaverTimer = Math.max(state.ballSaverTimer, 14);
+    const pts = addScore(state, SCORES.WIZARD_MODE, 295, 520, '#fde047', 'WIZARD ', 'modes');
+    setCallout(state, 'WIZARD MODE UNLEASHED!', `+${pts.toLocaleString()} · 3-BALL FRENZY!`, 4.2);
+    spawnParticles(state, 295, 520, '#fde047', 40, rng);
+
+    const sc = state.table.scoop;
+    while (state.balls.length < 3) {
+      const extra = createBall(
+        sc.x + (state.balls.length % 2 === 0 ? -36 : 36),
+        sc.y + 42,
+        (state.balls.length % 2 === 0 ? -240 : 240) + (rng() - 0.5) * 80,
+        -520 - rng() * 120,
+        true
+      );
+      extra.scoopCooldown = 1.8;
+      state.balls.push(extra);
+    }
+
+    state.events.push({ type: 'wizardMode' });
+    state.events.push({
+      type: 'cinematic',
+      kind: 'wizard_mode',
+      x: 295,
+      y: 520,
+      z: 36,
+      title: 'WIZARD MODE!',
+      subtext: 'ALL 8 WHEEL WEDGES LIT — 3-BALL FRENZY!',
+    });
+    return true;
+  }
+  return false;
 }
 
 export function startMinigame(state, rng = Math.random) {
@@ -270,17 +333,25 @@ export function startMinigame(state, rng = Math.random) {
   state.rampCharge = 0;
   state.centerPostTimer = Math.max(state.centerPostTimer, 16);
 
-  setCallout(state, `${state.mode.name} STARTED!`, `CENTER SAVE POST UP!`, 3.4);
-  spawnParticles(state, 220, 320, state.table.machine.theme.gold, 24, rng);
+  setCallout(state, `${state.mode.name} STARTED!`, 'CENTER SAVE POST UP!', 3.4);
+  spawnParticles(state, 295, 420, state.table.machine.theme.gold, 28, rng);
   state.events.push({ type: 'modeStart', id: state.mode.id });
+  state.events.push({
+    type: 'cinematic',
+    kind: 'mode_start',
+    x: state.table.scoop.x,
+    y: state.table.scoop.y,
+    z: 30,
+    title: state.mode.name,
+    subtext: state.table.machine.minigame.triggerDesc,
+  });
   return true;
 }
 
-function advanceMinigame(state, eventKind, amount = 1, x = 220, y = 260, rng = Math.random) {
+function advanceMinigame(state, eventKind, amount = 1, x = 295, y = 360, rng = Math.random) {
   if (!state.mode.active) return;
 
   if (state.mode.id === 'virus_purge') {
-    // 4 nodes: 0=rollover, 1=left ramp, 2=right ramp, 3=bumper/toy
     let nodeIdx = -1;
     if (eventKind === 'rollover') nodeIdx = 0;
     else if (eventKind === 'ramp_0') nodeIdx = 1;
@@ -293,7 +364,13 @@ function advanceMinigame(state, eventKind, amount = 1, x = 220, y = 260, rng = M
       addScore(state, 1500, x, y - 16, '#22d3ee', 'NODE ', 'modes');
     }
   } else if (state.mode.id === 'cannon_frenzy') {
-    if (eventKind === 'toy' || eventKind === 'bumper' || eventKind === 'ramp_0' || eventKind === 'target') {
+    if (
+      eventKind === 'toy' ||
+      eventKind === 'bumper' ||
+      eventKind === 'ramp_0' ||
+      eventKind === 'ramp_1' ||
+      eventKind === 'target'
+    ) {
       state.mode.progress = Math.min(state.mode.goal, state.mode.progress + amount);
       addScore(state, 1200, x, y - 16, '#f59e0b', 'CANNON ', 'modes');
     }
@@ -306,9 +383,9 @@ function advanceMinigame(state, eventKind, amount = 1, x = 220, y = 260, rng = M
     state.mode.active = false;
     state.mode.completedCount += 1;
     state.stats.modesWon += 1;
-    const rewardPts = addScore(state, state.mode.reward, 220, 260, '#fde047', 'JACKPOT ', 'modes');
+    const rewardPts = addScore(state, state.mode.reward, 295, 360, '#fde047', 'JACKPOT ', 'modes');
     setCallout(state, `${state.mode.name} CLEARED!`, `+${rewardPts.toLocaleString()} JACKPOT!`, 3.6);
-    spawnParticles(state, 220, 260, '#fde047', 30, rng);
+    spawnParticles(state, 295, 360, '#fde047', 32, rng);
     state.events.push({ type: 'modeComplete', id: state.mode.id });
   }
 }
@@ -423,6 +500,49 @@ function resolveCircleCollision(ball, cx, cy, cr, restitution, kickSpeed = 0) {
   return null;
 }
 
+function resolveBoxCollision(ball, boxX, boxY, halfW, halfH, restitution = 0.85) {
+  const closestX = Math.max(boxX - halfW, Math.min(boxX + halfW, ball.x));
+  const closestY = Math.max(boxY - halfH, Math.min(boxY + halfH, ball.y));
+  const dx = ball.x - closestX;
+  const dy = ball.y - closestY;
+  const distSq = dx * dx + dy * dy;
+
+  if (distSq >= ball.r * ball.r) return null;
+
+  let nx = 0;
+  let ny = 1;
+  if (distSq > 1e-6) {
+    const dist = Math.sqrt(distSq);
+    nx = dx / dist;
+    ny = dy / dist;
+    ball.x = closestX + nx * ball.r;
+    ball.y = closestY + ny * ball.r;
+  } else {
+    // Ball center inside box — push out nearest face
+    const ox = halfW + ball.r - Math.abs(ball.x - boxX);
+    const oy = halfH + ball.r - Math.abs(ball.y - boxY);
+    if (ox < oy) {
+      nx = ball.x < boxX ? -1 : 1;
+      ny = 0;
+      ball.x = boxX + nx * (halfW + ball.r);
+    } else {
+      nx = 0;
+      ny = ball.y < boxY ? -1 : 1;
+      ball.y = boxY + ny * (halfH + ball.r);
+    }
+  }
+
+  const vn = ball.vx * nx + ball.vy * ny;
+  if (vn < 0) {
+    const impulse = -(1 + restitution) * vn;
+    ball.vx += impulse * nx;
+    ball.vy += impulse * ny;
+    clampSpeed(ball);
+    return { hit: true, nx, ny, cx: closestX, cy: closestY };
+  }
+  return null;
+}
+
 function resolveFlipperCollision(ball, flipperDef, flipperState) {
   const { x: px, y: py, length, baseRadius, tipRadius } = flipperDef;
   const { angle, omega } = flipperState;
@@ -521,7 +641,7 @@ function updateFlippers(state, input, subDt) {
   }
 }
 
-function sampleRampPoint(ramp, dist) {
+export function sampleRampPoint(ramp, dist) {
   let remaining = Math.max(0, Math.min(ramp.totalLength, dist));
   for (let i = 0; i < ramp.segLengths.length; i += 1) {
     const segLen = ramp.segLengths[i];
@@ -532,17 +652,20 @@ function sampleRampPoint(ramp, dist) {
       return {
         x: a.x + (b.x - a.x) * t,
         y: a.y + (b.y - a.y) * t,
+        z: (a.z || 0) + ((b.z || 0) - (a.z || 0)) * t,
       };
     }
     remaining -= segLen;
   }
-  return ramp.path[ramp.path.length - 1];
+  const last = ramp.path[ramp.path.length - 1];
+  return { x: last.x, y: last.y, z: last.z || 0 };
 }
 
 function stepRampBall(state, ball, subDt) {
   const ramp = state.table.ramps.find((r) => r.id === ball.rampId);
   if (!ramp) {
     ball.layer = 'ground';
+    ball.z = 0;
     return;
   }
 
@@ -551,6 +674,7 @@ function stepRampBall(state, ball, subDt) {
     const endPt = ramp.path[ramp.path.length - 1];
     ball.x = endPt.x;
     ball.y = endPt.y;
+    ball.z = 0;
     ball.vx = ramp.exitVx;
     ball.vy = ramp.exitVy;
     ball.layer = 'ground';
@@ -563,6 +687,7 @@ function stepRampBall(state, ball, subDt) {
   const pos = sampleRampPoint(ramp, ball.rampDist);
   ball.x = pos.x;
   ball.y = pos.y;
+  ball.z = pos.z;
   ball.vx = 0;
   ball.vy = 0;
 }
@@ -583,7 +708,40 @@ function handlePlayfieldTriggers(state, ball, rng) {
     }
   }
 
-  // Elevated Wireform Ramp Entry Gates
+  // Left Outlane Solenoid Kickback
+  if (state.kickbackLit && ball.kickbackCooldown <= 0 && table.kickback) {
+    const kb = table.kickback;
+    const dist = Math.hypot(ball.x - kb.x, ball.y - kb.y);
+    if (dist <= kb.r && ball.vy > 0 && !state.nudge.tilted) {
+      ball.kickbackCooldown = 1.0;
+      ball.vy = -1080;
+      ball.vx = 18;
+      state.kickbackLit = false;
+      state.flashTimers.kickback = 0.5;
+      addScore(state, SCORES.KICKBACK_SAVE, kb.x + 20, kb.y - 20, '#34d399', 'KICKBACK ', 'skill');
+      setCallout(state, 'KICKBACK SAVED!', 'COMPLETE RIGHT TARGETS TO RELIGHT', 2.4);
+      spawnParticles(state, kb.x, kb.y, '#34d399', 16, rng);
+      state.events.push({ type: 'kickback' });
+    }
+  }
+
+  // Spinning Medallion Disc (imparts chaotic swirl + points)
+  if (table.spinnerDisc && ball.discCooldown <= 0) {
+    const disc = table.spinnerDisc;
+    const dist = Math.hypot(ball.x - disc.x, ball.y - disc.y);
+    if (dist <= disc.r + ball.r * 0.4) {
+      ball.discCooldown = 0.45;
+      const spinDir = state.spinnerDisc.angularVel >= 0 ? 1 : -1;
+      ball.vx += spinDir * 145;
+      ball.vy -= 110;
+      state.spinnerDisc.angularVel = Math.min(18, Math.abs(state.spinnerDisc.angularVel) + 7.5);
+      addScore(state, SCORES.DISC_SPIN, disc.x, disc.y - 20, disc.accent, `${disc.label} `, 'targets');
+      lightWheelWedge(state, 6, rng);
+      state.events.push({ type: 'spinner' });
+    }
+  }
+
+  // Elevated 3D Wireform Ramp Entry Gates
   if (ball.rampCooldown <= 0 && !state.nudge.tilted) {
     for (let rIdx = 0; rIdx < table.ramps.length; rIdx += 1) {
       const ramp = table.ramps[rIdx];
@@ -592,15 +750,15 @@ function handlePlayfieldTriggers(state, ball, rng) {
         ball.layer = 'ramp';
         ball.rampId = ramp.id;
         ball.rampDist = 0;
+        ball.z = 4;
         state.stats.ramps += 1;
 
-        // Ramp Combo Streak!
         if (state.rampComboTimer > 0) {
           state.rampStreak += 1;
         } else {
           state.rampStreak = 1;
         }
-        state.rampComboTimer = 6.0;
+        state.rampComboTimer = 6.5;
         state.stats.maxCombo = Math.max(state.stats.maxCombo, state.rampStreak);
 
         const basePts = state.rampStreak > 1 ? SCORES.RAMP_COMBO : SCORES.RAMP_BASE;
@@ -613,8 +771,23 @@ function handlePlayfieldTriggers(state, ball, rng) {
           state.rampStreak > 1 ? `${state.rampStreak}X COMBO ` : `${ramp.name} `,
           'ramps'
         );
-        spawnParticles(state, ramp.entry.x, ramp.entry.y, ramp.color, 16, rng);
+        spawnParticles(state, ramp.entry.x, ramp.entry.y, ramp.color, 18, rng);
         state.events.push({ type: 'ramp', index: rIdx });
+
+        lightWheelWedge(state, rIdx === 0 ? 0 : 1, rng);
+
+        if (state.rampStreak >= 2) {
+          state.events.push({
+            type: 'cinematic',
+            kind: 'ramp_hero',
+            ballId: ball.id,
+            x: ramp.entry.x,
+            y: ramp.entry.y,
+            z: 45,
+            title: `${state.rampStreak}X RAMP COMBO!`,
+            subtext: `${ramp.name} SKYWAY`,
+          });
+        }
 
         if (!state.mode.active) {
           state.rampCharge += 1;
@@ -624,10 +797,14 @@ function handlePlayfieldTriggers(state, ball, rng) {
             setCallout(state, `${ramp.name}!`, `1 MORE RAMP FOR ${state.mode.name}!`, 2.2);
           }
         } else {
-          advanceMinigame(state, `ramp_${rIdx}`, rIdx === 0 ? 1 : 2500, ramp.entry.x, ramp.entry.y, rng);
-          if (state.mode.id === 'summit_rush' && state.mode.active) {
-            // Summit rush already awarded inside advanceMinigame; avoid double if amount != 2500
-          }
+          advanceMinigame(
+            state,
+            `ramp_${rIdx}`,
+            state.mode.id === 'summit_rush' ? 2500 : 1,
+            ramp.entry.x,
+            ramp.entry.y,
+            rng
+          );
         }
         return;
       }
@@ -663,9 +840,10 @@ function handlePlayfieldTriggers(state, ball, rng) {
         if (state.multiplier === 1) state.multiplier = 2;
         else if (state.multiplier === 2) state.multiplier = 3;
         else if (state.multiplier === 3) state.multiplier = 5;
-        addScore(state, SCORES.STAR_COMPLETE, 220, 140, '#fde047', `${laneName} `, 'targets');
+        addScore(state, SCORES.STAR_COMPLETE, 295, 160, '#fde047', `${laneName} `, 'targets');
         setCallout(state, `${state.multiplier}X MULTIPLIER!`, `${laneName} LANES COMPLETE`, 2.8);
-        spawnParticles(state, 220, 132, '#fde047', 22, rng);
+        spawnParticles(state, 295, 148, '#fde047', 22, rng);
+        lightWheelWedge(state, 5, rng);
         state.events.push({ type: 'multiplierUp', multiplier: state.multiplier });
       }
     }
@@ -695,13 +873,14 @@ function handlePlayfieldTriggers(state, ball, rng) {
     const dy = ball.y - sc.y;
     const dist = Math.hypot(dx, dy);
     const speed = Math.hypot(ball.vx, ball.vy);
-    if (dist < sc.r + 2 && speed < 960) {
+    if (dist < sc.r + 2 && speed < 1020) {
       ball.x = sc.x;
       ball.y = sc.y;
       ball.vx = 0;
       ball.vy = 0;
       ball.scoopHoldTimer = 0.7;
       state.flashTimers.scoop = 0.8;
+      lightWheelWedge(state, 3, rng);
 
       if (state.skillShotReady) {
         state.skillShotReady = false;
@@ -713,13 +892,22 @@ function handlePlayfieldTriggers(state, ball, rng) {
         state.centerPostTimer = Math.max(state.centerPostTimer, 18);
         addScore(state, SCORES.SCOOP_MULTIBALL, sc.x, sc.y, '#f43f5e', 'MULTIBALL ', 'modes');
         setCallout(state, 'MULTIBALL FRENZY!', '2 BALLS + CENTER SAVE POST UP!', 3.6);
-        spawnParticles(state, sc.x, sc.y, '#f43f5e', 28, rng);
+        spawnParticles(state, sc.x, sc.y, '#f43f5e', 30, rng);
         state.events.push({ type: 'multiball' });
+        state.events.push({
+          type: 'cinematic',
+          kind: 'multiball_launch',
+          x: sc.x,
+          y: sc.y,
+          z: 24,
+          title: 'MULTIBALL FRENZY!',
+          subtext: `${sc.label} LOCK RELEASED`,
+        });
 
         const extra = createBall(
-          Math.min(395, sc.x + 28),
-          sc.y - 36,
-          (sc.x > 250 ? -220 : 240) + (rng() - 0.5) * 80,
+          Math.min(520, sc.x + 34),
+          sc.y + 42,
+          (sc.x > 300 ? -240 : 240) + (rng() - 0.5) * 80,
           -620 - rng() * 120,
           true
         );
@@ -731,7 +919,7 @@ function handlePlayfieldTriggers(state, ball, rng) {
         if (!state.mode.active && state.rampCharge >= 1) {
           startMinigame(state, rng);
         } else {
-          setCallout(state, `${sc.label} SCOOP BONUS!`, 'SHOOT RAMPS & TARGETS!', 2.4);
+          setCallout(state, `${sc.label} SCOOP BONUS!`, 'SHOOT RAMPS & BASH TOY!', 2.4);
           state.events.push({ type: 'scoop' });
         }
         spawnParticles(state, sc.x, sc.y, '#fde047', 16, rng);
@@ -797,8 +985,8 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
       if (ball.scoopHoldTimer <= 0) {
         ball.scoopHoldTimer = 0;
         ball.scoopCooldown = 1.4;
-        const kickAngle = -Math.PI / 2 + (rng() - 0.5) * 0.7;
-        const kickSpeed = 620 + rng() * 140;
+        const kickAngle = Math.PI / 2 + (rng() - 0.5) * 0.7; // eject toward playfield/flippers cleanly
+        const kickSpeed = 520 + rng() * 120;
         ball.vx = Math.cos(kickAngle) * kickSpeed;
         ball.vy = Math.sin(kickAngle) * kickSpeed;
         state.events.push({ type: 'scoopEject' });
@@ -811,6 +999,7 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
       continue;
     }
 
+    ball.z = 0;
     ball.vy += gravity * subDt;
     ball.vx *= AIR_DRAG;
     ball.vy *= AIR_DRAG;
@@ -822,6 +1011,54 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
       ball.y = plungerY - ball.r;
       if (ball.vy > 0) ball.vy = -ball.vy * 0.2;
       ball.vx *= 0.92;
+    }
+
+    // Destructible 3D Bash Toy (Crate / Vault)
+    if (table.bashToy) {
+      const bt = table.bashToy;
+      const hit = resolveBoxCollision(ball, bt.x, bt.y, bt.halfW, bt.halfH, 0.88);
+      if (hit && ball.bashCooldown <= 0 && !state.nudge.tilted) {
+        ball.bashCooldown = 0.22;
+        state.flashTimers.bashToy = 0.3;
+        state.bashToy.recoil = 1.0;
+        state.stats.toyHits += 1;
+
+        if (state.bashToy.openTimer <= 0) {
+          state.bashToy.hp = Math.max(0, state.bashToy.hp - 1);
+          if (state.bashToy.hp === 0) {
+            state.bashToy.openTimer = 8.0;
+            state.bashToy.brokenCount += 1;
+            state.multiballReady = true;
+            addScore(state, SCORES.BASH_TOY_BREAK, bt.x, bt.y - 26, bt.coreColor, `${bt.label} BREACHED `, 'modes');
+            setCallout(state, `${bt.label} BREACHED!`, `MULTIBALL LIT AT ${table.scoop.label} SCOOP!`, 3.4);
+            spawnParticles(state, bt.x, bt.y, bt.coreColor, 28, rng);
+            lightWheelWedge(state, 2, rng);
+            state.events.push({ type: 'bashToyBreak' });
+            state.events.push({
+              type: 'cinematic',
+              kind: 'crate_break',
+              x: bt.x,
+              y: bt.y,
+              z: 24,
+              title: `${bt.label} BREACHED!`,
+              subtext: `MULTIBALL LIT AT ${table.scoop.label}!`,
+            });
+            if (!state.mode.active && state.machineId === 'pirate') {
+              startMinigame(state, rng);
+            }
+          } else {
+            addScore(state, SCORES.BASH_TOY_HIT, bt.x, bt.y - 20, bt.color, `${bt.label} `, 'targets');
+            setCallout(state, `${bt.label} HIT!`, `${state.bashToy.hp} MORE TO BREACH`, 1.8);
+            spawnParticles(state, hit.cx, hit.cy, bt.color, 12, rng);
+            state.events.push({ type: 'bashToyHit' });
+          }
+        } else {
+          // Bonus hit inside open crate core!
+          addScore(state, SCORES.BASH_TOY_HIT * 2, bt.x, bt.y - 24, bt.coreColor, 'CORE ', 'modes');
+          spawnParticles(state, bt.x, bt.y, bt.coreColor, 14, rng);
+          state.events.push({ type: 'bashToyHit' });
+        }
+      }
     }
 
     // Moving Dynamic Toy Target
@@ -849,6 +1086,7 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
           'targets'
         );
         spawnParticles(state, hit.cx, hit.cy, table.movingTarget.color, 14, rng);
+        lightWheelWedge(state, 4, rng);
         state.events.push({ type: 'dropTarget', index: 0 });
         advanceMinigame(state, 'toy', state.mode.id === 'summit_rush' ? 1500 : 1, hit.cx, hit.cy, rng);
       }
@@ -872,8 +1110,9 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
         if (state.dropTargetsDown.every(Boolean)) {
           state.multiballReady = true;
           state.dropResetTimer = 1.3;
-          addScore(state, SCORES.DROP_BANK_COMPLETE, 68, 388, '#f43f5e', 'BANK ', 'targets');
+          addScore(state, SCORES.DROP_BANK_COMPLETE, 72, 500, '#f43f5e', 'BANK ', 'targets');
           setCallout(state, 'MULTIBALL LIT!', `SHOOT ${table.scoop.label} SCOOP!`, 3.2);
+          lightWheelWedge(state, 7, rng);
           state.events.push({ type: 'bankComplete' });
           if (state.machineId === 'cybergrid' && !state.mode.active) {
             startMinigame(state, rng);
@@ -899,13 +1138,15 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
         if (state.rightTargetsLit.every(Boolean)) {
           state.rightResetTimer = 1.2;
           state.ballSaverTimer = Math.max(state.ballSaverTimer, saverSeconds);
+          state.kickbackLit = true;
+          lightWheelWedge(state, 7, rng);
           if (table.dropTargets.length === 0) {
             state.multiballReady = true;
-            setCallout(state, 'MULTIBALL & SAVER LIT!', `SHOOT ${table.scoop.label} SCOOP!`, 3.0);
+            setCallout(state, 'MULTIBALL + KICKBACK LIT!', `SHOOT ${table.scoop.label} SCOOP!`, 3.0);
           } else {
-            setCallout(state, 'BALL SAVER ACTIVE!', `${saverSeconds} SECONDS PROTECTION`, 2.6);
+            setCallout(state, 'BALL SAVER + KICKBACK!', `${saverSeconds}S PROTECTION ACTIVE`, 2.6);
           }
-          addScore(state, SCORES.RIGHT_BANK_COMPLETE, 376, 388, '#34d399', 'SAVER ', 'targets');
+          addScore(state, SCORES.RIGHT_BANK_COMPLETE, 500, 500, '#34d399', 'SAVER ', 'targets');
           state.events.push({ type: 'ballSaverLit' });
         }
       }
@@ -925,7 +1166,6 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
       resolveCircleCollision(ball, post.x, post.y, post.r, post.restitution);
     }
 
-    // Pop-up Center Save Post when active
     if (state.centerPostTimer > 0 && table.centerPost) {
       resolveCircleCollision(
         ball,
@@ -985,7 +1225,7 @@ function handlePlunger(state, input, dt, rng) {
 
   if (input.plunger && ballInLane) {
     state.plunger.pulling = true;
-    state.plunger.pull = Math.min(1, state.plunger.pull + dt * 1.15);
+    state.plunger.pull = Math.min(1, Math.max(0.15, state.plunger.pull + dt * 1.25));
   } else {
     if (state.plunger.pulling && state.plunger.pull > 0.04 && ballInLane) {
       const power = state.plunger.pull;
@@ -1054,11 +1294,17 @@ function advanceAfterBonus(state) {
   state.multiballReady = false;
   state.skillShotReady = false;
   state.centerPostTimer = 0;
+  state.kickbackLit = true;
   state.mode.active = false;
   state.mode.timeLeft = 0;
   state.rampCharge = 0;
   state.rampStreak = 0;
   state.rampComboTimer = 0;
+  if (state.table.bashToy) {
+    state.bashToy.hp = state.table.bashToy.maxHp;
+    state.bashToy.openTimer = 0;
+    state.bashToy.recoil = 0;
+  }
 
   if (state.extraBallsRemaining > 0) {
     state.extraBallsRemaining -= 1;
@@ -1105,9 +1351,11 @@ export function stepGame(state, input, dt, rng = Math.random) {
   }
   state.flashTimers.scoop = Math.max(0, state.flashTimers.scoop - clampedDt);
   state.flashTimers.movingTarget = Math.max(0, state.flashTimers.movingTarget - clampedDt);
+  state.flashTimers.bashToy = Math.max(0, state.flashTimers.bashToy - clampedDt);
+  state.flashTimers.kickback = Math.max(0, state.flashTimers.kickback - clampedDt);
 
   state.popups = state.popups
-    .map((p) => ({ ...p, y: p.y - 26 * clampedDt, life: p.life - clampedDt }))
+    .map((p) => ({ ...p, y: p.y - 28 * clampedDt, life: p.life - clampedDt }))
     .filter((p) => p.life > 0);
 
   state.particles = state.particles
@@ -1115,6 +1363,8 @@ export function stepGame(state, input, dt, rng = Math.random) {
       ...p,
       x: p.x + p.vx * clampedDt,
       y: p.y + p.vy * clampedDt,
+      z: Math.max(0, (p.z || 0) + (p.vz || 0) * clampedDt),
+      vz: (p.vz || 0) - 420 * clampedDt,
       vy: p.vy + 220 * clampedDt,
       life: p.life - clampedDt,
     }))
@@ -1133,6 +1383,10 @@ export function stepGame(state, input, dt, rng = Math.random) {
   }
   state.nudge.heat = Math.max(0, state.nudge.heat - NUDGE_DECAY * clampedDt);
 
+  // Spin medallion disc smoothly even in attract mode
+  state.spinnerDisc.angle += state.spinnerDisc.angularVel * clampedDt;
+  state.spinnerDisc.angularVel = Math.max(1.2, state.spinnerDisc.angularVel * Math.pow(0.45, clampedDt));
+
   if (state.phase === 'ready' || state.phase === 'gameover') {
     return state;
   }
@@ -1147,6 +1401,14 @@ export function stepGame(state, input, dt, rng = Math.random) {
 
   if (state.ballSaverTimer > 0) state.ballSaverTimer = Math.max(0, state.ballSaverTimer - clampedDt);
   if (state.centerPostTimer > 0) state.centerPostTimer = Math.max(0, state.centerPostTimer - clampedDt);
+  if (state.bashToy.recoil > 0) state.bashToy.recoil = Math.max(0, state.bashToy.recoil - clampedDt * 5);
+  if (state.bashToy.openTimer > 0) {
+    state.bashToy.openTimer = Math.max(0, state.bashToy.openTimer - clampedDt);
+    if (state.bashToy.openTimer === 0 && state.table.bashToy) {
+      state.bashToy.hp = state.table.bashToy.maxHp;
+    }
+  }
+
   if (state.rampComboTimer > 0) {
     state.rampComboTimer = Math.max(0, state.rampComboTimer - clampedDt);
     if (state.rampComboTimer === 0) state.rampStreak = 0;
@@ -1198,6 +1460,9 @@ export function stepGame(state, input, dt, rng = Math.random) {
     ball.scoopCooldown = Math.max(0, ball.scoopCooldown - clampedDt);
     ball.rampCooldown = Math.max(0, ball.rampCooldown - clampedDt);
     ball.movingTargetCooldown = Math.max(0, ball.movingTargetCooldown - clampedDt);
+    ball.bashCooldown = Math.max(0, ball.bashCooldown - clampedDt);
+    ball.discCooldown = Math.max(0, ball.discCooldown - clampedDt);
+    ball.kickbackCooldown = Math.max(0, ball.kickbackCooldown - clampedDt);
     for (let i = 0; i < 4; i += 1) {
       ball.rolloverCooldowns[i] = Math.max(0, ball.rolloverCooldowns[i] - clampedDt);
     }
@@ -1225,7 +1490,7 @@ export function stepGame(state, input, dt, rng = Math.random) {
     }
 
     if (ball.inPlayfield && (speed > 220 || ball.layer === 'ramp')) {
-      ball.trail.push({ x: ball.x, y: ball.y });
+      ball.trail.push({ x: ball.x, y: ball.y, z: ball.z || 0 });
       if (ball.trail.length > 8) ball.trail.shift();
     } else if (ball.trail.length > 0) {
       ball.trail.shift();
@@ -1263,7 +1528,7 @@ export function loadHighScores(storage) {
   }
 }
 
-export function saveHighScore(scores, initials, score, storage, machineName = "Pirate's Cove") {
+export function saveHighScore(scores, initials, score, storage, machineName = 'Cyber Grid 2099') {
   const cleanInitials = (initials || 'STR')
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')

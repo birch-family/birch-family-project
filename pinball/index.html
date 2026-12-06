@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#090d1e">
-  <title>Birch Arcade Pinball — 3 Deep Tables</title>
+  <title>Birch Arcade Pinball — Widebody 3D</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <script>
@@ -20,10 +20,11 @@
     <header class="cabinet-header">
       <div class="top-bar">
         <a href="../" class="hub-link" aria-label="Back to Birch Family Hub">← Hub</a>
-        <div class="brand-title" id="machineTitleBadge">PIRATE'S COVE</div>
+        <div class="brand-title" id="machineTitleBadge">CYBER GRID 2099</div>
         <div class="top-actions">
           <span id="padBadge" class="pad-badge hidden" title="Controller Connected">🎮 PS5</span>
-          <button id="tablesBtn" class="pill-btn" type="button" title="Switch Pinball Machine">3 Tables</button>
+          <button id="tablesBtn" class="pill-btn" type="button" title="Switch Pinball Table">3 Tables</button>
+          <button id="cinemaBtn" class="icon-btn" type="button" title="Toggle 3D Slow-Mo Cinematics (C)" aria-label="Toggle cinematics">🎬</button>
           <button id="muteBtn" class="icon-btn" type="button" title="Toggle Sound (M)" aria-label="Toggle sound">🔊</button>
           <button id="pauseBtn" class="icon-btn" type="button" title="Pause (P)" aria-label="Pause game">⏸</button>
         </div>
@@ -38,26 +39,36 @@
             <span class="pill pill-gold" id="multVal">1X</span>
           </div>
         </div>
-        <div class="dmd-callout" id="calloutText">HIT CANNON RAMP 2X FOR CANNON FRENZY!</div>
+        <div class="dmd-callout" id="calloutText">WIDEBODY 3D PINBALL · SHOOT RAMPS &amp; CRATE!</div>
       </div>
     </header>
 
-    <!-- Main Playfield + Desktop Side Cabinet -->
+    <!-- Main 3D Playfield + Desktop Side Cabinet -->
     <main class="cabinet-body">
       <div class="playfield-stage">
-        <canvas id="pinballCanvas" width="480" height="820" aria-label="Pinball playfield"></canvas>
+        <canvas id="pinballCanvas" tabindex="-1" aria-label="3D Pinball playfield"></canvas>
 
-        <!-- Start / 3-Machine Deep Selector Overlay -->
+        <!-- Seamless Slow-Mo 3D Cinematic Overlay -->
+        <div id="cinemaOverlay" class="cinema-overlay hidden" aria-hidden="true">
+          <div class="cinema-bar cinema-bar-top" id="cinemaBarTop"></div>
+          <div class="cinema-caption" id="cinemaCaption">
+            <div class="cinema-title" id="cinemaTitle">VAULT BREACHED!</div>
+            <div class="cinema-subtext" id="cinemaSubtext">MULTIBALL LIT</div>
+          </div>
+          <div class="cinema-bar cinema-bar-bot" id="cinemaBarBot"></div>
+        </div>
+
+        <!-- Start / 3-Machine Widebody Selector Overlay -->
         <div id="startOverlay" class="overlay">
           <div class="overlay-card overlay-card-wide">
-            <p class="overlay-eyebrow">Birch Family Arcade &middot; 3 Deep Tables</p>
+            <p class="overlay-eyebrow">Birch Family Arcade &middot; Widebody 3D</p>
             <h1>Choose Your Pinball</h1>
             <div id="machineGrid" class="machine-grid" role="listbox" aria-label="Select a pinball machine"></div>
             <div class="controls-strip">
               <span><kbd>←</kbd>/<kbd>→</kbd> Flippers</span>
               <span><kbd>Space</kbd>/<kbd>↓</kbd> Plunger</span>
               <span><kbd>L2</kbd>/<kbd>R2</kbd> PS5 Triggers</span>
-              <span>Touch: Left / Right</span>
+              <span><kbd>C</kbd> Cinematics</span>
             </div>
             <button id="startBtn" class="primary-btn" type="button">Play Selected Table</button>
           </div>
@@ -69,10 +80,10 @@
             <h2>Game Paused</h2>
             <p class="overlay-desc" id="pauseMachineDesc"></p>
             <ul class="rules-list">
-              <li><strong>Wireform Ramps:</strong> Shoot up glowing RAMP entries to ride elevated rails, build Ramp Combos, and trigger each table's <strong>Minigame</strong>!</li>
-              <li><strong>Moving Toy:</strong> Hit the patrolling ship, firewall, or gondola for big points &amp; mode progress.</li>
-              <li><strong>Center Save Post:</strong> Automatically rises between flippers during Minigames and Multiball!</li>
-              <li><strong>Extra Ball:</strong> Awarded every 50,000 points!</li>
+              <li><strong>Twin 3D Wireform Ramps:</strong> Climb glowing ramps to ride elevated steel tracks, stack Ramp Combos, and start each table's <strong>Minigame</strong>!</li>
+              <li><strong>Bash Crate / Vault:</strong> Smash the armored 3D crate 3 times to pop its lid open and light <strong>Multiball</strong>!</li>
+              <li><strong>8-Wedge Wheel:</strong> Light all 8 playfield wedges to unleash 3-Ball <strong>Wizard Mode</strong>!</li>
+              <li><strong>Slow-Mo 3D Cinematics:</strong> Trigger dynamic camera swoops on big plays (toggle with 🎬).</li>
             </ul>
             <div class="overlay-actions">
               <button id="resumeBtn" class="primary-btn" type="button">Resume</button>
@@ -111,28 +122,30 @@
       <aside class="side-panel" aria-label="Live mission tracker and high scores">
         <section class="panel-card">
           <div class="side-card-head">
-            <h3 id="sideMachineName">Pirate's Cove</h3>
+            <h3 id="sideMachineName">Cyber Grid 2099</h3>
             <button id="sideTablesBtn" class="pill-btn" type="button">Switch</button>
           </div>
           <p class="side-tagline" id="sideMachineTagline"></p>
           <div class="mission-box">
             <div class="mission-head">
-              <span id="sideModeTitle">CANNON FRENZY</span>
-              <span id="sideModeTimer">READY</span>
+              <span id="sideModeTitle">VIRUS PURGE</span>
+              <span id="sideModeTimer">RAMP 0/2</span>
             </div>
             <div class="progress-track">
               <div id="sideModeBar" class="progress-fill"></div>
             </div>
-            <div class="mission-sub" id="sideModeSub">Hit Cannon Ramp 2x to start</div>
+            <div class="mission-sub" id="sideModeSub">Climb Ramps 2x or Breach Vault</div>
           </div>
         </section>
 
         <section class="panel-card">
-          <h3>Points &amp; Run Tracker</h3>
+          <h3>Widebody Tracker</h3>
           <div class="tracker-grid">
+            <div class="tracker-stat"><span>Mode Wheel</span><strong id="statWheel">0/8</strong></div>
+            <div class="tracker-stat"><span>Vault/Crate</span><strong id="statCrate">3 HP</strong></div>
+            <div class="tracker-stat"><span>Kickback</span><strong id="statKickback">LIT</strong></div>
             <div class="tracker-stat"><span>Ramps</span><strong id="statRamps">0</strong></div>
-            <div class="tracker-stat"><span>Targets</span><strong id="statTargets">0</strong></div>
-            <div class="tracker-stat"><span>Modes Won</span><strong id="statModes">0</strong></div>
+            <div class="tracker-stat"><span>Targets/Toys</span><strong id="statTargets">0</strong></div>
             <div class="tracker-stat"><span>Best Combo</span><strong id="statCombo">0X</strong></div>
           </div>
           <div class="source-list" id="sourceBreakdown"></div>

@@ -134,20 +134,20 @@ function drawPlayfieldSurface(ctx, state) {
   ctx.globalAlpha = theme.pattern === 'pine' ? 0.08 : 0.04;
   ctx.strokeStyle = '#fde68a';
   ctx.lineWidth = 1;
-  for (let x = 26; x < 420; x += 14) {
+  for (let x = 26; x < TABLE_WIDTH - 60; x += 16) {
     ctx.beginPath();
     ctx.moveTo(x, 30);
-    ctx.bezierCurveTo(x + 4, 260, x - 4, 520, x, 790);
+    ctx.bezierCurveTo(x + 4, 340, x - 4, 720, x, TABLE_HEIGHT - 30);
     ctx.stroke();
   }
   ctx.restore();
 
-  const glow = ctx.createRadialGradient(220, 270, 20, 220, 270, 235);
+  const glow = ctx.createRadialGradient(295, 340, 20, 295, 340, 290);
   glow.addColorStop(0, theme.glowA);
   glow.addColorStop(0.55, theme.glowB);
   glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = glow;
-  ctx.fillRect(16, 40, 408, 460);
+  ctx.fillRect(10, 40, 570, 560);
 
   ctx.save();
   if (theme.pattern === 'grid') {

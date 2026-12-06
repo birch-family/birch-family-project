@@ -84,6 +84,27 @@ export class PinballAudio {
         case 'scoopEject':
           this.playTone(260, 0.12, 'triangle', 0.14, 620);
           break;
+        case 'bashToyHit':
+          this.playTone(145, 0.12, 'sawtooth', 0.16, 72);
+          this.playTone(320, 0.08, 'square', 0.08, 180);
+          break;
+        case 'bashToyBreak':
+          [110, 220, 440, 660, 880].forEach((f, idx) => {
+            this.playTone(f, 0.24, 'sawtooth', 0.12, f * 1.15, idx * 0.045);
+          });
+          break;
+        case 'kickback':
+          this.playTone(180, 0.16, 'sawtooth', 0.16, 720);
+          break;
+        case 'wizardMode':
+          [440, 554.37, 659.25, 880, 1108.73, 1318.5, 1760].forEach((f, idx) => {
+            this.playTone(f, 0.28, 'triangle', 0.13, null, idx * 0.055);
+          });
+          break;
+        case 'cinematic':
+          // Deep slow-mo bass drop
+          this.playTone(110, 0.45, 'sine', 0.18, 42);
+          break;
         case 'ramp':
           this.playTone(392, 0.14, 'sine', 0.14, 880);
           this.playTone(587.33, 0.18, 'triangle', 0.1, 1174, 0.06);

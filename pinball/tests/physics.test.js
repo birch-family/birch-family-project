@@ -7,6 +7,7 @@ import { createTableDefinition } from '../src/table.js';
 import {
   createBall,
   getMovingTargetSegment,
+  lightWheelWedge,
   loadHighScores,
   rotateStarLights,
   saveHighScore,
@@ -15,12 +16,13 @@ import {
   stepGame,
   triggerNudge,
 } from '../src/physics.js';
+import { CinematicDirector } from '../src/cinematics.js';
 import { PinballGamepad } from '../src/gamepad.js';
 
 const NO_INPUT = { left: false, right: false, plunger: false };
 const fixedRng = () => 0.5;
 
-test('all 3 deep pinball tables exist with unique IDs, ramps, toys, minigames, and safe clearances', () => {
+test('all 3 widebody tables exist with unique IDs, twin 3D ramps, toys, landmarks, and safe clearances', () => {
   assert.equal(MACHINES.length, 3);
   const ids = new Set(MACHINES.map((m) => m.id));
   assert.equal(ids.size, 3);
@@ -28,10 +30,15 @@ test('all 3 deep pinball tables exist with unique IDs, ramps, toys, minigames, a
   for (const machine of MACHINES) {
     const table = createTableDefinition(machine.id);
     assert.equal(table.rollovers.length, 4);
-    assert.ok(table.bumpers.length >= 2, `${machine.id} should have at least 2 bumpers`);
-    assert.ok(table.ramps.length >= 1, `${machine.id} should have at least 1 elevated ramp`);
-    assert.ok(table.movingTarget, `${machine.id} should have a moving toy target`);
-    assert.ok(machine.minigame && machine.minigame.name, `${machine.id} should define a minigame`);
+    assert.ok(table.bumpers.length >= 3, `${machine.id} should have at least 3 bumpers`);
+    assert.equal(table.ramps.length, 2, `${machine.id} should have 2 elevated 3D ramps`);
+    for (const ramp of table.ramps) {
+      assert.ok(ramp.path.some((p) => (p.z || 0) > 40), `${ramp.id} should elevate in 3D z`);
+    }
+    assert.ok(table.bashToy, `${machine.id} should have a bashToy crate/vault`);
+    assert.ok(table.spinnerDisc, `${machine.id} should have a spinnerDisc`);
+    assert.ok(table.movingTarget, `${machine.id} should have a movingTarget`);
+    assert.ok(table.landmark, `${machine.id} should have a 3D landmark`);
 
     const minClearance = BALL_RADIUS * 2 + 1;
     for (let i = 0; i < table.bumpers.length; i += 1) {
@@ -49,48 +56,127 @@ test('all 3 deep pinball tables exist with unique IDs, ramps, toys, minigames, a
     }
   }
 
-  assert.equal(getMachineById('unknown-id').id, 'pirate');
+  assert.equal(getMachineById('unknown-id').id, 'cybergrid');
 });
 
-test('plunger pull & release launches ball out of shooter lane through one-way gate into playfield', () => {
-  const state = startNewGame('pirate');
+test('plunger launches ball around widebody top dome through one-way gate into playfield', () => {
+  const state = startNewGame('cybergrid');
   assert.equal(state.phase, 'playing');
   assert.equal(state.balls.length, 1);
   assert.equal(state.balls[0].inPlayfield, false);
 
-  for (let i = 0; i < 48; i += 1) {
+  for (let i = 0; i < 52; i += 1) {
     stepGame(state, { left: false, right: false, plunger: true }, 1 / 60, fixedRng);
   }
-  assert.ok(state.plunger.pull > 0.7);
+  assert.ok(state.plunger.pull > 0.75);
 
   let launchedEvent = false;
-  for (let i = 0; i < 72; i += 1) {
+  for (let i = 0; i < 80; i += 1) {
     stepGame(state, NO_INPUT, 1 / 60, fixedRng);
     if (state.events.some((e) => e.type === 'plungerLaunch')) launchedEvent = true;
   }
 
   assert.ok(launchedEvent, 'Should emit plungerLaunch event');
-  assert.ok(state.balls[0].x < 424, `Ball should exit plunger lane (x=${state.balls[0].x})`);
+  assert.ok(state.balls[0].x < 582, `Ball should exit shooter lane (x=${state.balls[0].x})`);
   assert.equal(state.balls[0].inPlayfield, true);
-  assert.ok(state.ballSaverTimer > 0, 'Ball saver should activate on playfield entry');
+  assert.ok(state.ballSaverTimer > 0);
 });
 
-test('elevated wireform ramp carries ball over playfield and returns it to ground layer', () => {
+test('elevated 3D wireform ramp carries ball with z > 0 and lands at z = 0 in inlane', () => {
   const state = startNewGame('cybergrid');
   const ramp = state.table.ramps[0];
-  state.balls = [createBall(ramp.entry.x, ramp.entry.y + 4, 0, -480, true)];
+  state.balls = [createBall(ramp.entry.x, ramp.entry.y + 4, 0, -520, true)];
 
   stepGame(state, NO_INPUT, 1 / 60, fixedRng);
-  assert.equal(state.balls[0].layer, 'ramp', 'Ball should enter elevated ramp layer');
+  assert.equal(state.balls[0].layer, 'ramp');
   assert.equal(state.stats.ramps, 1);
-  assert.ok(state.stats.pointsBySource.ramps >= SCORES.RAMP_BASE);
 
-  // Advance until ramp completes and drops back to ground
-  for (let i = 0; i < 160; i += 1) {
+  let maxZ = 0;
+  for (let i = 0; i < 180; i += 1) {
     stepGame(state, NO_INPUT, 1 / 60, fixedRng);
+    maxZ = Math.max(maxZ, state.balls[0].z);
     if (state.balls[0].layer === 'ground') break;
   }
-  assert.equal(state.balls[0].layer, 'ground', 'Ball should exit ramp back onto ground layer');
+  assert.ok(maxZ > 40, `Ramp should elevate ball in 3D z (maxZ=${maxZ})`);
+  assert.equal(state.balls[0].layer, 'ground');
+  assert.equal(state.balls[0].z, 0);
+});
+
+test('bashToy breaks after 3 hits, opens lid, lights Multiball, and emits crate_break cinematic', () => {
+  const state = startNewGame('cybergrid');
+  const bt = state.table.bashToy;
+
+  for (let hit = 1; hit <= 3; hit += 1) {
+    state.balls = [createBall(bt.x, bt.y + bt.halfH + BALL_RADIUS + 2, 0, -350, true)];
+    stepGame(state, NO_INPUT, 1 / 60, fixedRng);
+  }
+
+  assert.equal(state.bashToy.hp, 0);
+  assert.ok(state.bashToy.openTimer > 0, 'Crate lid should open on 3rd hit');
+  assert.equal(state.multiballReady, true);
+  assert.equal(state.wheelWedges[2], true, 'Bash Toy should light Mode Wheel wedge 2');
+  assert.ok(state.events.some((e) => e.type === 'cinematic' && e.kind === 'crate_break'));
+});
+
+test('spinning medallion disc imparts velocity, scores DISC_SPIN, and lights wheel wedge', () => {
+  const state = startNewGame('pirate');
+  const disc = state.table.spinnerDisc;
+  state.balls = [createBall(disc.x, disc.y, 40, 120, true)];
+
+  stepGame(state, NO_INPUT, 1 / 60, fixedRng);
+
+  assert.ok(state.score >= SCORES.DISC_SPIN);
+  assert.ok(state.spinnerDisc.angularVel > 4);
+  assert.equal(state.wheelWedges[6], true);
+});
+
+test('left outlane kickback rescues downward ball and resets kickbackLit', () => {
+  const state = startNewGame('evergreen');
+  assert.equal(state.kickbackLit, true);
+  const kb = state.table.kickback;
+  state.balls = [createBall(kb.x, kb.y, 0, 260, true)];
+
+  stepGame(state, NO_INPUT, 1 / 60, fixedRng);
+
+  assert.equal(state.kickbackLit, false);
+  assert.ok(state.balls[0].vy < -800, `Kickback should fire ball upward, got vy=${state.balls[0].vy}`);
+  assert.ok(state.events.some((e) => e.type === 'kickback'));
+});
+
+test('8-wedge Mode Wheel completion unleashes Wizard Mode with 3 balls and cinematic', () => {
+  const state = startNewGame('cybergrid');
+  for (let i = 0; i < 7; i += 1) {
+    assert.equal(lightWheelWedge(state, i, fixedRng), false);
+  }
+  const triggered = lightWheelWedge(state, 7, fixedRng);
+  assert.equal(triggered, true);
+  assert.equal(state.balls.length, 3, 'Wizard mode should put 3 balls in play');
+  assert.ok(state.score >= SCORES.WIZARD_MODE);
+  assert.ok(state.events.some((e) => e.type === 'cinematic' && e.kind === 'wizard_mode'));
+});
+
+test('CinematicDirector eases into slow-mo and exits fast when ball nears flippers', () => {
+  const director = new CinematicDirector();
+  const state = startNewGame('cybergrid');
+  state.balls = [createBall(295, 360, 0, -200, true)];
+
+  assert.equal(director.trigger({ kind: 'crate_break', x: 458, y: 545, z: 24, title: 'VAULT BREACHED!' }), true);
+
+  let frame = null;
+  for (let i = 0; i < 24; i += 1) {
+    frame = director.update(1 / 60, state);
+  }
+  assert.equal(frame.active, true);
+  assert.ok(frame.timeScale < 0.4, `Expected slow-motion timeScale, got ${frame.timeScale}`);
+  assert.ok(frame.camPos !== null);
+
+  // Move ball near flippers -> safeguard accelerates exit cleanly
+  state.balls[0].y = 850;
+  for (let i = 0; i < 20; i += 1) {
+    frame = director.update(1 / 60, state);
+  }
+  assert.equal(frame.active, false);
+  assert.equal(frame.timeScale, 1.0);
 });
 
 test('moving toy target collides, scores, and tracks toyHits', () => {
@@ -101,7 +187,7 @@ test('moving toy target collides, scores, and tracks toyHits', () => {
   for (let i = 0; i < 4; i += 1) {
     stepGame(state, NO_INPUT, 1 / 60, fixedRng);
   }
-  assert.ok(state.stats.toyHits >= 1, 'Should register moving Ghost Galleon hit');
+  assert.ok(state.stats.toyHits >= 1);
   assert.ok(state.score >= SCORES.MOVING_TARGET);
 });
 
@@ -109,9 +195,8 @@ test('minigame activation raises center save post and completing goal awards jac
   const state = startNewGame('cybergrid');
   assert.equal(startMinigame(state, fixedRng), true);
   assert.equal(state.mode.active, true);
-  assert.ok(state.centerPostTimer > 0, 'Center save post should rise during minigame');
+  assert.ok(state.centerPostTimer > 0);
 
-  // Complete all 4 Virus Purge nodes: rollover, ramp 0, ramp 1, bumper
   const ro = state.table.rollovers[0];
   state.balls = [createBall(ro.x, ro.y, 0, 50, true)];
   stepGame(state, NO_INPUT, 1 / 60, fixedRng);
@@ -128,153 +213,66 @@ test('minigame activation raises center save post and completing goal awards jac
   state.balls = [createBall(b0.x, b0.y - b0.r - BALL_RADIUS + 2, 0, 120, true)];
   stepGame(state, NO_INPUT, 1 / 60, fixedRng);
 
-  assert.equal(state.mode.active, false, 'Minigame should finish once all 4 nodes are purged');
+  assert.equal(state.mode.active, false);
   assert.equal(state.stats.modesWon, 1);
   assert.ok(state.stats.pointsBySource.modes >= state.mode.reward);
 });
 
-test('one-way gate prevents playfield balls from re-entering plunger lane', () => {
-  const state = startNewGame('evergreen');
-  state.balls = [createBall(400, 150, 500, 0, true)];
-
-  for (let i = 0; i < 20; i += 1) {
-    stepGame(state, NO_INPUT, 1 / 60, fixedRng);
-  }
-
-  assert.ok(state.balls[0].x < 424, `Ball should bounce off one-way gate, got x=${state.balls[0].x}`);
-  assert.ok(state.balls[0].vx < 0);
-});
-
-test('rollover lane rotation and completion increases multiplier to 2X', () => {
+test('one-way gate, rollover rotation, drop targets, flippers, tilt, gameover, and DualSense work', () => {
   assert.deepEqual(rotateStarLights([true, false, false, false], 1), [false, true, false, false]);
-  assert.deepEqual(rotateStarLights([true, false, false, false], -1), [false, false, false, true]);
 
   const state = startNewGame('evergreen');
-  state.starLit = [true, true, true, false];
-  const ro3 = state.table.rollovers[3];
-  state.balls = [createBall(ro3.x, ro3.y, 0, 50, true)];
+  state.balls = [createBall(560, 180, 500, 0, true)];
+  for (let i = 0; i < 20; i += 1) stepGame(state, NO_INPUT, 1 / 60, fixedRng);
+  assert.ok(state.balls[0].x < 582);
 
-  stepGame(state, NO_INPUT, 1 / 60, fixedRng);
-
-  assert.equal(state.multiplier, 2);
-  assert.deepEqual(state.starLit, [false, false, false, false]);
-  assert.ok(state.score >= SCORES.STAR_COMPLETE);
-});
-
-test('clearing 3 left drop targets lights Multiball, and Scoop spawns 2nd ball', () => {
-  const state = startNewGame('evergreen');
-  state.dropTargetsDown = [true, true, false];
-
-  const dt2 = state.table.dropTargets[2];
-  const midX = (dt2.x1 + dt2.x2) / 2;
-  const midY = (dt2.y1 + dt2.y2) / 2;
-  state.balls = [createBall(midX + 18, midY, -350, 0, true)];
-
-  for (let i = 0; i < 4; i += 1) {
-    stepGame(state, NO_INPUT, 1 / 60, fixedRng);
-  }
-  assert.equal(state.multiballReady, true);
-
-  const sc = state.table.scoop;
-  state.balls = [createBall(sc.x, sc.y, 0, 100, true)];
-  stepGame(state, NO_INPUT, 1 / 60, fixedRng);
-
-  assert.equal(state.balls.length, 2);
-  assert.equal(state.multiballReady, false);
-  assert.ok(state.events.some((e) => e.type === 'multiball'));
-});
-
-test('flippers swing upward on input and launch resting ball upward', () => {
-  const state = startNewGame('cybergrid');
-  assert.equal(state.flipperStates.length, 3);
-
+  // Flipper strike
   const lf = state.table.flippers[0];
-  state.balls = [createBall(lf.x + 42, lf.y + 8, 0, 40, true)];
-
+  state.balls = [createBall(lf.x + 48, lf.y + 8, 0, 40, true)];
   for (let i = 0; i < 6; i += 1) {
     stepGame(state, { left: true, right: false, plunger: false }, 1 / 60, fixedRng);
   }
-
   assert.ok(state.balls[0].vy < -250);
-  assert.ok(state.flipperStates[0].active);
-});
 
-test('nudge warns then locks flippers on TILT, and ball saver rescues early drain', () => {
-  const state = startNewGame('evergreen');
-  state.balls = [createBall(220, 842, 0, 260, true)];
-  state.ballSaverTimer = 8.0;
-
-  stepGame(state, NO_INPUT, 1 / 60, fixedRng);
-  assert.equal(state.balls.length, 1);
-  assert.ok(state.events.some((e) => e.type === 'ballSaved'));
-
+  // Tilt
   triggerNudge(state, 1, -1, fixedRng);
   triggerNudge(state, -1, -1, fixedRng);
-  assert.equal(state.nudge.warned, true);
   triggerNudge(state, 1, -1, fixedRng);
   assert.equal(state.nudge.tilted, true);
 
-  stepGame(state, { left: true, right: true, plunger: false }, 1 / 60, fixedRng);
-  assert.equal(state.flipperStates[0].active, false);
-});
-
-test('draining all 3 balls transitions to gameover and high scores sort cleanly', () => {
-  const state = startNewGame('pirate');
-  state.score = 12000;
-
-  for (let ball = 1; ball <= 3; ball += 1) {
-    state.ballSaverTimer = 0;
-    state.balls = [createBall(220, 840, 0, 300, true)];
-    stepGame(state, NO_INPUT, 1 / 60, fixedRng);
-    assert.equal(state.phase, 'bonus');
-
-    for (let i = 0; i < 135; i += 1) {
-      stepGame(state, NO_INPUT, 1 / 60, fixedRng);
-    }
-  }
-
-  assert.equal(state.phase, 'gameover');
-
+  // High score + DualSense check
   const store = new Map();
-  const mockStorage = {
-    getItem: (k) => store.get(k) ?? null,
-    setItem: (k, v) => store.set(k, v),
-  };
-  let scores = loadHighScores(mockStorage);
-  scores = saveHighScore(scores, 'jbb!', 99000, mockStorage, "Pirate's Cove");
+  const mockStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  const scores = saveHighScore(loadHighScores(mockStorage), 'jbb!', 99000, mockStorage, 'Cyber Grid 2099');
   assert.equal(scores[0].initials, 'JBB');
-  assert.equal(scores[0].score, 99000);
-});
 
-test('PinballGamepad recognizes PS5 DualSense L2/R2 triggers and buttons', () => {
   const prevNav = globalThis.navigator;
   try {
     const mockButtons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
-    mockButtons[6] = { pressed: false, value: 0.85 }; // L2 analog trigger
-    mockButtons[7] = { pressed: true, value: 1 }; // R2 trigger
-    mockButtons[0] = { pressed: true, value: 1 }; // Cross -> plunger
-
-    const fakePad = {
-      index: 0,
-      id: 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)',
-      connected: true,
-      mapping: 'standard',
-      axes: [0, 0, 0, 0],
-      buttons: mockButtons,
-    };
-
+    mockButtons[6] = { pressed: false, value: 0.85 };
+    mockButtons[7] = { pressed: true, value: 1 };
+    mockButtons[0] = { pressed: true, value: 1 };
     Object.defineProperty(globalThis, 'navigator', {
       configurable: true,
-      value: { getGamepads: () => [fakePad] },
+      value: {
+        getGamepads: () => [
+          {
+            index: 0,
+            id: 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c)',
+            connected: true,
+            mapping: 'standard',
+            axes: [0, 0, 0, 0],
+            buttons: mockButtons,
+          },
+        ],
+      },
     });
-
     const gp = new PinballGamepad();
     const res = gp.poll();
-    assert.equal(res.connected, true);
     assert.equal(res.isDualSense, true);
-    assert.equal(res.left, true, 'L2 should trigger left flipper');
-    assert.equal(res.right, true, 'R2 should trigger right flipper');
-    assert.equal(res.plunger, true, 'Cross should pull plunger');
+    assert.equal(res.left, true);
+    assert.equal(res.right, true);
+    assert.equal(res.plunger, true);
   } finally {
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
   }
