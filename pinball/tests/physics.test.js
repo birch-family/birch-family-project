@@ -14,6 +14,7 @@ import {
   stepGame,
   triggerNudge,
 } from '../src/physics.js';
+import { PinballGamepad } from '../src/gamepad.js';
 
 const NO_INPUT = { left: false, right: false, plunger: false };
 const fixedRng = () => 0.5;
@@ -201,4 +202,38 @@ test('draining all 3 balls transitions to gameover and high scores sort cleanly'
   assert.equal(scores[0].initials, 'JBB');
   assert.equal(scores[0].score, 99000);
   assert.equal(loadHighScores(mockStorage)[0].score, 99000);
+});
+
+test('PinballGamepad recognizes PS5 DualSense L2/R2 triggers and buttons', () => {
+  const prevNav = globalThis.navigator;
+  try {
+    const mockButtons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+    mockButtons[6] = { pressed: false, value: 0.85 }; // L2 analog trigger
+    mockButtons[7] = { pressed: true, value: 1 }; // R2 trigger
+    mockButtons[0] = { pressed: true, value: 1 }; // Cross -> plunger
+
+    const fakePad = {
+      index: 0,
+      id: 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)',
+      connected: true,
+      mapping: 'standard',
+      axes: [0, 0, 0, 0],
+      buttons: mockButtons,
+    };
+
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { getGamepads: () => [fakePad] },
+    });
+
+    const gp = new PinballGamepad();
+    const res = gp.poll();
+    assert.equal(res.connected, true);
+    assert.equal(res.isDualSense, true);
+    assert.equal(res.left, true, 'L2 should trigger left flipper');
+    assert.equal(res.right, true, 'R2 should trigger right flipper');
+    assert.equal(res.plunger, true, 'Cross should pull plunger');
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+  }
 });

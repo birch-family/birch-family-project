@@ -115,6 +115,24 @@ body {
   border-color: var(--gold);
 }
 
+.pad-badge {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(14, 116, 144, 0.35);
+  color: #e0f2fe;
+  font-weight: 800;
+  font-size: 0.72rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pad-badge.hidden {
+  display: none;
+}
+
 .icon-btn {
   width: 30px;
   height: 30px;
@@ -135,11 +153,17 @@ body {
 }
 
 .dmd {
-  background: var(--dmd-bg);
-  border: 2px solid #1e293b;
-  border-radius: 10px;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(251, 191, 36, 0.08), transparent 70%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.015) 0px, rgba(255, 255, 255, 0.015) 1px, transparent 1px, transparent 3px),
+    var(--dmd-bg);
+  border: 3px solid #334155;
+  border-bottom-color: #1e293b;
+  border-radius: 12px;
   padding: 6px 12px;
-  box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.85);
+  box-shadow:
+    inset 0 2px 14px rgba(0, 0, 0, 0.95),
+    0 4px 12px rgba(0, 0, 0, 0.55);
 }
 
 .dmd-row {
@@ -208,6 +232,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  perspective: 1200px;
 }
 
 #pinballCanvas {
@@ -217,11 +242,23 @@ body {
   max-width: 100%;
   aspect-ratio: 480 / 820;
   object-fit: contain;
-  border-radius: 16px;
-  border: 3px solid #334155;
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65), 0 0 24px rgba(56, 189, 248, 0.12);
+  border-radius: 14px;
+  border: 4px solid #475569;
+  border-top-color: #94a3b8;
+  border-bottom-color: #1e293b;
+  box-shadow:
+    inset 0 0 0 2px #0f172a,
+    0 20px 50px rgba(0, 0, 0, 0.8),
+    0 0 28px rgba(56, 189, 248, 0.14);
   background: #090d1e;
   touch-action: none;
+}
+
+@media (min-width: 880px) and (pointer: fine) {
+  #pinballCanvas {
+    transform: rotateX(4deg);
+    transform-origin: center 65%;
+  }
 }
 
 .side-panel {
