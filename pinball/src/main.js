@@ -6,6 +6,7 @@ import {
   saveHighScore,
   startNewGame,
   stepGame,
+  stepLaunchMinigame,
   triggerNudge,
 } from './physics.js';
 import { renderPinballTable } from './renderer.js';
@@ -17,6 +18,8 @@ import { PinballGamepad } from './gamepad.js';
 const MACHINE_PREF_KEY = 'starlight_pinball_machine_v3';
 
 const canvas = document.getElementById('pinballCanvas');
+const popupLayer = document.getElementById('popupLayer');
+const popupPool = [];
 
 const scoreVal = document.getElementById('scoreVal');
 const modePill = document.getElementById('modePill');
@@ -38,6 +41,10 @@ const cinemaCaption = document.getElementById('cinemaCaption');
 const cinemaTitle = document.getElementById('cinemaTitle');
 const cinemaSubtext = document.getElementById('cinemaSubtext');
 
+const launchMeterOverlay = document.getElementById('launchMeterOverlay');
+const launchMeterLabel = document.getElementById('launchMeterLabel');
+const launchNeedle = document.getElementById('launchNeedle');
+
 const sideMachineName = document.getElementById('sideMachineName');
 const sideMachineTagline = document.getElementById('sideMachineTagline');
 const sideModeTitle = document.getElementById('sideModeTitle');
@@ -47,9 +54,9 @@ const sideModeSub = document.getElementById('sideModeSub');
 const statWheel = document.getElementById('statWheel');
 const statCrate = document.getElementById('statCrate');
 const statKickback = document.getElementById('statKickback');
+const statUpper = document.getElementById('statUpper');
 const statRamps = document.getElementById('statRamps');
-const statTargets = document.getElementById('statTargets');
-const statCombo = document.getElementById('statCombo');
+const statPerfect = document.getElementById('statPerfect');
 const sourceBreakdown = document.getElementById('sourceBreakdown');
 
 const finalScoreText = document.getElementById('finalScoreText');
@@ -111,6 +118,9 @@ const inputSources = {
   btnLeft: false,
   btnRight: false,
   btnPlunger: false,
+  latchLeftTimer: 0,
+  latchRightTimer: 0,
+  latchPlungerFrames: 0,
   canvasLeftPointers: new Set(),
   canvasRightPointers: new Set(),
 };
@@ -119,16 +129,19 @@ function getCombinedInput(padState) {
   const left =
     inputSources.kbLeft ||
     inputSources.btnLeft ||
+    inputSources.latchLeftTimer > 0 ||
     inputSources.canvasLeftPointers.size > 0 ||
     Boolean(padState && padState.left);
   const right =
     inputSources.kbRight ||
     inputSources.btnRight ||
+    inputSources.latchRightTimer > 0 ||
     inputSources.canvasRightPointers.size > 0 ||
     Boolean(padState && padState.right);
   const plunger =
     inputSources.kbPlunger ||
     inputSources.btnPlunger ||
+    inputSources.latchPlungerFrames > 0 ||
     Boolean(padState && padState.plunger);
   return { left, right, plunger };
 }
@@ -279,18 +292,32 @@ function togglePause(force) {
 }
 
 function updateCinemaOverlay(cinemaFrame) {
-  if (!cinemaFrame || !cinemaFrame.active) {
+  if (!cinemaFrame || !cinemaFrame.active || !cinemaFrame.showCaption) {
     cinemaOverlay.classList.add('hidden');
     return;
   }
   cinemaOverlay.classList.remove('hidden');
-  const barH = Math.round(cinemaFrame.letterbox * 32);
+  const barH = Math.round(cinemaFrame.letterbox * 30);
   cinemaBarTop.style.height = `${barH}px`;
   cinemaBarBot.style.height = `${barH}px`;
   cinemaTitle.textContent = cinemaFrame.title;
   cinemaSubtext.textContent = cinemaFrame.subtext;
   cinemaCaption.style.opacity = String(Math.min(1, cinemaFrame.blend * 1.4));
   cinemaCaption.style.transform = `scale(${0.92 + cinemaFrame.blend * 0.08})`;
+}
+
+function updateLaunchMeterOverlay() {
+  const show = state.phase === 'playing' && (state.launch.phase === 'pullback' || state.launch.phase === 'aiming');
+  launchMeterOverlay.classList.toggle('hidden', !show);
+  if (!show) return;
+
+  if (state.launch.phase === 'pullback') {
+    launchMeterLabel.textContent = 'PULLING SPRING BACK... GET READY!';
+    launchNeedle.style.left = '8%';
+  } else {
+    launchMeterLabel.textContent = 'TAP SPACE / PULL ON GREEN FOR PERFECT!';
+    launchNeedle.style.left = `${(state.launch.meterPos * 100).toFixed(1)}%`;
+  }
 }
 
 function updateHud(combined, cinemaFrame) {
@@ -326,9 +353,9 @@ function updateHud(combined, cinemaFrame) {
   statWheel.textContent = `${litWedges}/8`;
   statCrate.textContent = state.bashToy.openTimer > 0 ? 'OPEN!' : `${state.bashToy.hp} HP`;
   statKickback.textContent = state.kickbackLit ? 'LIT' : 'USED';
+  statUpper.textContent = String(state.stats.upperDeckHits);
   statRamps.textContent = String(state.stats.ramps);
-  statTargets.textContent = String(state.stats.targets + state.stats.toyHits);
-  statCombo.textContent = `${state.stats.maxCombo}X`;
+  statPerfect.textContent = String(state.stats.perfectLaunches);
 
   const pts = state.stats.pointsBySource;
   sourceBreakdown.innerHTML =
@@ -357,12 +384,23 @@ function updateHud(combined, cinemaFrame) {
   launchBtn.classList.toggle('is-down', combined.plunger);
 
   const ballWaiting = state.balls.some(
-    (b) => b.x > state.table.plunger.laneLeft && b.y > state.table.plunger.restY - 60
+    (b) => b.layer === 'ground' && b.x > state.table.plunger.laneLeft && b.y > state.table.plunger.restY - 60 && Math.abs(b.vy) < 60
   );
-  launchBtn.classList.toggle('is-idle', !ballWaiting);
-  launchBtn.textContent = state.plunger.pulling ? 'RELEASE!' : ballWaiting ? 'HOLD PULL' : 'PLUNGER';
+  const isAiming = state.launch.phase === 'aiming';
+  const isPullback = state.launch.phase === 'pullback';
+  launchBtn.classList.toggle('is-idle', !ballWaiting && !isAiming && !isPullback);
+  launchBtn.classList.toggle('is-aiming', isAiming);
+  launchBtn.textContent = isAiming
+    ? 'TAP GREEN!'
+    : isPullback
+      ? 'PULLING...'
+      : ballWaiting
+        ? 'START PULL'
+        : 'PLUNGER';
 
   updateCinemaOverlay(cinemaFrame);
+  updateLaunchMeterOverlay();
+  syncScorePopups();
 
   if (state.phase === 'gameover' && !gameOverHandled) {
     gameOverHandled = true;
@@ -381,20 +419,59 @@ function updateHud(combined, cinemaFrame) {
   }
 }
 
+function syncScorePopups() {
+  if (!popupLayer) return;
+  const popups = state.phase === 'playing' || state.phase === 'bonus' ? state.popups : [];
+  while (popupPool.length < popups.length && popupPool.length < 24) {
+    const el = document.createElement('div');
+    el.className = 'score-popup';
+    popupLayer.appendChild(el);
+    popupPool.push(el);
+  }
+  const count = Math.min(popups.length, popupPool.length);
+  for (let i = 0; i < popupPool.length; i += 1) {
+    const el = popupPool[i];
+    if (i < count) {
+      const pop = popups[i];
+      const proj = renderer3d
+        ? renderer3d.projectToNormalized(pop.x, pop.y, 26)
+        : { u: pop.x / TABLE_WIDTH, v: pop.y / TABLE_HEIGHT, visible: true };
+      if (!proj.visible || proj.u < -0.05 || proj.u > 1.05 || proj.v < -0.05 || proj.v > 1.05) {
+        el.style.display = 'none';
+        continue;
+      }
+      const alpha = Math.max(0, Math.min(1, (pop.life / pop.maxLife) * 1.25));
+      const popScale = 0.88 + Math.sin((1 - pop.life / pop.maxLife) * Math.PI) * 0.22;
+      el.style.display = 'block';
+      el.textContent = pop.text;
+      el.style.color = pop.color || '#fde047';
+      el.style.opacity = alpha.toFixed(2);
+      el.style.left = `${(proj.u * 100).toFixed(2)}%`;
+      el.style.top = `${(proj.v * 100).toFixed(2)}%`;
+      el.style.transform = `translate(-50%, -50%) scale(${popScale.toFixed(2)})`;
+    } else {
+      el.style.display = 'none';
+    }
+  }
+}
+
 window.addEventListener('keydown', (e) => {
   if (document.activeElement === initialsInput) return;
   audio.unlock();
 
   if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'KeyZ' || e.code === 'ShiftLeft') {
+    if (!e.repeat) inputSources.latchLeftTimer = 0.036;
     inputSources.kbLeft = true;
     e.preventDefault();
   } else if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Slash' || e.code === 'ShiftRight') {
+    if (!e.repeat) inputSources.latchRightTimer = 0.036;
     inputSources.kbRight = true;
     e.preventDefault();
   } else if (e.code === 'Space' || e.code === 'ArrowDown' || e.code === 'KeyS') {
     if (state.phase === 'ready') {
       beginGame();
     } else {
+      if (!e.repeat) inputSources.latchPlungerFrames = 2;
       inputSources.kbPlunger = true;
     }
     e.preventDefault();
@@ -412,6 +489,8 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyC') {
     const enabled = cinematics.setEnabled(!cinematics.enabled);
     cinemaBtn.classList.toggle('is-off', !enabled);
+  } else if (e.code === 'KeyR' && (paused || state.phase === 'gameover')) {
+    beginGame();
   }
 });
 
@@ -431,8 +510,10 @@ canvas.addEventListener('pointerdown', (e) => {
   const rect = canvas.getBoundingClientRect();
   const relX = e.clientX - rect.left;
   if (relX < rect.width * 0.5) {
+    inputSources.latchLeftTimer = 0.036;
     inputSources.canvasLeftPointers.add(e.pointerId);
   } else {
+    inputSources.latchRightTimer = 0.036;
     inputSources.canvasRightPointers.add(e.pointerId);
   }
   canvas.setPointerCapture(e.pointerId);
@@ -450,6 +531,9 @@ function bindHoldButton(btn, key) {
     audio.unlock();
     e.preventDefault();
     inputSources[key] = true;
+    if (key === 'btnLeft') inputSources.latchLeftTimer = 0.036;
+    else if (key === 'btnRight') inputSources.latchRightTimer = 0.036;
+    else if (key === 'btnPlunger') inputSources.latchPlungerFrames = 2;
     btn.setPointerCapture(e.pointerId);
   });
   const release = () => {
@@ -534,15 +618,33 @@ function gameLoop(timestamp) {
   }
 
   const combined = getCombinedInput(padState);
+  inputSources.latchLeftTimer = Math.max(0, inputSources.latchLeftTimer - realDt);
+  inputSources.latchRightTimer = Math.max(0, inputSources.latchRightTimer - realDt);
+  if (inputSources.latchPlungerFrames > 0) {
+    inputSources.latchPlungerFrames -= 1;
+  }
+
+  if (!paused) {
+    const launchEvents = stepLaunchMinigame(state, combined, realDt);
+    audio.handleEvents(launchEvents);
+    for (const ev of launchEvents) {
+      if (ev.type === 'cinematic' && cinematics.trigger(ev)) {
+        audio.handleEvents([{ type: 'cinematic' }]);
+      }
+    }
+  }
+
   const cinemaFrame = paused ? null : cinematics.update(realDt, state);
   const timeScale = cinemaFrame ? cinemaFrame.timeScale : 1.0;
 
-  if (!paused) {
+  if (!paused && timeScale > 0) {
     stepGame(state, combined, realDt * timeScale);
     audio.handleEvents(state.events);
     for (const ev of state.events) {
       if (ev.type === 'cinematic' && cinematics.trigger(ev)) {
-        audio.handleEvents([{ type: 'cinematic' }]);
+        if (ev.kind !== 'kickback_save' && ev.kind !== 'spinner_rip' && ev.kind !== 'toy_smash' && ev.kind !== 'upper_deck_drop') {
+          audio.handleEvents([{ type: 'cinematic' }]);
+        }
       }
     }
   }

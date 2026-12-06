@@ -47,6 +47,7 @@
     <main class="cabinet-body">
       <div class="playfield-stage">
         <canvas id="pinballCanvas" tabindex="-1" aria-label="3D Pinball playfield"></canvas>
+        <div id="popupLayer" class="popup-layer" aria-hidden="true"></div>
 
         <!-- Seamless Slow-Mo 3D Cinematic Overlay -->
         <div id="cinemaOverlay" class="cinema-overlay hidden" aria-hidden="true">
@@ -56,6 +57,21 @@
             <div class="cinema-subtext" id="cinemaSubtext">MULTIBALL LIT</div>
           </div>
           <div class="cinema-bar cinema-bar-bot" id="cinemaBarBot"></div>
+        </div>
+
+        <!-- Timing-Bar Launch Minigame Overlay -->
+        <div id="launchMeterOverlay" class="launch-meter-overlay hidden" aria-live="polite">
+          <div class="launch-meter-card">
+            <div class="launch-meter-label" id="launchMeterLabel">TAP SPACE / PULL ON GREEN!</div>
+            <div class="launch-bar-track">
+              <div class="launch-zone zone-red-l"></div>
+              <div class="launch-zone zone-yellow-l"></div>
+              <div class="launch-zone zone-green"><span>PERFECT</span></div>
+              <div class="launch-zone zone-yellow-r"></div>
+              <div class="launch-zone zone-red-r"></div>
+              <div class="launch-needle" id="launchNeedle"></div>
+            </div>
+          </div>
         </div>
 
         <!-- Start / 3-Machine Widebody Selector Overlay -->
@@ -144,9 +160,9 @@
             <div class="tracker-stat"><span>Mode Wheel</span><strong id="statWheel">0/8</strong></div>
             <div class="tracker-stat"><span>Vault/Crate</span><strong id="statCrate">3 HP</strong></div>
             <div class="tracker-stat"><span>Kickback</span><strong id="statKickback">LIT</strong></div>
+            <div class="tracker-stat"><span>Upper Deck</span><strong id="statUpper">0</strong></div>
             <div class="tracker-stat"><span>Ramps</span><strong id="statRamps">0</strong></div>
-            <div class="tracker-stat"><span>Targets/Toys</span><strong id="statTargets">0</strong></div>
-            <div class="tracker-stat"><span>Best Combo</span><strong id="statCombo">0X</strong></div>
+            <div class="tracker-stat"><span>Perfects</span><strong id="statPerfect">0</strong></div>
           </div>
           <div class="source-list" id="sourceBreakdown"></div>
         </section>

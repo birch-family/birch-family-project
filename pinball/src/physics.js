@@ -45,6 +45,8 @@ export function createBall(x, y, vx = 0, vy = 0, inPlayfield = false) {
     bashCooldown: 0,
     discCooldown: 0,
     kickbackCooldown: 0,
+    wallSoundCooldown: 0,
+    pinchFrames: 0,
     rolloverCooldowns: [0, 0, 0, 0],
     spinnerCooldowns: [0, 0],
     trail: [],
@@ -78,6 +80,7 @@ export function createGameState(tableOrMachineId = 'cybergrid') {
     angle: f.restAngle,
     omega: 0,
     active: false,
+    powerTimer: 0,
   }));
 
   const mg = table.machine.minigame;
@@ -106,6 +109,18 @@ export function createGameState(tableOrMachineId = 'cybergrid') {
       pull: 0,
       pulling: false,
       wasPulling: false,
+    },
+    launch: {
+      phase: 'idle', // 'idle' | 'pullback' | 'aiming' | 'launched'
+      pullbackElapsed: 0,
+      pullbackDuration: 0.52,
+      aimElapsed: 0,
+      meterPos: 0.12,
+      meterDir: 1,
+      meterSpeed: 1.55,
+      lastGrade: null,
+      celebrationTimer: 0,
+      prevTriggerInput: false,
     },
     starLit: [false, false, false, false],
     dropTargetsDown: [false, false, false],
@@ -153,6 +168,8 @@ export function createGameState(tableOrMachineId = 'cybergrid') {
       targets: 0,
       bumpers: 0,
       toyHits: 0,
+      upperDeckHits: 0,
+      perfectLaunches: 0,
       modesWon: 0,
       maxCombo: 0,
       pointsBySource: {
@@ -173,6 +190,7 @@ export function createGameState(tableOrMachineId = 'cybergrid') {
     },
     flashTimers: {
       bumpers: table.bumpers.map(() => 0),
+      upperBumpers: table.upperDeck ? table.upperDeck.bumpers.map(() => 0) : [],
       slings: [0, 0],
       dropTargets: [0, 0, 0],
       rightTargets: [0, 0, 0],
@@ -429,7 +447,7 @@ function clampSpeed(ball) {
   }
 }
 
-function resolveSegmentCollision(ball, x1, y1, x2, y2, segRadius, restitution) {
+function resolveSegmentCollision(ball, x1, y1, x2, y2, segRadius, restitution, contacts = null) {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const lenSq = dx * dx + dy * dy;
@@ -450,6 +468,10 @@ function resolveSegmentCollision(ball, x1, y1, x2, y2, segRadius, restitution) {
   const nx = nxRaw / dist;
   const ny = nyRaw / dist;
 
+  if (contacts && minDist - dist > 0.12) {
+    contacts.push({ nx, ny });
+  }
+
   ball.x = cx + nx * minDist;
   ball.y = cy + ny * minDist;
 
@@ -464,7 +486,7 @@ function resolveSegmentCollision(ball, x1, y1, x2, y2, segRadius, restitution) {
   return null;
 }
 
-function resolveCircleCollision(ball, cx, cy, cr, restitution, kickSpeed = 0) {
+function resolveCircleCollision(ball, cx, cy, cr, restitution, kickSpeed = 0, contacts = null) {
   const dx = ball.x - cx;
   const dy = ball.y - cy;
   const distSq = dx * dx + dy * dy;
@@ -474,6 +496,10 @@ function resolveCircleCollision(ball, cx, cy, cr, restitution, kickSpeed = 0) {
   const dist = distSq > 1e-8 ? Math.sqrt(distSq) : 1;
   const nx = distSq > 1e-8 ? dx / dist : 0;
   const ny = distSq > 1e-8 ? dy / dist : -1;
+
+  if (contacts && kickSpeed === 0 && minDist - dist > 0.12) {
+    contacts.push({ nx, ny });
+  }
 
   ball.x = cx + nx * minDist;
   ball.y = cy + ny * minDist;
@@ -543,7 +569,7 @@ function resolveBoxCollision(ball, boxX, boxY, halfW, halfH, restitution = 0.85)
   return null;
 }
 
-function resolveFlipperCollision(ball, flipperDef, flipperState) {
+function resolveFlipperCollision(ball, flipperDef, flipperState, contacts = null) {
   const { x: px, y: py, length, baseRadius, tipRadius } = flipperDef;
   const { angle, omega } = flipperState;
 
@@ -570,13 +596,29 @@ function resolveFlipperCollision(ball, flipperDef, flipperState) {
   const nx = nxRaw / dist;
   const ny = nyRaw / dist;
 
+  if (contacts && minDist - dist > 0.12) {
+    contacts.push({ nx, ny });
+  }
+
   ball.x = cx + nx * minDist;
   ball.y = cy + ny * minDist;
 
+  // Preserve crisp solenoid snap across the full 42ms stroke window so balls meeting the
+  // bat right at top-of-stroke still fire cleanly instead of dying limp, while scaling
+  // impulse transfer by realistic bat-to-ball mass ratio across base -> mid -> tip.
+  const upSign = flipperDef.side === 'left' ? -1 : 1;
+  const inSolenoidWindow =
+    flipperState.active && (flipperState.powerTimer || 0) > 0 && ny < 0.25;
+  const effectiveOmega =
+    inSolenoidWindow && Math.abs(omega) < FLIPPER_SPEED_UP * 0.7
+      ? upSign * FLIPPER_SPEED_UP * 0.85
+      : omega;
+  const transferOmega = effectiveOmega * 0.64;
+
   const rx = cx - px;
   const ry = cy - py;
-  const surfVx = -omega * ry;
-  const surfVy = omega * rx;
+  const surfVx = -transferOmega * ry;
+  const surfVy = transferOmega * rx;
 
   const relVx = ball.vx - surfVx;
   const relVy = ball.vy - surfVy;
@@ -584,16 +626,16 @@ function resolveFlipperCollision(ball, flipperDef, flipperState) {
 
   if (vn < 0) {
     const movingUp =
-      (flipperDef.side === 'left' && omega < -1) ||
-      (flipperDef.side === 'right' && omega > 1);
-    const restitution = movingUp ? 0.62 : 0.22;
+      (flipperDef.side === 'left' && transferOmega < -1) ||
+      (flipperDef.side === 'right' && transferOmega > 1);
+    const restitution = movingUp ? 0.64 : 0.2;
     const impulse = -(1 + restitution) * vn;
     ball.vx += impulse * nx;
     ball.vy += impulse * ny;
 
     if (movingUp) {
-      ball.vx += surfVx * 0.18;
-      ball.vy += surfVy * 0.18;
+      ball.vx += surfVx * 0.2;
+      ball.vy += surfVy * 0.2;
     }
 
     clampSpeed(ball);
@@ -607,13 +649,21 @@ function updateFlippers(state, input, subDt) {
   const leftPressed = !tilted && Boolean(input.left);
   const rightPressed = !tilted && Boolean(input.right);
 
-  if (leftPressed && !state.flippers.prevLeftInput) {
+  const leftJustPressed = leftPressed && !state.flippers.prevLeftInput;
+  const rightJustPressed = rightPressed && !state.flippers.prevRightInput;
+
+  if (leftJustPressed) {
     state.starLit = rotateStarLights(state.starLit, -1);
     state.events.push({ type: 'flipper', side: 'left' });
+  } else if (!leftPressed && state.flippers.prevLeftInput) {
+    state.events.push({ type: 'flipperRelease', side: 'left' });
   }
-  if (rightPressed && !state.flippers.prevRightInput) {
+
+  if (rightJustPressed) {
     state.starLit = rotateStarLights(state.starLit, 1);
     state.events.push({ type: 'flipper', side: 'right' });
+  } else if (!rightPressed && state.flippers.prevRightInput) {
+    state.events.push({ type: 'flipperRelease', side: 'right' });
   }
 
   state.flippers.prevLeftInput = leftPressed;
@@ -623,7 +673,16 @@ function updateFlippers(state, input, subDt) {
     const def = state.table.flippers[i];
     const fState = state.flipperStates[i];
     const pressed = def.side === 'left' ? leftPressed : rightPressed;
+    const justPressed = def.side === 'left' ? leftJustPressed : rightJustPressed;
     fState.active = pressed;
+
+    if (justPressed) {
+      fState.powerTimer = 0.042;
+    } else if (!pressed) {
+      fState.powerTimer = 0;
+    } else {
+      fState.powerTimer = Math.max(0, (fState.powerTimer || 0) - subDt);
+    }
 
     const target = pressed ? def.activeAngle : def.restAngle;
     const diff = target - fState.angle;
@@ -642,13 +701,14 @@ function updateFlippers(state, input, subDt) {
 }
 
 export function sampleRampPoint(ramp, dist) {
+  const pts = ramp.samples || ramp.path;
   let remaining = Math.max(0, Math.min(ramp.totalLength, dist));
   for (let i = 0; i < ramp.segLengths.length; i += 1) {
     const segLen = ramp.segLengths[i];
     if (remaining <= segLen || i === ramp.segLengths.length - 1) {
       const t = segLen > 0 ? remaining / segLen : 0;
-      const a = ramp.path[i];
-      const b = ramp.path[i + 1];
+      const a = pts[i];
+      const b = pts[i + 1];
       return {
         x: a.x + (b.x - a.x) * t,
         y: a.y + (b.y - a.y) * t,
@@ -657,29 +717,62 @@ export function sampleRampPoint(ramp, dist) {
     }
     remaining -= segLen;
   }
-  const last = ramp.path[ramp.path.length - 1];
+  const last = pts[pts.length - 1];
   return { x: last.x, y: last.y, z: last.z || 0 };
 }
 
-function stepRampBall(state, ball, subDt) {
-  const ramp = state.table.ramps.find((r) => r.id === ball.rampId);
+function stepRampBall(state, ball, subDt, rng) {
+  const ramp =
+    ball.rampId === 'upper-return' && state.table.upperDeck
+      ? state.table.upperDeck.returnRamp
+      : state.table.ramps.find((r) => r.id === ball.rampId);
   if (!ramp) {
     ball.layer = 'ground';
     ball.z = 0;
     return;
   }
 
-  ball.rampDist += ramp.speed * subDt;
+  // Slope-aware wireform speed: slightly decelerate on steep climbs, accelerate on drops
+  const curPt = sampleRampPoint(ramp, ball.rampDist);
+  const aheadDist = Math.min(ramp.totalLength, ball.rampDist + 18);
+  const aheadPt = sampleRampPoint(ramp, aheadDist);
+  const span = Math.max(1, aheadDist - ball.rampDist);
+  const slopeZ = (aheadPt.z - curPt.z) / span; // + climbing, - descending
+  const slopeFactor = Math.max(0.82, Math.min(1.28, 1.0 - slopeZ * 0.45));
+
+  ball.rampDist += ramp.speed * slopeFactor * subDt;
   if (ball.rampDist >= ramp.totalLength) {
-    const endPt = ramp.path[ramp.path.length - 1];
+    const pts = ramp.samples || ramp.path;
+    const endPt = pts[pts.length - 1];
     ball.x = endPt.x;
     ball.y = endPt.y;
+    ball.rampId = null;
+    ball.rampDist = 0;
+
+    if (ramp.dropsToUpperDeck && state.table.upperDeck) {
+      const deck = state.table.upperDeck;
+      ball.layer = 'upper_deck';
+      ball.z = deck.z;
+      ball.vx = ramp.exitVx;
+      ball.vy = ramp.exitVy;
+      ball.upperDeckTimer = 0;
+      setCallout(state, `${deck.name}!`, '2ND LEVEL MINI-PLAYFIELD!', 2.2);
+      spawnParticles(state, ball.x, ball.y, deck.color, 14, rng);
+      state.events.push({
+        type: 'cinematic',
+        kind: 'upper_deck_drop',
+        ballId: ball.id,
+        x: ball.x,
+        y: ball.y,
+        z: deck.z,
+      });
+      return;
+    }
+
     ball.z = 0;
     ball.vx = ramp.exitVx;
     ball.vy = ramp.exitVy;
     ball.layer = 'ground';
-    ball.rampId = null;
-    ball.rampDist = 0;
     ball.rampCooldown = 0.6;
     return;
   }
@@ -690,6 +783,62 @@ function stepRampBall(state, ball, subDt) {
   ball.z = pos.z;
   ball.vx = 0;
   ball.vy = 0;
+}
+
+function stepUpperDeckBall(state, ball, subDt, rng) {
+  const deck = state.table.upperDeck;
+  if (!deck) {
+    ball.layer = 'ground';
+    ball.z = 0;
+    return;
+  }
+
+  ball.z = deck.z;
+  ball.upperDeckTimer = (ball.upperDeckTimer || 0) + subDt;
+  ball.vy += GRAVITY * 0.8 * subDt;
+  ball.vx *= AIR_DRAG;
+  ball.vy *= AIR_DRAG;
+  ball.x += ball.vx * subDt;
+  ball.y += ball.vy * subDt;
+
+  const { left, right, top } = deck.bounds;
+  const ex = deck.exitHole;
+  // Upper deck perimeter + angled bottom funnel walls straight into exitHole
+  const deckWalls = [
+    { x1: left, y1: top, x2: right, y2: top },
+    { x1: left, y1: top, x2: left, y2: 214 },
+    { x1: right, y1: top, x2: right, y2: 214 },
+    { x1: left, y1: 214, x2: ex.x - 14, y2: ex.y + 12 },
+    { x1: right, y1: 214, x2: ex.x + 14, y2: ex.y + 12 },
+  ];
+  for (const w of deckWalls) {
+    resolveSegmentCollision(ball, w.x1, w.y1, w.x2, w.y2, 3, 0.55);
+  }
+
+  // 2 Rooftop Mini-Bumpers
+  for (let i = 0; i < deck.bumpers.length; i += 1) {
+    const b = deck.bumpers[i];
+    const hit = resolveCircleCollision(ball, b.x, b.y, b.r, 0.75, b.kickSpeed);
+    if (hit && !state.nudge.tilted) {
+      state.flashTimers.upperBumpers[i] = 0.22;
+      state.stats.upperDeckHits += 1;
+      addScore(state, SCORES.UPPER_DECK_BUMPER, b.x, b.y - b.r, b.color, 'DECK ', 'ramps');
+      spawnParticles(state, b.x, b.y, b.color, 10, rng);
+      state.events.push({ type: 'bumper', index: i });
+      advanceMinigame(state, 'bumper', state.mode.id === 'summit_rush' ? 800 : 1, b.x, b.y, rng);
+    }
+  }
+
+  // Exit Drop-Chute (or 6.5s failsafe) -> glide down upper-return wireform to Left Inlane
+  const distToExit = Math.hypot(ball.x - ex.x, ball.y - ex.y);
+  if (distToExit <= ex.r || ball.upperDeckTimer >= 6.5) {
+    addScore(state, SCORES.UPPER_DECK_EXIT, ex.x, ex.y, deck.color, 'EXIT ', 'ramps');
+    ball.layer = 'ramp';
+    ball.rampId = 'upper-return';
+    ball.rampDist = 0;
+    ball.upperDeckTimer = 0;
+    state.events.push({ type: 'ramp', index: 0 });
+  }
 }
 
 function handlePlayfieldTriggers(state, ball, rng) {
@@ -722,6 +871,13 @@ function handlePlayfieldTriggers(state, ball, rng) {
       setCallout(state, 'KICKBACK SAVED!', 'COMPLETE RIGHT TARGETS TO RELIGHT', 2.4);
       spawnParticles(state, kb.x, kb.y, '#34d399', 16, rng);
       state.events.push({ type: 'kickback' });
+      state.events.push({
+        type: 'cinematic',
+        kind: 'kickback_save',
+        x: kb.x,
+        y: kb.y,
+        z: 16,
+      });
     }
   }
 
@@ -863,6 +1019,15 @@ function handlePlayfieldTriggers(state, ball, rng) {
       const spinPower = Math.min(48, Math.abs(ball.vy) * 0.055);
       state.spinners[i].angularVel = Math.max(state.spinners[i].angularVel, spinPower);
       state.events.push({ type: 'spinner' });
+      if (spinPower >= 30) {
+        state.events.push({
+          type: 'cinematic',
+          kind: 'spinner_rip',
+          x: sp.cx,
+          y: sp.cy,
+          z: 22,
+        });
+      }
     }
   }
 
@@ -995,7 +1160,12 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
     }
 
     if (ball.layer === 'ramp') {
-      stepRampBall(state, ball, subDt);
+      stepRampBall(state, ball, subDt, rng);
+      continue;
+    }
+
+    if (ball.layer === 'upper_deck') {
+      stepUpperDeckBall(state, ball, subDt, rng);
       continue;
     }
 
@@ -1088,6 +1258,13 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
         spawnParticles(state, hit.cx, hit.cy, table.movingTarget.color, 14, rng);
         lightWheelWedge(state, 4, rng);
         state.events.push({ type: 'dropTarget', index: 0 });
+        state.events.push({
+          type: 'cinematic',
+          kind: 'toy_smash',
+          x: hit.cx,
+          y: hit.cy,
+          z: 22,
+        });
         advanceMinigame(state, 'toy', state.mode.id === 'summit_rush' ? 1500 : 1, hit.cx, hit.cy, rng);
       }
     }
@@ -1152,33 +1329,41 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
       }
     }
 
+    const contacts = [];
+    let maxStaticImpact = 0;
+
     for (const w of table.walls) {
-      resolveSegmentCollision(ball, w.x1, w.y1, w.x2, w.y2, w.r, w.restitution);
+      const hit = resolveSegmentCollision(ball, w.x1, w.y1, w.x2, w.y2, w.r, w.restitution, contacts);
+      if (hit && hit.impact > maxStaticImpact) maxStaticImpact = hit.impact;
     }
 
     for (const gate of table.oneWayGates) {
       if (ball.x < gate.x1 && ball.vx > 0) {
-        resolveSegmentCollision(ball, gate.x1, gate.y1, gate.x2, gate.y2, gate.r, 0.55);
+        resolveSegmentCollision(ball, gate.x1, gate.y1, gate.x2, gate.y2, gate.r, 0.55, contacts);
       }
     }
 
     for (const post of table.posts) {
-      resolveCircleCollision(ball, post.x, post.y, post.r, post.restitution);
+      const hit = resolveCircleCollision(ball, post.x, post.y, post.r, post.restitution, 0, contacts);
+      if (hit && hit.impact > maxStaticImpact) maxStaticImpact = hit.impact;
     }
 
     if (state.centerPostTimer > 0 && table.centerPost) {
-      resolveCircleCollision(
+      const hit = resolveCircleCollision(
         ball,
         table.centerPost.x,
         table.centerPost.y,
         table.centerPost.r,
-        table.centerPost.restitution
+        table.centerPost.restitution,
+        0,
+        contacts
       );
+      if (hit && hit.impact > maxStaticImpact) maxStaticImpact = hit.impact;
     }
 
     for (let i = 0; i < table.slingshots.length; i += 1) {
       const sl = table.slingshots[i];
-      const hit = resolveSegmentCollision(ball, sl.x1, sl.y1, sl.x2, sl.y2, sl.r, 0.75);
+      const hit = resolveSegmentCollision(ball, sl.x1, sl.y1, sl.x2, sl.y2, sl.r, 0.75, contacts);
       if (hit) {
         const dotFront = hit.nx * sl.normalX + hit.ny * sl.normalY;
         if (dotFront > 0.35 && !state.nudge.tilted) {
@@ -1207,8 +1392,101 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
       }
     }
 
+    let touchedFlipper = false;
     for (let i = 0; i < table.flippers.length; i += 1) {
-      resolveFlipperCollision(ball, table.flippers[i], state.flipperStates[i]);
+      const prevX = ball.x;
+      const prevY = ball.y;
+      if (resolveFlipperCollision(ball, table.flippers[i], state.flipperStates[i], contacts)) {
+        touchedFlipper = true;
+      } else if (ball.x !== prevX || ball.y !== prevY) {
+        touchedFlipper = true;
+      }
+    }
+
+    // Post-flipper static wall & post re-projection so a swinging paddle can NEVER push a ball
+    // through a guide rail, ramp post, or housing wall.
+    if (touchedFlipper) {
+      for (const w of table.walls) {
+        resolveSegmentCollision(ball, w.x1, w.y1, w.x2, w.y2, w.r, w.restitution, contacts);
+      }
+      for (const post of table.posts) {
+        resolveCircleCollision(ball, post.x, post.y, post.r, post.restitution, 0, contacts);
+      }
+    }
+
+    // Tactile metallic rail/post clink event on crisp collisions
+    if (maxStaticImpact > 250 && (ball.wallSoundCooldown || 0) <= 0) {
+      ball.wallSoundCooldown = 0.065;
+      state.events.push({ type: 'wallHit', impact: maxStaticImpact });
+    }
+
+    // Anti-Pinch Wedge Solver: if squeezed between two opposing surfaces (<47 deg acute trap
+    // or paddle-against-rail pinch), eject cleanly along the open bisector.
+    const inMainCradle =
+      (input.left || input.right) &&
+      ball.y > 925 &&
+      ball.y < 996 &&
+      ball.x > 175 &&
+      ball.x < 415;
+
+    let pinchPair = null;
+    if (!inMainCradle && contacts.length >= 2) {
+      for (let a = 0; a < contacts.length && !pinchPair; a += 1) {
+        for (let b = a + 1; b < contacts.length; b += 1) {
+          const dot = contacts[a].nx * contacts[b].nx + contacts[a].ny * contacts[b].ny;
+          if (dot < -0.68) {
+            pinchPair = [contacts[a], contacts[b]];
+            break;
+          }
+        }
+      }
+    }
+
+    if (pinchPair) {
+      ball.pinchFrames = (ball.pinchFrames || 0) + 1;
+      if (ball.pinchFrames >= 4) {
+        ball.pinchFrames = 0;
+        const [c1, c2] = pinchPair;
+        let ex = c1.nx + c2.nx;
+        let ey = c1.ny + c2.ny;
+        const eLen = Math.hypot(ex, ey);
+        if (eLen > 0.06) {
+          ex /= eLen;
+          ey /= eLen;
+        } else {
+          // 180-degree parallel squeeze: escape perpendicular toward playfield interior
+          ex = -c1.ny;
+          ey = c1.nx;
+          const toCenter = ex * (295 - ball.x) + ey * (560 - ball.y);
+          if (toCenter < 0) {
+            ex = -ex;
+            ey = -ey;
+          }
+        }
+        ball.x += ex * 3.5;
+        ball.y += ey * 3.5;
+        const vAlong = ball.vx * ex + ball.vy * ey;
+        if (vAlong < 240) {
+          ball.vx += ex * (240 - vAlong);
+          ball.vy += ey * (240 - vAlong);
+        }
+        clampSpeed(ball);
+      }
+    } else {
+      ball.pinchFrames = 0;
+    }
+
+    // Outer cabinet safety clamp (preserve drain opening y > 1055)
+    if (ball.x < 8 + ball.r) {
+      ball.x = 8 + ball.r;
+      if (ball.vx < 0) ball.vx = -ball.vx * 0.4;
+    } else if (ball.x > 628 - ball.r) {
+      ball.x = 628 - ball.r;
+      if (ball.vx > 0) ball.vx = -ball.vx * 0.4;
+    }
+    if (ball.y < 30 + ball.r) {
+      ball.y = 30 + ball.r;
+      if (ball.vy < 0) ball.vy = -ball.vy * 0.4;
     }
 
     handlePlayfieldTriggers(state, ball, rng);
@@ -1217,26 +1495,144 @@ function stepPhysicsSubstep(state, input, subDt, rng) {
   handleBallToBallCollisions(state.balls);
 }
 
-function handlePlunger(state, input, dt, rng) {
-  const { table } = state;
+export function evaluateLaunchZone(pos) {
+  const dist = Math.abs(pos - 0.5);
+  if (dist <= 0.085) return 'perfect';
+  if (dist <= 0.24) return 'great';
+  return 'wild';
+}
+
+function smoothstep01(t) {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
+}
+
+/**
+ * Runs the interactive Red-Yellow-Green timing-bar launch minigame in real unscaled time.
+ * Returns an array of audio/cinematic events emitted during this real-time step.
+ */
+export function stepLaunchMinigame(state, input, realDt, rng = Math.random) {
+  const events = [];
+  const dt = Math.min(realDt, 0.05);
+  const { table, launch } = state;
+
+  if (launch.celebrationTimer > 0) {
+    launch.celebrationTimer = Math.max(0, launch.celebrationTimer - dt);
+  }
+
+  const triggerDown = Boolean(input && input.plunger);
+  const triggerJustPressed = triggerDown && !launch.prevTriggerInput;
+  launch.prevTriggerInput = triggerDown;
+
+  if (state.phase !== 'playing') {
+    return events;
+  }
+
   const ballInLane = state.balls.find(
-    (b) => b.x > table.plunger.laneLeft && b.y > table.plunger.restY - 60
+    (b) =>
+      b.layer === 'ground' &&
+      b.x > table.plunger.laneLeft &&
+      b.y > table.plunger.restY - 60 &&
+      Math.abs(b.vy) < 60
   );
 
-  if (input.plunger && ballInLane) {
-    state.plunger.pulling = true;
-    state.plunger.pull = Math.min(1, Math.max(0.15, state.plunger.pull + dt * 1.25));
-  } else {
-    if (state.plunger.pulling && state.plunger.pull > 0.04 && ballInLane) {
-      const power = state.plunger.pull;
-      const launchSpeed = PLUNGER_MIN_SPEED + power * (PLUNGER_MAX_SPEED - PLUNGER_MIN_SPEED);
-      ballInLane.vy = -launchSpeed;
-      ballInLane.vx = (rng() - 0.5) * 14;
-      state.events.push({ type: 'plungerLaunch', power });
-    }
-    state.plunger.pulling = false;
-    state.plunger.pull = Math.max(0, state.plunger.pull - dt * 12);
+  // Reset launch minigame cleanly whenever a fresh ball rests on the plunger
+  if (launch.phase === 'launched' && ballInLane) {
+    launch.phase = 'idle';
+    state.plunger.pull = 0;
   }
+
+  if (!ballInLane) {
+    if (launch.phase === 'pullback' || launch.phase === 'aiming') {
+      launch.phase = 'launched';
+      state.plunger.pull = 0;
+    }
+    return events;
+  }
+
+  if (launch.phase === 'idle') {
+    state.plunger.pull = 0;
+    if (triggerJustPressed) {
+      launch.phase = 'pullback';
+      launch.pullbackElapsed = 0;
+      launch.lastGrade = null;
+      events.push({ type: 'launchPullStart' });
+    }
+  } else if (launch.phase === 'pullback') {
+    launch.pullbackElapsed += dt;
+    const u = launch.pullbackElapsed / launch.pullbackDuration;
+    state.plunger.pull = smoothstep01(u);
+    if (launch.pullbackElapsed >= launch.pullbackDuration) {
+      state.plunger.pull = 1;
+      launch.phase = 'aiming';
+      launch.aimElapsed = 0;
+      launch.meterPos = 0.08;
+      launch.meterDir = 1;
+    }
+  } else if (launch.phase === 'aiming') {
+    state.plunger.pull = 1;
+    launch.aimElapsed = (launch.aimElapsed || 0) + dt;
+    const prevMeterPos = launch.meterPos;
+    launch.meterPos += launch.meterDir * launch.meterSpeed * dt;
+    if (launch.meterPos >= 1) {
+      launch.meterPos = 1;
+      launch.meterDir = -1;
+    } else if (launch.meterPos <= 0) {
+      launch.meterPos = 0;
+      launch.meterDir = 1;
+    }
+    if ((prevMeterPos - 0.5) * (launch.meterPos - 0.5) <= 0 && prevMeterPos !== launch.meterPos) {
+      events.push({ type: 'meterTick' });
+    }
+
+    if (triggerJustPressed && launch.aimElapsed >= 0.14) {
+      const grade = evaluateLaunchZone(launch.meterPos);
+      launch.phase = 'launched';
+      launch.lastGrade = grade;
+      state.plunger.pull = 0;
+
+      if (grade === 'perfect') {
+        ballInLane.vy = -1580;
+        ballInLane.vx = 0;
+        launch.celebrationTimer = 2.6;
+        state.stats.perfectLaunches += 1;
+        state.ballSaverTimer = Math.max(state.ballSaverTimer, 14);
+        addScore(state, SCORES.PERFECT_LAUNCH, ballInLane.x - 40, ballInLane.y - 30, '#fde047', 'PERFECT ', 'skill');
+        const firstUnlit = state.wheelWedges.findIndex((w) => !w);
+        if (firstUnlit >= 0) {
+          lightWheelWedge(state, firstUnlit, rng);
+        }
+        setCallout(state, 'PERFECT LAUNCH! +5,000', 'FREE WHEEL WEDGE · 14S SAVER!', 3.2);
+        spawnParticles(state, ballInLane.x, ballInLane.y, '#fde047', 36, rng);
+        events.push({ type: 'perfectLaunch' });
+        events.push({
+          type: 'cinematic',
+          kind: 'perfect_launch',
+          ballId: ballInLane.id,
+          x: ballInLane.x,
+          y: ballInLane.y,
+          z: 18,
+          title: 'PERFECT LAUNCH!',
+          subtext: '+5,000 · FREE WHEEL WEDGE!',
+        });
+      } else if (grade === 'great') {
+        ballInLane.vy = -1390;
+        ballInLane.vx = (rng() - 0.5) * 16;
+        addScore(state, SCORES.GREAT_LAUNCH, ballInLane.x - 40, ballInLane.y - 30, '#38bdf8', 'GREAT ', 'skill');
+        setCallout(state, 'GREAT LAUNCH! +2,000', 'AIM FOR GREEN NEXT BALL!', 2.2);
+        spawnParticles(state, ballInLane.x, ballInLane.y, '#38bdf8', 16, rng);
+        events.push({ type: 'greatLaunch' });
+      } else {
+        ballInLane.vy = launch.meterPos < 0.5 ? -1090 : -1680;
+        ballInLane.vx = (rng() - 0.5) * 55;
+        setCallout(state, 'WILD LAUNCH!', 'TAP GREEN FOR +5,000 BONUS!', 2.0);
+        events.push({ type: 'wildLaunch' });
+      }
+      events.push({ type: 'plungerLaunch', grade });
+    }
+  }
+
+  return events;
 }
 
 function handleDrains(state) {
@@ -1337,6 +1733,9 @@ export function stepGame(state, input, dt, rng = Math.random) {
   for (let i = 0; i < state.flashTimers.bumpers.length; i += 1) {
     state.flashTimers.bumpers[i] = Math.max(0, state.flashTimers.bumpers[i] - clampedDt);
   }
+  for (let i = 0; i < state.flashTimers.upperBumpers.length; i += 1) {
+    state.flashTimers.upperBumpers[i] = Math.max(0, state.flashTimers.upperBumpers[i] - clampedDt);
+  }
   for (let i = 0; i < state.flashTimers.slings.length; i += 1) {
     state.flashTimers.slings[i] = Math.max(0, state.flashTimers.slings[i] - clampedDt);
   }
@@ -1392,7 +1791,10 @@ export function stepGame(state, input, dt, rng = Math.random) {
   }
 
   if (state.phase === 'bonus') {
-    state.bonusTimer -= clampedDt;
+    const fastSkip =
+      state.bonusTimer < 1.75 &&
+      Boolean(input && (input.left || input.right || input.plunger));
+    state.bonusTimer -= clampedDt * (fastSkip ? 4.0 : 1.0);
     if (state.bonusTimer <= 0) {
       advanceAfterBonus(state);
     }
@@ -1463,6 +1865,7 @@ export function stepGame(state, input, dt, rng = Math.random) {
     ball.bashCooldown = Math.max(0, ball.bashCooldown - clampedDt);
     ball.discCooldown = Math.max(0, ball.discCooldown - clampedDt);
     ball.kickbackCooldown = Math.max(0, ball.kickbackCooldown - clampedDt);
+    ball.wallSoundCooldown = Math.max(0, (ball.wallSoundCooldown || 0) - clampedDt);
     for (let i = 0; i < 4; i += 1) {
       ball.rolloverCooldowns[i] = Math.max(0, ball.rolloverCooldowns[i] - clampedDt);
     }
@@ -1471,33 +1874,38 @@ export function stepGame(state, input, dt, rng = Math.random) {
     }
 
     const speed = Math.hypot(ball.vx, ball.vy);
+    const intentionallyCradled =
+      (input.left || input.right) &&
+      ball.y > 925 &&
+      ball.y < 996 &&
+      ball.x > 175 &&
+      ball.x < 415;
+
     if (
       ball.inPlayfield &&
       ball.layer === 'ground' &&
       ball.scoopHoldTimer <= 0 &&
       speed < 14 &&
-      !input.left &&
-      !input.right
+      !intentionallyCradled
     ) {
       ball.stuckTimer += clampedDt;
-      if (ball.stuckTimer > 1.5) {
+      if (ball.stuckTimer > 1.15) {
         ball.stuckTimer = 0;
-        ball.vx += (rng() < 0.5 ? -1 : 1) * 140;
-        ball.vy -= 180;
+        const dirToCenter = ball.x < 295 ? 1 : -1;
+        ball.vx += (dirToCenter * 0.65 + (rng() - 0.5) * 0.7) * 185;
+        ball.vy -= 210;
       }
     } else {
       ball.stuckTimer = 0;
     }
 
-    if (ball.inPlayfield && (speed > 220 || ball.layer === 'ramp')) {
+    if ((ball.inPlayfield || state.launch.celebrationTimer > 0) && (speed > 220 || ball.layer !== 'ground')) {
       ball.trail.push({ x: ball.x, y: ball.y, z: ball.z || 0 });
-      if (ball.trail.length > 8) ball.trail.shift();
+      if (ball.trail.length > 10) ball.trail.shift();
     } else if (ball.trail.length > 0) {
       ball.trail.shift();
     }
   }
-
-  handlePlunger(state, input, clampedDt, rng);
 
   const stepCount = Math.max(1, Math.round(clampedDt / FIXED_DT));
   const tickDt = clampedDt / stepCount;

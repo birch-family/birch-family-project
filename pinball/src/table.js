@@ -24,17 +24,61 @@ function buildArcSegments(cx, cy, rx, ry, startAngle, endAngle, steps, thickness
   return segments;
 }
 
+/**
+ * Evaluates a Catmull-Rom 3D spline at parameter u in [0, 1] across control points.
+ */
+function evalCatmullRom3D(pts, u) {
+  const n = pts.length;
+  if (n === 0) return { x: 0, y: 0, z: 0 };
+  if (n === 1 || u <= 0) return { x: pts[0].x, y: pts[0].y, z: pts[0].z || 0 };
+  if (u >= 1) {
+    const last = pts[n - 1];
+    return { x: last.x, y: last.y, z: last.z || 0 };
+  }
+
+  const scaled = u * (n - 1);
+  const idx = Math.min(n - 2, Math.floor(scaled));
+  const t = scaled - idx;
+  const t2 = t * t;
+  const t3 = t2 * t;
+
+  const p0 = pts[Math.max(0, idx - 1)];
+  const p1 = pts[idx];
+  const p2 = pts[idx + 1];
+  const p3 = pts[Math.min(n - 1, idx + 2)];
+
+  const interp = (a, b, c, d) =>
+    0.5 *
+    (2 * b +
+      (-a + c) * t +
+      (2 * a - 5 * b + 4 * c - d) * t2 +
+      (-a + 3 * b - 3 * c + d) * t3);
+
+  return {
+    x: interp(p0.x, p1.x, p2.x, p3.x),
+    y: interp(p0.y, p1.y, p2.y, p3.y),
+    z: Math.max(0, interp(p0.z || 0, p1.z || 0, p2.z || 0, p3.z || 0)),
+  };
+}
+
 function buildRampMetrics(rampDef) {
-  const pts = rampDef.path;
+  // Pre-sample smooth Catmull-Rom spline into 64 dense arc-length samples so physics
+  // follows the EXACT same smooth curve as the 3D Three.js TubeGeometry wireforms!
+  const sampleCount = 64;
+  const samples = [];
+  for (let i = 0; i <= sampleCount; i += 1) {
+    samples.push(evalCatmullRom3D(rampDef.path, i / sampleCount));
+  }
+
   const segLengths = [];
   let totalLength = 0;
-  for (let i = 0; i < pts.length - 1; i += 1) {
-    const dz = (pts[i + 1].z || 0) - (pts[i].z || 0);
-    const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y, dz);
+  for (let i = 0; i < samples.length - 1; i += 1) {
+    const dz = samples[i + 1].z - samples[i].z;
+    const len = Math.hypot(samples[i + 1].x - samples[i].x, samples[i + 1].y - samples[i].y, dz);
     segLengths.push(len);
     totalLength += len;
   }
-  return { ...rampDef, segLengths, totalLength };
+  return { ...rampDef, samples, segLengths, totalLength };
 }
 
 /**
@@ -46,7 +90,7 @@ export function createTableDefinition(machineId = 'cybergrid') {
 
   const walls = [
     // Outer top dome arch (628,250 -> 318,30 -> 8,250)
-    ...buildArcSegments(318, 250, 310, 220, 0, -Math.PI, 32, 5),
+    ...buildArcSegments(318, 250, 310, 220, 0, -Math.PI, 36, 5),
 
     // Right outer plunger wall & floor
     { x1: 628, y1: 250, x2: 628, y2: 1082, r: 5, restitution: 0.45 },
@@ -64,21 +108,23 @@ export function createTableDefinition(machineId = 'cybergrid') {
     { x1: 582, y1: 915, x2: 405, y2: 1055, r: 5, restitution: 0.4 },
     { x1: 405, y1: 1055, x2: 355, y2: 1112, r: 5, restitution: 0.35 },
 
-    // Left Outlane / Inlane divider & funnel rail to Left Flipper (196, 985)
-    { x1: 56, y1: 775, x2: 56, y2: 905, r: 4, restitution: 0.5 },
-    { x1: 56, y1: 905, x2: 188, y2: 980, r: 4, restitution: 0.42 },
+    // Left Outlane / Inlane divider & TANGENT funnel rail flush with Left Flipper top edge!
+    // Left flipper pivot (196, 985, r=12) top-left tangent point is ~(201, 974).
+    // Ending rail at (192, 978, r=4) puts its top surface flush at y=974 — zero seam step!
+    { x1: 56, y1: 775, x2: 56, y2: 904, r: 4, restitution: 0.48 },
+    { x1: 56, y1: 904, x2: 192, y2: 978, r: 4, restitution: 0.35 },
 
-    // Right Outlane / Inlane divider & funnel rail to Right Flipper (394, 985)
-    { x1: 534, y1: 775, x2: 534, y2: 905, r: 4, restitution: 0.5 },
-    { x1: 534, y1: 905, x2: 402, y2: 980, r: 4, restitution: 0.42 },
+    // Right Outlane / Inlane divider & TANGENT funnel rail flush with Right Flipper top edge!
+    { x1: 534, y1: 775, x2: 534, y2: 904, r: 4, restitution: 0.48 },
+    { x1: 534, y1: 904, x2: 398, y2: 978, r: 4, restitution: 0.35 },
 
-    // Left Slingshot passive sides
-    { x1: 104, y1: 755, x2: 104, y2: 878, r: 4, restitution: 0.55 },
-    { x1: 104, y1: 878, x2: 176, y2: 915, r: 4, restitution: 0.55 },
+    // Left Slingshot passive sides (angled cleanly with no pinch pocket)
+    { x1: 106, y1: 755, x2: 106, y2: 876, r: 4, restitution: 0.55 },
+    { x1: 106, y1: 876, x2: 176, y2: 913, r: 4, restitution: 0.55 },
 
     // Right Slingshot passive sides
-    { x1: 486, y1: 755, x2: 486, y2: 878, r: 4, restitution: 0.55 },
-    { x1: 486, y1: 878, x2: 414, y2: 915, r: 4, restitution: 0.55 },
+    { x1: 484, y1: 755, x2: 484, y2: 876, r: 4, restitution: 0.55 },
+    { x1: 484, y1: 876, x2: 414, y2: 913, r: 4, restitution: 0.55 },
 
     // Top 4 Rollover Lane Fins (centered around cx = 295)
     { x1: 199, y1: 120, x2: 199, y2: 170, r: 4, restitution: 0.5 },
@@ -102,9 +148,16 @@ export function createTableDefinition(machineId = 'cybergrid') {
     );
   }
 
-  if (machine.upperFlipper && machine.upperFlipper.feedRail) {
-    const fr = machine.upperFlipper.feedRail;
-    walls.push({ x1: fr.x1, y1: fr.y1, x2: fr.x2, y2: fr.y2, r: 4, restitution: 0.4 });
+  // Closed triangular housing behind upper flipper: eliminates acute underside ball trap!
+  if (machine.upperFlipper) {
+    if (machine.upperFlipper.feedRail) {
+      const fr = machine.upperFlipper.feedRail;
+      walls.push({ x1: fr.x1, y1: fr.y1, x2: fr.x2, y2: fr.y2, r: 4, restitution: 0.38 });
+    }
+    if (machine.upperFlipper.guardRail) {
+      const gr = machine.upperFlipper.guardRail;
+      walls.push({ x1: gr.x1, y1: gr.y1, x2: gr.x2, y2: gr.y2, r: 4, restitution: 0.52 });
+    }
   }
 
   const oneWayGates = [
@@ -116,10 +169,10 @@ export function createTableDefinition(machineId = 'cybergrid') {
     { x: 534, y: 775, r: 7, restitution: 0.75, color: machine.theme.accent },
     { x: 106, y: 285, r: 9, restitution: 0.85, color: machine.theme.gold },
     { x: 484, y: 285, r: 9, restitution: 0.85, color: machine.theme.gold },
-    { x: 104, y: 755, r: 7, restitution: 0.7, color: '#fb7185' },
-    { x: 176, y: 915, r: 7, restitution: 0.7, color: '#fb7185' },
-    { x: 486, y: 755, r: 7, restitution: 0.7, color: '#fb7185' },
-    { x: 414, y: 915, r: 7, restitution: 0.7, color: '#fb7185' },
+    { x: 106, y: 755, r: 7, restitution: 0.7, color: '#fb7185' },
+    { x: 176, y: 913, r: 7, restitution: 0.7, color: '#fb7185' },
+    { x: 484, y: 755, r: 7, restitution: 0.7, color: '#fb7185' },
+    { x: 414, y: 913, r: 7, restitution: 0.7, color: '#fb7185' },
     ...machine.extraPosts,
   ];
 
@@ -127,25 +180,25 @@ export function createTableDefinition(machineId = 'cybergrid') {
   const slingshots = [
     {
       id: 'sling-left',
-      x1: 104,
+      x1: 106,
       y1: 755,
       x2: 176,
-      y2: 915,
+      y2: 913,
       r: 5,
-      kickSpeed: Math.round(620 * kickScale),
-      normalX: 0.912,
-      normalY: -0.410,
+      kickSpeed: Math.round(640 * kickScale),
+      normalX: 0.913,
+      normalY: -0.408,
     },
     {
       id: 'sling-right',
-      x1: 486,
+      x1: 484,
       y1: 755,
       x2: 414,
-      y2: 915,
+      y2: 913,
       r: 5,
-      kickSpeed: Math.round(620 * kickScale),
-      normalX: -0.912,
-      normalY: -0.410,
+      kickSpeed: Math.round(640 * kickScale),
+      normalX: -0.913,
+      normalY: -0.408,
     },
   ];
 
@@ -185,6 +238,21 @@ export function createTableDefinition(machineId = 'cybergrid') {
   const bashToy = machine.bashToy ? { ...machine.bashToy } : null;
   const spinnerDisc = machine.spinnerDisc ? { ...machine.spinnerDisc } : null;
   const landmark = machine.landmark ? { ...machine.landmark } : null;
+  const upperDeck = machine.upperDeck
+    ? {
+        ...machine.upperDeck,
+        bumpers: machine.upperDeck.bumpers.map((b) => ({ ...b })),
+        returnRamp: buildRampMetrics({
+          id: 'upper-return',
+          name: `${machine.upperDeck.name} RETURN`,
+          color: machine.upperDeck.color,
+          speed: 620,
+          exitVx: 18,
+          exitVy: 240,
+          path: machine.upperDeck.returnPath,
+        }),
+      }
+    : null;
 
   const flippers = [
     {
@@ -232,6 +300,7 @@ export function createTableDefinition(machineId = 'cybergrid') {
     bashToy,
     spinnerDisc,
     landmark,
+    upperDeck,
     centerPost: { x: 295, y: 1044, r: 10, restitution: 0.78 },
     kickback: { x: 32, y: 875, r: 22 },
     flippers,

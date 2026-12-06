@@ -2,26 +2,26 @@ export const TABLE_WIDTH = 640;
 export const TABLE_HEIGHT = 1120;
 
 export const BALL_RADIUS = 11;
-export const GRAVITY = 880; // px/s^2 along playfield slope
-export const MAX_BALL_SPEED = 1780;
-export const AIR_DRAG = 0.9994; // per physics tick (120Hz)
+export const GRAVITY = 900; // px/s^2 along playfield slope
+export const MAX_BALL_SPEED = 1860;
+export const AIR_DRAG = 0.9995; // per physics tick (120Hz)
 
 export const FIXED_DT = 1 / 120;
-export const SUBSTEPS = 4;
+export const SUBSTEPS = 8; // 960Hz collision resolution — zero tunneling or pinch jitter
 
-export const PLUNGER_MIN_SPEED = 660;
-export const PLUNGER_MAX_SPEED = 1620;
+export const PLUNGER_MIN_SPEED = 680;
+export const PLUNGER_MAX_SPEED = 1640;
 
 export const FLIPPER_REST_ANGLE_LEFT = 0.45;
-export const FLIPPER_ACTIVE_ANGLE_LEFT = -0.54;
+export const FLIPPER_ACTIVE_ANGLE_LEFT = -0.55;
 export const FLIPPER_REST_ANGLE_RIGHT = Math.PI - 0.45;
-export const FLIPPER_ACTIVE_ANGLE_RIGHT = Math.PI + 0.54;
-export const FLIPPER_SPEED_UP = 22.0; // rad/s
-export const FLIPPER_SPEED_DOWN = 14.0; // rad/s
+export const FLIPPER_ACTIVE_ANGLE_RIGHT = Math.PI + 0.55;
+export const FLIPPER_SPEED_UP = 38.0; // rad/s — authentic ~26ms solenoid snap!
+export const FLIPPER_SPEED_DOWN = 20.0; // rad/s — crisp return
 
 export const BALL_SAVER_DURATION = 10.0; // seconds after launch
-export const NUDGE_IMPULSE_X = 115;
-export const NUDGE_IMPULSE_Y = -95;
+export const NUDGE_IMPULSE_X = 120;
+export const NUDGE_IMPULSE_Y = -100;
 export const NUDGE_DECAY = 0.65; // per second
 export const TILT_WARNING_THRESHOLD = 2.0;
 export const TILT_LOCK_THRESHOLD = 3.0;
@@ -47,6 +47,10 @@ export const SCORES = {
   DISC_SPIN: 400,
   KICKBACK_SAVE: 1000,
   WIZARD_MODE: 30000,
+  PERFECT_LAUNCH: 5000,
+  GREAT_LAUNCH: 2000,
+  UPPER_DECK_BUMPER: 1000,
+  UPPER_DECK_EXIT: 1500,
   SKILL_SHOT: 3000,
   EXTRA_BALL_SCORE: 50000,
 };
