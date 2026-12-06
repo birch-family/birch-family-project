@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Pinball layout debug</title>
+<style>body{margin:0;background:#111;color:#ccc;font:12px monospace}canvas{display:block}</style></head>
+<body><canvas id="c" width="560" height="1100"></canvas>
+<script type="module">
+import { buildTable } from '../src/engine/tables.js';
+import { createWorld, stepWorld, addBall, addBallToShooter, setPlunger, PHYS } from '../src/engine/physics.js';
+import { samplePath } from '../src/engine/geometry.js';
+const q = new URLSearchParams(location.search);
+const table = buildTable(q.get('t') || 'cyber');
+const world = createWorld(table);
+window.world = world; window.addBall = addBall; window.stepWorld = stepWorld; window.setPlunger = setPlunger;
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const X = (x) => x + 15, Y = (y) => 1080 - y;
+function line(a, b, w, c) { g.strokeStyle = c; g.lineWidth = w; g.lineCap = 'round'; g.beginPath(); g.moveTo(X(a[0]), Y(a[1])); g.lineTo(X(b[0]), Y(b[1])); g.stroke(); }
+function circ(x, y, r, c, fill = true) { g.beginPath(); g.arc(X(x), Y(y), r, 0, 7); if (fill) { g.fillStyle = c; g.fill(); } else { g.strokeStyle = c; g.stroke(); } }
+function draw() {
+  g.fillStyle = '#1b1f2a'; g.fillRect(0, 0, cv.width, cv.height);
+  for (let y = 0; y <= 1050; y += 50) { g.fillStyle = '#333'; g.fillText(y, 0, Y(y)); }
+  for (const w of table.walls) for (let i = 0; i < w.pts.length - 1; i++) line(w.pts[i], w.pts[i + 1], w.r * 2, w.kind === 'outer' ? '#888' : w.kind === 'ramp' ? '#c6f' : w.kind === 'sling' ? '#f80' : '#6af');
+  for (const p of table.posts) circ(p.x, p.y, p.r, p.kind === 'rubber' ? '#eee' : '#aaa');
+  for (const b of world.bumpers) circ(b.x, b.y, b.r, b.flash > 0 ? '#ff0' : '#e44');
+  for (const s of world.slings) line(s.a, s.b, s.r * 2, s.flash > 0 ? '#ff0' : '#fff');
+  for (const s of world.standups) line(s.a, s.b, 10, '#4f4');
+  for (const d of world.drops) if (d.up) line(d.a, d.b, 10, '#fa0');
+  for (const m of world.movers) line([m.x - m.half, m.y], [m.x + m.half, m.y], m.r * 2, '#0ff');
+  for (const gt of world.gates) line(gt.a, gt.b, 5, '#ff4');
+  for (const s of world.spinners) line(s.a, s.b, 3, '#0f0');
+  for (const s of table.lineSensors) line(s.a, s.b, 1, '#555');
+  for (const r of table.rollovers) circ(r.x, r.y, r.r, '#0a0', false);
+  for (const h of table.holes) circ(h.x, h.y, h.r, '#000');
+  const kb = table.kickback; circ(kb.x, kb.y, kb.r, world.kickbackLit ? '#f0f' : '#404', false);
+  for (const r of [...table.ramps, ...table.rails]) {
+    g.beginPath();
+    for (let s = 0; s <= r.path.length; s += 6) { const p = samplePath(r.path, s); const fn = s ? 'lineTo' : 'moveTo'; g[fn](X(p.x), Y(p.y) - p.z * 0.3); }
+    g.strokeStyle = r.crestS ? 'rgba(200,120,255,.6)' : 'rgba(120,255,200,.5)'; g.lineWidth = 3; g.stroke();
+    if (r.sensor) line(r.sensor.a, r.sensor.b, 2, '#f0f');
+  }
+  for (const f of world.flippers) line([f.x, f.y], [f.x + Math.cos(f.angle) * f.len, f.y + Math.sin(f.angle) * f.len], f.rb * 2, '#fff');
+  for (const b of world.balls) circ(b.x, b.y + b.z * 0.3, 13.5, b.mode === 'free' ? '#ddd' : b.mode === 'rail' ? '#8f8' : '#f88');
+  const p = world.plunger; line([p.laneL + 2, p.tipY], [p.laneR - 2, p.tipY], 4, '#f44');
+}
+const keys = {};
+addEventListener('keydown', (e) => { keys[e.code] = true; if (e.code === 'KeyB') addBallToShooter(world); if (e.code === 'Space') setPlunger(world, true); });
+addEventListener('keyup', (e) => { keys[e.code] = false; if (e.code === 'Space') setPlunger(world, false); });
+cv.addEventListener('click', (e) => { const r = cv.getBoundingClientRect(); addBall(world, e.clientX - r.left - 15, 1080 - (e.clientY - r.top)); });
+window.paused = q.has('still');
+function loop() {
+  world.flippers[0].pressed = !!keys.ArrowLeft; world.flippers[1].pressed = !!keys.ArrowRight;
+  if (!window.paused) { stepWorld(world); stepWorld(world); }
+  draw(); requestAnimationFrame(loop);
+}
+if (!q.has('still')) addBallToShooter(world);
+loop();
+window.drawNow = draw;
+</script></body></html>
