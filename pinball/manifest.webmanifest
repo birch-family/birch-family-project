@@ -1,17 +1,13 @@
 {
-  "name": "Starlight Pinball",
+  "name": "Birch Arcade Pinball",
   "short_name": "Pinball",
-  "description": "Retro-arcade pinball machine with S-T-A-R multipliers, drop targets, multiball frenzy, and crisp flipper physics.",
+  "description": "Three 3D pinball tables with cinematic camera moves, synthesized sound and a LEVEL UP mega-table mode.",
   "start_url": "./index.html",
-  "display": "standalone",
-  "background_color": "#090d1e",
-  "theme_color": "#090d1e",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#05040f",
+  "theme_color": "#05040f",
   "icons": [
-    {
-      "src": "icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    }
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ]
 }

@@ -1,926 +1,567 @@
-import { FIXED_DT, TABLE_HEIGHT, TABLE_WIDTH } from './constants.js';
-import { MACHINES, getMachineById } from './machines.js';
-import {
-  createGameState,
-  loadHighScores,
-  saveHighScore,
-  startNewGame,
-  stepGame,
-  stepLaunchMinigame,
-  triggerNudge,
-} from './physics.js';
-import { renderPinballTable } from './renderer.js';
-import { PinballRenderer3D, isLowPowerDevice } from './renderer3d.js';
-import { CinematicDirector } from './cinematics.js';
-import { PinballAudio } from './audio.js';
-import { PinballGamepad } from './gamepad.js';
+// App shell: wires the rules engine, renderer, camera director, audio and UI together.
 
-const MACHINE_PREF_KEY = 'starlight_pinball_machine_v3';
-const QUALITY_PREF_KEY = 'starlight_pinball_quality_v1';
-const QUALITY_ORDER = ['auto', 'high', 'balanced', 'fast'];
+import * as THREE from '../vendor/three.module.min.js';
+import { Game, LEVELUP } from './engine/game.js';
+import { PHYS, ballInShooterLane } from './engine/physics.js';
+import { TableView, toWorld } from './render/scene.js';
+import { PostFX } from './render/post.js';
+import { Director } from './render/director.js';
+import { AudioEngine } from './audio/audio.js';
+import { DMD } from './ui/dmd.js';
+import { THEMES, TABLE_ORDER } from './themes.js';
 
-const appShell = document.getElementById('appShell');
-const canvas = document.getElementById('pinballCanvas');
-const popupLayer = document.getElementById('popupLayer');
-const popupPool = [];
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const STORE = 'birch-pinball-v2';
 
-const scoreVal = document.getElementById('scoreVal');
-const modePill = document.getElementById('modePill');
-const ballVal = document.getElementById('ballVal');
-const multVal = document.getElementById('multVal');
-const calloutText = document.getElementById('calloutText');
-const machineTitleBadge = document.getElementById('machineTitleBadge');
+// ---------------------------------------------------------------- settings
+const settings = Object.assign(
+  { table: 'cyber', muted: false, cinema: true, quality: 'auto' },
+  JSON.parse(localStorage.getItem(`${STORE}-settings`) || '{}'),
+);
+if (params.get('t') && THEMES[params.get('t')]) settings.table = params.get('t');
+const demo = params.get('demo');
+if (demo === 'levelup') settings.table = 'cyber';
+const saveSettings = () => localStorage.setItem(`${STORE}-settings`, JSON.stringify(settings));
 
-const startOverlay = document.getElementById('startOverlay');
-const pauseOverlay = document.getElementById('pauseOverlay');
-const gameOverOverlay = document.getElementById('gameOverOverlay');
-const machineGrid = document.getElementById('machineGrid');
-const pauseMachineDesc = document.getElementById('pauseMachineDesc');
-
-const cinemaOverlay = document.getElementById('cinemaOverlay');
-const cinemaBarTop = document.getElementById('cinemaBarTop');
-const cinemaBarBot = document.getElementById('cinemaBarBot');
-const cinemaCaption = document.getElementById('cinemaCaption');
-const cinemaTitle = document.getElementById('cinemaTitle');
-const cinemaSubtext = document.getElementById('cinemaSubtext');
-
-const launchMeterOverlay = document.getElementById('launchMeterOverlay');
-const launchMeterLabel = document.getElementById('launchMeterLabel');
-const launchNeedle = document.getElementById('launchNeedle');
-
-const sideMachineName = document.getElementById('sideMachineName');
-const sideMachineTagline = document.getElementById('sideMachineTagline');
-const sideModeTitle = document.getElementById('sideModeTitle');
-const sideModeTimer = document.getElementById('sideModeTimer');
-const sideModeBar = document.getElementById('sideModeBar');
-const sideModeSub = document.getElementById('sideModeSub');
-const statWheel = document.getElementById('statWheel');
-const statCrate = document.getElementById('statCrate');
-const statKickback = document.getElementById('statKickback');
-const statUpper = document.getElementById('statUpper');
-const statRamps = document.getElementById('statRamps');
-const statPerfect = document.getElementById('statPerfect');
-const sourceBreakdown = document.getElementById('sourceBreakdown');
-
-const finalScoreText = document.getElementById('finalScoreText');
-const finalStatsBox = document.getElementById('finalStatsBox');
-const newHighScoreBox = document.getElementById('newHighScoreBox');
-const initialsInput = document.getElementById('initialsInput');
-const saveScoreBtn = document.getElementById('saveScoreBtn');
-const leaderboardList = document.getElementById('leaderboardList');
-const sideLeaderboardList = document.getElementById('sideLeaderboardList');
-
-const startBtn = document.getElementById('startBtn');
-const tablesBtn = document.getElementById('tablesBtn');
-const sideTablesBtn = document.getElementById('sideTablesBtn');
-const switchTableBtn = document.getElementById('switchTableBtn');
-const changeTableEndBtn = document.getElementById('changeTableEndBtn');
-const resumeBtn = document.getElementById('resumeBtn');
-const qualityBtn = document.getElementById('qualityBtn');
-const restartBtn = document.getElementById('restartBtn');
-const playAgainBtn = document.getElementById('playAgainBtn');
-const fullscreenBtn = document.getElementById('fullscreenBtn');
-const cinemaBtn = document.getElementById('cinemaBtn');
-const muteBtn = document.getElementById('muteBtn');
-const pauseBtn = document.getElementById('pauseBtn');
-const padBadge = document.getElementById('padBadge');
-
-const leftFlipBtn = document.getElementById('leftFlipBtn');
-const rightFlipBtn = document.getElementById('rightFlipBtn');
-const launchBtn = document.getElementById('launchBtn');
-const nudgeBtn = document.getElementById('nudgeBtn');
-
-const audio = new PinballAudio();
-const gamepad = new PinballGamepad();
-const cinematics = new CinematicDirector();
-
-let qualityPref = 'auto';
-try {
-  const savedQuality = window.localStorage.getItem(QUALITY_PREF_KEY);
-  if (savedQuality && QUALITY_ORDER.includes(savedQuality)) {
-    qualityPref = savedQuality;
-  }
-} catch {
-  // Ignore storage errors
+function loadScores() {
+  try { return JSON.parse(localStorage.getItem(`${STORE}-scores`) || '{}'); } catch { return {}; }
+}
+function topScores(id) {
+  return (loadScores()[id] || []).slice(0, 5);
+}
+function saveScore(id, name, score) {
+  const all = loadScores();
+  const list = all[id] || [];
+  list.push({ name, score, date: Date.now() });
+  list.sort((a, b) => b.score - a.score);
+  all[id] = list.slice(0, 10);
+  localStorage.setItem(`${STORE}-scores`, JSON.stringify(all));
 }
 
-let renderer3d = null;
-let ctx2d = null;
-try {
-  renderer3d = new PinballRenderer3D(canvas, qualityPref);
-} catch {
-  ctx2d = canvas.getContext('2d');
+function detectQuality() {
+  if (params.get('q')) return params.get('q');
+  if (settings.quality !== 'auto') return settings.quality;
+  const ua = navigator.userAgent;
+  const fire = /Silk|KF[A-Z]{2,4}\b|Kindle/.test(ua);
+  const mem = navigator.deviceMemory || 4;
+  const cores = navigator.hardwareConcurrency || 4;
+  if (fire || mem <= 2 || cores <= 2) return 'low';
+  const mobile = /iPhone|iPad|Android|Mobile/.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/.test(ua));
+  return mobile ? 'medium' : 'high';
 }
 
-let selectedMachineId = 'cybergrid';
-try {
-  const savedId = window.localStorage.getItem(MACHINE_PREF_KEY);
-  if (savedId) selectedMachineId = getMachineById(savedId).id;
-} catch {
-  // Ignore storage errors
+// ---------------------------------------------------------------- renderer
+const canvas = $('gl');
+const quality = detectQuality();
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: quality === 'low', powerPreference: 'high-performance', stencil: false });
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1;
+const maxDpr = quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1;
+let dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
+const camera = new THREE.PerspectiveCamera(40, 1, 10, 20000);
+const director = new Director(camera);
+director.setEnabled(settings.cinema);
+const post = new PostFX(renderer, quality);
+const audio = new AudioEngine();
+const dmd = new DMD($('dmd'));
+
+let game = null;
+let view = null;
+
+function newGame(tableId) {
+  if (view) view.dispose();
+  settings.table = tableId;
+  saveSettings();
+  game = new Game(tableId, { demo });
+  view = new TableView(renderer, game, quality);
+  const theme = game.theme;
+  dmd.setColor(theme.colors.dmd);
+  document.documentElement.style.setProperty('--accent', theme.colors.primary);
+  document.documentElement.style.setProperty('--accent2', theme.colors.secondary);
+  $('tableName').textContent = theme.short;
+  audio.setTheme(theme);
+  director.reset();
+  dmd.clear();
+  renderAttractScores();
 }
 
-let state = createGameState(selectedMachineId);
-let highScores = loadHighScores(window.localStorage);
+function resize() {
+  const stage = $('stage');
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  director.resize(w, h);
+  post.setSize(Math.round(w * dpr), Math.round(h * dpr));
+  dmd.resize();
+}
+window.addEventListener('resize', resize);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
+
+// ---------------------------------------------------------------- input
+const keys = { left: false, right: false, plunge: false };
+const touch = { left: new Set(), right: new Set(), plunge: false };
+const pad = { left: false, right: false, plunge: false, prev: {} };
 let paused = false;
-let gameOverHandled = false;
-let lastFrameTime = 0;
-let physicsAccum = 0;
-let expandedView = false;
 
-// Rolling frame-time telemetry for Auto quality step-down on slower tablets
-const perfMonitor = {
-  avgMs: 16.6,
-  slowFrames: 0,
-  autoDowngraded: false,
+const KEYMAP = {
+  ArrowLeft: 'left', KeyZ: 'left', ShiftLeft: 'left', KeyA: 'left',
+  ArrowRight: 'right', Slash: 'right', ShiftRight: 'right', KeyL: 'right',
+  Space: 'plunge', ArrowDown: 'plunge', Enter: 'plunge', KeyS: 'plunge',
 };
-
-function updateQualityButton() {
-  if (!qualityBtn) return;
-  const activeLabel = renderer3d ? renderer3d.qualityProfile.label : '2D';
-  qualityBtn.textContent =
-    qualityPref === 'auto' ? `Graphics: Auto (${activeLabel})` : `Graphics: ${activeLabel}`;
-}
-
-function setQualityPreference(pref) {
-  qualityPref = QUALITY_ORDER.includes(pref) ? pref : 'auto';
-  try {
-    window.localStorage.setItem(QUALITY_PREF_KEY, qualityPref);
-  } catch {
-    // Ignore storage errors
-  }
-  perfMonitor.slowFrames = 0;
-  perfMonitor.autoDowngraded = false;
-  if (renderer3d) {
-    renderer3d.setQualityMode(qualityPref);
-  }
-  updateQualityButton();
-}
-
-const hudCache = {
-  score: '',
-  ball: '',
-  mult: '',
-  modeActive: null,
-  modePill: '',
-  sideModeTitle: '',
-  sideModeTimer: '',
-  sideModeBar: '',
-  sideModeSub: '',
-  wheel: '',
-  crate: '',
-  kickback: '',
-  upper: '',
-  ramps: '',
-  perfect: '',
-  breakdown: '',
-  callout: '',
-  launchLabel: '',
-};
-
-const inputSources = {
-  kbLeft: false,
-  kbRight: false,
-  kbPlunger: false,
-  btnLeft: false,
-  btnRight: false,
-  btnPlunger: false,
-  latchLeftTimer: 0,
-  latchRightTimer: 0,
-  latchPlungerFrames: 0,
-  canvasLeftPointers: new Set(),
-  canvasRightPointers: new Set(),
-};
-
-function getCombinedInput(padState) {
-  const left =
-    inputSources.kbLeft ||
-    inputSources.btnLeft ||
-    inputSources.latchLeftTimer > 0 ||
-    inputSources.canvasLeftPointers.size > 0 ||
-    Boolean(padState && padState.left);
-  const right =
-    inputSources.kbRight ||
-    inputSources.btnRight ||
-    inputSources.latchRightTimer > 0 ||
-    inputSources.canvasRightPointers.size > 0 ||
-    Boolean(padState && padState.right);
-  const plunger =
-    inputSources.kbPlunger ||
-    inputSources.btnPlunger ||
-    inputSources.latchPlungerFrames > 0 ||
-    Boolean(padState && padState.plunger);
-  return { left, right, plunger };
-}
-
-function handleResize() {
-  if (renderer3d) {
-    renderer3d.resize();
-  } else if (ctx2d) {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = TABLE_WIDTH * dpr;
-    canvas.height = TABLE_HEIGHT * dpr;
-    ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
-}
-
-function updateMachineUI() {
-  const machine = getMachineById(selectedMachineId);
-  machineTitleBadge.textContent = machine.name.toUpperCase();
-  sideMachineName.textContent = machine.name;
-  sideMachineTagline.textContent = machine.tagline;
-  pauseMachineDesc.textContent = `${machine.name} (${machine.subtitle}) — ${machine.tagline}`;
-  startBtn.textContent = `Play ${machine.name}`;
-
-  const cards = machineGrid.querySelectorAll('.machine-card');
-  for (const card of cards) {
-    const active = card.dataset.machineId === selectedMachineId;
-    card.classList.toggle('is-selected', active);
-    card.setAttribute('aria-selected', active ? 'true' : 'false');
-  }
-}
-
-function selectMachine(machineId) {
-  selectedMachineId = getMachineById(machineId).id;
-  try {
-    window.localStorage.setItem(MACHINE_PREF_KEY, selectedMachineId);
-  } catch {
-    // Ignore storage errors
-  }
-  cinematics.reset();
-  physicsAccum = 0;
-  state = createGameState(selectedMachineId);
-  updateMachineUI();
-}
-
-function buildMachineSelector() {
-  machineGrid.innerHTML = '';
-  for (const m of MACHINES) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'machine-card';
-    btn.dataset.machineId = m.id;
-    btn.setAttribute('role', 'option');
-
-    const top = document.createElement('div');
-    top.className = 'machine-card-top';
-
-    const titleWrap = document.createElement('div');
-    titleWrap.className = 'machine-card-title';
-
-    const swatch = document.createElement('span');
-    swatch.className = 'machine-swatch';
-    swatch.style.background = m.theme.accent;
-    swatch.style.boxShadow = `0 0 8px ${m.theme.accent}`;
-
-    const nameEl = document.createElement('span');
-    nameEl.className = 'machine-name';
-    nameEl.textContent = `${m.name}: ${m.subtitle}`;
-
-    titleWrap.appendChild(swatch);
-    titleWrap.appendChild(nameEl);
-
-    const badge = document.createElement('span');
-    badge.className = 'machine-badge';
-    badge.textContent = m.badge;
-
-    top.appendChild(titleWrap);
-    top.appendChild(badge);
-
-    const desc = document.createElement('div');
-    desc.className = 'machine-desc';
-    desc.textContent = m.tagline;
-
-    const mg = document.createElement('div');
-    mg.className = 'machine-minigame';
-    mg.textContent = `Minigame: ${m.minigame.name} (${m.minigame.triggerDesc})`;
-
-    btn.appendChild(top);
-    btn.appendChild(desc);
-    btn.appendChild(mg);
-
-    btn.addEventListener('click', () => {
-      audio.unlock();
-      selectMachine(m.id);
-    });
-
-    machineGrid.appendChild(btn);
-  }
-  updateMachineUI();
-}
-
-function renderLeaderboards() {
-  const renderList = (el) => {
-    if (!el) return;
-    el.innerHTML = '';
-    highScores.forEach((entry, i) => {
-      const li = document.createElement('li');
-      const nameSpan = document.createElement('span');
-      const machineTag = entry.machine ? ` (${entry.machine.split(' ')[0]})` : '';
-      nameSpan.textContent = `${i + 1}. ${entry.initials}${machineTag}`;
-      const scoreSpan = document.createElement('span');
-      scoreSpan.textContent = entry.score.toLocaleString();
-      li.appendChild(nameSpan);
-      li.appendChild(scoreSpan);
-      el.appendChild(li);
-    });
-  };
-  renderList(leaderboardList);
-  renderList(sideLeaderboardList);
-}
-
-function showMachinePicker() {
-  paused = false;
-  cinematics.reset();
-  physicsAccum = 0;
-  pauseOverlay.classList.add('hidden');
-  gameOverOverlay.classList.add('hidden');
-  startOverlay.classList.remove('hidden');
-  state = createGameState(selectedMachineId);
-  updateMachineUI();
-}
-
-function beginGame() {
-  audio.unlock();
-  paused = false;
-  gameOverHandled = false;
-  cinematics.reset();
-  physicsAccum = 0;
-  perfMonitor.slowFrames = 0;
-  state = startNewGame(selectedMachineId);
-  startOverlay.classList.add('hidden');
-  pauseOverlay.classList.add('hidden');
-  gameOverOverlay.classList.add('hidden');
-  newHighScoreBox.classList.add('hidden');
-  handleResize();
-  canvas.focus({ preventScroll: true });
-}
-
-function togglePause(force) {
-  if (state.phase === 'ready' || state.phase === 'gameover') return;
-  paused = typeof force === 'boolean' ? force : !paused;
-  pauseOverlay.classList.toggle('hidden', !paused);
-}
-
-function updateCinemaOverlay(cinemaFrame) {
-  if (!cinemaFrame || !cinemaFrame.active || !cinemaFrame.showCaption) {
-    cinemaOverlay.classList.add('hidden');
-    return;
-  }
-  cinemaOverlay.classList.remove('hidden');
-  const barH = Math.round(cinemaFrame.letterbox * 30);
-  cinemaBarTop.style.height = `${barH}px`;
-  cinemaBarBot.style.height = `${barH}px`;
-  cinemaTitle.textContent = cinemaFrame.title;
-  cinemaSubtext.textContent = cinemaFrame.subtext;
-  cinemaCaption.style.opacity = String(Math.min(1, cinemaFrame.blend * 1.4));
-  cinemaCaption.style.transform = `scale(${0.92 + cinemaFrame.blend * 0.08})`;
-}
-
-function updateLaunchMeterOverlay() {
-  const show = state.phase === 'playing' && (state.launch.phase === 'pullback' || state.launch.phase === 'aiming');
-  launchMeterOverlay.classList.toggle('hidden', !show);
-  if (!show) return;
-
-  if (state.launch.phase === 'pullback') {
-    launchMeterLabel.textContent = 'PULLING SPRING BACK... GET READY!';
-    launchNeedle.style.left = '8%';
-  } else {
-    launchMeterLabel.textContent = 'TAP SPACE / PULL ON GREEN FOR PERFECT!';
-    launchNeedle.style.left = `${(state.launch.meterPos * 100).toFixed(1)}%`;
-  }
-}
-
-function setTextCached(key, el, val) {
-  if (hudCache[key] !== val) {
-    hudCache[key] = val;
-    el.textContent = val;
-  }
-}
-
-function updateHud(combined, cinemaFrame) {
-  setTextCached('score', scoreVal, state.score.toLocaleString());
-  const ballStr =
-    state.balls.length > 1
-      ? `MULTIBALL (${state.balls.length})`
-      : `BALL ${state.ballNumber}/${state.totalBalls}`;
-  setTextCached('ball', ballVal, ballStr);
-  setTextCached('mult', multVal, `${state.multiplier}X`);
-
-  if (hudCache.modeActive !== state.mode.active) {
-    hudCache.modeActive = state.mode.active;
-    modePill.classList.toggle('is-active', state.mode.active);
-  }
-  const modePillStr = state.mode.active
-    ? `${state.mode.progress}/${state.mode.goal} · ${Math.ceil(state.mode.timeLeft)}S`
-    : `RAMP ${Math.min(2, state.rampCharge)}/2`;
-  setTextCached('modePill', modePill, modePillStr);
-
-  const mg = state.table.machine.minigame;
-  setTextCached('sideModeTitle', sideModeTitle, mg.name);
-  if (state.mode.active) {
-    setTextCached('sideModeTimer', sideModeTimer, `${Math.ceil(state.mode.timeLeft)}S`);
-    const pctStr = `${Math.min(100, Math.round((state.mode.progress / state.mode.goal) * 100))}%`;
-    if (hudCache.sideModeBar !== pctStr) {
-      hudCache.sideModeBar = pctStr;
-      sideModeBar.style.width = pctStr;
-    }
-    setTextCached(
-      'sideModeSub',
-      sideModeSub,
-      `Progress: ${state.mode.progress.toLocaleString()} / ${state.mode.goal.toLocaleString()} ${state.mode.unit}`
-    );
-  } else {
-    setTextCached('sideModeTimer', sideModeTimer, `RAMP ${Math.min(2, state.rampCharge)}/2`);
-    const pctStr = `${Math.min(100, state.rampCharge * 50)}%`;
-    if (hudCache.sideModeBar !== pctStr) {
-      hudCache.sideModeBar = pctStr;
-      sideModeBar.style.width = pctStr;
-    }
-    setTextCached('sideModeSub', sideModeSub, mg.triggerDesc);
-  }
-
-  let litWedges = 0;
-  for (let i = 0; i < state.wheelWedges.length; i += 1) {
-    if (state.wheelWedges[i]) litWedges += 1;
-  }
-  setTextCached('wheel', statWheel, `${litWedges}/8`);
-  setTextCached('crate', statCrate, state.bashToy.openTimer > 0 ? 'OPEN!' : `${state.bashToy.hp} HP`);
-  setTextCached('kickback', statKickback, state.kickbackLit ? 'LIT' : 'USED');
-  setTextCached('upper', statUpper, String(state.stats.upperDeckHits));
-  setTextCached('ramps', statRamps, String(state.stats.ramps));
-  setTextCached('perfect', statPerfect, String(state.stats.perfectLaunches));
-
-  const pts = state.stats.pointsBySource;
-  const breakdownKey = `${pts.ramps}|${pts.modes}|${pts.targets}|${pts.bumpers + pts.skill}`;
-  if (hudCache.breakdown !== breakdownKey) {
-    hudCache.breakdown = breakdownKey;
-    sourceBreakdown.innerHTML =
-      `<div class="source-row"><span>Ramps</span><span>${pts.ramps.toLocaleString()}</span></div>` +
-      `<div class="source-row"><span>Minigames/Vault</span><span>${pts.modes.toLocaleString()}</span></div>` +
-      `<div class="source-row"><span>Targets &amp; Toys</span><span>${pts.targets.toLocaleString()}</span></div>` +
-      `<div class="source-row"><span>Bumpers &amp; Skill</span><span>${(pts.bumpers + pts.skill).toLocaleString()}</span></div>`;
-  }
-
-  const laneName = state.table.machine.laneLabels.join('-');
-  let calloutStr = '';
-  if (state.callout.timer > 0) {
-    calloutStr = state.callout.subtext
-      ? `${state.callout.text} · ${state.callout.subtext}`
-      : state.callout.text;
-  } else if (state.mode.active) {
-    calloutStr = `${state.mode.name}: ${state.mode.progress}/${state.mode.goal} ${state.mode.unit} · ${Math.ceil(state.mode.timeLeft)}S LEFT!`;
-  } else if (state.multiballReady) {
-    calloutStr = `MULTIBALL LIT! SHOOT ${state.table.scoop.label} SCOOP!`;
-  } else if (state.ballSaverTimer > 0) {
-    calloutStr = `BALL SAVER ACTIVE (${Math.ceil(state.ballSaverTimer)}S)`;
-  } else {
-    calloutStr = `${laneName} FOR 5X · ${mg.triggerDesc.toUpperCase()}`;
-  }
-  setTextCached('callout', calloutText, calloutStr);
-
-  leftFlipBtn.classList.toggle('is-down', combined.left);
-  rightFlipBtn.classList.toggle('is-down', combined.right);
-  launchBtn.classList.toggle('is-down', combined.plunger);
-
-  const ballWaiting = state.balls.some(
-    (b) => b.layer === 'ground' && b.x > state.table.plunger.laneLeft && b.y > state.table.plunger.restY - 60 && Math.abs(b.vy) < 60
-  );
-  const isAiming = state.launch.phase === 'aiming';
-  const isPullback = state.launch.phase === 'pullback';
-  launchBtn.classList.toggle('is-idle', !ballWaiting && !isAiming && !isPullback);
-  launchBtn.classList.toggle('is-aiming', isAiming);
-  const launchStr = isAiming
-    ? 'TAP GREEN!'
-    : isPullback
-      ? 'PULLING...'
-      : ballWaiting
-        ? 'START PULL'
-        : 'PLUNGER';
-  setTextCached('launchLabel', launchBtn, launchStr);
-
-  updateCinemaOverlay(cinemaFrame);
-  updateLaunchMeterOverlay();
-  syncScorePopups();
-
-  if (state.phase === 'gameover' && !gameOverHandled) {
-    gameOverHandled = true;
-    finalScoreText.textContent = `${state.score.toLocaleString()} PTS`;
-    finalStatsBox.innerHTML =
-      `<div class="tracker-stat"><span>Ramps</span><strong>${state.stats.ramps}</strong></div>` +
-      `<div class="tracker-stat"><span>Targets/Toys</span><strong>${state.stats.targets + state.stats.toyHits}</strong></div>` +
-      `<div class="tracker-stat"><span>Modes Won</span><strong>${state.stats.modesWon}</strong></div>` +
-      `<div class="tracker-stat"><span>Max Combo</span><strong>${state.stats.maxCombo}X</strong></div>`;
-    const qualifies =
-      state.score > 0 &&
-      (highScores.length < 5 || state.score > highScores[highScores.length - 1].score);
-    newHighScoreBox.classList.toggle('hidden', !qualifies);
-    renderLeaderboards();
-    gameOverOverlay.classList.remove('hidden');
-  }
-}
-
-function syncScorePopups() {
-  if (!popupLayer) return;
-  const popups = state.phase === 'playing' || state.phase === 'bonus' ? state.popups : [];
-  while (popupPool.length < popups.length && popupPool.length < 24) {
-    const el = document.createElement('div');
-    el.className = 'score-popup';
-    popupLayer.appendChild(el);
-    popupPool.push(el);
-  }
-  const count = Math.min(popups.length, popupPool.length);
-  for (let i = 0; i < popupPool.length; i += 1) {
-    const el = popupPool[i];
-    if (i < count) {
-      const pop = popups[i];
-      const proj = renderer3d
-        ? renderer3d.projectToNormalized(pop.x, pop.y, 26)
-        : { u: pop.x / TABLE_WIDTH, v: pop.y / TABLE_HEIGHT, visible: true };
-      if (!proj.visible || proj.u < -0.05 || proj.u > 1.05 || proj.v < -0.05 || proj.v > 1.05) {
-        el.style.display = 'none';
-        continue;
-      }
-      const alpha = Math.max(0, Math.min(1, (pop.life / pop.maxLife) * 1.25));
-      const popScale = 0.88 + Math.sin((1 - pop.life / pop.maxLife) * Math.PI) * 0.22;
-      el.style.display = 'block';
-      el.textContent = pop.text;
-      el.style.color = pop.color || '#fde047';
-      el.style.opacity = alpha.toFixed(2);
-      el.style.left = `${(proj.u * 100).toFixed(2)}%`;
-      el.style.top = `${(proj.v * 100).toFixed(2)}%`;
-      el.style.transform = `translate(-50%, -50%) scale(${popScale.toFixed(2)})`;
-    } else {
-      el.style.display = 'none';
-    }
-  }
-}
 
 window.addEventListener('keydown', (e) => {
-  if (document.activeElement === initialsInput) return;
+  if (e.target instanceof HTMLInputElement) return;
   audio.unlock();
-
-  if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'KeyZ' || e.code === 'ShiftLeft') {
-    if (!e.repeat) inputSources.latchLeftTimer = 0.036;
-    inputSources.kbLeft = true;
+  const k = KEYMAP[e.code];
+  if (k) {
     e.preventDefault();
-  } else if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Slash' || e.code === 'ShiftRight') {
-    if (!e.repeat) inputSources.latchRightTimer = 0.036;
-    inputSources.kbRight = true;
-    e.preventDefault();
-  } else if (e.code === 'Space' || e.code === 'ArrowDown' || e.code === 'KeyS') {
-    if (state.phase === 'ready') {
-      beginGame();
-    } else {
-      if (!e.repeat) inputSources.latchPlungerFrames = 2;
-      inputSources.kbPlunger = true;
+    if (game.phase === 'attract' || game.phase === 'gameover') {
+      if (k === 'plunge' && !e.repeat && !overlayOpen()) startGame();
+      return;
     }
-    e.preventDefault();
-  } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
-    if (!e.repeat) {
-      triggerNudge(state, 0, -1);
-      audio.handleEvents(state.events);
-    }
-    e.preventDefault();
-  } else if (e.code === 'Escape' && expandedView && !getFullscreenElement()) {
-    exitAnyFullscreen();
-  } else if (e.code === 'KeyP' || e.code === 'Escape') {
-    togglePause();
-  } else if (e.code === 'KeyM') {
-    const muted = audio.setMuted(!audio.muted);
-    muteBtn.textContent = muted ? '🔇' : '🔊';
-  } else if (e.code === 'KeyC') {
-    const enabled = cinematics.setEnabled(!cinematics.enabled);
-    cinemaBtn.classList.toggle('is-off', !enabled);
-  } else if (e.code === 'KeyF') {
-    toggleFullscreen();
-  } else if (e.code === 'KeyQ') {
-    const nextIdx = (QUALITY_ORDER.indexOf(qualityPref) + 1) % QUALITY_ORDER.length;
-    setQualityPreference(QUALITY_ORDER[nextIdx]);
-  } else if (e.code === 'KeyR' && (paused || state.phase === 'gameover')) {
-    beginGame();
-  }
-});
-
-window.addEventListener('keyup', (e) => {
-  if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'KeyZ' || e.code === 'ShiftLeft') {
-    inputSources.kbLeft = false;
-  } else if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Slash' || e.code === 'ShiftRight') {
-    inputSources.kbRight = false;
-  } else if (e.code === 'Space' || e.code === 'ArrowDown' || e.code === 'KeyS') {
-    inputSources.kbPlunger = false;
-  }
-});
-
-canvas.addEventListener('pointerdown', (e) => {
-  audio.unlock();
-  if (state.phase !== 'playing' || paused) return;
-  const rect = canvas.getBoundingClientRect();
-  const relX = e.clientX - rect.left;
-  if (relX < rect.width * 0.5) {
-    inputSources.latchLeftTimer = 0.036;
-    inputSources.canvasLeftPointers.add(e.pointerId);
-  } else {
-    inputSources.latchRightTimer = 0.036;
-    inputSources.canvasRightPointers.add(e.pointerId);
-  }
-  canvas.setPointerCapture(e.pointerId);
-});
-
-function releaseCanvasPointer(e) {
-  inputSources.canvasLeftPointers.delete(e.pointerId);
-  inputSources.canvasRightPointers.delete(e.pointerId);
-}
-canvas.addEventListener('pointerup', releaseCanvasPointer);
-canvas.addEventListener('pointercancel', releaseCanvasPointer);
-
-function bindHoldButton(btn, key) {
-  btn.addEventListener('pointerdown', (e) => {
-    audio.unlock();
-    e.preventDefault();
-    inputSources[key] = true;
-    if (key === 'btnLeft') inputSources.latchLeftTimer = 0.036;
-    else if (key === 'btnRight') inputSources.latchRightTimer = 0.036;
-    else if (key === 'btnPlunger') inputSources.latchPlungerFrames = 2;
-    btn.setPointerCapture(e.pointerId);
-  });
-  const release = () => {
-    inputSources[key] = false;
-  };
-  btn.addEventListener('pointerup', release);
-  btn.addEventListener('pointercancel', release);
-  btn.addEventListener('lostpointercapture', release);
-}
-
-bindHoldButton(leftFlipBtn, 'btnLeft');
-bindHoldButton(rightFlipBtn, 'btnRight');
-bindHoldButton(launchBtn, 'btnPlunger');
-
-nudgeBtn.addEventListener('click', () => {
-  audio.unlock();
-  triggerNudge(state, 0, -1);
-  audio.handleEvents(state.events);
-});
-
-startBtn.addEventListener('click', beginGame);
-tablesBtn.addEventListener('click', showMachinePicker);
-sideTablesBtn.addEventListener('click', showMachinePicker);
-switchTableBtn.addEventListener('click', showMachinePicker);
-changeTableEndBtn.addEventListener('click', showMachinePicker);
-
-resumeBtn.addEventListener('click', () => togglePause(false));
-if (qualityBtn) {
-  qualityBtn.addEventListener('click', () => {
-    const nextIdx = (QUALITY_ORDER.indexOf(qualityPref) + 1) % QUALITY_ORDER.length;
-    setQualityPreference(QUALITY_ORDER[nextIdx]);
-  });
-}
-restartBtn.addEventListener('click', beginGame);
-playAgainBtn.addEventListener('click', beginGame);
-pauseBtn.addEventListener('click', () => togglePause());
-
-cinemaBtn.addEventListener('click', () => {
-  const enabled = cinematics.setEnabled(!cinematics.enabled);
-  cinemaBtn.classList.toggle('is-off', !enabled);
-});
-
-function getFullscreenElement() {
-  return document.fullscreenElement || document.webkitFullscreenElement || null;
-}
-
-function updateFullscreenButton() {
-  if (!fullscreenBtn) return;
-  const nativeActive = Boolean(getFullscreenElement());
-  const active = nativeActive || expandedView;
-  if (appShell) {
-    appShell.classList.toggle('is-expanded', expandedView && !nativeActive);
-  }
-  fullscreenBtn.classList.toggle('is-active', active);
-  fullscreenBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-  fullscreenBtn.title = active ? 'Exit Fullscreen (F)' : 'Toggle Fullscreen (F)';
-}
-
-async function racePromise(maybePromise, timeoutMs = 200) {
-  if (!maybePromise || typeof maybePromise.then !== 'function') return;
-  await Promise.race([
-    maybePromise.catch(() => {}),
-    new Promise((resolve) => setTimeout(resolve, timeoutMs)),
-  ]);
-}
-
-async function exitAnyFullscreen() {
-  expandedView = false;
-  try {
-    if (document.fullscreenElement && document.exitFullscreen) {
-      await racePromise(document.exitFullscreen(), 200);
-    } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
-      await racePromise(document.webkitExitFullscreen(), 200);
-    }
-  } catch {
-    // Ignore exit errors cleanly
-  }
-  updateFullscreenButton();
-  handleResize();
-  setTimeout(handleResize, 80);
-}
-
-async function toggleFullscreen() {
-  if (getFullscreenElement() || expandedView) {
-    await exitAnyFullscreen();
+    keys[k] = true;
     return;
   }
-
-  // Invoke native requestFullscreen synchronously inside user gesture on container (.app-shell)
-  // like streaming video players, racing the Promise so hanging webviews still fall through cleanly.
-  const target = appShell || document.documentElement;
-  let fsPromise = null;
-  try {
-    if (target.requestFullscreen) {
-      fsPromise = target.requestFullscreen({ navigationUI: 'hide' });
-    } else if (target.webkitRequestFullscreen) {
-      fsPromise = target.webkitRequestFullscreen();
-    } else if (document.documentElement.requestFullscreen) {
-      fsPromise = document.documentElement.requestFullscreen();
-    } else if (document.documentElement.webkitRequestFullscreen) {
-      fsPromise = document.documentElement.webkitRequestFullscreen();
-    }
-  } catch {
-    try {
-      if (target.requestFullscreen) fsPromise = target.requestFullscreen();
-    } catch {
-      // Fall through cleanly to expanded view
-    }
+  if (e.repeat) return;
+  switch (e.code) {
+    case 'ArrowUp': case 'KeyW': e.preventDefault(); doNudge(0); break;
+    case 'KeyQ': doNudge(-1); break;
+    case 'KeyE': doNudge(1); break;
+    case 'KeyP': case 'Escape': togglePause(); break;
+    case 'KeyM': toggleMute(); break;
+    case 'KeyC': toggleCinema(); break;
+    case 'KeyF': toggleFullscreen(); break;
+    default: break;
   }
+});
+window.addEventListener('keyup', (e) => {
+  const k = KEYMAP[e.code];
+  if (k) keys[k] = false;
+});
+window.addEventListener('blur', () => { keys.left = keys.right = keys.plunge = false; });
 
-  await racePromise(fsPromise, 220);
+// touch: left half / right half flip; the launch pad appears when a ball waits in the lane
+const touchLayer = $('touch');
+touchLayer.addEventListener('pointerdown', (e) => {
+  audio.unlock();
+  if (game.phase !== 'play' && game.phase !== 'drained') return;
+  e.preventDefault();
+  try { touchLayer.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+  const r = touchLayer.getBoundingClientRect();
+  (e.clientX - r.left < r.width / 2 ? touch.left : touch.right).add(e.pointerId);
+});
+const endTouch = (e) => { touch.left.delete(e.pointerId); touch.right.delete(e.pointerId); };
+touchLayer.addEventListener('pointerup', endTouch);
+touchLayer.addEventListener('pointercancel', endTouch);
+touchLayer.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // If browser or embedded host blocked native Fullscreen API, engage CSS Expanded View
-  // and display a helpful tip so the button always gives immediate full-bleed feedback!
-  if (!getFullscreenElement()) {
-    expandedView = true;
-    state.callout = {
-      text: 'EXPANDED VIEW ACTIVE',
-      subtext: isLowPowerDevice()
-        ? 'TIP: MENU → ADD TO HOME SCREEN HIDES BROWSER BAR'
-        : 'FULL-WIDTH CABINET MODE (ESC TO EXIT)',
-      timer: 4.0,
-    };
-  }
+const launchBtn = $('launch');
+launchBtn.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  audio.unlock();
+  try { launchBtn.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+  touch.plunge = true;
+});
+const endLaunch = () => { touch.plunge = false; };
+launchBtn.addEventListener('pointerup', endLaunch);
+launchBtn.addEventListener('pointercancel', endLaunch);
+$('nudge').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); doNudge(0); });
 
-  updateFullscreenButton();
-  handleResize();
-  setTimeout(handleResize, 80);
+function doNudge(dir) {
+  if (!game || game.phase !== 'play' || paused) return;
+  game.nudge(dir || (Math.random() < 0.5 ? -1 : 1));
+  rumble(0.5, 0.5, 120);
 }
 
-if (fullscreenBtn) {
-  fullscreenBtn.addEventListener('click', toggleFullscreen);
-  document.addEventListener('fullscreenchange', () => {
-    if (!getFullscreenElement()) expandedView = false;
-    updateFullscreenButton();
-    handleResize();
-    setTimeout(handleResize, 80);
-  });
-  document.addEventListener('webkitfullscreenchange', () => {
-    if (!getFullscreenElement()) expandedView = false;
-    updateFullscreenButton();
-    handleResize();
-    setTimeout(handleResize, 80);
-  });
+// gamepad (PS5 DualSense / standard mapping)
+let padName = '';
+function pollPad() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  let p = null;
+  for (const g of pads) if (g && g.connected) { p = g; break; }
+  if (!p) {
+    if (padName) { padName = ''; $('padBadge').hidden = true; }
+    pad.left = pad.right = pad.plunge = false;
+    return null;
+  }
+  if (padName !== p.id) {
+    padName = p.id;
+    $('padBadge').hidden = false;
+    $('padBadge').textContent = /dualsense|054c|wireless controller|ps5/i.test(p.id) ? '🎮 PS5' : '🎮';
+  }
+  const b = (i) => !!(p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.3));
+  pad.left = b(4) || b(6);
+  pad.right = b(5) || b(7);
+  pad.plunge = b(0) || b(13) || (p.axes[1] || 0) > 0.6;
+  const edge = (i) => b(i) && !pad.prev[i];
+  if (edge(3) || edge(12)) { audio.unlock(); doNudge(0); }
+  if (edge(9)) togglePause();
+  if (edge(0) && (game.phase === 'attract' || game.phase === 'gameover') && !overlayOpen()) { audio.unlock(); startGame(); }
+  for (const i of [0, 3, 9, 12]) pad.prev[i] = b(i);
+  return p;
+}
+function rumble(weak, strong, ms) {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const g of pads) {
+    if (g && g.vibrationActuator && g.vibrationActuator.playEffect) {
+      g.vibrationActuator.playEffect('dual-rumble', { duration: ms, weakMagnitude: weak, strongMagnitude: strong }).catch(() => {});
+    }
+  }
 }
 
-muteBtn.addEventListener('click', () => {
-  const muted = audio.setMuted(!audio.muted);
-  muteBtn.textContent = muted ? '🔇' : '🔊';
-  if (!muted) audio.unlock();
+// ---------------------------------------------------------------- UI buttons
+function overlayOpen() {
+  return !$('menu').hidden || !$('pauseMenu').hidden || !$('gameOver').hidden;
+}
+function toggleMute() {
+  settings.muted = !settings.muted;
+  audio.setMuted(settings.muted);
+  $('muteBtn').textContent = settings.muted ? '🔇' : '🔊';
+  $('muteBtn').setAttribute('aria-pressed', String(settings.muted));
+  saveSettings();
+}
+function toggleCinema() {
+  settings.cinema = !settings.cinema;
+  director.setEnabled(settings.cinema);
+  $('cinemaBtn').classList.toggle('off', !settings.cinema);
+  $('cinemaBtn').setAttribute('aria-pressed', String(settings.cinema));
+  flashToast(settings.cinema ? 'Cinematic camera ON' : 'Cinematic camera OFF');
+  saveSettings();
+}
+function toggleFullscreen() {
+  const d = document;
+  if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+  else {
+    const el = d.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (req) req.call(el, { navigationUI: 'hide' });
+  }
+}
+function togglePause(force) {
+  if (!game || (game.phase !== 'play' && game.phase !== 'drained')) return;
+  paused = force ?? !paused;
+  $('pauseMenu').hidden = !paused;
+  if (paused) {
+    audio.suspend();
+    $('rules').innerHTML = rulesHtml(game.theme);
+  } else audio.resume();
+}
+let toastT = 0;
+function flashToast(t) {
+  const el = $('toast');
+  el.textContent = t;
+  el.classList.add('show');
+  toastT = 1.6;
+}
+
+$('muteBtn').addEventListener('click', toggleMute);
+$('cinemaBtn').addEventListener('click', toggleCinema);
+$('fsBtn').addEventListener('click', toggleFullscreen);
+$('pauseBtn').addEventListener('click', () => togglePause());
+$('resumeBtn').addEventListener('click', () => togglePause(false));
+$('restartBtn').addEventListener('click', () => { togglePause(false); startGame(); });
+$('menuBtn').addEventListener('click', () => { togglePause(false); showMenu(); });
+$('againBtn').addEventListener('click', () => { $('gameOver').hidden = true; startGame(); });
+$('tablesBtn').addEventListener('click', () => { $('gameOver').hidden = true; showMenu(); });
+$('playBtn').addEventListener('click', () => { audio.unlock(); startGame(); });
+if (!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) $('fsBtn').hidden = true;
+$('muteBtn').textContent = settings.muted ? '🔇' : '🔊';
+$('cinemaBtn').classList.toggle('off', !settings.cinema);
+audio.setMuted(settings.muted);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (game && game.phase === 'play' && !paused) togglePause(true);
+    audio.suspend();
+  } else if (!paused) audio.resume();
 });
 
-saveScoreBtn.addEventListener('click', () => {
-  const machineName = getMachineById(selectedMachineId).name;
-  highScores = saveHighScore(highScores, initialsInput.value, state.score, window.localStorage, machineName);
-  newHighScoreBox.classList.add('hidden');
-  renderLeaderboards();
-});
-
-window.addEventListener('resize', handleResize);
-
-function gameLoop(timestamp) {
-  if (!lastFrameTime) lastFrameTime = timestamp;
-  const rawMs = timestamp - lastFrameTime;
-  const realDt = Math.min(0.05, Math.max(0, rawMs / 1000));
-  lastFrameTime = timestamp;
-
-  // Auto-governor: if a Fire Tablet or low-power device averages >26ms/frame in Auto mode,
-  // step down graphics tier automatically so physics stays buttery!
-  if (
-    qualityPref === 'auto' &&
-    renderer3d &&
-    !paused &&
-    state.phase === 'playing' &&
-    rawMs > 0 &&
-    rawMs < 150
-  ) {
-    perfMonitor.avgMs = perfMonitor.avgMs * 0.92 + rawMs * 0.08;
-    if (perfMonitor.avgMs > 30 && renderer3d.qualityProfile.id !== 'fast') {
-      perfMonitor.slowFrames += 1;
-      if (perfMonitor.slowFrames >= 60) {
-        perfMonitor.slowFrames = 0;
-        const stepTo = renderer3d.qualityProfile.id === 'high' ? 'balanced' : 'fast';
-        renderer3d.setQualityMode(stepTo);
-        perfMonitor.autoDowngraded = true;
-        updateQualityButton();
-      }
-    } else {
-      perfMonitor.slowFrames = Math.max(0, perfMonitor.slowFrames - 1);
-    }
-  }
-
-  const padState = gamepad.poll();
-  padBadge.classList.toggle('hidden', !padState.connected);
-  if (padState.connected) {
-    padBadge.textContent = padState.isDualSense ? '🎮 PS5' : '🎮 PAD';
-    if (state.phase === 'ready') {
-      if (padState.prevTableJustPressed || padState.nextTableJustPressed) {
-        const idx = MACHINES.findIndex((m) => m.id === selectedMachineId);
-        const delta = padState.nextTableJustPressed ? 1 : -1;
-        const nextIdx = (idx + delta + MACHINES.length) % MACHINES.length;
-        selectMachine(MACHINES[nextIdx].id);
-      } else if (padState.startJustPressed) {
-        beginGame();
-      }
-    } else if (state.phase === 'gameover' && padState.startJustPressed) {
-      beginGame();
-    } else {
-      if (padState.pauseJustPressed) {
-        togglePause();
-      }
-      if (padState.nudgeJustPressed && !paused) {
-        audio.unlock();
-        triggerNudge(state, padState.nudgeDirX, -1);
-        audio.handleEvents(state.events);
-      }
-    }
-  }
-
-  const combined = getCombinedInput(padState);
-  inputSources.latchLeftTimer = Math.max(0, inputSources.latchLeftTimer - realDt);
-  inputSources.latchRightTimer = Math.max(0, inputSources.latchRightTimer - realDt);
-  if (inputSources.latchPlungerFrames > 0) {
-    inputSources.latchPlungerFrames -= 1;
-  }
-
-  if (!paused) {
-    const launchEvents = stepLaunchMinigame(state, combined, realDt);
-    audio.handleEvents(launchEvents);
-    for (const ev of launchEvents) {
-      if (ev.type === 'cinematic' && cinematics.trigger(ev)) {
-        audio.handleEvents([{ type: 'cinematic' }]);
-      }
-    }
-  }
-
-  const cinemaFrame = paused ? null : cinematics.update(realDt, state);
-  const timeScale = cinemaFrame ? cinemaFrame.timeScale : 1.0;
-
-  let renderAlpha = 1;
-  if (!paused && timeScale > 0) {
-    const profile = renderer3d ? renderer3d.qualityProfile : { substeps: 6, trailLen: 8 };
-    const stepOpts = { substeps: profile.substeps, trailLen: profile.trailLen };
-
-    physicsAccum = Math.min(FIXED_DT * 4, physicsAccum + realDt * timeScale);
-    while (physicsAccum >= FIXED_DT) {
-      stepGame(state, combined, FIXED_DT, Math.random, stepOpts);
-      physicsAccum -= FIXED_DT;
-      if (state.events.length > 0) {
-        audio.handleEvents(state.events);
-        for (const ev of state.events) {
-          if (ev.type === 'cinematic' && cinematics.trigger(ev)) {
-            if (
-              ev.kind !== 'kickback_save' &&
-              ev.kind !== 'spinner_rip' &&
-              ev.kind !== 'toy_smash' &&
-              ev.kind !== 'upper_deck_drop'
-            ) {
-              audio.handleEvents([{ type: 'cinematic' }]);
-            }
-          }
-        }
-      }
-    }
-    renderAlpha = Math.max(0, Math.min(1, physicsAccum / FIXED_DT));
-  }
-
-  if (renderer3d) {
-    renderer3d.render(state, cinemaFrame, renderAlpha);
-  } else if (ctx2d) {
-    renderPinballTable(ctx2d, state);
-  }
-
-  updateHud(combined, cinemaFrame);
-  requestAnimationFrame(gameLoop);
+function rulesHtml(theme) {
+  const m = theme.missions.map((x) => `<li><b>${x.name}</b> — ${x.desc}</li>`).join('');
+  const wiz = theme.levelUp
+    ? `<p><b>LEVEL UP:</b> finish all three missions, then shoot the ${theme.vault}. The grid transforms into a three-table mega machine: 50 seconds of 3× scoring with extra flippers and balls. Every ball you have when it ends is fired back onto the reset table as a multiball.</p>`
+    : `<p><b>${theme.wizard}:</b> finish all three missions, then shoot the ${theme.vault} for 4-ball wizard multiball.</p>`;
+  return `
+    <p><b>Lock &amp; multiball:</b> make 2 ramps to light lock, open the ${theme.vault} (${theme.id === 'pirate' ? 'hit the ghost galleon 3×' : 'knock down the drop targets'}) and shoot it. Three locks start ${theme.multiball}. Jackpots on ramps and loop; then a super jackpot at the vault.</p>
+    <p><b>Missions:</b> complete the 3 targets on the right to light a mission at the ${theme.vault}.</p>
+    <ul>${m}</ul>
+    ${wiz}
+    <p><b>Lanes:</b> light all 3 top lanes to raise the bonus multiplier and relight the kickback. Flip to rotate the lit lanes. Hit the blinking lane off the plunger for a skill shot.</p>
+    <p><b>Combos:</b> chain ramps and the loop within 4 seconds.</p>
+    <p class="fine">Every ramp and the vault feed an inlane, and the camera only goes cinematic while the ball is safely on a rail or in the vault.</p>`;
 }
 
-handleResize();
-updateQualityButton();
-buildMachineSelector();
-renderLeaderboards();
-requestAnimationFrame(gameLoop);
+// ---------------------------------------------------------------- menu / game flow
+function buildMenu() {
+  const grid = $('tables');
+  grid.innerHTML = '';
+  for (const id of TABLE_ORDER) {
+    const t = THEMES[id];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'table-card';
+    b.dataset.id = id;
+    b.style.setProperty('--c1', t.colors.primary);
+    b.style.setProperty('--c2', t.colors.secondary);
+    const best = topScores(id)[0];
+    b.innerHTML = `<span class="tc-name">${t.name}</span><span class="tc-tag">${t.tagline}</span>${t.levelUp ? '<span class="tc-badge">LEVEL UP mode</span>' : ''}<span class="tc-best">${best ? `Best ${fmt(best.score)} · ${best.name}` : 'No scores yet'}</span>`;
+    b.setAttribute('aria-pressed', String(id === settings.table));
+    b.addEventListener('click', () => {
+      audio.unlock();
+      if (id !== game.tableId) newGame(id);
+      for (const c of grid.children) c.setAttribute('aria-pressed', String(c.dataset.id === id));
+    });
+    b.addEventListener('dblclick', () => startGame());
+    grid.appendChild(b);
+  }
+}
+function showMenu() {
+  if (game.phase === 'play' || game.phase === 'drained') {
+    game.phase = 'attract';
+  }
+  buildMenu();
+  $('menu').hidden = false;
+  audio.setIntensity(0);
+}
+function startGame() {
+  audio.unlock();
+  $('menu').hidden = true;
+  $('gameOver').hidden = true;
+  if (game.phase !== 'attract' && game.phase !== 'gameover') newGame(game.tableId);
+  game.startGame();
+  director.reset();
+  dmd.clear();
+  audio.startMusic();
+  audio.setIntensity(1);
+  paused = false;
+}
+function renderAttractScores() {
+  const list = topScores(game.tableId);
+  $('menuScores').innerHTML = list.length ? list.map((s) => `<li><span>${escapeHtml(s.name)}</span><b>${fmt(s.score)}</b></li>`).join('') : '<li class="empty">Be the first on the board</li>';
+}
+const fmt = (n) => n.toLocaleString();
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function showGameOver() {
+  const s = game.score;
+  $('finalScore').textContent = fmt(s);
+  const st = game.stats;
+  $('finalStats').innerHTML = [
+    ['Ramps', st.ramps], ['Loops', st.loops], ['Jackpots', st.jackpots], ['Missions', st.missions], ['Best combo', st.bestCombo], ['Level ups', st.levelUps || 0],
+  ].filter(([k, v]) => v || k === 'Ramps').map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+  const list = topScores(game.tableId);
+  const qualifies = s > 0 && (list.length < 5 || s > list[list.length - 1].score);
+  $('entry').hidden = !qualifies;
+  const done = () => {
+    $('entry').hidden = true;
+    renderBoard();
+  };
+  const renderBoard = () => {
+    $('board').innerHTML = topScores(game.tableId).map((x) => `<li><span>${escapeHtml(x.name)}</span><b>${fmt(x.score)}</b></li>`).join('') || '<li class="empty">—</li>';
+  };
+  $('saveBtn').onclick = () => {
+    const name = ($('initials').value || 'AAA').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'AAA';
+    saveScore(game.tableId, name, s);
+    done();
+  };
+  renderBoard();
+  $('gameOver').hidden = false;
+  if (qualifies) setTimeout(() => $('initials').focus(), 50);
+}
+
+// ---------------------------------------------------------------- popups
+const popLayer = $('pops');
+const pv = new THREE.Vector3();
+function popup(e) {
+  if (popLayer.childElementCount > 7) return;
+  toWorld(e.x, e.y, 40, pv).project(camera);
+  if (pv.z > 1) return;
+  const el = document.createElement('div');
+  const big = e.points >= 100000;
+  el.className = `pop${big ? ' big' : ''}`;
+  el.textContent = e.label ? `${e.label} ${shortNum(e.points)}` : shortNum(e.points);
+  el.style.left = `${((pv.x + 1) / 2) * 100}%`;
+  el.style.top = `${((1 - pv.y) / 2) * 100}%`;
+  popLayer.appendChild(el);
+  setTimeout(() => el.remove(), 1100);
+}
+function shortNum(n) {
+  if (n >= 1e6) return `${+(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}K`;
+  return String(n);
+}
+
+// ---------------------------------------------------------------- main loop
+let last = performance.now();
+let acc = 0;
+let timeScale = 1;
+let fpsT = 0, fpsN = 0, slowSecs = 0;
+const rb = [];
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const realDt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  pollPad();
+
+  if (!paused && game) {
+    const inLane = game.world.balls.some((b) => ballInShooterLane(game.world, b) && b.y < 90);
+    const left = keys.left || touch.left.size > 0 || pad.left;
+    const right = keys.right || touch.right.size > 0 || pad.right;
+    const plunge = keys.plunge || touch.plunge || pad.plunge;
+    game.setInput({ left, right, plunge });
+    launchBtn.classList.toggle('show', inLane && game.phase === 'play' && !game.levelUp);
+
+    // fixed-step simulation, dilated by the director's time scale
+    acc += realDt * timeScale;
+    let steps = 0;
+    let simDt = 0;
+    while (acc >= PHYS.DT && steps < 14) {
+      game.step(PHYS.DT);
+      acc -= PHYS.DT;
+      simDt += PHYS.DT;
+      steps += 1;
+    }
+    if (steps >= 14) acc = 0;
+    handleEvents();
+
+    const out = director.update(realDt, game);
+    timeScale = out.timeScale;
+    view.update(game, simDt, realDt);
+    post.params.flash = out.flash;
+    post.params.flashColor.copy(out.flashColor);
+    post.params.aberration = out.aberration;
+    post.params.letterbox = 0;
+    setLetterbox(out.letterbox, out.caption);
+    audio.update(game.renderBalls(rb), timeScale);
+    updateHud(realDt);
+  }
+  post.render(view.scene, camera);
+
+  if (toastT > 0) {
+    toastT -= realDt;
+    if (toastT <= 0) $('toast').classList.remove('show');
+  }
+
+  // adaptive resolution: if we can't hold ~45fps, trade pixels for frames
+  fpsT += realDt;
+  fpsN += 1;
+  if (fpsT >= 1) {
+    const fps = fpsN / fpsT;
+    slowSecs = fps < 45 ? slowSecs + 1 : 0;
+    if (slowSecs >= 3 && dpr > 1) {
+      dpr = Math.max(1, dpr - 0.25);
+      resize();
+      slowSecs = 0;
+    }
+    fpsT = 0;
+    fpsN = 0;
+  }
+}
+
+function handleEvents() {
+  for (const e of game.events) {
+    view.onEvent(e);
+    director.onEvent(e, game);
+    audio.onEvent(e);
+    switch (e.type) {
+      case 'score':
+        if (e.points >= 5000 || e.label) popup(e);
+        break;
+      case 'flip':
+        if (e.up) rumble(0.15, 0, 40);
+        break;
+      case 'bumper': rumble(0.3, 0.2, 60); break;
+      case 'sling': rumble(0.25, 0.1, 45); break;
+      case 'kickback': rumble(0.4, 0.8, 120); break;
+      case 'jackpot': case 'superJackpot': case 'missionComplete': rumble(0.6, 1, 260); break;
+      case 'levelUp':
+        if (e.phase === 'build') rumble(0.7, 1, 900);
+        else if (e.phase === 'done') rumble(0.6, 0.9, 350);
+        else if (e.phase === 'bonus' && window.innerHeight > window.innerWidth * 1.2) flashToast('Tip: turn sideways for the big view');
+        break;
+      case 'tilt': rumble(0.2, 1, 500); break;
+      case 'multiballStart': audio.setIntensity(e.kind === 'wizard' ? 3 : 2); break;
+      case 'multiballEnd': audio.setIntensity(1); break;
+      case 'missionStart': audio.setIntensity(2); break;
+      case 'missionComplete': case 'missionFail': if (!game.multiball) audio.setIntensity(1); break;
+      case 'gameOver': audio.setIntensity(0); setTimeout(showGameOver, 1800); break;
+      default: break;
+    }
+  }
+  game.events.length = 0;
+  for (const m of game.msgs) dmd.push(m);
+  game.msgs.length = 0;
+}
+
+let lbCur = 0;
+function setLetterbox(k, caption) {
+  if (Math.abs(k - lbCur) > 0.003) {
+    lbCur = k;
+    document.documentElement.style.setProperty('--lb', k.toFixed(3));
+  }
+  const cap = $('caption');
+  if (caption && caption.title) {
+    if (cap.dataset.title !== caption.title) {
+      cap.dataset.title = caption.title;
+      $('capTitle').textContent = caption.title;
+      $('capSub').textContent = caption.sub || '';
+      cap.classList.remove('show');
+      void cap.offsetWidth;
+      cap.className = `caption show ${caption.kind || ''}`;
+    }
+  } else if (cap.dataset.title) {
+    cap.dataset.title = '';
+    cap.classList.remove('show');
+  }
+}
+
+function updateHud(dt) {
+  const g = game;
+  let left = '', right = '', center = '';
+  if (g.phase === 'play' || g.phase === 'drained') {
+    left = `BALL ${g.ball}${g.extraBalls ? '+' : ''}`;
+    right = g.bonusX > 1 ? `${g.bonusX}X` : '';
+    if (g.levelUp && g.levelUp.phase === 'bonus') center = `LEVEL UP  ${Math.ceil(g.levelUp.dur - g.levelUp.t)}`;
+    else if (g.mission) center = `${g.mission.name} ${Math.ceil(g.mission.timer)}`;
+    else if (g.multiball) center = 'MULTIBALL';
+    else if (g.wizardLit) center = `${g.theme.wizard} LIT`;
+  } else {
+    left = 'PRESS START';
+    right = g.phase === 'gameover' ? 'GAME OVER' : 'FREE PLAY';
+  }
+  dmd.update(dt, { score: g.score, left, right, center });
+
+  // LEVEL UP bonus clock
+  const lu = g.levelUp;
+  const clock = $('luClock');
+  if (lu && lu.phase === 'bonus') {
+    const left = Math.max(0, lu.dur - lu.t);
+    clock.hidden = false;
+    clock.querySelector('b').textContent = Math.ceil(left);
+    clock.style.setProperty('--p', (left / LEVELUP.bonus).toFixed(3));
+    clock.classList.toggle('hurry', left < 10);
+  } else clock.hidden = true;
+}
+
+// ---------------------------------------------------------------- boot
+newGame(THEMES[settings.table] ? settings.table : 'cyber');
+resize();
+buildMenu();
+if (demo === 'levelup') {
+  $('menu').hidden = true;
+  $('demoHint').hidden = false;
+  $('demoHint').addEventListener('click', () => {
+    $('demoHint').hidden = true;
+    startGame();
+  });
+}
+document.body.classList.add('ready');
+requestAnimationFrame(frame);
+
+// expose for debugging in the console / automated checks
+window.pinball = { get game() { return game; }, director, audio, startGame };
