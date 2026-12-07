@@ -19,3 +19,4 @@ Desktop.ini
 
 # clasp project binding (per-account script id)
 .clasp.json
+scripts/.smoke/
