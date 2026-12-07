@@ -389,6 +389,16 @@ kbd { font: 700 11px/1 ui-monospace, monospace; padding: 2px 5px; border-radius:
 .play-row { display: grid; gap: 8px; justify-items: center; }
 .tut-opt { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
 .tut-opt input { width: 18px; height: 18px; accent-color: var(--accent); }
+.tut-opt.gp-focus { border-radius: 8px; padding: 2px 6px; }
+
+/* Graphics: trade looks for frame rate */
+.gfx-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px; margin: 4px 0 12px; font-size: 13px; }
+.gfx-label { color: var(--muted); font-weight: 600; }
+.gfx-opt { display: inline-flex; border: 1px solid var(--card-border); border-radius: 999px; padding: 2px; background: color-mix(in srgb, var(--text) 5%, transparent); }
+.gfx-opt button { appearance: none; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; padding: 6px 11px; border-radius: 999px; cursor: pointer; min-height: 32px; }
+.gfx-opt button[aria-pressed="true"] { background: var(--accent); color: #04121a; font-weight: 700; }
+.gfx-meta { flex-basis: 100%; text-align: center; color: var(--muted); font-size: 12px; min-height: 1.2em; font-variant-numeric: tabular-nums; }
+@media (max-width: 380px) { .gfx-opt button { padding: 6px 8px; } }
 
 .tutorial { position: absolute; inset: 0; z-index: 8; pointer-events: none; }
 .tut-pins { position: absolute; inset: 0; }
@@ -488,3 +498,47 @@ kbd { font: 700 11px/1 ui-monospace, monospace; padding: 2px 5px; border-radius:
 @media (min-aspect-ratio: 1/1) {
   .tut-peek { left: calc(min(34%, 380px) + 24px); }
 }
+
+/* Gamepad controller focus highlight */
+.table-card.gp-focus,
+.primary.gp-focus,
+.secondary.gp-focus,
+.link.gp-focus,
+.chip.gp-focus,
+.icon.gp-focus,
+.gfx-opt button.gp-focus,
+.tut-opt.gp-focus,
+.tut-row button.gp-focus,
+.demo-hint.gp-focus {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--accent) 28%, transparent),
+    0 8px 20px rgba(0, 0, 0, 0.25);
+}
+
+@media (prefers-color-scheme: light) {
+  .table-card.gp-focus,
+  .primary.gp-focus,
+  .secondary.gp-focus,
+  .link.gp-focus,
+  .chip.gp-focus,
+  .icon.gp-focus,
+  .gfx-opt button.gp-focus,
+  .tut-opt.gp-focus,
+  .tut-row button.gp-focus {
+    outline-color: #0284c7;
+    box-shadow:
+      0 0 0 6px rgba(2, 132, 199, 0.22),
+      0 8px 20px rgba(2, 6, 23, 0.16);
+  }
+}
+
+.table-card.gp-focus {
+  transform: translateY(-2px);
+}
+
+.gp-pressed {
+  transform: scale(0.97) !important;
+}
+.gfx-now:not(:empty) + .gfx-fps:not(:empty)::before { content: '· '; }

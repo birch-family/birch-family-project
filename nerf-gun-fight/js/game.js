@@ -52,6 +52,7 @@
       this.resize();
       this.bindUI();
       this.bindInput();
+      this.initMenuNav();
       if (window.NERF.TouchControls) this.touch = new window.NERF.TouchControls(this);
 
       this.lastTime = performance.now();
@@ -283,6 +284,60 @@
       }
     }
 
+    initMenuNav() {
+      if (!window.BirchGamepadNav || !window.BirchGamepadNav.createGamepadMenuNav) return;
+      this.menuNav = window.BirchGamepadNav.createGamepadMenuNav({
+        autoPoll: false,
+        isActive: () => this.state !== 'playing',
+        getItems: () => {
+          if (this.state === 'menu') {
+            return Array.from(
+              document.querySelectorAll('#startScreen .hub-back-link, #startScreen .pill, #startScreen #startBtn')
+            );
+          }
+          if (this.state === 'paused') {
+            return Array.from(document.querySelectorAll('#pauseScreen button'));
+          }
+          if (this.state === 'gameover') {
+            return Array.from(document.querySelectorAll('#gameOverScreen button'));
+          }
+          return [];
+        },
+        getInitialItem: (items) => {
+          if (this.state === 'menu') {
+            return document.querySelector('#modeOptions .pill.active') || items[0] || null;
+          }
+          if (this.state === 'paused') {
+            return document.getElementById('resumeBtn') || items[0] || null;
+          }
+          if (this.state === 'gameover') {
+            return document.getElementById('playAgainBtn') || items[0] || null;
+          }
+          return items[0] || null;
+        },
+        wrapRow: true,
+        wrapColumn: true,
+        onBack: () => {
+          if (this.state === 'paused') {
+            this.togglePause(false);
+          } else if (this.state === 'gameover') {
+            this.showMenu();
+          }
+        },
+        onStart: () => {
+          if (this.state === 'menu' || this.state === 'gameover') {
+            this.startMatch();
+          } else if (this.state === 'paused') {
+            this.togglePause(false);
+          }
+        },
+        onConnectionChange: (info) => {
+          this.updateGamepadBadge(info);
+          this.syncCursorAndPadUI();
+        },
+      });
+    }
+
     showMenu() {
       this.state = 'menu';
       this.syncCursorAndPadUI();
@@ -290,6 +345,10 @@
       document.getElementById('pauseScreen').classList.add('hidden');
       document.getElementById('gameOverScreen').classList.add('hidden');
       document.getElementById('startScreen').classList.remove('hidden');
+      if (this.menuNav) {
+        this.menuNav.consumeCurrentButtons();
+        this.menuNav.refresh(true);
+      }
     }
 
     togglePause(forceState) {
@@ -299,9 +358,14 @@
         this.state = 'paused';
         this.mouseDown = false;
         pauseEl.classList.remove('hidden');
+        if (this.menuNav) {
+          this.menuNav.consumeCurrentButtons();
+          this.menuNav.refresh(true);
+        }
       } else if (!shouldPause && this.state === 'paused') {
         this.state = 'playing';
         pauseEl.classList.add('hidden');
+        if (this.menuNav) this.menuNav.clearFocus();
       }
       this.syncCursorAndPadUI();
     }
@@ -520,8 +584,9 @@
       const hudBadge = document.getElementById('hudPadBadge');
       if (info) {
         const label = info.isDualSense ? 'PS5 DualSense Connected' : 'Controller Connected';
+        const confirmBtn = info.isDualSense ? '✕' : 'A';
         if (menuBar) {
-          menuBar.textContent = `🎮 ${label} — ✕ Launch • L-Stick Move • R-Stick Aim • R2 Shoot • ○ Roll`;
+          menuBar.textContent = `🎮 ${label} — D-Pad/Stick Move • ${confirmBtn} Select • Options Launch`;
           menuBar.classList.add('connected');
         }
         if (hudBadge) {
@@ -540,6 +605,26 @@
     }
 
     handleGamepadFrame() {
+      if (!this.menuNav && window.BirchGamepadNav) {
+        this.initMenuNav();
+      }
+
+      if (this.state !== 'playing') {
+        if (this.menuNav) {
+          this.menuNav.step(performance.now());
+        }
+        // Keep combat gamepad button edge state synced while in menus so buttons
+        // pressed to start/resume don't bleed into the first playing frame.
+        if (this.gamepad) {
+          this.padInput = this.gamepad.poll();
+        }
+        return;
+      }
+
+      if (this.menuNav) {
+        this.menuNav.step(performance.now());
+      }
+
       if (!this.gamepad || this.inputMode === 'mouse') {
         this.padInput = null;
         return;
@@ -569,39 +654,6 @@
       }
 
       const jp = gp.justPressed;
-
-      if (this.state === 'menu') {
-        if (jp.cross || jp.options) {
-          this.startMatch();
-        } else if (jp.dpadLeft || jp.dpadRight) {
-          const modes = ['squad', 'ffa', 'waves'];
-          const nextIdx = (modes.indexOf(this.selectedMode) + (jp.dpadRight ? 1 : 2)) % modes.length;
-          this.selectedMode = modes[nextIdx];
-          document.querySelectorAll('#modeOptions .pill').forEach((b) => {
-            b.classList.toggle('active', b.dataset.mode === this.selectedMode);
-          });
-        } else if (jp.dpadUp || jp.dpadDown) {
-          const maps = ['livingroom', 'backyard', 'warehouse'];
-          const nextIdx = (maps.indexOf(this.selectedMap) + (jp.dpadDown ? 1 : 2)) % maps.length;
-          this.selectedMap = maps[nextIdx];
-          document.querySelectorAll('#mapOptions .pill').forEach((b) => {
-            b.classList.toggle('active', b.dataset.map === this.selectedMap);
-          });
-        }
-        return;
-      }
-
-      if (this.state === 'paused') {
-        if (jp.options || jp.cross) this.togglePause(false);
-        else if (jp.circle) this.showMenu();
-        return;
-      }
-
-      if (this.state === 'gameover') {
-        if (jp.cross || jp.options) this.startMatch();
-        else if (jp.circle) this.showMenu();
-        return;
-      }
 
       if (this.state === 'playing') {
         if (jp.options) {
@@ -1075,6 +1127,10 @@
 
       document.getElementById('hud').classList.add('hidden');
       document.getElementById('gameOverScreen').classList.remove('hidden');
+      if (this.menuNav) {
+        this.menuNav.consumeCurrentButtons();
+        this.menuNav.refresh(true);
+      }
     }
 
     loop(now) {

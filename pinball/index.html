@@ -76,12 +76,22 @@
               <span><kbd>Space</kbd> plunger</span>
               <span><kbd>↑</kbd> nudge</span>
               <span>Touch: left / right half</span>
-              <span>PS5: L2 / R2 · ✕ launch</span>
+              <span>PS5: L2 / R2 · D-Pad menu · ✕ select</span>
             </div>
+          </div>
+          <div class="gfx-row" role="group" aria-label="Graphics">
+            <span class="gfx-label">Graphics</span>
+            <div class="gfx-opt">
+              <button type="button" data-gfx="auto" title="Adjusts itself to keep the game smooth">Auto</button>
+              <button type="button" data-gfx="smooth" title="Fastest: fewer pixels, softer glow">Smooth</button>
+              <button type="button" data-gfx="balanced" title="Middle ground">Balanced</button>
+              <button type="button" data-gfx="sharp" title="Best looking: full resolution and glow">Sharp</button>
+            </div>
+            <span class="gfx-meta"><span class="gfx-now"></span> <span class="gfx-fps"></span></span>
           </div>
           <div class="play-row">
             <button id="playBtn" class="primary" type="button">Play</button>
-            <label class="tut-opt"><input id="tutOpt" type="checkbox"> Show bonus tutorial</label>
+            <label id="tutOptLabel" class="tut-opt"><input id="tutOpt" type="checkbox"> Show bonus tutorial</label>
           </div>
         </div>
       </section>
@@ -90,6 +100,16 @@
         <div class="card">
           <h2>Paused</h2>
           <div id="rules" class="rules"></div>
+          <div class="gfx-row" role="group" aria-label="Graphics">
+            <span class="gfx-label">Graphics</span>
+            <div class="gfx-opt">
+              <button type="button" data-gfx="auto" title="Adjusts itself to keep the game smooth">Auto</button>
+              <button type="button" data-gfx="smooth" title="Fastest: fewer pixels, softer glow">Smooth</button>
+              <button type="button" data-gfx="balanced" title="Middle ground">Balanced</button>
+              <button type="button" data-gfx="sharp" title="Best looking: full resolution and glow">Sharp</button>
+            </div>
+            <span class="gfx-meta"><span class="gfx-now"></span> <span class="gfx-fps"></span></span>
+          </div>
           <div class="row">
             <button id="resumeBtn" class="primary" type="button">Resume</button>
             <button id="restartBtn" class="secondary" type="button">Restart</button>

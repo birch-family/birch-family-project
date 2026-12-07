@@ -153,6 +153,49 @@ body {
   background: var(--berry-soft);
 }
 
+.pill-btn-pad {
+  display: inline-flex;
+  align-items: center;
+  border-color: var(--gold);
+  background: var(--gold-soft);
+  color: var(--text);
+  cursor: default;
+}
+
+.pill-btn-pad[hidden] {
+  display: none;
+}
+
+/* Gamepad controller focus highlight */
+.btn.gp-focus,
+.option-card.gp-focus,
+.back-link.gp-focus,
+.pill-btn.gp-focus {
+  outline: 3px solid var(--gold);
+  outline-offset: 3px;
+  box-shadow:
+    0 0 0 5px rgba(198, 151, 44, 0.28),
+    0 8px 20px rgba(0, 0, 0, 0.16);
+}
+
+.option-card.gp-focus {
+  border-color: var(--plum);
+  background: var(--plum-soft);
+  transform: translateY(-2px);
+}
+
+.char-card:has(.gp-focus) {
+  border-color: var(--gold);
+  transform: translateY(-3px);
+  box-shadow:
+    0 12px 26px rgba(198, 151, 44, 0.2),
+    0 0 0 2px rgba(198, 151, 44, 0.35);
+}
+
+.gp-pressed {
+  transform: scale(0.97) !important;
+}
+
 .game-shell {
   padding: 1.25rem 0 2.5rem;
 }

@@ -92,7 +92,8 @@ export class PostFX {
     const canHalf = renderer.capabilities.isWebGL2 && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
     this.type = canHalf ? THREE.HalfFloatType : THREE.UnsignedByteType;
     if (!canHalf) this.params.threshold = 0.82;
-    this.samples = renderer.capabilities.isWebGL2 ? Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 0) : 0;
+    this.maxSamples = renderer.capabilities.isWebGL2 ? Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 0) : 0;
+    this.samples = this.maxSamples;
 
     this.matBright = new THREE.ShaderMaterial({ vertexShader: FS_VERT, fragmentShader: BRIGHT_FRAG, uniforms: { tDiffuse: { value: null }, uThreshold: { value: 1 }, uTexel: { value: new THREE.Vector2() } }, depthTest: false, depthWrite: false });
     this.matBlur = new THREE.ShaderMaterial({ vertexShader: FS_VERT, fragmentShader: BLUR_FRAG, uniforms: { tDiffuse: { value: null }, uDir: { value: new THREE.Vector2() } }, depthTest: false, depthWrite: false });
@@ -110,9 +111,20 @@ export class PostFX {
     this.targets = null;
   }
 
+  /** Change the cost/look trade-off live: glow on/off, glow mip levels, MSAA samples. */
+  configure({ post = true, levels = 4, samples = 4 } = {}) {
+    this.enabled = post;
+    this.levels = levels;
+    this.samples = Math.min(samples, this.maxSamples);
+    this.matComp.uniforms.uLevels.value = levels;
+    // targets are rebuilt by the setSize() call that follows
+  }
+
   setSize(w, h) {
-    if (!this.enabled) return;
+    this.w = w;
+    this.h = h;
     this.dispose();
+    if (!this.enabled) return;
     const opts = { type: this.type, depthBuffer: false };
     this.rtScene = new THREE.WebGLRenderTarget(w, h, { type: this.type, samples: this.samples, depthBuffer: true });
     this.mips = [];

@@ -313,6 +313,14 @@ export class TableView {
     this.build();
   }
 
+  /** Clear one-shot effects so a kept view starts a new game clean. */
+  reset() {
+    this.flashK = 0;
+    this.landedPulse = 0;
+    this.rampPulse = {};
+    this.lampSmooth = {};
+  }
+
   dispose() {
     this.scene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
