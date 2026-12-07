@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#11151f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Roadster">
+  <title>Open Roadster</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <script>
+    if (!location.pathname.endsWith('/') && !location.pathname.endsWith('.html')) {
+      location.replace(location.pathname + '/' + location.search + location.hash);
+    }
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <canvas id="view" aria-label="Open Roadster driving view"></canvas>
+
+  <header class="hud">
+    <a href="../" class="chip hub" aria-label="Back to Birch Family Hub">‹ Hub</a>
+    <div class="score" aria-live="off"><span id="score">0</span><small>SMASH</small></div>
+    <div class="hud-actions">
+      <span id="padBadge" class="chip pad" hidden>🎮</span>
+      <button id="camBtn" class="chip" type="button" aria-label="Change camera (C)" title="Camera (C)">🎥</button>
+      <button id="muteBtn" class="chip" type="button" aria-label="Mute sound (M)" title="Sound (M)">🔊</button>
+      <button id="pauseBtn" class="chip" type="button" aria-label="Pause (P)" title="Pause (P)"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="3" y="2" width="3.5" height="12" rx="1" fill="currentColor"/><rect x="9.5" y="2" width="3.5" height="12" rx="1" fill="currentColor"/></svg></button>
+    </div>
+  </header>
+
+  <div class="gauges" aria-hidden="true">
+    <div class="speedo"><span id="speed">0</span><small>MPH</small></div>
+    <div class="fuel"><div class="fuel-track"><div id="fuelBar" class="fuel-bar"></div></div><small id="fuelLabel">JETS</small></div>
+  </div>
+
+  <div id="toast" class="toast" aria-live="polite"></div>
+
+  <div id="touch" class="touch" aria-hidden="true">
+    <div class="touch-left">
+      <button type="button" data-k="left" aria-label="Steer left">◀</button>
+      <button type="button" data-k="right" aria-label="Steer right">▶</button>
+    </div>
+    <div class="touch-right">
+      <button type="button" data-k="jet" class="t-jet" aria-label="Lift jets">JET</button>
+      <button type="button" data-k="boost" class="t-boost" aria-label="Booster">BOOST</button>
+      <button type="button" data-k="brake" class="t-brake" aria-label="Brake and reverse">BRAKE</button>
+      <button type="button" data-k="gas" class="t-gas" aria-label="Accelerate">GAS</button>
+    </div>
+  </div>
+
+  <section id="menu" class="overlay" aria-labelledby="title">
+    <div class="panel">
+      <p class="eyebrow">Birch Family Hub</p>
+      <h1 id="title">OPEN <span>ROADSTER</span></h1>
+      <p class="lede">Drive the jet-powered Roadster through the city and the countryside. Fly over buildings, or smash straight through them.</p>
+      <button id="playBtn" class="big" type="button">Drive!</button>
+
+      <div class="help">
+        <div class="help-touch">
+          <h2>Touch</h2>
+          <ul>
+            <li>◀ ▶ steer &nbsp; GAS go &nbsp; BRAKE brake / reverse</li>
+            <li>hold JET to fly &nbsp; hold BOOST to go fast</li>
+          </ul>
+        </div>
+        <div class="help-keys">
+          <h2>Keyboard</h2>
+          <ul>
+            <li><kbd>W</kbd> <kbd>↑</kbd> go &nbsp; <kbd>S</kbd> <kbd>↓</kbd> brake / reverse</li>
+            <li><kbd>A</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>→</kbd> steer</li>
+            <li><kbd>Space</kbd> lift jets (fly!) &nbsp; <kbd>Shift</kbd> booster</li>
+            <li><kbd>X</kbd> drift &nbsp; <kbd>R</kbd> flip back &nbsp; <kbd>C</kbd> camera &nbsp; <kbd>P</kbd> pause</li>
+          </ul>
+        </div>
+        <div>
+          <h2>Controller</h2>
+          <ul>
+            <li>R2 go &nbsp; L2 brake &nbsp; left stick steer</li>
+            <li>✕ lift jets &nbsp; □ or R1 booster &nbsp; ○ drift</li>
+            <li>△ flip back &nbsp; R3 camera &nbsp; Options pause</li>
+          </ul>
+        </div>
+      </div>
+      <p class="tip">Jets and booster share one tank. It refills when you let go. Hit things fast to break them: wood breaks easily, glass towers need real speed. Knock out most of a building's ground floor and the whole thing comes down.</p>
+
+      <div class="opts">
+        <div class="opt-row">
+          <span class="opt-label">Graphics</span>
+          <div class="gfx-opt" role="group" aria-label="Graphics">
+            <button type="button" data-gfx="auto">Auto</button>
+            <button type="button" data-gfx="smooth">Smooth</button>
+            <button type="button" data-gfx="balanced">Balanced</button>
+            <button type="button" data-gfx="sharp">Sharp</button>
+          </div>
+          <span class="gfx-now"></span> <span class="gfx-fps"></span>
+        </div>
+        <label class="check" id="fuelOptLabel"><input type="checkbox" class="fuel-opt"> Unlimited jet fuel</label>
+      </div>
+      <p class="best">Best smash score: <strong id="best">0</strong></p>
+    </div>
+  </section>
+
+  <section id="pauseMenu" class="overlay" hidden aria-labelledby="pausedTitle">
+    <div class="panel">
+      <h2 id="pausedTitle">Paused</h2>
+      <dl class="stats">
+        <div><dt>Smash score</dt><dd id="stScore">0</dd></div>
+        <div><dt>Things smashed</dt><dd id="stSmashed">0</dd></div>
+        <div><dt>Cars wrecked</dt><dd id="stWrecked">0</dd></div>
+        <div><dt>Buildings down</dt><dd id="stDown">0</dd></div>
+        <div><dt>Top speed</dt><dd id="stTop">0 mph</dd></div>
+        <div><dt>Longest flight</dt><dd id="stAir">0 s</dd></div>
+      </dl>
+      <div class="pause-actions">
+        <button id="resumeBtn" class="big" type="button">Keep driving</button>
+        <button id="recoverBtn" type="button">Flip car back over</button>
+        <button id="spawnBtn" type="button">Back to the start</button>
+        <button id="rebuildBtn" type="button">Rebuild the city</button>
+        <button id="quitBtn" type="button">Title screen</button>
+      </div>
+      <div class="opts">
+        <div class="opt-row">
+          <span class="opt-label">Graphics</span>
+          <div class="gfx-opt" role="group" aria-label="Graphics">
+            <button type="button" data-gfx="auto">Auto</button>
+            <button type="button" data-gfx="smooth">Smooth</button>
+            <button type="button" data-gfx="balanced">Balanced</button>
+            <button type="button" data-gfx="sharp">Sharp</button>
+          </div>
+          <span class="gfx-now"></span> <span class="gfx-fps"></span>
+        </div>
+        <label class="check" id="fuelOptLabel2"><input type="checkbox" class="fuel-opt"> Unlimited jet fuel</label>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
