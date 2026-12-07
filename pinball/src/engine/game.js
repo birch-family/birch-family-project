@@ -44,6 +44,7 @@ export const SCORE = {
 
 // LEVEL UP (each table's wizard mode, see levelup.js). Physics is frozen during the build and
 // collapse animations, so the camera can do anything it likes without a ball ever being loose.
+export const TILT = { warn: 2.4, limit: 3.6, decay: 1.1, gap: 0.22, endAfter: 7 };
 export const LEVELUP = { build: 4.8, bonus: 50, collapse: 3.4, wave2: 20, maxBalls: 6, relaunchSave: 10, mult: 3 };
 export { LU_STYLES };
 
@@ -100,7 +101,7 @@ export class Game {
     this.ballSave = 0;
     this.saveArmed = true;
     this.grace = 0;
-    this.tilt = { meter: 0, tilted: false };
+    this.tilt = { meter: 0, tilted: false, last: -10, t: 0 };
     this.pendingLaunches = [];
     this.vaultQueue = [];
     this.skill = { lane: 0, cycle: 0, active: false, window: 0 };
@@ -130,7 +131,7 @@ export class Game {
     const w = this.world;
     w.kickbackLit = true;
     w.tilted = false;
-    this.tilt = { meter: 0, tilted: false };
+    this.tilt = { meter: 0, tilted: false, last: -10, t: 0 };
     this.bonusX = 1;
     this.ballStats = { ramps: 0, loops: 0, targets: 0, missions: 0 };
     this.ballSave = 0;
@@ -214,21 +215,36 @@ export class Game {
     }
   }
 
+  /**
+   * Bump the cabinet. A nudge now and then is free; only hammering it tilts.
+   * Each nudge adds 1 to the meter, which drains at TILT.decay per second:
+   * one nudge a second never tilts, about five in a quick burst does.
+   * Nudges while the ball waits in the shooter lane, during LEVEL UP, or
+   * double-fired within TILT.gap seconds do not count.
+   */
   nudge(dir) {
-    if (this.phase !== 'play' || this.tilt.tilted) return;
-    physNudge(this.world, dir);
+    if (this.phase !== 'play' || this.tilt.tilted) return false;
+    const w = this.world;
+    const onTable = w.balls.some((b) => b.mode === 'free' && !ballInShooterLane(w, b));
+    if (!onTable) return false;
+    if (this.time - this.tilt.last < TILT.gap) return false;
+    this.tilt.last = this.time;
+    physNudge(w, dir);
+    if (this.levelUp) return true;
     this.tilt.meter += 1;
-    if (this.tilt.meter > 3.2) {
+    if (this.tilt.meter > TILT.limit) {
       this.tilt.tilted = true;
-      this.world.tilted = true;
+      this.tilt.t = 0;
+      w.tilted = true;
       this.ballSave = 0;
       this.grace = 0;
-      this.msg('TILT', 'FLIPPERS DISABLED', 3, 'alert');
+      this.msg('TILT', 'BALL LOST - NEXT BALL COMING', 3, 'alert');
       this.emit({ type: 'tilt' });
-    } else if (this.tilt.meter > 2.1) {
-      this.msg('DANGER', 'EASY ON THE NUDGE', 1.4, 'alert');
+    } else if (this.tilt.meter > TILT.warn) {
+      this.msg('WARNING', 'ONE MORE AND IT TILTS', 1.4, 'alert');
       this.emit({ type: 'tiltWarn' });
     }
+    return true;
   }
 
   // ---------------------------------------------------------------- director handshake
@@ -281,7 +297,19 @@ export class Game {
 
   tick(dt) {
     const w = this.world;
-    this.tilt.meter = Math.max(0, this.tilt.meter - dt * 0.45);
+    this.tilt.meter = Math.max(0, this.tilt.meter - dt * TILT.decay);
+    if (this.tilt.tilted && this.phase === 'play') {
+      // A tilted ball always ends: if it hasn't drained on its own (resting
+      // somewhere, or a save relaunch in flight) take it away after a moment.
+      this.tilt.t += dt;
+      if (this.tilt.t > TILT.endAfter) {
+        w.balls.length = 0;
+        this.pendingLaunches.length = 0;
+        this.multiball = null;
+        this.endBall();
+        return;
+      }
+    }
     if (this.combo.timer > 0) {
       this.combo.timer -= dt;
       if (this.combo.timer <= 0) this.combo.n = 0;
@@ -351,7 +379,10 @@ export class Game {
 
     // stuck ball search
     for (const b of w.balls) {
-      if (b.mode === 'free' && b.still > 3.5 && !ballInShooterLane(w, b) && !w.flippers.some((f) => f.pressed)) {
+      // (a ball cradled on a raised flipper is left alone, but never for ever,
+      // in case a stuck button is holding the flipper up)
+      const cradled = !w.tilted && w.flippers.some((f) => f.pressed);
+      if (b.mode === 'free' && !ballInShooterLane(w, b) && ((b.still > 3.5 && !cradled) || b.still > 12)) {
         b.vx += (this.rng() - 0.5) * 500;
         b.vy += 400;
         b.still = 0;

@@ -1,7 +1,7 @@
 // App shell: wires the rules engine, renderer, camera director, audio and UI together.
 
 import * as THREE from '../vendor/three.module.min.js';
-import { Game, LEVELUP } from './engine/game.js';
+import { Game, LEVELUP, TILT } from './engine/game.js';
 import { PHYS, ballInShooterLane } from './engine/physics.js';
 import { TableView, toWorld } from './render/scene.js';
 import { PostFX } from './render/post.js';
@@ -141,21 +141,55 @@ window.addEventListener('keyup', (e) => {
   const k = KEYMAP[e.code];
   if (k) keys[k] = false;
 });
-window.addEventListener('blur', () => { keys.left = keys.right = keys.plunge = false; });
+// Never leave a flipper held up by an input we missed the release of
+// (app switch, notification, screenshot shortcut, a finger lifted off-screen).
+function releaseAll() {
+  keys.left = keys.right = keys.plunge = false;
+  touch.left.clear();
+  touch.right.clear();
+  touch.plunge = false;
+}
+window.addEventListener('blur', releaseAll);
+window.addEventListener('pagehide', releaseAll);
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+window.addEventListener('keyup', (e) => { if (e.key === 'Meta') releaseAll(); });
 
 // touch: left half / right half flip; the launch pad appears when a ball waits in the lane
 const touchLayer = $('touch');
-touchLayer.addEventListener('pointerdown', (e) => {
+// Fingers are tracked with touch events, whose e.touches list is the ground truth of
+// what is on the glass: any finger missing from it is released, even if its end event
+// was lost (iOS can drop pointerup/pointercancel). Mouse/pen use pointer events.
+const sideOf = (x) => {
+  const r = touchLayer.getBoundingClientRect();
+  return x - r.left < r.width / 2 ? touch.left : touch.right;
+};
+const canFlip = () => game && (game.phase === 'play' || game.phase === 'drained');
+touchLayer.addEventListener('touchstart', (e) => {
   audio.unlock();
-  if (game.phase !== 'play' && game.phase !== 'drained') return;
+  e.preventDefault();
+  if (!canFlip()) return;
+  for (const t of e.changedTouches) sideOf(t.clientX).add(`t${t.identifier}`);
+}, { passive: false });
+function syncTouches(e) {
+  const live = new Set([...e.touches].map((t) => `t${t.identifier}`));
+  for (const set of [touch.left, touch.right]) {
+    for (const id of set) if (id[0] === 't' && !live.has(id)) set.delete(id);
+  }
+}
+for (const type of ['touchend', 'touchcancel']) window.addEventListener(type, syncTouches, { passive: true });
+window.addEventListener('touchstart', syncTouches, { passive: true });
+touchLayer.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch') return;
+  audio.unlock();
+  if (!canFlip()) return;
   e.preventDefault();
   try { touchLayer.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
-  const r = touchLayer.getBoundingClientRect();
-  (e.clientX - r.left < r.width / 2 ? touch.left : touch.right).add(e.pointerId);
+  sideOf(e.clientX).add(e.pointerId);
 });
 const endTouch = (e) => { touch.left.delete(e.pointerId); touch.right.delete(e.pointerId); };
 touchLayer.addEventListener('pointerup', endTouch);
 touchLayer.addEventListener('pointercancel', endTouch);
+touchLayer.addEventListener('lostpointercapture', endTouch);
 touchLayer.addEventListener('contextmenu', (e) => e.preventDefault());
 
 const launchBtn = $('launch');
@@ -169,12 +203,19 @@ launchBtn.addEventListener('pointerdown', (e) => {
 const endLaunch = () => { touch.plunge = false; };
 launchBtn.addEventListener('pointerup', endLaunch);
 launchBtn.addEventListener('pointercancel', endLaunch);
+launchBtn.addEventListener('lostpointercapture', endLaunch);
 $('nudge').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); doNudge(0); });
 
 function doNudge(dir) {
   if (!game || game.phase !== 'play' || paused) return;
-  game.nudge(dir || (Math.random() < 0.5 ? -1 : 1));
-  rumble(0.5, 0.5, 120);
+  if (game.nudge(dir || (Math.random() < 0.5 ? -1 : 1))) rumble(0.5, 0.5, 120);
+}
+const nudgeBtn = $('nudge');
+function syncNudgeBtn() {
+  const t = game && game.tilt;
+  nudgeBtn.classList.toggle('tilted', !!(t && t.tilted));
+  nudgeBtn.classList.toggle('warn', !!(t && !t.tilted && t.meter > TILT.warn - 1));
+  nudgeBtn.textContent = t && t.tilted ? 'TILT' : 'NUDGE';
 }
 
 // gamepad (PS5 DualSense / standard mapping)
@@ -506,6 +547,7 @@ function frame(now) {
     const plunge = keys.plunge || touch.plunge || pad.plunge;
     game.setInput({ left, right, plunge });
     launchBtn.classList.toggle('show', inLane && game.phase === 'play' && !game.levelUp);
+    syncNudgeBtn();
 
     // fixed-step simulation, dilated by the director's time scale
     acc += realDt * timeScale;
