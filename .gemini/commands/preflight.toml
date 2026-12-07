@@ -1,0 +1,14 @@
+description = "Run the repo checks and review your own diff against AGENTS.md before opening or updating a PR."
+prompt = """
+You are about to open or update a pull request in birch-family-project. Do all of this, in order, and report the results honestly.
+
+1. Make sure your branch contains the latest main: `git fetch origin main && git merge origin/main`. If there are conflicts, keep BOTH sides' intent, then continue.
+2. Run `node scripts/check.mjs`. Fix every problem it reports and run it again until it passes.
+3. If any HTML, CSS or front-end JS changed, run `node scripts/smoke.mjs` (install Playwright with `npm i --no-save playwright` and `npx playwright install chromium` if needed). Fix every problem. Then open the screenshots in scripts/.smoke/ for the app you changed and check that they look right at phone and laptop sizes, in light and dark mode.
+4. Run `git diff origin/main...HEAD --stat` and review every changed file against AGENTS.md:
+   - Section 6: is every file inside the app you were asked to change? For each file outside it (shared/, the root index.html, style.css or hub.js, another app), justify it or revert it. Undo any reformatting or renaming of code you didn't need to touch.
+   - Section 7: look at every requestAnimationFrame loop you touched. It must not do DOM queries, layout reads (getComputedStyle, getBoundingClientRect, offsetWidth), innerHTML, or gamepad polling without a connected pad. It must not rebuild heavy resources on clicks.
+   - Section 5: new logic has tests, and in-game help text and README.md match the new behavior.
+5. Write the PR description using .github/pull_request_template.md. Include the commands you ran and their last output lines, and list anything you could NOT verify.
+6. Do not merge. Tell the user the PR is ready and what to check on a real device.
+"""

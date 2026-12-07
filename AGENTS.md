@@ -6,6 +6,9 @@ This repository (`birch-family/birch-family-project`) is the home for family web
 - **GitHub account:** `birch-family` (JB Birch).
 - **Google account (Sheets + Apps Script / `clasp`):** `jaybeecpsu@gmail.com`.
 
+> **Every agent (Claude, Gemini, Codex, Copilot, …) follows this whole file, sections 5–8 included.**
+> Short version: **`node scripts/check.mjs` and `node scripts/smoke.mjs` must pass, stay inside the app you were asked about, keep frame loops lean, and never merge without the user's go-ahead and green CI.**
+
 ---
 
 ## 1. Git & Pull Request workflow
@@ -13,9 +16,9 @@ This repository (`birch-family/birch-family-project`) is the home for family web
 **`main` is the live site.** Do not develop directly on `main`.
 
 1. Create a descriptive branch from `main` (e.g. `feat/family-calendar`, `fix/hub-layout`).
-2. Make changes and run local checks (unit checks + local browser review).
+2. Make changes, then run `node scripts/check.mjs` and `node scripts/smoke.mjs` (see §5).
 3. Push the branch and open a Pull Request with `gh pr create`.
-4. Merge via Pull Request (`gh pr merge`) once reviewed and passing checks.
+4. Merge via Pull Request (`gh pr merge`) only when the user asks, and only with the `checks` CI job green.
 
 ---
 
@@ -60,7 +63,68 @@ If an agent or terminal session starts before `PATH` refreshes after tool instal
 $env:Path = "C:\Program Files\Git\cmd;C:\Program Files\GitHub CLI;C:\Program Files\nodejs;$env:APPDATA\npm;" + $env:Path
 ```
 
-Before opening or merging a PR:
-1. Keep core logic (date math, formatting, parsing, validation) in pure ES modules testable directly with `node`.
-2. Run any app unit/check scripts (e.g. `node --test` or `node <app>/check.js`).
-3. Serve the repo locally (e.g. `npx serve` or a local Node/Python static server) and verify the changed UI at both phone width (~390px) and desktop/tablet width, checking for console errors.
+Before opening or merging a PR, do everything in **§5 Definition of done**.
+
+---
+
+## 5. Definition of done (every PR, every agent)
+
+A change is not done until all of these are true. CI (`.github/workflows/checks.yml`) runs 1 and 2 on every PR; run them yourself first.
+
+1. **`node scripts/check.mjs` passes.** It covers unit tests for every app, JS syntax, leftover merge-conflict markers, unbalanced CSS braces, broken local links, and committed secrets. It takes seconds.
+2. **`node scripts/smoke.mjs` passes for any UI change.** It needs Playwright (`npm i --no-save playwright`). It loads every app at iPhone (390px) and laptop (1280px) sizes, in light and dark mode. It fails on console errors, 404s, per-frame layout reads while idle, gamepad polling with no controller, and broken controller navigation.
+3. **Look at the screenshots** it writes to `scripts/.smoke/` for the app you changed. "No errors" does not mean "looks right".
+4. **Logic gets tests.** New rules, scoring, parsing or date math goes in a pure module with a `node --test` file in `<app>/tests/`. Fix a bug with a test that fails before the fix.
+5. **The PR description says:** what changed and why, every file touched outside the app's folder, how you verified it (commands and their results), and **anything you did not verify**. Never claim something works unless you ran it.
+6. **Never** skip, delete or weaken a test or check to get green. If a check is wrong, say so in the PR and fix the check in its own commit.
+7. **Merge only when the user says so**, and only with CI green.
+
+---
+
+## 6. Scope rules (where most regressions come from)
+
+- **One feature per PR. Stay inside the app folder you were asked about.** "While I was there" changes to other apps are how unrelated things break.
+- **Shared code has many users.** `shared/gamepad-nav.js` and `shared/gamepad-nav-core.js` are used by the hub (`hub.js`), `pinball/`, `nerf-gun-fight/` and `wizard-mutations/`. If you change anything in `shared/`, the root `index.html`, `style.css` or `hub.js`:
+  - call it out in the PR;
+  - add or extend tests in `shared/tests/`;
+  - run the smoke test across **all** apps.
+- **Don't reformat, rename or reorder code you aren't changing.** It hides the real change and causes merge conflicts for other agents.
+- **Start from the latest `main`, and merge `main` in again right before opening the PR.** Resolve conflicts by keeping **both** sides' intent, then rerun §5.1–2. Hand-merged CSS has already shipped broken once.
+- **Don't remove or rewrite another agent's feature to make yours fit.** Ask the user.
+- **When the product intent is unclear, ask the user.** Don't guess at game rules, data shape or design.
+
+---
+
+## 7. Performance rules for games and animated pages
+
+Targets:
+- a steady **60 fps on the MacBook**;
+- **playable on the Fire Tablet**;
+- no visible hitch when tapping menus.
+
+- **Keep the frame loop (`requestAnimationFrame`) lean.** Inside it, never:
+  - query the DOM (`querySelector`, `getElementById` in hot paths);
+  - read layout (`getComputedStyle`, `getBoundingClientRect`, `offsetWidth`/`offsetHeight`, `scrollTop`);
+  - assign `innerHTML`;
+  - allocate big objects or arrays.
+
+  Cache elements once. Measure on resize or input, not every frame.
+- **Controllers:** use `shared/gamepad-nav.js`, and don't write another poller. Poll only after a `gamepadconnected` event, and stop when the last controller disconnects. The Gamepad API has no button events, so polling is right, but only while a pad exists.
+- **Never rebuild heavy things on a click or menu move:** 3D scenes, textures, big canvases, audio buffers, shader programs. Build once and cache, or warm up while idle (`requestIdleCallback`). Example: `pinball/src/main.js` `viewFor()` / `warmTables()`.
+- **3D or effects-heavy games need a Graphics setting.** It offers Auto plus manual levels, with a fps readout. Auto must step **down** when frames drop and only step back **up** when the higher level holds (see pinball's Smooth / Balanced / Sharp).
+- **If you touch a frame loop or rendering, measure before and after,** for example per-frame JS time or table-switch time in headless Chromium, and put the numbers in the PR.
+
+---
+
+## 8. Working habits that keep quality up
+
+- **Read before you write.** Read the whole function you're changing and search for every caller (`grep -rn "functionName" --include=*.js .`) before changing what it does.
+- **Make small, reviewable commits** with messages that say *why*.
+- **Keep comments and docs accurate.** If you change behavior, update the comment, the in-game help/rules text and `README.md` in the same PR.
+- **Don't add dependencies, build steps, frameworks or CDNs.** Plain HTML/CSS/ES modules (vendored files go in `<app>/vendor/`).
+- **Accessibility basics:**
+  - buttons are `<button type="button">`;
+  - icon-only buttons have an `aria-label`;
+  - touch targets are at least 32px;
+  - text keeps readable contrast in **both** color schemes.
+- **When you finish, report honestly:** what changed, how it was verified, and what's left or uncertain.

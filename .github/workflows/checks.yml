@@ -1,0 +1,38 @@
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Repo checks (tests, syntax, CSS braces, conflict markers, links, secrets)
+        run: node scripts/check.mjs
+
+      - name: Install headless Chromium
+        run: |
+          npm i --no-save --no-package-lock playwright@1
+          npx playwright install --with-deps chromium
+
+      - name: Browser smoke test (every app, phone + laptop, light + dark)
+        run: node scripts/smoke.mjs
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshots
+          path: scripts/.smoke/
+          if-no-files-found: ignore

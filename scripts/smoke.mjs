@@ -1,0 +1,131 @@
+#!/usr/bin/env node
+// Browser smoke test for every app: loads each page in headless Chromium at iPhone and laptop
+// sizes, in light and dark mode, and fails on:
+//  - any console error or uncaught exception, or a local file that 404s
+//  - wasted work while idle: reading the gamepad API with no controller connected, or forcing
+//    style/layout reads (getComputedStyle / getBoundingClientRect) every frame
+//  - controller menu navigation that doesn't move focus once a controller connects
+// Screenshots land in scripts/.smoke/ (git-ignored) so you can look at what was tested.
+//
+// Usage: node scripts/smoke.mjs            (needs Playwright: npm i --no-save playwright)
+//        node scripts/smoke.mjs pinball    (only pages whose path contains "pinball")
+
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { readFile, mkdir } from 'node:fs/promises';
+import { join, extname, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const outDir = join(root, 'scripts', '.smoke');
+
+// Every app linked from the hub goes here (path, what a controller's first D-pad press should focus).
+const PAGES = [
+  { name: 'hub', path: '/' },
+  { name: 'pinball', path: '/pinball/' },
+  { name: 'nerf-gun-fight', path: '/nerf-gun-fight/' },
+  { name: 'wizard-mutations', path: '/wizard-mutations/' },
+];
+const VIEWPORTS = [
+  { name: 'phone', width: 390, height: 844, isMobile: true, hasTouch: true },
+  { name: 'laptop', width: 1280, height: 800 },
+];
+// Budgets for an idle page (no input) over ~2 seconds.
+const MAX_LAYOUT_READS_PER_FRAME = 0.5;
+const MAX_GAMEPAD_READS_WITHOUT_PAD = 2;
+
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav' };
+const server = createServer(async (req, res) => {
+  let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (p.endsWith('/')) p += 'index.html';
+  try {
+    const body = await readFile(join(root, p));
+    res.writeHead(200, { 'content-type': MIME[extname(p)] || 'application/octet-stream' });
+    res.end(body);
+  } catch {
+    res.writeHead(404);
+    res.end('not found');
+  }
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+// Runs in the page before any app code: counts the expensive calls and fakes a controller
+// that only "connects" when the test says so (the way browsers expose one after a button press).
+function instrument() {
+  const c = { frames: 0, layout: 0, pads: 0 };
+  window.__smoke = c;
+  const wrap = (obj, key, counter) => {
+    const orig = obj[key];
+    obj[key] = function (...a) { c[counter] += 1; return orig.apply(this, a); };
+  };
+  wrap(window, 'getComputedStyle', 'layout');
+  wrap(Element.prototype, 'getBoundingClientRect', 'layout');
+  const raf = window.requestAnimationFrame.bind(window);
+  let last = -1;
+  window.requestAnimationFrame = (cb) => raf((t) => { if (t !== last) { last = t; c.frames += 1; } cb(t); });
+  const pad = { id: 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c)', index: 0, connected: true, mapping: 'standard', timestamp: 1, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0, touched: false })) };
+  let on = false;
+  navigator.getGamepads = () => { c.pads += 1; return on ? [pad, null, null, null] : [null, null, null, null]; };
+  window.__connectPad = () => { on = true; const e = new Event('gamepadconnected'); e.gamepad = pad; window.dispatchEvent(e); };
+  window.__press = (i, down) => { pad.buttons[i] = { pressed: down, value: down ? 1 : 0, touched: down }; pad.timestamp += 1; };
+}
+
+const filter = process.argv[2];
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
+await mkdir(outDir, { recursive: true });
+const failures = [];
+let runs = 0;
+
+for (const page of PAGES.filter((p) => !filter || p.path.includes(filter) || p.name.includes(filter))) {
+  for (const vp of VIEWPORTS) {
+    for (const scheme of ['light', 'dark']) {
+      runs += 1;
+      const label = `${page.name} @ ${vp.name}/${scheme}`;
+      const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: !!vp.isMobile, hasTouch: !!vp.hasTouch, colorScheme: scheme });
+      const p = await ctx.newPage();
+      const errs = [];
+      p.on('pageerror', (e) => errs.push(`exception: ${e.message}`));
+      p.on('console', (m) => { if (m.type() === 'error') errs.push(`console.error: ${m.text()}`); });
+      p.on('response', (r) => { if (r.status() >= 400 && r.url().startsWith(base)) errs.push(`${r.status()} ${r.url().slice(base.length)}`); });
+      await p.addInitScript(instrument);
+      await p.goto(base + page.path, { waitUntil: 'load' });
+      await p.waitForTimeout(2500); // let it settle (fonts, first build, background warm-up)
+
+      // idle budget
+      const a = await p.evaluate(() => ({ ...window.__smoke }));
+      await p.waitForTimeout(2000);
+      const b = await p.evaluate(() => ({ ...window.__smoke }));
+      const frames = Math.max(1, b.frames - a.frames);
+      const layoutPerFrame = (b.layout - a.layout) / frames;
+      if (layoutPerFrame > MAX_LAYOUT_READS_PER_FRAME) errs.push(`forces ${layoutPerFrame.toFixed(1)} style/layout reads per frame while idle (budget ${MAX_LAYOUT_READS_PER_FRAME}); cache measurements or only read on input/resize`);
+      if (b.pads > MAX_GAMEPAD_READS_WITHOUT_PAD) errs.push(`read the gamepad API ${b.pads}× with no controller connected; only poll after a 'gamepadconnected' event`);
+      await p.screenshot({ path: join(outDir, `${page.name}-${vp.name}-${scheme}.png`) });
+
+      // controller: connect, press D-pad down, something must show focus
+      await p.evaluate(() => window.__connectPad());
+      await p.waitForTimeout(300);
+      await p.evaluate(() => window.__press(13, true));
+      await p.waitForTimeout(250);
+      await p.evaluate(() => window.__press(13, false));
+      await p.waitForTimeout(250);
+      const focused = await p.evaluate(() => !!document.querySelector('.gp-focus'));
+      if (!focused) errs.push('controller connected and D-pad pressed, but nothing shows .gp-focus');
+
+      console.log(`${errs.length ? '✗' : '✓'} ${label}  (${layoutPerFrame.toFixed(2)} layout reads/frame, ${b.pads} pad reads idle)`);
+      for (const e of errs) failures.push(`${label}: ${e}`);
+      await ctx.close();
+    }
+  }
+}
+
+await browser.close();
+server.close();
+if (failures.length) {
+  console.error(`\n✗ ${failures.length} problem(s) in ${runs} page loads:\n`);
+  for (const f of failures) console.error(` - ${f}`);
+  process.exit(1);
+}
+console.log(`\n✓ ${runs} page loads clean. Screenshots: scripts/.smoke/`);
