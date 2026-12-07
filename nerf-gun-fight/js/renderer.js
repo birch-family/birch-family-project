@@ -73,11 +73,13 @@
 
     render(game) {
       const ctx = this.ctx;
-      const w = this.canvas.width;
-      const h = this.canvas.height;
+      const view = game.view;
+      const w = view.cssW;
+      const h = view.cssH;
       const { WORLD_W, WORLD_H } = window.NERF.CONSTANTS;
 
-      ctx.clearRect(0, 0, w, h);
+      // Everything below draws in CSS pixels; the canvas itself is DPR-sized.
+      ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
       ctx.fillStyle = '#0b1120';
       ctx.fillRect(0, 0, w, h);
 
@@ -86,9 +88,10 @@
       ctx.save();
       const shakeX = (Math.random() - 0.5) * game.shake * 2;
       const shakeY = (Math.random() - 0.5) * game.shake * 2;
+      ctx.scale(view.zoom, view.zoom);
       ctx.translate(
-        Math.round(w / 2 - game.camX + shakeX),
-        Math.round(h / 2 - game.camY + shakeY)
+        Math.round(view.w / 2 - game.camX + shakeX),
+        Math.round(view.h / 2 - game.camY + shakeY)
       );
 
       this.drawArenaFloor(ctx, game.mapConfig, game.forts, WORLD_W, WORLD_H);
@@ -750,7 +753,7 @@
     }
 
     drawMinimap(ctx, game) {
-      if (this.canvas.width < 860) return;
+      if (game.view.cssW < 860 || document.body.classList.contains('touch')) return;
       const { WORLD_W, WORLD_H } = window.NERF.CONSTANTS;
       const mw = 172;
       const mh = Math.round(mw * (WORLD_H / WORLD_W));
@@ -805,9 +808,17 @@
     drawCrosshair(ctx, game) {
       let mx = game.mouseScreenX;
       let my = game.mouseScreenY;
-      if (game.gamepad && game.gamepad.usingGamepadAim && game.player && game.player.alive) {
-        mx = this.canvas.width / 2 + (game.player.x - game.camX) + game.gamepad.aimOffsetX;
-        my = this.canvas.height / 2 + (game.player.y - game.camY) + game.gamepad.aimOffsetY;
+      const p = game.player;
+      if (game.touch && game.touch.active) {
+        if (!p || !p.alive) return;
+        const s = game.worldToScreen(p.x, p.y);
+        const reach = 170 * game.view.zoom;
+        mx = s.x + Math.cos(p.angle) * reach;
+        my = s.y + Math.sin(p.angle) * reach;
+      } else if (game.gamepad && game.gamepad.usingGamepadAim && p && p.alive) {
+        const s = game.worldToScreen(p.x, p.y);
+        mx = s.x + game.gamepad.aimOffsetX * game.view.zoom;
+        my = s.y + game.gamepad.aimOffsetY * game.view.zoom;
       }
       ctx.save();
       ctx.translate(mx, my);

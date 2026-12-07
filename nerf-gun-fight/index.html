@@ -2,7 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Foam Blitz" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon-180.png" />
   <title>FOAM BLITZ — Nerf Gun Fight Arena</title>
   <script>
     if (!location.pathname.endsWith('/') && !location.pathname.endsWith('.html')) {
@@ -164,7 +172,14 @@
           </div>
         </div>
 
-        <div class="controls-legend">
+        <div class="controls-legend touch-legend">
+          <div><b>Left thumb</b> drag to run</div>
+          <div><b>Right thumb</b> drag to aim &amp; blast, or tap a spot to shoot it</div>
+          <div><b>DIVE · BOMB · RELOAD · SWAP</b> buttons on the right</div>
+          <div>Tip: turn your phone sideways and add it to your Home Screen</div>
+        </div>
+
+        <div class="controls-legend key-legend">
           <div><kbd>W A S D</kbd> / <kbd>L-Stick</kbd> Move</div>
           <div><kbd>Mouse</kbd> / <kbd>R-Stick</kbd> Aim &amp; <kbd>R2</kbd> Shoot</div>
           <div><kbd>1 - 4</kbd> / <kbd>△</kbd> Switch Blaster</div>
@@ -217,6 +232,7 @@
   <script src="js/entities.js"></script>
   <script src="js/ai.js"></script>
   <script src="js/renderer.js"></script>
+  <script src="js/touch.js"></script>
   <script src="js/game.js"></script>
 </body>
 </html>

@@ -13,7 +13,8 @@ a place for our family to try out ai-built applications to help run our house an
 | --- | --- | --- | --- |
 | Family Hub | `/` ([`index.html`](index.html)) | Static (GitHub Pages) | Starter hub |
 | Wizard Mutations | [`wizard-mutations/`](wizard-mutations/index.html) | Static (GitHub Pages) | Live game |
-| FOAM BLITZ (Nerf Gun Fight) | [`nerf-gun-fight/`](nerf-gun-fight/index.html) | Static (GitHub Pages) | Live game |
+| FOAM BLITZ (Nerf Gun Fight) | [`nerf-gun-fight/`](nerf-gun-fight/index.html) | Static (GitHub Pages) | Live game (touch, mouse + keyboard, or controller) |
+| Birch Arcade Pinball | [`pinball/`](pinball/index.html) | Static + optional Sheets leaderboard ([`pinball/apps-script/`](pinball/apps-script/README.md)) | Live game |
 
 *(New apps will live in their own subfolder—e.g. `calendar/`, `chores/`—and be linked from the Family Hub.)*
 
