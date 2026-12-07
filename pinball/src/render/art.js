@@ -326,7 +326,7 @@ function bakeShadows(ctx, table, s, H) {
     ctx.restore();
   }
   // vault block
-  if (!table.wing) shadow(50, 0.6, () => { ctx.beginPath(); ctx.arc(...P(250, 700), 52 * s, 0, 7); ctx.fill(); });
+  if (table.ramps.length) shadow(50, 0.6, () => { ctx.beginPath(); ctx.arc(...P(250, 700), 52 * s, 0, 7); ctx.fill(); });
 }
 
 function paintLogo(ctx, theme, cx, cy, s) {
@@ -701,6 +701,191 @@ export function paintWing(table, theme, width = 512) {
   ctx.fillStyle = dg;
   ctx.fillRect(0, P(0, 90)[1], cv.width, cv.height);
   bakeShadows(ctx, table, s, H);
+  return cv;
+}
+
+/** Plank deck of the enemy ship (Pirate's Cove BROADSIDE). Canvas covers table y in [y0, y1]. */
+export function paintDeck(table, theme, width = 512, y0 = -40, y1 = 600) {
+  const W = table.W, H = y1 - y0;
+  const s = width / W;
+  const cv = document.createElement('canvas');
+  cv.width = width;
+  cv.height = Math.round(H * s);
+  const ctx = cv.getContext('2d');
+  const C = theme.colors;
+  const P = (x, y) => [x * s, (y1 - y) * s];
+  const rnd = rand(404);
+  ctx.fillStyle = '#3a2412';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  // planks run up the deck, with staggered butt joints and tarred seams
+  const pw = 26;
+  for (let x = 0; x < W; x += pw) {
+    const tone = 92 + rnd() * 34;
+    ctx.fillStyle = `rgb(${tone + 36},${tone * 0.66},${tone * 0.36})`;
+    ctx.fillRect(x * s, 0, pw * s, cv.height);
+    for (let k = 0; k < 14; k += 1) {
+      ctx.strokeStyle = `rgba(255,220,170,${0.04 + rnd() * 0.05})`;
+      ctx.lineWidth = 1 * s;
+      const gx = (x + 3 + rnd() * (pw - 6)) * s;
+      ctx.beginPath(); ctx.moveTo(gx, rnd() * cv.height); ctx.lineTo(gx + (rnd() - 0.5) * 4 * s, rnd() * cv.height); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(10,6,2,0.85)';
+    ctx.fillRect(x * s, 0, 1.6 * s, cv.height);
+    for (let yy = ((x / pw) % 3) * 70; yy < H; yy += 210) {
+      ctx.fillRect(x * s, yy * s, pw * s, 1.4 * s);
+      ctx.fillStyle = 'rgba(20,20,20,0.7)';
+      for (const dx of [5, pw - 5]) { ctx.beginPath(); ctx.arc((x + dx) * s, (yy + 5) * s, 1.3 * s, 0, 7); ctx.fill(); }
+      ctx.fillStyle = 'rgba(10,6,2,0.85)';
+    }
+  }
+  // weathering
+  for (let n = 0; n < 40; n += 1) {
+    ctx.fillStyle = `rgba(0,0,0,${0.05 + rnd() * 0.08})`;
+    ctx.beginPath();
+    ctx.ellipse(rnd() * cv.width, rnd() * cv.height, (10 + rnd() * 40) * s, (6 + rnd() * 20) * s, rnd() * 3, 0, 7);
+    ctx.fill();
+  }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  // skull & crossbones roundel on the enemy deck
+  const [cx, cy] = P(W / 2, 300);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = hexA(C.accent, 0.5);
+  ctx.lineWidth = 3 * s;
+  ctx.beginPath(); ctx.arc(0, 0, 62 * s, 0, 7); ctx.stroke();
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.arc(0, 0, 60 * s, 0, 7); ctx.fill();
+  ctx.strokeStyle = 'rgba(241,245,249,0.55)';
+  ctx.lineWidth = 7 * s;
+  ctx.lineCap = 'round';
+  for (const a of [0.7, -0.7]) {
+    ctx.beginPath(); ctx.moveTo(Math.cos(a) * -40 * s, Math.sin(a) * -40 * s); ctx.lineTo(Math.cos(a) * 40 * s, Math.sin(a) * 40 * s); ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(241,245,249,0.6)';
+  ctx.beginPath(); ctx.arc(0, -6 * s, 20 * s, 0, 7); ctx.fill();
+  ctx.fillRect(-11 * s, 8 * s, 22 * s, 12 * s);
+  ctx.fillStyle = 'rgba(30,15,5,0.9)';
+  for (const dx of [-7, 7]) { ctx.beginPath(); ctx.arc(dx * s, -6 * s, 5 * s, 0, 7); ctx.fill(); }
+  ctx.restore();
+  ctx.font = `900 ${17 * s}px ${FONT}`;
+  ctx.fillStyle = hexA(C.gold, 0.9);
+  spacedText(ctx, 'SINK HER', ...P(W / 2, 220), 5 * s);
+  ctx.font = `700 ${10 * s}px ${FONT}`;
+  ctx.fillStyle = hexA('#ffffff', 0.7);
+  spacedText(ctx, '5 HITS · PLUNDER UP', ...P(W / 2, 198), 3 * s);
+  // cannon-port markings by the side targets
+  ctx.fillStyle = hexA(C.secondary, 0.5);
+  for (const x of [34, W - 34]) {
+    ctx.beginPath(); ctx.arc(...P(x, 340), 12 * s, 0, 7); ctx.fill();
+  }
+  // rope coils near the flippers
+  ctx.strokeStyle = 'rgba(214,180,120,0.5)';
+  ctx.lineWidth = 2.2 * s;
+  for (const [x, y] of [[44, 120], [W - 44, 120]]) {
+    for (let r = 4; r < 22; r += 4.5) { ctx.beginPath(); ctx.arc(...P(x, y), r * s, 0, 7); ctx.stroke(); }
+  }
+  // drain: the deck edge falls away to the sea
+  const dg = ctx.createLinearGradient(0, P(0, 70)[1], 0, cv.height);
+  dg.addColorStop(0, 'rgba(0,0,0,0)');
+  dg.addColorStop(1, 'rgba(0,20,24,0.9)');
+  ctx.fillStyle = dg;
+  ctx.fillRect(0, P(0, 70)[1], cv.width, cv.height);
+  bakeShadows(ctx, table, s, y1);
+  return cv;
+}
+
+/** One snowfield tier of the mountain (Evergreen Lodge SUMMIT). Canvas covers table y in [y0, y1]. */
+export function paintSummitTier(table, theme, k, width = 512, y0 = 0, y1 = 490) {
+  const W = table.W, H = y1 - y0;
+  const s = width / W;
+  const cv = document.createElement('canvas');
+  cv.width = width;
+  cv.height = Math.round(H * s);
+  const ctx = cv.getContext('2d');
+  const C = theme.colors;
+  const P = (x, y) => [x * s, (y1 - y) * s];
+  const rnd = rand(77 + k * 13);
+  // packed snow, bluer and colder the higher you climb
+  const g = ctx.createLinearGradient(0, 0, 0, cv.height);
+  const top = ['#8fa5be', '#8399b7', '#768db0'][k], bot = ['#687d96', '#5e7290', '#536787'][k];
+  g.addColorStop(0, top);
+  g.addColorStop(1, bot);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  // groomer corduroy
+  for (let y = 0; y < cv.height; y += 5 * s) {
+    ctx.fillStyle = `rgba(255,255,255,${0.04 + 0.03 * Math.sin(y)})`;
+    ctx.fillRect(0, y, cv.width, 1.5 * s);
+  }
+  // ski tracks
+  ctx.strokeStyle = 'rgba(70,90,120,0.22)';
+  ctx.lineWidth = 1.4 * s;
+  for (let n = 0; n < 6; n += 1) {
+    let x = 60 + rnd() * (W - 120);
+    const ph = rnd() * 6;
+    for (const dx of [0, 7]) {
+      ctx.beginPath();
+      for (let y = y1; y >= y0; y -= 8) {
+        const xx = x + dx + Math.sin(y / 46 + ph) * 34;
+        const [px, py] = P(xx, y);
+        if (y === y1) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    x += 1;
+  }
+  // rocks poking through at the edges
+  for (let n = 0; n < 14; n += 1) {
+    const side = n % 2 ? W - 20 - rnd() * 30 : 20 + rnd() * 30;
+    ctx.fillStyle = `rgba(40,48,60,${0.35 + rnd() * 0.3})`;
+    ctx.beginPath();
+    ctx.ellipse(...P(side, y0 + rnd() * H), (6 + rnd() * 12) * s, (4 + rnd() * 7) * s, rnd() * 3, 0, 7);
+    ctx.fill();
+  }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const names = ['BASE CAMP', 'THE RIDGE', 'SUMMIT'];
+  const alt = ['1,000 M', '2,000 M', '3,000 M'];
+  ctx.font = `900 ${20 * s}px ${FONT}`;
+  ctx.fillStyle = 'rgba(240,246,255,0.8)';
+  spacedText(ctx, names[k], ...P(W / 2, y0 + 270), 6 * s);
+  ctx.font = `800 ${11 * s}px ${FONT}`;
+  ctx.fillStyle = hexA(C.primary, 0.9);
+  spacedText(ctx, `${alt[k]}  ·  ${k + 2}X SCORING`, ...P(W / 2, y0 + 245), 3 * s);
+  // trail-difficulty markers
+  const mark = (x, y, kind) => {
+    const [px, py] = P(x, y);
+    ctx.fillStyle = kind === 0 ? '#16a34a' : kind === 1 ? '#2563eb' : '#0b0b0b';
+    ctx.beginPath();
+    if (kind === 0) ctx.arc(px, py, 9 * s, 0, 7);
+    else if (kind === 1) ctx.rect(px - 8 * s, py - 8 * s, 16 * s, 16 * s);
+    else { ctx.moveTo(px, py - 11 * s); ctx.lineTo(px + 10 * s, py); ctx.lineTo(px, py + 11 * s); ctx.lineTo(px - 10 * s, py); }
+    ctx.fill();
+  };
+  mark(W / 2 - 92, y0 + 270, k);
+  mark(W / 2 + 92, y0 + 270, k);
+  // chairlift / summit label around the scoop
+  const h = table.holes[0];
+  if (h) {
+    ctx.strokeStyle = hexA(k === 2 ? C.gold : C.accent, 0.85);
+    ctx.lineWidth = 3 * s;
+    ctx.setLineDash([6 * s, 5 * s]);
+    ctx.beginPath(); ctx.arc(...P(h.x, h.y), 34 * s, 0, 7); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = `800 ${10 * s}px ${FONT}`;
+    ctx.fillStyle = 'rgba(240,246,255,0.9)';
+    spacedText(ctx, k === 2 ? 'SUMMIT' : 'CHAIRLIFT', ...P(h.x, h.y - 48), 2.5 * s);
+  }
+  // drain shadow on the bottom tier; snow cornice under the ledges above
+  if (k === 0) {
+    const dg = ctx.createLinearGradient(0, P(0, 80)[1], 0, cv.height);
+    dg.addColorStop(0, 'rgba(0,0,0,0)');
+    dg.addColorStop(1, 'rgba(5,15,30,0.8)');
+    ctx.fillStyle = dg;
+    ctx.fillRect(0, P(0, 80)[1], cv.width, cv.height);
+  }
+  bakeShadows(ctx, table, s, y1);
   return cv;
 }
 

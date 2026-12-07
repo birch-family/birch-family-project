@@ -184,6 +184,8 @@ html, body {
 .lu-clock b { font: 900 28px/1 system-ui, sans-serif; }
 .lu-clock.hurry { animation: hurry 0.5s ease-in-out infinite alternate; background: radial-gradient(closest-side, rgba(5, 4, 15, 0.85) 80%, transparent 81% 100%), conic-gradient(#f43f5e calc(var(--p) * 360deg), rgba(255, 255, 255, 0.12) 0); }
 @keyframes hurry { to { transform: scale(1.12); } }
+.lu-clock.bump span { animation: bump 0.6s ease-out; }
+@keyframes bump { 0% { transform: scale(2.2); color: #fff; } 100% { transform: scale(1); } }
 
 .toast {
   position: absolute;
@@ -375,5 +377,5 @@ kbd { font: 700 11px/1 ui-monospace, monospace; padding: 2px 5px; border-radius:
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .caption.show, .pop, .launch.show, .lu-clock.hurry { animation: none; opacity: 1; }
+  .caption.show, .pop, .launch.show, .lu-clock.hurry, .lu-clock.bump span { animation: none; opacity: 1; }
 }

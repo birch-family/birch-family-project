@@ -321,23 +321,51 @@ export class AudioEngine {
         if (e.phase === 'build') {
           this.play('impact', { gain: 0.9, sting: true, reverb: 0.6, jitter: 0 });
           this.play('riser', { gain: 0.6, sting: true, reverb: 0.3, jitter: 0, when: 0.1 });
-          // the wings rise, slam open, the walls rack up, toys drop in, flippers lock
           const D = e.dur;
-          this.play('servo', { gain: 0.45, sting: true, when: D * 0.02, rate: 0.8 });
-          this.play('mech', { gain: 0.9, sting: true, when: D * 0.2 });
-          this.play('servo', { gain: 0.5, sting: true, when: D * 0.22 });
-          this.play('impact', { gain: 0.6, sting: true, when: D * 0.46, rate: 1.2 });
-          this.play('mech', { gain: 1, sting: true, when: D * 0.47 });
-          for (let k = 0; k < 4; k += 1) this.play('mech', { gain: 0.6, sting: true, when: D * (0.5 + k * 0.04), rate: 1.2 + k * 0.08 });
-          for (let k = 0; k < 6; k += 1) this.play('dropReset', { gain: 0.45, sting: true, when: D * (0.6 + k * 0.035), rate: 0.9 + k * 0.05 });
-          this.play('flipperUp', { gain: 0.9, sting: true, when: D * 0.86 });
-          this.play('flipperUp', { gain: 0.9, sting: true, when: D * 0.89 });
+          if (e.style === 'broadside') {
+            // backboard drops away, the hull groans up out of the sea, breaks the surface, rails
+            // and cargo crash onto the deck, and she fires a salute as she sails in
+            this.play('servo', { gain: 0.4, sting: true, when: D * 0.02, rate: 0.7 });
+            this.play('creak', { gain: 0.8, sting: true, when: D * 0.1, reverb: 0.4 });
+            this.play('creak', { gain: 0.6, sting: true, when: D * 0.22, rate: 0.85, reverb: 0.4 });
+            this.play('splash', { gain: 1, sting: true, when: D * 0.29, reverb: 0.5 });
+            this.play('impact', { gain: 0.5, sting: true, when: D * 0.3, rate: 1.3 });
+            this.play('mech', { gain: 0.8, sting: true, when: D * 0.55 });
+            for (let k = 0; k < 6; k += 1) this.play('dropReset', { gain: 0.45, sting: true, when: D * (0.63 + k * 0.03), rate: 0.85 + k * 0.05 });
+            this.play('cannon', { gain: 0.8, sting: true, when: D * 0.8, reverb: 0.6 });
+            this.play('flipperUp', { gain: 0.9, sting: true, when: D * 0.88 });
+            this.play('flipperUp', { gain: 0.9, sting: true, when: D * 0.9 });
+          } else if (e.style === 'summit') {
+            // the table sinks into the ground, then three tiers of mountain punch up out of it
+            this.play('rumble', { gain: 0.9, sting: true, when: D * 0.02, reverb: 0.4 });
+            this.play('servo', { gain: 0.4, sting: true, when: D * 0.04, rate: 0.6 });
+            this.play('rumble', { gain: 0.8, sting: true, when: D * 0.3, rate: 0.8, reverb: 0.4 });
+            [0.46, 0.57, 0.68].forEach((u, k) => {
+              this.play('impact', { gain: 0.55, sting: true, when: D * u, rate: 1.1 + k * 0.12 });
+              this.play('mech', { gain: 0.9, sting: true, when: D * u + 0.02, rate: 0.9 + k * 0.1 });
+            });
+            for (let k = 0; k < 8; k += 1) this.play('dropReset', { gain: 0.4, sting: true, when: D * (0.7 + k * 0.025), rate: 0.9 + k * 0.04 });
+            for (let k = 0; k < 3; k += 1) this.play('flipperUp', { gain: 0.8, sting: true, when: D * (0.86 + k * 0.03) });
+          } else {
+            // the wings rise, slam open, the walls rack up, toys drop in, flippers lock
+            this.play('servo', { gain: 0.45, sting: true, when: D * 0.02, rate: 0.8 });
+            this.play('mech', { gain: 0.9, sting: true, when: D * 0.2 });
+            this.play('servo', { gain: 0.5, sting: true, when: D * 0.22 });
+            this.play('impact', { gain: 0.6, sting: true, when: D * 0.46, rate: 1.2 });
+            this.play('mech', { gain: 1, sting: true, when: D * 0.47 });
+            for (let k = 0; k < 4; k += 1) this.play('mech', { gain: 0.6, sting: true, when: D * (0.5 + k * 0.04), rate: 1.2 + k * 0.08 });
+            for (let k = 0; k < 6; k += 1) this.play('dropReset', { gain: 0.45, sting: true, when: D * (0.6 + k * 0.035), rate: 0.9 + k * 0.05 });
+            this.play('flipperUp', { gain: 0.9, sting: true, when: D * 0.86 });
+            this.play('flipperUp', { gain: 0.9, sting: true, when: D * 0.89 });
+          }
           this.setIntensity(3);
         } else if (e.phase === 'bonus') {
           this.play('impact', { gain: 0.7, sting: true, reverb: 0.5, jitter: 0, rate: 1.1 });
           this.play('knocker', { gain: 0.9, sting: true });
         } else if (e.phase === 'collapse') {
           this.play('whoosh', { gain: 0.6, sting: true, rate: 0.8 });
+          if (e.style === 'broadside') this.play('splash', { gain: 0.8, sting: true, when: 1.0, rate: 0.8, reverb: 0.5 });
+          if (e.style === 'summit') this.play('rumble', { gain: 0.8, sting: true, when: 0.2, reverb: 0.4 });
           this.play('servo', { gain: 0.5, sting: true, when: 0.3, rate: 1.1 });
           this.play('mech', { gain: 0.9, sting: true, when: 1.4 });
           this.play('mech', { gain: 0.8, sting: true, when: 1.6, rate: 1.2 });
@@ -349,6 +377,27 @@ export class AudioEngine {
       case 'wingDrop': this.play('eject', { gain: 0.4, pan: P, rate: 1.3 }); break;
       case 'wingBank': this.play('ballSave', { gain: 0.5, sting: true, rate: 1.4 }); this.play('dropReset', { gain: 0.5, pan: P }); break;
       case 'wingWave': this.play('knocker', { gain: 0.8, sting: true }); break;
+      // BROADSIDE
+      case 'cannon': this.play('cannon', { gain: 0.75, sting: true, reverb: 0.4 }); break;
+      case 'cannonLand': this.play('eject', { gain: 0.5, rate: 0.8 }); this.play('mech', { gain: 0.4, rate: 1.3 }); break;
+      case 'enemyCannon': this.play('cannon', { gain: 0.6, sting: true, rate: 0.8, reverb: 0.6 }); break;
+      case 'shipSunk':
+        this.play('cannon', { gain: 0.9, sting: true, rate: 0.7, reverb: 0.6 });
+        this.play('splash', { gain: 0.9, sting: true, when: 0.25, rate: 0.75, reverb: 0.5 });
+        this.play('ballSave', { gain: 0.5, sting: true, when: 0.1, rate: 0.9 });
+        break;
+      case 'shipArrive': this.play('creak', { gain: 0.6, sting: true, reverb: 0.4 }); break;
+      // THE SUMMIT
+      case 'lift':
+        this.play('servo', { gain: 0.35, sting: true, rate: 1.4 });
+        this.play('bonusTick', { gain: 0.5, sting: true, rate: 0.8 + e.tier * 0.12, reverb: 0.4 });
+        break;
+      case 'summit':
+        this.play('knocker', { gain: 0.9, sting: true });
+        this.play('ballSave', { gain: 0.6, sting: true, rate: 1.2, reverb: 0.5 });
+        this.play('impact', { gain: 0.4, sting: true, rate: 1.4 });
+        break;
+      case 'flightLand': if (e.style === 'summit') this.play('eject', { gain: 0.3, rate: 1.2 }); break;
       case 'countdown': this.play('bonusTick', { gain: 0.6, sting: true, rate: 0.7 + (5 - e.n) * 0.05, reverb: 0.3 }); break;
       default: break;
     }

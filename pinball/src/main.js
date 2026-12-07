@@ -21,7 +21,7 @@ const settings = Object.assign(
 );
 if (params.get('t') && THEMES[params.get('t')]) settings.table = params.get('t');
 const demo = params.get('demo');
-if (demo === 'levelup') settings.table = 'cyber';
+if (demo === 'levelup' && !(params.get('t') && THEMES[params.get('t')])) settings.table = 'cyber';
 const saveSettings = () => localStorage.setItem(`${STORE}-settings`, JSON.stringify(settings));
 
 function loadScores() {
@@ -282,9 +282,12 @@ document.addEventListener('visibilitychange', () => {
 
 function rulesHtml(theme) {
   const m = theme.missions.map((x) => `<li><b>${x.name}</b> — ${x.desc}</li>`).join('');
-  const wiz = theme.levelUp
-    ? `<p><b>LEVEL UP:</b> finish all three missions, then shoot the ${theme.vault}. The grid transforms into a three-table mega machine: 50 seconds of 3× scoring with extra flippers and balls. Every ball you have when it ends is fired back onto the reset table as a multiball.</p>`
-    : `<p><b>${theme.wizard}:</b> finish all three missions, then shoot the ${theme.vault} for 4-ball wizard multiball.</p>`;
+  const keep = 'Every ball you have when it ends is fired back onto the reset table as a multiball.';
+  const wiz = {
+    wings: `<p><b>LEVEL UP:</b> finish all three missions, then shoot the ${theme.vault}. The grid transforms into a three-table mega machine: 50 seconds of 3× scoring with extra flippers and balls. ${keep}</p>`,
+    broadside: `<p><b>BROADSIDE:</b> finish all three missions, then shoot the ${theme.vault}. An enemy ship surfaces beyond your table for 45 seconds. Every ramp you make fires your ball across onto her deck. Hit her galleon 5 times to sink her: each ship sunk raises your plunder multiplier (2× up to 5×) and a faster one sails in. She fires back too, and her cannonballs land on your table as extra balls. ${keep}</p>`,
+    summit: `<p><b>THE SUMMIT:</b> finish all three missions, then shoot the ${theme.vault}. Your table sinks and a three-tier mountain rises in its place for 50 seconds, with flippers on every tier. Shoot the chairlift scoop to ride up a tier: scoring is 2× at base camp, 3× on the ridge and 4× at the top. Sink the summit hole for a jackpot that grows each time, and each summit brings another climber. ${keep}</p>`,
+  }[theme.levelUp] || `<p><b>${theme.wizard}:</b> finish all three missions, then shoot the ${theme.vault} for 4-ball wizard multiball.</p>`;
   return `
     <p><b>Lock &amp; multiball:</b> make 2 ramps to light lock, open the ${theme.vault} (${theme.id === 'pirate' ? 'hit the ghost galleon 3×' : 'knock down the drop targets'}) and shoot it. Three locks start ${theme.multiball}. Jackpots on ramps and loop; then a super jackpot at the vault.</p>
     <p><b>Missions:</b> complete the 3 targets on the right to light a mission at the ${theme.vault}.</p>
@@ -308,7 +311,7 @@ function buildMenu() {
     b.style.setProperty('--c1', t.colors.primary);
     b.style.setProperty('--c2', t.colors.secondary);
     const best = topScores(id)[0];
-    b.innerHTML = `<span class="tc-name">${t.name}</span><span class="tc-tag">${t.tagline}</span>${t.levelUp ? '<span class="tc-badge">LEVEL UP mode</span>' : ''}<span class="tc-best">${best ? `Best ${fmt(best.score)} · ${best.name}` : 'No scores yet'}</span>`;
+    b.innerHTML = `<span class="tc-name">${t.name}</span><span class="tc-tag">${t.tagline}</span>${t.levelUp ? `<span class="tc-badge">${t.wizard} mode</span>` : ''}<span class="tc-best">${best ? `Best ${fmt(best.score)} · ${best.name}` : 'No scores yet'}</span>`;
     b.setAttribute('aria-pressed', String(id === settings.table));
     b.addEventListener('click', () => {
       audio.unlock();
@@ -526,7 +529,7 @@ function updateHud(dt) {
   if (g.phase === 'play' || g.phase === 'drained') {
     left = `BALL ${g.ball}${g.extraBalls ? '+' : ''}`;
     right = g.bonusX > 1 ? `${g.bonusX}X` : '';
-    if (g.levelUp && g.levelUp.phase === 'bonus') center = `LEVEL UP  ${Math.ceil(g.levelUp.dur - g.levelUp.t)}`;
+    if (g.levelUp && g.levelUp.phase === 'bonus') center = `${g.theme.wizard}  ${Math.ceil(g.levelUp.dur - g.levelUp.t)}`;
     else if (g.mission) center = `${g.mission.name} ${Math.ceil(g.mission.timer)}`;
     else if (g.multiball) center = 'MULTIBALL';
     else if (g.wizardLit) center = `${g.theme.wizard} LIT`;
@@ -543,7 +546,15 @@ function updateHud(dt) {
     const left = Math.max(0, lu.dur - lu.t);
     clock.hidden = false;
     clock.querySelector('b').textContent = Math.ceil(left);
-    clock.style.setProperty('--p', (left / LEVELUP.bonus).toFixed(3));
+    const mult = `${lu.mult}X`;
+    const span = clock.querySelector('span');
+    if (span.textContent !== mult) {
+      span.textContent = mult;
+      clock.classList.remove('bump');
+      void clock.offsetWidth;
+      clock.classList.add('bump');
+    }
+    clock.style.setProperty('--p', (left / lu.bonusDur).toFixed(3));
     clock.classList.toggle('hurry', left < 10);
   } else clock.hidden = true;
 }
@@ -564,4 +575,4 @@ document.body.classList.add('ready');
 requestAnimationFrame(frame);
 
 // expose for debugging in the console / automated checks
-window.pinball = { get game() { return game; }, director, audio, startGame };
+window.pinball = { get game() { return game; }, get view() { return view; }, director, audio, startGame };

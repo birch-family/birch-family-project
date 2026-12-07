@@ -2,10 +2,12 @@
 // World mapping: playfield (x, y, z) mm  →  three (x - 265, z, 530 - y).
 
 import * as THREE from '../../vendor/three.module.min.js';
-import { paintPlayfield, paintBackboard, radialTexture, lampPath, paintWing } from './art.js';
+import { paintPlayfield, paintBackboard, radialTexture, lampPath, paintWing, paintDeck, paintSummitTier } from './art.js';
 import { samplePath } from '../engine/geometry.js';
 import { lampColor } from '../themes.js';
-import { BALL_R, buildWing, WING_W, WING_OFFSETS } from '../engine/tables.js';
+import {
+  BALL_R, buildWing, WING_W, WING_OFFSETS, buildDeck, DECK_OFFSET, DECK_H, buildSummit, SUMMIT_OFFSET, SUMMIT_TIER, SUMMIT_DROP,
+} from '../engine/tables.js';
 import { clamp, smoothstep, lerp } from '../engine/geometry.js';
 
 const OX = 265, OY = 530;
@@ -379,7 +381,9 @@ export class TableView {
     this.buildVault();
     this.buildMisc();
     this.buildCabinet();
-    if (theme.levelUp) this.buildWings();
+    if (theme.levelUp === 'wings') this.buildWings();
+    else if (theme.levelUp === 'broadside') this.buildDeck();
+    else if (theme.levelUp === 'summit') this.buildSummit();
 
     // lamps
     this.lamps = buildLamps(T, theme);
@@ -390,7 +394,7 @@ export class TableView {
     this.shadowTex = new THREE.CanvasTexture(radialTexture(64, [[0, 'rgba(0,0,0,0.75)'], [0.55, 'rgba(0,0,0,0.35)'], [1, 'rgba(0,0,0,0)']]));
     this.ballMeshes = [];
     this.sparks = new Sparks();
-    R.add(this.sparks.points);
+    S.add(this.sparks.points);
   }
 
   buildWalls() {
@@ -407,10 +411,9 @@ export class TableView {
     R.add(new THREE.Mesh(mergeGeos(wallGeos), M.wall));
     R.add(new THREE.Mesh(mergeGeos(outerGeos), M.cabinet));
     R.add(new THREE.Mesh(mergeGeos(trimGeos), M.trim));
-    // chrome cap rail on the outer wall
-    const outerWall = T.walls.find((w) => w.kind === 'outer');
-    const rail = flatShape(thickShape(outerWall.pts, 3.5), 44.2, 4);
-    R.add(new THREE.Mesh(rail, M.chrome));
+    // chrome cap rail on the outer wall(s)
+    const rails = T.walls.filter((w) => w.kind === 'outer').map((w) => flatShape(thickShape(w.pts, 3.5), 44.2, 4));
+    R.add(new THREE.Mesh(mergeGeos(rails), M.chrome));
   }
 
   buildPosts() {
@@ -764,23 +767,7 @@ export class TableView {
       this.root.add(g);
       return { pivot };
     });
-    // gates
-    this.gateViews = this.table.gates.map((gt) => {
-      const g = new THREE.Group();
-      const ax = gt.a[0], ay = gt.a[1], bx = gt.b[0], by = gt.b[1];
-      toWorld((ax + bx) / 2, (ay + by) / 2, 24, g.position);
-      const len = Math.hypot(bx - ax, by - ay);
-      g.rotation.y = Math.atan2(by - ay, bx - ax);
-      const axle = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, len, 6), M.chrome);
-      axle.rotation.z = Math.PI / 2;
-      const flap = new THREE.Group();
-      const wire = new THREE.Mesh(new THREE.BoxGeometry(len - 6, 18, 1.2), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 1, roughness: 0.25 }));
-      wire.position.y = -9;
-      flap.add(wire);
-      g.add(axle, flap);
-      this.root.add(g);
-      return { flap };
-    });
+    this.buildGates();
     // plunger
     const p = T.plunger;
     const plunger = new THREE.Group();
@@ -816,6 +803,44 @@ export class TableView {
     this.root.add(apronEdge);
   }
 
+  buildGates() {
+    const M = this.mats;
+    this.gateViews = this.table.gates.map((gt) => {
+      const g = new THREE.Group();
+      const ax = gt.a[0], ay = gt.a[1], bx = gt.b[0], by = gt.b[1];
+      toWorld((ax + bx) / 2, (ay + by) / 2, 24, g.position);
+      const len = Math.hypot(bx - ax, by - ay);
+      g.rotation.y = Math.atan2(by - ay, bx - ax);
+      const axle = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, len, 6), M.chrome);
+      axle.rotation.z = Math.PI / 2;
+      const flap = new THREE.Group();
+      const wire = new THREE.Mesh(new THREE.BoxGeometry(len - 6, 18, 1.2), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 1, roughness: 0.25 }));
+      wire.position.y = -9;
+      flap.add(wire);
+      g.add(axle, flap);
+      this.root.add(g);
+      return { flap };
+    });
+  }
+
+  buildHoles() {
+    const C = this.theme.colors;
+    this.holeViews = this.table.holes.map((h) => {
+      const g = new THREE.Group();
+      toWorld(h.x, h.y, 0, g.position);
+      const pit = new THREE.Mesh(new THREE.CircleGeometry(h.r + 2, 28), new THREE.MeshBasicMaterial({ color: 0x020203 }));
+      pit.rotation.x = -Math.PI / 2;
+      pit.position.y = 0.4;
+      const ringMat = new THREE.MeshBasicMaterial({ color: hdr(h.id === 'summit' ? C.gold : C.accent, 2.2) });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(h.r + 4, 2, 8, 32), ringMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 1;
+      g.add(pit, ring);
+      this.root.add(g);
+      return { g, ringMat, base: new THREE.Color(h.id === 'summit' ? C.gold : C.accent) };
+    });
+  }
+
   buildCabinet() {
     const M = this.mats, C = this.theme.colors;
     const side = new THREE.BoxGeometry(46, 70, 1200);
@@ -843,11 +868,13 @@ export class TableView {
     edge.position.set(265 - OX, 172, -OY - 18);
     this.root.add(left, right, capL, capR, lockdown, front, bbFrame, bb, edge);
     this.sideRails = [left, right, capL, capR].map((m) => ({ m, y: m.position.y }));
+    this.backboard = [bbFrame, bb, edge].map((m) => ({ m, y: m.position.y }));
     // floor below everything for the cinematic low angles
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshStandardMaterial({ color: 0x050508, roughness: 0.9 }));
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -160;
-    this.root.add(floor);
+    this.scene.add(floor);
+    this.floor = floor;
   }
 
   // ---------------------------------------------------------------- LEVEL UP wings
@@ -953,7 +980,7 @@ export class TableView {
         it.o.position.y = it.y + (1 - easeOutBounce(k)) * 380;
       }
       const fk = smoothstep(clamp((e - 0.8) / 0.14, 0, 1));
-      const world = lu ? lu.wings[W.i].world : null;
+      const world = lu ? lu.boards[W.i].world : null;
       W.flipperViews.forEach((v, j) => {
         const f = world ? world.flippers[j] : W.def.flippers[j];
         const ang = world ? f.angle : f.rest;
@@ -996,6 +1023,389 @@ export class TableView {
     void realDt;
   }
 
+  // ---------------------------------------------------------------- LEVEL UP boards (shared)
+  /** Build a board's toys into `content` with the main-table builders (prototype-linked ctx). */
+  buildBoardItems(def, content) {
+    const ctx = Object.create(this);
+    ctx.table = def;
+    ctx.root = content;
+    let mark = content.children.length;
+    ctx.buildWalls();
+    const walls = content.children.slice(mark);
+    mark = content.children.length;
+    ctx.buildPosts();
+    ctx.buildSlings();
+    ctx.buildBumpers();
+    ctx.buildTargets();
+    ctx.buildGates();
+    ctx.buildHoles();
+    const movers = new Set(ctx.moverViews.map((v) => v.g));
+    const items = content.children.slice(mark).filter((o) => !movers.has(o)).map((o, k) => ({ o, y: o.position.y, k }));
+    ctx.buildFlippers();
+    return {
+      def, walls, items, off: {},
+      flipperViews: ctx.flipperViews, bumperViews: ctx.bumperViews, slingViews: ctx.slingViews, standupViews: ctx.standupViews,
+      dropViews: ctx.dropViews, moverViews: ctx.moverViews, gateViews: ctx.gateViews, holeViews: ctx.holeViews,
+    };
+  }
+
+  /** Transform-in staging for a board: walls grow, toys rain in, flippers spin into place. */
+  stageBoard(B, e, w0, sign, world) {
+    const wallsK = smoothstep(clamp((e - w0) / 0.12, 0, 1));
+    for (const m of B.walls) {
+      m.visible = wallsK > 0.01;
+      m.scale.y = Math.max(0.01, wallsK);
+    }
+    const n = B.items.length;
+    for (const it of B.items) {
+      const k0 = w0 + 0.08 + (it.k / Math.max(1, n)) * 0.14;
+      const k = clamp((e - k0) / 0.1, 0, 1);
+      it.o.visible = k > 0.01;
+      it.o.position.y = it.y + (1 - easeOutBounce(k)) * 320;
+    }
+    const fk = smoothstep(clamp((e - (w0 + 0.25)) / 0.1, 0, 1));
+    const fo = B.off.flippers || 0;
+    B.flipperViews.forEach((v, j) => {
+      const f = world ? world.flippers[fo + j] : B.def.flippers[j];
+      v.g.rotation.y = (world ? f.angle : f.rest) + (1 - fk) * sign * Math.PI * 2;
+      v.g.scale.setScalar(Math.max(0.01, fk));
+      v.g.visible = fk > 0.01;
+      if (world) v.rubberMat.emissiveIntensity = f.pressed ? 0.8 : 0.25;
+    });
+  }
+
+  /** Live toy state from a board's physics world (`B.off` maps the board's part into the world). */
+  updateBoardViews(B, world, t, settled) {
+    const o = B.off;
+    B.bumperViews.forEach((v, j) => {
+      const k = world.bumpers[(o.bumpers || 0) + j].flash;
+      v.ring.position.y = 20 - k * 9;
+      v.capMat.emissiveIntensity = 0.4 + k * 3;
+      v.skirtMat.emissiveIntensity = 0.5 + k * 4;
+      v.top.material.color.copy(v.base).multiplyScalar(1.4 + k * 4);
+      v.topRing.material.color.setScalar(1.4 + k * 5);
+    });
+    B.slingViews.forEach((v, j) => {
+      const sl = world.slings[(o.slings || 0) + j];
+      v.plasticMat.emissiveIntensity = 0.35 + sl.flash * 2.5;
+      v.rubberMat.emissiveIntensity = sl.flash * 1.5;
+    });
+    B.standupViews.forEach((v, j) => {
+      const st = world.standups[(o.standups || 0) + j];
+      v.mat.emissiveIntensity = 0.6 + Math.sin(t * 8 + j) * 0.3 + st.flash * 4;
+    });
+    B.gateViews.forEach((v, j) => { v.flap.rotation.x = -Math.abs(world.gates[(o.gates || 0) + j].swing) * 1.2; });
+    B.holeViews.forEach((v, j) => { v.ringMat.color.copy(v.base).multiplyScalar(1.6 + Math.sin(t * 6 + j) * 0.8); });
+    B.moverViews.forEach((v, j) => {
+      const m = world.movers[(o.movers || 0) + j];
+      toWorld(m.x, m.y, -m.sink * 46, v.g.position);
+      v.g.rotation.z = Math.sin(t * 2.2) * 0.05 + m.sink * 0.5;
+      v.g.visible = m.sink < 0.98;
+      v.sailMat.emissiveIntensity = 0.7 + m.flash * 3;
+    });
+    if (!settled) return;
+    B.dropViews.forEach((v, j) => {
+      const d = world.drops[(o.drops || 0) + j];
+      v.mesh.position.y = v.baseY - d.anim * 28;
+      v.mesh.visible = d.anim < 0.98;
+    });
+  }
+
+  /** Board group pivoting about its centre, with content placed so local table coords land at (offX, offY). */
+  boardPivot(offX, offY, cx, cy) {
+    const pivot = new THREE.Group();
+    toWorld(offX + cx, offY + cy, 0, pivot.position);
+    const content = new THREE.Group();
+    content.position.set(offX - pivot.position.x, 0, -offY - pivot.position.z);
+    pivot.add(content);
+    pivot.visible = false;
+    this.scene.add(pivot);
+    return { pivot, content };
+  }
+
+  boardTexture(cv) {
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    return tex;
+  }
+
+  // ---------------------------------------------------------------- LEVEL UP: BROADSIDE (pirate)
+  // The enemy ship surfaces out of the sea beyond the backboard (which sinks out of the way),
+  // bow-up and rolling, then settles; her deck grows its rails and toys and the galleon sails in.
+  buildDeck() {
+    const C = this.theme.colors;
+    const def = buildDeck();
+    const y0 = -40, y1 = DECK_H;
+    const { pivot, content } = this.boardPivot(DECK_OFFSET.x, DECK_OFFSET.y, def.W / 2, (y0 + y1) / 2);
+    const outline = [[-4, y0], [-4, 380]];
+    for (let k = 1; k < 24; k += 1) {
+      const a = Math.PI - (k / 24) * Math.PI;
+      outline.push([205 + Math.cos(a) * 209, 380 + Math.sin(a) * 209]);
+    }
+    outline.push([414, 380], [414, y0]);
+    const shape = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x, y)));
+    const deckGeo = new THREE.ShapeGeometry(shape);
+    const pos = deckGeo.attributes.position, uv = deckGeo.attributes.uv;
+    for (let i = 0; i < pos.count; i += 1) uv.setXY(i, pos.getX(i) / def.W, (pos.getY(i) - y0) / (y1 - y0));
+    deckGeo.rotateX(-Math.PI / 2);
+    deckGeo.translate(-OX, 0, OY);
+    const tex = this.boardTexture(paintDeck(def, this.theme, this.quality === 'high' ? 1024 : 512, y0, y1));
+    const pfMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, metalness: 0, envMapIntensity: 0.4 });
+    const hullGeo = new THREE.ExtrudeGeometry(shape, { depth: 70, bevelEnabled: true, bevelSize: 6, bevelThickness: 6, bevelSegments: 2 });
+    hullGeo.translate(0, 0, -84);
+    hullGeo.rotateX(-Math.PI / 2);
+    hullGeo.translate(-OX, 0, OY);
+    const hull = new THREE.Mesh(hullGeo, new THREE.MeshStandardMaterial({ color: 0x2a170b, roughness: 0.65 }));
+    const edgeMat = new THREE.MeshBasicMaterial({ color: hdr(C.gold, 2.2) });
+    const edge = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(outline.map(([x, y]) => toWorld(x, y, 1))), 160, 1.8, 6, false), edgeMat);
+    content.add(hull, new THREE.Mesh(deckGeo, pfMat), edge);
+    // stern chasers pointing back at your table, and the jolly roger at the bow
+    const iron = new THREE.MeshStandardMaterial({ color: 0x1f2328, metalness: 0.8, roughness: 0.35 });
+    const cannons = [70, 340].map((x) => {
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(7, 10, 54, 14), iron);
+      c.rotation.x = Math.PI / 2;
+      toWorld(x, y0 - 14, 14, c.position);
+      content.add(c);
+      return c;
+    });
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(2, 2.5, 150, 8), this.mats.darkChrome);
+    toWorld(205, 596, 75, pole.position);
+    const flagMat = new THREE.MeshStandardMaterial({ color: 0x0a0a0a, emissive: new THREE.Color(C.accent), emissiveIntensity: 0.25, side: THREE.DoubleSide });
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(56, 34, 8, 1), flagMat);
+    toWorld(205 + 30, 596, 130, flag.position);
+    content.add(pole, flag);
+    const B = this.buildBoardItems(def, content);
+    // she's the star of the deck: a bigger galleon than the one on your own table
+    for (const v of B.moverViews) { v.g.scale.setScalar(1.7); v.scale = 1.7; }
+    // the sea the ship rises out of
+    const seaMat = new THREE.MeshStandardMaterial({ color: 0x07343c, roughness: 0.12, metalness: 0.2, envMapIntensity: 1.1, transparent: true, opacity: 0, emissive: new THREE.Color(C.primary), emissiveIntensity: 0.05 });
+    // open water all around: your table becomes a ship too
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(5000, 5000), seaMat);
+    sea.rotation.x = -Math.PI / 2;
+    toWorld(265, 900, -34, sea.position);
+    sea.visible = false;
+    this.scene.add(sea);
+    this.deckView = { def, pivot, content, B, sea, seaMat, edgeMat, flag, cannons, breached: false };
+  }
+
+  updateDeck(game, realDt) {
+    const D = this.deckView;
+    if (!D) return;
+    const e = game.expansion();
+    const lu = game.levelUp;
+    const t = this.time;
+    const bbK = smoothstep(clamp(e / 0.18, 0, 1));
+    for (const r of this.backboard) r.m.position.y = r.y - bbK * 280;
+    for (const r of this.sideRails) r.m.position.y = r.y - bbK * 95;
+    const vis = e > 0.002;
+    D.pivot.visible = vis;
+    D.sea.visible = vis;
+    if (!vis) { D.breached = false; return; }
+    D.seaMat.opacity = 0.92 * smoothstep(clamp(e / 0.14, 0, 1));
+    D.sea.position.y = -34 + Math.sin(t * 1.3) * 3;
+    const r = clamp((e - 0.12) / 0.42, 0, 1);
+    const settle = 1 - r;
+    D.pivot.position.y = lerp(-560, 0, easeOutBack(r));
+    D.pivot.rotation.x = settle * settle * 0.45;
+    D.pivot.rotation.z = Math.sin(r * Math.PI * 4) * 0.1 * settle;
+    if (r > 0.42 && !D.breached && lu && lu.phase === 'build') {
+      D.breached = true;
+      const v = new THREE.Vector3();
+      for (let k = 0; k < 9; k += 1) {
+        const a = (k / 8) * Math.PI;
+        const x = DECK_OFFSET.x + 205 - Math.cos(a) * 230, y = DECK_OFFSET.y + 300 + Math.sin(a) * 300;
+        this.sparks.burst(toWorld(x, y, 0, v), 0xc8f7ff, 12, 520, 520);
+      }
+      this.flash(265, 1300, this.theme.colors.primary, 2.5);
+    }
+    if (r < 0.2) D.breached = false;
+    const world = lu ? lu.boards[0].world : null;
+    this.stageBoard(D.B, e, 0.54, 1, world);
+    const bonus = lu && lu.phase === 'bonus';
+    if (world) this.updateBoardViews(D.B, world, t, e >= 0.999);
+    // the enemy galleon sails in from starboard once the deck is dressed, and out as it folds
+    const sail = 1 - smoothstep(clamp((e - 0.72) / 0.2, 0, 1));
+    for (const v of D.B.moverViews) {
+      if (!world) toWorld(D.def.movers[0].x0, D.def.movers[0].y, 0, v.g.position);
+      v.g.position.x += sail * 460;
+      v.g.visible = v.g.visible && e > 0.7;
+    }
+    D.flag.rotation.y = Math.sin(t * 3) * 0.25;
+    const glow = bonus ? 0.7 + 0.3 * Math.sin(t * 5) : 1.3 + Math.sin(t * 18) * 0.6;
+    D.edgeMat.color.set(this.theme.colors.gold).multiplyScalar(2 * glow * smoothstep(clamp((e - 0.4) / 0.2, 0, 1)) + 0.15);
+    void realDt;
+  }
+
+  // ---------------------------------------------------------------- LEVEL UP: THE SUMMIT (lodge)
+  // The whole main table sinks into the ground; three snowfield tiers punch up out of it one after
+  // another, the ridge first, then the mountain's peak, and the chairlifts start running.
+  buildSummit() {
+    const C = this.theme.colors;
+    const def = buildSummit();
+    const off = {};
+    const rock = new THREE.MeshStandardMaterial({ color: 0x3a4250, roughness: 0.85 });
+    const pine = new THREE.MeshStandardMaterial({ color: 0x0f3a24, roughness: 0.8 });
+    const snow = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.6, emissive: new THREE.Color(0x9fb8d8), emissiveIntensity: 0.12 });
+    const tiers = def.parts.map((part, k) => {
+      const y0 = k === 0 ? -40 : k * SUMMIT_TIER, y1 = k === 2 ? def.H : (k + 1) * SUMMIT_TIER;
+      const { pivot, content } = this.boardPivot(SUMMIT_OFFSET.x, SUMMIT_OFFSET.y, part.W / 2, (y0 + y1) / 2);
+      const tex = this.boardTexture(paintSummitTier(part, this.theme, k, this.quality === 'high' ? 1024 : 512, y0, y1));
+      const pfMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: 0, envMapIntensity: 0.12 });
+      const pf = new THREE.Mesh(new THREE.PlaneGeometry(part.W, y1 - y0), pfMat);
+      pf.rotation.x = -Math.PI / 2;
+      toWorld(part.W / 2, (y0 + y1) / 2, 0, pf.position);
+      const under = new THREE.Mesh(new THREE.BoxGeometry(part.W + 30, 90, y1 - y0), rock);
+      toWorld(part.W / 2, (y0 + y1) / 2, -46, under.position);
+      const edgeMat = new THREE.MeshBasicMaterial({ color: hdr(C.trim, 2.2) });
+      const edgeF = new THREE.Mesh(new THREE.BoxGeometry(part.W + 30, 3, 3), edgeMat);
+      toWorld(part.W / 2, y0, 1, edgeF.position);
+      content.add(under, pf, edgeF);
+      // pines on the slopes either side, snow-capped
+      for (let n = 0; n < 4; n += 1) {
+        for (const x of [-34, part.W + 34]) {
+          const y = y0 + 60 + n * ((y1 - y0 - 100) / 3) + (x < 0 ? 0 : 40);
+          const h = 60 + ((n * 37 + k * 11) % 30);
+          const tree = new THREE.Mesh(new THREE.ConeGeometry(17, h, 7), pine);
+          toWorld(x, y, h / 2, tree.position);
+          const cap = new THREE.Mesh(new THREE.ConeGeometry(8, h * 0.32, 7), snow);
+          toWorld(x, y, h * 0.86, cap.position);
+          content.add(tree, cap);
+        }
+      }
+      let peak = null;
+      if (k === 2) {
+        peak = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.ConeGeometry(250, 330, 9), rock);
+        body.position.y = 165;
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(118, 156, 9), snow);
+        cap.position.y = 252;
+        peak.add(body, cap);
+        toWorld(part.W / 2, def.H + 170, -10, peak.position);
+        content.add(peak);
+        const h = part.holes[0];
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 70, 6), this.mats.chrome);
+        toWorld(h.x + 30, h.y + 10, 35, pole.position);
+        const flag = new THREE.Mesh(new THREE.PlaneGeometry(30, 18), new THREE.MeshBasicMaterial({ color: hdr(C.gold, 1.8), side: THREE.DoubleSide }));
+        toWorld(h.x + 46, h.y + 10, 60, flag.position);
+        content.add(pole, flag);
+      }
+      const B = this.buildBoardItems(part, content);
+      B.off = { ...off };
+      for (const key of ['flippers', 'bumpers', 'slings', 'standups', 'drops', 'gates', 'holes', 'movers']) off[key] = (off[key] || 0) + part[key].length;
+      return { k, pivot, B, edgeMat, landed: false };
+    });
+    // chairlifts: a cable from each tier's scoop up to the drop point of the tier above
+    const cableMat = new THREE.MeshBasicMaterial({ color: 0x1e293b });
+    const towerMat = this.mats.darkChrome;
+    const lifts = [0, 1].map((k) => {
+      const h = def.parts[k].holes[0];
+      const a = toWorld(SUMMIT_OFFSET.x + h.x, h.y, 120), d = SUMMIT_DROP(k + 1);
+      const b = toWorld(SUMMIT_OFFSET.x + d.x, d.y + 40, 120);
+      const g = new THREE.Group();
+      const cable = new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 1, 1.2, 5, false), cableMat);
+      g.add(cable);
+      for (const p of [a, b]) {
+        const tw = new THREE.Mesh(new THREE.CylinderGeometry(3, 4, 120, 8), towerMat);
+        tw.position.set(p.x, 60, p.z);
+        g.add(tw);
+      }
+      const chairs = [0, 1, 2, 3].map(() => {
+        const c = new THREE.Group();
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 18, 5), towerMat);
+        rod.position.y = -9;
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(18, 3, 11), new THREE.MeshStandardMaterial({ color: C.accent, emissive: new THREE.Color(C.accent), emissiveIntensity: 0.4 }));
+        seat.position.y = -18;
+        c.add(rod, seat);
+        g.add(c);
+        return c;
+      });
+      g.visible = false;
+      this.scene.add(g);
+      return { g, a, b, chairs };
+    });
+    // light snowfall over the mountain
+    const NF = 420;
+    const flakes = new Float32Array(NF * 3);
+    const seed = new Float32Array(NF);
+    for (let i = 0; i < NF; i += 1) {
+      toWorld(-40 + Math.random() * 620, -80 + Math.random() * 1800, Math.random() * 420, this._v || (this._v = new THREE.Vector3()));
+      flakes[i * 3] = this._v.x; flakes[i * 3 + 1] = this._v.y; flakes[i * 3 + 2] = this._v.z;
+      seed[i] = Math.random() * 100;
+    }
+    const fg = new THREE.BufferGeometry();
+    fg.setAttribute('position', new THREE.BufferAttribute(flakes, 3));
+    const flakeTex = new THREE.CanvasTexture(radialTexture(32, [[0, 'rgba(255,255,255,1)'], [0.5, 'rgba(255,255,255,0.6)'], [1, 'rgba(255,255,255,0)']]));
+    const snowMat = new THREE.PointsMaterial({ size: 7, map: flakeTex, transparent: true, opacity: 0, depthWrite: false, color: 0xe8f1ff });
+    const snowfall = new THREE.Points(fg, snowMat);
+    snowfall.frustumCulled = false;
+    snowfall.visible = false;
+    this.scene.add(snowfall);
+    this.summitView = { def, tiers, lifts, snowfall, snowMat, seed, floorBase: this.floor.material.color.clone() };
+  }
+
+  updateSummit(game, realDt) {
+    const S = this.summitView;
+    if (!S) return;
+    const e = game.expansion();
+    const lu = game.levelUp;
+    const t = this.time;
+    const sink = smoothstep(clamp((e - 0.02) / 0.3, 0, 1));
+    this.root.position.y = -sink * 820;
+    this.root.rotation.x = sink * 0.06;
+    this.root.visible = sink < 0.995;
+    const vis = e > 0.002;
+    const world = lu ? lu.boards[0].world : null;
+    const bonus = lu && lu.phase === 'bonus';
+    const v = new THREE.Vector3();
+    for (const T of S.tiers) {
+      T.pivot.visible = vis;
+      if (!vis) { T.landed = false; continue; }
+      const r = clamp((e - (0.24 + T.k * 0.11)) / 0.22, 0, 1);
+      T.pivot.position.y = lerp(-760, 0, easeOutBack(r));
+      T.pivot.rotation.x = (1 - r) * (1 - r) * 0.5;
+      if (r >= 1 && !T.landed && lu && lu.phase === 'build') {
+        T.landed = true;
+        for (let n = 0; n < 6; n += 1) {
+          const x = SUMMIT_OFFSET.x + (n + 0.5) * (470 / 6);
+          this.sparks.burst(toWorld(x, T.k * SUMMIT_TIER + 20, 6, v), 0xffffff, 10, 420, 260);
+        }
+        this.flash(265, T.k * SUMMIT_TIER + 250, 0xdbeafe, 1.6);
+      }
+      if (r <= 0) T.landed = false;
+      this.stageBoard(T.B, e, 0.58 + T.k * 0.04, T.k % 2 ? -1 : 1, world);
+      if (world) this.updateBoardViews(T.B, world, t, e >= 0.999);
+      const glow = bonus ? 0.6 + 0.4 * Math.sin(t * 4 + T.k) : 1.3 + Math.sin(t * 16 + T.k) * 0.6;
+      T.edgeMat.color.set(this.theme.colors.trim).multiplyScalar(2 * glow * smoothstep(clamp((e - 0.4) / 0.2, 0, 1)) + 0.1);
+    }
+    // the ground turns to a moonlit snowfield and it starts to snow
+    this.floor.material.color.copy(S.floorBase).lerp(new THREE.Color(0x172133), smoothstep(clamp(e / 0.4, 0, 1)));
+    const sk = smoothstep(clamp((e - 0.4) / 0.4, 0, 1));
+    S.snowfall.visible = sk > 0.01;
+    S.snowMat.opacity = 0.75 * sk;
+    if (S.snowfall.visible) {
+      const pa = S.snowfall.geometry.attributes.position;
+      const arr = pa.array;
+      for (let i = 0; i < S.seed.length; i += 1) {
+        arr[i * 3 + 1] -= realDt * (35 + (S.seed[i] % 1) * 45);
+        arr[i * 3] += Math.sin(t * 0.8 + S.seed[i]) * realDt * 12;
+        if (arr[i * 3 + 1] < -10) arr[i * 3 + 1] += 430;
+      }
+      pa.needsUpdate = true;
+    }
+    const lk = smoothstep(clamp((e - 0.88) / 0.1, 0, 1));
+    for (const L of S.lifts) {
+      L.g.visible = lk > 0.01;
+      L.g.scale.y = Math.max(0.01, lk);
+      L.chairs.forEach((c, i) => {
+        const u = (t * 0.12 + i / L.chairs.length) % 1;
+        c.position.lerpVectors(L.a, L.b, u);
+        c.rotation.z = Math.sin(t * 2 + i) * 0.08;
+      });
+    }
+    void realDt;
+  }
+
   // ---------------------------------------------------------------- per frame
   ensureBalls(n) {
     while (this.ballMeshes.length < n) {
@@ -1003,7 +1413,7 @@ export class TableView {
       const sh = new THREE.Mesh(new THREE.PlaneGeometry(46, 46), new THREE.MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false }));
       sh.rotation.x = -Math.PI / 2;
       sh.renderOrder = 1;
-      this.root.add(mesh, sh);
+      this.scene.add(mesh, sh);
       this.ballMeshes.push({ mesh, sh });
     }
   }
@@ -1056,6 +1466,35 @@ export class TableView {
         break;
       case 'eject':
         this.vault.pulse = Math.max(this.vault.pulse, 0.6);
+        break;
+      // LEVEL UP: BROADSIDE / THE SUMMIT
+      case 'cannon':
+        this.sparks.burst(toWorld(e.x, e.y, 30, v), 0xffb347, 26, 620, 420);
+        this.flash(e.x, e.y, 0xffb347, 2.4);
+        break;
+      case 'cannonLand':
+        this.sparks.burst(toWorld(e.x, e.y, 10, v), 0xd6b27a, 16, 420, 220);
+        break;
+      case 'enemyCannon':
+        this.sparks.burst(toWorld(e.x, e.y, 40, v), 0xff7a3d, 22, 560, 380);
+        this.flash(e.x, e.y, 0xff7a3d, 2);
+        break;
+      case 'shipSunk':
+        this.sparks.burst(toWorld(e.x, e.y, 20, v), 0xc8f7ff, 50, 760, 620);
+        this.sparks.burst(toWorld(e.x, e.y, 30, v), C.gold, 30, 600, 500);
+        this.flash(e.x, e.y, C.gold, 3);
+        break;
+      case 'lift':
+        this.sparks.burst(toWorld(e.x, e.y, 20, v), C.accent, 18, 420, 360);
+        this.flash(e.x, e.y, C.accent, 1.5);
+        break;
+      case 'summit':
+        this.sparks.burst(toWorld(e.x, e.y, 30, v), C.gold, 50, 760, 600);
+        this.sparks.burst(toWorld(e.x, e.y, 30, v), 0xffffff, 30, 560, 520);
+        this.flash(e.x, e.y, C.gold, 3);
+        break;
+      case 'flightLand':
+        this.sparks.burst(toWorld(e.x, e.y, 8, v), e.style === 'summit' ? 0xffffff : C.secondary, 8, 300, 160);
         break;
       default:
         break;
@@ -1154,6 +1593,8 @@ export class TableView {
     }
 
     this.updateWings(game, realDt);
+    this.updateDeck(game, realDt);
+    this.updateSummit(game, realDt);
 
     // balls (main table, wings, and balls in flight during the LEVEL UP collapse)
     const balls = game.renderBalls(this.rb || (this.rb = []));

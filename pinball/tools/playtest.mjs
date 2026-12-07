@@ -4,7 +4,7 @@
 // (time dilated / camera away), no ball is ever loose on the playfield.
 import { Game } from '../src/engine/game.js';
 import { PHYS, setPlunger } from '../src/engine/physics.js';
-import { botFlippers } from './sim.mjs';
+import { botFlippers, botBoard } from './sim.mjs';
 
 function mulberry(seed) {
   return () => {
@@ -22,7 +22,7 @@ export function playGames(tableId, games = 5, seed = 1, maxMinutes = 30, opts = 
     const g = new Game(tableId, { rng, demo: opts.demo });
     g.startGame();
     const bot = [];
-    const wingBots = [[], []];
+    const boardBots = [[], [], []];
     let show = null; // {id, until, ballId, kind}
     let plungeT = 0.6 + rng(), pulling = false, pullFor = 0;
     let t = 0;
@@ -46,10 +46,12 @@ export function playGames(tableId, games = 5, seed = 1, maxMinutes = 30, opts = 
       botFlippers(g.world, bot, rng);
       let left = g.world.flippers[0].pressed, right = g.world.flippers[1].pressed;
       if (g.levelUp) {
-        g.levelUp.wings.forEach((wg, i) => {
-          botFlippers(wg.world, wingBots[i], rng);
-          left ||= wg.world.flippers[0].pressed;
-          right ||= wg.world.flippers[1].pressed;
+        g.levelUp.boards.forEach((bd, i) => {
+          botBoard(bd.world, boardBots[i], rng);
+          for (const f of bd.world.flippers) {
+            if (f.side === 'left') left ||= f.pressed;
+            else right ||= f.pressed;
+          }
         });
       }
       const inLane = g.world.balls.some((b) => b.mode === 'free' && b.x > 490 && b.y < 90 && Math.abs(b.vy) < 30);
