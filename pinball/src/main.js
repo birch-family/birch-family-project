@@ -9,6 +9,8 @@ import { Director } from './render/director.js';
 import { AudioEngine } from './audio/audio.js';
 import { DMD } from './ui/dmd.js';
 import { THEMES, TABLE_ORDER } from './themes.js';
+import { createLeaderboard, demoServer } from './leaderboard.js';
+import { LEADERBOARD_URL } from './leaderboard-config.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -24,20 +26,18 @@ const demo = params.get('demo');
 if (demo === 'levelup' && !(params.get('t') && THEMES[params.get('t')])) settings.table = 'cyber';
 const saveSettings = () => localStorage.setItem(`${STORE}-settings`, JSON.stringify(settings));
 
-function loadScores() {
-  try { return JSON.parse(localStorage.getItem(`${STORE}-scores`) || '{}'); } catch { return {}; }
-}
-function topScores(id) {
-  return (loadScores()[id] || []).slice(0, 5);
-}
-function saveScore(id, name, score) {
-  const all = loadScores();
-  const list = all[id] || [];
-  list.push({ name, score, date: Date.now() });
-  list.sort((a, b) => b.score - a.score);
-  all[id] = list.slice(0, 10);
-  localStorage.setItem(`${STORE}-scores`, JSON.stringify(all));
-}
+// ---------------------------------------------------------------- high scores
+// Saved on this device, and shared with the family once connected (see leaderboard.js).
+// ?lb=demo previews the shared board against a built-in fake server (passcode: demo).
+const lbDemo = params.get('lb') === 'demo';
+const lb = createLeaderboard({
+  game: 'pinball',
+  url: lbDemo ? 'https://demo.invalid/exec' : LEADERBOARD_URL,
+  storage: localStorage,
+  fetchFn: lbDemo ? demoServer() : (...a) => fetch(...a),
+  prefix: lbDemo ? `${STORE}-demo` : STORE,
+});
+const topScores = (id, n = 5) => lb.top(id, n);
 
 function detectQuality() {
   if (params.get('q')) return params.get('q');
@@ -215,7 +215,7 @@ function rumble(weak, strong, ms) {
 
 // ---------------------------------------------------------------- UI buttons
 function overlayOpen() {
-  return !$('menu').hidden || !$('pauseMenu').hidden || !$('gameOver').hidden;
+  return !$('menu').hidden || !$('pauseMenu').hidden || !$('gameOver').hidden || !$('familyDlg').hidden;
 }
 function toggleMute() {
   settings.muted = !settings.muted;
@@ -277,7 +277,10 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (game && game.phase === 'play' && !paused) togglePause(true);
     audio.suspend();
-  } else if (!paused) audio.resume();
+  } else {
+    if (!paused) audio.resume();
+    if (!$('menu').hidden) refreshScores();
+  }
 });
 
 function rulesHtml(theme) {
@@ -329,6 +332,7 @@ function showMenu() {
   buildMenu();
   $('menu').hidden = false;
   audio.setIntensity(0);
+  refreshScores();
 }
 function startGame() {
   audio.unlock();
@@ -342,10 +346,89 @@ function startGame() {
   audio.setIntensity(1);
   paused = false;
 }
+const scoreItems = (list, empty, mark) => (list.length
+  ? list.map((s) => `<li${s.id === mark ? ' class="you"' : ''}><span>${escapeHtml(s.name)}</span><b>${fmt(s.score)}</b></li>`).join('')
+  : `<li class="empty">${empty}</li>`);
 function renderAttractScores() {
-  const list = topScores(game.tableId);
-  $('menuScores').innerHTML = list.length ? list.map((s) => `<li><span>${escapeHtml(s.name)}</span><b>${fmt(s.score)}</b></li>`).join('') : '<li class="empty">Be the first on the board</li>';
+  $('menuScores').innerHTML = scoreItems(topScores(game.tableId), 'Be the first on the board');
+  $('boardTitle').textContent = lb.connected ? `Family top 5 · ${THEMES[game.tableId].short}` : `Top scores on this device`;
+  renderLbStatus();
 }
+function renderLbStatus() {
+  const el = $('lbStatus');
+  if (!lb.available) { el.hidden = true; return; }
+  el.hidden = false;
+  const msg = {
+    local: 'Scores stay on this device.',
+    synced: 'Family leaderboard · up to date',
+    stale: 'Family leaderboard · syncing…',
+    offline: 'Family leaderboard · offline, scores will upload later',
+    error: 'Family leaderboard · couldn\u2019t reach it, will retry',
+    'bad-passcode': 'Family passcode changed · reconnect',
+  }[lb.status] || '';
+  el.querySelector('span').textContent = msg;
+  el.querySelector('button').textContent = lb.connected ? (lb.status === 'bad-passcode' ? 'Reconnect' : 'Settings') : 'Join family board';
+}
+let lastSync = 0;
+function refreshScores(force = false) {
+  renderAttractScores();
+  if (!lb.connected || (!force && performance.now() - lastSync < 20000)) return Promise.resolve();
+  lastSync = performance.now();
+  return lb.sync().then(() => {
+    renderAttractScores();
+    buildMenuBests();
+  });
+}
+function buildMenuBests() {
+  for (const c of $('tables').children) {
+    const best = topScores(c.dataset.id)[0];
+    const el = c.querySelector('.tc-best');
+    if (el) el.textContent = best ? `Best ${fmt(best.score)} · ${best.name}` : 'No scores yet';
+  }
+}
+
+// family leaderboard dialog
+function openFamily() {
+  const dlg = $('familyDlg');
+  $('famMsg').textContent = '';
+  $('famPass').value = '';
+  $('famJoin').hidden = lb.connected && lb.status !== 'bad-passcode';
+  $('famJoined').hidden = !$('famJoin').hidden;
+  if (lbDemo) $('famMsg').textContent = 'Preview mode: the passcode is "demo".';
+  dlg.hidden = false;
+  if (!$('famJoin').hidden) setTimeout(() => $('famPass').focus(), 50);
+}
+$('lbBtn').addEventListener('click', openFamily);
+$('famClose').addEventListener('click', () => { $('familyDlg').hidden = true; });
+$('famLeave').addEventListener('click', () => {
+  lb.disconnect();
+  $('familyDlg').hidden = true;
+  renderAttractScores();
+  buildMenuBests();
+});
+$('famForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const pass = $('famPass').value.trim();
+  if (!pass) return;
+  $('famGo').disabled = true;
+  $('famMsg').textContent = 'Checking…';
+  const r = await lb.connect(pass);
+  $('famGo').disabled = false;
+  if (r.ok) {
+    $('familyDlg').hidden = true;
+    lastSync = performance.now();
+    renderAttractScores();
+    buildMenuBests();
+    flashToast('Joined the family leaderboard');
+  } else {
+    $('famMsg').textContent = {
+      'bad-passcode': 'That passcode didn\u2019t work.',
+      offline: 'Couldn\u2019t reach the leaderboard. Check the connection and try again.',
+      locked: 'Too many wrong tries. Wait 10 minutes and try again.',
+      'not-configured': 'The leaderboard script isn\u2019t finished setting up yet.',
+    }[r.error] || `Something went wrong (${r.error}).`;
+  }
+});
 const fmt = (n) => n.toLocaleString();
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -356,22 +439,27 @@ function showGameOver() {
   $('finalStats').innerHTML = [
     ['Ramps', st.ramps], ['Loops', st.loops], ['Jackpots', st.jackpots], ['Missions', st.missions], ['Best combo', st.bestCombo], ['Level ups', st.levelUps || 0],
   ].filter(([k, v]) => v || k === 'Ramps').map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
-  const list = topScores(game.tableId);
-  const qualifies = s > 0 && (list.length < 5 || s > list[list.length - 1].score);
+  const table = game.tableId;
+  const qualifies = lb.qualifies(table, s);
   $('entry').hidden = !qualifies;
-  const done = () => {
-    $('entry').hidden = true;
-    renderBoard();
-  };
+  $('entryLabel').textContent = lb.connected ? 'Family top 10! Your initials' : 'High score! Your initials';
+  let mine = null;
   const renderBoard = () => {
-    $('board').innerHTML = topScores(game.tableId).map((x) => `<li><span>${escapeHtml(x.name)}</span><b>${fmt(x.score)}</b></li>`).join('') || '<li class="empty">—</li>';
+    $('boardHead').textContent = lb.connected ? 'Family top 10' : 'Top 10 on this device';
+    $('board').innerHTML = scoreItems(topScores(table, 10), '—', mine);
   };
   $('saveBtn').onclick = () => {
-    const name = ($('initials').value || 'AAA').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'AAA';
-    saveScore(game.tableId, name, s);
-    done();
+    if (mine) return;
+    mine = lb.add(table, $('initials').value, s, { ramps: game.stats.ramps, jackpots: game.stats.jackpots, levelUps: game.stats.levelUps || 0 }).id;
+    $('entry').hidden = true;
+    renderBoard();
+    if (lb.connected) {
+      lastSync = performance.now();
+      lb.sync().then(() => { renderBoard(); renderAttractScores(); });
+    }
   };
   renderBoard();
+  if (lb.connected) lb.sync().then(renderBoard);
   $('gameOver').hidden = false;
   if (qualifies) setTimeout(() => $('initials').focus(), 50);
 }
@@ -563,6 +651,7 @@ function updateHud(dt) {
 newGame(THEMES[settings.table] ? settings.table : 'cyber');
 resize();
 buildMenu();
+refreshScores(true);
 if (demo === 'levelup') {
   $('menu').hidden = true;
   $('demoHint').hidden = false;

@@ -49,9 +49,10 @@
       this.floatingTexts = [];
       this.pickupSpawnTimer = 4;
 
+      this.resize();
       this.bindUI();
       this.bindInput();
-      this.resize();
+      if (window.NERF.TouchControls) this.touch = new window.NERF.TouchControls(this);
 
       this.lastTime = performance.now();
       requestAnimationFrame((t) => this.loop(t));
@@ -118,6 +119,12 @@
 
     bindInput() {
       window.addEventListener('resize', () => this.resize());
+
+      // Phones: rotating, the URL bar sliding, or switching apps all need care.
+      window.addEventListener('orientationchange', () => setTimeout(() => this.resize(), 150));
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden && this.state === 'playing') this.togglePause(true);
+      });
 
       window.addEventListener('keydown', (e) => {
         const code = e.code;
@@ -202,14 +209,32 @@
     }
 
     resize() {
-      this.canvas.width = window.innerWidth;
-      this.canvas.height = window.innerHeight;
+      // Size the canvas in device pixels (sharp on phones) and pick a world
+      // zoom so small screens see roughly as much arena as a laptop does.
+      const cssW = Math.max(1, window.innerWidth);
+      const cssH = Math.max(1, window.innerHeight);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const zoom = Math.max(0.5, Math.min(1, cssW / 1100, cssH / 640));
+      this.canvas.width = Math.round(cssW * dpr);
+      this.canvas.height = Math.round(cssH * dpr);
+      this.canvas.style.width = `${cssW}px`;
+      this.canvas.style.height = `${cssH}px`;
+      this.view = { dpr, cssW, cssH, zoom, w: cssW / zoom, h: cssH / zoom };
     }
 
     screenToWorld(sx, sy) {
+      const v = this.view;
       return {
-        x: sx - this.canvas.width / 2 + this.camX,
-        y: sy - this.canvas.height / 2 + this.camY,
+        x: sx / v.zoom - v.w / 2 + this.camX,
+        y: sy / v.zoom - v.h / 2 + this.camY,
+      };
+    }
+
+    worldToScreen(wx, wy) {
+      const v = this.view;
+      return {
+        x: (wx - this.camX + v.w / 2) * v.zoom,
+        y: (wy - this.camY + v.h / 2) * v.zoom,
       };
     }
 
@@ -629,6 +654,10 @@
       if (this.padInput) {
         mx += this.padInput.moveX;
         my += this.padInput.moveY;
+      }
+      if (this.touch && this.touch.active) {
+        mx += this.touch.moveX;
+        my += this.touch.moveY;
       }
       const len = Math.hypot(mx, my);
       if (len > 1) {
@@ -1122,7 +1151,12 @@
       // Player input
       if (this.player && this.player.alive) {
         const ctrlOnly = this.isControllerOnlyActive();
-        if (this.padInput && this.padInput.aimMag > 0.18) {
+        const touchAim = this.touch && this.touch.active ? this.touch.aimAngle(this) : null;
+        if (touchAim !== null) {
+          this.player.angle = touchAim;
+        } else if (this.touch && this.touch.active) {
+          // Touch mode with no aim finger down: keep facing where we last aimed.
+        } else if (this.padInput && this.padInput.aimMag > 0.18) {
           const targetAng = Math.atan2(this.padInput.aimY, this.padInput.aimX);
           let delta = targetAng - this.player.angle;
           while (delta > Math.PI) delta -= Math.PI * 2;
@@ -1146,7 +1180,9 @@
         }
 
         const triggerHeld = (!ctrlOnly && this.mouseDown) || (this.padInput && this.padInput.state.r2);
-        if (triggerHeld && this.player.currentWeapon.spec.auto) {
+        // Touch aiming fires every blaster at its own rate while the aim thumb is down.
+        const touchFire = this.touch && this.touch.active && (this.touch.firing || this.touch.tick(dt));
+        if (touchFire || (triggerHeld && this.player.currentWeapon.spec.auto)) {
           this.tryPlayerShoot();
         }
       }
@@ -1369,8 +1405,8 @@
 
       // Smooth camera follow
       if (this.player) {
-        const halfW = this.canvas.width / 2;
-        const halfH = this.canvas.height / 2;
+        const halfW = this.view.w / 2;
+        const halfH = this.view.h / 2;
         const targetCamX = clamp(this.player.x, Math.min(halfW, WORLD_W / 2), Math.max(halfW, WORLD_W - halfW));
         const targetCamY = clamp(this.player.y, Math.min(halfH, WORLD_H / 2), Math.max(halfH, WORLD_H - halfH));
         this.camX += (targetCamX - this.camX) * Math.min(1, dt * 10);
@@ -1430,6 +1466,8 @@
       document.getElementById('magAmmo').textContent = this.player.isReloading ? '...' : cw.mag;
       document.getElementById('reserveAmmo').textContent = cw.reserve;
       document.getElementById('blasterName').textContent = cw.spec.name;
+
+      if (this.touch) this.touch.syncHUD(this.player);
 
       const slots = document.querySelectorAll('#weaponSlots .weapon-slot');
       slots.forEach((el, idx) => {

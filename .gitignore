@@ -16,3 +16,6 @@ scratch/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# clasp project binding (per-account script id)
+.clasp.json
