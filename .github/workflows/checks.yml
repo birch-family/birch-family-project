@@ -21,10 +21,19 @@ jobs:
       - name: Repo checks (tests, syntax, CSS braces, conflict markers, links, secrets)
         run: node scripts/check.mjs
 
+      # The browser download itself takes seconds. `--with-deps` used to add ~2.5 min of apt
+      # installs (mostly extra fonts) that the runner image doesn't need: it already ships the
+      # libraries Chromium uses. So only install system packages if the browser won't start.
       - name: Install headless Chromium
         run: |
           npm i --no-save --no-package-lock playwright@1
-          npx playwright install --with-deps chromium
+          npx playwright install chromium
+          if node -e "require('playwright').chromium.launch().then((b) => b.close())"; then
+            echo "Chromium starts; skipping install-deps"
+          else
+            echo "Chromium could not start; installing its system libraries"
+            npx playwright install-deps chromium
+          fi
 
       - name: Browser smoke test (every app, phone + laptop, light + dark)
         run: node scripts/smoke.mjs
