@@ -11,6 +11,7 @@ import { DMD } from './ui/dmd.js';
 import { THEMES, TABLE_ORDER } from './themes.js';
 import { createLeaderboard, demoServer } from './leaderboard.js';
 import { LEADERBOARD_URL } from './leaderboard-config.js';
+import { createGamepadMenuNav, isDualSenseId, selectActiveGamepad } from '../../shared/gamepad-nav.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -220,24 +221,128 @@ function syncNudgeBtn() {
 
 // gamepad (PS5 DualSense / standard mapping)
 let padName = '';
-function pollPad() {
+let preferredPadIdx = null;
+let suppressPlungerUntilRelease = false;
+
+function isMenuNavActive() {
+  return overlayOpen() || !$('demoHint').hidden;
+}
+
+const menuNav = createGamepadMenuNav({
+  autoPoll: false,
+  isActive: () => isMenuNavActive(),
+  getItems: () => {
+    if (!$('familyDlg').hidden) {
+      return Array.from(document.querySelectorAll('#familyDlg button'));
+    }
+    const hudItems = Array.from(document.querySelectorAll('.hud a.hub, #fsBtn, #cinemaBtn, #muteBtn'));
+    if (!$('menu').hidden) {
+      return [
+        ...hudItems,
+        ...Array.from($('tables').querySelectorAll('.table-card')),
+        ...($('lbStatus').hidden ? [] : [$('lbBtn')]),
+        $('playBtn'),
+      ];
+    }
+    if (!$('pauseMenu').hidden) {
+      return [...hudItems, ...Array.from(document.querySelectorAll('#pauseMenu button'))];
+    }
+    if (!$('gameOver').hidden) {
+      return [...hudItems, ...Array.from(document.querySelectorAll('#gameOver button'))];
+    }
+    if (!$('demoHint').hidden) {
+      return [...hudItems, $('demoHint')];
+    }
+    return [];
+  },
+  getInitialItem: (items) => {
+    if (!$('familyDlg').hidden) return $('famClose');
+    if (!$('menu').hidden) return $('playBtn');
+    if (!$('pauseMenu').hidden) return $('resumeBtn');
+    if (!$('gameOver').hidden) return $('againBtn');
+    if (!$('demoHint').hidden) return $('demoHint');
+    return items[0] || null;
+  },
+  wrapRow: true,
+  wrapColumn: true,
+  onBack: () => {
+    if (!$('familyDlg').hidden) {
+      $('familyDlg').hidden = true;
+      menuNav.consumeCurrentButtons();
+      menuNav.refresh(true);
+    } else if (!$('pauseMenu').hidden) {
+      suppressPlungerUntilRelease = true;
+      togglePause(false);
+    } else if (!$('gameOver').hidden) {
+      $('gameOver').hidden = true;
+      showMenu();
+    }
+  },
+  onStart: () => {
+    if (!$('familyDlg').hidden) {
+      $('familyDlg').hidden = true;
+      menuNav.consumeCurrentButtons();
+      menuNav.refresh(true);
+    } else if (!$('menu').hidden || !$('gameOver').hidden) {
+      suppressPlungerUntilRelease = true;
+      startGame();
+    } else if (!$('pauseMenu').hidden) {
+      suppressPlungerUntilRelease = true;
+      togglePause(false);
+    } else if (!$('demoHint').hidden) {
+      $('demoHint').click();
+    }
+  },
+  onShoulder: (dir) => {
+    if ($('menu').hidden || !$('familyDlg').hidden) return;
+    const idx = TABLE_ORDER.indexOf(game.tableId);
+    const nextId = TABLE_ORDER[(idx + dir + TABLE_ORDER.length) % TABLE_ORDER.length];
+    const card = $('tables').querySelector(`.table-card[data-id="${nextId}"]`);
+    if (card) {
+      card.click();
+      const focused = menuNav.getFocusedElement();
+      if (focused && focused.classList.contains('table-card')) {
+        menuNav.focusElement(card);
+      }
+    }
+  },
+});
+
+function pollPad(now = performance.now()) {
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-  let p = null;
-  for (const g of pads) if (g && g.connected) { p = g; break; }
+  const p = selectActiveGamepad(pads, preferredPadIdx);
   if (!p) {
     if (padName) { padName = ''; $('padBadge').hidden = true; }
+    preferredPadIdx = null;
     pad.left = pad.right = pad.plunge = false;
+    menuNav.step(now);
     return null;
   }
+  preferredPadIdx = p.index;
   if (padName !== p.id) {
     padName = p.id;
     $('padBadge').hidden = false;
-    $('padBadge').textContent = /dualsense|054c|wireless controller|ps5/i.test(p.id) ? '🎮 PS5' : '🎮';
+    $('padBadge').textContent = isDualSenseId(p.id) ? '🎮 PS5' : '🎮';
   }
   const b = (i) => !!(p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.3));
+  const rawPlunge = b(0) || b(13) || (p.axes[1] || 0) > 0.6;
+
+  if (isMenuNavActive()) {
+    pad.left = pad.right = pad.plunge = false;
+    menuNav.step(now);
+    for (const i of [0, 3, 9, 12]) pad.prev[i] = b(i);
+    return p;
+  }
+
+  menuNav.step(now);
   pad.left = b(4) || b(6);
   pad.right = b(5) || b(7);
-  pad.plunge = b(0) || b(13) || (p.axes[1] || 0) > 0.6;
+  if (suppressPlungerUntilRelease) {
+    if (!rawPlunge) suppressPlungerUntilRelease = false;
+    pad.plunge = false;
+  } else {
+    pad.plunge = rawPlunge;
+  }
   const edge = (i) => b(i) && !pad.prev[i];
   if (edge(3) || edge(12)) { audio.unlock(); doNudge(0); }
   if (edge(9)) togglePause();
@@ -289,7 +394,13 @@ function togglePause(force) {
   if (paused) {
     audio.suspend();
     $('rules').innerHTML = rulesHtml(game.theme);
-  } else audio.resume();
+    menuNav.consumeCurrentButtons();
+    menuNav.refresh(true);
+  } else {
+    suppressPlungerUntilRelease = true;
+    menuNav.clearFocus();
+    audio.resume();
+  }
 }
 let toastT = 0;
 function flashToast(t) {
@@ -374,9 +485,12 @@ function showMenu() {
   $('menu').hidden = false;
   audio.setIntensity(0);
   refreshScores();
+  menuNav.consumeCurrentButtons();
+  menuNav.refresh(true);
 }
 function startGame() {
   audio.unlock();
+  suppressPlungerUntilRelease = true;
   $('menu').hidden = true;
   $('gameOver').hidden = true;
   if (game.phase !== 'attract' && game.phase !== 'gameover') newGame(game.tableId);
@@ -386,6 +500,7 @@ function startGame() {
   audio.startMusic();
   audio.setIntensity(1);
   paused = false;
+  menuNav.clearFocus();
 }
 const scoreItems = (list, empty, mark) => (list.length
   ? list.map((s) => `<li${s.id === mark ? ' class="you"' : ''}><span>${escapeHtml(s.name)}</span><b>${fmt(s.score)}</b></li>`).join('')
@@ -437,15 +552,23 @@ function openFamily() {
   $('famJoined').hidden = !$('famJoin').hidden;
   if (lbDemo) $('famMsg').textContent = 'Preview mode: the passcode is "demo".';
   dlg.hidden = false;
+  menuNav.consumeCurrentButtons();
+  menuNav.refresh(true);
   if (!$('famJoin').hidden) setTimeout(() => $('famPass').focus(), 50);
 }
 $('lbBtn').addEventListener('click', openFamily);
-$('famClose').addEventListener('click', () => { $('familyDlg').hidden = true; });
+$('famClose').addEventListener('click', () => {
+  $('familyDlg').hidden = true;
+  menuNav.consumeCurrentButtons();
+  menuNav.refresh(true);
+});
 $('famLeave').addEventListener('click', () => {
   lb.disconnect();
   $('familyDlg').hidden = true;
   renderAttractScores();
   buildMenuBests();
+  menuNav.consumeCurrentButtons();
+  menuNav.refresh(true);
 });
 $('famForm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -502,6 +625,8 @@ function showGameOver() {
   renderBoard();
   if (lb.connected) lb.sync().then(renderBoard);
   $('gameOver').hidden = false;
+  menuNav.consumeCurrentButtons();
+  menuNav.refresh(true);
   if (qualifies) setTimeout(() => $('initials').focus(), 50);
 }
 
@@ -538,7 +663,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const realDt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  pollPad();
+  pollPad(now);
 
   if (!paused && game) {
     const inLane = game.world.balls.some((b) => ballInShooterLane(game.world, b) && b.y < 90);

@@ -627,6 +627,32 @@ kbd {
   background: rgba(255, 255, 255, 0.15);
 }
 
+/* Gamepad controller focus highlight */
+.pill.gp-focus,
+.primary-btn.gp-focus,
+.secondary-btn.gp-focus,
+.hub-back-link.gp-focus {
+  outline: 3px solid var(--nerf-yellow);
+  outline-offset: 3px;
+  box-shadow:
+    0 0 0 6px rgba(255, 208, 0, 0.25),
+    0 10px 24px rgba(0, 0, 0, 0.45);
+}
+
+.pill.gp-focus {
+  border-color: var(--nerf-yellow);
+  background: rgba(255, 208, 0, 0.14);
+}
+
+.pill.active.gp-focus {
+  border-color: var(--nerf-yellow);
+  background: rgba(255, 107, 0, 0.28);
+}
+
+.gp-pressed {
+  transform: scale(0.97) !important;
+}
+
 .stack-btns {
   display: flex;
   flex-direction: column;

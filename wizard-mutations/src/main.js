@@ -15,6 +15,7 @@ import {
 } from './engine.js';
 import { isMuted, playSound, toggleMute } from './sound.js';
 import { renderHeroSvg, renderMonsterSvg } from './svg.js';
+import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 
 const STORAGE_KEY = 'wizard-mutations-records-v1';
 
@@ -25,6 +26,8 @@ const rootEl = document.getElementById('game-root');
 const topbarStatusEl = document.getElementById('topbar-status');
 const soundToggleEl = document.getElementById('sound-toggle');
 const restartBtnEl = document.getElementById('restart-btn');
+const padBadgeEl = document.getElementById('pad-badge');
+let menuNav = null;
 
 function loadRecords() {
   try {
@@ -495,7 +498,7 @@ function updateTopbar() {
   restartBtnEl.hidden = false;
 }
 
-function render() {
+function render(preferredMove = null) {
   updateTopbar();
   let html = '';
   switch (state.phase) {
@@ -525,6 +528,17 @@ function render() {
   }
   rootEl.innerHTML = html;
   lastAnimationTarget = null;
+
+  if (menuNav && menuNav.isConnected()) {
+    if (preferredMove && state.phase === PHASES.BATTLE) {
+      const sameMoveBtn = rootEl.querySelector(`[data-action="battle-move"][data-move="${preferredMove}"]:not(:disabled)`);
+      if (sameMoveBtn) {
+        menuNav.focusElement(sameMoveBtn);
+        return;
+      }
+    }
+    menuNav.refresh(true);
+  }
 }
 
 rootEl.addEventListener('click', (event) => {
@@ -568,7 +582,7 @@ rootEl.addEventListener('click', (event) => {
       playSound('hit');
       lastAnimationTarget = state.battle && state.battle.monsterHp < prevMonsterHp ? 'monster' : 'hero';
     }
-    render();
+    render(move);
   } else if (action === 'next-level') {
     state = advanceToNextLevel(state);
     saveProgress(state);
@@ -594,6 +608,28 @@ soundToggleEl.addEventListener('click', () => {
   const nowMuted = toggleMute();
   soundToggleEl.textContent = nowMuted ? 'Sound: Off' : 'Sound: On';
   soundToggleEl.setAttribute('aria-pressed', String(nowMuted));
+});
+
+menuNav = createGamepadMenuNav({
+  getItems: () => {
+    const mainItems = Array.from(rootEl.querySelectorAll('[data-action]'));
+    const topbarItems = Array.from(document.querySelectorAll('.topbar a.back-link, .topbar button.pill-btn'));
+    return [...mainItems, ...topbarItems];
+  },
+  getInitialItem: (items) => {
+    return items.find((el) => rootEl.contains(el)) || items[0] || null;
+  },
+  wrapRow: true,
+  wrapColumn: false,
+  onConnectionChange: (info) => {
+    if (!padBadgeEl) return;
+    if (info) {
+      padBadgeEl.textContent = info.isDualSense ? '🎮 PS5' : '🎮 Pad';
+      padBadgeEl.hidden = false;
+    } else {
+      padBadgeEl.hidden = true;
+    }
+  },
 });
 
 render();
