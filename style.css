@@ -177,6 +177,78 @@ h2 {
   border: 1px solid rgba(45, 106, 79, 0.2);
 }
 
+/* Refresh button + pull-to-refresh: only in the Home Screen app, which has no reload button */
+.app-only {
+  display: none;
+}
+
+html.is-app .app-only {
+  display: inline-flex;
+}
+
+.badge-refresh {
+  align-items: center;
+  min-height: 32px;
+  padding: 0.25rem 0.85rem;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.badge-refresh:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.badge-refresh.gp-focus {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.pull-indicator {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.95rem;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  font-size: 0.85rem;
+  font-weight: 700;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -110%);
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.pull-indicator.pulling {
+  opacity: 1;
+  transition: none;
+}
+
+.pull-indicator.refreshing {
+  opacity: 1;
+  transform: translate(-50%, 14px);
+}
+
+.pull-arrow {
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+
+.pull-indicator.armed .pull-arrow {
+  transform: rotate(180deg);
+}
+
+.pull-indicator.refreshing .pull-arrow {
+  display: none;
+}
+
 .badge-pad {
   background: var(--surface);
   color: var(--text);

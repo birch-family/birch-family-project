@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div class="pull-indicator" id="pullIndicator" aria-hidden="true"><span class="pull-arrow">↓</span> <span id="pullText">Pull to refresh</span></div>
   <header class="hero">
     <div class="container hero-inner">
       <div class="monogram" aria-hidden="true">
@@ -56,6 +57,7 @@
         <div class="section-badges">
           <span class="badge badge-pad hidden" id="hubPadBadge" aria-live="polite">🎮 Controller Ready</span>
           <span class="badge">4 Live Apps</span>
+          <button type="button" class="badge badge-refresh app-only" id="refreshBtn" aria-label="Refresh the hub to get the latest apps">↻ Refresh</button>
         </div>
       </div>
 
