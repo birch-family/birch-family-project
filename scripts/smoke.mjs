@@ -27,6 +27,7 @@ const PAGES = [
   { name: 'pinball', path: '/pinball/' },
   { name: 'nerf-gun-fight', path: '/nerf-gun-fight/' },
   { name: 'wizard-mutations', path: '/wizard-mutations/' },
+  { name: 'open-roadster', path: '/open-roadster/' },
 ];
 const VIEWPORTS = [
   { name: 'phone', width: 390, height: 844, isMobile: true, hasTouch: true },

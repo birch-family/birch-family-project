@@ -15,6 +15,7 @@ a place for our family to try out ai-built applications to help run our house an
 | Wizard Mutations | [`wizard-mutations/`](wizard-mutations/index.html) | Static (GitHub Pages) | Live game |
 | FOAM BLITZ (Nerf Gun Fight) | [`nerf-gun-fight/`](nerf-gun-fight/index.html) | Static (GitHub Pages) | Live game (touch, mouse + keyboard, or controller) |
 | Birch Arcade Pinball | [`pinball/`](pinball/index.html) | Static + optional Sheets leaderboard ([`pinball/apps-script/`](pinball/apps-script/README.md)) | Live game |
+| Open Roadster | [`open-roadster/`](open-roadster/index.html) | Static (GitHub Pages) | New game (keyboard, touch or controller); tune the feel in [`open-roadster/src/tuning.js`](open-roadster/src/tuning.js) |
 
 *(New apps will live in their own subfolder—e.g. `calendar/`, `chores/`—and be linked from the Family Hub.)*
 
