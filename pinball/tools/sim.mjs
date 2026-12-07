@@ -36,6 +36,19 @@ export function botFlippers(world, bot, rng) {
   }
 }
 
+/** botFlippers for a board with any number of flipper pairs (each pair judged around its own height). */
+export function botBoard(world, bots, rng) {
+  for (let k = 0; k < world.flippers.length / 2; k += 1) {
+    const dy = world.flippers[k * 2].y - 112;
+    const sub = {
+      flippers: world.flippers.slice(k * 2, k * 2 + 2).map((f) => ({ ...f, y: f.y - dy, ref: f })),
+      balls: world.balls.map((b) => ({ ...b, y: b.y - dy })),
+    };
+    botFlippers(sub, bots[k] || (bots[k] = []), rng);
+    for (const f of sub.flippers) f.ref.pressed = f.pressed;
+  }
+}
+
 export function runSim(tableId = 'cyber', balls = 200, seed = 7, opts = {}) {
   const rng = mulberry(seed);
   const stats = { balls: 0, drains: { center: 0, left: 0, right: 0 }, stuck: 0, time: 0, events: {}, rampEnter: {}, rampMade: {}, rampFail: {}, captures: 0, kickbacks: 0, stuckAt: [] };

@@ -383,3 +383,129 @@ export function buildWing(side) {
   t.drainY = -30;
   return t;
 }
+
+// Shared mini-board lower section: flipper pair centred on cx at height y0, guides into the side
+// walls (no outlanes), and a pair of slingshots. Used by the LEVEL UP boards.
+function miniLower(t, cx, y0, W) {
+  const deg = Math.PI / 180;
+  const mx = (x) => 2 * cx - x;
+  const lx = cx - 76; // left flipper pivot
+  const g = [[lx - 13, y0 + 133], [10, y0 + 133 + (lx - 23) * 0.87]];
+  t.walls.push({ pts: g, r: 4, e: 0.35, kind: 'guide' });
+  t.walls.push({ pts: g.map(([x, y]) => [mx(x), y]).map(([x, y], i) => (i === 1 ? [W - 10, y] : [x, y])), r: 4, e: 0.35, kind: 'guide' });
+  const sling = (top, bl, br, id, sgn) => {
+    t.walls.push({ pts: [top, bl, br], r: 5, e: 0.5, kind: 'sling' });
+    const fx = br[0] - top[0], fy = br[1] - top[1];
+    const fl = Math.hypot(fx, fy);
+    let nx = -fy / fl, ny = fx / fl;
+    if (nx * sgn < 0) { nx = -nx; ny = -ny; }
+    t.slings.push({ id, a: top, b: br, r: 6, n: [nx, ny], tri: [top, bl, br] });
+    t.posts.push({ x: top[0], y: top[1], r: 7, e: 0.7, kind: 'rubber' });
+    t.posts.push({ x: bl[0], y: bl[1], r: 6, e: 0.6, kind: 'rubber' });
+    t.posts.push({ x: br[0], y: br[1], r: 7, e: 0.7, kind: 'rubber' });
+  };
+  const sx = lx - 60;
+  sling([sx, y0 + 300], [sx, y0 + 238], [sx + 42, y0 + 204], `sling-left-${y0}`, 1);
+  sling([mx(sx), y0 + 300], [mx(sx), y0 + 238], [mx(sx + 42), y0 + 204], `sling-right-${y0}`, -1);
+  t.flippers.push(
+    { id: `left-${y0}`, side: 'left', x: lx, y: y0 + 112, len: 62, rb: 11.5, rt: 6.5, rest: -28 * deg, up: 32 * deg },
+    { id: `right-${y0}`, side: 'right', x: mx(lx), y: y0 + 112, len: 62, rb: 11.5, rt: 6.5, rest: Math.PI + 28 * deg, up: Math.PI - 32 * deg },
+  );
+}
+
+function noPlunger(t) {
+  t.plunger = { x: -9999, restY: -9999, travel: 0, laneL: 1e6, laneR: 1e6 + 1 };
+  t.kickback = null;
+  t.drainY = -30;
+}
+
+// ---- Pirate's Cove LEVEL UP: BROADSIDE --------------------------------------------------------
+// An enemy ship's deck rises out of the sea beyond the top of the table. Ramps fire your ball
+// across onto it; its drain drops balls back onto the main table's top lanes.
+export const DECK_W = 410;
+export const DECK_H = 600;
+export const DECK_OFFSET = { x: 60, y: 1110 };
+export const DECK_LAND = { x: 205, y: 190 };
+
+export function buildDeck() {
+  const t = base('deck');
+  t.W = DECK_W;
+  t.H = DECK_H;
+  const C = DECK_W / 2;
+  const arc = arcPoints(C, 380, 197, 180, 0, 8);
+  t.walls.push({ pts: [[8, -40], [8, 380], ...arc.slice(1, -1), [402, 380], [402, -40]], r: 5, e: 0.45, kind: 'outer' });
+  miniLower(t, C, 0, DECK_W);
+  // the enemy galleon patrols the deck: 5 hits sinks her
+  t.movers.push({ id: 'enemy', y: 420, x0: C, amp: 112, speed: 0.95, half: 30, r: 6 });
+  t.bumpers.push(
+    { id: 'keg-0', x: 96, y: 500, r: 19, kick: 1200 },
+    { id: 'keg-1', x: DECK_W - 96, y: 500, r: 19, kick: 1200 },
+  );
+  t.standups.push(
+    { id: 'port-0', a: [19, 318], b: [19, 362], n: [1, 0] },
+    { id: 'port-1', a: [DECK_W - 19, 318], b: [DECK_W - 19, 362], n: [-1, 0] },
+  );
+  noPlunger(t);
+  return t;
+}
+
+// ---- Evergreen Lodge LEVEL UP: SUMMIT RUSH ----------------------------------------------------
+// Three stacked tiers. Each tier's chairlift scoop lifts the ball to the next; a one-way gate in
+// each ledge lets balls fall back down a tier but never climb through it. The top tier has the
+// summit hole. Built from per-tier parts so the renderer can raise the mountain tier by tier.
+export const SUMMIT_W = 470;
+export const SUMMIT_TIER = 490;
+export const SUMMIT_OFFSET = { x: 33, y: 0 };
+export const SUMMIT_DROP = (tier) => ({ x: SUMMIT_W / 2, y: tier * SUMMIT_TIER + 440 });
+
+function summitTier(k) {
+  const t = base(`summit-${k}`);
+  const W = SUMMIT_W, C = W / 2, y0 = k * SUMMIT_TIER;
+  t.W = W;
+  t.yBase = y0;
+  t.H = SUMMIT_TIER;
+  const top = k === 2;
+  // side walls for this tier (the top tier closes with an arc)
+  if (top) {
+    const arc = arcPoints(C, y0 + 330, 227, 180, 0, 8);
+    t.walls.push({ pts: [[8, y0 - 20], [8, y0 + 330], ...arc.slice(1, -1), [W - 8, y0 + 330], [W - 8, y0 - 20]], r: 5, e: 0.45, kind: 'outer' });
+  } else {
+    t.walls.push({ pts: [[8, y0 - (k ? 20 : 40)], [8, y0 + SUMMIT_TIER - 20]], r: 5, e: 0.45, kind: 'outer' });
+    t.walls.push({ pts: [[W - 8, y0 - (k ? 20 : 40)], [W - 8, y0 + SUMMIT_TIER - 20]], r: 5, e: 0.45, kind: 'outer' });
+    // V-shaped ledge (this tier's ceiling, the next tier's floor) with a one-way gate in the middle
+    const Y = y0 + SUMMIT_TIER - 20;
+    t.walls.push({ pts: [[8, Y + 60], [C - 30, Y]], r: 4, e: 0.35, kind: 'ledge' });
+    t.walls.push({ pts: [[C + 30, Y], [W - 8, Y + 60]], r: 4, e: 0.35, kind: 'ledge' });
+    t.gates.push({ id: `ledge-${k}`, a: [C - 30, Y], b: [C + 30, Y], solidSide: 'below' });
+  }
+  miniLower(t, C, y0, W);
+  const side = k === 1 ? -1 : 1; // lifts alternate sides so the climb zig-zags
+  if (top) {
+    t.bumpers.push({ id: `bumper-${k}-0`, x: 120, y: y0 + 340, r: 20, kick: 1250 }, { id: `bumper-${k}-1`, x: W - 120, y: y0 + 340, r: 20, kick: 1250 });
+    t.holes.push({ id: 'summit', x: C, y: y0 + 420, r: 18, captureSpeed: 2200 });
+  } else {
+    t.bumpers.push(
+      { id: `bumper-${k}-0`, x: C - side * 115, y: y0 + 345, r: 20, kick: 1250 },
+      { id: `bumper-${k}-1`, x: C + side * 10, y: y0 + 372, r: 20, kick: 1250 },
+    );
+    t.holes.push({ id: `lift-${k}`, x: C + side * 138, y: y0 + 392, r: 18, captureSpeed: 2000 });
+  }
+  t.standups.push(
+    { id: `flag-${k}-0`, a: [19, y0 + 312], b: [19, y0 + 352], n: [1, 0] },
+    { id: `flag-${k}-1`, a: [W - 19, y0 + 312], b: [W - 19, y0 + 352], n: [-1, 0] },
+  );
+  return t;
+}
+
+export function buildSummit() {
+  const parts = [0, 1, 2].map(summitTier);
+  const t = base('summit');
+  t.W = SUMMIT_W;
+  t.H = SUMMIT_TIER * 2 + 580;
+  for (const p of parts) {
+    for (const key of ['walls', 'posts', 'bumpers', 'slings', 'standups', 'drops', 'gates', 'holes', 'movers', 'flippers']) t[key].push(...p[key]);
+  }
+  t.parts = parts;
+  noPlunger(t);
+  return t;
+}

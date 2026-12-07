@@ -153,7 +153,8 @@ test('fairness invariant: no ball is ever free while a show runs (full bot games
 
 // ---------------------------------------------------------------- LEVEL UP (Cyber Grid)
 import { LEVELUP } from '../src/engine/game.js';
-import { buildWing, WING_DROP } from '../src/engine/tables.js';
+import { buildWing, WING_DROP, buildDeck, DECK_LAND, buildSummit, SUMMIT_DROP, SUMMIT_TIER } from '../src/engine/tables.js';
+import { botBoard } from '../tools/sim.mjs';
 
 function seeded(seed) {
   return () => {
@@ -176,7 +177,8 @@ function stepUntil(g, pred, maxSeconds) {
   }
 }
 
-test('cyber: completing the missions and shooting the vault starts LEVEL UP (other tables keep their wizard)', () => {
+test('every table: completing the missions and shooting the vault starts its own LEVEL UP style', () => {
+  const want = { cyber: 'wings', pirate: 'broadside', lodge: 'summit' };
   for (const id of TABLES) {
     const g = new Game(id, { rng: seeded(3) });
     g.startGame();
@@ -184,73 +186,137 @@ test('cyber: completing the missions and shooting the vault starts LEVEL UP (oth
     const b = g.world.balls[0];
     b.mode = 'held'; b.x = 250; b.y = 688; b.vx = 0; b.vy = 0;
     g.vaultCapture(b.id);
-    if (id === 'cyber') assert.equal(g.levelUp?.phase, 'build');
-    else assert.equal(g.levelUp, null);
+    assert.equal(g.levelUp?.phase, 'build', id);
+    assert.equal(g.levelUp.kind, want[id]);
   }
 });
 
-test('cyber: LEVEL UP freezes the table while it builds, runs a bonus, then relaunches every ball', () => {
-  const g = new Game('cyber', { rng: seeded(11) });
+for (const id of TABLES) {
+  test(`${id}: LEVEL UP freezes the table while it builds, runs a bonus, then relaunches every ball`, () => {
+    const g = new Game(id, { rng: seeded(11) });
+    g.startGame();
+    const b = g.world.balls[0];
+    b.x = 250; b.y = 450; b.vx = 300; b.vy = 900; // a ball loose mid-table when it triggers
+    g.missionsDone = [true, true, true];
+    g.locks = 2;
+    g.startLevelUp();
+    const S = g.levelUp.style;
+    assert.ok(g.custodySafe(), 'build phase must count as custody (physics frozen)');
+    stepFor(g, S.build * 0.6);
+    assert.deepEqual([b.x, b.y, b.vx, b.vy], [250, 450, 300, 900], 'nothing moves while the table transforms');
+    stepFor(g, S.build * 0.4 + 0.1);
+    assert.equal(g.levelUp.phase, 'bonus');
+    assert.ok(!g.custodySafe(), 'no cinematics while balls are loose in the bonus');
+    stepFor(g, 2.5); // opening flights land
+    for (const bd of g.levelUp.boards) assert.ok(bd.world.balls.length >= 1, `${bd.id} gets a ball`);
+
+    // a ball that falls off a board comes back; the player can't lose a ball in the bonus
+    const before = g.levelUpBallCount();
+    const bd = g.levelUp.boards[0];
+    bd.world.balls[0].y = -60;
+    stepFor(g, 1.5);
+    assert.ok(g.levelUpBallCount() >= before, `${g.levelUpBallCount()} < ${before}`);
+    assert.equal(g.phase, 'play');
+
+    stepUntil(g, () => g.levelUp.phase === 'collapse', S.bonus);
+    assert.equal(g.levelUp.phase, 'collapse');
+    const n = g.levelUp.n;
+    assert.ok(n >= 2 && n <= S.maxBalls, `relaunch count ${n}`);
+    assert.equal(g.renderBalls().length, n, 'every kept ball is shown flying back');
+    stepUntil(g, () => !g.levelUp, S.collapse + 0.1);
+    assert.equal(g.levelUp, null);
+    assert.equal(g.world.balls.length, n);
+    for (const ball of g.world.balls) {
+      assert.equal(ball.mode, 'free');
+      assert.ok(ball.vy > 0, 'relaunched balls head up the table');
+      assert.ok(ball.x > 60 && ball.x < 440);
+    }
+    assert.deepEqual(g.missionsDone, [false, false, false], 'objectives reset');
+    assert.equal(g.locks, 0);
+    assert.ok(g.multiball, 'several balls → multiball');
+    assert.ok(g.ballSave > 0);
+  });
+}
+
+function toBonus(id, seed = 4) {
+  const g = new Game(id, { rng: seeded(seed) });
   g.startGame();
-  const b = g.world.balls[0];
-  b.x = 250; b.y = 450; b.vx = 300; b.vy = 900; // a ball loose mid-table when it triggers
-  g.missionsDone = [true, true, true];
-  g.locks = 2;
   g.startLevelUp();
-  assert.ok(g.custodySafe(), 'build phase must count as custody (physics frozen)');
-  stepFor(g, LEVELUP.build * 0.6);
-  assert.deepEqual([b.x, b.y, b.vx, b.vy], [250, 450, 300, 900], 'nothing moves while the table transforms');
-  stepFor(g, LEVELUP.build * 0.4 + 0.1);
-  assert.equal(g.levelUp.phase, 'bonus');
-  for (const wg of g.levelUp.wings) assert.equal(wg.world.balls.length, 1, 'each wing gets a ball');
-  assert.ok(!g.custodySafe(), 'no cinematics while balls are loose in the bonus');
+  stepUntil(g, () => g.levelUp.phase === 'bonus', 10);
+  return g;
+}
 
-  // a drained wing ball is served straight back; the player can't lose a ball in the bonus
-  const wg = g.levelUp.wings[0];
-  wg.world.balls[0].y = -60;
-  stepFor(g, 1);
-  assert.equal(wg.world.balls.length, 1);
-  assert.equal(g.phase, 'play');
-
-  stepUntil(g, () => g.levelUp.phase === 'collapse', LEVELUP.bonus);
-  assert.equal(g.levelUp.phase, 'collapse');
-  const n = g.levelUp.n;
-  assert.ok(n >= 3 && n <= LEVELUP.maxBalls, `relaunch count ${n}`);
-  assert.equal(g.renderBalls().length, n, 'every kept ball is shown flying back');
-  stepUntil(g, () => !g.levelUp, LEVELUP.collapse + 0.1);
-  assert.equal(g.levelUp, null);
-  assert.equal(g.world.balls.length, n);
-  for (const ball of g.world.balls) {
-    assert.equal(ball.mode, 'free');
-    assert.ok(ball.vy > 0, 'relaunched balls head up the table');
-    assert.ok(ball.x > 60 && ball.x < 440);
-  }
-  assert.deepEqual(g.missionsDone, [false, false, false], 'objectives reset');
-  assert.equal(g.locks, 0);
-  assert.ok(g.multiball, 'several balls → multiball');
-  assert.ok(g.ballSave > 0);
+test('pirate BROADSIDE: a made ramp fires the ball onto the enemy deck; five hits sink her and raise the plunder', () => {
+  const g = toBonus('pirate');
+  const deck = g.levelUp.boards[0];
+  stepFor(g, 1.5);
+  const onDeck = deck.world.balls.length;
+  // fake a made ramp on the main table
+  const b = addBall(g.world, 250, 600, 0, 0);
+  g.levelUp.style.onMainEvent(g, g.levelUp, { type: 'rampMade', rampId: 'ramp-left', ballId: b.id });
+  assert.ok(!g.world.balls.includes(b), 'ball leaves the main table');
+  assert.equal(g.levelUp.flights.length, 1, 'and flies across');
+  stepFor(g, 1.2);
+  assert.equal(deck.world.balls.length, onDeck + 1, 'it lands on the deck');
+  assert.equal(g.levelUp.mult, 2);
+  const m = deck.world.movers[0];
+  for (let k = 0; k < 5; k += 1) g.handleBoard(deck, { type: 'mover', id: m.id, x: m.x, y: m.y });
+  assert.equal(g.levelUp.ship.sunk, 1);
+  assert.equal(g.levelUp.mult, 3, 'plunder multiplier rises');
+  assert.ok(m.down);
+  stepFor(g, 4);
+  assert.ok(!m.down, 'another ship sails in');
 });
 
-test('LEVEL UP wings never trap a ball', () => {
+test('lodge SUMMIT: the main table empties onto the mountain; lifts climb tiers and the summit pays out', () => {
+  const g = toBonus('lodge');
+  assert.equal(g.world.balls.length, 0, 'main table is hidden and empty');
+  stepFor(g, 1.2);
+  const mtn = g.levelUp.boards[0];
+  assert.ok(mtn.world.balls.length >= 2, 'the whole party arrives at base camp');
+  const b = mtn.world.balls[0];
+  g.handleBoard(mtn, { type: 'capture', holeId: 'lift-0', ballId: b.id });
+  assert.ok(!mtn.world.balls.includes(b));
+  stepFor(g, 1.3);
+  assert.ok(mtn.world.balls.some((x) => x.y > SUMMIT_TIER), 'lift carries the ball to tier 2');
+  const s0 = g.score;
+  const top = mtn.world.balls.find((x) => x.y > SUMMIT_TIER);
+  top.y = 2 * SUMMIT_TIER + 200;
+  g.handleBoard(mtn, { type: 'capture', holeId: 'summit', ballId: top.id });
+  assert.equal(g.levelUp.summits, 1);
+  assert.ok(g.score - s0 >= 1000000, 'summit jackpot at 4x altitude scoring');
+});
+
+test('LEVEL UP boards never trap a ball', () => {
   const rng = seeded(5);
-  for (const side of [0, 1]) {
-    const w = createWorld(buildWing(side));
+  const boards = [
+    ...[0, 1].map((side) => ['wing ' + side, buildWing(side), () => [WING_DROP.x, WING_DROP.y, (rng() - 0.5) * 300, -100]]),
+    ['deck', buildDeck(), () => [DECK_LAND.x, DECK_LAND.y, (rng() - 0.5) * 300, 1100]],
+    ['summit', buildSummit(), () => { const d = SUMMIT_DROP(Math.floor(rng() * 3)); return [d.x, d.y, (rng() - 0.5) * 300, -100]; }],
+  ];
+  for (const [name, def, spawn] of boards) {
+    const w = createWorld(def);
     w.rng = rng;
-    addBall(w, WING_DROP.x, WING_DROP.y, 120, -100);
+    addBall(w, ...spawn());
     let still = 0;
+    const bots = [];
     for (let i = 0; i < 120 * 90; i += 1) {
+      botBoard(w, bots, rng);
       stepWorld(w);
+      for (const e of w.events) if (e.type === 'capture') w.balls = w.balls.filter((b) => b.id !== e.ballId);
       w.events.length = 0;
-      if (!w.balls.length) addBall(w, WING_DROP.x, WING_DROP.y, (rng() - 0.5) * 300, -100);
+      if (!w.balls.length) addBall(w, ...spawn());
       for (const b of w.balls) still = Math.max(still, b.still);
       if (w.drops.every((d) => !d.up)) for (const d of w.drops) d.pendingReset = true;
     }
-    assert.ok(still < 3, `wing ${side} ball sat still for ${still.toFixed(1)}s`);
+    assert.ok(still < 3, `${name}: ball sat still for ${still.toFixed(1)}s`);
   }
 });
 
-test('cyber: full demo games through LEVEL UP keep the fairness invariant', () => {
-  const res = playGames('cyber', 2, 21, 12, { demo: 'levelup' });
-  assert.equal(res.violations, 0, JSON.stringify(res.vdetail));
-  for (const gm of res.games) assert.equal(gm.levelUps, 1);
-});
+for (const id of TABLES) {
+  test(`${id}: full demo games through LEVEL UP keep the fairness invariant`, () => {
+    const res = playGames(id, 2, 21, 12, { demo: 'levelup' });
+    assert.equal(res.violations, 0, JSON.stringify(res.vdetail));
+    for (const gm of res.games) assert.equal(gm.levelUps, 1);
+  });
+}

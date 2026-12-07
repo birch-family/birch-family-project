@@ -27,11 +27,20 @@ export const PHYS = {
 };
 
 const CELL = 40;
-const GX0 = -40, GY0 = -80, GW = 16, GH = 30;
 const tmp = {};
 
+// Uniform grid over the table's extents (boards of any size: the main table, LEVEL UP boards).
 function buildGrid(items) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const it of items) {
+    for (const [x, y] of [[it.ax ?? it.x, it.ay ?? it.y], [it.bx ?? it.x, it.by ?? it.y]]) {
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+  }
+  const GX0 = Math.floor(x0 - 60), GY0 = Math.floor(y0 - 60);
+  const GW = Math.ceil((x1 + 60 - GX0) / CELL), GH = Math.ceil((y1 + 60 - GY0) / CELL);
   const cells = new Array(GW * GH);
+  cells.GX0 = GX0; cells.GY0 = GY0; cells.GW = GW; cells.GH = GH;
   for (let i = 0; i < cells.length; i += 1) cells[i] = [];
   for (const it of items) {
     const pad = (it.r || 0) + BALL_R + 2;
@@ -51,10 +60,10 @@ function buildGrid(items) {
 }
 
 function gridQuery(cells, x, y) {
-  const cx = Math.floor((x - GX0) / CELL);
-  const cy = Math.floor((y - GY0) / CELL);
-  if (cx < 0 || cy < 0 || cx >= GW || cy >= GH) return EMPTY;
-  return cells[cy * GW + cx];
+  const cx = Math.floor((x - cells.GX0) / CELL);
+  const cy = Math.floor((y - cells.GY0) / CELL);
+  if (cx < 0 || cy < 0 || cx >= cells.GW || cy >= cells.GH) return EMPTY;
+  return cells[cy * cells.GW + cx];
 }
 const EMPTY = [];
 
@@ -99,6 +108,8 @@ export function createWorld(table) {
     const l = Math.hypot(dx, dy);
     let nx = -dy / l, ny = dx / l;
     if (ny < 0) { nx = -nx; ny = -ny; }
+    // 'below' gates are solid from underneath: they let balls fall through but not climb back
+    if (g.solidSide === 'below') { nx = -nx; ny = -ny; }
     g.nx = nx; g.ny = ny;
   }
   return world;

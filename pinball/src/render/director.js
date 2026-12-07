@@ -58,6 +58,13 @@ export class Director {
     this.wide = this.aspect < 0.9
       ? this.fit(82, -60, 990, 40, 0.0, -404, 940)
       : this.fit(pitchDeg - 6, -95, 1080, 175, 0.02, -400, 936);
+    // BROADSIDE: main table plus the enemy deck beyond it; THE SUMMIT: the three-tier mountain
+    const portrait = this.aspect < 0.9;
+    this.wides = {
+      wings: this.wide,
+      broadside: portrait ? this.fit(72, -60, 1720, 60, 0.0, -12, 542) : this.fit(Math.max(64, pitchDeg + 12), -95, 1720, 160, 0.02, -12, 542),
+      summit: portrait ? this.fit(72, -60, 1600, 60, 0.0, 0, 536) : this.fit(Math.max(62, pitchDeg + 10), -80, 1640, 200, 0.02, -20, 556),
+    };
     this.needZoom = h < 560 || (w < 600 && this.aspect < 0.8);
     if (this.needZoom) {
       const span = this.aspect < 1 ? 700 : 560;
@@ -193,6 +200,16 @@ export class Director {
       case 'wingBank':
         this.addTrauma(0.2);
         break;
+      case 'cannon':
+      case 'enemyCannon':
+        this.addTrauma(0.22);
+        break;
+      case 'shipSunk':
+      case 'summit':
+        this.addTrauma(0.4);
+        this.flash = Math.max(this.flash, 0.25);
+        this.flashColor.set(1, 0.9, 0.6);
+        break;
       default:
         break;
     }
@@ -263,18 +280,30 @@ export class Director {
   levelUpPose(game, dt) {
     const lu = game.levelUp;
     const S = this.lu || (this.lu = { startPos: this.pos.clone(), startLook: this.look.clone(), startFov: this.fov, orbit: 1 });
-    const wide = this.wide;
+    const kind = lu.kind || 'wings';
+    const wide = (this.wides && this.wides[kind]) || this.wide;
+    const centre = { wings: [268, 470], broadside: [265, 820], summit: [268, 780] }[kind];
     const orbitPose = (amt) => {
-      // swing the wide pose around the table's centre for a 3D reveal
-      const c = toWorld(268, 470, 0);
+      // swing the wide pose around the expanded machine's centre for a 3D reveal
+      const c = toWorld(centre[0], centre[1], 0);
       const off = wide.pos.clone().sub(c);
       off.applyAxisAngle(V(0, 1, 0), amt);
       return { pos: c.clone().add(off), look: wide.look.clone(), fov: wide.fov };
     };
     if (lu.phase === 'build') {
       const u = clamp(lu.t / lu.dur, 0, 1);
-      const anchor = toWorld(250, 690, 0);
-      const close = { pos: anchor.clone().add(V(S.orbit * 120, 150, 230)), look: anchor.clone().add(V(0, 50, 0)), fov: 46 };
+      let close;
+      if (kind === 'broadside') {
+        // low over the top of the table, looking out to sea as she surfaces
+        close = { pos: toWorld(265 + S.orbit * 90, 700, 200), look: toWorld(265, 1380, 60), fov: 50 };
+      } else if (kind === 'summit') {
+        // low three-quarter view from the front as the table sinks and the mountain rises
+        close = { pos: toWorld(265 + S.orbit * 320, -300, 260), look: toWorld(265, 520, 40), fov: 50 };
+      } else {
+        const anchor = toWorld(250, 690, 0);
+        close = { pos: anchor.clone().add(V(S.orbit * 120, 150, 230)), look: anchor.clone().add(V(0, 50, 0)), fov: 46 };
+      }
+      const land = { wings: [0.47], broadside: [0.3], summit: [0.46, 0.57, 0.68] }[kind];
       let pose;
       let letterbox;
       if (u < 0.16) {
@@ -288,9 +317,10 @@ export class Director {
         pose = blendPose(close, lift, k);
         letterbox = 1 - smoothstep(clamp((u - 0.8) / 0.2, 0, 1));
       }
-      if (!S.landed && u > 0.47) {
-        S.landed = true;
-        this.addTrauma(0.7);
+      S.landN = S.landN || 0;
+      if (S.landN < land.length && u > land[S.landN]) {
+        S.landN += 1;
+        this.addTrauma(kind === 'summit' ? 0.45 : 0.7);
         this.flash = Math.max(this.flash, 0.3);
         this.flashColor.set(0.6, 0.9, 1);
       }
@@ -298,7 +328,7 @@ export class Director {
         S.armed = true;
         this.addTrauma(0.35);
       }
-      return { pose, letterbox, caption: { title: 'LEVEL UP', sub: 'THE GRID IS EXPANDING', kind: 'levelup', t: lu.t } };
+      return { pose, letterbox, caption: { title: game.theme.wizard, sub: lu.style ? lu.style.tagline : '', kind: 'levelup', t: lu.t } };
     }
     if (lu.phase === 'bonus') {
       const b = Math.sin(lu.t * 0.35) * 0.02;

@@ -21,7 +21,8 @@ void main() {
   float soft = clamp(l - uThreshold + 0.5, 0.0, 1.0);
   soft = soft * soft * 0.5;
   float w = max(soft, l - uThreshold) / max(l, 1e-4);
-  gl_FragColor = vec4(min(c * w, vec3(24.0)), 1.0);
+  // firefly clamp: a pinpoint highlight can't feed an outsized, flickering halo into the bloom
+  gl_FragColor = vec4(min(c * w, vec3(6.0)), 1.0);
 }`;
 
 const BLUR_FRAG = /* glsl */ `

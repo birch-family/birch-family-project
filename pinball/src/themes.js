@@ -11,7 +11,7 @@ export const THEMES = {
     laneLabels: ['N', 'E', 'O'],
     multiball: 'GRID LOCK MULTIBALL',
     wizard: 'LEVEL UP',
-    levelUp: true, // completing the missions unlocks the LEVEL UP table expansion
+    levelUp: 'wings', // completing the missions unlocks the LEVEL UP table expansion (see levelup.js)
     jackpot: 'JACKPOT',
     missions: [
       { name: 'DATA HEIST', type: 'ramps', goal: 3, desc: 'Shoot 3 ramps' },
@@ -54,7 +54,8 @@ export const THEMES = {
     toy: 'chest',
     laneLabels: ['G', 'O', 'L'],
     multiball: 'PLUNDER MULTIBALL',
-    wizard: 'DAVY JONES',
+    wizard: 'BROADSIDE',
+    levelUp: 'broadside', // an enemy deck rises beyond the table: fire ramps across and sink her
     jackpot: 'DOUBLOONS',
     missions: [
       { name: 'CANNON FRENZY', type: 'ramps', goal: 3, desc: 'Fire 3 ramp cannons' },
@@ -97,7 +98,8 @@ export const THEMES = {
     toy: 'cabin',
     laneLabels: ['S', 'K', 'I'],
     multiball: 'AVALANCHE MULTIBALL',
-    wizard: 'NORTHERN LIGHTS',
+    wizard: 'THE SUMMIT',
+    levelUp: 'summit', // the table sinks and a three-tier mountain rises in its place
     jackpot: 'JACKPOT',
     missions: [
       { name: 'SUMMIT RUSH', type: 'ramps', goal: 3, desc: 'Climb 3 ramps' },

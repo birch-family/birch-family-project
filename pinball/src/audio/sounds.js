@@ -263,6 +263,61 @@ export const RECIPES = {
     biquad(o, sr, 'bandpass', 1200, 0.9);
     return fadeOut(normalize(o, 0.35), sr, 0.05);
   },
+  cannon: (sr) => {
+    // ship's cannon: sharp crack, chest-thump body, long rolling smoke tail
+    const o = buf(sr, 1.8);
+    addTone(o, sr, { f0: 72, f1: 28, dur: 1.4, decay: 0.32, amp: 1, sweep: 0.06 });
+    const n = buf(sr, 1.8);
+    addNoise(n, sr, { dur: 1.7, decay: 0.45, amp: 0.9, seed: 230 });
+    biquad(n, sr, 'lowpass', 650);
+    mix(o, n, 0.9, 0, sr);
+    const c = buf(sr, 0.12);
+    addNoise(c, sr, { dur: 0.12, decay: 0.012, amp: 1, seed: 231 });
+    biquad(c, sr, 'highpass', 1800);
+    mix(o, c, 0.8, 0, sr);
+    return fadeOut(saturate(normalize(o, 0.95), 2.4), sr, 0.3);
+  },
+  splash: (sr) => {
+    // something big breaking the surface: hiss of spray plus a few bubbly gulps
+    const o = buf(sr, 1.4);
+    addNoise(o, sr, { dur: 1.3, decay: 0.28, amp: 0.8, attack: 0.02, seed: 240 });
+    biquad(o, sr, 'bandpass', 1700, 0.5);
+    for (let k = 0; k < 7; k += 1) addTone(o, sr, { f0: 300 + k * 90, f1: 700 + k * 140, dur: 0.08, decay: 0.03, amp: 0.25, start: 0.05 + k * 0.09 });
+    addTone(o, sr, { f0: 80, f1: 40, dur: 0.6, decay: 0.15, amp: 0.7 });
+    return fadeOut(normalize(o, 0.8), sr, 0.2);
+  },
+  creak: (sr) => {
+    // a wooden hull groaning under load
+    const D = 1.4;
+    const o = buf(sr, D);
+    let ph = 0;
+    for (let i = 0; i < o.length; i += 1) {
+      const t = i / sr;
+      const f = 62 + 18 * Math.sin(t * 2.3) + 6 * Math.sin(t * 17);
+      ph += f / sr;
+      const env = Math.min(1, t / 0.25) * Math.min(1, (D - t) / 0.4);
+      // stick-slip: a sawtooth whose amplitude chatters
+      o[i] = ((ph % 1) * 2 - 1) * env * (0.6 + 0.4 * Math.sin(t * 90));
+    }
+    biquad(o, sr, 'bandpass', 420, 1.6);
+    return fadeOut(normalize(o, 0.7), sr, 0.1);
+  },
+  rumble: (sr) => {
+    // earth moving: sub rumble with slow swells and a gravel layer
+    const D = 2.6;
+    const o = buf(sr, D);
+    addNoise(o, sr, { dur: D, decay: 100, amp: 1, attack: 0.3, seed: 250 });
+    biquad(o, sr, 'lowpass', 140, 0.9);
+    const g = buf(sr, D);
+    addNoise(g, sr, { dur: D, decay: 100, amp: 0.4, attack: 0.3, seed: 251 });
+    biquad(g, sr, 'bandpass', 900, 0.7);
+    mix(o, g, 0.5, 0, sr);
+    for (let i = 0; i < o.length; i += 1) {
+      const t = i / sr;
+      o[i] *= (0.6 + 0.4 * Math.sin(t * 5.1) * Math.sin(t * 2.3)) * Math.min(1, (D - t) / 0.8);
+    }
+    return fadeOut(saturate(normalize(o, 0.9), 1.6), sr, 0.2);
+  },
   bonusTick: (sr, v) => fmBell(sr, 1568 * Math.pow(2, v / 12), 0.25, 2, 1.2, 0.07),
   ballSave: (sr) => {
     const o = buf(sr, 0.7);
