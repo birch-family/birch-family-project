@@ -326,8 +326,21 @@ test('createGamepadMenuNav moves focus, skips disabled items, clicks on confirm,
     assert.equal(nav.isConnected(), false);
     assert.equal(btnA.classList.contains('gp-focus'), false);
 
+    // No polling at all until the browser reports a controller
+    let reads = 0;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { getGamepads: () => { reads += 1; return currentPads; } },
+    });
+    nav.step(120);
+    nav.step(140);
+    assert.equal(reads, 0, 'should not read gamepads before one connects');
+    assert.equal(nav.hasGamepad(), false);
+
     // Connect pad while Confirm is already held -> must NOT click on frame 1!
     currentPads = [makePad({ pressedButtons: [0] })];
+    for (const fn of listeners.get('gamepadconnected') || []) fn({ gamepad: currentPads[0] });
+    assert.equal(nav.hasGamepad(), true);
     nav.step(200);
     assert.equal(nav.isConnected(), true);
     assert.equal(connStatus.isDualSense, true);
@@ -387,6 +400,18 @@ test('createGamepadMenuNav moves focus, skips disabled items, clicks on confirm,
     menuOpen = false;
     nav.step(850);
     assert.equal(btnC.classList.contains('gp-focus'), false);
+
+    // Unplugging the last controller stops polling again
+    menuOpen = true;
+    const gone = currentPads[0];
+    currentPads = [];
+    for (const fn of listeners.get('gamepaddisconnected') || []) fn({ gamepad: gone });
+    nav.step(900);
+    assert.equal(nav.hasGamepad(), false);
+    assert.equal(nav.isConnected(), false);
+    reads = 0;
+    nav.step(950);
+    assert.equal(reads, 0);
 
     nav.destroy();
   } finally {

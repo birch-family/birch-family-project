@@ -76,6 +76,24 @@ export function createGamepadMenuNav(options = {}) {
   let wasMenuActive = false;
   let rafId = null;
   let destroyed = false;
+  let lastFocusCheck = 0;
+
+  // The Gamepad API has no button events, so buttons have to be read every frame, but only
+  // while a controller is actually connected. Until the browser reports one (it does on the
+  // first button press), step() returns at once and the auto-poll loop stays asleep.
+  function countPads(ignoreIndex = -1) {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return 0;
+    let n = 0;
+    try {
+      for (const p of navigator.getGamepads() || []) {
+        if (p && p.connected !== false && p.index !== ignoreIndex) n += 1;
+      }
+    } catch {
+      return 0;
+    }
+    return n;
+  }
+  let padCount = countPads();
 
   function getNavigableItems() {
     if (typeof getItems !== 'function') return [];
@@ -238,6 +256,13 @@ export function createGamepadMenuNav(options = {}) {
    */
   function step(nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()) {
     if (destroyed) return null;
+    if (!padCount) {
+      if (connectedInfo) {
+        setConnected(null);
+        inputState.update(null, nowMs);
+      }
+      return null;
+    }
 
     const pad = getActivePad();
     const activeNow = Boolean(isActive());
@@ -281,9 +306,11 @@ export function createGamepadMenuNav(options = {}) {
     wasMenuActive = true;
     setConnected(padSummary);
 
-    // Keep current focus valid if DOM changed dynamically
-    if (visualActive && (!currentEl || !isElementNavigable(currentEl))) {
-      ensureFocus(true);
+    // Keep current focus valid if the DOM changed. Checking visibility forces a style/layout
+    // pass, so do it a few times a second rather than every frame.
+    if (visualActive && (!currentEl || nowMs - lastFocusCheck > 250)) {
+      lastFocusCheck = nowMs;
+      if (!currentEl || !isElementNavigable(currentEl)) ensureFocus(true);
     }
 
     const frame = inputState.update(pad, nowMs);
@@ -350,13 +377,16 @@ export function createGamepadMenuNav(options = {}) {
   }
 
   function handleGamepadConnected(e) {
-    if (e.gamepad && preferredPadIndex === null) {
+    padCount = Math.max(1, countPads());
+    if (e && e.gamepad && preferredPadIndex === null) {
       preferredPadIndex = e.gamepad.index;
     }
+    startLoop();
   }
 
   function handleGamepadDisconnected(e) {
-    if (e.gamepad && preferredPadIndex === e.gamepad.index) {
+    padCount = countPads(e && e.gamepad ? e.gamepad.index : -1);
+    if (e && e.gamepad && preferredPadIndex === e.gamepad.index) {
       preferredPadIndex = null;
     }
   }
@@ -368,14 +398,20 @@ export function createGamepadMenuNav(options = {}) {
   }
 
   function loop(now) {
+    rafId = null;
     if (destroyed) return;
     step(now);
+    // sleep once the last controller is gone (step has already cleared the focus ring)
+    if (padCount) rafId = window.requestAnimationFrame(loop);
+  }
+
+  function startLoop() {
+    if (!autoPoll || destroyed || rafId !== null) return;
+    if (typeof window === 'undefined' || !window.requestAnimationFrame) return;
     rafId = window.requestAnimationFrame(loop);
   }
 
-  if (autoPoll && typeof window !== 'undefined' && window.requestAnimationFrame) {
-    rafId = window.requestAnimationFrame(loop);
-  }
+  if (padCount) startLoop();
 
   function destroy() {
     destroyed = true;
@@ -399,6 +435,8 @@ export function createGamepadMenuNav(options = {}) {
     consumeCurrentButtons,
     getFocusedElement: () => (visualActive ? currentEl : null),
     isConnected: () => Boolean(connectedInfo),
+    /** True while the browser reports at least one controller (cheap: no polling). */
+    hasGamepad: () => padCount > 0,
     destroy,
   };
 }

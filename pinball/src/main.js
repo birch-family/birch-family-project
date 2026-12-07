@@ -8,6 +8,7 @@ import { PostFX } from './render/post.js';
 import { Director } from './render/director.js';
 import { AudioEngine } from './audio/audio.js';
 import { DMD } from './ui/dmd.js';
+import { BonusTutorial } from './ui/tutorial.js';
 import { THEMES, TABLE_ORDER } from './themes.js';
 import { createLeaderboard, demoServer } from './leaderboard.js';
 import { LEADERBOARD_URL } from './leaderboard-config.js';
@@ -19,9 +20,14 @@ const STORE = 'birch-pinball-v2';
 
 // ---------------------------------------------------------------- settings
 const settings = Object.assign(
-  { table: 'cyber', muted: false, cinema: true, quality: 'auto' },
+  { table: 'cyber', muted: false, cinema: true, quality: 'auto', gfx: 'auto', tutorial: true },
   JSON.parse(localStorage.getItem(`${STORE}-settings`) || '{}'),
 );
+// older saves kept a raw quality level; map it onto the new graphics choices
+if (settings.quality !== 'auto' && settings.gfx === 'auto') {
+  settings.gfx = { high: 'sharp', medium: 'balanced', low: 'smooth' }[settings.quality] || 'auto';
+  settings.quality = 'auto';
+}
 if (params.get('t') && THEMES[params.get('t')]) settings.table = params.get('t');
 const demo = params.get('demo');
 if (demo === 'levelup' && !(params.get('t') && THEMES[params.get('t')])) settings.table = 'cyber';
@@ -41,8 +47,6 @@ const lb = createLeaderboard({
 const topScores = (id, n = 5) => lb.top(id, n);
 
 function detectQuality() {
-  if (params.get('q')) return params.get('q');
-  if (settings.quality !== 'auto') return settings.quality;
   const ua = navigator.userAgent;
   const fire = /Silk|KF[A-Z]{2,4}\b|Kindle/.test(ua);
   const mem = navigator.deviceMemory || 4;
@@ -52,30 +56,103 @@ function detectQuality() {
   return mobile ? 'medium' : 'high';
 }
 
-// ---------------------------------------------------------------- renderer
+// ---------------------------------------------------------------- graphics
+// What the device can do (sets the starting point for Auto and the texture detail).
+const device = detectQuality();
+// Each tier trades pixels and glow for frames. dpr = render scale, levels = glow blur passes,
+// samples = MSAA on the glow pass, tex = table artwork resolution (changing it rebuilds the table).
+const TIERS = [
+  { id: 'lite', dpr: 1, post: false, levels: 3, samples: 0 },
+  { id: 'smooth', dpr: 1, post: true, levels: 3, samples: 0 },
+  { id: 'balanced', dpr: 1.5, post: true, levels: 4, samples: 2 },
+  { id: 'sharp', dpr: 2, post: true, levels: 5, samples: 4 },
+];
+const tierIndex = (id) => TIERS.findIndex((t) => t.id === id);
+const GFX_LABEL = { auto: 'Auto', smooth: 'Smooth', balanced: 'Balanced', sharp: 'Sharp', lite: 'Lite' };
+const forcedQ = params.get('q'); // ?q=high|medium|low for testing
+const pickGfx = () => (forcedQ ? ({ high: 'sharp', medium: 'balanced', low: 'smooth' }[forcedQ] || 'auto') : settings.gfx);
+// Auto starts a step below the device's best guess on laptops (they were struggling at full tilt),
+// then climbs only if frames hold steady, and never past what the device class allows.
+const autoStart = device === 'low' ? 0 : 2;
+const autoCeiling = device === 'low' ? 1 : device === 'medium' ? 2 : 3;
+const texFor = (gfx) => {
+  if (device === 'low') return 'low';
+  if (gfx === 'sharp') return 'high';
+  if (gfx === 'smooth') return 'medium';
+  return device; // auto + balanced: what the device class handles
+};
+let gfx = pickGfx();
+let tier = gfx === 'auto' ? autoStart : tierIndex(gfx);
+let texQuality = texFor(gfx);
+
 const canvas = $('gl');
-const quality = detectQuality();
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: quality === 'low', powerPreference: 'high-performance', stencil: false });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: device === 'low', powerPreference: 'high-performance', stencil: false });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1;
-const maxDpr = quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1;
-let dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
+let dpr = 1;
 const camera = new THREE.PerspectiveCamera(40, 1, 10, 20000);
 const director = new Director(camera);
 director.setEnabled(settings.cinema);
-const post = new PostFX(renderer, quality);
+const post = new PostFX(renderer, device);
 const audio = new AudioEngine();
 const dmd = new DMD($('dmd'));
 
 let game = null;
 let view = null;
 
+// Built tables are kept, so switching tables or restarting doesn't repaint the artwork and
+// recompile every shader (that was a ~0.3-1 s freeze on each click).
+const views = new Map();
+const viewKey = (tableId) => `${tableId}:${texQuality}`;
+function viewFor(g) {
+  const key = viewKey(g.tableId);
+  let v = views.get(key);
+  if (!v) {
+    v = new TableView(renderer, g, texQuality);
+    views.set(key, v);
+  }
+  return v;
+}
+function dropViews(keep) {
+  for (const [key, v] of views) {
+    if (v !== keep) {
+      v.dispose();
+      views.delete(key);
+    }
+  }
+}
+
+// Build the other tables while the menu sits idle, and upload their textures and shaders
+// up front, so the first click on each one is instant too.
+let warmTimer = 0;
+function warmTables() {
+  clearTimeout(warmTimer);
+  if (device === 'low') return; // tablets: build on demand, keep memory down
+  const todo = TABLE_ORDER.filter((id) => !views.has(viewKey(id)));
+  if (!todo.length) return;
+  warmTimer = setTimeout(() => {
+    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1));
+    idle(() => {
+      if ($('menu').hidden || !game) return; // only between games
+      const id = todo[0];
+      const v = viewFor(new Game(id, {}));
+      v.scene.traverse((o) => {
+        const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+        for (const m of ms) for (const k of ['map', 'emissiveMap', 'alphaMap']) if (m[k]) renderer.initTexture(m[k]);
+      });
+      const done = renderer.compileAsync ? renderer.compileAsync(v.scene, camera) : Promise.resolve();
+      done.catch(() => {}).then(warmTables);
+    }, { timeout: 2000 });
+  }, 1200);
+}
+
 function newGame(tableId) {
-  if (view) view.dispose();
   settings.table = tableId;
   saveSettings();
   game = new Game(tableId, { demo });
-  view = new TableView(renderer, game, quality);
+  view = viewFor(game);
+  view.reset();
+  holdFps();
   const theme = game.theme;
   dmd.setColor(theme.colors.dmd);
   document.documentElement.style.setProperty('--accent', theme.colors.primary);
@@ -87,6 +164,14 @@ function newGame(tableId) {
   renderAttractScores();
 }
 
+function applyTier() {
+  const t = TIERS[tier];
+  dpr = Math.min(t.dpr, window.devicePixelRatio || 1);
+  post.configure({ post: t.post, levels: t.levels, samples: t.samples });
+  resize();
+  syncGfx();
+}
+
 function resize() {
   const stage = $('stage');
   const w = stage.clientWidth, h = stage.clientHeight;
@@ -95,6 +180,11 @@ function resize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   director.resize(w, h);
+  if (peek) {
+    peek.cam.aspect = w / h;
+    peek.cam.updateProjectionMatrix();
+    peek.d.resize(w, h);
+  }
   post.setSize(Math.round(w * dpr), Math.round(h * dpr));
   dmd.resize();
 }
@@ -116,6 +206,10 @@ const KEYMAP = {
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   audio.unlock();
+  if (tut.active) {
+    if (e.code === 'Escape') tut.close(false);
+    return;
+  }
   const k = KEYMAP[e.code];
   if (k) {
     e.preventDefault();
@@ -235,13 +329,18 @@ const menuNav = createGamepadMenuNav({
     if (!$('familyDlg').hidden) {
       return Array.from(document.querySelectorAll('#familyDlg button'));
     }
+    if (tut.active) {
+      return Array.from(document.querySelectorAll('#tutorial .tut-row button'));
+    }
     const hudItems = Array.from(document.querySelectorAll('.hud a.hub, #fsBtn, #cinemaBtn, #muteBtn'));
     if (!$('menu').hidden) {
       return [
         ...hudItems,
         ...Array.from($('tables').querySelectorAll('.table-card')),
         ...($('lbStatus').hidden ? [] : [$('lbBtn')]),
+        ...Array.from(document.querySelectorAll('#menu .gfx-opt button')),
         $('playBtn'),
+        $('tutOptLabel'),
       ];
     }
     if (!$('pauseMenu').hidden) {
@@ -257,6 +356,7 @@ const menuNav = createGamepadMenuNav({
   },
   getInitialItem: (items) => {
     if (!$('familyDlg').hidden) return $('famClose');
+    if (tut.active) return document.querySelector('#tutorial .tut-next');
     if (!$('menu').hidden) return $('playBtn');
     if (!$('pauseMenu').hidden) return $('resumeBtn');
     if (!$('gameOver').hidden) return $('againBtn');
@@ -266,7 +366,12 @@ const menuNav = createGamepadMenuNav({
   wrapRow: true,
   wrapColumn: true,
   onBack: () => {
-    if (!$('familyDlg').hidden) {
+    if (tut.active) {
+      // ○ / B steps back through the tutorial, and leaves it from the first step
+      if (tut.i > 0) tut.go(tut.i - 1);
+      else tut.close(false);
+      menuNav.refresh(true);
+    } else if (!$('familyDlg').hidden) {
       $('familyDlg').hidden = true;
       menuNav.consumeCurrentButtons();
       menuNav.refresh(true);
@@ -283,7 +388,14 @@ const menuNav = createGamepadMenuNav({
       $('familyDlg').hidden = true;
       menuNav.consumeCurrentButtons();
       menuNav.refresh(true);
-    } else if (!$('menu').hidden || !$('gameOver').hidden) {
+    } else if (tut.active) {
+      // Options / Start skips straight to the game
+      tut.close(true);
+    } else if (!$('menu').hidden) {
+      // same as pressing Play, so the bonus tutorial box is respected
+      suppressPlungerUntilRelease = true;
+      $('playBtn').click();
+    } else if (!$('gameOver').hidden) {
       suppressPlungerUntilRelease = true;
       startGame();
     } else if (!$('pauseMenu').hidden) {
@@ -309,6 +421,8 @@ const menuNav = createGamepadMenuNav({
 });
 
 function pollPad(now = performance.now()) {
+  // nothing to read until the browser reports a controller (one more pass after unplugging resets state)
+  if (!menuNav.hasGamepad() && !padName) return null;
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   const p = selectActiveGamepad(pads, preferredPadIdx);
   if (!p) {
@@ -359,9 +473,47 @@ function rumble(weak, strong, ms) {
   }
 }
 
+// ---------------------------------------------------------------- graphics choice (menu + pause)
+function syncGfx() {
+  for (const b of document.querySelectorAll('.gfx-opt button')) {
+    b.setAttribute('aria-pressed', String(b.dataset.gfx === gfx));
+  }
+  const now = gfx === 'auto' ? `Auto is using ${GFX_LABEL[TIERS[tier].id]}` : '';
+  for (const el of document.querySelectorAll('.gfx-now')) el.textContent = now;
+}
+function syncFps() {
+  if ($('menu').hidden && $('pauseMenu').hidden) return; // only shown in the menus
+  const txt = fps ? `${Math.round(fps)} fps` : '';
+  for (const el of document.querySelectorAll('.gfx-fps')) el.textContent = txt;
+}
+function setGfx(choice) {
+  if (!GFX_LABEL[choice]) return;
+  gfx = choice;
+  settings.gfx = choice;
+  saveSettings();
+  const tex = texFor(choice);
+  if (tex !== texQuality) {
+    // artwork resolution changed: rebuild this table now, the rest lazily
+    texQuality = tex;
+    view = viewFor(game);
+    dropViews(view);
+    warmTables();
+  }
+  autoCap = autoCeiling;
+  probe = null;
+  slowSecs = 0;
+  fastSecs = 0;
+  tier = choice === 'auto' ? autoStart : tierIndex(choice);
+  applyTier();
+  holdFps();
+}
+for (const b of document.querySelectorAll('.gfx-opt button')) {
+  b.addEventListener('click', () => setGfx(b.dataset.gfx));
+}
+
 // ---------------------------------------------------------------- UI buttons
 function overlayOpen() {
-  return !$('menu').hidden || !$('pauseMenu').hidden || !$('gameOver').hidden || !$('familyDlg').hidden;
+  return !$('menu').hidden || !$('pauseMenu').hidden || !$('gameOver').hidden || !$('familyDlg').hidden || tut.active;
 }
 function toggleMute() {
   settings.muted = !settings.muted;
@@ -419,7 +571,13 @@ $('restartBtn').addEventListener('click', () => { togglePause(false); startGame(
 $('menuBtn').addEventListener('click', () => { togglePause(false); showMenu(); });
 $('againBtn').addEventListener('click', () => { $('gameOver').hidden = true; startGame(); });
 $('tablesBtn').addEventListener('click', () => { $('gameOver').hidden = true; showMenu(); });
-$('playBtn').addEventListener('click', () => { audio.unlock(); startGame(); });
+$('playBtn').addEventListener('click', () => {
+  audio.unlock();
+  if ($('tutOpt').checked && game.theme.levelUp) openTutorial();
+  else startGame();
+});
+$('tutOpt').checked = !!settings.tutorial;
+$('tutOpt').addEventListener('change', () => { settings.tutorial = $('tutOpt').checked; saveSettings(); });
 if (!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) $('fsBtn').hidden = true;
 $('muteBtn').textContent = settings.muted ? '🔇' : '🔊';
 $('cinemaBtn').classList.toggle('off', !settings.cinema);
@@ -445,7 +603,7 @@ function rulesHtml(theme) {
   }[theme.levelUp] || `<p><b>${theme.wizard}:</b> finish all three missions, then shoot the ${theme.vault} for 4-ball wizard multiball.</p>`;
   return `
     <p><b>Lock &amp; multiball:</b> make 2 ramps to light lock, open the ${theme.vault} (${theme.id === 'pirate' ? 'hit the ghost galleon 3×' : 'knock down the drop targets'}) and shoot it. Three locks start ${theme.multiball}. Jackpots on ramps and loop; then a super jackpot at the vault.</p>
-    <p><b>Missions:</b> complete the 3 targets on the right to light a mission at the ${theme.vault}.</p>
+    <p><b>Missions:</b> hit the 3 targets on the right to light a mission, then shoot the open ${theme.vault} to start it (a lit mission always starts before a lock). Each one has 45 seconds, and finished missions stay done between balls.</p>
     <ul>${m}</ul>
     ${wiz}
     <p><b>Lanes:</b> light all 3 top lanes to raise the bonus multiplier and relight the kickback. Flip to rotate the lit lanes. Hit the blinking lane off the plunger for a skill shot.</p>
@@ -485,6 +643,7 @@ function showMenu() {
   $('menu').hidden = false;
   audio.setIntensity(0);
   refreshScores();
+  warmTables();
   menuNav.consumeCurrentButtons();
   menuNav.refresh(true);
 }
@@ -652,11 +811,127 @@ function shortNum(n) {
   return String(n);
 }
 
+// ---------------------------------------------------------------- bonus tutorial + sneak peek
+const tut = new BonusTutorial({
+  root: $('tutorial'),
+  camera,
+  game: () => game,
+  onPeek: (on) => (on ? startPeek() : stopPeek()),
+  onClose: (play) => {
+    director.tutorial = false;
+    // seen it once: don't show it automatically again (the box can be ticked any time)
+    settings.tutorial = false;
+    $('tutOpt').checked = false;
+    saveSettings();
+    if (play) startGame();
+    else showMenu();
+  },
+});
+function openTutorial() {
+  $('menu').hidden = true;
+  $('gameOver').hidden = true;
+  if (game.phase !== 'attract') game.phase = 'attract';
+  director.tutorial = true;
+  tut.open();
+  menuNav.consumeCurrentButtons();
+  menuNav.refresh(true);
+}
+
+// The sneak peek runs a throwaway game straight into the bonus level and renders it
+// (blurred, behind a "classified" stamp) instead of the real table.
+let peek = null;
+function startPeek() {
+  stopPeek();
+  const g = new Game(game.tableId, {});
+  g.startGame();
+  g.startLevelUp();
+  const cam = new THREE.PerspectiveCamera(40, camera.aspect, 10, 20000);
+  const d = new Director(cam);
+  d.resize($('stage').clientWidth, $('stage').clientHeight);
+  peek = { g, cam, d, v: new TableView(renderer, g, texQuality), t: 0, acc: 0 };
+  director.tutorial = false;
+  canvas.classList.add('peek');
+}
+function stopPeek() {
+  if (!peek) return;
+  peek.v.dispose();
+  peek = null;
+  canvas.classList.remove('peek');
+  if (tut.active) director.tutorial = true;
+}
+function framePeek(realDt) {
+  const p = peek;
+  p.t += realDt;
+  // loop the reveal: build, a few seconds of the bonus table, then start over
+  if (p.t > p.g.levelUp?.style.build + 7 || !p.g.levelUp) { startPeek(); return; }
+  p.acc += realDt;
+  let simDt = 0;
+  while (p.acc >= PHYS.DT) {
+    p.g.setInput({ left: false, right: false, plunge: false });
+    p.g.step(PHYS.DT);
+    p.acc -= PHYS.DT;
+    simDt += PHYS.DT;
+  }
+  for (const e of p.g.events) {
+    p.v.onEvent(e);
+    p.d.onEvent(e, p.g);
+    if (e.type === 'levelUp') audio.onEvent(e);
+  }
+  p.g.events.length = 0;
+  p.g.msgs.length = 0;
+  const out = p.d.update(realDt, p.g);
+  p.v.update(p.g, simDt, realDt);
+  post.params.flash = out.flash;
+  post.params.flashColor.copy(out.flashColor);
+  post.params.aberration = out.aberration;
+  setLetterbox(0, null);
+  post.render(p.v.scene, p.cam);
+}
+
 // ---------------------------------------------------------------- main loop
 let last = performance.now();
 let acc = 0;
 let timeScale = 1;
-let fpsT = 0, fpsN = 0, slowSecs = 0;
+let fpsT = 0, fpsN = 0, fps = 0, slowSecs = 0, fastSecs = 0, holdSecs = 0;
+let autoCap = autoCeiling; // Auto never climbs past a tier it has already failed to hold
+let probe = null; // after Auto climbs a tier: { secs, sum } until the new tier proves itself
+// Ignore the next couple of seconds (a table build or resolution change skews them).
+function holdFps(secs = 2) {
+  holdSecs = Math.max(holdSecs, secs);
+  fpsT = 0;
+  fpsN = 0;
+}
+function adaptAuto(f) {
+  if (probe) {
+    probe.secs += 1;
+    probe.sum += f;
+    if (probe.secs >= 4) {
+      const ok = probe.sum / probe.secs >= 55;
+      probe = null;
+      if (!ok) {
+        autoCap = tier - 1;
+        tier -= 1;
+        applyTier();
+        holdFps();
+      }
+      return;
+    }
+  }
+  slowSecs = f < 48 ? slowSecs + 1 : 0;
+  fastSecs = f >= 57 ? fastSecs + 1 : 0;
+  if (slowSecs >= 2 && tier > 0) {
+    tier -= 1;
+    autoCap = Math.min(autoCap, tier);
+    probe = null;
+  } else if (fastSecs >= 8 && tier < autoCap) {
+    tier += 1;
+    probe = { secs: 0, sum: 0 };
+  } else return;
+  slowSecs = 0;
+  fastSecs = 0;
+  applyTier();
+  holdFps();
+}
 const rb = [];
 
 function frame(now) {
@@ -698,28 +973,29 @@ function frame(now) {
     audio.update(game.renderBalls(rb), timeScale);
     updateHud(realDt);
   }
-  post.render(view.scene, camera);
+  if (peek) framePeek(realDt);
+  else post.render(view.scene, camera);
+  tut.update(realDt);
 
   if (toastT > 0) {
     toastT -= realDt;
     if (toastT <= 0) $('toast').classList.remove('show');
   }
 
-  // adaptive resolution: if we can't hold ~45fps, trade pixels for frames
-  fpsT += realDt;
+  // frame rate, once a second: shown next to the Graphics choice, and Auto adapts to it
+  fpsT += (now - fpsLast) / 1000;
+  fpsLast = now;
   fpsN += 1;
   if (fpsT >= 1) {
-    const fps = fpsN / fpsT;
-    slowSecs = fps < 45 ? slowSecs + 1 : 0;
-    if (slowSecs >= 3 && dpr > 1) {
-      dpr = Math.max(1, dpr - 0.25);
-      resize();
-      slowSecs = 0;
-    }
+    fps = fpsN / fpsT;
     fpsT = 0;
     fpsN = 0;
+    if (holdSecs > 0) holdSecs -= 1;
+    else if (gfx === 'auto') adaptAuto(fps);
+    syncFps();
   }
 }
+let fpsLast = performance.now();
 
 function handleEvents() {
   for (const e of game.events) {
@@ -788,6 +1064,11 @@ function updateHud(dt) {
     else if (g.mission) center = `${g.mission.name} ${Math.ceil(g.mission.timer)}`;
     else if (g.multiball) center = 'MULTIBALL';
     else if (g.wizardLit) center = `${g.theme.wizard} LIT`;
+    else if (g.missionLit) center = 'MISSION LIT';
+    else if (g.theme.levelUp) {
+      const n = g.missionsDone.filter(Boolean).length;
+      if (n) center = `${g.theme.wizard} ${n}/3`;
+    }
   } else {
     left = 'PRESS START';
     right = g.phase === 'gameover' ? 'GAME OVER' : 'FREE PLAY';
@@ -816,7 +1097,8 @@ function updateHud(dt) {
 
 // ---------------------------------------------------------------- boot
 newGame(THEMES[settings.table] ? settings.table : 'cyber');
-resize();
+applyTier();
+warmTables();
 buildMenu();
 refreshScores(true);
 if (demo === 'levelup') {

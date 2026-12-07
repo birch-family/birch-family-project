@@ -13,13 +13,21 @@
       this.usingGamepadAim = false;
       this.onConnectionChange = null;
 
+      // Buttons have to be polled, but only once the browser reports a controller.
+      this.padCount = 0;
+      try {
+        for (const p of (navigator.getGamepads && navigator.getGamepads()) || []) if (p) this.padCount += 1;
+      } catch (err) { this.padCount = 0; }
+
       window.addEventListener('gamepadconnected', (e) => {
+        this.padCount += 1;
         if (this.activeIndex === null) {
           this._selectPad(e.gamepad);
         }
       });
 
       window.addEventListener('gamepaddisconnected', (e) => {
+        this.padCount = Math.max(0, this.padCount - 1);
         if (this.activeIndex === e.gamepad.index) {
           this.activeIndex = null;
           this.lastInputIndex = null;
@@ -62,7 +70,7 @@
     }
 
     getActiveGamepad() {
-      if (!navigator.getGamepads) return null;
+      if (!this.padCount || !navigator.getGamepads) return null;
       const pads = navigator.getGamepads();
       if (!pads) return null;
 
