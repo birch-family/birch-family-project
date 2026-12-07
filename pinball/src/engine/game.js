@@ -51,7 +51,7 @@ export { LU_STYLES };
 const BALL_SAVE = 12;
 const GRACE_SAVE = 5;
 const MB_SAVE = 15;
-export const MISSION_TIME = 45;
+export const MISSION_TIME = 90;
 const COMBO_WINDOW = 4;
 const VAULT_MIN_HOLD = 0.9;
 

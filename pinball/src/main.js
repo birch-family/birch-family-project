@@ -1,7 +1,7 @@
 // App shell: wires the rules engine, renderer, camera director, audio and UI together.
 
 import * as THREE from '../vendor/three.module.min.js';
-import { Game, LEVELUP, TILT } from './engine/game.js';
+import { Game, LEVELUP, MISSION_TIME, TILT } from './engine/game.js';
 import { PHYS, ballInShooterLane } from './engine/physics.js';
 import { TableView, toWorld } from './render/scene.js';
 import { PostFX } from './render/post.js';
@@ -603,7 +603,7 @@ function rulesHtml(theme) {
   }[theme.levelUp] || `<p><b>${theme.wizard}:</b> finish all three missions, then shoot the ${theme.vault} for 4-ball wizard multiball.</p>`;
   return `
     <p><b>Lock &amp; multiball:</b> make 2 ramps to light lock, open the ${theme.vault} (${theme.id === 'pirate' ? 'hit the ghost galleon 3×' : 'knock down the drop targets'}) and shoot it. Three locks start ${theme.multiball}. Jackpots on ramps and loop; then a super jackpot at the vault.</p>
-    <p><b>Missions:</b> hit the 3 targets on the right to light a mission, then shoot the open ${theme.vault} to start it (a lit mission always starts before a lock). Each one has 45 seconds, and finished missions stay done between balls.</p>
+    <p><b>Missions:</b> hit the 3 targets on the right to light a mission, then shoot the open ${theme.vault} to start it (a lit mission always starts before a lock). Each one has ${MISSION_TIME} seconds, and finished missions stay done between balls.</p>
     <ul>${m}</ul>
     ${wiz}
     <p><b>Lanes:</b> light all 3 top lanes to raise the bonus multiplier and relight the kickback. Flip to rotate the lit lanes. Hit the blinking lane off the plunger for a skill shot.</p>

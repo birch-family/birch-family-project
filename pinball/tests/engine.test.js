@@ -412,7 +412,7 @@ test('a lit mission starts at the vault even when a lock is lit; the lock waits'
   assert.equal(g.missionLit, true);
   vaultShot(g);
   assert.ok(g.mission && g.mission.idx === 0, 'mission 1 started');
-  assert.equal(g.mission.timer, 45);
+  assert.equal(g.mission.timer, 90, "missions get 90 seconds");
   assert.equal(g.lockLit, true, 'lock still lit');
   assert.equal(g.locks, 0);
 });
