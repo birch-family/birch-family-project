@@ -384,3 +384,40 @@ kbd { font: 700 11px/1 ui-monospace, monospace; padding: 2px 5px; border-radius:
 @media (prefers-reduced-motion: reduce) {
   .caption.show, .pop, .launch.show, .lu-clock.hurry, .lu-clock.bump span { animation: none; opacity: 1; }
 }
+
+/* Gamepad controller focus highlight */
+.table-card.gp-focus,
+.primary.gp-focus,
+.secondary.gp-focus,
+.link.gp-focus,
+.chip.gp-focus,
+.icon.gp-focus,
+.demo-hint.gp-focus {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--accent) 28%, transparent),
+    0 8px 20px rgba(0, 0, 0, 0.25);
+}
+
+@media (prefers-color-scheme: light) {
+  .table-card.gp-focus,
+  .primary.gp-focus,
+  .secondary.gp-focus,
+  .link.gp-focus,
+  .chip.gp-focus,
+  .icon.gp-focus {
+    outline-color: #0284c7;
+    box-shadow:
+      0 0 0 6px rgba(2, 132, 199, 0.22),
+      0 8px 20px rgba(2, 6, 23, 0.16);
+  }
+}
+
+.table-card.gp-focus {
+  transform: translateY(-2px);
+}
+
+.gp-pressed {
+  transform: scale(0.97) !important;
+}
