@@ -352,7 +352,9 @@ export class TableView {
       darkChrome: new THREE.MeshStandardMaterial({ color: 0x9aa3b2, metalness: 1, roughness: 0.28 }),
       rubber: new THREE.MeshStandardMaterial({ color: C.rubber, roughness: 0.55, metalness: 0 }),
       cabinet: new THREE.MeshStandardMaterial({ color: theme.id === 'lodge' ? 0x4a2c16 : theme.id === 'pirate' ? 0x3a2414 : 0x0d0b1c, roughness: 0.35, metalness: theme.id === 'cyber' ? 0.6 : 0.1 }),
-      ball: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, metalness: 1, roughness: 0.06, envMapIntensity: 1.5 }),
+      // polished steel, but not a perfect mirror: a slightly wider, softer highlight stays stable
+      // as the ball moves instead of sparkling pixel-to-pixel
+      ball: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 1, roughness: 0.2, envMapIntensity: 1.0 }),
     });
 
     // playfield
