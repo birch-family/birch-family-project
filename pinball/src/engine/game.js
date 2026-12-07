@@ -51,7 +51,7 @@ export { LU_STYLES };
 const BALL_SAVE = 12;
 const GRACE_SAVE = 5;
 const MB_SAVE = 15;
-const MISSION_TIME = 35;
+export const MISSION_TIME = 45;
 const COMBO_WINDOW = 4;
 const VAULT_MIN_HOLD = 0.9;
 
@@ -439,9 +439,10 @@ export class Game {
         this.add(SCORE.standup, e.x, e.y);
         if (this.standups.every(Boolean)) {
           this.standups = [false, false, false];
-          if (!this.mission && !this.missionLit && this.nextMission < 3 && !this.multiball && !this.levelUp && !this.wizardLit) {
+          if (!this.mission && !this.missionLit && this.missionsDone.some((d) => !d) && !this.levelUp && !this.wizardLit) {
             this.missionLit = true;
-            this.msg('MISSION LIT', `SHOOT THE ${T.vault}`, 2.2, 'big');
+            const n = this.missionsDone.filter(Boolean).length + 1;
+            this.msg(`MISSION ${n} OF 3 LIT`, this.multiball ? 'SHOOT THE VAULT AFTER MULTIBALL' : `${this.vaultOpen ? 'SHOOT' : 'OPEN'} THE ${T.vault}`, 2.4, 'big');
             this.emit({ type: 'missionLit', x: 446, y: 588 });
           } else {
             this.add(25000, 446, 588);
@@ -663,6 +664,8 @@ export class Game {
       this.flash('sweep', 1.8);
       this.world.kickbackLit = true;
       this.mission = null;
+      const done = this.missionsDone.filter(Boolean).length;
+      if (done < 3) this.msg(`${done} OF 3 MISSIONS`, `${3 - done} MORE TO ${this.theme.wizard}`, 2, 'normal');
       if (this.missionsDone.every(Boolean)) {
         this.wizardLit = true;
         this.emit({ type: 'wizardLit' });
@@ -732,6 +735,17 @@ export class Game {
       major = true;
       this.add(SCORE.wizard, 250, 700, T.wizard);
       after = () => this.startMultiball('wizard');
+    } else if (this.missionLit && !this.mission) {
+      this.missionLit = false;
+      const idx = this.missionsDone.findIndex((d) => !d);
+      const def = T.missions[idx];
+      this.mission = { idx, ...def, progress: 0, timer: MISSION_TIME };
+      this.nextMission = idx + 1;
+      kind = 'mission';
+      title = def.name;
+      sub = `${def.desc.toUpperCase()} IN ${MISSION_TIME}S`;
+      major = true;
+      this.emit({ type: 'missionStart', idx });
     } else if (this.lockLit) {
       this.lockLit = false;
       this.locks += 1;
@@ -750,17 +764,6 @@ export class Game {
         major = true;
         this.add(SCORE.lock, 250, 700, 'LOCK');
       }
-    } else if (this.missionLit && !this.mission) {
-      this.missionLit = false;
-      const idx = this.missionsDone.findIndex((d) => !d);
-      const def = T.missions[idx];
-      this.mission = { idx, ...def, progress: 0, timer: MISSION_TIME };
-      this.nextMission = idx + 1;
-      kind = 'mission';
-      title = def.name;
-      sub = def.desc.toUpperCase();
-      major = true;
-      this.emit({ type: 'missionStart', idx });
     } else {
       this.add(SCORE.vaultBonus, 250, 700, T.vault);
       sub = SCORE.vaultBonus.toLocaleString();
@@ -1142,7 +1145,7 @@ export class Game {
     L['arrow-orbit'] = mb?.lit.orbit ? blink(5) : this.mission?.type === 'orbits' ? blink(3) : comboOn;
     const vaultHot = this.wizardLit || this.lockLit || this.missionLit || mb?.superLit;
     L['arrow-vault'] = this.vaultOpen ? (vaultHot ? blink(4) : 1) : vaultHot ? blink(1.2) * 0.5 : 0;
-    L['arrow-targets'] = !this.mission && !this.missionLit && !mb && this.nextMission < 3 ? blink(1.5) * 0.9 : 0;
+    L['arrow-targets'] = !this.mission && !this.missionLit && !this.wizardLit && !this.levelUp && this.missionsDone.some((d) => !d) ? blink(1.5) * 0.9 : 0;
     L['lock-1'] = this.locks >= 1 ? 1 : this.lockLit && this.locks === 0 ? blink(3) : 0;
     L['lock-2'] = this.locks >= 2 ? 1 : this.lockLit && this.locks === 1 ? blink(3) : 0;
     for (let i = 0; i < 3; i += 1) {
@@ -1166,6 +1169,12 @@ export class Game {
         L[id] = Math.max(0, Math.sin(t * 3 - k * 0.55)) ** 3;
         k += 1;
       }
+    }
+    if (this.tutorialLamps) {
+      // bonus tutorial: everything dim except the lamps for the current step
+      const hot = new Set(this.tutorialLamps);
+      for (const id of Object.keys(L)) L[id] = hot.has(id) ? blink(2.5) : 0.05;
+      return L;
     }
     const ls = this.lightShow;
     if (ls) {

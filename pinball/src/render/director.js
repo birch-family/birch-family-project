@@ -362,6 +362,13 @@ export class Director {
       }
       letterbox = r.letterbox;
       this.caption = r.caption;
+    } else if (this.tutorial && this.full) {
+      // bonus tutorial: hold the whole table square-on so the pointers line up
+      this.show = null;
+      const k = 1 - Math.exp(-dt * 3);
+      this.pos.lerp(this.full.pos, k);
+      this.look.lerp(this.full.look, k);
+      this.fov = lerp(this.fov, this.full.fov, k);
     } else if (game.phase === 'attract' || game.phase === 'gameover') {
       this.show = null;
       const a = this.attractPose(dt);

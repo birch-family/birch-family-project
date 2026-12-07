@@ -384,3 +384,107 @@ kbd { font: 700 11px/1 ui-monospace, monospace; padding: 2px 5px; border-radius:
 @media (prefers-reduced-motion: reduce) {
   .caption.show, .pop, .launch.show, .lu-clock.hurry, .lu-clock.bump span { animation: none; opacity: 1; }
 }
+
+/* ---------------------------------------------------------------- bonus tutorial */
+.play-row { display: grid; gap: 8px; justify-items: center; }
+.tut-opt { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.tut-opt input { width: 18px; height: 18px; accent-color: var(--accent); }
+
+.tutorial { position: absolute; inset: 0; z-index: 8; pointer-events: none; }
+.tut-pins { position: absolute; inset: 0; }
+.tut-pin { position: absolute; left: 0; top: 0; will-change: transform; }
+.tut-pin i {
+  position: absolute;
+  left: -16px;
+  top: -16px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 3px solid #fde047;
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.45), 0 0 18px #fde047;
+  animation: tutPulse 1.1s ease-in-out infinite;
+}
+.tut-pin span {
+  position: absolute;
+  left: 0;
+  top: 21px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #fde047;
+  color: #111827;
+  font: 900 11px/1 system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+@keyframes tutPulse {
+  0%, 100% { transform: scale(0.85); opacity: 1; }
+  50% { transform: scale(1.25); opacity: 0.7; }
+}
+
+.tut-card {
+  position: absolute;
+  left: 50%;
+  bottom: calc(10px + var(--safe-b));
+  transform: translateX(-50%);
+  width: min(94%, 420px);
+  padding: 14px 16px 12px;
+  border-radius: 18px;
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+}
+@media (min-aspect-ratio: 1/1) {
+  .tut-card { left: 16px; top: 50%; bottom: auto; transform: translateY(-50%); width: min(34%, 380px); }
+}
+.tut-step { margin: 0; font: 800 11px/1 system-ui, sans-serif; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); }
+.tut-title { margin: 6px 0 6px; font: 900 21px/1.15 system-ui, sans-serif; }
+.tut-body { margin: 0 0 6px; font-size: 14px; line-height: 1.45; }
+.tut-list { margin: 0 0 6px; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+.tut-list li { transition: color 0.2s; color: var(--muted); }
+.tut-list li.on { color: var(--text); }
+.tut-list li.on::marker { color: #fde047; }
+.tut-dots { display: flex; gap: 6px; justify-content: center; margin: 8px 0 2px; }
+.tut-dots i { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--text) 22%, transparent); }
+.tut-dots i.on { background: var(--accent); }
+.tut-row { display: flex; gap: 8px; margin-top: 10px; }
+.tut-row button { flex: 1; }
+.tut-row .tut-next { flex: 2; }
+.tut-row [hidden] { display: none; }
+
+/* sneak peek: the bonus level runs behind a frosted, stamped overlay */
+#gl.peek { filter: blur(6px) saturate(1.35) brightness(0.9); transform: scale(1.04); }
+.tut-peek { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 18px; pointer-events: none; }
+.tut-peek[hidden] { display: none; }
+.tut-stamp {
+  padding: 8px 22px;
+  border: 4px solid #ef4444;
+  border-radius: 10px;
+  color: #ef4444;
+  font: 900 30px/1 system-ui, sans-serif;
+  letter-spacing: 0.22em;
+  transform: rotate(-8deg);
+  background: rgba(0, 0, 0, 0.35);
+  text-shadow: 0 0 12px rgba(239, 68, 68, 0.6);
+}
+.tut-tease {
+  margin: 0 16px;
+  max-width: 520px;
+  text-align: center;
+  font: 800 20px/1.3 system-ui, sans-serif;
+  color: #fff;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
+  opacity: 0;
+}
+.tut-tease.in { animation: teaseIn 0.6s ease-out forwards; }
+@keyframes teaseIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.tut-card.peek .tut-body { display: none; }
+@media (max-aspect-ratio: 1/1) {
+  .tut-peek { align-content: start; padding-top: 18%; }
+}
+@media (min-aspect-ratio: 1/1) {
+  .tut-peek { left: calc(min(34%, 380px) + 24px); }
+}

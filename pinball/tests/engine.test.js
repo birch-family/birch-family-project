@@ -392,3 +392,50 @@ test('a resting ball is rescued even if a stuck input holds a flipper up', () =>
   b.still = 13;
   assert.equal(searched(), true, 'but not for ever');
 });
+
+// ---------------------------------------------------------------- missions -> LEVEL UP path
+function vaultShot(g) {
+  g.vaultOpen = true;
+  const b = g.world.balls[0] || addBall(g.world, 250, 688, 0, 0);
+  g.vaultCapture((b || g.world.balls[0]).id);
+}
+function lightMission(g) {
+  for (let i = 0; i < 3; i += 1) g.handle({ type: 'standup', id: `target-${i}`, x: 444, y: 540 });
+}
+
+test('a lit mission starts at the vault even when a lock is lit; the lock waits', () => {
+  const g = new Game('cyber', { rng: () => 0.5 });
+  g.startGame();
+  tableBall(g);
+  g.lockLit = true;
+  lightMission(g);
+  assert.equal(g.missionLit, true);
+  vaultShot(g);
+  assert.ok(g.mission && g.mission.idx === 0, 'mission 1 started');
+  assert.equal(g.mission.timer, 45);
+  assert.equal(g.lockLit, true, 'lock still lit');
+  assert.equal(g.locks, 0);
+});
+
+test('missions can be lit during multiball and start once it ends; a failed last mission can be relit', () => {
+  const g = new Game('cyber', { rng: () => 0.5 });
+  g.startGame();
+  tableBall(g);
+  g.missionsDone = [true, true, false];
+  g.multiball = { kind: 'mb', jackpots: 0, superLit: false, lit: {} };
+  lightMission(g);
+  assert.equal(g.missionLit, true, 'lit during multiball');
+  g.multiball = null;
+  vaultShot(g);
+  assert.equal(g.mission.idx, 2);
+  g.mission.timer = 0.01;
+  g.tick(0.02);
+  assert.equal(g.mission, null, 'mission timed out');
+  lightMission(g);
+  assert.equal(g.missionLit, true, 'the third mission can be lit again');
+  vaultShot(g);
+  assert.equal(g.mission.idx, 2);
+  g.progressMission('orbits', 100, 500);
+  g.progressMission('orbits', 100, 500);
+  assert.equal(g.wizardLit, true, 'LEVEL UP lit after all three');
+});

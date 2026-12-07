@@ -8,6 +8,7 @@ import { PostFX } from './render/post.js';
 import { Director } from './render/director.js';
 import { AudioEngine } from './audio/audio.js';
 import { DMD } from './ui/dmd.js';
+import { BonusTutorial } from './ui/tutorial.js';
 import { THEMES, TABLE_ORDER } from './themes.js';
 import { createLeaderboard, demoServer } from './leaderboard.js';
 import { LEADERBOARD_URL } from './leaderboard-config.js';
@@ -18,7 +19,7 @@ const STORE = 'birch-pinball-v2';
 
 // ---------------------------------------------------------------- settings
 const settings = Object.assign(
-  { table: 'cyber', muted: false, cinema: true, quality: 'auto' },
+  { table: 'cyber', muted: false, cinema: true, quality: 'auto', tutorial: true },
   JSON.parse(localStorage.getItem(`${STORE}-settings`) || '{}'),
 );
 if (params.get('t') && THEMES[params.get('t')]) settings.table = params.get('t');
@@ -94,6 +95,11 @@ function resize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   director.resize(w, h);
+  if (peek) {
+    peek.cam.aspect = w / h;
+    peek.cam.updateProjectionMatrix();
+    peek.d.resize(w, h);
+  }
   post.setSize(Math.round(w * dpr), Math.round(h * dpr));
   dmd.resize();
 }
@@ -115,6 +121,10 @@ const KEYMAP = {
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   audio.unlock();
+  if (tut.active) {
+    if (e.code === 'Escape') tut.close(false);
+    return;
+  }
   const k = KEYMAP[e.code];
   if (k) {
     e.preventDefault();
@@ -241,7 +251,8 @@ function pollPad() {
   const edge = (i) => b(i) && !pad.prev[i];
   if (edge(3) || edge(12)) { audio.unlock(); doNudge(0); }
   if (edge(9)) togglePause();
-  if (edge(0) && (game.phase === 'attract' || game.phase === 'gameover') && !overlayOpen()) { audio.unlock(); startGame(); }
+  if (edge(0) && tut.active) tut.root.querySelector('.tut-next').click();
+  else if (edge(0) && (game.phase === 'attract' || game.phase === 'gameover') && !overlayOpen()) { audio.unlock(); startGame(); }
   for (const i of [0, 3, 9, 12]) pad.prev[i] = b(i);
   return p;
 }
@@ -256,7 +267,7 @@ function rumble(weak, strong, ms) {
 
 // ---------------------------------------------------------------- UI buttons
 function overlayOpen() {
-  return !$('menu').hidden || !$('pauseMenu').hidden || !$('gameOver').hidden || !$('familyDlg').hidden;
+  return !$('menu').hidden || !$('pauseMenu').hidden || !$('gameOver').hidden || !$('familyDlg').hidden || tut.active;
 }
 function toggleMute() {
   settings.muted = !settings.muted;
@@ -308,7 +319,13 @@ $('restartBtn').addEventListener('click', () => { togglePause(false); startGame(
 $('menuBtn').addEventListener('click', () => { togglePause(false); showMenu(); });
 $('againBtn').addEventListener('click', () => { $('gameOver').hidden = true; startGame(); });
 $('tablesBtn').addEventListener('click', () => { $('gameOver').hidden = true; showMenu(); });
-$('playBtn').addEventListener('click', () => { audio.unlock(); startGame(); });
+$('playBtn').addEventListener('click', () => {
+  audio.unlock();
+  if ($('tutOpt').checked && game.theme.levelUp) openTutorial();
+  else startGame();
+});
+$('tutOpt').checked = !!settings.tutorial;
+$('tutOpt').addEventListener('change', () => { settings.tutorial = $('tutOpt').checked; saveSettings(); });
 if (!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) $('fsBtn').hidden = true;
 $('muteBtn').textContent = settings.muted ? '🔇' : '🔊';
 $('cinemaBtn').classList.toggle('off', !settings.cinema);
@@ -334,7 +351,7 @@ function rulesHtml(theme) {
   }[theme.levelUp] || `<p><b>${theme.wizard}:</b> finish all three missions, then shoot the ${theme.vault} for 4-ball wizard multiball.</p>`;
   return `
     <p><b>Lock &amp; multiball:</b> make 2 ramps to light lock, open the ${theme.vault} (${theme.id === 'pirate' ? 'hit the ghost galleon 3×' : 'knock down the drop targets'}) and shoot it. Three locks start ${theme.multiball}. Jackpots on ramps and loop; then a super jackpot at the vault.</p>
-    <p><b>Missions:</b> complete the 3 targets on the right to light a mission at the ${theme.vault}.</p>
+    <p><b>Missions:</b> hit the 3 targets on the right to light a mission, then shoot the open ${theme.vault} to start it (a lit mission always starts before a lock). Each one has 45 seconds, and finished missions stay done between balls.</p>
     <ul>${m}</ul>
     ${wiz}
     <p><b>Lanes:</b> light all 3 top lanes to raise the bonus multiplier and relight the kickback. Flip to rotate the lit lanes. Hit the blinking lane off the plunger for a skill shot.</p>
@@ -527,6 +544,81 @@ function shortNum(n) {
   return String(n);
 }
 
+// ---------------------------------------------------------------- bonus tutorial + sneak peek
+const tut = new BonusTutorial({
+  root: $('tutorial'),
+  camera,
+  game: () => game,
+  onPeek: (on) => (on ? startPeek() : stopPeek()),
+  onClose: (play) => {
+    director.tutorial = false;
+    // seen it once: don't show it automatically again (the box can be ticked any time)
+    settings.tutorial = false;
+    $('tutOpt').checked = false;
+    saveSettings();
+    if (play) startGame();
+    else showMenu();
+  },
+});
+function openTutorial() {
+  $('menu').hidden = true;
+  $('gameOver').hidden = true;
+  if (game.phase !== 'attract') game.phase = 'attract';
+  director.tutorial = true;
+  tut.open();
+}
+
+// The sneak peek runs a throwaway game straight into the bonus level and renders it
+// (blurred, behind a "classified" stamp) instead of the real table.
+let peek = null;
+function startPeek() {
+  stopPeek();
+  const g = new Game(game.tableId, {});
+  g.startGame();
+  g.startLevelUp();
+  const cam = new THREE.PerspectiveCamera(40, camera.aspect, 10, 20000);
+  const d = new Director(cam);
+  d.resize($('stage').clientWidth, $('stage').clientHeight);
+  peek = { g, cam, d, v: new TableView(renderer, g, quality), t: 0, acc: 0 };
+  director.tutorial = false;
+  canvas.classList.add('peek');
+}
+function stopPeek() {
+  if (!peek) return;
+  peek.v.dispose();
+  peek = null;
+  canvas.classList.remove('peek');
+  if (tut.active) director.tutorial = true;
+}
+function framePeek(realDt) {
+  const p = peek;
+  p.t += realDt;
+  // loop the reveal: build, a few seconds of the bonus table, then start over
+  if (p.t > p.g.levelUp?.style.build + 7 || !p.g.levelUp) { startPeek(); return; }
+  p.acc += realDt;
+  let simDt = 0;
+  while (p.acc >= PHYS.DT) {
+    p.g.setInput({ left: false, right: false, plunge: false });
+    p.g.step(PHYS.DT);
+    p.acc -= PHYS.DT;
+    simDt += PHYS.DT;
+  }
+  for (const e of p.g.events) {
+    p.v.onEvent(e);
+    p.d.onEvent(e, p.g);
+    if (e.type === 'levelUp') audio.onEvent(e);
+  }
+  p.g.events.length = 0;
+  p.g.msgs.length = 0;
+  const out = p.d.update(realDt, p.g);
+  p.v.update(p.g, simDt, realDt);
+  post.params.flash = out.flash;
+  post.params.flashColor.copy(out.flashColor);
+  post.params.aberration = out.aberration;
+  setLetterbox(0, null);
+  post.render(p.v.scene, p.cam);
+}
+
 // ---------------------------------------------------------------- main loop
 let last = performance.now();
 let acc = 0;
@@ -573,7 +665,9 @@ function frame(now) {
     audio.update(game.renderBalls(rb), timeScale);
     updateHud(realDt);
   }
-  post.render(view.scene, camera);
+  if (peek) framePeek(realDt);
+  else post.render(view.scene, camera);
+  tut.update(realDt);
 
   if (toastT > 0) {
     toastT -= realDt;
@@ -663,6 +757,11 @@ function updateHud(dt) {
     else if (g.mission) center = `${g.mission.name} ${Math.ceil(g.mission.timer)}`;
     else if (g.multiball) center = 'MULTIBALL';
     else if (g.wizardLit) center = `${g.theme.wizard} LIT`;
+    else if (g.missionLit) center = 'MISSION LIT';
+    else if (g.theme.levelUp) {
+      const n = g.missionsDone.filter(Boolean).length;
+      if (n) center = `${g.theme.wizard} ${n}/3`;
+    }
   } else {
     left = 'PRESS START';
     right = g.phase === 'gameover' ? 'GAME OVER' : 'FREE PLAY';
