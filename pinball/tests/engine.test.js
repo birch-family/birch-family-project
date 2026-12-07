@@ -320,3 +320,75 @@ for (const id of TABLES) {
     for (const gm of res.games) assert.equal(gm.levelUps, 1);
   });
 }
+
+// ---------------------------------------------------------------- nudge / tilt
+function tableBall(g) {
+  // keep one ball loose high on the playfield so nudges count and it can't drain
+  g.world.balls.length = 0;
+  addBall(g.world, 250, 700, 0, 0);
+}
+const runFor = (g, s) => { for (let i = 0; i < Math.round(s / PHYS.DT); i += 1) g.step(); };
+
+test('nudging now and then never tilts; hammering the nudge does', () => {
+  const g = new Game('cyber', { rng: () => 0.5 });
+  g.startGame();
+  for (let i = 0; i < 25; i += 1) {
+    tableBall(g);
+    assert.equal(g.nudge(1), true);
+    runFor(g, 1);
+  }
+  assert.equal(g.tilt.tilted, false, 'one nudge a second is always allowed');
+  let n = 0;
+  while (!g.tilt.tilted && n < 20) {
+    tableBall(g);
+    if (g.nudge(-1)) n += 1;
+    runFor(g, 0.3);
+  }
+  assert.ok(g.tilt.tilted && n >= 4 && n <= 6, `a quick burst tilts after a few nudges (took ${n})`);
+});
+
+test('nudges do not count while the ball waits in the shooter lane, or when double-fired', () => {
+  const g = new Game('cyber', { rng: () => 0.5 });
+  g.startGame();
+  for (let i = 0; i < 10; i += 1) assert.equal(g.nudge(1), false);
+  assert.equal(g.tilt.meter, 0);
+  tableBall(g);
+  assert.equal(g.nudge(1), true);
+  assert.equal(g.nudge(1), false, 'a second nudge in the same instant is ignored');
+  assert.equal(g.tilt.meter, 1);
+});
+
+test('a tilted ball always ends, and the next ball starts with working flippers', () => {
+  const g = new Game('cyber', { rng: () => 0.5 });
+  g.startGame();
+  while (!g.tilt.tilted) { tableBall(g); g.nudge(1); runFor(g, 0.25); }
+  assert.equal(g.world.tilted, true);
+  // the ball refuses to drain (wedged somewhere): the game still moves on
+  for (let i = 0; i < Math.round(9 / PHYS.DT) && g.phase === 'play'; i += 1) {
+    if (g.world.balls.length) { g.world.balls[0].x = 250; g.world.balls[0].y = 700; g.world.balls[0].vx = g.world.balls[0].vy = 0; }
+    g.step();
+  }
+  assert.equal(g.phase, 'drained');
+  runFor(g, 4);
+  assert.equal(g.phase, 'play');
+  assert.equal(g.ball, 2);
+  assert.equal(g.tilt.tilted, false);
+  assert.equal(g.world.tilted, false);
+  g.setInput({ left: true, right: false, plunge: false });
+  runFor(g, 0.2);
+  const f = g.world.flippers.find((x) => x.side === 'left');
+  assert.ok(Math.abs(f.angle - f.up) < 0.05, 'left flipper raises again');
+});
+
+test('a resting ball is rescued even if a stuck input holds a flipper up', () => {
+  const g = new Game('cyber', { rng: () => 0.5 });
+  g.startGame();
+  tableBall(g);
+  g.setInput({ left: true, right: false, plunge: false });
+  const b = g.world.balls[0];
+  const searched = () => { g.events.length = 0; g.tick(PHYS.DT); return g.events.some((e) => e.type === 'ballSearch'); };
+  b.still = 5;
+  assert.equal(searched(), false, 'a cradled ball is left alone for a while');
+  b.still = 13;
+  assert.equal(searched(), true, 'but not for ever');
+});
