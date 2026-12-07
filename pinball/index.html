@@ -64,7 +64,11 @@
           <h1>Pinball</h1>
           <div id="tables" class="tables"></div>
           <div class="menu-foot">
-            <ol id="menuScores" class="scores"></ol>
+            <div class="board-col">
+              <p id="boardTitle" class="board-title">Top scores</p>
+              <ol id="menuScores" class="scores"></ol>
+              <p id="lbStatus" class="lb-status" hidden><span></span><button id="lbBtn" class="link" type="button">Join family board</button></p>
+            </div>
             <div class="keys">
               <span><kbd>←</kbd> <kbd>→</kbd> flippers</span>
               <span><kbd>Space</kbd> plunger</span>
@@ -95,17 +99,37 @@
           <h2 id="finalScore" class="final">0</h2>
           <div id="finalStats" class="stats"></div>
           <div id="entry" class="entry" hidden>
-            <label for="initials">High score! Your initials</label>
+            <label id="entryLabel" for="initials">High score! Your initials</label>
             <div class="row">
               <input id="initials" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="AAA">
               <button id="saveBtn" class="secondary" type="button">Save</button>
             </div>
           </div>
+          <p id="boardHead" class="board-title">Top 10</p>
           <ol id="board" class="scores"></ol>
           <div class="row">
             <button id="againBtn" class="primary" type="button">Play again</button>
             <button id="tablesBtn" class="secondary" type="button">Tables</button>
           </div>
+        </div>
+      </section>
+      <section id="familyDlg" class="overlay" hidden aria-label="Family leaderboard">
+        <div class="card">
+          <p class="eyebrow">Family leaderboard</p>
+          <h2>Share high scores</h2>
+          <div id="famJoin">
+            <p class="fine-print">Enter the family passcode once on this device. Your scores will show up on everyone's board, and scores you've already set here will be added too.</p>
+            <form id="famForm" class="row" autocomplete="off">
+              <input id="famPass" class="text-in" type="password" placeholder="Family passcode" aria-label="Family passcode" autocapitalize="off" spellcheck="false">
+              <button id="famGo" class="secondary" type="submit">Join</button>
+            </form>
+          </div>
+          <div id="famJoined" hidden>
+            <p class="fine-print">This device shares its scores with the family board. Leaving keeps your scores on this device.</p>
+            <button id="famLeave" class="secondary" type="button">Leave family board</button>
+          </div>
+          <p id="famMsg" class="fine-print" role="status"></p>
+          <div class="row"><button id="famClose" class="primary" type="button">Done</button></div>
         </div>
       </section>
     </main>
