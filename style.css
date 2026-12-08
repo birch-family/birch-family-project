@@ -312,6 +312,20 @@ html.is-app .app-only {
   transform: scale(0.985);
 }
 
+/* a picture of the app at the top of its card, edge to edge */
+.card-thumb {
+  display: block;
+  width: calc(100% + 2.7rem);
+  max-width: none;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  margin: -1.35rem -1.35rem 1rem;
+  border-radius: calc(var(--radius) - 3px) calc(var(--radius) - 3px) 0 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-tint);
+}
+
 .card-tip {
   background: var(--surface-tint);
   border-top: 3px solid var(--pine-bright);
