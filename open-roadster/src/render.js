@@ -1,19 +1,23 @@
 // Draws the world with three.js. Built once; per frame it only moves things (no allocations, no
-// DOM reads). Blocks and debris are drawn by shape (box, windowed box, cylinder, round blob, roof),
-// one instanced mesh per shape, so the whole city is a handful of draw calls. Two players get a
-// split screen: the scene is drawn once per viewport.
+// DOM reads). Blocks and debris are drawn by style (glass tower, brick, concrete, shopfront, house,
+// corrugated metal, planks, plain box, cylinder, round blob, roof: see styles.js and facades.js),
+// one instanced mesh per style, and traffic by vehicle type (vehicles.js), so the whole city is a
+// couple of dozen draw calls. Two players get a split screen: the scene is drawn once per viewport.
 
 import * as THREE from '../vendor/three.module.min.js';
 import { SPACING, ROADS, ROAD_HALF, CITY, BOUNDS, rampHeight } from './world.js';
 import { solidAt } from './sim.js';
+import { STYLES, FACADES, styleOf, houseIds } from './styles.js';
+import { facadeBoxGeometry, facadeMaterial } from './facades.js';
+import { buildVehicle, sideExtrudeGeometry, PAINT, TAXI_YELLOW, TYPE_SEQUENCE } from './vehicles.js';
 
+// `sky` is the horizon (and the fog), `zenith` the top of the sky dome.
 const SKY = {
-  light: { sky: 0x9fd3ff, hemiTop: 0xddeeff, hemiBottom: 0x5a7a45, hemi: 1.0, sun: 1.6, sunColor: 0xfff1d6 },
-  dark: { sky: 0x2a3350, hemiTop: 0x8090c0, hemiBottom: 0x30402a, hemi: 0.75, sun: 0.9, sunColor: 0xffc890 },
+  light: { sky: 0xcfe6f8, zenith: 0x4f9be0, hemiTop: 0xddeeff, hemiBottom: 0x5a7a45, hemi: 1.0, sun: 1.6, sunColor: 0xfff1d6 },
+  dark: { sky: 0x3b4766, zenith: 0x141a30, hemiTop: 0x8090c0, hemiBottom: 0x30402a, hemi: 0.75, sun: 0.9, sunColor: 0xffc890 },
 };
 const PLAYER_COLORS = [0xc8141e, 0x1f6fe0];
 const MEDAL_COLORS = { none: 0x52e0ff, bronze: 0xd08a4a, silver: 0xdfe6ee, gold: 0xffcf3a };
-const SHAPES = ['box', 'win', 'cyl', 'blob', 'roof'];
 
 export function createView(canvas, world, sim, { antialias = true } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias, powerPreference: 'high-performance' });
@@ -27,6 +31,29 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   const sun = new THREE.DirectionalLight(SKY.light.sunColor, SKY.light.sun);
   sun.position.set(0.5, 1, 0.3);
   scene.add(sun);
+
+  // sky dome: a gradient from the horizon (same colour as the fog) up to a deeper blue.
+  // It follows the camera and sits just inside the far plane, drawn first behind everything.
+  const skyGeo = new THREE.SphereGeometry(1, 24, 12);
+  skyGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(skyGeo.attributes.position.count * 3), 3));
+  const sky = new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false, depthTest: false }));
+  sky.renderOrder = -1;
+  sky.frustumCulled = false;
+  scene.add(sky);
+  function paintSky(s) {
+    const top = new THREE.Color(s.zenith), low = new THREE.Color(s.sky), c = new THREE.Color();
+    const p = skyGeo.attributes.position, colr = skyGeo.attributes.color;
+    for (let i = 0; i < p.count; i++) {
+      c.copy(low).lerp(top, Math.pow(Math.max(0, p.getY(i)), 0.6));
+      colr.setXYZ(i, c.r, c.g, c.b);
+    }
+    colr.needsUpdate = true;
+  }
+  paintSky(SKY.light);
+  function placeSky(camera) {
+    sky.position.copy(camera.position);
+    sky.scale.setScalar(camera.far * 0.9);
+  }
 
   // ---------------------------------------------------------------- ground, roads, ramps
   // The ground is several flat layers (grass, paving, roads, lane lines). Instead of lifting each
@@ -80,26 +107,27 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     scene.add(h);
   }
 
-  // ---------------------------------------------------------------- blocks (+ debris), by shape
+  // ---------------------------------------------------------------- blocks (+ debris), by style
   const blocks = world.blocks;
+  const facadeGeo = facadeBoxGeometry();
   const geos = {
     box: new THREE.BoxGeometry(1, 1, 1),
-    win: windowBoxGeometry(),
-    cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 12),
+    cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 14),
     blob: new THREE.IcosahedronGeometry(0.62, 1),
     roof: roofGeometry(),
   };
   const mats = {
     box: new THREE.MeshLambertMaterial(),
-    win: new THREE.MeshLambertMaterial({ map: windowTexture() }),
     cyl: new THREE.MeshLambertMaterial(),
     blob: new THREE.MeshLambertMaterial({ flatShading: true }),
     roof: new THREE.MeshLambertMaterial({ flatShading: true }),
   };
-  const counts = Object.fromEntries(SHAPES.map((s) => [s, 0]));
-  for (const b of blocks) { b.mi = counts[b.shape] || 0; counts[b.shape] = b.mi + 1; }
+  for (const f of FACADES) { geos[f] = facadeGeo; mats[f] = facadeMaterial(f); }
+  const houses = houseIds(world);
+  const counts = Object.fromEntries(STYLES.map((s) => [s, 0]));
+  for (const b of blocks) { b.style = styleOf(b, houses); b.mi = counts[b.style]; counts[b.style] += 1; }
   const meshes = {};
-  for (const s of SHAPES) {
+  for (const s of STYLES) {
     const mesh = new THREE.InstancedMesh(geos[s], mats[s], Math.max(1, counts[s]));
     mesh.count = counts[s];
     mesh.frustumCulled = false;
@@ -115,7 +143,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   const col = new THREE.Color();
   for (const b of blocks) {
     writeBlock(b);
-    meshes[b.shape].setColorAt(b.mi, col.setHex(b.color));
+    meshes[b.style].setColorAt(b.mi, col.setHex(b.color));
   }
 
   function writeBlock(b) {
@@ -129,22 +157,39 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
       scl.set(b.hx * 2, b.hy * 2, b.hz * 2);
     }
     m4.compose(pos, quat, scl);
-    meshes[b.shape].setMatrixAt(b.mi, m4);
+    meshes[b.style].setMatrixAt(b.mi, m4);
   }
 
   // ---------------------------------------------------------------- traffic
-  const TRAFFIC_COLORS = [0xf5f5f5, 0x2b2d42, 0x1d4ed8, 0xfacc15, 0x16a34a, 0x9ca3af, 0xea580c, 0x7c3aed, 0x0ea5e9, 0x111827];
+  // a mix of vehicle types; each type is two instanced meshes (paint, trim)
   const n = sim.traffic.length;
-  const bodyMesh = new THREE.InstancedMesh(sedanBodyGeometry(), new THREE.MeshLambertMaterial(), n);
-  const cabinMesh = new THREE.InstancedMesh(sedanCabinGeometry(), new THREE.MeshLambertMaterial({ color: 0x1c2330 }), n);
-  const wheelMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.36, 0.36, 0.28, 10).rotateZ(Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x1a1a1a }), n * 4);
-  for (const m of [bodyMesh, cabinMesh, wheelMesh]) {
-    m.frustumCulled = false;
-    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    scene.add(m);
+  const carType = [];
+  const carSlot = [];
+  const perType = {};
+  for (let i = 0; i < n; i++) {
+    const type = TYPE_SEQUENCE[i % TYPE_SEQUENCE.length];
+    carType.push(type);
+    carSlot.push(perType[type] || 0);
+    perType[type] = (perType[type] || 0) + 1;
   }
-  for (let i = 0; i < n; i++) bodyMesh.setColorAt(i, col.setHex(TRAFFIC_COLORS[i % TRAFFIC_COLORS.length]));
-  const wheelOffs = [[0.86, 0.36, 1.35], [-0.86, 0.36, 1.35], [0.86, 0.36, -1.35], [-0.86, 0.36, -1.35]].map(([x, y, z]) => new THREE.Matrix4().makeTranslation(x, y, z));
+  const paintMat = new THREE.MeshPhongMaterial({ shininess: 70, specular: 0x3a3a3a });
+  const trimMat = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 90, specular: 0x444444 });
+  const vehicleMeshes = {};
+  for (const type of Object.keys(perType)) {
+    const geo = buildVehicle(type);
+    const paint = new THREE.InstancedMesh(geo.paint, paintMat, perType[type]);
+    const trim = new THREE.InstancedMesh(geo.trim, trimMat, perType[type]);
+    for (const m of [paint, trim]) {
+      m.frustumCulled = false;
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      scene.add(m);
+    }
+    vehicleMeshes[type] = { paint, trim };
+  }
+  for (let i = 0; i < n; i++) {
+    const hex = carType[i] === 'taxi' ? TAXI_YELLOW : PAINT[(i * 5) % PAINT.length];
+    vehicleMeshes[carType[i]].paint.setColorAt(carSlot[i], col.setHex(hex));
+  }
   const carM = new THREE.Matrix4();
   const one = new THREE.Vector3(1, 1, 1);
 
@@ -278,18 +323,21 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
       pos.set(t.x, t.y, t.z);
       quat.setFromEuler(euler.set(t.pitch, t.yaw, t.roll, 'YXZ'));
       carM.compose(pos, quat, one);
-      bodyMesh.setMatrixAt(i, carM);
-      cabinMesh.setMatrixAt(i, carM);
-      for (let w = 0; w < 4; w++) wheelMesh.setMatrixAt(i * 4 + w, m4.multiplyMatrices(carM, wheelOffs[w]));
+      const vm = vehicleMeshes[carType[i]];
+      vm.paint.setMatrixAt(carSlot[i], carM);
+      vm.trim.setMatrixAt(carSlot[i], carM);
     }
-    bodyMesh.instanceMatrix.needsUpdate = cabinMesh.instanceMatrix.needsUpdate = wheelMesh.instanceMatrix.needsUpdate = true;
+    for (const type in vehicleMeshes) {
+      vehicleMeshes[type].paint.instanceMatrix.needsUpdate = true;
+      vehicleMeshes[type].trim.instanceMatrix.needsUpdate = true;
+    }
 
     // debris: only the pieces that moved
     const lo = {}, hi = {};
     const mark = (d) => {
       writeBlock(d);
-      if (!(d.shape in lo) || d.mi < lo[d.shape]) lo[d.shape] = d.mi;
-      if (!(d.shape in hi) || d.mi > hi[d.shape]) hi[d.shape] = d.mi;
+      if (!(d.style in lo) || d.mi < lo[d.style]) lo[d.style] = d.mi;
+      if (!(d.style in hi) || d.mi > hi[d.style]) hi[d.style] = d.mi;
     };
     for (const d of sim.debris) mark(d);
     for (const d of sim.dirty) mark(d);
@@ -340,6 +388,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
       renderer.setViewport(0, 0, width, height);
       menuCam.aspect = width / height;
       menuCam.updateProjectionMatrix();
+      placeSky(menuCam);
       renderer.render(scene, menuCam);
       return;
     }
@@ -350,6 +399,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
       followCamera(cams[i], c, dt, v.w / v.h);
       renderer.setViewport(v.x, v.y, v.w, v.h);
       renderer.setScissor(v.x, v.y, v.w, v.h);
+      placeSky(cams[i].camera);
       renderer.render(scene, cams[i].camera);
     });
   }
@@ -413,7 +463,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   /** Rebuild all block matrices (after the city is reset). */
   function resetBlocks() {
     for (const b of blocks) writeBlock(b);
-    for (const s of SHAPES) { meshes[s].instanceMatrix.clearUpdateRanges(); meshes[s].instanceMatrix.needsUpdate = true; }
+    for (const s of STYLES) { meshes[s].instanceMatrix.clearUpdateRanges(); meshes[s].instanceMatrix.needsUpdate = true; }
   }
 
   function resize(w, h, pixelRatio) {
@@ -433,6 +483,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     const s = dark ? SKY.dark : SKY.light;
     renderer.setClearColor(s.sky);
     scene.fog.color.setHex(s.sky);
+    paintSky(s);
     hemi.color.setHex(s.hemiTop); hemi.groundColor.setHex(s.hemiBottom); hemi.intensity = s.hemi;
     sun.color.setHex(s.sunColor); sun.intensity = s.sun;
   }
@@ -512,33 +563,6 @@ function rampGeometry(ramps) {
   return geo;
 }
 
-// A 3.5 m building block shows a 2×2 grid of windows on each side; the top and bottom faces
-// sample the plain wall corner of the texture so roofs stay clean.
-function windowTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d');
-  g.fillStyle = '#ffffff';
-  g.fillRect(0, 0, 64, 64);
-  g.fillStyle = '#5b6b7e';
-  for (const x of [9, 37]) for (const y of [11, 39]) g.fillRect(x, y, 18, 16);
-  g.fillStyle = '#8ea3b8';
-  for (const x of [9, 37]) for (const y of [11, 39]) g.fillRect(x, y, 18, 5);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.magFilter = THREE.LinearFilter;
-  t.anisotropy = 4;
-  return t;
-}
-
-function windowBoxGeometry() {
-  const g = new THREE.BoxGeometry(1, 1, 1);
-  const uv = g.attributes.uv;
-  // faces: +x, -x, +y, -y, +z, -z (4 vertices each); +y / -y get the plain corner
-  for (const face of [2, 3]) for (let v = 0; v < 4; v++) uv.setXY(face * 4 + v, 0.02, 0.98);
-  return g;
-}
-
 // Unit triangular prism, ridge along x, base at -0.5 and peak at +0.5.
 function roofGeometry() {
   const s = new THREE.Shape();
@@ -550,30 +574,6 @@ function roofGeometry() {
   g.translate(0, 0, -0.5);
   g.rotateY(Math.PI / 2); // triangle faces ±x, ridge along x
   return g;
-}
-
-// Traffic: a rounded sedan body and a dark glass cabin (same tricks as the Roadster, cheaper).
-function sedanBodyGeometry() {
-  const s = new THREE.Shape();
-  s.moveTo(-2.15, 0.3);
-  s.lineTo(-2.2, 0.85);
-  s.quadraticCurveTo(-2.1, 0.98, -1.6, 1.0);
-  s.lineTo(1.2, 0.98);
-  s.quadraticCurveTo(2.05, 0.92, 2.2, 0.62);
-  s.lineTo(2.15, 0.32);
-  s.lineTo(1.8, 0.25);
-  s.lineTo(-1.8, 0.25);
-  s.closePath();
-  return sideExtrudeGeometry(s, 1.85, 0.06);
-}
-function sedanCabinGeometry() {
-  const s = new THREE.Shape();
-  s.moveTo(-1.5, 0.98);
-  s.quadraticCurveTo(-1.2, 1.5, -0.8, 1.55);
-  s.lineTo(0.35, 1.55);
-  s.quadraticCurveTo(0.7, 1.5, 1.05, 0.98);
-  s.closePath();
-  return sideExtrudeGeometry(s, 1.58, 0.05);
 }
 
 // A low, wide two-seat electric roadster, with booster nozzles at the back and lift jets
@@ -654,12 +654,4 @@ export function buildRoadster(color) {
     liftFlames.push(f);
   }
   return { group, wheels, boostFlames, liftFlames };
-}
-
-// Extrude a side profile (x = length, y = height) across the car's width, centred, nose to +z.
-function sideExtrudeGeometry(shape, width, bevel) {
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: width - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 8 });
-  geo.translate(0, 0, -(width - bevel * 2) / 2);
-  geo.rotateY(-Math.PI / 2); // length (x) → z
-  return geo;
 }

@@ -65,7 +65,7 @@ export const TUNING = {
   debrisKick: 1.05, // debris the car drives into leaves at this share of the car's speed
 
   // ---- traffic
-  trafficCount: 40, // the map is bigger now
+  trafficCount: 52,
   trafficMass: 1300,
   trafficRadius: 1.6,
   trafficSpeedMin: 10,
