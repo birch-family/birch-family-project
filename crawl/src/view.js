@@ -46,6 +46,11 @@ export function publicView(state, idx, pack) {
       effects: live.effects.map(publicEffect),
       actions: live.actions,
       attacks: (def.attacks || []).map((a, i) => ({ index: i, name: a.name, toHit: toHitExpr(idx, a, pen), damage: a.damage, effects: a.effects || '' })),
+      skills: (def.skills || []).map((k) => {
+        const mod = k.stat ? def.stats?.[k.stat]?.mod ?? 0 : 0;
+        return { name: k.name, rank: k.rank, stat: k.stat || '', mod, check: k.stat ? k.rank + mod + pen : null, type: k.type || (k.stat ? '' : 'Passive'), notes: k.notes || '' };
+      }),
+      notes: (def.notes || []).map((n) => ({ title: n.title, text: n.text })),
       inventory: live.inventory.map((slot) => {
         const it = idx.items.get(slot.itemId) || {};
         return { itemId: slot.itemId, qty: slot.qty, equipped: slot.equipped, name: it.name || slot.itemId, kind: it.kind || 'misc', rarity: it.rarity || '', icon: it.icon || '', text: it.text || '', equippable: !!it.equippable, usable: !!it.usable };

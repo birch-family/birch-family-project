@@ -382,3 +382,25 @@ test('the public view hides GM notes, read-aloud text and monster numbers', () =
   assert.equal(view.crawlers[0].attacks[0].toHit, '1d20+5');
   assert.equal(view.table.npc.name, 'Gary the Hot Dog');
 });
+
+test('a per-crawler fight scales with who is playing tonight', () => {
+  let { state } = run(createGame(pack), { type: 'claim', crawlerId: 'rosa', by: 'phone-a' }, { type: 'claim', crawlerId: 'lou', by: 'phone-b' });
+  ({ state } = run(state, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'pigeons' }));
+  assert.equal(Object.keys(state.encounter.monsters).length, 3, 'two players: one pigeon each plus one');
+  ({ state } = run(createGame(pack), { type: 'encounter-start', sceneId: 'food-court', encounterId: 'pigeons' }));
+  assert.equal(Object.keys(state.encounter.monsters).length, 5, 'nobody joined yet: sized for all four');
+});
+
+test('skills and sheet notes reach the phone with the check number worked out', () => {
+  const v = publicView(createGame(pack), idx, pack);
+  const rosa = v.crawlers.find((c) => c.id === 'rosa');
+  const climb = rosa.skills.find((k) => k.name === 'Climbing');
+  assert.equal(climb.check, 2 + pack.crawlers[0].stats.str.mod);
+  assert.equal(rosa.skills.find((k) => k.name === 'Bodyguard').check, null, 'passive skills have no roll');
+  assert.equal(rosa.notes[0].title, 'Before the dungeon');
+  const bad = structuredClone(pack);
+  bad.crawlers[0].skills.push({ name: 'Juggling', rank: -1, stat: 'luck' });
+  const r = validatePack(bad);
+  assert.ok(r.errors.some((e) => e.includes('rank must be')));
+  assert.ok(r.errors.some((e) => e.includes('stat must be one of')));
+});

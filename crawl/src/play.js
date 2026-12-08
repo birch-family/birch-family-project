@@ -265,7 +265,13 @@ function sheetTab(c) {
       kv('Move', c.move), kv('Step', c.step), kv('AI Favor', `${c.favor} left`), kv('Size', c.size)),
     h('div', { class: 'card' }, h('h3', { class: 'display' }, 'Attacks'),
       c.attacks.map((a) => h('div', { class: 'attack-row' }, h('div', null, h('b', null, a.name), a.effects ? h('div', { class: 'muted small' }, a.effects) : null), h('div', { style: { textAlign: 'right' } }, h('div', null, `Hit ${prettyDice(a.toHit)}`), h('div', { class: 'muted small' }, `Dmg ${prettyDice(a.damage)}`))))),
+    c.skills.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, 'Skills'),
+      h('p', { class: 'muted small' }, 'Your GM asks for a skill roll: d20 plus the number shown. No rank in it? Roll the stat with disadvantage.'),
+      c.skills.map((k) => h('div', { class: 'skill-row' },
+        h('div', null, h('b', null, k.name), h('span', { class: 'muted small' }, ` rank ${k.rank}${k.stat ? ` · ${k.stat.toUpperCase()} ${modText(k.mod)}` : ''}${k.type ? ` · ${k.type}` : ''}`), k.notes ? h('div', { class: 'muted small' }, k.notes) : null),
+        h('b', { class: 'skill-check' }, k.check === null ? '—' : `d20${modText(k.check)}`)))) : null,
     c.effects.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, 'Effects'), c.effects.map((e) => h('div', { class: 'feed-item' }, h('b', { class: `tag-${e.kind}` }, `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}${e.rounds !== null ? ` (${e.rounds})` : ''}`), e.text)), c.penalty ? h('p', { class: 'muted small' }, `Your rolls above already include ${c.penalty}.`) : null) : null,
+    c.notes.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, 'About you'), c.notes.map((n) => h('details', null, h('summary', null, n.title), h('p', null, n.text)))) : null,
     view.reference?.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, '📖 Rules'), view.reference.map((r) => h('details', null, h('summary', null, r.title), r.body.map((p) => h('p', null, p))))) : null,
     btn('Switch crawler', () => { if (confirm(`Leave ${c.name}? You can pick again.`)) send({ type: 'release', crawlerId: c.id }).catch(() => {}); }, { class: 'ghost' }),
   ];

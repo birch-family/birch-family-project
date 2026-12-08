@@ -105,6 +105,31 @@
           "itemId": "smoothie",
           "qty": 1
         }
+      ],
+      "skills": [
+        {
+          "name": "Climbing",
+          "rank": 2,
+          "stat": "str",
+          "type": "Unopposed"
+        },
+        {
+          "name": "Intimidate",
+          "rank": 1,
+          "stat": "str",
+          "type": "Opposed"
+        },
+        {
+          "name": "Bodyguard",
+          "rank": 2,
+          "notes": "Passive: take a hit meant for a friend next to you."
+        }
+      ],
+      "notes": [
+        {
+          "title": "Before the dungeon",
+          "text": "Ran the loading dock at the mall. Knows every service corridor."
+        }
       ]
     },
     {
@@ -188,6 +213,26 @@
           "itemId": "smoothie",
           "qty": 2
         }
+      ],
+      "skills": [
+        {
+          "name": "Tinkering",
+          "rank": 3,
+          "stat": "int",
+          "type": "Unopposed"
+        },
+        {
+          "name": "Perception",
+          "rank": 2,
+          "stat": "int",
+          "type": "Unopposed"
+        }
+      ],
+      "notes": [
+        {
+          "title": "Before the dungeon",
+          "text": "Fixed phones at a kiosk. Still carries the tiny screwdrivers."
+        }
       ]
     },
     {
@@ -260,6 +305,26 @@
           "itemId": "security-vest",
           "qty": 1,
           "equipped": true
+        }
+      ],
+      "skills": [
+        {
+          "name": "Sneaking",
+          "rank": 2,
+          "stat": "dex",
+          "type": "Opposed"
+        },
+        {
+          "name": "Running",
+          "rank": 1,
+          "stat": "dex",
+          "type": "Unopposed"
+        }
+      ],
+      "notes": [
+        {
+          "title": "Before the dungeon",
+          "text": "Mall security, night shift. Has a key ring for doors that no longer exist."
         }
       ]
     },
@@ -343,6 +408,27 @@
         {
           "itemId": "smoke-bomb",
           "qty": 2
+        }
+      ],
+      "skills": [
+        {
+          "name": "First Aid",
+          "rank": 3,
+          "stat": "int",
+          "type": "Unopposed",
+          "notes": "Heal a friend 1 health slot."
+        },
+        {
+          "name": "Fast Talk",
+          "rank": 2,
+          "stat": "cha",
+          "type": "Opposed"
+        }
+      ],
+      "notes": [
+        {
+          "title": "Before the dungeon",
+          "text": "Pharmacy tech. Organised the first-aid kit by colour."
         }
       ]
     }
@@ -638,11 +724,12 @@
         },
         {
           "id": "pigeons",
-          "label": "Pigeon swarm",
+          "label": "Pigeon swarm (one per crawler, plus one)",
           "monsters": [
             {
               "monsterId": "pigeon",
-              "count": 5
+              "perCrawler": 1,
+              "count": 1
             }
           ]
         }

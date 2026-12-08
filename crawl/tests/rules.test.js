@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { degreeOf, difficultyFor, statModFor, combineAdvantage, healthDamage, areaDamage, slotSize, isSuccess } from '../src/rules.js';
+import { degreeOf, difficultyFor, statModFor, combineAdvantage, healthDamage, areaDamage, slotSize, isSuccess, encounterSize } from '../src/rules.js';
 
 test('degrees of success by margin, with naturals beating everything', () => {
   assert.equal(degreeOf(25, 15), 'amazing', 'beat by 10');
@@ -62,4 +62,14 @@ test('area damage: evading halves it, the splash zone halves it again', () => {
   assert.equal(areaDamage(9, { evaded: true }), 4);
   assert.equal(areaDamage(9, { splash: true }), 4);
   assert.equal(areaDamage(9, { splash: true, evaded: true }), 2);
+});
+
+test('fight size can follow the number of crawlers playing', () => {
+  assert.equal(encounterSize({ count: 3 }, 2), 3, 'a plain count ignores the party');
+  assert.equal(encounterSize({}, 4), 1);
+  assert.equal(encounterSize({ perCrawler: 2 }, 4), 8);
+  assert.equal(encounterSize({ perCrawler: 2 }, 3), 6, 'someone called in sick');
+  assert.equal(encounterSize({ perCrawler: 1, count: 1 }, 3), 4);
+  assert.equal(encounterSize({ perCrawler: 0.5 }, 3), 2, 'halves round up');
+  assert.equal(encounterSize({ perCrawler: 2 }, 0), 2, 'never zero');
 });

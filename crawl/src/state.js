@@ -10,7 +10,7 @@
 
 import { indexPack } from './pack.js';
 import { parseDice, scoreFaces, withMod, withAdvantage, doubleDice, hasD20 } from './dice.js';
-import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER } from './rules.js';
+import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER, encounterSize } from './rules.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
 export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene']);
@@ -537,7 +537,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const surprise = action.surprise === 'crawlers';
         s.encounter = { label: def?.label || action.label || 'Fight!', round: surprise ? 0 : 1, phase: surprise ? 'surprise' : 'declare', monsters: {}, attacks: [] };
         for (const c of Object.values(s.crawlers)) c.actions = surprise ? rules.surpriseActions : rules.actionsPerRound;
-        for (const g of groups) addMonsters(g.monsterId, g.count ?? 1);
+        const players = playingCount();
+        for (const g of groups) addMonsters(g.monsterId, encounterSize(g, players));
         s.table = { mode: 'encounter', npcId: null, line: '' };
         s.tv = { mode: 'scene' };
         emit({ kind: 'encounter', label: s.encounter.label, surprise });
@@ -879,6 +880,12 @@ export function reduce(prev, idx, action, now = Date.now()) {
   return { state: s, fx };
 
   // -- helpers that need the working copy
+  // crawlers in tonight's game: claimed and not marked absent (or, before anyone has joined, everyone not absent)
+  function playingCount() {
+    const all = Object.values(s.crawlers).filter((c) => !c.absent);
+    const claimed = all.filter((c) => c.claimedBy);
+    return (claimed.length || all.length);
+  }
   function addMonsters(monsterId, count) {
     const def = idx.monsters.get(monsterId);
     if (!def) throw new Error(`unknown monster "${monsterId}"`);

@@ -120,6 +120,7 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .mana { display: inline-flex; gap: 3px; vertical-align: middle; }
 .pip { width: 10px; height: 10px; border-radius: 50%; border: 1px solid #4a7dff; }
 .pip.on { background: #4a7dff; }
+.mana-num { align-items: center; gap: 4px; font-size: 0.8rem; color: #4a7dff; font-weight: 700; font-variant-numeric: tabular-nums; }
 .status-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); display: inline-block; }
 .status-dot.online { background: var(--ok); }
 .empty { padding: 24px; text-align: center; color: var(--muted); }
@@ -277,8 +278,9 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .tv-crawler .portrait { width: clamp(44px, 5vw, 110px); height: clamp(44px, 5vw, 110px); }
 .tv-crawler .info { min-width: 0; flex: 1; }
 .tv-crawler b { display: block; font-size: clamp(1rem, 1.5vw, 1.9rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tv-crawler .hbar { gap: 0.2vw; }
-.tv-crawler .hbox { width: clamp(8px, 1vw, 22px); height: clamp(10px, 1.3vw, 26px); }
+.tv-crawler .hbar { display: flex; gap: 0.2vw; max-width: 100%; }
+.tv-crawler .hbox { flex: 0 1 clamp(8px, 1vw, 22px); min-width: 2px; height: clamp(10px, 1.3vw, 26px); }
+.tv-crawler .mana-num { font-size: inherit; }
 .tv-crawler .meta { font-size: clamp(0.7rem, 0.9vw, 1.1rem); color: var(--muted); }
 .tv-crawler.shake, .opp.shake { animation: shake 0.45s; }
 @keyframes shake { 20% { transform: translateX(-10px); } 40% { transform: translateX(9px); } 60% { transform: translateX(-6px); } 80% { transform: translateX(4px); } }
@@ -482,3 +484,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .opp .aims { color: #ffb4aa; font-weight: 700; font-size: 1rem; }
 .fx-callout.phase { color: var(--gold); font-size: clamp(2.4rem, 7vw, 9rem); }
 .fx-callout.degree-crit, .fx-callout.degree-amazing { color: var(--gold); }
+
+/* crawler skills on the phone sheet */
+.skill-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); }
+.skill-row:first-of-type { border-top: 0; }
+.skill-check { font-variant-numeric: tabular-nums; white-space: nowrap; }

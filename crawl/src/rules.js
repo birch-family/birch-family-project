@@ -72,6 +72,14 @@ export function statModFor(score, table = DEFAULT_STAT_MODS) {
 }
 
 /** Advantage + Disadvantage cancel out; two of the same don't stack. */
+// How many of one monster a fight starts with. A group can scale with the party, so a fight
+// still fits when someone can't make it: { perCrawler: 2 } is two per crawler playing, and
+// { perCrawler: 1, count: 2 } is one each plus two more. Plain { count } ignores party size.
+export function encounterSize(group, players) {
+  if (!group?.perCrawler) return Math.max(1, Math.round(group?.count ?? 1));
+  return Math.max(1, Math.ceil(group.perCrawler * Math.max(1, players)) + Math.round(group.count ?? 0));
+}
+
 export function combineAdvantage(list) {
   const adv = list.includes('adv');
   const dis = list.includes('dis');

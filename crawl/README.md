@@ -103,7 +103,9 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
     "health": { "max": 20, "boxes": 10 }, "evade": 2, "armor": 0,
     "move": 20, "step": 10, "aiFavor": 1, "size": "Medium (4)", "mana": { "max": 2 },
     "attacks": [{ "name": "Maul", "rank": 3, "statMod": 3, "damage": "1d10+3", "effects": "Two-handed" }],
-    "inventory": [{ "itemId": "maul", "qty": 1, "equipped": true }]
+    "inventory": [{ "itemId": "maul", "qty": 1, "equipped": true }],
+    "skills": [{ "name": "Climbing", "rank": 2, "stat": "str", "type": "Unopposed", "notes": "" }],   // no stat = passive
+    "notes": [{ "title": "Loose end", "text": "…" }]
   }],
   "items": [{ "id", "name", "kind": "weapon|armor|consumable|misc", "icon": "🔨", "equippable": true, "usable": false, "rarity": "", "text" }],
   "monsters": [{ "id", "name", "portrait", "description", "gmNotes", "level", "health": { "max": 16, "boxes": 4 }, "evade": 12, "dr": 1,
@@ -111,7 +113,7 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
     "attacks": [{ "name": "Ram", "difficulty": 12, "damage": "1d6+2", "type": "blunt", "area": false, "effects": "" }], "boss": { "title": "Floor Boss", "intro": "…" } }],
   "npcs": [{ "id", "name", "portrait", "description", "lines": ["…"], "gmNotes": "…" }],
   "scenes": [{ "id", "title", "subtitle", "image", "map", "readAloud": ["…"], "gmNotes": ["…"], "npcs": ["npc-id"],
-    "encounters": [{ "id", "label", "monsters": [{ "monsterId": "…", "count": 3 }] }] }],
+    "encounters": [{ "id", "label", "monsters": [{ "monsterId": "…", "count": 3 }, { "monsterId": "…", "perCrawler": 2 }] }] }],
   "announcements": [{ "id", "title", "text" }],
   "achievements": [{ "id", "title", "text", "reward" }],
   "lootBoxes": [{ "id", "name", "tier": "bronze", "items": [{ "itemId": "…", "qty": 1 }] }],
@@ -128,6 +130,12 @@ A crawler's Evade check is `d20 + evade` against the monster attack's `difficult
 roll a d20. Damage dice already include the stat modifier (as printed on the sheet). In
 `roundDamage`, `F` is the current floor. `reference` sections show on the GM's Rules tab, and
 `"all"` sections also show in each phone's sheet.
+
+`perCrawler` sizes a fight to tonight's table: it counts crawlers that are claimed by a phone and not
+marked absent (or every non-absent crawler if nobody has joined yet), multiplies, rounds up, then
+adds `count` if both are given. Each crawler's `skills` show on their phone's sheet with the total to
+add to a d20; the GM's "Ask for a roll" has a Skill picker that fills in the same roll. `notes` show
+as fold-out cards on the sheet. A mana pool bigger than 10 shows as a number, not pips.
 
 ## Code map
 

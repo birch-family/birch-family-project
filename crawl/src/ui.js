@@ -63,9 +63,10 @@ export function healthBar(pct, boxes = 10, label = '') {
   return bar;
 }
 
-/** Mana pips. */
+/** Mana pips. A big pool (more than 10) shows as one pip and a number so it can't overflow a phone or TV card. */
 export function manaPips(cur, max) {
   if (!max) return null;
+  if (max > 10) return h('span', { class: 'mana mana-num', 'aria-label': `Mana ${cur} of ${max}` }, h('span', { class: `pip${cur > 0 ? ' on' : ''}` }), `${cur}/${max}`);
   const el = h('span', { class: 'mana', 'aria-label': `Mana ${cur} of ${max}` });
   for (let i = 0; i < max; i += 1) el.append(h('span', { class: `pip${i < cur ? ' on' : ''}` }));
   return el;

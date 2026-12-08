@@ -119,6 +119,12 @@ export function validatePack(pack) {
       dice(`${w} attack "${a.name}" damage`, a.damage);
     });
     (c.inventory || []).forEach((s) => item(`${w} inventory`, s.itemId));
+    (c.skills || []).forEach((k, i) => {
+      if (!k.name) errors.push(`${w} skill ${i + 1} has no name`);
+      if (!Number.isFinite(k.rank) || k.rank < 0) errors.push(`${w} skill "${k.name}": rank must be a number, 0 or more`);
+      if (k.stat && !STAT_KEYS.includes(k.stat)) errors.push(`${w} skill "${k.name}": stat must be one of ${STAT_KEYS.join(', ')} (or left out for a passive skill)`);
+    });
+    (c.notes || []).forEach((n, i) => { if (!n.title || typeof n.text !== 'string') errors.push(`${w} note ${i + 1} needs a title and text`); });
   }
   for (const m of pack.monsters || []) {
     const w = `monster "${m.id}"`;
@@ -148,7 +154,10 @@ export function validatePack(pack) {
     if (!s.title) errors.push(`${w} has no title`);
     for (const e of s.encounters || []) {
       if (!e.id) errors.push(`${w}: an encounter has no id`);
-      for (const g of e.monsters || []) if (!idx.monsters.has(g.monsterId)) errors.push(`${w} encounter "${e.id}": unknown monster "${g.monsterId}"`);
+      for (const g of e.monsters || []) {
+        if (!idx.monsters.has(g.monsterId)) errors.push(`${w} encounter "${e.id}": unknown monster "${g.monsterId}"`);
+        if (g.perCrawler !== undefined && !(g.perCrawler > 0)) errors.push(`${w} encounter "${e.id}": perCrawler must be a positive number`);
+      }
     }
     for (const id of s.npcs || []) if (!idx.npcs.has(id)) errors.push(`${w}: unknown npc "${id}"`);
   }

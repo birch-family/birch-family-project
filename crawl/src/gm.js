@@ -6,7 +6,7 @@ import { validatePack, indexPack, STAT_KEYS, STAT_NAMES } from './pack.js';
 import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION } from './state.js';
 import { publicView } from './view.js';
 import { parseDice, rollDice, hasD20 } from './dice.js';
-import { DEGREES, PHASES, degreeName, phaseName, difficultyFor, isSuccess } from './rules.js';
+import { DEGREES, PHASES, degreeName, phaseName, difficultyFor, isSuccess, encounterSize } from './rules.js';
 import { createRollPad, prettyDice } from './rollpad.js';
 import { h, btn, fill, asset, portrait, healthBar, manaPips, scheduler, modText } from './ui.js';
 import { qrSvg } from './qr.js';
@@ -192,7 +192,7 @@ function sceneTab() {
     scene.gmNotes?.length ? h('section', null, h('h3', null, 'GM notes'), h('ul', { class: 'gm-notes' }, scene.gmNotes.map((n) => h('li', null, n)))) : null,
     scene.npcs?.length ? h('section', null, h('h3', null, 'People here'), scene.npcs.map((id) => npcCard(idx.npcs.get(id)))) : null,
     scene.encounters?.length ? h('section', null, h('h3', null, 'Fights'), h('div', { class: 'bank' }, scene.encounters.map((e) => h('div', { class: 'bank-item' },
-      h('div', null, h('div', { class: 't' }, e.label || e.id), h('div', { class: 'x' }, e.monsters.map((g) => `${g.count ?? 1}× ${idx.monsters.get(g.monsterId)?.name}`).join(', '))),
+      h('div', null, h('div', { class: 't' }, e.label || e.id), h('div', { class: 'x' }, e.monsters.map((g) => `${g.perCrawler ? `${encounterSize(g, playingNow())} (${g.perCrawler} per crawler${g.count ? ` + ${g.count}` : ''})` : `${g.count ?? 1}×`} ${idx.monsters.get(g.monsterId)?.name}`).join(', '))),
       h('div', { class: 'row' },
         btn('⚔️ Start fight', () => { if (dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: e.id })) { ui.tab = 'fight'; render(); } }, { class: 'primary', title: 'The mobs act first' }),
         btn('🗡️ Ambush', () => { if (dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: e.id, surprise: 'crawlers' })) { ui.tab = 'fight'; render(); } }, { title: 'The crawlers got the drop on them: one free action each first' })),
@@ -436,6 +436,12 @@ function crawlersTab() {
 }
 
 /** Ask a crawler for a check: pick the stat, the Difficulty (with the standard formulas) and Advantage. */
+// crawlers in tonight's game, the same count the reducer uses to size a fight
+function playingNow() {
+  const all = Object.values(state.crawlers).filter((c) => !c.absent);
+  return all.filter((c) => c.claimedBy).length || all.length;
+}
+
 function askRollFor(crawlerId, label) {
   const def = idx.crawlers.get(crawlerId);
   const f = floorNow();
@@ -454,7 +460,16 @@ function askRollFor(crawlerId, label) {
     h('div', { class: 'form-grid' },
       h('label', null, 'For', lbl),
       h('div', null, h('div', { class: 'muted small' }, 'Stat (d20 + mod)'), h('div', { class: 'row small' }, STAT_KEYS.map((k) => btn(`${k.toUpperCase()} ${modText(def.stats?.[k]?.mod ?? 0)}`, () => { expr.value = `1d20${modText(def.stats?.[k]?.mod ?? 0)}`; if (!lbl.value) lbl.value = `${STAT_NAMES[k]} check`; })))),
-      h('div', null, h('div', { class: 'muted small' }, 'Skill checks: type the rank in, e.g. 1d20+2+3'), h('label', null, 'Dice', expr)),
+      def.skills?.length ? h('label', null, 'Skill', h('select', { 'aria-label': 'Skill', onchange: (e) => {
+        const k = def.skills[Number(e.target.value)];
+        if (!k) return;
+        if (!k.stat) { toast(`${k.name} is passive: no roll, it just applies`); return; }
+        expr.value = `1d20+${k.rank}${modText(def.stats?.[k.stat]?.mod ?? 0)}`;
+        lbl.value = `${k.name} check`;
+        statCheck.checked = false;
+        if (/unopposed/i.test(k.type || '')) diff.value = String(difficultyFor('unopposed', f, 0, base));
+      } }, h('option', { value: '' }, 'Pick a skill…'), def.skills.map((k, i) => h('option', { value: String(i) }, `${k.name} (rank ${k.rank}${k.stat ? ` ${k.stat.toUpperCase()}` : ', passive'})`)))) : null,
+      h('div', null, h('div', { class: 'muted small' }, def.skills?.length ? 'No rank in the skill? Use the stat button and set Disadvantage.' : 'Skill checks: type the rank in, e.g. 1d20+2+3'), h('label', null, 'Dice', expr)),
       h('div', null, h('div', { class: 'muted small' }, `Difficulty (Floor ${f})`), h('div', { class: 'row small' },
         btn(`Stat ${difficultyFor('stat', f, 0, base)}`, () => { diff.value = String(difficultyFor('stat', f, 0, base)); statCheck.checked = true; }, { title: `${base} + Floor` }),
         btn(`Skill ${difficultyFor('unopposed', f, 0, base)}`, () => { diff.value = String(difficultyFor('unopposed', f, 0, base)); statCheck.checked = false; }, { title: `Unopposed: ${base} + 2 × Floor` }),
