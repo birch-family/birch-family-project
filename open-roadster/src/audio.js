@@ -85,10 +85,30 @@ export function createAudio() {
     src.stop(now + (heavy ? 1.5 : 0.4));
   }
 
+  /** A short bright arpeggio for pickups and medals (`notes` in Hz). */
+  function chime(notes = [880, 1320]) {
+    if (!ctx || muted) return;
+    const now = ctx.currentTime;
+    notes.forEach((f, i) => {
+      const o = ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = f;
+      const g = ctx.createGain();
+      const t0 = now + i * 0.08;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.setValueAtTime(0.25, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.35);
+      o.connect(g);
+      g.connect(master);
+      o.start(t0);
+      o.stop(t0 + 0.4);
+    });
+  }
+
   function setMuted(m) {
     muted = m;
     if (master) master.gain.value = m ? 0 : 0.5;
   }
 
-  return { unlock, update, crash, setMuted, get muted() { return muted; } };
+  return { unlock, update, crash, chime, setMuted, get muted() { return muted; } };
 }

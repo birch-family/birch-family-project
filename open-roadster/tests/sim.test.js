@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorld, indexWorld, onRoad, rampHeight } from '../src/world.js';
-import { createSim, step, breakBlock, rebuildWorld } from '../src/sim.js';
+import { createSim, step, breakBlock, rebuildWorld, setPlayers } from '../src/sim.js';
 import { TUNING as T, MATERIALS } from '../src/tuning.js';
 
 // A tiny hand-made world: flat ground, optional blocks/buildings/ramps, no traffic.
@@ -216,4 +216,37 @@ test('rebuilding the city puts every block back', () => {
   rebuildWorld(sim);
   assert.deepEqual(blocks.map((b) => [b.x, b.y, b.z]), before);
   assert.ok(blocks.every((b) => b.alive) && !bd.collapsed && sim.debris.length === 0 && sim.broken.length === 0);
+});
+
+test('two players: each drives with their own input, they bump instead of overlapping, points go to whoever scored', () => {
+  const blocks = [block(-3, 0.7, 14, 0.7, 'crate')];
+  const sim = quietSim(testWorld({ blocks }));
+  setPlayers(sim, 2);
+  assert.equal(sim.cars.length, 2);
+  const [a, b] = sim.cars;
+  Object.assign(a, { x: -3, z: 0 });
+  Object.assign(b, { x: 3, z: 0 });
+  run(sim, [{ throttle: 1 }, {}], 2);
+  assert.ok(a.speed > 15 && b.speed < 0.1, 'only player 1 moved');
+  assert.ok(a.score > 0 && b.score === 0, 'player 1 smashed the crate and got the points');
+  assert.equal(sim.score, a.score + b.score);
+  // head-on
+  Object.assign(a, { x: 0, z: 0, vx: 0, vz: 10, yaw: 0 });
+  Object.assign(b, { x: 0, z: 8, vx: 0, vz: -10, yaw: Math.PI });
+  run(sim, [{}, {}], 1);
+  assert.ok(b.z - a.z > 2 * T.carRadius, 'they did not drive through each other');
+  setPlayers(sim, 1);
+  assert.equal(sim.cars.length, 1);
+});
+
+test('flying into a balloon pops it for points', () => {
+  const sim = quietSim(testWorld());
+  sim.world.balloonSpots = [{ x: 0, y: 30, z: 0 }];
+  sim.balloons.push({ id: 0, x: 0, y: 30, z: 0, home: { x: 0, y: 30, z: 0 }, phase: 0, alive: true, respawn: 0 });
+  const bl = sim.balloons[0];
+  // balloons drift in a 40 m circle round their spot; at phase 0 that's 40 m along +x
+  Object.assign(sim.car, { x: 40, y: 29, z: 0, grounded: false });
+  step(sim, {});
+  assert.equal(bl.alive, false);
+  assert.ok(sim.stats.popped === 1 && sim.score >= 150);
 });

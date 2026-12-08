@@ -23,8 +23,9 @@
 
   <header class="hud">
     <a href="../" class="chip hub" aria-label="Back to Birch Family Hub">‹ Hub</a>
-    <div class="score" aria-live="off"><span id="score">0</span><small>SMASH</small></div>
+    <div class="score" aria-live="off"><span id="score">0</span><small class="score-label">SMASH</small></div>
     <div class="hud-actions">
+      <span id="starCount" class="chip stars" title="Gold stars found">★ 0</span>
       <span id="padBadge" class="chip pad" hidden>🎮</span>
       <button id="camBtn" class="chip" type="button" aria-label="Change camera (C)" title="Camera (C)">🎥</button>
       <button id="muteBtn" class="chip" type="button" aria-label="Mute sound (M)" title="Sound (M)">🔊</button>
@@ -32,14 +33,30 @@
     </div>
   </header>
 
-  <div class="gauges" aria-hidden="true">
-    <div class="speedo"><span id="speed">0</span><small>MPH</small></div>
-    <div class="fuel"><div class="fuel-track"><div id="fuelBar" class="fuel-bar"></div></div><small id="fuelLabel">JETS</small></div>
+  <div id="mission" class="mission" hidden aria-live="off">
+    <div class="m-head"><strong id="mTitle"></strong><span id="mTime"></span></div>
+    <div class="m-body"><span id="mGoal"></span><b id="mProg"></b></div>
+  </div>
+
+  <!-- one HUD per player, laid over that player's part of the screen -->
+  <div class="pview p0" aria-hidden="true">
+    <div class="pscore"><small>P1</small> <span id="pscore0">0</span></div>
+    <div class="gauges">
+      <div class="speedo"><span id="speed0">0</span><small>MPH</small></div>
+      <div class="fuel"><div class="fuel-track"><div id="fuelBar0" class="fuel-bar"></div></div><small id="fuelLabel0">JETS</small></div>
+    </div>
+  </div>
+  <div class="pview p1" aria-hidden="true">
+    <div class="pscore"><small>P2</small> <span id="pscore1">0</span></div>
+    <div class="gauges">
+      <div class="speedo"><span id="speed1">0</span><small>MPH</small></div>
+      <div class="fuel"><div class="fuel-track"><div id="fuelBar1" class="fuel-bar"></div></div><small id="fuelLabel1">JETS</small></div>
+    </div>
   </div>
 
   <div id="toast" class="toast" aria-live="polite"></div>
 
-  <div id="touch" class="touch" aria-hidden="true">
+  <div id="touch" class="touch p0" data-p="0" aria-hidden="true">
     <div class="touch-left">
       <button type="button" data-k="left" aria-label="Steer left">◀</button>
       <button type="button" data-k="right" aria-label="Steer right">▶</button>
@@ -52,11 +69,31 @@
     </div>
   </div>
 
+  <div class="touch p1" data-p="1" aria-hidden="true">
+    <div class="touch-left">
+      <button type="button" data-k="left" aria-label="Player 2: Steer left">◀</button>
+      <button type="button" data-k="right" aria-label="Player 2: Steer right">▶</button>
+    </div>
+    <div class="touch-right">
+      <button type="button" data-k="jet" class="t-jet" aria-label="Player 2: Lift jets">JET</button>
+      <button type="button" data-k="boost" class="t-boost" aria-label="Player 2: Booster">BOOST</button>
+      <button type="button" data-k="brake" class="t-brake" aria-label="Player 2: Brake and reverse">BRAKE</button>
+      <button type="button" data-k="gas" class="t-gas" aria-label="Player 2: Accelerate">GAS</button>
+    </div>
+  </div>
+
   <section id="menu" class="overlay" aria-labelledby="title">
     <div class="panel">
       <p class="eyebrow">Birch Family Hub</p>
       <h1 id="title">OPEN <span>ROADSTER</span></h1>
-      <p class="lede">Drive the jet-powered Roadster through the city and the countryside. Fly over buildings, or smash straight through them.</p>
+      <p class="lede">Drive the jet-powered Roadster through the city, the suburbs, the docks and the countryside. Fly over buildings, or smash straight through them.</p>
+      <div class="opt-row players-row">
+        <span class="opt-label">Players</span>
+        <div class="players-opt gfx-like" role="group" aria-label="Players">
+          <button type="button" data-players="1">1 player</button>
+          <button type="button" data-players="2">2 players</button>
+        </div>
+      </div>
       <button id="playBtn" class="big" type="button">Drive!</button>
 
       <div class="help">
@@ -75,6 +112,11 @@
             <li><kbd>Space</kbd> lift jets (fly!) &nbsp; <kbd>Shift</kbd> booster</li>
             <li><kbd>X</kbd> drift &nbsp; <kbd>R</kbd> flip back &nbsp; <kbd>C</kbd> camera &nbsp; <kbd>P</kbd> pause</li>
           </ul>
+          <h2 class="two-only">Two players, one keyboard</h2>
+          <ul class="two-only">
+            <li>P1 (red): <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> &nbsp; <kbd>Space</kbd> jets &nbsp; <kbd>Shift</kbd> or <kbd>Q</kbd> boost &nbsp; <kbd>X</kbd> drift &nbsp; <kbd>R</kbd> flip</li>
+            <li>P2 (blue): arrows &nbsp; <kbd>/</kbd> jets &nbsp; <kbd>.</kbd> boost &nbsp; <kbd>,</kbd> drift &nbsp; <kbd>Enter</kbd> flip</li>
+          </ul>
         </div>
         <div>
           <h2>Controller</h2>
@@ -82,10 +124,14 @@
             <li>R2 go &nbsp; L2 brake &nbsp; left stick steer</li>
             <li>✕ lift jets &nbsp; □ or R1 booster &nbsp; ○ drift</li>
             <li>△ flip back &nbsp; R3 camera &nbsp; Options pause</li>
+            <li class="two-only">2 players: first controller is P1, second is P2</li>
           </ul>
         </div>
       </div>
       <p class="tip">Jets and booster share one tank. It refills when you let go. Hit things fast to break them: wood breaks easily, glass towers need real speed. Knock out most of a building's ground floor and the whole thing comes down.</p>
+      <h2>Challenges</h2>
+      <p class="tip tight">Drive into a glowing ring to start a timed challenge. Finish fast for gold. There are gold stars hidden everywhere too: on rooftops, in forests, over the ramps and up in the sky. Found <strong class="stars-found">0</strong>.</p>
+      <ul class="medal-list"></ul>
 
       <div class="opts">
         <div class="opt-row">
@@ -109,17 +155,24 @@
       <h2 id="pausedTitle">Paused</h2>
       <dl class="stats">
         <div><dt>Smash score</dt><dd id="stScore">0</dd></div>
+        <div id="stP1Row"><dt>Player 1</dt><dd id="stP1">0</dd></div>
+        <div id="stP2Row"><dt>Player 2</dt><dd id="stP2">0</dd></div>
         <div><dt>Things smashed</dt><dd id="stSmashed">0</dd></div>
         <div><dt>Cars wrecked</dt><dd id="stWrecked">0</dd></div>
         <div><dt>Buildings down</dt><dd id="stDown">0</dd></div>
         <div><dt>Top speed</dt><dd id="stTop">0 mph</dd></div>
         <div><dt>Longest flight</dt><dd id="stAir">0 s</dd></div>
+        <div><dt>Balloons popped</dt><dd id="stPopped">0</dd></div>
+        <div><dt>Stars found</dt><dd class="stars-found">0</dd></div>
       </dl>
+      <ul class="medal-list"></ul>
       <div class="pause-actions">
         <button id="resumeBtn" class="big" type="button">Keep driving</button>
+        <button id="quitChallengeBtn" type="button" hidden>Quit challenge</button>
         <button id="recoverBtn" type="button">Flip car back over</button>
         <button id="spawnBtn" type="button">Back to the start</button>
         <button id="rebuildBtn" type="button">Rebuild the city</button>
+        <button id="tuneBtn" type="button">Tune the physics</button>
         <button id="quitBtn" type="button">Title screen</button>
       </div>
       <div class="opts">
@@ -134,6 +187,18 @@
           <span class="gfx-now"></span> <span class="gfx-fps"></span>
         </div>
         <label class="check" id="fuelOptLabel2"><input type="checkbox" class="fuel-opt"> Unlimited jet fuel</label>
+      </div>
+    </div>
+  </section>
+
+  <section id="tuneMenu" class="overlay" hidden aria-labelledby="tuneTitle">
+    <div class="panel">
+      <h2 id="tuneTitle">Tune the physics</h2>
+      <p class="tip tight">Changes work straight away and are saved on this device. Highlighted ones differ from normal.</p>
+      <div id="tuneList" class="tune-list"></div>
+      <div class="pause-actions">
+        <button id="tuneDoneBtn" class="big" type="button">Done</button>
+        <button id="tuneResetBtn" type="button">Back to normal</button>
       </div>
     </div>
   </section>

@@ -65,12 +65,16 @@ export const TUNING = {
   debrisKick: 1.05, // debris the car drives into leaves at this share of the car's speed
 
   // ---- traffic
-  trafficCount: 28,
+  trafficCount: 40, // the map is bigger now
   trafficMass: 1300,
   trafficRadius: 1.6,
   trafficSpeedMin: 10,
   trafficSpeedMax: 16,
   wreckRespawnSecs: 15,
+
+  // ---- balloons
+  balloonRadius: 4,
+  balloonRespawnSecs: 40,
 };
 
 // Per-material numbers. strength = impact speed (m/s, straight on) needed to smash a block.
@@ -88,6 +92,6 @@ export const MATERIALS = {
   leaves: { strength: 0.3, mass: 30, points: 1 },
 };
 
-export const POINTS = { carWreck: 100, buildingDown: 500, airPerSec: 50 };
+export const POINTS = { carWreck: 100, buildingDown: 500, airPerSec: 50, balloon: 150 };
 
 export const mph = (ms) => ms * 2.23694;

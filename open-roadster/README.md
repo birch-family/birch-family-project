@@ -2,15 +2,24 @@
 
 Drive a jet-powered roadster around a city and the countryside. The lift jets let it fly, the booster makes it very fast, and almost everything breaks: buildings, trees, lamp posts, haystacks, crates and traffic.
 
+## Playing
+
+- **1 or 2 players.** Two players share the screen: side by side when it's wider than tall, stacked when it's taller. On one keyboard, player 1 (red) uses WASD, Space (jets), Shift or Q (boost), X (drift) and R (flip). Player 2 (blue) uses the arrow keys, `/` (jets), `.` (boost), `,` (drift) and Enter (flip). With controllers, the first is player 1 and the second is player 2. On a tablet, each player gets controls on their half of the screen.
+- **Challenges.** Six glowing rings around the map each start a timed demolition challenge (smash things, topple towers, wreck cars, pop balloons). Finish with half the time left for gold, a quarter for silver, otherwise bronze. A ring won't restart until everyone has driven off it.
+- **Gold stars.** About 45 are hidden on rooftops, in forests and suburbs, above ramps and high in the sky. Medals and stars are saved on the device.
+- **Balloons** drift over the map. Fly into one to pop it.
+- **Tune the physics** (Pause → Tune the physics): sliders over the main numbers in `tuning.js`. Changes apply at once, are saved on the device, and "Back to normal" resets them.
+
 ## Where things live
 
 | File | What it does |
 | --- | --- |
 | `src/tuning.js` | **Every gameplay number**: speeds, grip, jet power, fuel, how hard each material is to break, how far wrecks fly. Start here when tuning the feel. |
-| `src/world.js` | Builds the map from a seed: road grid, city blocks (height grows towards downtown), farms, forests, hay stacks and ramps. Pure data. |
-| `src/sim.js` | Physics (pure JS, no DOM): the car, block smashing, falling columns, building collapse, debris that piles up and goes to sleep, traffic AI and wrecks. |
-| `src/render.js` | three.js scene. All blocks and debris are **one** instanced mesh, traffic is two more. The car is built from extruded side profiles. |
-| `src/main.js` | Input (keyboard, touch, controller via `shared/gamepad-nav.js`), the fixed-step loop, menus, HUD, Graphics setting. |
+| `src/world.js` | Builds the map from a seed: road grid, downtown towers, suburbs with pitched-roof houses, an industrial area (warehouses, containers, tanks), farms, forests, ramps, challenge rings, star and balloon spots. Pure data. |
+| `src/sim.js` | Physics (pure JS, no DOM): one or two cars, block smashing, falling columns, building collapse, debris that piles up and goes to sleep, traffic AI and wrecks, balloons. Points go to the player who caused them. |
+| `src/missions.js` | Challenges and gold stars: starting, timing, medals, saving. Pure JS, reports events for `main.js` to show. |
+| `src/render.js` | three.js scene. Blocks and debris are drawn by shape (box, windowed box, cylinder, round tree top, roof), one instanced mesh per shape. Traffic, stars and balloons are instanced too. Two players get a split screen (the scene is drawn once per view). The chase camera is pulled in when a building is between it and the car. |
+| `src/main.js` | Input (keyboard, touch, controllers via `shared/gamepad-nav.js`), the fixed-step loop, menus, HUD, Graphics setting, tuning panel. |
 | `src/quality.js` | The Graphics levels and the Auto rule (steps down fast, only steps up after holding 60 fps). |
 | `src/audio.js` | Synthesized motor, thruster and crash sounds (no audio files). |
 | `vendor/three.module.min.js` | three.js r170, the same file as `pinball/vendor/` (git stores it once). |
@@ -25,4 +34,4 @@ Drive a jet-powered roadster around a city and the countryside. The lift jets le
 
 ## Tests
 
-`node --test open-roadster/tests/*.test.js` covers acceleration and boost, jets and fuel, ramps, breaking versus bouncing, collapses, roof landings, traffic staying on the roads, wrecks, and rebuilding the city. `node scripts/check.mjs` runs them all.
+`node --test open-roadster/tests/*.test.js` covers acceleration and boost, jets and fuel, ramps, breaking versus bouncing, collapses, roof landings, traffic staying on the roads, wrecks, rebuilding the city, two players (separate controls, who gets the points, car-to-car bumps), balloons, and the challenges and stars (rings are clear ground, stars aren't buried, medals, time-outs, saving). `node scripts/check.mjs` runs them all.
