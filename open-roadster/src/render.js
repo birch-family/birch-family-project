@@ -578,7 +578,8 @@ function sedanCabinGeometry() {
 
 // A low, wide two-seat electric roadster, with booster nozzles at the back and lift jets
 // underneath. Built from a few extruded side profiles, so it stays cheap to draw.
-function buildRoadster(color) {
+// Exported for the hub thumbnail (scripts/thumbnails.mjs).
+export function buildRoadster(color) {
   const group = new THREE.Group();
   const paint = new THREE.MeshLambertMaterial({ color });
   const glass = new THREE.MeshLambertMaterial({ color: 0x141a24 });
@@ -606,7 +607,7 @@ function buildRoadster(color) {
   group.add(new THREE.Mesh(sideExtrudeGeometry(cabin, 1.42, 0.05), glass));
 
   const tyreGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.3, 16).rotateZ(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.32, 8).rotateZ(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.32, 16).rotateZ(Math.PI / 2);
   const wheels = [];
   for (const [x, z] of [[0.86, 1.38], [-0.86, 1.38], [0.88, -1.36], [-0.88, -1.36]]) {
     const w = new THREE.Group();

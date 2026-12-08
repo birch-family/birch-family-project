@@ -28,6 +28,7 @@ a place for our family to try out ai-built applications to help run our house an
 - **Real-time option (later apps):** **Firebase Spark** (free tier) when an app needs instant live syncing across devices.
 - **Changes via Pull Requests:** Every feature is built on a branch, tested locally, opened with `gh pr create`, and merged into `main`.
 - **Quality checks:** `node scripts/check.mjs` (seconds, no installs) and `node scripts/smoke.mjs` (headless browser, every app) run locally and in CI on every PR. Rules for AI agents are in [AGENTS.md](AGENTS.md); Gemini reads them through [GEMINI.md](GEMINI.md).
+- **Hub thumbnails:** the pictures on the hub's app cards live in `thumbs/`. `node scripts/thumbnails.mjs` remakes them (headless browser); add an entry there when a new app joins the hub.
 
 ---
 
