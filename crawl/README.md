@@ -5,7 +5,7 @@ A game-master companion for tabletop RPG nights. The GM runs the game; the app r
 | Screen | Page | Who |
 | --- | --- | --- |
 | **GM console** | `gm.html` | The GM's MacBook. Owns the game: scenes, read-aloud text, fights, rolls, loot, achievements. |
-| **TV** | `tv.html` | The world: scene art or map, party health, turn order, the join QR code, and every big moment (System announcements, achievements, loot reveals, boss intros). |
+| **TV** | `tv.html` | The world: scene art or map, party health, the round steps and floor clock, the join QR code, and every big moment (System announcements, achievements, loot reveals, boss intros). |
 | **Table tablet** | `table.html` | What the party is facing: monsters with health bars in a fight, or the NPC who's talking. |
 | **Phones** | `play.html` | Each player's crawler: their turn, dice, character sheet, gear, loot boxes, achievements. |
 
@@ -46,22 +46,42 @@ the GM's Mac, and `server.mjs` serves them on the home network only:
 - Every other screen only ever receives `publicView()` (`src/view.js`): no GM notes, no read-aloud
   text, no monster numbers (players see a monster's health bar, not its hit points).
 
-## How a turn works
+## How a fight works
 
-1. The GM starts a fight (Scene tab → **Start fight**). The TV shows turn order; the table shows the monsters.
-2. A player picks **Attack → weapon → target** on their phone and sends it. It lands in the GM's
-   **Player actions** list.
-3. The GM taps **Roll to hit**. The player's phone pops up **Roll!** with two choices, every time:
-   **🎲 Roll for me** (the phone rolls, with a fair crypto-random die) or **✋ I'll roll real dice**
-   (tap the number each real die shows, check the total, send).
-4. The roll appears on the TV and in the GM's **Decide** list with the target's Evade. The GM taps
-   **Hit** or **Miss**. Hit asks the player for damage the same way.
-5. The GM sees damage minus the target's DR, adjusts if needed, and taps **Apply**. The table card
-   shakes, the health bar drops.
+A round has five steps. The GM moves through them with the stepper on the Fight tab; the TV, the
+table and every phone show the current step.
 
-Monsters attack from the Fight tab: pick a target and an attack; the GM rolls with the same roll
-pad (on screen or real dice). **The GM approves every result**: the app does the arithmetic,
-the GM makes the call.
+1. **Mobs declare.** The GM picks what each monster does and who it targets (one crawler, or
+   **Everyone** for an area attack), with Advantage or Disadvantage if the situation calls for it.
+   The table tablet shows each monster's aim; the targeted phone jumps to its Turn tab.
+2. **Crawlers react.** A targeted player chooses **Evade (1 action)** or **Take it**. An Evade is a
+   d20 check against the attack's Difficulty, which players never see. A Disadvantaged attack
+   gives a free Evade.
+3. **Mobs strike.** Every attack that wasn't evaded hits. The GM rolls damage; the console shows the
+   damage after DR, resistance and health slots, and the GM taps **Apply**.
+4. **Crawlers act.** Players send actions from their phones. Each costs one of their 2 actions a
+   round. For an attack, the GM taps **Roll**, and the phone asks the player how they want to roll:
+   **🎲 Roll for me** (a fair crypto-random die) or **✋ I'll roll real dice** (tap the faces).
+   The GM then announces the degree: Critical, Amazing, Success, Near Miss, Fail, Major Fail or
+   Critical Fail.
+5. **Clean up.** Dying crawlers tick down, damage-over-time effects are flagged for the GM, and
+   actions reset.
+
+**Ambush** (Scene tab, 🗡️) starts with a surprise step: each crawler gets one action before the
+mobs declare.
+
+Before the GM announces a result, a player can spend **AI Favor** to reroll their d20 (not on a
+natural 1, once per check). After a failed check is announced, any other player can
+**Intervene** (+1d6, costs an action) before the GM closes it. Advantage rolls 2d20 and keeps the
+higher one; Disadvantage keeps the lower one. The roll pad shows both dice and dims the one it dropped.
+
+Health is a bar of slots. Damage is spent in whole slots, and whatever is left over is lost. A
+crawler at 0 is Dying, with a few rounds for someone to heal them. Injuries from bad Evades land
+when the fight ends and clear with rest (Show tab: short, long and full-day rests, plus the floor
+clock).
+
+**The GM approves every result.** The app does the arithmetic and the GM makes the call; every
+number can be overridden.
 
 ## Content pack format (`pack.json`, format `crawl-pack/1`)
 
@@ -72,7 +92,10 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
 ```jsonc
 {
   "format": "crawl-pack/1", "id": "unique-id", "title": "Shown on the TV",
-  "rules": { "attackDie": "1d20", "subtractDR": true, "notes": "…" },
+  "rules": { "statMods": true, "healthSlotIsConMod": true, "degreeNames": { "crit": "…", "amazing": "…" },
+             "difficultyBase": 10, "bigMargin": 10, "nearMiss": 2, "mobAdvantage": 5, "actionsPerRound": 2,
+             "surpriseActions": 1, "intervene": "1d6", "dayHours": 30, "floorHours": { "1": 150 },
+             "rests": { "short": { "hours": 2, "slots": 5 } }, "notes": "…" },   // all optional; defaults in DEFAULT_RULES
   "tiers": { "bronze": { "label": "Bronze", "color": "#c98a4b" } },
   "crawlers": [{
     "id", "name", "race", "pronouns", "level", "crawlerNumber", "class", "floor", "portrait", "blurb",
@@ -83,19 +106,28 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
     "inventory": [{ "itemId": "maul", "qty": 1, "equipped": true }]
   }],
   "items": [{ "id", "name", "kind": "weapon|armor|consumable|misc", "icon": "🔨", "equippable": true, "usable": false, "rarity": "", "text" }],
-  "monsters": [{ "id", "name", "portrait", "description", "gmNotes", "level", "health": { "max": 14 }, "evade": 1, "dr": 1,
-    "attacks": [{ "name": "Ram", "toHit": 4, "damage": "1d6+2", "effects": "" }], "boss": { "title": "Floor Boss", "intro": "…" } }],
+  "monsters": [{ "id", "name", "portrait", "description", "gmNotes", "level", "health": { "max": 16, "boxes": 4 }, "evade": 12, "dr": 1,
+    "resist": ["fire"], "immune": [], "vulnerable": [],
+    "attacks": [{ "name": "Ram", "difficulty": 12, "damage": "1d6+2", "type": "blunt", "area": false, "effects": "" }], "boss": { "title": "Floor Boss", "intro": "…" } }],
   "npcs": [{ "id", "name", "portrait", "description", "lines": ["…"], "gmNotes": "…" }],
   "scenes": [{ "id", "title", "subtitle", "image", "map", "readAloud": ["…"], "gmNotes": ["…"], "npcs": ["npc-id"],
     "encounters": [{ "id", "label", "monsters": [{ "monsterId": "…", "count": 3 }] }] }],
   "announcements": [{ "id", "title", "text" }],
   "achievements": [{ "id", "title", "text", "reward" }],
-  "lootBoxes": [{ "id", "name", "tier": "bronze", "items": [{ "itemId": "…", "qty": 1 }] }]
+  "lootBoxes": [{ "id", "name", "tier": "bronze", "items": [{ "itemId": "…", "qty": 1 }] }],
+  "effects": [{ "id", "name", "kind": "debuff|buff", "text", "penalty": -1, "adv": "adv|dis", "on": "attack",
+    "once": true, "rounds": 2, "roundDamage": "1d6+F", "stackable": false, "endsOn": "combat|short|long|full",
+    "worse": "effect-id" }],
+  "reference": [{ "id", "title", "audience": "all|gm", "body": ["…"] }]
 }
 ```
 
-To-hit for a crawler attack is `rules.attackDie + rank + statMod`; for a monster, `attackDie + toHit`.
-Damage dice already include the stat modifier (as printed on the sheet).
+A crawler's check is `d20 + statMod + rank` against a Difficulty: a monster's `evade` number for an
+attack, or 10 + Floor for a stat check (the GM picks Stat / Skill / Opposed when asking for a roll).
+A crawler's Evade check is `d20 + evade` against the monster attack's `difficulty`. Monsters never
+roll a d20. Damage dice already include the stat modifier (as printed on the sheet). In
+`roundDamage`, `F` is the current floor. `reference` sections show on the GM's Rules tab, and
+`"all"` sections also show in each phone's sheet.
 
 ## Code map
 

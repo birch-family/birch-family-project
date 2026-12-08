@@ -104,20 +104,39 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
     roll(f) {
       const el = h('div', { class: `fx-roll${f.natural ? ` ${f.natural}` : ''}` },
         h('div', { class: 'lbl' }, `${f.name} · ${f.label}`),
-        h('div', { class: 'tot' }, String(f.total), h('small', null, `${f.faces.map((x) => x.value).join('+')}${f.mod ? (f.mod > 0 ? `+${f.mod}` : f.mod) : ''} ${f.physical ? '✋ real dice' : '🎲'}`)));
+        h('div', { class: 'tot' }, String(f.total), h('small', null, `${f.kept !== null && f.kept !== undefined ? `${f.faces.map((x) => x.value).join('/')} → ${f.faces[f.kept].value}` : f.faces.map((x) => x.value).join('+')}${f.mod ? (f.mod > 0 ? `+${f.mod}` : f.mod) : ''} ${f.physical ? '✋ real dice' : '🎲'}${f.rerolled ? ' · AI Favor' : ''}`)));
       rolls.prepend(el);
       while (rolls.children.length > 3) rolls.lastChild.remove();
       play(f.natural === 'max' ? 'nat20' : f.natural === 'min' ? 'nat1' : 'dice');
       if (f.natural === 'max') callout('Natural 20!', '', f.name);
       later(7000, () => el.remove());
     },
-    hit(f) { play('hit'); callout('Hit!', '', `${f.attacker} → ${f.target}`); onShake(f.targetId); },
-    miss(f) { play('miss'); callout('Miss!', 'miss', `${f.attacker} → ${f.target}`); },
+    hit(f) { play(f.degree === 'crit' ? 'nat20' : 'hit'); callout(f.degree === 'crit' ? 'Critical hit!' : f.degree === 'amazing' ? 'Amazing hit!' : 'Hit!', '', `${f.attacker} → ${f.target}`); onShake(f.targetId); },
+    miss(f) { play(f.degree === 'fumble' ? 'nat1' : 'miss'); callout(f.degree === 'fumble' ? 'Critical fail!' : f.degree === 'major' ? 'Missed badly!' : 'Miss!', 'miss', `${f.attacker} → ${f.target}`); },
+    evaded(f) { play('miss'); callout(f.half ? 'Half damage!' : 'Evaded!', 'miss', `${f.name} vs ${f.attacker}`); },
+    evading(f) { tick(`🛡️ ${f.name} tries to evade ${f.attacker || 'the attack'}`); },
+    declare(f) { play('tick'); tick(`⚔️ ${f.attacker} → ${f.target}: ${f.attack}`); },
+    degree(f) {
+      // hits and evades get their own callout right after; everything else shows the degree
+      if (f.success && (f.purpose === 'to-hit' || f.purpose === 'evade')) return;
+      if (f.degree === 'crit') play('nat20');
+      else if (f.degree === 'fumble') play('nat1');
+      else play(f.success ? 'achievement' : 'miss');
+      const intervene = !f.success && f.degree !== 'fumble' && f.crawlerId;
+      callout(f.name, f.success ? `degree ${f.degree}` : `miss degree ${f.degree}`, intervene ? `${f.who} · anyone want to Intervene?` : `${f.who} · ${f.label}`);
+    },
+    phase(f) { if (f.quiet) return; play('turn'); callout(f.name, 'phase', f.round ? `Round ${f.round}` : 'Before the fight'); },
+    favor(f) { play('reveal'); callout('AI Favor!', '', `${f.name} rerolls`); },
+    intervening(f) { tick(`🤝 ${f.name} jumps in to help ${f.for}`); },
+    intervened(f) { play('achievement'); callout(`+${f.value}`, '', `${f.name} intervenes for ${f.for}`); },
     damage(f) { onShake(f.targetId); tick(`💥 ${f.name} takes ${f.amount}`); },
     heal(f) { tick(`💚 ${f.name} heals ${f.amount}`); },
-    down(f) { play('down'); callout(`${f.name}`, 'down', 'is down!'); onShake(f.targetId); },
-    turn(f) { play('turn'); tick(`▶ Round ${f.round}: ${f.name}'s turn`); },
-    encounter(f) { play('boss'); callout('Fight!', '', f.label); },
+    down(f) { play('down'); callout(`${f.name}`, 'down', f.monster ? 'is down!' : `is dying! ${f.rounds} round${f.rounds === 1 ? '' : 's'} to save them`); onShake(f.targetId); },
+    dead(f) { play('down'); callout(`${f.name}`, 'down', 'has died.'); },
+    effect(f) { tick(`${f.effectKind === 'buff' ? '▲' : '▼'} ${f.name}: ${f.effect}`); },
+    rest(f) { tick(`😴 ${f.label}: ${f.hours} hour${f.hours === 1 ? '' : 's'} pass`); },
+    encounter(f) { play('boss'); callout(f.surprise ? 'Ambush!' : 'Fight!', '', f.label); },
+    'encounter-end'() { tick('🏁 The fight is over'); },
     joined(f) { play('ping'); tick(`📱 ${f.name} has entered the dungeon`); },
     'loot-given'(f) { play('ping'); tick(`🎁 ${f.name} received a ${f.box}!`); },
   };

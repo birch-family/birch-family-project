@@ -12,9 +12,13 @@ const PREF_KEY = 'crawl-roll-pref';
 const pref = () => { try { return localStorage.getItem(PREF_KEY) || ''; } catch { return ''; } };
 const savePref = (v) => { try { localStorage.setItem(PREF_KEY, v); } catch { /* private mode */ } };
 
-/** "1d20+5" → "d20 + 5", "2d6" → "2d6". */
+/** "1d20+5" → "d20 + 5", "2d6" → "2d6", "2d20kh1+5" → "best of 2d20 + 5". */
 export function prettyDice(expr) {
-  return String(expr).replace(/\b1d/g, 'd').replace(/([+-])/g, ' $1 ');
+  return String(expr)
+    .replace(/\b(\d+)d(\d+)kh1/g, 'best of $1d$2')
+    .replace(/\b(\d+)d(\d+)kl1/g, 'worst of $1d$2')
+    .replace(/\b1d/g, 'd')
+    .replace(/([+-])/g, ' $1 ');
 }
 
 /**
@@ -33,6 +37,7 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false }
     who ? h('p', { class: 'rp-who' }, who) : null,
     h('p', { class: 'rp-label' }, label),
     h('p', { class: 'rp-expr', 'aria-label': `Roll ${expr}` }, prettyDice(expr)),
+    spec.keep ? h('p', { class: `rp-adv ${spec.keep}` }, spec.keep === 'high' ? '▲ Advantage: roll two d20s, the higher one counts' : '▼ Disadvantage: roll two d20s, the lower one counts') : null,
   ];
 
   function choose() {
@@ -60,7 +65,7 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false }
       if (n >= 9) {
         clearInterval(timer);
         timer = null;
-        faces.forEach((f, i) => { f.classList.remove('tumbling'); f.firstChild.textContent = String(result.faces[i].value); });
+        faces.forEach((f, i) => { f.classList.remove('tumbling'); f.firstChild.textContent = String(result.faces[i].value); if (result.kept !== null && result.kept !== i) f.classList.add('dropped'); });
         showResult(result, false, faces);
         send(result.faces.map((f) => f.value), false);
       }
@@ -101,12 +106,13 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false }
 
   function showResult(result, isPhysical, dieEls) {
     const parts = result.faces.map((f) => String(f.value));
-    const math = `${parts.join(' + ')}${result.mod ? ` ${result.mod > 0 ? '+' : '−'} ${Math.abs(result.mod)}` : ''}`;
+    const modTxt = result.mod ? ` ${result.mod > 0 ? '+' : '−'} ${Math.abs(result.mod)}` : '';
+    const math = result.kept !== null ? `${result.keep === 'high' ? 'best' : 'worst'} of ${parts.join(' & ')}${modTxt}` : `${parts.join(' + ')}${modTxt}`;
     const nat = result.natural === 'max' ? h('p', { class: 'rp-nat max' }, 'NATURAL 20!') : result.natural === 'min' ? h('p', { class: 'rp-nat min' }, 'Natural 1…') : null;
     if (result.natural) play(result.natural === 'max' ? 'nat20' : 'nat1');
     fill(el,
       header(),
-      dieEls ? h('div', { class: 'rp-dice' }, dieEls) : h('div', { class: 'rp-dice' }, result.faces.map((f) => h('span', { class: `die d${f.sides}` }, h('span', { class: 'die-num' }, String(f.value)), h('span', { class: 'die-sides' }, `d${f.sides}`)))),
+      dieEls ? h('div', { class: 'rp-dice' }, dieEls) : h('div', { class: 'rp-dice' }, result.faces.map((f, i) => h('span', { class: `die d${f.sides}${result.kept !== null && result.kept !== i ? ' dropped' : ''}` }, h('span', { class: 'die-num' }, String(f.value)), h('span', { class: 'die-sides' }, `d${f.sides}`)))),
       h('p', { class: 'rp-total' }, h('span', { class: 'rp-math' }, `${math} =`), h('b', null, String(result.total))),
       nat,
       isPhysical ? h('p', { class: 'rp-note' }, '✋ Real dice') : h('p', { class: 'rp-note' }, '🎲 Rolled on screen'),

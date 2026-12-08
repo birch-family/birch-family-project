@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { validatePack, indexPack } from '../src/pack.js';
-import { createGame, reduce, currentTurnId, damageSuggestion, toHitExpr } from '../src/state.js';
+import { createGame, reduce, damagePreview } from '../src/state.js';
 import { publicView } from '../src/view.js';
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
@@ -73,68 +73,259 @@ test('a refused change leaves the state untouched', () => {
   assert.equal(r.state, s);
 });
 
-test('encounters skip absent crawlers and defeated monsters, and count rounds', () => {
+const monstersOf = (s, monsterId) => Object.values(s.encounter.monsters).filter((m) => m.monsterId === monsterId).map((m) => m.id);
+
+test('a fight runs in five steps and a new round gives everyone two actions again', () => {
   let s = createGame(pack);
-  ({ state: s } = run(s, { type: 'absent', crawlerId: 'wren', absent: true }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }));
-  const order = s.encounter.order;
-  assert.deepEqual(order.slice(0, 3), ['c:rosa', 'c:theo', 'c:lou']);
-  assert.equal(order.length, 6);
+  let fx;
+  ({ state: s, fx } = run(s, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }));
+  assert.equal(s.encounter.phase, 'declare');
+  assert.equal(s.encounter.round, 1);
   assert.deepEqual(Object.values(s.encounter.monsters).map((m) => m.name), ['Pretzel Goblin 1', 'Pretzel Goblin 2', 'Pretzel Goblin 3']);
-  const [g1, g2] = order.slice(3);
-  ({ state: s } = run(s, { type: 'hp', targetId: g2, delta: -99 }));
-  assert.equal(s.encounter.monsters[g2].down, true);
-  ({ state: s } = run(s, { type: 'turn-set', targetId: g1 }, { type: 'turn-next' }));
-  assert.notEqual(currentTurnId(s), g2, 'skips the downed goblin');
-  ({ state: s } = run(s, { type: 'turn-next' }));
-  assert.equal(currentTurnId(s), 'c:rosa');
+  assert.ok(fx.some((f) => f.kind === 'phase' && f.phase === 'declare'));
+  const steps = [];
+  for (let i = 0; i < 5; i += 1) { ({ state: s } = run(s, { type: 'phase-next' })); steps.push(s.encounter.phase); }
+  assert.deepEqual(steps, ['react', 'resolve', 'act', 'cleanup', 'declare']);
   assert.equal(s.encounter.round, 2);
+  assert.equal(s.crawlers.rosa.actions, 2);
 });
 
-test('a player attack runs submit → to-hit roll → hit → damage roll → apply, with real dice', () => {
+test('an ambush starts with a surprise step of one action each', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins', surprise: 'crawlers' }));
+  assert.equal(s.encounter.phase, 'surprise');
+  assert.equal(s.crawlers.theo.actions, 1);
+  ({ state: s } = run(s, { type: 'phase-next' }));
+  assert.equal(s.encounter.phase, 'declare');
+  assert.equal(s.encounter.round, 1);
+  assert.equal(s.crawlers.theo.actions, 2);
+});
+
+test('a player attack: roll vs the mob’s Evade, the GM announces, an amazing hit adds the floor to damage', () => {
   let s = createGame(pack);
   let fx;
   ({ state: s } = run(s, { type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins-cart' }));
-  const cart = Object.values(s.encounter.monsters).find((m) => m.monsterId === 'cart').id;
-  ({ state: s } = run(s, { type: 'submit', crawlerId: 'rosa', action: { kind: 'attack', attack: 0, targetId: cart }, by: 'p1' }));
+  const [cart] = monstersOf(s, 'cart');
+  // attacks wait for the crawlers' step
+  assert.match(reduce(s, idx, { type: 'submit', crawlerId: 'rosa', action: { kind: 'attack', attack: 0, targetId: cart }, by: 'p1' }).error, /Crawlers act/);
+  ({ state: s } = run(s, { type: 'phase-set', phase: 'act' }, { type: 'submit', crawlerId: 'rosa', action: { kind: 'attack', attack: 0, targetId: cart }, by: 'p1' }));
   assert.equal(s.queue[0].summary, 'Tire iron → Possessed Shopping Cart');
+  assert.equal(s.crawlers.rosa.actions, 1, 'sending an action spends one');
   ({ state: s } = run(s, { type: 'resolve-queue', queueId: s.queue[0].id }));
   const toHit = s.rolls.find((r) => r.purpose === 'to-hit');
   assert.equal(toHit.expr, '1d20+5');
-  assert.equal(toHit.crawlerId, 'rosa');
+  assert.equal(toHit.difficulty, 11, 'the cart’s Evade score');
 
-  // another phone can't answer Rosa's roll, and a d20 can't show 25
-  assert.ok(reduce(s, idx, { type: 'roll-result', rollId: toHit.id, values: [12], by: 'p2' }).error);
-  assert.ok(reduce(s, idx, { type: 'roll-result', rollId: toHit.id, values: [25], by: 'p1' }).error);
-  ({ state: s, fx } = run(s, { type: 'roll-result', rollId: toHit.id, values: [12], physical: true, by: 'p1' }));
-  assert.equal(fx[0].total, 17);
-  assert.equal(fx[0].physical, true);
+  assert.ok(reduce(s, idx, { type: 'roll-result', rollId: toHit.id, values: [12], by: 'p2' }).error, 'another phone can’t answer');
+  assert.ok(reduce(s, idx, { type: 'roll-result', rollId: toHit.id, values: [25], by: 'p1' }).error, 'a d20 can’t show 25');
+  ({ state: s, fx } = run(s, { type: 'roll-result', rollId: toHit.id, values: [16], physical: true, by: 'p1' }));
+  assert.equal(fx[0].total, 21);
+  assert.equal(s.rolls.find((r) => r.id === toHit.id).degree, 'amazing', '21 beats 11 by 10');
 
-  ({ state: s, fx } = run(s, { type: 'decide-hit', rollId: toHit.id, hit: true }));
-  assert.equal(fx[0].kind, 'hit');
+  ({ state: s, fx } = run(s, { type: 'announce-roll', rollId: toHit.id }));
+  assert.equal(fx[0].kind, 'degree');
+  assert.equal(fx[0].name, 'Amazing Success');
   const dmg = s.rolls.find((r) => r.purpose === 'damage');
-  assert.equal(dmg.expr, '1d8+2');
+  assert.equal(dmg.expr, '1d8+3', 'damage + floor 1');
   ({ state: s } = run(s, { type: 'roll-result', rollId: dmg.id, values: [6], by: 'p1' }));
-  const done = s.rolls.find((r) => r.id === dmg.id);
-  assert.equal(damageSuggestion(s, idx, done), 7, '8 damage minus the cart’s 1 DR');
-  ({ state: s, fx } = run(s, { type: 'apply-damage', rollId: dmg.id, amount: 7 }));
-  assert.equal(s.encounter.monsters[cart].hp, 7);
+  const preview = damagePreview(s, idx, s.rolls.find((r) => r.id === dmg.id));
+  // 9 − DR 1 = 8 → two slots of 4
+  assert.equal(preview.loss, 8);
+  ({ state: s, fx } = run(s, { type: 'apply-damage', rollId: dmg.id, amount: preview.loss }));
+  assert.equal(s.encounter.monsters[cart].hp, 8);
   assert.equal(s.queue.length, 0, 'the action is finished');
-  assert.equal(fx[0].kind, 'damage');
 });
 
-test('a monster attack is rolled by the GM and a miss ends it', () => {
+test('a natural 20 doubles the damage dice', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'claim', crawlerId: 'lou', by: 'p1' }, { type: 'encounter-start', sceneId: 'boss', encounterId: 'king', surprise: 'crawlers' }));
+  const [king] = monstersOf(s, 'escalator-king');
+  ({ state: s } = run(s, { type: 'submit', crawlerId: 'lou', action: { kind: 'attack', attack: 0, targetId: king }, by: 'p1' }));
+  ({ state: s } = run(s, { type: 'resolve-queue', queueId: s.queue[0].id }));
+  const r = s.rolls[0];
+  ({ state: s } = run(s, { type: 'roll-result', rollId: r.id, values: [20], by: 'p1' }, { type: 'announce-roll', rollId: r.id }));
+  assert.equal(s.rolls.find((x) => x.purpose === 'damage').expr, '2d6+3');
+});
+
+test('a failed attack stays open so a friend can Intervene, then the GM announces again', () => {
+  let s = createGame(pack);
+  let fx;
+  ({ state: s } = run(s, { type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'claim', crawlerId: 'theo', by: 'p2' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins-cart' }, { type: 'phase-set', phase: 'act' }));
+  const [cart] = monstersOf(s, 'cart');
+  ({ state: s } = run(s, { type: 'submit', crawlerId: 'rosa', action: { kind: 'attack', attack: 0, targetId: cart }, by: 'p1' }));
+  ({ state: s } = run(s, { type: 'resolve-queue', queueId: s.queue[0].id }));
+  const r = s.rolls[0];
+  ({ state: s } = run(s, { type: 'roll-result', rollId: r.id, values: [5], by: 'p1' }, { type: 'announce-roll', rollId: r.id }));
+  assert.equal(s.rolls[0].degree, 'near', '10 vs 11');
+  assert.equal(s.rolls[0].window, true);
+  assert.equal(publicView(s, idx, pack).openRolls[0].degreeName, 'Near Miss');
+  assert.ok(reduce(s, idx, { type: 'intervene', rollId: r.id, crawlerId: 'rosa', by: 'p1' }).error, 'not on your own roll');
+  ({ state: s } = run(s, { type: 'intervene', rollId: r.id, crawlerId: 'theo', by: 'p2' }));
+  assert.equal(s.crawlers.theo.actions, 1);
+  const help = s.rolls.find((x) => x.purpose === 'intervene');
+  assert.equal(help.expr, '1d6');
+  ({ state: s, fx } = run(s, { type: 'roll-result', rollId: help.id, values: [4], by: 'p2' }));
+  const parent = s.rolls.find((x) => x.id === r.id);
+  assert.equal(parent.total, 14);
+  assert.equal(parent.degree, 'success');
+  assert.equal(parent.announced, false, 'the GM announces the new result');
+  ({ state: s, fx } = run(s, { type: 'announce-roll', rollId: r.id }));
+  assert.ok(fx.some((f) => f.kind === 'hit'));
+});
+
+test('a failed attack with no one intervening is a miss once the GM closes it', () => {
+  let s = createGame(pack);
+  let fx;
+  ({ state: s } = run(s, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins-cart' }, { type: 'phase-set', phase: 'act' }));
+  const [cart] = monstersOf(s, 'cart');
+  ({ state: s } = run(s, { type: 'submit', crawlerId: 'rosa', action: { kind: 'attack', attack: 0, targetId: cart } }));
+  ({ state: s } = run(s, { type: 'resolve-queue', queueId: s.queue[0].id }));
+  const r = s.rolls[0];
+  ({ state: s } = run(s, { type: 'roll-result', rollId: r.id, values: [3] }, { type: 'announce-roll', rollId: r.id }));
+  ({ state: s, fx } = run(s, { type: 'close-roll', rollId: r.id }));
+  assert.equal(fx[0].kind, 'miss');
+  assert.equal(s.queue.length, 0);
+});
+
+test('AI Favor rerolls a d20 before the announcement, once, and never a natural 1', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'claim', crawlerId: 'wren', by: 'p1' }, { type: 'request-roll', crawlerId: 'wren', label: 'Charm the guard', expr: '1d20+3', difficulty: 12 }));
+  const r = s.rolls[0];
+  ({ state: s } = run(s, { type: 'roll-result', rollId: r.id, values: [1], by: 'p1' }));
+  assert.match(reduce(s, idx, { type: 'reroll', rollId: r.id, by: 'p1' }).error, /natural 1/);
+  ({ state: s } = run(s, { type: 'request-roll', crawlerId: 'wren', label: 'Again', expr: '1d20+3', difficulty: 12 }));
+  const r2 = s.rolls.at(-1);
+  ({ state: s } = run(s, { type: 'roll-result', rollId: r2.id, values: [5], by: 'p1' }, { type: 'reroll', rollId: r2.id, by: 'p1' }));
+  assert.equal(s.crawlers.wren.favor, 1, 'Wren had 2');
+  assert.equal(s.rolls.find((x) => x.id === r2.id).status, 'waiting');
+  ({ state: s } = run(s, { type: 'roll-result', rollId: r2.id, values: [6], by: 'p1' }));
+  assert.match(reduce(s, idx, { type: 'reroll', rollId: r2.id, by: 'p1' }).error, /one reroll/);
+  ({ state: s } = run(s, { type: 'announce-roll', rollId: r2.id }));
+  assert.match(reduce(s, idx, { type: 'reroll', rollId: r2.id, by: 'p1' }).error, /too late/);
+});
+
+test('mob attacks are Evade checks by the crawler; a failed Evade gets hit by GM-rolled damage', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'claim', crawlerId: 'theo', by: 'p1' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins-cart' }));
+  const [cart] = monstersOf(s, 'cart');
+  ({ state: s } = run(s, { type: 'declare', attackerId: cart, attack: 0, targetId: 'c:theo' }, { type: 'phase-next' }));
+  const inc = s.encounter.attacks[0];
+  assert.equal(inc.difficulty, 13);
+  assert.equal(publicView(s, idx, pack).encounter.attacks[0].difficulty, undefined, 'players never see the number');
+  ({ state: s } = run(s, { type: 'evade', incomingId: inc.id, by: 'p1' }));
+  assert.equal(s.crawlers.theo.actions, 1, 'Evade costs an action');
+  const ev = s.rolls[0];
+  assert.equal(ev.purpose, 'evade');
+  assert.equal(ev.expr, '1d20+3');
+  ({ state: s } = run(s, { type: 'roll-result', rollId: ev.id, values: [2], by: 'p1' }));
+  assert.equal(s.rolls[0].degree, 'fail', '5 vs 13');
+  // the GM can override the result (here: the table agrees it was worse)
+  ({ state: s } = run(s, { type: 'announce-roll', rollId: ev.id, degree: 'major', final: true }));
+  assert.equal(s.encounter.attacks[0].status, 'hit');
+  assert.equal(s.encounter.attacks[0].extra, 1, 'major fail: + floor damage');
+  ({ state: s } = run(s, { type: 'phase-next' }, { type: 'mob-damage', incomingId: inc.id }));
+  const dmg = s.rolls.find((r) => r.purpose === 'damage');
+  assert.equal(dmg.crawlerId, null, 'the GM rolls mob damage');
+  ({ state: s } = run(s, { type: 'roll-result', rollId: dmg.id, values: [3] }));
+  const p = damagePreview(s, idx, s.rolls.find((r) => r.id === dmg.id));
+  assert.equal(p.loss, 6, '3 + 2 + 1 = 6 → three slots of 2');
+  ({ state: s } = run(s, { type: 'apply-damage', rollId: dmg.id, amount: p.loss }, { type: 'encounter-end' }));
+  assert.equal(s.crawlers.theo.hp, 14);
+  assert.ok(s.crawlers.theo.effects.some((e) => e.name === 'Minor Injury'), 'injury lands after the fight');
+  assert.equal(s.crawlers.theo.actions, 2);
+});
+
+test('a great Evade gives Advantage on the next attack against that mob, used up once rolled', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'claim', crawlerId: 'theo', by: 'p1' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins-cart' }));
+  const [cart] = monstersOf(s, 'cart');
+  ({ state: s } = run(s, { type: 'declare', attackerId: cart, attack: 0, targetId: 'c:theo' }));
+  ({ state: s } = run(s, { type: 'evade', incomingId: s.encounter.attacks[0].id, by: 'p1' }));
+  ({ state: s } = run(s, { type: 'roll-result', rollId: s.rolls[0].id, values: [20], by: 'p1' }, { type: 'announce-roll', rollId: s.rolls[0].id }));
+  assert.equal(s.encounter.attacks[0].status, 'evaded');
+  assert.equal(s.crawlers.theo.effects[0].adv, 'adv');
+  ({ state: s } = run(s, { type: 'phase-set', phase: 'act' }, { type: 'submit', crawlerId: 'theo', action: { kind: 'attack', attack: 0, targetId: cart }, by: 'p1' }));
+  ({ state: s } = run(s, { type: 'resolve-queue', queueId: s.queue[0].id }));
+  assert.equal(s.rolls.find((r) => r.purpose === 'to-hit').expr, '2d20kh1+6');
+  assert.equal(s.crawlers.theo.effects.length, 0);
+});
+
+test('an area attack that is evaded still lands for half', () => {
   let s = createGame(pack);
   ({ state: s } = run(s, { type: 'encounter-start', sceneId: 'boss', encounterId: 'king' }));
-  const king = s.encounter.order.at(-1);
-  ({ state: s } = run(s, { type: 'monster-attack', attackerId: king, attack: 0, targetId: 'c:lou' }));
-  const r = s.rolls[0];
-  assert.equal(r.crawlerId, null);
-  assert.equal(r.expr, toHitExpr(idx, pack.monsters[3].attacks[0]));
+  const [king] = monstersOf(s, 'escalator-king');
+  ({ state: s } = run(s, { type: 'declare', attackerId: king, attack: 1, targetIds: ['c:rosa', 'c:lou'] }));
+  assert.equal(s.encounter.attacks.length, 2);
+  const inc = s.encounter.attacks[0];
+  ({ state: s } = run(s, { type: 'evade', incomingId: inc.id }));
+  ({ state: s } = run(s, { type: 'roll-result', rollId: s.rolls[0].id, values: [15] }, { type: 'announce-roll', rollId: s.rolls[0].id }));
+  assert.equal(s.encounter.attacks[0].status, 'hit');
+  ({ state: s } = run(s, { type: 'mob-damage', incomingId: inc.id }));
+  const dmg = s.rolls.find((r) => r.purpose === 'damage');
+  ({ state: s } = run(s, { type: 'roll-result', rollId: dmg.id, values: [6, 6] }));
+  // 12 halved to 6, minus Rosa's DR 1 = 5 → one slot of 3
+  assert.equal(damagePreview(s, idx, s.rolls.find((r) => r.id === dmg.id)).loss, 3);
+});
+
+test('a mob with Disadvantage gives a free Evade; failing it allows a paid second try', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }));
+  const [g1] = monstersOf(s, 'pretzel-goblin');
+  ({ state: s } = run(s, { type: 'declare', attackerId: g1, attack: 0, targetId: 'c:rosa', adv: 'dis' }));
+  const inc = s.encounter.attacks[0];
+  assert.equal(inc.difficulty, 6, '11 − 5');
+  ({ state: s } = run(s, { type: 'evade', incomingId: inc.id, by: 'p1' }));
+  assert.equal(s.crawlers.rosa.actions, 2, 'the first try is free');
+  ({ state: s } = run(s, { type: 'roll-result', rollId: s.rolls[0].id, values: [2], by: 'p1' }, { type: 'announce-roll', rollId: s.rolls[0].id, final: true }));
+  assert.equal(publicView(s, idx, pack).encounter.attacks[0].retry, true);
+  ({ state: s } = run(s, { type: 'evade', incomingId: inc.id, by: 'p1' }));
+  assert.equal(s.crawlers.rosa.actions, 1);
+  assert.match(reduce(s, idx, { type: 'evade', incomingId: inc.id, by: 'p1' }).error, /too late/);
+});
+
+test('going to 0 health starts the dying countdown; healing stops it', () => {
+  let s = createGame(pack);
   let fx;
-  ({ state: s } = run(s, { type: 'roll-result', rollId: r.id, values: [3] }));
-  ({ state: s, fx } = run(s, { type: 'decide-hit', rollId: r.id, hit: false }));
-  assert.equal(fx[0].kind, 'miss');
-  assert.equal(s.rolls.filter((x) => x.status === 'waiting').length, 0);
+  ({ state: s } = run(s, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }));
+  ({ state: s, fx } = run(s, { type: 'hp', targetId: 'c:lou', delta: -100 }));
+  assert.equal(fx.find((f) => f.kind === 'down').rounds, 2, 'Lou’s CON mod');
+  assert.equal(publicView(s, idx, pack).crawlers.find((c) => c.id === 'lou').dying, 2);
+  assert.match(reduce(s, idx, { type: 'submit', crawlerId: 'lou', action: { kind: 'other', text: 'I crawl away' } }).error, /0 health/);
+  ({ state: s } = run(s, { type: 'phase-set', phase: 'cleanup' }));
+  assert.equal(s.crawlers.lou.effects[0].rounds, 1);
+  ({ state: s, fx } = run(s, { type: 'hp', targetId: 'c:lou', delta: -2 }));
+  assert.ok(fx.some((f) => f.kind === 'dead'), 'damage while dying takes a round off');
+  ({ state: s } = run(s, { type: 'hp', targetId: 'c:lou', delta: 4 }));
+  assert.equal(s.crawlers.lou.effects.length, 0);
+});
+
+test('injuries take off from checks; rests clear them, heal by slots and use up the clock', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'effect-add', targetId: 'c:rosa', effectId: 'minor-injury' }));
+  assert.equal(publicView(s, idx, pack).crawlers[0].attacks[0].toHit, '1d20+3', 'injury: −2 to checks');
+  ({ state: s } = run(s, { type: 'hp', targetId: 'c:rosa', delta: -15 }, { type: 'mana', crawlerId: 'rosa', delta: -3 }));
+  ({ state: s } = run(s, { type: 'rest', kind: 'short' }));
+  assert.equal(s.crawlers.rosa.hp, 30, '15 + 5 slots of 3, capped');
+  assert.equal(s.crawlers.rosa.mana, 1, 'half of INT 3, rounded down');
+  assert.equal(s.crawlers.rosa.effects.length, 0);
+  assert.equal(s.clock.hoursLeft, 148);
+});
+
+test('the same non-stacking effect only lands once', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'effect-add', targetId: 'c:rosa', effectId: 'stunned' }));
+  assert.match(reduce(s, idx, { type: 'effect-add', targetId: 'c:rosa', effectId: 'stunned' }).error, /doesn't stack/);
+  ({ state: s } = run(s, { type: 'effect-add', targetId: 'c:rosa', effectId: 'bleeding' }, { type: 'effect-add', targetId: 'c:rosa', effectId: 'bleeding' }));
+  assert.equal(s.crawlers.rosa.effects.length, 3);
+});
+
+test('the floor clock counts down and a new floor resets it', () => {
+  let s = createGame(pack);
+  assert.deepEqual(s.clock, { floor: 1, hoursLeft: 150 });
+  ({ state: s } = run(s, { type: 'clock', advance: 10 }));
+  assert.equal(s.clock.hoursLeft, 140);
+  ({ state: s } = run(s, { type: 'clock', floor: 2 }));
+  assert.deepEqual(s.clock, { floor: 2, hoursLeft: 180 });
 });
 
 test('loot boxes wait on the phone until the player opens them', () => {
@@ -162,7 +353,7 @@ test('health never goes below 0 or above max', () => {
   ({ state: s } = run(s, { type: 'hp', targetId: 'c:wren', delta: -100 }));
   assert.equal(s.crawlers.wren.hp, 0);
   ({ state: s } = run(s, { type: 'hp', targetId: 'c:wren', delta: 100 }));
-  assert.equal(s.crawlers.wren.hp, 14);
+  assert.equal(s.crawlers.wren.hp, 20);
 });
 
 test('achievements go to every crawler picked', () => {
@@ -183,7 +374,8 @@ test('the public view hides GM notes, read-aloud text and monster numbers', () =
   assert.ok(!text.includes('Cowards'), 'monster GM notes stay private');
   assert.ok(!text.includes('shortcut through the kitchens'), 'NPC GM notes stay private');
   assert.ok(!text.includes('Plastic trays'), 'read-aloud text stays with the GM');
-  assert.ok(!text.includes('"toHit":4'), 'monster attack numbers stay private');
+  assert.ok(!text.includes('"difficulty"'), 'monster attack numbers stay private');
+  assert.ok(!text.includes('"evade":11'), 'monster Evade scores stay private');
   const goblin = view.encounter.monsters[0];
   assert.equal(goblin.hpPct, 1);
   assert.equal(goblin.hp, undefined);

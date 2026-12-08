@@ -4,14 +4,23 @@
   "title": "Demo Floor: The Haunted Food Court",
   "about": "Made-up sample adventure for trying the app. Real adventures live in the private content folder.",
   "rules": {
-    "attackDie": "1d20",
-    "subtractDR": true,
-    "notes": "Demo rules: the GM decides hit or miss; damage is reduced by the target's armor."
+    "statMods": true,
+    "healthSlotIsConMod": true,
+    "notes": "Demo rules follow the app's built-in defaults: d20 + modifiers against a Difficulty, two actions a round, health in slots."
   },
   "tiers": {
-    "bronze": { "label": "Bronze", "color": "#c98a4b" },
-    "silver": { "label": "Silver", "color": "#c9d1d9" },
-    "gold": { "label": "Gold", "color": "#f2c94c" }
+    "bronze": {
+      "label": "Bronze",
+      "color": "#c98a4b"
+    },
+    "silver": {
+      "label": "Silver",
+      "color": "#c9d1d9"
+    },
+    "gold": {
+      "label": "Gold",
+      "color": "#f2c94c"
+    }
   },
   "crawlers": [
     {
@@ -26,28 +35,76 @@
       "portrait": "img/rosa.svg",
       "blurb": "Retired school bus driver. Has seen worse than this. Probably.",
       "stats": {
-        "str": { "enhanced": 5, "unenhanced": 5, "mod": 2 },
-        "int": { "enhanced": 3, "unenhanced": 3, "mod": 1 },
-        "con": { "enhanced": 6, "unenhanced": 6, "mod": 3 },
-        "dex": { "enhanced": 3, "unenhanced": 3, "mod": 1 },
-        "cha": { "enhanced": 4, "unenhanced": 4, "mod": 2 }
+        "str": {
+          "enhanced": 5,
+          "unenhanced": 5,
+          "mod": 2
+        },
+        "int": {
+          "enhanced": 3,
+          "unenhanced": 3,
+          "mod": 2
+        },
+        "con": {
+          "enhanced": 6,
+          "unenhanced": 6,
+          "mod": 3
+        },
+        "dex": {
+          "enhanced": 3,
+          "unenhanced": 3,
+          "mod": 2
+        },
+        "cha": {
+          "enhanced": 4,
+          "unenhanced": 4,
+          "mod": 2
+        }
       },
-      "health": { "max": 24, "boxes": 10 },
-      "evade": 1,
+      "health": {
+        "max": 30,
+        "boxes": 10
+      },
+      "evade": 2,
       "armor": 1,
       "move": 20,
       "step": 10,
       "aiFavor": 1,
       "size": "Medium (4)",
-      "mana": { "max": 2 },
+      "mana": {
+        "max": 3
+      },
       "attacks": [
-        { "name": "Tire iron", "rank": 3, "statMod": 2, "damage": "1d8+2", "effects": "Bludgeoning damage" },
-        { "name": "Unarmed", "rank": 2, "statMod": 2, "damage": "1d4+2", "effects": "Bludgeoning damage" }
+        {
+          "name": "Tire iron",
+          "rank": 3,
+          "statMod": 2,
+          "damage": "1d8+2",
+          "effects": "Bludgeoning damage"
+        },
+        {
+          "name": "Unarmed",
+          "rank": 2,
+          "statMod": 2,
+          "damage": "1d4+2",
+          "effects": "Bludgeoning damage"
+        }
       ],
       "inventory": [
-        { "itemId": "tire-iron", "qty": 1, "equipped": true },
-        { "itemId": "bus-jacket", "qty": 1, "equipped": true },
-        { "itemId": "smoothie", "qty": 1 }
+        {
+          "itemId": "tire-iron",
+          "qty": 1,
+          "equipped": true
+        },
+        {
+          "itemId": "bus-jacket",
+          "qty": 1,
+          "equipped": true
+        },
+        {
+          "itemId": "smoothie",
+          "qty": 1
+        }
       ]
     },
     {
@@ -62,28 +119,75 @@
       "portrait": "img/theo.svg",
       "blurb": "College barista. Fast hands, faster mouth.",
       "stats": {
-        "str": { "enhanced": 3, "unenhanced": 3, "mod": 1 },
-        "int": { "enhanced": 4, "unenhanced": 4, "mod": 2 },
-        "con": { "enhanced": 3, "unenhanced": 3, "mod": 1 },
-        "dex": { "enhanced": 6, "unenhanced": 6, "mod": 3 },
-        "cha": { "enhanced": 4, "unenhanced": 4, "mod": 2 }
+        "str": {
+          "enhanced": 3,
+          "unenhanced": 3,
+          "mod": 2
+        },
+        "int": {
+          "enhanced": 4,
+          "unenhanced": 4,
+          "mod": 2
+        },
+        "con": {
+          "enhanced": 3,
+          "unenhanced": 3,
+          "mod": 2
+        },
+        "dex": {
+          "enhanced": 6,
+          "unenhanced": 6,
+          "mod": 3
+        },
+        "cha": {
+          "enhanced": 4,
+          "unenhanced": 4,
+          "mod": 2
+        }
       },
-      "health": { "max": 16, "boxes": 10 },
+      "health": {
+        "max": 20,
+        "boxes": 10
+      },
       "evade": 3,
       "armor": 0,
       "move": 25,
       "step": 10,
       "aiFavor": 1,
       "size": "Medium (4)",
-      "mana": { "max": 4 },
+      "mana": {
+        "max": 4
+      },
       "attacks": [
-        { "name": "Thrown mugs", "rank": 3, "statMod": 3, "damage": "1d6+1", "effects": "Range 30 ft. Breaks on a natural 1." },
-        { "name": "Espresso tamper", "rank": 2, "statMod": 1, "damage": "1d4+1", "effects": "Bludgeoning damage" }
+        {
+          "name": "Thrown mugs",
+          "rank": 3,
+          "statMod": 3,
+          "damage": "1d6+1",
+          "effects": "Range 30 ft. Breaks on a natural 1."
+        },
+        {
+          "name": "Espresso tamper",
+          "rank": 2,
+          "statMod": 2,
+          "damage": "1d4+2",
+          "effects": "Bludgeoning damage"
+        }
       ],
       "inventory": [
-        { "itemId": "mug", "qty": 6, "equipped": true },
-        { "itemId": "tamper", "qty": 1 },
-        { "itemId": "smoothie", "qty": 2 }
+        {
+          "itemId": "mug",
+          "qty": 6,
+          "equipped": true
+        },
+        {
+          "itemId": "tamper",
+          "qty": 1
+        },
+        {
+          "itemId": "smoothie",
+          "qty": 2
+        }
       ]
     },
     {
@@ -98,26 +202,65 @@
       "portrait": "img/lou.svg",
       "blurb": "Mall security, night shift. Finally, a night with some action.",
       "stats": {
-        "str": { "enhanced": 6, "unenhanced": 6, "mod": 3 },
-        "int": { "enhanced": 2, "unenhanced": 2, "mod": 1 },
-        "con": { "enhanced": 5, "unenhanced": 5, "mod": 2 },
-        "dex": { "enhanced": 3, "unenhanced": 3, "mod": 1 },
-        "cha": { "enhanced": 3, "unenhanced": 3, "mod": 1 }
+        "str": {
+          "enhanced": 6,
+          "unenhanced": 6,
+          "mod": 3
+        },
+        "int": {
+          "enhanced": 2,
+          "unenhanced": 2,
+          "mod": 1
+        },
+        "con": {
+          "enhanced": 5,
+          "unenhanced": 5,
+          "mod": 2
+        },
+        "dex": {
+          "enhanced": 3,
+          "unenhanced": 3,
+          "mod": 2
+        },
+        "cha": {
+          "enhanced": 3,
+          "unenhanced": 3,
+          "mod": 2
+        }
       },
-      "health": { "max": 22, "boxes": 10 },
-      "evade": 1,
+      "health": {
+        "max": 20,
+        "boxes": 10
+      },
+      "evade": 2,
       "armor": 2,
       "move": 20,
       "step": 10,
       "aiFavor": 1,
       "size": "Medium (4)",
-      "mana": { "max": 1 },
+      "mana": {
+        "max": 2
+      },
       "attacks": [
-        { "name": "Heavy flashlight", "rank": 3, "statMod": 3, "damage": "1d6+3", "effects": "Can blind a target for one turn instead of dealing damage" }
+        {
+          "name": "Heavy flashlight",
+          "rank": 3,
+          "statMod": 3,
+          "damage": "1d6+3",
+          "effects": "Can blind a target for one turn instead of dealing damage"
+        }
       ],
       "inventory": [
-        { "itemId": "flashlight", "qty": 1, "equipped": true },
-        { "itemId": "security-vest", "qty": 1, "equipped": true }
+        {
+          "itemId": "flashlight",
+          "qty": 1,
+          "equipped": true
+        },
+        {
+          "itemId": "security-vest",
+          "qty": 1,
+          "equipped": true
+        }
       ]
     },
     {
@@ -132,45 +275,184 @@
       "portrait": "img/wren.svg",
       "blurb": "Kids' party magician. Every trick is a weapon if you're brave enough.",
       "stats": {
-        "str": { "enhanced": 2, "unenhanced": 2, "mod": 1 },
-        "int": { "enhanced": 5, "unenhanced": 5, "mod": 2 },
-        "con": { "enhanced": 3, "unenhanced": 3, "mod": 1 },
-        "dex": { "enhanced": 4, "unenhanced": 4, "mod": 2 },
-        "cha": { "enhanced": 6, "unenhanced": 6, "mod": 3 }
+        "str": {
+          "enhanced": 2,
+          "unenhanced": 2,
+          "mod": 1
+        },
+        "int": {
+          "enhanced": 5,
+          "unenhanced": 5,
+          "mod": 2
+        },
+        "con": {
+          "enhanced": 3,
+          "unenhanced": 3,
+          "mod": 2
+        },
+        "dex": {
+          "enhanced": 4,
+          "unenhanced": 4,
+          "mod": 2
+        },
+        "cha": {
+          "enhanced": 6,
+          "unenhanced": 6,
+          "mod": 3
+        }
       },
-      "health": { "max": 14, "boxes": 10 },
+      "health": {
+        "max": 20,
+        "boxes": 10
+      },
       "evade": 2,
       "armor": 0,
       "move": 20,
       "step": 10,
       "aiFavor": 2,
       "size": "Medium (4)",
-      "mana": { "max": 6 },
+      "mana": {
+        "max": 5
+      },
       "attacks": [
-        { "name": "Razor playing cards", "rank": 3, "statMod": 2, "damage": "1d4+2", "effects": "Range 20 ft" },
-        { "name": "Trick cane", "rank": 2, "statMod": 1, "damage": "1d6", "effects": "Bludgeoning damage" }
+        {
+          "name": "Razor playing cards",
+          "rank": 3,
+          "statMod": 2,
+          "damage": "1d4+2",
+          "effects": "Range 20 ft"
+        },
+        {
+          "name": "Trick cane",
+          "rank": 2,
+          "statMod": 1,
+          "damage": "1d6",
+          "effects": "Bludgeoning damage"
+        }
       ],
       "inventory": [
-        { "itemId": "cards", "qty": 1, "equipped": true },
-        { "itemId": "cane", "qty": 1 },
-        { "itemId": "smoke-bomb", "qty": 2 }
+        {
+          "itemId": "cards",
+          "qty": 1,
+          "equipped": true
+        },
+        {
+          "itemId": "cane",
+          "qty": 1
+        },
+        {
+          "itemId": "smoke-bomb",
+          "qty": 2
+        }
       ]
     }
   ],
   "items": [
-    { "id": "tire-iron", "name": "Tire iron", "kind": "weapon", "icon": "🔧", "equippable": true, "text": "Heavy, dependable, slightly rusty." },
-    { "id": "bus-jacket", "name": "Driver's jacket", "kind": "armor", "icon": "🧥", "equippable": true, "text": "+1 armor. Thirty years of reflective tape." },
-    { "id": "mug", "name": "Ceramic mug", "kind": "weapon", "icon": "☕", "equippable": true, "text": "Says WORLD'S OKAYEST BARISTA. Throwable." },
-    { "id": "tamper", "name": "Espresso tamper", "kind": "weapon", "icon": "🔨", "equippable": true, "text": "Surprisingly dense." },
-    { "id": "flashlight", "name": "Heavy flashlight", "kind": "weapon", "icon": "🔦", "equippable": true, "text": "Four D-cells of justice." },
-    { "id": "security-vest", "name": "Security vest", "kind": "armor", "icon": "🦺", "equippable": true, "text": "+2 armor. Says SECURITY on the back, in case anyone forgets." },
-    { "id": "cards", "name": "Razor playing cards", "kind": "weapon", "icon": "🃏", "equippable": true, "text": "Pick a card. Any card. Now duck." },
-    { "id": "cane", "name": "Trick cane", "kind": "weapon", "icon": "🦯", "equippable": true, "text": "Turns into a bouquet once per day. Not useful." },
-    { "id": "smoothie", "name": "Smoothie of Mending", "kind": "consumable", "icon": "🥤", "usable": true, "rarity": "common", "text": "Heals 1d6+2. Tastes like kale and regret." },
-    { "id": "smoke-bomb", "name": "Smoke bomb", "kind": "consumable", "icon": "💨", "usable": true, "text": "Everyone nearby can't see for one round." },
-    { "id": "foam-finger", "name": "Foam Finger of Smiting", "kind": "weapon", "icon": "☝️", "equippable": true, "rarity": "rare", "text": "1d8+2. Crowd goes wild on a hit." },
-    { "id": "gift-card", "name": "Gift card (balance unknown)", "kind": "misc", "icon": "💳", "text": "Could be $0.14. Could be everything." },
-    { "id": "pretzel-salt", "name": "Cursed pretzel salt", "kind": "consumable", "icon": "🧂", "usable": true, "text": "Throw it to make a goblin sneeze for a round." }
+    {
+      "id": "tire-iron",
+      "name": "Tire iron",
+      "kind": "weapon",
+      "icon": "🔧",
+      "equippable": true,
+      "text": "Heavy, dependable, slightly rusty."
+    },
+    {
+      "id": "bus-jacket",
+      "name": "Driver's jacket",
+      "kind": "armor",
+      "icon": "🧥",
+      "equippable": true,
+      "text": "+1 armor. Thirty years of reflective tape."
+    },
+    {
+      "id": "mug",
+      "name": "Ceramic mug",
+      "kind": "weapon",
+      "icon": "☕",
+      "equippable": true,
+      "text": "Says WORLD'S OKAYEST BARISTA. Throwable."
+    },
+    {
+      "id": "tamper",
+      "name": "Espresso tamper",
+      "kind": "weapon",
+      "icon": "🔨",
+      "equippable": true,
+      "text": "Surprisingly dense."
+    },
+    {
+      "id": "flashlight",
+      "name": "Heavy flashlight",
+      "kind": "weapon",
+      "icon": "🔦",
+      "equippable": true,
+      "text": "Four D-cells of justice."
+    },
+    {
+      "id": "security-vest",
+      "name": "Security vest",
+      "kind": "armor",
+      "icon": "🦺",
+      "equippable": true,
+      "text": "+2 armor. Says SECURITY on the back, in case anyone forgets."
+    },
+    {
+      "id": "cards",
+      "name": "Razor playing cards",
+      "kind": "weapon",
+      "icon": "🃏",
+      "equippable": true,
+      "text": "Pick a card. Any card. Now duck."
+    },
+    {
+      "id": "cane",
+      "name": "Trick cane",
+      "kind": "weapon",
+      "icon": "🦯",
+      "equippable": true,
+      "text": "Turns into a bouquet once per day. Not useful."
+    },
+    {
+      "id": "smoothie",
+      "name": "Smoothie of Mending",
+      "kind": "consumable",
+      "icon": "🥤",
+      "usable": true,
+      "rarity": "common",
+      "text": "Heals 1d6+2. Tastes like kale and regret."
+    },
+    {
+      "id": "smoke-bomb",
+      "name": "Smoke bomb",
+      "kind": "consumable",
+      "icon": "💨",
+      "usable": true,
+      "text": "Everyone nearby can't see for one round."
+    },
+    {
+      "id": "foam-finger",
+      "name": "Foam Finger of Smiting",
+      "kind": "weapon",
+      "icon": "☝️",
+      "equippable": true,
+      "rarity": "rare",
+      "text": "1d8+2. Crowd goes wild on a hit."
+    },
+    {
+      "id": "gift-card",
+      "name": "Gift card (balance unknown)",
+      "kind": "misc",
+      "icon": "💳",
+      "text": "Could be $0.14. Could be everything."
+    },
+    {
+      "id": "pretzel-salt",
+      "name": "Cursed pretzel salt",
+      "kind": "consumable",
+      "icon": "🧂",
+      "usable": true,
+      "text": "Throw it to make a goblin sneeze for a round."
+    }
   ],
   "monsters": [
     {
@@ -180,12 +462,26 @@
       "description": "Small, salty, and very twisted.",
       "gmNotes": "Cowards. They flee when one of them goes down.",
       "level": 1,
-      "health": { "max": 6 },
-      "evade": 2,
+      "health": {
+        "max": 6,
+        "boxes": 3
+      },
+      "evade": 12,
       "dr": 0,
       "attacks": [
-        { "name": "Salt fling", "toHit": 3, "damage": "1d4", "effects": "Stings the eyes" },
-        { "name": "Twisty bite", "toHit": 2, "damage": "1d6" }
+        {
+          "name": "Salt fling",
+          "difficulty": 11,
+          "damage": "1d4",
+          "type": "slashing",
+          "effects": "Stings the eyes"
+        },
+        {
+          "name": "Twisty bite",
+          "difficulty": 12,
+          "damage": "1d6",
+          "type": "piercing"
+        }
       ]
     },
     {
@@ -195,10 +491,21 @@
       "description": "One wheel squeaks. The squeak is screaming.",
       "gmNotes": "Charges in straight lines. Can't turn in the same round it charges.",
       "level": 2,
-      "health": { "max": 14 },
-      "evade": 1,
+      "health": {
+        "max": 16,
+        "boxes": 4
+      },
+      "evade": 11,
       "dr": 1,
-      "attacks": [{ "name": "Ram", "toHit": 4, "damage": "1d6+2", "effects": "Knocks the target prone" }]
+      "attacks": [
+        {
+          "name": "Ram",
+          "difficulty": 13,
+          "damage": "1d6+2",
+          "type": "bludgeoning",
+          "effects": "Knocks the target down"
+        }
+      ]
     },
     {
       "id": "pigeon",
@@ -206,10 +513,20 @@
       "portrait": "img/pigeon.svg",
       "description": "It has been eating cinnamon rolls off the floor for years. It has no fear.",
       "level": 1,
-      "health": { "max": 3 },
-      "evade": 4,
+      "health": {
+        "max": 2,
+        "boxes": 2
+      },
+      "evade": 14,
       "dr": 0,
-      "attacks": [{ "name": "Peck", "toHit": 2, "damage": "1d2" }]
+      "attacks": [
+        {
+          "name": "Peck",
+          "difficulty": 10,
+          "damage": "1d2",
+          "type": "piercing"
+        }
+      ]
     },
     {
       "id": "escalator-king",
@@ -218,13 +535,31 @@
       "description": "Rises forever. Never arrives.",
       "gmNotes": "Phase 2 at half health: the escalator reverses and everyone on it slides toward him.",
       "level": 4,
-      "health": { "max": 40 },
-      "evade": 3,
+      "health": {
+        "max": 40,
+        "boxes": 10
+      },
+      "evade": 13,
       "dr": 2,
-      "boss": { "title": "Floor Boss", "intro": "He rules the space between floors. Mind the gap." },
+      "boss": {
+        "title": "Floor Boss",
+        "intro": "He rules the space between floors. Mind the gap."
+      },
       "attacks": [
-        { "name": "Handrail lash", "toHit": 5, "damage": "1d8+3" },
-        { "name": "Step crush", "toHit": 4, "damage": "2d6", "effects": "Hits everyone standing on the stairs" }
+        {
+          "name": "Handrail lash",
+          "difficulty": 14,
+          "damage": "1d8+3",
+          "type": "bludgeoning"
+        },
+        {
+          "name": "Step crush",
+          "difficulty": 13,
+          "damage": "2d6",
+          "type": "bludgeoning",
+          "area": true,
+          "effects": "Area: hits everyone on the stairs. A good Evade halves it."
+        }
       ]
     }
   ],
@@ -273,11 +608,44 @@
         "Gary is friendly and will warn them about the goblins if asked.",
         "The cart joins the fight on round 2, crashing out of the pizza place."
       ],
-      "npcs": ["gary"],
+      "npcs": [
+        "gary"
+      ],
       "encounters": [
-        { "id": "goblins", "label": "Pretzel Goblins!", "monsters": [{ "monsterId": "pretzel-goblin", "count": 3 }] },
-        { "id": "goblins-cart", "label": "Pretzels and a cart", "monsters": [{ "monsterId": "pretzel-goblin", "count": 3 }, { "monsterId": "cart", "count": 1 }] },
-        { "id": "pigeons", "label": "Pigeon swarm", "monsters": [{ "monsterId": "pigeon", "count": 5 }] }
+        {
+          "id": "goblins",
+          "label": "Pretzel Goblins!",
+          "monsters": [
+            {
+              "monsterId": "pretzel-goblin",
+              "count": 3
+            }
+          ]
+        },
+        {
+          "id": "goblins-cart",
+          "label": "Pretzels and a cart",
+          "monsters": [
+            {
+              "monsterId": "pretzel-goblin",
+              "count": 3
+            },
+            {
+              "monsterId": "cart",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "id": "pigeons",
+          "label": "Pigeon swarm",
+          "monsters": [
+            {
+              "monsterId": "pigeon",
+              "count": 5
+            }
+          ]
+        }
       ]
     },
     {
@@ -285,29 +653,231 @@
       "title": "Boss: The Escalator King",
       "subtitle": "Mind the gap.",
       "image": "img/scene-boss.svg",
-      "readAloud": ["The central escalator groans and twists into a staircase that never ends. At the top, something made of steps and handrails rises to meet you."],
-      "gmNotes": ["Use the Boss intro button before the first round. Give out the Gold box when he falls."],
+      "readAloud": [
+        "The central escalator groans and twists into a staircase that never ends. At the top, something made of steps and handrails rises to meet you."
+      ],
+      "gmNotes": [
+        "Use the Boss intro button before the first round. Give out the Gold box when he falls."
+      ],
       "npcs": [],
-      "encounters": [{ "id": "king", "label": "The Escalator King", "monsters": [{ "monsterId": "escalator-king", "count": 1 }] }]
+      "encounters": [
+        {
+          "id": "king",
+          "label": "The Escalator King",
+          "monsters": [
+            {
+              "monsterId": "escalator-king",
+              "count": 1
+            }
+          ]
+        }
+      ]
     }
   ],
   "announcements": [
-    { "id": "welcome", "title": "Welcome, crawlers!", "text": "Congratulations! You have been selected for an exciting new career in survival. Your mall is now a dungeon. Ratings are everything. Don't be boring." },
-    { "id": "collapse", "title": "Floor update", "text": "This floor will collapse in 30 minutes. Crawlers still on the floor when it collapses will be politely deleted." },
-    { "id": "boss-down", "title": "Boss defeated!", "text": "The Escalator King has been dethroned. Viewers are going absolutely feral. Loot has been distributed. Please stop hugging the handrail." }
+    {
+      "id": "welcome",
+      "title": "Welcome, crawlers!",
+      "text": "Congratulations! You have been selected for an exciting new career in survival. Your mall is now a dungeon. Ratings are everything. Don't be boring."
+    },
+    {
+      "id": "collapse",
+      "title": "Floor update",
+      "text": "This floor will collapse in 30 minutes. Crawlers still on the floor when it collapses will be politely deleted."
+    },
+    {
+      "id": "boss-down",
+      "title": "Boss defeated!",
+      "text": "The Escalator King has been dethroned. Viewers are going absolutely feral. Loot has been distributed. Please stop hugging the handrail."
+    }
   ],
   "achievements": [
-    { "id": "first-blood", "title": "First Blood!", "text": "You killed your first monster. It had a family. Kidding! It was a pretzel.", "reward": "Bronze box" },
-    { "id": "clean-up", "title": "Clean-up on Aisle You", "text": "You were hit by a shopping cart. Your insurance won't cover this.", "reward": "" },
-    { "id": "snack-attack", "title": "Snack Attack", "text": "You ate something you found on the floor of a haunted food court. Bold.", "reward": "+1 Constitution (just kidding)" },
-    { "id": "smooth-talker", "title": "Smooth Talker", "text": "You convinced someone to help you without stabbing them. Diplomacy! How quaint.", "reward": "Silver box" },
-    { "id": "crowd-pleaser", "title": "Crowd Pleaser", "text": "The viewers loved that. Do it again. No, really, do it again.", "reward": "" },
-    { "id": "natural-disaster", "title": "Natural Disaster", "text": "You rolled a 1 at the worst possible moment. The audience thanks you.", "reward": "" },
-    { "id": "boss-slayer", "title": "Floor Boss Slayer", "text": "You defeated a floor boss. Please collect your prize and your dignity.", "reward": "Gold box" }
+    {
+      "id": "first-blood",
+      "title": "First Blood!",
+      "text": "You killed your first monster. It had a family. Kidding! It was a pretzel.",
+      "reward": "Bronze box"
+    },
+    {
+      "id": "clean-up",
+      "title": "Clean-up on Aisle You",
+      "text": "You were hit by a shopping cart. Your insurance won't cover this.",
+      "reward": ""
+    },
+    {
+      "id": "snack-attack",
+      "title": "Snack Attack",
+      "text": "You ate something you found on the floor of a haunted food court. Bold.",
+      "reward": "+1 Constitution (just kidding)"
+    },
+    {
+      "id": "smooth-talker",
+      "title": "Smooth Talker",
+      "text": "You convinced someone to help you without stabbing them. Diplomacy! How quaint.",
+      "reward": "Silver box"
+    },
+    {
+      "id": "crowd-pleaser",
+      "title": "Crowd Pleaser",
+      "text": "The viewers loved that. Do it again. No, really, do it again.",
+      "reward": ""
+    },
+    {
+      "id": "natural-disaster",
+      "title": "Natural Disaster",
+      "text": "You rolled a 1 at the worst possible moment. The audience thanks you.",
+      "reward": ""
+    },
+    {
+      "id": "boss-slayer",
+      "title": "Floor Boss Slayer",
+      "text": "You defeated a floor boss. Please collect your prize and your dignity.",
+      "reward": "Gold box"
+    }
   ],
   "lootBoxes": [
-    { "id": "bronze-snack", "name": "Bronze Snack Box", "tier": "bronze", "items": [{ "itemId": "smoothie", "qty": 2 }, { "itemId": "pretzel-salt", "qty": 1 }] },
-    { "id": "silver-kiosk", "name": "Silver Kiosk Box", "tier": "silver", "items": [{ "itemId": "gift-card", "qty": 1 }, { "itemId": "smoke-bomb", "qty": 1 }] },
-    { "id": "gold-boss", "name": "Gold Boss Box", "tier": "gold", "items": [{ "itemId": "foam-finger", "qty": 1 }, { "itemId": "smoothie", "qty": 3 }] }
+    {
+      "id": "bronze-snack",
+      "name": "Bronze Snack Box",
+      "tier": "bronze",
+      "items": [
+        {
+          "itemId": "smoothie",
+          "qty": 2
+        },
+        {
+          "itemId": "pretzel-salt",
+          "qty": 1
+        }
+      ]
+    },
+    {
+      "id": "silver-kiosk",
+      "name": "Silver Kiosk Box",
+      "tier": "silver",
+      "items": [
+        {
+          "itemId": "gift-card",
+          "qty": 1
+        },
+        {
+          "itemId": "smoke-bomb",
+          "qty": 1
+        }
+      ]
+    },
+    {
+      "id": "gold-boss",
+      "name": "Gold Boss Box",
+      "tier": "gold",
+      "items": [
+        {
+          "itemId": "foam-finger",
+          "qty": 1
+        },
+        {
+          "itemId": "smoothie",
+          "qty": 3
+        }
+      ]
+    }
+  ],
+  "effects": [
+    {
+      "id": "bleeding",
+      "name": "Bleeding",
+      "kind": "debuff",
+      "roundDamage": "1d4",
+      "stackable": true,
+      "text": "Take 1d4 at the end of each round until bandaged."
+    },
+    {
+      "id": "on-fire",
+      "name": "On fire",
+      "kind": "debuff",
+      "roundDamage": "1d6+F",
+      "endsOn": "combat",
+      "text": "Take 1d6 + Floor at the end of each round. Stop, drop and roll."
+    },
+    {
+      "id": "stunned",
+      "name": "Stunned",
+      "kind": "debuff",
+      "adv": "dis",
+      "once": true,
+      "text": "Disadvantage on your next roll."
+    },
+    {
+      "id": "knocked-down",
+      "name": "Knocked down",
+      "kind": "debuff",
+      "text": "Attacks against you have Advantage. Spend your step to stand up."
+    },
+    {
+      "id": "blinded",
+      "name": "Can't see",
+      "kind": "debuff",
+      "adv": "dis",
+      "on": "attack",
+      "endsOn": "combat",
+      "text": "Disadvantage on attacks."
+    },
+    {
+      "id": "tired",
+      "name": "Tired",
+      "kind": "debuff",
+      "penalty": -1,
+      "stackable": true,
+      "endsOn": "long",
+      "text": "−1 to all checks until a long rest."
+    },
+    {
+      "id": "sugar-rush",
+      "name": "Sugar rush",
+      "kind": "buff",
+      "adv": "adv",
+      "once": true,
+      "text": "Advantage on your next roll."
+    }
+  ],
+  "reference": [
+    {
+      "id": "rolling",
+      "title": "Rolling",
+      "body": [
+        "Roll a d20 and add the bonus the app shows. Meet or beat the Difficulty and it works.",
+        "Advantage: roll two d20s and keep the higher. Disadvantage: keep the lower. Having both cancels out.",
+        "Choose each time: let your phone roll, or roll real dice and tap what they show."
+      ]
+    },
+    {
+      "id": "degrees",
+      "title": "How well did it go?",
+      "body": [
+        "Natural 20: the best possible result. On an attack, roll double damage dice.",
+        "Beat the Difficulty by 10 or more: an amazing success. On an attack, add the floor number to the damage.",
+        "Miss by 1 or 2: a near miss. A friend can spend an action to Intervene and add a d6.",
+        "Miss by 10 or more, or roll a natural 1: something goes badly wrong."
+      ]
+    },
+    {
+      "id": "round",
+      "title": "A round of combat",
+      "body": [
+        "1. The mobs say what they'll do and who they're attacking.",
+        "2. React: if something is coming for you, tap Evade (it costs an action) or take the hit.",
+        "3. The mobs' attacks land.",
+        "4. Your move: spend what's left of your two actions. Attack, use an item, or try something.",
+        "5. Clean up, then the next round starts."
+      ]
+    },
+    {
+      "id": "health",
+      "title": "Health",
+      "body": [
+        "Your health bar is ten slots. Armor takes some damage off first; damage that can't fill a whole slot is shrugged off.",
+        "At zero you're dying: someone has a few rounds to heal you."
+      ]
+    }
   ]
 }

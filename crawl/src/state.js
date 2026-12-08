@@ -2,33 +2,45 @@
 // phones only send requests ("intents"), which reduce() checks before accepting.
 // Pure: no DOM, no network. Every change returns { state, fx } where fx are show effects
 // (announcements, loot reveals, roll results…) for the TV, table and phones to play.
+//
+// A fight runs in rounds of five steps (rules.js PHASES): the GM declares what the mobs do,
+// the crawlers react (Evade checks against the attacks aimed at them), the mobs' attacks land,
+// the crawlers act (two actions each), then clean-up. The GM never rolls a d20 for a mob:
+// crawlers roll Evade against a mob's attack and Attack against a mob's Evade score.
 
 import { indexPack } from './pack.js';
-import { parseDice, scoreFaces, withMod } from './dice.js';
+import { parseDice, scoreFaces, withMod, withAdvantage, doubleDice, hasD20 } from './dice.js';
+import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER } from './rules.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
-export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'roll-result', 'equip', 'open-loot']);
+export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene']);
 
+export const SAVE_VERSION = 2;
 const MAX_LOG = 60;
 const MAX_DONE_ROLLS = 12;
+const D20_PURPOSES = new Set(['check', 'to-hit', 'evade']);
 
 export function createGame(pack) {
+  const idx = indexPack(pack);
   const crawlers = {};
   for (const c of pack.crawlers) {
     crawlers[c.id] = {
       hp: c.health.max,
       mana: c.mana?.max ?? 0,
-      buffs: [],
-      debuffs: [],
+      effects: [],
       inventory: (c.inventory || []).map((s) => ({ itemId: s.itemId, qty: s.qty ?? 1, equipped: !!s.equipped })),
       achievements: [],
       pendingLoot: [],
+      pendingInjuries: [],
       claimedBy: null,
       absent: false,
+      actions: idx.rules.actionsPerRound,
+      favor: Number(c.aiFavor) || 0,
     };
   }
+  const floor = Number(pack.startFloor ?? pack.crawlers[0]?.floor ?? 1) || 1;
   return {
-    v: 1,
+    v: SAVE_VERSION,
     packId: pack.id,
     rev: 0,
     seq: 0,
@@ -36,6 +48,7 @@ export function createGame(pack) {
     sceneId: pack.scenes?.[0]?.id ?? null,
     tv: { mode: 'lobby' },
     table: { mode: 'idle', npcId: null, line: '' },
+    clock: { floor, hoursLeft: idx.rules.floorHours?.[floor] ?? null },
     encounter: null,
     queue: [],
     rolls: [],
@@ -45,7 +58,7 @@ export function createGame(pack) {
   };
 }
 
-/** Crawler ids look like "c:rosa" inside an encounter; monsters get "m<number>". */
+/** Crawler ids look like "c:rosa" inside a fight; monsters get "m<number>". */
 export const crawlerTarget = (crawlerId) => `c:${crawlerId}`;
 
 /** Name, health and defenses of any target id ("c:rosa", "m4"), or null. */
@@ -56,42 +69,74 @@ export function describeTarget(state, idx, targetId) {
     const def = idx.crawlers.get(id);
     const live = state.crawlers[id];
     if (!def || !live) return null;
-    return { kind: 'crawler', id: targetId, crawlerId: id, name: def.name, hp: live.hp, maxHp: def.health.max, evade: def.evade ?? 0, dr: def.armor ?? 0, down: live.hp <= 0 };
+    return {
+      kind: 'crawler', id: targetId, crawlerId: id, name: def.name, hp: live.hp, maxHp: def.health.max,
+      slot: slotSize(def.health.max, def.health.boxes ?? 10), evade: def.evade ?? 0, dr: def.armor ?? 0,
+      resist: def.resist || [], immune: def.immune || [], vulnerable: def.vulnerable || [], down: live.hp <= 0,
+    };
   }
   const m = state.encounter?.monsters[targetId];
   if (!m) return null;
   const def = idx.monsters.get(m.monsterId) || {};
-  return { kind: 'monster', id: targetId, monsterId: m.monsterId, name: m.name, hp: m.hp, maxHp: m.maxHp, evade: def.evade ?? 0, dr: def.dr ?? 0, down: m.down };
+  return {
+    kind: 'monster', id: targetId, monsterId: m.monsterId, name: m.name, hp: m.hp, maxHp: m.maxHp,
+    slot: slotSize(m.maxHp, def.health?.boxes ?? 10), evade: def.evade ?? null, dr: def.dr ?? 0,
+    resist: def.resist || [], immune: def.immune || [], vulnerable: def.vulnerable || [], down: m.down,
+  };
 }
 
-/** Suggested damage to apply for a finished damage roll: total minus the target's DR (never below 0). */
-export function damageSuggestion(state, idx, roll) {
-  if (!roll?.result) return 0;
+/** Sum of check penalties (injuries etc.) on a crawler or monster. */
+export function effectPenalty(effects = []) {
+  return effects.reduce((n, e) => n + (Number(e.penalty) || 0), 0);
+}
+
+/** Advantage/Disadvantage coming from effects, for a roll of kind `on` ('attack', 'evade', 'check') against `vsId`. */
+export function effectAdvantage(effects = [], on, vsId) {
+  return effects.filter((e) => e.adv && (!e.on || e.on === on) && (!e.vsId || e.vsId === vsId)).map((e) => e.adv);
+}
+
+/** The to-hit expression shown on a crawler's sheet: attack die + rank + stat mod (+ penalties). */
+export function toHitExpr(idx, attack, penalty = 0) {
+  return withMod(idx.rules.attackDie, (attack.rank || 0) + (attack.statMod || 0) + penalty);
+}
+
+/** The Evade expression shown on a sheet: d20 + Evade (+ penalties). */
+export function evadeExpr(idx, def, penalty = 0) {
+  return withMod(idx.rules.attackDie, (def.evade ?? 0) + penalty);
+}
+
+/**
+ * What a finished damage roll would do: raw total, extras from the degree, area halving, then
+ * DR / resistances / slots. { raw, loss, lines } where loss is the health the target loses.
+ */
+export function damagePreview(state, idx, roll) {
+  if (!roll?.result) return null;
   const t = describeTarget(state, idx, roll.targetId);
-  const dr = idx.rules.subtractDR && t ? t.dr : 0;
-  return Math.max(0, roll.result.total - dr);
+  if (!t) return null;
+  const lines = [`rolled ${roll.result.total}`];
+  let amount = roll.result.total;
+  const inc = roll.incomingId ? state.encounter?.attacks.find((a) => a.id === roll.incomingId) : null;
+  if (inc?.extra) { amount += inc.extra; lines.push(`+${inc.extra} (${degreeName('major', idx.rules)}) = ${amount}`); }
+  if (inc?.double) { amount *= 2; lines.push(`doubled (${degreeName('fumble', idx.rules)}) = ${amount}`); }
+  if (inc?.area) { const n = areaDamage(amount, { evaded: inc.result === 'evaded' }); if (n !== amount) { amount = n; lines.push(`area, evaded: halved = ${amount}`); } }
+  const type = roll.attack?.type;
+  const res = healthDamage({
+    amount,
+    dr: idx.rules.subtractDR ? t.dr : 0,
+    bypassDR: !!roll.bypassDR,
+    resist: !!type && t.resist.includes(type),
+    vulnerable: !!type && t.vulnerable.includes(type),
+    immune: !!type && t.immune.includes(type),
+    slot: t.slot,
+    slotDamage: idx.rules.slotDamage,
+  });
+  return { raw: roll.result.total, loss: res.loss, lines: [...lines, ...res.steps], target: t };
 }
 
-/** Expression for an attack's to-hit roll: the pack's attack die + rank + stat modifier (or a monster's toHit). */
-export function toHitExpr(idx, attack) {
-  const bonus = attack.toHit ?? (attack.rank || 0) + (attack.statMod || 0);
-  return withMod(idx.rules.attackDie, bonus);
-}
-
-/** Who acts next in the encounter, skipping the defeated and anyone not at the table. */
-export function currentTurnId(state) {
-  const enc = state.encounter;
-  if (!enc || !enc.order.length) return null;
-  return enc.order[enc.turn % enc.order.length] ?? null;
-}
-
-function canAct(state, id) {
-  if (id.startsWith('c:')) {
-    const c = state.crawlers[id.slice(2)];
-    return !!c && !c.absent && c.hp > 0;
-  }
-  const m = state.encounter?.monsters[id];
-  return !!m && !m.down && !m.hidden;
+/** Next round step after `phase`. */
+export function nextPhase(phase) {
+  if (phase === 'surprise') return 'declare';
+  return PHASES[(PHASES.indexOf(phase) + 1) % PHASES.length];
 }
 
 /**
@@ -103,6 +148,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
   if (by !== 'gm' && !PLAYER_TYPES.has(action.type)) return { state: prev, fx: [], error: `${action.type} is GM-only` };
   const s = structuredClone(prev);
   const fx = [];
+  const rules = idx.rules;
   const fail = (error) => ({ state: prev, fx: [], error });
   const id = (prefix) => `${prefix}${(s.seq += 1)}`;
   const log = (text) => { s.log.push({ t: now, text }); if (s.log.length > MAX_LOG) s.log.splice(0, s.log.length - MAX_LOG); };
@@ -113,6 +159,11 @@ export function reduce(prev, idx, action, now = Date.now()) {
   const owns = (cid) => by === 'gm' || (live(cid) && live(cid).claimedBy === by);
   const itemName = (itemId) => idx.items.get(itemId)?.name ?? itemId;
   const targetName = (tid) => describeTarget(s, idx, tid)?.name ?? 'someone';
+  const floor = () => s.clock.floor;
+  const enc = () => s.encounter;
+  const findRoll = (rid) => s.rolls.find((x) => x.id === rid);
+  const findAttack = (iid) => s.encounter?.attacks.find((x) => x.id === iid);
+  const effectsOf = (tid) => (tid?.startsWith('c:') ? live(tid.slice(2))?.effects : s.encounter?.monsters[tid]?.effects) ?? null;
 
   function addItem(cid, itemId, qty = 1) {
     const inv = live(cid).inventory;
@@ -128,20 +179,102 @@ export function reduce(prev, idx, action, now = Date.now()) {
     if (inv[i].qty <= 0) inv.splice(i, 1);
     return true;
   }
+  function makeEffect(base, extra = {}) {
+    const e = { id: id('e'), effectId: base.id || null, name: base.name, kind: base.kind === 'buff' ? 'buff' : 'debuff', text: base.text || '' };
+    for (const k of ['penalty', 'adv', 'on', 'vsId', 'once', 'roundDamage', 'endsOn', 'rounds', 'worse', 'stackable']) if (base[k] !== undefined) e[k] = base[k];
+    return Object.assign(e, extra);
+  }
+  function giveEffect(tid, base, extra) {
+    const list = effectsOf(tid);
+    if (!list) return null;
+    // the same debuff twice only counts once, unless it's stackable
+    if (base.id && !base.stackable && list.some((e) => e.effectId === base.id)) return null;
+    const e = makeEffect(base, extra);
+    list.push(e);
+    return e;
+  }
+  function giveInjury(cid, effectId) {
+    const list = live(cid).effects;
+    const base = idx.effects.get(effectId);
+    if (!base) return;
+    const had = list.findIndex((e) => e.effectId === effectId);
+    if (had >= 0 && base.worse && idx.effects.get(base.worse)) {
+      list.splice(had, 1);
+      giveEffect(crawlerTarget(cid), idx.effects.get(base.worse));
+      log(`${crawlerDef(cid).name}: ${idx.effects.get(base.worse).name}`);
+    } else if (had < 0) {
+      giveEffect(crawlerTarget(cid), base);
+      log(`${crawlerDef(cid).name}: ${base.name}`);
+    }
+  }
+  /** Use up a crawler action in a fight (none are counted outside one). */
+  function spendAction(cid, what = 'that') {
+    if (!s.encounter) return;
+    const c = live(cid);
+    if (c.actions < 1) throw new Error(`No actions left this round for ${what}`);
+    c.actions -= 1;
+  }
+  function refundAction(cid) {
+    if (s.encounter) live(cid).actions = Math.min(rules.actionsPerRound, live(cid).actions + 1);
+  }
   function setHp(tid, hp) {
     const t = describeTarget(s, idx, tid);
     if (!t) return null;
-    const next = Math.max(0, Math.min(t.maxHp, hp));
-    if (t.kind === 'crawler') live(t.crawlerId).hp = next;
-    else { s.encounter.monsters[tid].hp = next; s.encounter.monsters[tid].down = next <= 0; }
-    if (next <= 0 && !t.down) { emit({ kind: 'down', targetId: tid, name: t.name }); log(`${t.name} is down!`); }
+    const next = Math.max(0, Math.min(t.maxHp, Math.round(hp)));
+    if (t.kind === 'crawler') {
+      const c = live(t.crawlerId);
+      c.hp = next;
+      const dying = c.effects.find((e) => e.effectId === 'dying');
+      if (next <= 0 && !t.down) {
+        const rounds = Math.max(1, crawlerDef(t.crawlerId).stats?.con?.mod ?? 1);
+        giveEffect(tid, idx.effects.get('dying'), { rounds });
+        emit({ kind: 'down', targetId: tid, name: t.name, rounds });
+        log(`${t.name} is down! Dying: ${rounds} round${rounds === 1 ? '' : 's'} to heal them.`);
+      } else if (next <= 0 && t.down && hp < t.hp && dying) {
+        tickDying(t.crawlerId, dying);
+      } else if (next > 0 && dying) {
+        c.effects = c.effects.filter((e) => e !== dying);
+        log(`${t.name} is back up`);
+      }
+    } else {
+      const m = s.encounter.monsters[tid];
+      m.hp = next;
+      m.down = next <= 0;
+      if (next <= 0 && !t.down) { emit({ kind: 'down', targetId: tid, name: t.name, monster: true }); log(`${t.name} is down!`); }
+    }
     return { ...t, hp: next, change: next - t.hp };
   }
-  function requestRoll(r) {
-    parseDice(r.expr); // throws on a bad expression before it reaches a phone
-    const roll = { id: id('r'), crawlerId: null, purpose: 'check', status: 'waiting', result: null, decided: false, at: now, ...r };
+  function tickDying(cid, dying) {
+    dying.rounds = Math.max(0, (dying.rounds ?? 1) - 1);
+    const name = crawlerDef(cid).name;
+    if (dying.rounds === 0) { emit({ kind: 'dead', targetId: crawlerTarget(cid), name }); log(`${name} has died. (Undo with + health if the table disagrees.)`); }
+    else log(`${name}: dying, ${dying.rounds} round${dying.rounds === 1 ? '' : 's'} left`);
+  }
+  /**
+   * Ask for a roll. With `rollerCid` set (a crawler's own check), their penalties are added and
+   * their advantage effects for this kind of roll are applied (one-shot effects are used up).
+   */
+  function requestRoll(r, { rollerCid = null, on = 'check', vsId = null, adv = null } = {}) {
+    let expr = r.expr;
+    parseDice(expr); // throws on a bad expression before it reaches a phone
+    let finalAdv = adv;
+    if (rollerCid && hasD20(expr)) {
+      const c = live(rollerCid);
+      const pen = effectPenalty(c.effects);
+      if (pen) expr = withMod(expr, pen);
+      const used = c.effects.filter((e) => e.adv && (!e.on || e.on === on) && (!e.vsId || e.vsId === vsId));
+      finalAdv = combineAdvantage([adv, ...used.map((e) => e.adv)].filter(Boolean));
+      c.effects = c.effects.filter((e) => !(e.once && used.includes(e)));
+      expr = withAdvantage(expr, finalAdv);
+    } else if (adv) expr = withAdvantage(expr, adv);
+    const roll = { id: id('r'), crawlerId: null, purpose: 'check', status: 'waiting', result: null, total: null, degree: null, difficulty: null, bonuses: [], announced: false, window: false, rerolled: false, decided: false, at: now, ...r, expr, adv: finalAdv };
     s.rolls.push(roll);
+    if (roll.crawlerId) emit({ kind: 'roll-request', crawlerId: roll.crawlerId, name: crawlerDef(roll.crawlerId).name, label: roll.label });
     return roll;
+  }
+  function scoreRoll(r) {
+    r.total = r.result.total + r.bonuses.reduce((n, b) => n + b.value, 0);
+    r.degree = D20_PURPOSES.has(r.purpose) && hasD20(r.expr) ? degreeOf(r.total, r.difficulty, r.result.natural, rules) : null;
   }
   function pruneRolls() {
     const done = s.rolls.filter((r) => r.status === 'done' && r.decided);
@@ -151,6 +284,51 @@ export function reduce(prev, idx, action, now = Date.now()) {
     }
   }
   const rollerName = (roll) => (roll.crawlerId ? crawlerDef(roll.crawlerId)?.name : roll.rollerName) || 'GM';
+
+  /** What an announced d20 roll does. Called when the GM announces it (or closes its Intervene window). */
+  function applyOutcome(r) {
+    r.decided = true;
+    r.window = false;
+    const ok = isSuccess(r.degree);
+    if (r.purpose === 'evade') {
+      const inc = findAttack(r.incomingId);
+      if (!inc) return;
+      inc.rollId = null;
+      const attacker = describeTarget(s, idx, inc.attackerId);
+      if (ok) {
+        inc.result = 'evaded';
+        inc.status = inc.area ? 'hit' : 'evaded';
+        if (r.degree === 'crit' || r.degree === 'amazing') {
+          giveEffect(inc.targetId, { name: `Advantage vs ${attacker?.name ?? 'that foe'}`, kind: 'buff', text: 'On your next attack against them.' }, { adv: 'adv', on: 'attack', vsId: inc.attackerId, once: true, endsOn: 'combat' });
+        }
+        emit({ kind: 'evaded', targetId: inc.targetId, name: rollerName(r), attacker: attacker?.name ?? 'the attack', half: inc.area });
+      } else {
+        inc.result = 'hit';
+        inc.status = 'hit';
+        if (r.degree === 'major') { inc.extra = floor(); inc.injury = 'minor-injury'; }
+        if (r.degree === 'fumble') { inc.double = true; inc.injury = 'major-injury'; }
+        inc.freeFailed = inc.free && inc.tries === 1;
+        emit({ kind: 'hit', attacker: attacker?.name ?? 'Someone', target: rollerName(r), targetId: inc.targetId });
+      }
+      return;
+    }
+    if (r.purpose === 'to-hit') {
+      const attacker = describeTarget(s, idx, r.attackerId);
+      const target = describeTarget(s, idx, r.targetId);
+      if (ok) {
+        emit({ kind: 'hit', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId, degree: r.degree });
+        let expr = r.attack.damage;
+        let note = '';
+        if (r.degree === 'crit') { expr = doubleDice(expr); note = ' (double dice!)'; }
+        if (r.degree === 'amazing') { expr = withMod(expr, floor()); note = ` (+${floor()})`; }
+        requestRoll({ crawlerId: r.crawlerId, rollerName: r.rollerName, label: `${r.attack.name}: damage to ${target?.name ?? 'target'}${note}`, expr, purpose: 'damage', queueId: r.queueId, attackerId: r.attackerId, targetId: r.targetId, attack: r.attack });
+      } else {
+        emit({ kind: 'miss', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId, degree: r.degree });
+        log(`${attacker?.name} missed ${target?.name} (${degreeName(r.degree, rules)})`);
+        if (r.queueId) s.queue = s.queue.filter((x) => x.id !== r.queueId);
+      }
+    }
+  }
 
   try {
     switch (action.type) {
@@ -180,7 +358,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         break;
       }
 
-      // ------------------------------------------------------------------ scene, screens, timer
+      // ------------------------------------------------------------------ scene, screens, timer, clock
       case 'set-scene':
         if (!idx.scenes.has(action.sceneId)) return fail('no such scene');
         s.sceneId = action.sceneId;
@@ -195,6 +373,40 @@ export function reduce(prev, idx, action, now = Date.now()) {
       case 'timer':
         s.timer = action.clear ? null : { endsAt: now + Math.round(action.minutes * 60000), label: action.label || 'Time left' };
         break;
+      case 'clock': {
+        if (action.floor !== undefined) {
+          const f = Math.max(1, Math.round(Number(action.floor) || 1));
+          if (f !== s.clock.floor) { s.clock.floor = f; s.clock.hoursLeft = rules.floorHours?.[f] ?? s.clock.hoursLeft; log(`Floor ${f}`); }
+        }
+        if (action.hoursLeft !== undefined) s.clock.hoursLeft = action.hoursLeft === null ? null : Math.max(0, Number(action.hoursLeft) || 0);
+        if (action.advance && s.clock.hoursLeft !== null) s.clock.hoursLeft = Math.max(0, s.clock.hoursLeft - Number(action.advance));
+        break;
+      }
+      case 'rest': {
+        const rest = rules.rests?.[action.kind];
+        if (!rest) return fail('no such rest');
+        const ids = action.crawlerIds || Object.keys(s.crawlers).filter((cid) => !live(cid).absent);
+        const rank = REST_ORDER.indexOf(action.kind);
+        for (const cid of ids) {
+          const c = live(cid);
+          const def = crawlerDef(cid);
+          if (!c) continue;
+          const maxMana = def.mana?.max ?? 0;
+          if (rest.full) { c.hp = def.health.max; c.mana = maxMana; }
+          else {
+            const slot = slotSize(def.health.max, def.health.boxes ?? 10);
+            c.hp = Math.min(def.health.max, c.hp + (rest.slots || 0) * slot);
+            const gain = rest.mana ?? (rest.manaHalfInt ? Math.floor((def.stats?.int?.enhanced ?? 0) / 2) : 0);
+            c.mana = Math.min(maxMana, c.mana + gain);
+          }
+          if (rank >= 0) c.effects = c.effects.filter((e) => !(REST_ORDER.includes(e.endsOn) && REST_ORDER.indexOf(e.endsOn) <= rank));
+          if (c.hp > 0) c.effects = c.effects.filter((e) => e.effectId !== 'dying');
+        }
+        if (s.clock.hoursLeft !== null) s.clock.hoursLeft = Math.max(0, s.clock.hoursLeft - (rest.hours || 0));
+        emit({ kind: 'rest', label: rest.label || action.kind, hours: rest.hours || 0 });
+        log(`${rest.label || action.kind} (${rest.hours || 0} h)`);
+        break;
+      }
 
       // ------------------------------------------------------------------ show moments
       case 'announce': {
@@ -264,7 +476,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         break;
       }
 
-      // ------------------------------------------------------------------ health, mana, effects
+      // ------------------------------------------------------------------ health, mana, effects, actions, favor
       case 'hp': {
         const t = describeTarget(s, idx, action.targetId);
         if (!t) return fail('no such target');
@@ -280,88 +492,168 @@ export function reduce(prev, idx, action, now = Date.now()) {
         c.mana = Math.max(0, Math.min(def.mana?.max ?? 0, c.mana + action.delta));
         break;
       }
+      case 'actions': {
+        const c = live(action.crawlerId);
+        if (!c) return fail('no such crawler');
+        c.actions = Math.max(0, Math.min(9, c.actions + (Number(action.delta) || 0)));
+        break;
+      }
+      case 'favor': {
+        const c = live(action.crawlerId);
+        if (!c) return fail('no such crawler');
+        c.favor = action.set !== undefined ? Math.max(0, Number(action.set) || 0) : Math.max(0, c.favor + (Number(action.delta) || 0));
+        break;
+      }
       case 'effect-add': {
-        const list = effectList(s, action.targetId, action.kind);
-        if (!list || !String(action.text || '').trim()) return fail('no such target');
-        list.push(String(action.text).trim());
+        const list = effectsOf(action.targetId);
+        if (!list) return fail('no such target');
+        const base = action.effectId ? idx.effects.get(action.effectId) : { name: String(action.name || '').trim().slice(0, 60), kind: action.kind, text: String(action.text || '').trim().slice(0, 200) };
+        if (!base?.name) return fail('the effect needs a name');
+        const extra = {};
+        if (Number.isFinite(action.penalty)) extra.penalty = action.penalty;
+        if (action.adv === 'adv' || action.adv === 'dis') extra.adv = action.adv;
+        if (action.rounds) extra.rounds = Number(action.rounds);
+        const e = giveEffect(action.targetId, base, extra);
+        if (!e) return fail(`${targetName(action.targetId)} already has ${base.name} (it doesn't stack)`);
+        emit({ kind: 'effect', targetId: action.targetId, name: targetName(action.targetId), effect: e.name, effectKind: e.kind });
+        log(`${targetName(action.targetId)}: ${e.kind === 'buff' ? '▲' : '▼'} ${e.name}`);
         break;
       }
       case 'effect-remove': {
-        const list = effectList(s, action.targetId, action.kind);
+        const list = effectsOf(action.targetId);
         if (!list) return fail('no such target');
-        list.splice(action.index, 1);
+        const i = list.findIndex((e) => e.id === action.effectId);
+        if (i < 0) return fail('no such effect');
+        list.splice(i, 1);
         break;
       }
 
-      // ------------------------------------------------------------------ encounters
+      // ------------------------------------------------------------------ fights
       case 'encounter-start': {
         const scene = idx.scenes.get(action.sceneId);
-        const enc = scene?.encounters?.find((e) => e.id === action.encounterId);
-        const groups = enc ? enc.monsters : action.monsters;
+        const def = scene?.encounters?.find((e) => e.id === action.encounterId);
+        const groups = def ? def.monsters : action.monsters;
         if (!groups) return fail('no such encounter');
-        s.encounter = { label: enc?.label || action.label || 'Fight!', round: 1, turn: 0, order: [], monsters: {} };
-        for (const [cid, c] of Object.entries(s.crawlers)) if (!c.absent) s.encounter.order.push(crawlerTarget(cid));
+        const surprise = action.surprise === 'crawlers';
+        s.encounter = { label: def?.label || action.label || 'Fight!', round: surprise ? 0 : 1, phase: surprise ? 'surprise' : 'declare', monsters: {}, attacks: [] };
+        for (const c of Object.values(s.crawlers)) c.actions = surprise ? rules.surpriseActions : rules.actionsPerRound;
         for (const g of groups) addMonsters(g.monsterId, g.count ?? 1);
         s.table = { mode: 'encounter', npcId: null, line: '' };
         s.tv = { mode: 'scene' };
-        emit({ kind: 'encounter', label: s.encounter.label });
-        log(`Encounter: ${s.encounter.label}`);
+        emit({ kind: 'encounter', label: s.encounter.label, surprise });
+        emit({ kind: 'phase', phase: s.encounter.phase, name: phaseName(s.encounter.phase, rules), round: s.encounter.round });
+        log(`Fight: ${s.encounter.label}${surprise ? ' (the crawlers get the drop on them)' : ''}`);
         break;
       }
       case 'encounter-add':
-        if (!s.encounter) return fail('no encounter running');
+        if (!enc()) return fail('no fight running');
         if (!idx.monsters.has(action.monsterId)) return fail('no such monster');
         addMonsters(action.monsterId, action.count ?? 1);
         break;
-      case 'encounter-remove': {
-        if (!s.encounter) return fail('no encounter running');
-        const cur = currentTurnId(s);
+      case 'encounter-remove':
+        if (!enc()) return fail('no fight running');
         delete s.encounter.monsters[action.targetId];
-        s.encounter.order = s.encounter.order.filter((x) => x !== action.targetId);
-        keepTurnOn(cur);
+        s.encounter.attacks = s.encounter.attacks.filter((a) => a.attackerId !== action.targetId);
         break;
-      }
-      case 'encounter-end':
-        if (s.encounter) log(`Encounter over after ${s.encounter.round} round(s)`);
+      case 'encounter-end': {
+        if (!enc()) return fail('no fight running');
+        log(`Fight over after ${Math.max(1, s.encounter.round)} round(s)`);
+        for (const [cid, c] of Object.entries(s.crawlers)) {
+          for (const inj of c.pendingInjuries) giveInjury(cid, inj);
+          c.pendingInjuries = [];
+          c.effects = c.effects.filter((e) => e.endsOn !== 'combat' && !(e.vsId && !e.vsId.startsWith('c:')));
+          c.actions = rules.actionsPerRound;
+        }
         s.encounter = null;
         s.table = { mode: 'idle', npcId: null, line: '' };
         s.queue = s.queue.filter((q) => q.status === 'pending' && q.action.kind === 'other');
         s.rolls = s.rolls.filter((r) => r.status === 'waiting' && r.purpose === 'check');
+        emit({ kind: 'encounter-end' });
         break;
-      case 'turn-next':
-      case 'turn-prev': {
-        const enc = s.encounter;
-        if (!enc || !enc.order.length) return fail('no encounter running');
-        const step = action.type === 'turn-next' ? 1 : -1;
-        for (let i = 0; i < enc.order.length; i += 1) {
-          enc.turn += step;
-          if (enc.turn >= enc.order.length) { enc.turn = 0; enc.round += 1; }
-          if (enc.turn < 0) { enc.turn = enc.order.length - 1; enc.round = Math.max(1, enc.round - 1); }
-          if (canAct(s, enc.order[enc.turn])) break;
+      }
+      case 'phase-next':
+      case 'phase-set': {
+        const e = enc();
+        if (!e) return fail('no fight running');
+        const to = action.type === 'phase-next' ? nextPhase(e.phase) : action.phase;
+        if (!PHASES.includes(to) && to !== 'surprise') return fail('no such step');
+        enterPhase(to);
+        break;
+      }
+      case 'phase-prev': {
+        const e = enc();
+        if (!e) return fail('no fight running');
+        const i = PHASES.indexOf(e.phase);
+        if (i > 0) e.phase = PHASES[i - 1];
+        emit({ kind: 'phase', phase: e.phase, name: phaseName(e.phase, rules), round: e.round, quiet: true });
+        break;
+      }
+
+      // ------------------------------------------------------------------ mob attacks (Evade checks)
+      case 'declare': {
+        const e = enc();
+        if (!e) return fail('no fight running');
+        const m = e.monsters[action.attackerId];
+        const atk = m && idx.monsters.get(m.monsterId)?.attacks?.[action.attack];
+        if (!atk) return fail('no such monster attack');
+        if (m.down) return fail(`${m.name} is down`);
+        const targets = Array.isArray(action.targetIds) ? action.targetIds : [action.targetId];
+        if (!targets.length || targets.some((tid) => !tid?.startsWith('c:') || !describeTarget(s, idx, tid))) return fail('pick a crawler to attack');
+        const adv = action.adv === 'adv' || action.adv === 'dis' ? action.adv : null;
+        const difficulty = atk.difficulty + (adv === 'adv' ? rules.mobAdvantage : adv === 'dis' ? -rules.mobAdvantage : 0);
+        for (const tid of targets) {
+          e.attacks.push({ id: id('i'), attackerId: action.attackerId, attack: action.attack, attackName: atk.name, targetId: tid, adv, difficulty, area: !!atk.area, status: 'declared', result: null, free: adv === 'dis', tries: 0, rollId: null });
+          emit({ kind: 'declare', attacker: m.name, attackerId: action.attackerId, attack: atk.name, targetId: tid, target: targetName(tid) });
+          log(`${m.name} → ${targetName(tid)}: ${atk.name}${adv ? ` (${adv === 'adv' ? 'Advantage' : 'Disadvantage'})` : ''}`);
         }
-        const t = describeTarget(s, idx, currentTurnId(s));
-        if (t) emit({ kind: 'turn', targetId: t.id, name: t.name, round: enc.round });
         break;
       }
-      case 'turn-set': {
-        const enc = s.encounter;
-        if (!enc) return fail('no encounter running');
-        const i = enc.order.indexOf(action.targetId);
-        if (i < 0) return fail('not in this fight');
-        enc.turn = i;
-        const t = describeTarget(s, idx, action.targetId);
-        emit({ kind: 'turn', targetId: t.id, name: t.name, round: enc.round });
+      case 'undeclare': {
+        const e = enc();
+        if (!e) return fail('no fight running');
+        const a = findAttack(action.incomingId);
+        if (!a) return fail('no such attack');
+        if (a.rollId) s.rolls = s.rolls.filter((r) => r.id !== a.rollId);
+        e.attacks = e.attacks.filter((x) => x !== a);
         break;
       }
-      case 'order-move': {
-        const enc = s.encounter;
-        if (!enc) return fail('no encounter running');
-        const cur = currentTurnId(s);
-        const i = enc.order.indexOf(action.targetId);
-        const j = i + action.dir;
-        if (i < 0 || j < 0 || j >= enc.order.length) break;
-        [enc.order[i], enc.order[j]] = [enc.order[j], enc.order[i]];
-        keepTurnOn(cur);
+      case 'evade': {
+        const a = findAttack(action.incomingId);
+        if (!a) return fail('no such attack');
+        const cid = a.targetId.slice(2);
+        if (!owns(cid)) return fail('not your crawler');
+        if (live(cid).hp <= 0) return fail('You’re at 0 health: no actions until someone heals you');
+        const canRetry = a.status === 'hit' && a.freeFailed && a.tries === 1;
+        if (a.status !== 'declared' && !canRetry) return fail('too late to evade that one');
+        if (!(a.free && a.tries === 0)) spendAction(cid, 'an Evade');
+        a.tries += 1;
+        const def = crawlerDef(cid);
+        const attacker = describeTarget(s, idx, a.attackerId);
+        const r = requestRoll({ crawlerId: cid, label: `Evade ${attacker?.name ?? 'the attack'} · ${a.attackName}`, expr: withMod(rules.attackDie, def.evade ?? 0), purpose: 'evade', difficulty: a.difficulty, incomingId: a.id, attackerId: a.attackerId, targetId: a.targetId }, { rollerCid: cid, on: 'evade', vsId: a.attackerId });
+        a.status = 'evading';
+        a.rollId = r.id;
+        emit({ kind: 'evading', targetId: a.targetId, name: def.name, attacker: attacker?.name });
+        break;
+      }
+      case 'take-hit': {
+        const a = findAttack(action.incomingId);
+        if (!a) return fail('no such attack');
+        if (!owns(a.targetId.slice(2))) return fail('not your crawler');
+        if (a.status !== 'declared') return fail('that attack is already settled');
+        a.status = 'hit';
+        a.result = 'hit';
+        log(`${targetName(a.targetId)} takes the ${a.attackName}`);
+        break;
+      }
+      case 'mob-damage': {
+        const a = findAttack(action.incomingId);
+        if (!a) return fail('no such attack');
+        if (a.status !== 'hit' && a.status !== 'declared') return fail(a.status === 'evaded' ? 'they evaded it' : 'not ready for damage');
+        const m = enc().monsters[a.attackerId];
+        const atk = idx.monsters.get(m.monsterId)?.attacks?.[a.attack];
+        a.status = 'rolling';
+        a.result = a.result || 'hit';
+        requestRoll({ crawlerId: null, rollerName: m.name, label: `${m.name} · ${a.attackName}: damage to ${targetName(a.targetId)}`, expr: atk.damage, purpose: 'damage', incomingId: a.id, attackerId: a.attackerId, targetId: a.targetId, attack: { name: atk.name, damage: atk.damage, type: atk.type } });
         break;
       }
 
@@ -371,11 +663,14 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (!owns(cid)) return fail('not your crawler');
         const a = action.action || {};
         const def = crawlerDef(cid);
+        const e = enc();
+        if (e && live(cid).hp <= 0) return fail('You’re at 0 health: no actions until someone heals you');
         let summary;
         if (a.kind === 'attack') {
           const atk = def.attacks?.[a.attack];
           if (!atk) return fail('no such attack');
           if (!describeTarget(s, idx, a.targetId)) return fail('pick a target');
+          if (e && e.phase !== 'act' && e.phase !== 'surprise') return fail(`Attacks happen in “${phaseName('act', rules)}”`);
           summary = `${atk.name} → ${targetName(a.targetId)}`;
         } else if (a.kind === 'item') {
           if (!live(cid).inventory.some((x) => x.itemId === a.itemId)) return fail('item not in inventory');
@@ -386,22 +681,39 @@ export function reduce(prev, idx, action, now = Date.now()) {
           a.text = text;
           summary = text;
         } else return fail('unknown action');
-        s.queue = s.queue.filter((q) => !(q.crawlerId === cid && q.status === 'pending'));
-        s.queue.push({ id: id('q'), crawlerId: cid, action: a, summary, status: 'pending', at: now });
+        spendAction(cid, 'that');
+        s.queue.push({ id: id('q'), crawlerId: cid, action: a, summary, status: 'pending', at: now, inFight: !!e });
         emit({ kind: 'submitted', crawlerId: cid, name: def.name, summary });
         break;
       }
-      case 'cancel-submit':
+      case 'cancel-submit': {
         if (!owns(action.crawlerId)) return fail('not your crawler');
-        s.queue = s.queue.filter((q) => !(q.crawlerId === action.crawlerId && q.status === 'pending'));
+        const mine = s.queue.filter((q) => q.crawlerId === action.crawlerId && q.status === 'pending' && (!action.queueId || q.id === action.queueId));
+        const q = mine.at(-1);
+        if (!q) return fail('nothing to take back');
+        s.queue = s.queue.filter((x) => x !== q);
+        if (q.inFight) refundAction(action.crawlerId);
         break;
+      }
       case 'resolve-queue': {
         const q = s.queue.find((x) => x.id === action.queueId);
         if (!q) return fail('no such action');
         if (q.action.kind !== 'attack') return fail('only attacks roll automatically');
         const atk = crawlerDef(q.crawlerId).attacks[q.action.attack];
+        const target = describeTarget(s, idx, q.action.targetId);
+        if (!target) return fail('the target is gone');
         q.status = 'rolling';
-        requestRoll({ crawlerId: q.crawlerId, label: `${atk.name}: to hit ${targetName(q.action.targetId)}`, expr: toHitExpr(idx, atk), purpose: 'to-hit', queueId: q.id, attackerId: crawlerTarget(q.crawlerId), targetId: q.action.targetId, attack: { name: atk.name, damage: atk.damage } });
+        requestRoll({
+          crawlerId: q.crawlerId,
+          label: `${atk.name}: attack ${target.name}`,
+          expr: toHitExpr(idx, atk),
+          purpose: 'to-hit',
+          difficulty: target.kind === 'monster' ? target.evade : null,
+          queueId: q.id,
+          attackerId: crawlerTarget(q.crawlerId),
+          targetId: q.action.targetId,
+          attack: { name: atk.name, damage: atk.damage, type: atk.type },
+        }, { rollerCid: q.crawlerId, on: 'attack', vsId: q.action.targetId, adv: action.adv });
         break;
       }
       case 'finish-queue': {
@@ -409,66 +721,126 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (!q) return fail('no such action');
         if (action.consume && q.action.kind === 'item') removeItem(q.crawlerId, q.action.itemId, 1);
         s.queue = s.queue.filter((x) => x.id !== q.id);
+        if (action.refund && q.inFight) refundAction(q.crawlerId);
         log(`${crawlerDef(q.crawlerId).name}: ${q.summary}${action.note ? ` (${action.note})` : ''}`);
-        break;
-      }
-      case 'monster-attack': {
-        const m = s.encounter?.monsters[action.attackerId];
-        const atk = m && idx.monsters.get(m.monsterId)?.attacks?.[action.attack];
-        if (!atk) return fail('no such monster attack');
-        if (!describeTarget(s, idx, action.targetId)) return fail('pick a target');
-        requestRoll({ crawlerId: null, rollerName: m.name, label: `${m.name} · ${atk.name}: to hit ${targetName(action.targetId)}`, expr: toHitExpr(idx, atk), purpose: 'to-hit', attackerId: action.attackerId, targetId: action.targetId, attack: { name: atk.name, damage: atk.damage } });
         break;
       }
 
       // ------------------------------------------------------------------ rolls
       case 'request-roll': {
         if (action.crawlerId && !live(action.crawlerId)) return fail('no such crawler');
-        const r = requestRoll({ crawlerId: action.crawlerId || null, label: action.label || 'Roll', expr: action.expr, purpose: 'check' });
-        if (r.crawlerId) emit({ kind: 'roll-request', crawlerId: r.crawlerId, name: crawlerDef(r.crawlerId).name, label: r.label });
+        const d = action.difficulty;
+        const difficulty = d === '' || d === null || d === undefined || !Number.isFinite(Number(d)) ? null : Number(d);
+        requestRoll({ crawlerId: action.crawlerId || null, label: action.label || 'Roll', expr: action.expr, purpose: 'check', difficulty, statCheck: !!action.statCheck }, { rollerCid: action.crawlerId && action.applyEffects !== false ? action.crawlerId : null, on: 'check', adv: action.adv });
         break;
       }
       case 'roll-result': {
-        const r = s.rolls.find((x) => x.id === action.rollId);
+        const r = findRoll(action.rollId);
         if (!r || r.status !== 'waiting') return fail('that roll is already done');
         if (by !== 'gm' && (!r.crawlerId || !owns(r.crawlerId))) return fail('not your roll');
         const result = scoreFaces(parseDice(r.expr), action.values);
         r.result = { ...result, physical: !!action.physical };
         r.status = 'done';
-        if (r.purpose === 'check') r.decided = action.decided ?? false;
-        emit({ kind: 'roll', rollId: r.id, crawlerId: r.crawlerId, name: rollerName(r), label: r.label, expr: r.expr, faces: result.faces, mod: result.mod, total: result.total, natural: result.natural, physical: !!action.physical });
-        log(`${rollerName(r)} rolled ${result.total} (${r.label})${action.physical ? ' with real dice' : ''}`);
+        scoreRoll(r);
+        emit({ kind: 'roll', rollId: r.id, crawlerId: r.crawlerId, name: rollerName(r), label: r.label, expr: r.expr, faces: result.faces, kept: result.kept, mod: result.mod, total: r.total, natural: result.natural, physical: !!action.physical, rerolled: r.rerolled });
+        log(`${rollerName(r)} rolled ${r.total} (${r.label})${action.physical ? ' with real dice' : ''}`);
+        if (r.purpose === 'intervene') {
+          r.decided = true;
+          const parent = findRoll(r.parentId);
+          if (parent && parent.status === 'done' && !parent.decided) {
+            parent.bonuses.push({ by: r.crawlerId, label: `${rollerName(r)} intervenes`, value: r.total });
+            parent.intervening = false;
+            scoreRoll(parent);
+            parent.announced = false;
+            parent.window = false;
+            emit({ kind: 'intervened', name: rollerName(r), value: r.total, for: rollerName(parent), total: parent.total });
+          }
+        } else if (r.purpose === 'check' && !hasD20(r.expr)) r.decided = action.decided ?? false;
+        break;
+      }
+      case 'reroll': {
+        const r = findRoll(action.rollId);
+        if (!r || r.status !== 'done' || r.decided || r.announced) return fail('too late to reroll that one');
+        if (!r.crawlerId || !owns(r.crawlerId)) return fail('not your roll');
+        if (!hasD20(r.expr)) return fail('only d20 rolls can be rerolled');
+        if (r.result.natural === 'min') return fail('A natural 1 can’t be saved');
+        if (r.rerolled) return fail('one reroll per check');
+        const c = live(r.crawlerId);
+        if (c.favor < 1) return fail('no AI Favor left');
+        c.favor -= 1;
+        Object.assign(r, { status: 'waiting', result: null, total: null, degree: null, bonuses: [], rerolled: true });
+        emit({ kind: 'favor', crawlerId: r.crawlerId, name: rollerName(r), label: r.label });
+        log(`${rollerName(r)} spends AI Favor to reroll`);
+        break;
+      }
+      case 'announce-roll': {
+        const r = findRoll(action.rollId);
+        if (!r || r.status !== 'done' || r.decided) return fail('nothing to announce');
+        const degree = action.degree || r.degree;
+        if (!degree) return fail('pick how it went');
+        r.degree = degree;
+        r.announced = true;
+        const ok = isSuccess(degree);
+        emit({ kind: 'degree', rollId: r.id, degree, name: degreeName(degree, rules), success: ok, who: rollerName(r), crawlerId: r.crawlerId, label: r.label, purpose: r.purpose });
+        log(`${rollerName(r)}: ${degreeName(degree, rules)} (${r.label})`);
+        // A failed crawler check (not a natural 1, not a plain stat check) stays open so others can Intervene.
+        if (!ok && degree !== 'fumble' && r.crawlerId && !r.statCheck && !action.final) r.window = true;
+        else applyOutcome(r);
+        break;
+      }
+      case 'close-roll': {
+        const r = findRoll(action.rollId);
+        if (!r || r.decided) return fail('nothing to close');
+        if (!r.degree) return fail('announce it first');
+        s.rolls = s.rolls.filter((x) => !(x.parentId === r.id && x.status === 'waiting'));
+        applyOutcome(r);
+        break;
+      }
+      case 'intervene': {
+        const r = findRoll(action.rollId);
+        if (!r || !r.window) return fail('too late to intervene');
+        const cid = action.crawlerId;
+        if (!live(cid) || !owns(cid)) return fail('not your crawler');
+        if (cid === r.crawlerId) return fail('you can’t intervene on your own roll');
+        if (r.intervening) return fail('someone is already intervening');
+        if (live(cid).hp <= 0) return fail('You’re at 0 health: no actions until someone heals you');
+        spendAction(cid, 'Intervene');
+        r.intervening = true;
+        requestRoll({ crawlerId: cid, label: `Intervene for ${rollerName(r)}`, expr: rules.intervene, purpose: 'intervene', parentId: r.id });
+        emit({ kind: 'intervening', name: crawlerDef(cid).name, for: rollerName(r) });
+        break;
+      }
+      case 'roll-adjust': {
+        const r = findRoll(action.rollId);
+        if (!r || r.status !== 'done' || r.decided) return fail('nothing to adjust');
+        const value = Math.round(Number(action.value) || 0);
+        if (!value) return fail('adjust by how much?');
+        r.bonuses.push({ by: 'gm', label: action.label || 'GM', value });
+        scoreRoll(r);
+        r.announced = false;
+        r.window = false;
         break;
       }
       case 'cancel-roll': {
-        const r = s.rolls.find((x) => x.id === action.rollId);
+        const r = findRoll(action.rollId);
         s.rolls = s.rolls.filter((x) => x.id !== action.rollId);
         const q = r?.queueId && s.queue.find((x) => x.id === r.queueId);
         if (q) q.status = 'pending';
+        const a = r?.incomingId && findAttack(r.incomingId);
+        if (a) { a.status = r.purpose === 'evade' ? 'declared' : 'hit'; a.rollId = null; }
+        const parent = r?.parentId && findRoll(r.parentId);
+        if (parent) parent.intervening = false;
         break;
       }
       case 'dismiss-roll': {
-        const r = s.rolls.find((x) => x.id === action.rollId);
+        const r = findRoll(action.rollId);
         if (r) r.decided = true;
-        break;
-      }
-      case 'decide-hit': {
-        const r = s.rolls.find((x) => x.id === action.rollId);
-        if (!r || r.purpose !== 'to-hit' || r.status !== 'done' || r.decided) return fail('nothing to decide');
-        r.decided = true;
-        const attacker = describeTarget(s, idx, r.attackerId);
-        const target = describeTarget(s, idx, r.targetId);
-        emit({ kind: action.hit ? 'hit' : 'miss', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId });
-        if (action.hit) {
-          requestRoll({ crawlerId: r.crawlerId, rollerName: r.rollerName, label: `${r.attack.name}: damage to ${target?.name ?? 'target'}`, expr: r.attack.damage, purpose: 'damage', queueId: r.queueId, attackerId: r.attackerId, targetId: r.targetId, attack: r.attack });
-        } else {
-          log(`${attacker?.name} missed ${target?.name}`);
-          if (r.queueId) s.queue = s.queue.filter((x) => x.id !== r.queueId);
-        }
+        const a = r?.incomingId && findAttack(r.incomingId);
+        if (a && r.purpose === 'damage') a.status = 'done';
         break;
       }
       case 'apply-damage': {
-        const r = action.rollId && s.rolls.find((x) => x.id === action.rollId);
+        const r = action.rollId && findRoll(action.rollId);
         const targetId = action.targetId ?? r?.targetId;
         const amount = Math.max(0, Math.round(Number(action.amount) || 0));
         const t = describeTarget(s, idx, targetId);
@@ -479,7 +851,20 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (r) {
           r.decided = true;
           if (r.queueId) s.queue = s.queue.filter((x) => x.id !== r.queueId);
+          const a = r.incomingId && findAttack(r.incomingId);
+          if (a) {
+            a.status = 'done';
+            if (a.injury && t.kind === 'crawler') live(t.crawlerId).pendingInjuries.push(a.injury);
+          }
         }
+        break;
+      }
+      case 'effect-damage': {
+        const list = effectsOf(action.targetId);
+        const e = list?.find((x) => x.id === action.effectId);
+        if (!e?.roundDamage) return fail('that effect does no damage');
+        const expr = String(e.roundDamage).replace(/F/g, String(floor()));
+        requestRoll({ crawlerId: null, rollerName: e.name, label: `${e.name}: damage to ${targetName(action.targetId)}`, expr, purpose: 'damage', targetId: action.targetId, bypassDR: true });
         break;
       }
       default:
@@ -502,21 +887,34 @@ export function reduce(prev, idx, action, now = Date.now()) {
       const mid = id('m');
       const n = existing + i + 1;
       const numbered = count > 1 || existing > 0;
-      s.encounter.monsters[mid] = { id: mid, monsterId, name: numbered ? `${def.name} ${n}` : def.name, hp: def.health.max, maxHp: def.health.max, buffs: [], debuffs: [], down: false, hidden: false };
-      s.encounter.order.push(mid);
+      s.encounter.monsters[mid] = { id: mid, monsterId, name: numbered ? `${def.name} ${n}` : def.name, hp: def.health.max, maxHp: def.health.max, effects: [], down: false, hidden: false };
     }
   }
-  function keepTurnOn(curId) {
-    const enc = s.encounter;
-    const i = curId ? enc.order.indexOf(curId) : -1;
-    enc.turn = i >= 0 ? i : Math.min(enc.turn, Math.max(0, enc.order.length - 1));
+  function enterPhase(to) {
+    const e = s.encounter;
+    const from = e.phase;
+    if (to === 'declare' && (from === 'cleanup' || from === 'surprise')) {
+      e.round += 1;
+      e.attacks = [];
+      for (const c of Object.values(s.crawlers)) c.actions = rules.actionsPerRound;
+    }
+    if (to === 'resolve') {
+      for (const a of e.attacks) if (a.status === 'declared') { a.status = 'hit'; a.result = 'hit'; }
+    }
+    if (to === 'cleanup') {
+      const reminders = [];
+      for (const [cid, c] of Object.entries(s.crawlers)) {
+        if (c.absent) continue;
+        const dying = c.effects.find((x) => x.effectId === 'dying');
+        if (dying && c.hp <= 0 && dying.rounds > 0) tickDying(cid, dying);
+        for (const x of c.effects) if (x.roundDamage) reminders.push(`${crawlerDef(cid).name}: ${x.name} (${x.roundDamage})`);
+      }
+      for (const m of Object.values(e.monsters)) for (const x of m.effects) if (x.roundDamage && !m.down) reminders.push(`${m.name}: ${x.name} (${x.roundDamage})`);
+      for (const r of reminders) log(`Clean up: ${r}`);
+    }
+    e.phase = to;
+    emit({ kind: 'phase', phase: to, name: phaseName(to, rules), round: e.round });
   }
-}
-
-function effectList(s, targetId, kind) {
-  const key = kind === 'debuff' ? 'debuffs' : 'buffs';
-  if (targetId?.startsWith('c:')) return s.crawlers[targetId.slice(2)]?.[key] ?? null;
-  return s.encounter?.monsters[targetId]?.[key] ?? null;
 }
 
 export { indexPack };

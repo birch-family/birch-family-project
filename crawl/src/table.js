@@ -14,7 +14,7 @@ let view = null;
 const cards = new Map();
 // The TV plays the big moments; the table only does boss intros and hit/miss/down callouts.
 const stage = createStage($('fx'), { big: true, small: true, onShake: shake });
-const TABLE_FX = new Set(['boss', 'hit', 'miss', 'down', 'damage']);
+const TABLE_FX = new Set(['boss', 'hit', 'miss', 'down', 'damage', 'evaded', 'declare']);
 
 connect({
   role: 'table',
@@ -32,14 +32,16 @@ const render = scheduler(() => {
   const enc = view.encounter;
   if (mode === 'encounter' && enc) {
     fill(wrapEl,
-      h('div', { class: 'table-head' }, h('h1', null, enc.label), h('span', { class: 'muted' }, `Round ${enc.round}`)),
+      h('div', { class: 'table-head' }, h('h1', null, enc.label), h('span', { class: 'phase-pill' }, enc.phaseName), h('span', { class: 'muted' }, enc.round ? `Round ${enc.round}` : 'Ambush!')),
       h('div', { class: 'opps' }, enc.monsters.map((m) => {
-        const el = h('div', { class: `opp${m.boss ? ' boss' : ''}${m.down ? ' down' : ''}${enc.turnId === m.id ? ' now' : ''}` },
+        const aims = enc.attacks.filter((a) => a.attackerId === m.id);
+        const el = h('div', { class: `opp${m.boss ? ' boss' : ''}${m.down ? ' down' : ''}${aims.length ? ' now' : ''}` },
           portrait(view.assetBase, m.portrait, m.name),
           h('h2', null, m.name),
-          m.down ? null : healthBar(m.hpPct, 10, `${m.name} health`),
+          m.down ? null : healthBar(m.hpPct, m.boxes, `${m.name} health`),
+          aims.length && !m.down ? h('div', { class: 'aims' }, aims.map((a) => h('div', null, `⚔️ ${a.attack} → ${a.target}`))) : null,
           m.description ? h('div', { class: 'desc' }, m.description) : null,
-          m.buffs.length || m.debuffs.length ? h('div', { class: 'effects' }, m.buffs.map((b) => h('span', { class: 'pill tag-buff' }, `▲ ${b}`)), m.debuffs.map((b) => h('span', { class: 'pill tag-debuff' }, `▼ ${b}`))) : null,
+          m.effects.length ? h('div', { class: 'effects' }, m.effects.map((e) => h('span', { class: `pill tag-${e.kind}` }, `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}`))) : null,
         );
         cards.set(m.id, el);
         return el;

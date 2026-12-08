@@ -4,6 +4,7 @@
 // Pure: no DOM.
 
 import { parseDice } from './dice.js';
+import { DEFAULT_STAT_MODS, statModFor, REST_ORDER } from './rules.js';
 
 export const PACK_FORMAT = 'crawl-pack/1';
 export const STAT_KEYS = ['str', 'int', 'con', 'dex', 'cha'];
@@ -17,9 +18,40 @@ export const DEFAULT_TIERS = {
   legendary: { label: 'Legendary', color: '#ff7ad9' },
 };
 
-export const DEFAULT_RULES = { attackDie: '1d20', subtractDR: true };
+/** Rule numbers the engine uses. A pack's "rules" object overrides any of them. */
+export const DEFAULT_RULES = {
+  attackDie: '1d20',
+  subtractDR: true,
+  difficultyBase: 10,
+  bigMargin: 10, // succeed or fail by this much for an amazing success / major fail
+  nearMiss: 2, // fail by up to this much for a near miss
+  mobAdvantage: 5, // a mob with Advantage adds this to its Difficulty; Disadvantage takes it off
+  actionsPerRound: 2,
+  surpriseActions: 1,
+  slotDamage: true, // damage comes off the health bar in whole slots
+  healthSlotIsConMod: false, // warn when a crawler's slot size isn't their CON modifier
+  statMods: null, // [[min score, mod], …] to check sheets against; null = don't check
+  dayHours: 30,
+  floorHours: { 1: 150, 2: 180 },
+  rests: {
+    hour: { label: 'Hour of downtime', hours: 1, slots: 1, mana: 5 },
+    short: { label: 'Short rest', hours: 2, slots: 5, manaHalfInt: true },
+    long: { label: 'Long rest', hours: 8, full: true },
+    full: { label: 'Full day of rest', hours: 30, full: true },
+  },
+  intervene: '1d6',
+};
 
-const LISTS = ['crawlers', 'items', 'monsters', 'npcs', 'scenes', 'announcements', 'achievements', 'lootBoxes'];
+/** Effects the engine itself hands out. A pack's "effects" list can restyle or replace them by id. */
+export const DEFAULT_EFFECTS = [
+  { id: 'dying', name: 'Dying', kind: 'debuff', text: 'At 0 health: no actions. Heal before the countdown runs out.' },
+  { id: 'minor-injury', name: 'Minor Injury', kind: 'debuff', penalty: -2, endsOn: 'short', worse: 'long-minor-injury', text: '−2 to all checks until a short rest.' },
+  { id: 'long-minor-injury', name: 'Long-Term Minor Injury', kind: 'debuff', penalty: -2, endsOn: 'long', text: '−2 to all checks until a long rest.' },
+  { id: 'major-injury', name: 'Major Injury', kind: 'debuff', penalty: -5, endsOn: 'long', worse: 'long-major-injury', text: '−5 to all checks until a long rest.' },
+  { id: 'long-major-injury', name: 'Long-Term Major Injury', kind: 'debuff', penalty: -5, endsOn: 'full', text: '−5 to all checks until a full day of rest.' },
+];
+
+const LISTS = ['crawlers', 'items', 'monsters', 'npcs', 'scenes', 'announcements', 'achievements', 'lootBoxes', 'effects', 'reference'];
 
 /** Look-up tables by id for every list in the pack, plus merged rules and loot tiers. */
 export function indexPack(pack) {
@@ -27,6 +59,8 @@ export function indexPack(pack) {
   const idx = {};
   for (const key of LISTS) idx[key] = byId(pack[key]);
   idx.rules = { ...DEFAULT_RULES, ...(pack.rules || {}) };
+  idx.rules.rests = { ...DEFAULT_RULES.rests, ...(pack.rules?.rests || {}) };
+  idx.effects = new Map([...DEFAULT_EFFECTS.map((e) => [e.id, e]), ...idx.effects]);
   idx.tiers = { ...DEFAULT_TIERS, ...(pack.tiers || {}) };
   return idx;
 }
@@ -61,12 +95,25 @@ export function validatePack(pack) {
   };
   const item = (where, id) => { if (!idx.items.has(id)) errors.push(`${where}: unknown item "${id}"`); };
   dice('rules.attackDie', idx.rules.attackDie);
+  dice('rules.intervene', idx.rules.intervene);
+  const slots = (w, health) => {
+    if (!(health?.max > 0)) { errors.push(`${w}: health.max must be a positive number`); return; }
+    const n = health.boxes ?? 10;
+    if (!Number.isInteger(n) || n < 1) errors.push(`${w}: health.boxes must be a whole number of slots`);
+    else if (health.max % n) warnings.push(`${w}: health ${health.max} doesn't split evenly into ${n} slots`);
+  };
+  const statTable = Array.isArray(idx.rules.statMods) ? idx.rules.statMods : idx.rules.statMods === true ? DEFAULT_STAT_MODS : null;
 
   for (const c of pack.crawlers) {
     const w = `crawler "${c.id}"`;
     if (!c.name) errors.push(`${w} has no name`);
-    if (!(c.health?.max > 0)) errors.push(`${w}: health.max must be a positive number`);
-    for (const k of STAT_KEYS) if (!c.stats?.[k]) warnings.push(`${w}: missing ${STAT_NAMES[k]}`);
+    slots(w, c.health);
+    for (const k of STAT_KEYS) {
+      const st = c.stats?.[k];
+      if (!st) { warnings.push(`${w}: missing ${STAT_NAMES[k]}`); continue; }
+      if (statTable && Number.isFinite(st.enhanced) && statModFor(st.enhanced, statTable) !== st.mod) warnings.push(`${w}: ${STAT_NAMES[k]} ${st.enhanced} should have mod ${statModFor(st.enhanced, statTable)}, not ${st.mod}`);
+    }
+    if (idx.rules.healthSlotIsConMod && c.health?.max && c.stats?.con?.mod && c.health.max / (c.health.boxes ?? 10) !== c.stats.con.mod) warnings.push(`${w}: health slots are usually the CON mod (${c.stats.con.mod}), this sheet has ${c.health.max / (c.health.boxes ?? 10)}`);
     (c.attacks || []).forEach((a, i) => {
       if (!a.name) errors.push(`${w} attack ${i + 1} has no name`);
       dice(`${w} attack "${a.name}" damage`, a.damage);
@@ -76,11 +123,25 @@ export function validatePack(pack) {
   for (const m of pack.monsters || []) {
     const w = `monster "${m.id}"`;
     if (!m.name) errors.push(`${w} has no name`);
-    if (!(m.health?.max > 0)) errors.push(`${w}: health.max must be a positive number`);
+    slots(w, m.health);
+    if (!Number.isFinite(m.evade)) errors.push(`${w}: evade (the Difficulty to hit it) must be a number`);
     (m.attacks || []).forEach((a) => {
       dice(`${w} attack "${a.name}" damage`, a.damage);
-      if (!Number.isFinite(a.toHit)) errors.push(`${w} attack "${a.name}": toHit must be a number`);
+      if (!Number.isFinite(a.difficulty)) errors.push(`${w} attack "${a.name}": difficulty (what a crawler's Evade must beat) must be a number`);
     });
+  }
+  for (const e of pack.effects || []) {
+    const w = `effect "${e.id}"`;
+    if (!e.name) errors.push(`${w} has no name`);
+    if (e.kind !== 'buff' && e.kind !== 'debuff') errors.push(`${w}: kind must be "buff" or "debuff"`);
+    if (e.roundDamage) dice(`${w} roundDamage`, String(e.roundDamage).replace(/F/g, '1'));
+    if (e.penalty !== undefined && !Number.isFinite(e.penalty)) errors.push(`${w}: penalty must be a number`);
+    if (e.endsOn && !REST_ORDER.includes(e.endsOn) && e.endsOn !== 'combat') warnings.push(`${w}: endsOn "${e.endsOn}" isn't one the app clears by itself (short, long, full, combat)`);
+    if (e.worse && !idx.effects.has(e.worse)) errors.push(`${w}: worse names unknown effect "${e.worse}"`);
+  }
+  for (const r of pack.reference || []) {
+    if (!r.title) errors.push(`reference "${r.id}" has no title`);
+    if (!Array.isArray(r.body)) errors.push(`reference "${r.id}": body must be a list of paragraphs`);
   }
   for (const s of pack.scenes || []) {
     const w = `scene "${s.id}"`;

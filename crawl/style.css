@@ -437,3 +437,48 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 
 /* every other place that uses the display face: bold fallback, no fake bold on Impact */
 .fx-callout, .fx-announce .kicker, .fx-achievement .kicker, .fx-boss .kicker, .tv-round, .opp.down::after, .rp-nat, .portrait-initials { font-weight: 800; font-synthesis: none; }
+
+/* ---- rules: round steps, Evade, degrees, actions ---- */
+.pips { display: inline-flex; gap: 3px; vertical-align: middle; }
+.pips .pip { border-color: var(--gold); }
+.pips .pip.on { background: var(--gold); }
+.pips.act .pip { width: 14px; height: 14px; }
+.steps { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.steps button { min-height: 34px; font-size: 0.85rem; }
+.steps button.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 700; }
+.adv-seg button { min-width: 44px; padding: 0 8px; font-size: 0.8rem; }
+.incoming { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); }
+.incoming > .row { grid-column: 1 / -1; }
+.incoming.status-declared, .incoming.status-hit { border-left: 4px solid var(--accent); }
+.incoming.status-evaded, .incoming.status-done { opacity: 0.7; }
+.declare { margin-top: 4px; }
+.degree-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.9rem; }
+.degree-table th, .degree-table td { text-align: left; padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+.degree-btn.good { background: var(--ok); color: #fff; border-color: transparent; }
+.degree-btn.bad { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.rp-adv { margin: 0; font-weight: 700; }
+.rp-adv.high { color: var(--ok); }
+.rp-adv.low { color: var(--accent); }
+.die.dropped { opacity: 0.3; transform: scale(0.85); }
+.phase-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 8px; font-size: 0.7rem; }
+.phase-dots span { padding: 1px 6px; border-radius: 99px; border: 1px solid currentColor; opacity: 0.55; }
+.phase-dots span.on { opacity: 1; font-weight: 700; background: color-mix(in srgb, currentColor 18%, transparent); }
+.card.attn, .incoming-card.attn { border: 2px solid var(--accent); }
+.big-num { font-family: var(--display); font-weight: 800; font-synthesis: none; font-size: 2.4rem; color: var(--accent); line-height: 1; }
+.favor-btn { width: 100%; min-height: 48px; margin-top: 8px; font-weight: 700; background: linear-gradient(90deg, #6d3bff, #00b3c7); color: #fff; border-color: transparent; }
+.big-btn { min-height: 52px; font-size: 1.1rem; flex: 1; }
+.hurt-card { border: 2px solid var(--accent); }
+.tv-steps { display: flex; gap: 0.6vw; justify-content: center; flex-wrap: wrap; }
+.tv-steps span { font-size: clamp(0.75rem, 1vw, 1.2rem); padding: 0.25em 0.8em; border-radius: 99px; background: rgba(0, 0, 0, 0.55); border: 1px solid var(--line); opacity: 0.7; }
+.tv-steps span.now { background: var(--accent); color: var(--accent-ink); font-weight: 700; border-color: transparent; opacity: 1; transform: scale(1.12); }
+.tv-steps .tv-round { opacity: 1; background: transparent; border: 0; }
+.tv-attacks { display: flex; gap: 0.5vw; justify-content: center; flex-wrap: wrap; margin-top: 0.6vh; }
+.tv-attacks .atk { font-size: clamp(0.7rem, 0.95vw, 1.1rem); padding: 0.2em 0.7em; border-radius: 8px; background: rgba(60, 10, 8, 0.75); border: 1px solid #7d2a22; }
+.tv-attacks .atk small { margin-left: 0.4em; }
+.tv-attacks .atk.evaded { background: rgba(10, 50, 30, 0.75); border-color: #2f7a4a; }
+.tv-clock { border-color: var(--gold); color: var(--gold); font-size: clamp(1.2rem, 2.6vw, 3rem); }
+.tv-crawler .acts { color: var(--gold); margin-left: 0.4em; letter-spacing: 0.1em; }
+.phase-pill { padding: 2px 10px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.opp .aims { color: #ffb4aa; font-weight: 700; font-size: 1rem; }
+.fx-callout.phase { color: var(--gold); font-size: clamp(2.4rem, 7vw, 9rem); }
+.fx-callout.degree-crit, .fx-callout.degree-amazing { color: var(--gold); }

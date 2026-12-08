@@ -13,6 +13,7 @@ const bgEl = $('bg');
 const titleEl = $('title');
 const subEl = $('subtitle');
 const timerEl = $('timer');
+const clockEl = $('clock');
 const midEl = $('mid');
 const orderEl = $('order');
 const partyEl = $('party');
@@ -51,23 +52,38 @@ const render = scheduler(() => {
   else { fill(midEl); lastQr = ''; }
 
   const enc = view.encounter;
-  fill(orderEl, enc ? [h('span', { class: 'tv-round' }, `Round ${enc.round}`), enc.order.map((o) => h('span', { class: `${o.id === enc.turnId ? 'now' : ''} ${o.down ? 'down' : ''} ${o.kind}` }, o.name))] : null);
+  fill(orderEl, enc ? [
+    h('div', { class: 'tv-steps' }, h('span', { class: 'tv-round' }, enc.round ? `Round ${enc.round}` : 'Ambush'), enc.phases.map((p) => h('span', { class: p.key === enc.phase ? 'now' : '' }, p.name))),
+    enc.attacks.length ? h('div', { class: 'tv-attacks' }, enc.attacks.map((a) => h('span', { class: `atk ${a.status}` }, `${a.attacker} → ${a.target}`, h('small', null, ATTACK_STATUS[a.status] ?? ''))) ) : null,
+  ] : null);
 
   cards.clear();
   fill(partyEl, view.crawlers.filter((c) => !c.absent).map((c) => {
-    const isNow = enc?.turnId === `c:${c.id}`;
+    const isNow = !!enc && (enc.phase === 'act' || enc.phase === 'surprise') && c.actions > 0 && !c.down;
     const el = h('div', { class: `tv-crawler${isNow ? ' now' : ''}${c.down ? ' down' : ''}` },
       portrait(view.assetBase, c.portrait, c.name),
       h('div', { class: 'info' },
         h('b', null, c.name),
         healthBar(c.maxHp ? c.hp / c.maxHp : 0, c.boxes, `${c.name} health`),
-        h('div', { class: 'meta' }, manaPips(c.mana, c.maxMana), ' ', c.claimed ? '' : mode === 'lobby' ? 'not joined yet' : '', c.debuffs.length ? ` ▼ ${c.debuffs.join(', ')}` : '')),
+        h('div', { class: 'meta' }, manaPips(c.mana, c.maxMana), enc ? h('span', { class: 'acts' }, '●'.repeat(c.actions)) : null, ' ', c.claimed ? '' : mode === 'lobby' ? 'not joined yet' : '', c.down ? (c.dying ? ` ☠ dying: ${c.dying}` : ' ☠') : '', c.effects.length ? ` ${c.effects.map((e) => `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}`).join(' ')}` : '')),
     );
     cards.set(`c:${c.id}`, el);
     return el;
   }));
   renderTimer();
+  renderClock();
 });
+
+const ATTACK_STATUS = { declared: '…', evading: '🎲', evaded: '🛡️', hit: '💥', rolling: '💥', done: '💥' };
+
+function renderClock() {
+  const c = view?.clock;
+  if (!c || c.hoursLeft === null || c.hoursLeft === undefined) { clockEl.hidden = true; return; }
+  clockEl.hidden = false;
+  const day = c.dayHours || 24;
+  const d = Math.floor(c.hoursLeft / day);
+  fill(clockEl, h('small', null, `Floor ${c.floor} collapses in`), `${d ? `${d}d ` : ''}${c.hoursLeft % day}h`);
+}
 
 function renderLobby() {
   const url = MODE === 'party' && view.joinUrl ? view.joinUrl : '';
