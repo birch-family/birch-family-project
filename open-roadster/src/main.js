@@ -1,24 +1,30 @@
-// Open Roadster: input (keyboard, touch, controller), the game loop, menus and HUD.
-// Physics lives in sim.js, drawing in render.js, numbers to tune in tuning.js.
+// Open Roadster: input (keyboard, touch, controllers), the game loop, menus and HUD.
+// Physics lives in sim.js, drawing in render.js, challenges in missions.js, numbers in tuning.js.
 
 import { createWorld } from './world.js';
-import { createSim, step, resetCar, recoverCar, rebuildWorld } from './sim.js';
+import { createSim, step, resetCar, recoverCar, rebuildWorld, setPlayers, addPoints } from './sim.js';
 import { createView } from './render.js';
 import { createAudio } from './audio.js';
 import { TIERS, createAuto } from './quality.js';
 import { TUNING as T, mph } from './tuning.js';
-import { createGamepadMenuNav, isDualSenseId, selectActiveGamepad } from '../../shared/gamepad-nav.js';
+import { createMissions, updateMissions, cancelChallenge, saveData, CHALLENGES } from './missions.js';
+import { createGamepadMenuNav, isDualSenseId } from '../../shared/gamepad-nav.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE = 'openRoadster.v1';
-const settings = Object.assign({ gfx: 'auto', muted: false, infiniteFuel: false, best: 0 }, load());
+const settings = Object.assign({ gfx: 'auto', muted: false, infiniteFuel: false, best: 0, players: 1, missions: {}, tuning: {} }, load());
 function load() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
 function save() { try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch { /* private mode */ } }
 
+// tuning overrides from the Tune panel (only known numeric keys)
+const DEFAULTS = { ...T };
+for (const [k, v] of Object.entries(settings.tuning || {})) if (k in T && typeof v === 'number') T[k] = v;
+
 // ---------------------------------------------------------------- setup
 const world = createWorld(7);
-const sim = createSim(world, Date.now() & 0xffff);
+const sim = createSim(world, Date.now() & 0xffff, settings.players === 2 ? 2 : 1);
 sim.infiniteFuel = settings.infiniteFuel;
+const missions = createMissions(world, settings.missions);
 
 const ua = navigator.userAgent;
 const lowDevice = /Silk|KF[A-Z]{2,4}\b|Android [4-7]\./.test(ua) || (navigator.hardwareConcurrency || 8) <= 4;
@@ -28,8 +34,10 @@ const autoCeiling = lowDevice ? 1 : 2;
 const view = createView($('view'), world, sim, { antialias: !lowDevice });
 const audio = createAudio();
 audio.setMuted(settings.muted);
+for (const id of missions.found) view.hideCollectible(id);
+world.pads.forEach((p, i) => view.setPadMedal(i, missions.medals[p.challenge]));
 
-let state = 'menu'; // 'menu' | 'play' | 'pause'
+let state = 'menu'; // 'menu' | 'play' | 'pause' | 'tune'
 let auto = createAuto(autoStart, autoCeiling);
 let tier = settings.gfx === 'auto' ? auto.tier : TIERS.findIndex((t) => t.id === settings.gfx);
 if (tier < 0) tier = autoStart;
@@ -50,24 +58,33 @@ const darkQuery = matchMedia('(prefers-color-scheme: dark)');
 view.setScheme(darkQuery.matches);
 darkQuery.addEventListener('change', (e) => view.setScheme(e.matches));
 
+const MEDAL_ICON = { gold: '🥇', silver: '🥈', bronze: '🥉' };
+
 // ---------------------------------------------------------------- menus
 function showMenu() {
   state = 'menu';
+  cancelChallenge(missions);
+  view.setBeacon(-1);
   document.body.classList.remove('playing');
   $('menu').hidden = false;
   $('pauseMenu').hidden = true;
+  $('tuneMenu').hidden = true;
   $('best').textContent = settings.best;
+  fillProgress();
   menuNav.refresh(true);
 }
 function startGame() {
   audio.unlock();
   $('menu').hidden = true;
   $('pauseMenu').hidden = true;
+  $('tuneMenu').hidden = true;
   document.body.classList.add('playing');
   if (state === 'menu') {
-    resetCar(sim);
+    setPlayers(sim, settings.players);
+    for (let i = 0; i < sim.cars.length; i++) resetCar(sim, i);
     view.snapCamera();
-    toast(phone ? 'Hold JET to fly · BOOST to go fast' : 'SPACE to fly · SHIFT to boost', 3);
+    syncPlayers();
+    toast(phone ? 'Hold JET to fly · BOOST to go fast' : sim.cars.length > 1 ? 'Glowing rings start challenges!' : 'SPACE to fly · SHIFT to boost', 3);
   }
   state = 'play';
   suppressPadUntilRelease = true;
@@ -78,42 +95,69 @@ function pause(on = state === 'play') {
     state = 'pause';
     keepBest();
     fillStats();
+    $('quitChallengeBtn').hidden = !missions.active;
     $('pauseMenu').hidden = false;
     document.body.classList.remove('playing');
     menuNav.refresh(true);
-  } else if (!on && state === 'pause') {
+  } else if (!on && (state === 'pause' || state === 'tune')) {
     startGame();
   }
 }
 function fillStats() {
   const s = sim.stats;
   $('stScore').textContent = sim.score;
+  $('stP1').textContent = sim.cars[0].score;
+  $('stP2').textContent = sim.cars[1] ? sim.cars[1].score : 0;
+  $('stP1Row').hidden = $('stP2Row').hidden = sim.cars.length < 2;
   $('stSmashed').textContent = s.smashed;
   $('stWrecked').textContent = s.wrecked;
   $('stDown').textContent = s.buildingsDown;
+  $('stPopped').textContent = s.popped;
   $('stTop').textContent = `${Math.round(mph(s.topSpeed))} mph`;
   $('stAir').textContent = `${s.bestAir.toFixed(1)} s`;
+  fillProgress();
+}
+/** Medals won and stars found, on the title screen and the pause menu. */
+function fillProgress() {
+  const html = world.pads.map((p) => {
+    const d = CHALLENGES[p.challenge];
+    const m = missions.medals[p.challenge];
+    return `<li><span class="medal">${m ? MEDAL_ICON[m] : '○'}</span> <b>${d.title}</b> <span>${d.goal} in ${d.secs}s</span></li>`;
+  }).join('');
+  for (const el of document.querySelectorAll('.medal-list')) el.innerHTML = html;
+  for (const el of document.querySelectorAll('.stars-found')) el.textContent = `${missions.found.size} / ${world.collectibles.length}`;
 }
 function keepBest() {
   if (sim.score > settings.best) { settings.best = sim.score; save(); }
 }
+function saveMissions() {
+  settings.missions = saveData(missions);
+  save();
+}
 
 $('playBtn').addEventListener('click', startGame);
 $('resumeBtn').addEventListener('click', () => pause(false));
-$('pauseBtn').addEventListener('click', () => (state === 'play' ? pause(true) : state === 'pause' ? pause(false) : null));
-$('recoverBtn').addEventListener('click', () => { recoverCar(sim); pause(false); });
-$('spawnBtn').addEventListener('click', () => { resetCar(sim); view.snapCamera(); pause(false); });
-$('rebuildBtn').addEventListener('click', () => {
-  rebuildWorld(sim);
-  view.resetBlocks();
-  sim.score = 0;
-  Object.assign(sim.stats, { smashed: 0, wrecked: 0, buildingsDown: 0, topSpeed: 0, bestAir: 0 });
-  resetCar(sim);
+$('pauseBtn').addEventListener('click', () => (state === 'play' ? pause(true) : state === 'pause' || state === 'tune' ? pause(false) : null));
+$('recoverBtn').addEventListener('click', () => { for (let i = 0; i < sim.cars.length; i++) recoverCar(sim, i); pause(false); });
+$('spawnBtn').addEventListener('click', () => {
+  for (let i = 0; i < sim.cars.length; i++) resetCar(sim, i);
   view.snapCamera();
   pause(false);
 });
+$('rebuildBtn').addEventListener('click', () => {
+  cancelChallenge(missions);
+  view.setBeacon(-1);
+  rebuildWorld(sim);
+  view.resetBlocks();
+  sim.score = 0;
+  Object.assign(sim.stats, { smashed: 0, wrecked: 0, buildingsDown: 0, topSpeed: 0, bestAir: 0, popped: 0 });
+  for (let i = 0; i < sim.cars.length; i++) { resetCar(sim, i); sim.cars[i].score = 0; }
+  view.snapCamera();
+  pause(false);
+});
+$('quitChallengeBtn').addEventListener('click', () => { cancelChallenge(missions); view.setBeacon(-1); pause(false); });
 $('quitBtn').addEventListener('click', () => { keepBest(); showMenu(); });
-$('camBtn').addEventListener('click', () => view.toggleCamera());
+$('camBtn').addEventListener('click', () => { for (let i = 0; i < sim.cars.length; i++) view.toggleCamera(i); });
 $('muteBtn').addEventListener('click', toggleMute);
 function toggleMute() {
   settings.muted = !settings.muted;
@@ -133,6 +177,19 @@ for (const box of document.querySelectorAll('.fuel-opt')) {
   });
 }
 
+// 1 or 2 players (chosen on the title screen)
+function syncPlayers() {
+  for (const b of document.querySelectorAll('.players-opt button')) b.setAttribute('aria-pressed', String(Number(b.dataset.players) === settings.players));
+  document.body.classList.toggle('two', state !== 'menu' ? sim.cars.length > 1 : settings.players === 2);
+}
+for (const b of document.querySelectorAll('.players-opt button')) {
+  b.addEventListener('click', () => {
+    settings.players = Number(b.dataset.players) === 2 ? 2 : 1;
+    save();
+    syncPlayers();
+  });
+}
+
 // graphics choice
 function syncGfx() {
   for (const b of document.querySelectorAll('.gfx-opt button')) b.setAttribute('aria-pressed', String(b.dataset.gfx === settings.gfx));
@@ -148,6 +205,62 @@ for (const b of document.querySelectorAll('.gfx-opt button')) {
     applyTier();
   });
 }
+
+// ---------------------------------------------------------------- tuning panel (Pause → Tune)
+// Sliders over the main TUNING numbers. Changes apply at once and are saved on this device.
+const TUNE = [
+  ['Top speed', 'topSpeed', 30, 80, 1, (v) => `${Math.round(mph(v))} mph`],
+  ['Acceleration', 'accel', 6, 32, 1],
+  ['Booster push', 'boostAccel', 15, 70, 1],
+  ['Booster top speed', 'boostTopSpeed', 60, 170, 1, (v) => `${Math.round(mph(v))} mph`],
+  ['Jet lift', 'jetAccel', 22, 55, 1],
+  ['Gravity', 'gravity', 8, 32, 1],
+  ['Grip (lower = driftier)', 'grip', 2, 20, 0.5],
+  ['Steering', 'yawRate', 1.2, 3.6, 0.1],
+  ['Ramp jumps', 'rampLaunch', 1, 2, 0.05],
+  ['Fuel use', 'jetDrain', 4, 40, 1],
+  ['Smash slow-down', 'breakDrag', 0.2, 1.2, 0.05],
+  ['Buildings fall when ground floor is below', 'collapseRatio', 0.15, 0.85, 0.05, (v) => `${Math.round(v * 100)}%`],
+  ['Roof smash landing speed', 'poundSpeed', 6, 30, 1],
+];
+const tuneRows = [];
+for (const [label, key, min, max, stepV, fmt = (v) => String(Math.round(v * 100) / 100)] of TUNE) {
+  const row = document.createElement('label');
+  row.className = 'tune-row';
+  row.innerHTML = `<span class="tune-name"></span><input type="range"><output></output>`;
+  row.querySelector('.tune-name').textContent = label;
+  const input = row.querySelector('input');
+  const out = row.querySelector('output');
+  Object.assign(input, { min, max, step: stepV });
+  const show = () => { input.value = T[key]; out.textContent = fmt(T[key]); row.classList.toggle('changed', T[key] !== DEFAULTS[key]); };
+  input.addEventListener('input', () => {
+    T[key] = Number(input.value);
+    if (T[key] === DEFAULTS[key]) delete settings.tuning[key]; else settings.tuning[key] = T[key];
+    save();
+    show();
+  });
+  tuneRows.push(show);
+  $('tuneList').appendChild(row);
+}
+$('tuneBtn').addEventListener('click', () => {
+  state = 'tune';
+  for (const show of tuneRows) show();
+  $('pauseMenu').hidden = true;
+  $('tuneMenu').hidden = false;
+  menuNav.refresh(true);
+});
+$('tuneResetBtn').addEventListener('click', () => {
+  for (const [, key] of TUNE) T[key] = DEFAULTS[key];
+  settings.tuning = {};
+  save();
+  for (const show of tuneRows) show();
+});
+$('tuneDoneBtn').addEventListener('click', () => {
+  state = 'pause';
+  $('tuneMenu').hidden = true;
+  $('pauseMenu').hidden = false;
+  menuNav.refresh(true);
+});
 
 // ---------------------------------------------------------------- toast messages
 let toastAnim = null;
@@ -165,22 +278,27 @@ function toast(text, secs = 1.6) {
     { duration: secs * 1000, easing: 'ease-out' },
   );
 }
+const who = (p) => (sim.cars.length > 1 && p >= 0 ? `P${p + 1} ` : '');
 
 // ---------------------------------------------------------------- keyboard
+// One player: WASD or arrows. Two players: player 1 WASD + Space/Shift, player 2 arrows + / and .
 const keys = new Set();
-const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
+const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Slash', 'Period', 'Comma']);
 window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (state === 'play' && GAME_KEYS.has(e.code)) e.preventDefault();
   keys.add(e.code);
   if (e.repeat) return;
   audio.unlock();
+  const two = sim.cars.length > 1;
   if (e.code === 'KeyP' || e.code === 'Escape') {
-    if (state === 'play') pause(true); else if (state === 'pause') pause(false);
+    if (state === 'play') pause(true); else if (state === 'pause' || state === 'tune') pause(false);
   } else if (e.code === 'KeyM') toggleMute();
   else if (state === 'play') {
-    if (e.code === 'KeyC') view.toggleCamera();
-    if (e.code === 'KeyR') recoverCar(sim);
+    if (e.code === 'KeyC') view.toggleCamera(0);
+    if (e.code === 'KeyR') recoverCar(sim, 0);
+    if (two && (e.code === 'Enter' || e.code === 'NumpadEnter')) recoverCar(sim, 1);
+    if (two && e.code === 'Quote') view.toggleCamera(1);
   } else if (state === 'menu' && (e.code === 'Enter' || e.code === 'Space') && document.activeElement === document.body) {
     e.preventDefault();
     startGame();
@@ -190,12 +308,13 @@ window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
 document.addEventListener('visibilitychange', () => { if (document.hidden) { keys.clear(); if (state === 'play') pause(true); } });
 
-// ---------------------------------------------------------------- touch
-const touch = { left: false, right: false, gas: false, brake: false, jet: false, boost: false };
-for (const b of document.querySelectorAll('#touch button')) {
+// ---------------------------------------------------------------- touch (one set of controls per player)
+const touch = [0, 1].map(() => ({ left: false, right: false, gas: false, brake: false, jet: false, boost: false }));
+for (const b of document.querySelectorAll('.touch button')) {
   const k = b.dataset.k;
-  const on = (e) => { e.preventDefault(); audio.unlock(); touch[k] = true; b.classList.add('on'); };
-  const off = () => { touch[k] = false; b.classList.remove('on'); };
+  const t = touch[Number(b.closest('.touch').dataset.p) || 0];
+  const on = (e) => { e.preventDefault(); audio.unlock(); t[k] = true; b.classList.add('on'); };
+  const off = () => { t[k] = false; b.classList.remove('on'); };
   b.addEventListener('pointerdown', on);
   b.addEventListener('pointerup', off);
   b.addEventListener('pointercancel', off);
@@ -203,144 +322,262 @@ for (const b of document.querySelectorAll('#touch button')) {
   b.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 
-// ---------------------------------------------------------------- controller
-let padName = '';
-let preferredPad = null;
+// ---------------------------------------------------------------- controllers
+// One player: whichever controller is used. Two players: the first controller drives player 1,
+// the second player 2 (with one controller, player 2 uses the keyboard arrows).
+let padSig = '';
 let suppressPadUntilRelease = false;
-const pad = { steer: 0, throttle: 0, brake: 0, jet: false, boost: false, handbrake: false, prev: [] };
+const padIn = [0, 1].map(() => ({ steer: 0, throttle: 0, brake: 0, jet: false, boost: false, handbrake: false, prev: [] }));
+const padList = [];
 
 const menuNav = createGamepadMenuNav({
   autoPoll: false,
   isActive: () => state !== 'play',
   getItems: () => {
     const hud = Array.from(document.querySelectorAll('.hud a.hub, #camBtn, #muteBtn'));
-    if (!$('menu').hidden) return [...hud, $('playBtn'), ...$('menu').querySelectorAll('.gfx-opt button'), $('fuelOptLabel')];
-    if (!$('pauseMenu').hidden) return [...hud, ...$('pauseMenu').querySelectorAll('.pause-actions button, .gfx-opt button'), $('fuelOptLabel2')];
+    if (!$('menu').hidden) return [...hud, ...$('menu').querySelectorAll('.players-opt button'), $('playBtn'), ...$('menu').querySelectorAll('.gfx-opt button'), $('fuelOptLabel')];
+    if (!$('pauseMenu').hidden) return [...hud, ...Array.from($('pauseMenu').querySelectorAll('.pause-actions button, .gfx-opt button')).filter((b) => !b.hidden), $('fuelOptLabel2')];
+    if (!$('tuneMenu').hidden) return [$('tuneDoneBtn'), $('tuneResetBtn')];
     return [];
   },
-  getInitialItem: () => (!$('menu').hidden ? $('playBtn') : $('resumeBtn')),
+  getInitialItem: () => (!$('menu').hidden ? $('playBtn') : !$('tuneMenu').hidden ? $('tuneDoneBtn') : $('resumeBtn')),
   wrapRow: true,
   wrapColumn: true,
-  onBack: () => { if (state === 'pause') pause(false); },
-  onStart: () => { if (state === 'menu') startGame(); else if (state === 'pause') pause(false); },
+  onBack: () => { if (state === 'pause') pause(false); else if (state === 'tune') $('tuneDoneBtn').click(); },
+  onStart: () => { if (state === 'menu') startGame(); else if (state === 'pause' || state === 'tune') pause(false); },
 });
+
+function clearPad(p) { Object.assign(p, { steer: 0, throttle: 0, brake: 0, jet: false, boost: false, handbrake: false }); }
 
 function pollPad(now) {
   // nothing to read until the browser reports a controller
-  if (!menuNav.hasGamepad() && !padName) return;
-  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-  const p = selectActiveGamepad(pads, preferredPad);
-  if (!p) {
-    if (padName) { padName = ''; $('padBadge').hidden = true; }
-    preferredPad = null;
-    Object.assign(pad, { steer: 0, throttle: 0, brake: 0, jet: false, boost: false, handbrake: false });
-    menuNav.step(now);
-    return;
+  if (!menuNav.hasGamepad() && !padSig) return;
+  const all = navigator.getGamepads ? navigator.getGamepads() : [];
+  padList.length = 0;
+  for (const g of all) if (g && g.connected) padList.push(g);
+  const sig = padList.map((g) => g.id).join('|');
+  if (sig !== padSig) {
+    padSig = sig;
+    $('padBadge').hidden = !padList.length;
+    $('padBadge').textContent = (padList.some((g) => isDualSenseId(g.id)) ? '🎮 PS5' : '🎮') + (padList.length > 1 ? ` ×${padList.length}` : '');
   }
-  preferredPad = p.index;
-  if (padName !== p.id) {
-    padName = p.id;
-    $('padBadge').hidden = false;
-    $('padBadge').textContent = isDualSenseId(p.id) ? '🎮 PS5' : '🎮';
-  }
-  const val = (i) => (p.buttons[i] ? p.buttons[i].value || (p.buttons[i].pressed ? 1 : 0) : 0);
-  const b = (i) => val(i) > 0.3;
   menuNav.step(now);
-  if (state !== 'play') {
-    for (let i = 0; i < 17; i++) pad.prev[i] = b(i);
-    Object.assign(pad, { steer: 0, throttle: 0, brake: 0, jet: false, boost: false, handbrake: false });
-    return;
+  const two = sim.cars.length > 1;
+  for (let i = 0; i < 2; i++) {
+    const p = padIn[i];
+    // one player: any controller drives; two players: controller i drives player i
+    const g = two ? padList[i] : (i === 0 ? activePad() : null);
+    if (!g || state !== 'play') {
+      if (g) for (let b = 0; b < 17; b++) p.prev[b] = pressed(g, b);
+      clearPad(p);
+      continue;
+    }
+    readPad(g, p, i);
   }
-  const edge = (i) => b(i) && !pad.prev[i];
-  const sx = p.axes[0] || 0;
-  pad.steer = Math.abs(sx) > 0.15 ? sx : 0;
-  if (b(14)) pad.steer = -1;
-  if (b(15)) pad.steer = 1;
-  pad.throttle = Math.max(val(7), b(12) ? 1 : 0);
-  pad.brake = Math.max(val(6), b(13) ? 1 : 0);
+}
+function activePad() {
+  for (const g of padList) if (g.buttons.some((b) => b.pressed) || g.axes.some((a) => Math.abs(a) > 0.3)) { lastPad = g.index; return g; }
+  return padList.find((g) => g.index === lastPad) || padList[0] || null;
+}
+let lastPad = -1;
+const value = (g, i) => (g.buttons[i] ? g.buttons[i].value || (g.buttons[i].pressed ? 1 : 0) : 0);
+const pressed = (g, i) => value(g, i) > 0.3;
+
+function readPad(g, p, player) {
+  const b = (i) => pressed(g, i);
+  const edge = (i) => b(i) && !p.prev[i];
+  const sx = g.axes[0] || 0;
+  p.steer = Math.abs(sx) > 0.15 ? sx : 0;
+  if (b(14)) p.steer = -1;
+  if (b(15)) p.steer = 1;
+  p.throttle = Math.max(value(g, 7), b(12) ? 1 : 0);
+  p.brake = Math.max(value(g, 6), b(13) ? 1 : 0);
   if (suppressPadUntilRelease) {
     // the button that started/resumed the game shouldn't also fire the jets
-    if (!b(0) && !b(9)) suppressPadUntilRelease = false;
-    pad.jet = false;
-  } else pad.jet = b(0);
-  pad.boost = b(2) || b(5);
-  pad.handbrake = b(1) || b(4);
-  if (edge(3)) recoverCar(sim);
-  if (edge(11) || edge(8)) view.toggleCamera();
+    if (!padList.some((q) => pressed(q, 0) || pressed(q, 9))) suppressPadUntilRelease = false;
+    p.jet = false;
+  } else p.jet = b(0);
+  p.boost = b(2) || b(5);
+  p.handbrake = b(1) || b(4);
+  if (edge(3)) recoverCar(sim, player);
+  if (edge(11) || edge(8)) view.toggleCamera(player);
   if (edge(9)) pause(true);
-  for (let i = 0; i < 17; i++) pad.prev[i] = b(i);
+  for (let i = 0; i < 17; i++) p.prev[i] = b(i);
 }
 
-function rumble(weak, strong, ms) {
-  if (!padName) return;
-  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-  for (const g of pads) {
-    if (g && g.vibrationActuator && g.vibrationActuator.playEffect) {
+function rumble(weak, strong, ms, player = -1) {
+  if (!padSig) return;
+  padList.forEach((g, i) => {
+    if (player >= 0 && sim.cars.length > 1 && i !== player) return;
+    if (g.vibrationActuator && g.vibrationActuator.playEffect) {
       g.vibrationActuator.playEffect('dual-rumble', { duration: ms, weakMagnitude: weak, strongMagnitude: strong }).catch(() => {});
+    }
+  });
+}
+
+// ---------------------------------------------------------------- input → controls
+const inputs = [0, 1].map(() => ({ throttle: 0, brake: 0, steer: 0, jet: false, boost: false, handbrake: false }));
+const k = (...codes) => codes.some((c) => keys.has(c));
+const KEYMAP = {
+  solo: { up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], jet: ['Space', 'KeyJ'], boost: ['ShiftLeft', 'ShiftRight', 'KeyB'], drift: ['KeyX'] },
+  p1: { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], jet: ['Space'], boost: ['ShiftLeft', 'KeyQ'], drift: ['KeyX'] },
+  p2: { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], jet: ['Slash', 'ShiftRight', 'Numpad0'], boost: ['Period', 'NumpadDecimal'], drift: ['Comma'] },
+};
+function gatherInput() {
+  const two = sim.cars.length > 1;
+  for (let i = 0; i < sim.cars.length; i++) {
+    const m = two ? (i === 0 ? KEYMAP.p1 : KEYMAP.p2) : KEYMAP.solo;
+    const t = touch[i];
+    const p = padIn[i];
+    const inp = inputs[i];
+    inp.throttle = Math.max(k(...m.up) || t.gas ? 1 : 0, p.throttle);
+    inp.brake = Math.max(k(...m.down) || t.brake ? 1 : 0, p.brake);
+    inp.steer = p.steer || (k(...m.right) || t.right ? 1 : 0) - (k(...m.left) || t.left ? 1 : 0);
+    inp.jet = k(...m.jet) || t.jet || p.jet;
+    inp.boost = k(...m.boost) || t.boost || p.boost;
+    inp.handbrake = k(...m.drift) || p.handbrake;
+  }
+  return inputs;
+}
+
+// ---------------------------------------------------------------- what happened this frame
+const SMASH_DUST = { wood: 0xb58a5a, brick: 0xb5523b, concrete: 0xc8c8c8, glass: 0x9fd8ff, metal: 0x9aa3ad, hay: 0xe8cf6a, leaves: 0x4f9a3a };
+function handleEvents() {
+  let smashPower = 0, smashPlayer = -1;
+  for (const e of sim.events) {
+    if (e.type === 'smash') {
+      if (e.power > smashPower) { smashPower = e.power; smashPlayer = e.player; }
+      view.burst(e.x, e.y, e.z, 4, SMASH_DUST[e.mat] || 0xbbbbbb, 5);
+    } else if (e.type === 'bump' && e.power > 3) {
+      audio.crash(e.power * 0.5);
+      view.shake(Math.min(0.3, e.power * 0.02), e.player);
+    } else if (e.type === 'wreck') {
+      audio.crash(e.power, true);
+      view.burst(e.x, e.y + 0.5, e.z, 14, 0x777777, 7);
+      if (e.byPlayer) { view.shake(0.6, e.player); rumble(0.6, 0.9, 250, e.player); toast(`${who(e.player)}+${e.points} CAR WRECKED!`); }
+    } else if (e.type === 'collapse') {
+      audio.crash(30, true);
+      view.shake(1.2);
+      view.burst(e.x, 4, e.z, 60, 0xb9b2a5, 14);
+      rumble(1, 1, 600);
+      toast(`${who(e.player)}+${e.points} BUILDING DOWN!`, 2);
+    } else if (e.type === 'air') toast(`${who(e.player)}+${e.points} BIG AIR ${e.power.toFixed(1)}s`);
+    else if (e.type === 'land') { view.shake(Math.min(0.5, e.power * 0.02), e.player); audio.crash(e.power * 0.3); rumble(0.3, 0.5, 120, e.player); }
+    else if (e.type === 'pop') {
+      audio.crash(8);
+      audio.chime([660, 990]);
+      view.burst(e.x, e.y, e.z, 40, view.balloonColor(e.balloon), 12);
+      toast(`${who(e.player)}+${e.points} BALLOON POP!`);
+    }
+  }
+  if (smashPower) {
+    audio.crash(smashPower);
+    view.shake(Math.min(0.45, 0.08 + smashPower * 0.008), smashPlayer);
+    rumble(0.4, 0.6, 90, smashPlayer);
+  }
+  sim.events.length = 0;
+
+  // challenges and collectibles
+  for (const e of updateMissions(missions, sim, T.dt * stepsThisFrame)) {
+    if (e.type === 'collect') {
+      sim.actor = e.player;
+      addPoints(sim, e.points);
+      view.hideCollectible(e.id);
+      const c = world.collectibles[e.id];
+      view.burst(c.x, c.y, c.z, 24, 0xffd23f, 6);
+      audio.chime([988, 1319, 1760]);
+      toast(`${who(e.player)}★ ${e.found} / ${e.total}  +${e.points}`);
+      saveMissions();
+    } else if (e.type === 'start') {
+      view.setBeacon(e.building);
+      audio.chime([523, 659, 784]);
+      toast(`${e.def.title.toUpperCase()}!`, 2.2);
+      showMission(true);
+    } else if (e.type === 'complete') {
+      view.setBeacon(-1);
+      sim.actor = -1;
+      addPoints(sim, e.points);
+      view.setPadMedal(missions.world.pads.findIndex((p) => p.challenge === e.id), missions.medals[e.id]);
+      audio.chime([523, 659, 784, 1047]);
+      rumble(0.5, 0.5, 300);
+      toast(`${MEDAL_ICON[e.medal]} ${e.medal.toUpperCase()}! +${e.points}${e.newBest ? '  NEW BEST' : ''}`, 3);
+      saveMissions();
+      showMission(false);
+    } else if (e.type === 'fail') {
+      view.setBeacon(-1);
+      audio.chime([392, 330, 262]);
+      toast(`TIME'S UP · ${e.progress} / ${e.target}`, 2.5);
+      showMission(false);
     }
   }
 }
 
-// ---------------------------------------------------------------- input → controls
-const input = { throttle: 0, brake: 0, steer: 0, jet: false, boost: false, handbrake: false };
-function gatherInput() {
-  const k = (...codes) => codes.some((c) => keys.has(c));
-  input.throttle = Math.max(k('KeyW', 'ArrowUp') || touch.gas ? 1 : 0, pad.throttle);
-  input.brake = Math.max(k('KeyS', 'ArrowDown') || touch.brake ? 1 : 0, pad.brake);
-  let steer = (k('KeyD', 'ArrowRight') || touch.right ? 1 : 0) - (k('KeyA', 'ArrowLeft') || touch.left ? 1 : 0);
-  if (pad.steer) steer = pad.steer;
-  input.steer = steer;
-  input.jet = k('Space', 'KeyJ') || touch.jet || pad.jet;
-  input.boost = k('ShiftLeft', 'ShiftRight', 'KeyB') || touch.boost || pad.boost;
-  input.handbrake = k('KeyX') || pad.handbrake;
-  return input;
-}
-
-// ---------------------------------------------------------------- what happened this frame
-function handleEvents() {
-  let smashPower = 0;
-  for (const e of sim.events) {
-    if (e.type === 'smash') smashPower = Math.max(smashPower, e.power);
-    else if (e.type === 'bump' && e.power > 3) { audio.crash(e.power * 0.5); view.shake(Math.min(0.3, e.power * 0.02)); }
-    else if (e.type === 'wreck') {
-      audio.crash(e.power, true);
-      if (e.byPlayer) { view.shake(0.6); rumble(0.6, 0.9, 250); toast(`+${e.points} CAR WRECKED!`); }
-    } else if (e.type === 'collapse') {
-      audio.crash(30, true);
-      view.shake(1.2);
-      rumble(1, 1, 600);
-      toast(`+${e.points} BUILDING DOWN!`, 2);
-    } else if (e.type === 'air') toast(`+${e.points} BIG AIR ${e.power.toFixed(1)}s`);
-    else if (e.type === 'land') { view.shake(Math.min(0.5, e.power * 0.02)); audio.crash(e.power * 0.3); rumble(0.3, 0.5, 120); }
-  }
-  if (smashPower) {
-    audio.crash(smashPower);
-    view.shake(Math.min(0.45, 0.08 + smashPower * 0.008));
-    rumble(0.4, 0.6, 90);
-  }
-  sim.events.length = 0;
-}
-
 // ---------------------------------------------------------------- HUD (10× a second, writes only)
-const hud = { score: $('score'), speed: $('speed'), fuel: $('fuelBar'), fuelLabel: $('fuelLabel'), last: 0, shownScore: -1, shownSpeed: -1, locked: null };
+const hud = {
+  score: $('score'), mission: $('mission'), mTitle: $('mTitle'), mGoal: $('mGoal'), mTime: $('mTime'), mProg: $('mProg'), stars: $('starCount'),
+  last: 0, shownScore: -1, shownStars: -1, missionText: '',
+  players: [0, 1].map((i) => ({
+    speed: $(`speed${i}`), fuelBar: $(`fuelBar${i}`), label: $(`fuelLabel${i}`), score: $(`pscore${i}`),
+    shownSpeed: -1, shownScore: -1, locked: null, fuel: -1,
+  })),
+};
+function showMission(on) { hud.mission.hidden = !on; hud.missionText = ''; }
+
 function updateHud(now) {
   if (now - hud.last < 100) return;
   hud.last = now;
   if (sim.score !== hud.shownScore) { hud.shownScore = sim.score; hud.score.textContent = sim.score; }
-  const s = Math.round(mph(sim.car.speed));
-  if (s !== hud.shownSpeed) { hud.shownSpeed = s; hud.speed.textContent = s; }
-  hud.fuel.style.transform = `scaleX(${(sim.car.fuel / T.fuelMax).toFixed(3)})`;
-  if (hud.locked !== sim.car.fuelLock) {
-    hud.locked = sim.car.fuelLock;
-    hud.fuel.classList.toggle('locked', hud.locked);
-    hud.fuelLabel.textContent = hud.locked ? 'RECHARGING' : 'JETS';
+  if (missions.found.size !== hud.shownStars) { hud.shownStars = missions.found.size; hud.stars.textContent = `★ ${missions.found.size}/${world.collectibles.length}`; }
+  for (let i = 0; i < sim.cars.length; i++) {
+    const c = sim.cars[i];
+    const h = hud.players[i];
+    const s = Math.round(mph(c.speed));
+    if (s !== h.shownSpeed) { h.shownSpeed = s; h.speed.textContent = s; }
+    if (c.score !== h.shownScore) { h.shownScore = c.score; h.score.textContent = c.score; }
+    const f = Math.round((c.fuel / T.fuelMax) * 100);
+    if (f !== h.fuel) { h.fuel = f; h.fuelBar.style.transform = `scaleX(${(f / 100).toFixed(2)})`; }
+    if (h.locked !== c.fuelLock) {
+      h.locked = c.fuelLock;
+      h.fuelBar.classList.toggle('locked', h.locked);
+      h.label.textContent = h.locked ? 'RECHARGING' : 'JETS';
+    }
   }
+  // a challenge underway, or the one you're driving towards
+  const a = missions.active;
+  let text;
+  if (a) {
+    text = `${a.def.title}|${a.def.goal}|${Math.ceil(Math.max(0, a.left))}s|${Math.min(a.progress, a.def.target)} / ${a.def.target}`;
+  } else {
+    const near = nearestPad();
+    text = near ? `${CHALLENGES[near.challenge].title}|Drive into the ring: ${CHALLENGES[near.challenge].goal.toLowerCase()} in ${CHALLENGES[near.challenge].secs}s||${missions.medals[near.challenge] ? MEDAL_ICON[missions.medals[near.challenge]] : ''}` : '';
+  }
+  if (text !== hud.missionText) {
+    hud.missionText = text;
+    hud.mission.hidden = !text;
+    hud.mission.classList.toggle('active', !!a);
+    if (text) {
+      const [t1, t2, t3, t4] = text.split('|');
+      hud.mTitle.textContent = t1; hud.mGoal.textContent = t2; hud.mTime.textContent = t3; hud.mProg.textContent = t4;
+    }
+  }
+}
+function nearestPad() {
+  let best = null, bestD = 40;
+  for (const p of world.pads) {
+    for (const c of sim.cars) {
+      const d = Math.hypot(c.x - p.x, c.z - p.z);
+      if (d < bestD) { bestD = d; best = p; }
+    }
+  }
+  return best;
 }
 
 // ---------------------------------------------------------------- the loop
 let last = performance.now();
 let acc = 0;
+let stepsThisFrame = 0;
 let fpsT = 0, fpsN = 0;
+const mix = { speed: 0, jet: 0, boost: 0 }; // loudest car, for the engine sound
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
@@ -350,8 +587,9 @@ function frame(now) {
     gatherInput();
     acc += dt;
     let n = 0;
-    while (acc >= T.dt && n < 12) { step(sim, input); acc -= T.dt; n += 1; }
+    while (acc >= T.dt && n < 12) { step(sim, inputs); acc -= T.dt; n += 1; }
     if (n === 12) acc = 0;
+    stepsThisFrame = n;
     handleEvents();
     updateHud(now);
   } else {
@@ -359,7 +597,9 @@ function frame(now) {
     sim.events.length = 0;
   }
   view.update(dt, { menu: state === 'menu' });
-  audio.update(sim.car, state === 'play');
+  mix.speed = mix.jet = mix.boost = 0;
+  for (const c of sim.cars) { mix.speed = Math.max(mix.speed, c.speed); mix.jet = Math.max(mix.jet, c.jet); mix.boost = Math.max(mix.boost, c.boost); }
+  audio.update(mix, state === 'play');
 
   // frame rate, once a second: shown next to the Graphics choice, and Auto adapts to it
   fpsT += dt;
@@ -373,10 +613,11 @@ function frame(now) {
   }
 }
 
+syncPlayers();
 applyTier();
 showMenu();
 requestAnimationFrame(frame);
 window.addEventListener('pagehide', keepBest);
 
 // for debugging in the console and automated checks
-window.__roadster = { sim, world, view, settings, start: startGame, pause };
+window.__roadster = { sim, world, view, settings, missions, start: startGame, pause, setPlayerCount: (n) => { settings.players = n; syncPlayers(); } };

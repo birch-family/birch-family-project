@@ -96,8 +96,49 @@ html, body {
 .score span { font: 800 26px/1 var(--font); font-variant-numeric: tabular-nums; }
 .score small, .speedo small, .fuel small { font: 700 10px/1.2 var(--font); letter-spacing: 0.14em; opacity: 0.9; }
 
-.gauges {
+.pview {
   position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.pview.p1 { display: none; }
+body.two .pview.p1 { display: block; }
+
+@media (orientation: landscape) {
+  body.two .pview.p0 { right: 50%; }
+  body.two .pview.p1 { left: 50%; }
+  body.two .pview.p1 { border-left: 3px solid rgba(0, 0, 0, 0.55); }
+}
+
+@media (orientation: portrait) {
+  body.two .pview.p0 { bottom: 50%; }
+  body.two .pview.p1 { top: 50%; border-top: 3px solid rgba(0, 0, 0, 0.55); }
+}
+
+.pscore {
+  display: none;
+  position: absolute;
+  top: 58px;
+  left: max(12px, env(safe-area-inset-left));
+  color: var(--hud-ink);
+  font: 800 22px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+
+.pscore small { font: 900 12px/1 var(--font); padding: 3px 6px; border-radius: 6px; background: #c8141e; vertical-align: 3px; }
+.p1 .pscore small { background: #1f6fe0; }
+body.two .pscore { display: block; }
+body.two .score-label { visibility: hidden; }
+
+@media (orientation: portrait) {
+  body.two .p1 .pscore { top: 10px; }
+}
+
+.gauges {
+  position: absolute;
   left: max(12px, env(safe-area-inset-left));
   bottom: max(12px, env(safe-area-inset-bottom));
   display: flex;
@@ -148,8 +189,44 @@ html, body {
   white-space: nowrap;
 }
 
-body:not(.playing) .gauges,
+body:not(.playing) .pview,
+body:not(.playing) .mission,
+body:not(.playing) .stars,
 body:not(.playing) .score { visibility: hidden; }
+
+.stars { color: #b07800; font-variant-numeric: tabular-nums; }
+
+@media (prefers-color-scheme: dark) {
+  .stars { color: #ffd23f; }
+}
+
+.mission {
+  position: fixed;
+  top: calc(max(8px, env(safe-area-inset-top)) + 50px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: min(300px, 80vw);
+  max-width: 92vw;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: rgba(10, 30, 45, 0.72);
+  border: 2px solid #52e0ff;
+  color: #fff;
+  text-align: center;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.mission[hidden] { display: none; }
+.mission.active { border-color: #ffcf3a; background: rgba(40, 25, 5, 0.75); }
+.m-head { display: flex; justify-content: center; gap: 12px; font: 800 16px/1.2 var(--font); }
+.m-head span { font-variant-numeric: tabular-nums; color: #ffcf3a; }
+.m-body { display: flex; justify-content: center; gap: 10px; font: 600 13px/1.4 var(--font); opacity: 0.95; }
+.m-body b { font-variant-numeric: tabular-nums; }
+
+@media (orientation: portrait) {
+  body.two .mission { top: calc(50% - 26px); }
+}
 
 .chip svg { display: block; }
 
@@ -157,6 +234,8 @@ body:not(.playing) .score { visibility: hidden; }
 .touch { display: none; }
 
 @media (pointer: coarse) {
+  body.playing .touch.p1 { display: none; }
+  body.playing.two .touch.p1 { display: flex; }
   body.playing .touch {
     display: flex;
     position: fixed;
@@ -170,6 +249,22 @@ body:not(.playing) .score { visibility: hidden; }
     z-index: 5;
   }
   body.playing .gauges { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 96px); }
+
+  /* two players on one tablet: each gets a smaller set of controls on their half */
+  body.playing.two .touch.p0 { right: 50%; }
+  body.playing.two .touch.p1 { left: 50%; }
+  body.playing.two .touch button { min-width: 48px; min-height: 48px; border-radius: 14px; font-size: 11px; }
+  body.playing.two .touch-left { gap: 6px; }
+  body.playing.two .touch-left button { width: 52px; height: 52px; font-size: 20px; }
+  body.playing.two .touch-right { grid-template-columns: 48px 52px; grid-template-rows: 48px 52px; gap: 6px; }
+  body.playing.two .gauges { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 70px); }
+}
+
+@media (pointer: coarse) and (orientation: portrait) {
+  /* stacked views: player 1's controls sit at the bottom of the top view */
+  body.playing.two .touch.p0 { right: 0; bottom: 50%; top: auto; }
+  body.playing.two .touch.p1 { left: 0; }
+  body.playing.two .p0 .gauges { bottom: 82px; }
 }
 
 .touch button {
@@ -301,9 +396,33 @@ kbd {
 .opts { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
 .opt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .opt-label { font-weight: 700; color: var(--ink); }
-.gfx-opt { display: flex; flex-wrap: wrap; gap: 4px; }
-.gfx-opt button { min-height: 34px; padding: 6px 10px; }
-.gfx-opt button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.gfx-opt, .players-opt { display: flex; flex-wrap: wrap; gap: 4px; }
+.gfx-opt button, .players-opt button { min-height: 34px; padding: 6px 10px; }
+.gfx-opt button[aria-pressed="true"], .players-opt button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.players-row { margin: 0 0 10px; }
+.players-opt button { min-width: 96px; }
+
+.two-only { display: none; }
+body.two .two-only { display: block; }
+li.two-only { display: none; }
+body.two li.two-only { display: list-item; }
+.tip.tight { margin: 4px 0 8px; }
+
+.medal-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.medal-list li { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.medal-list span { color: var(--muted); }
+.medal-list .medal { width: 1.4em; text-align: center; color: var(--ink); }
+
+.tune-list { display: grid; gap: 6px; margin: 6px 0 14px; }
+.tune-row { display: grid; grid-template-columns: 1fr 1.2fr 64px; align-items: center; gap: 8px; font-size: 13px; padding: 2px 4px; border-radius: 8px; }
+.tune-row.changed { background: rgba(245, 180, 0, 0.18); }
+.tune-row input { width: 100%; min-height: 32px; accent-color: var(--accent); }
+.tune-row output { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+
+@media (max-width: 480px) {
+  .tune-row { grid-template-columns: 1fr 64px; }
+  .tune-row input { grid-column: 1 / -1; grid-row: 2; }
+}
 
 .check {
   display: inline-flex;
