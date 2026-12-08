@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07060a">
+  <title>Crawl Night · TV</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="page-tv stage">
+  <div class="tv">
+    <div class="tv-bg" id="bg"></div>
+    <div class="tv-top">
+      <div class="tv-title"><h1 id="title">Crawl Night</h1><p id="subtitle"></p></div>
+      <div class="tv-timer" id="timer" hidden></div>
+    </div>
+    <div class="tv-mid" id="mid"></div>
+    <div>
+      <div class="tv-order" id="order"></div>
+      <div class="tv-party" id="party"></div>
+    </div>
+  </div>
+  <div class="fx-layer" id="fx"></div>
+  <div class="start-overlay" id="start">
+    <div>
+      <h1>Crawl Night</h1>
+      <p class="muted" id="startNote">TV screen</p>
+      <button type="button" class="primary" id="startBtn">▶ Start the show</button>
+      <p class="muted small">Turns on sound and full screen.</p>
+    </div>
+  </div>
+  <script type="module" src="src/tv.js"></script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#c2271d">
+  <title>Crawl Night · GM console</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="page-gm">
+  <header class="gm-top">
+    <h1>Crawl Night</h1>
+    <span class="muted" id="packTitle">Loading…</span>
+    <span class="pill" id="netPill"><span class="status-dot" id="netDot"></span> <span id="netText">connecting</span></span>
+    <span class="spacer"></span>
+    <div class="screens">
+      <div class="seg" role="group" aria-label="TV shows">
+        <span>TV</span>
+        <button type="button" data-tv="lobby">Lobby</button>
+        <button type="button" data-tv="scene">Scene</button>
+        <button type="button" data-tv="map">Map</button>
+      </div>
+      <div class="seg" role="group" aria-label="Table tablet shows">
+        <span>Table</span>
+        <button type="button" data-table="idle">Idle</button>
+        <button type="button" data-table="encounter">Fight</button>
+        <button type="button" data-table="npc">NPC</button>
+      </div>
+      <button type="button" id="soundBtn" aria-pressed="true">🔊 Sound</button>
+    </div>
+  </header>
+
+  <div class="gm-body">
+    <main>
+      <nav class="gm-nav" aria-label="Console sections">
+        <button type="button" data-tab="scene">📜 Scene</button>
+        <button type="button" data-tab="fight">⚔️ Fight</button>
+        <button type="button" data-tab="crawlers">🧑‍🤝‍🧑 Crawlers</button>
+        <button type="button" data-tab="show">✨ Show</button>
+        <button type="button" data-tab="setup">⚙️ Setup</button>
+      </nav>
+      <div id="pane" class="gm-section"></div>
+    </main>
+    <aside class="gm-live" id="live" aria-label="Live: rolls, actions and log"></aside>
+  </div>
+
+  <dialog id="dialog"></dialog>
+  <script type="module" src="src/gm.js"></script>
+</body>
+</html>

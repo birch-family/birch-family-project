@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#c2271d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Crawl">
+  <title>Crawl Night · Player</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="page-play">
+  <header class="play-top" id="top">
+    <span class="status-dot" id="dot" aria-hidden="true"></span>
+    <div class="who"><b>Crawl Night</b><span class="muted small" id="topNote">Connecting…</span></div>
+  </header>
+  <main class="play-main" id="main"><p class="empty">Waiting for the Game Master…</p></main>
+  <nav class="tabs" id="tabs" hidden aria-label="Your screens">
+    <button type="button" data-tab="turn"><span aria-hidden="true">⚔️</span>Turn</button>
+    <button type="button" data-tab="sheet"><span aria-hidden="true">📋</span>Sheet</button>
+    <button type="button" data-tab="gear"><span aria-hidden="true">🎒</span>Gear</button>
+    <button type="button" data-tab="feed"><span aria-hidden="true">🏆</span>Feed</button>
+  </nav>
+  <script type="module" src="src/play.js"></script>
+</body>
+</html>

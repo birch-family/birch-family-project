@@ -1,0 +1,95 @@
+// Small DOM helpers shared by every screen. No innerHTML with content text: pack text is
+// inserted as text nodes, never parsed as HTML.
+
+/** h('div', { class: 'x', onclick: fn }, 'text', child, [more]) */
+export function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+      else if (k === 'class') el.className = v;
+      else if (k === 'style' && typeof v === 'object') {
+        // custom properties (--x) need setProperty; Object.assign silently drops them
+        for (const [sk, sv] of Object.entries(v)) if (sv !== undefined && sv !== null) (sk.startsWith('--') ? el.style.setProperty(sk, sv) : (el.style[sk] = sv));
+      }
+      else if (k === 'dataset') Object.assign(el.dataset, v);
+      else if (v === true) el.setAttribute(k, '');
+      else el.setAttribute(k, String(v));
+    }
+  }
+  append(el, children);
+  return el;
+}
+
+function append(el, children) {
+  for (const c of children) {
+    if (c === null || c === undefined || c === false) continue;
+    if (Array.isArray(c)) append(el, c);
+    else el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+}
+
+/** A <button type="button">. */
+export const btn = (label, onclick, attrs = {}) => h('button', { type: 'button', ...attrs, onclick }, label);
+
+/** Replace an element's children. */
+export function fill(el, ...children) {
+  el.replaceChildren();
+  append(el, children);
+  return el;
+}
+
+/** Resolve a pack image path ("img/x.png") against the content base, or '' if none. */
+export const asset = (base, path) => (!path ? '' : /^(https?:|data:|\/)/.test(path) ? path : `${base}${path}`);
+
+/** A portrait image, or a colored circle with initials when the pack has no picture. */
+export function portrait(base, src, name, cls = 'portrait') {
+  if (src) return h('img', { class: cls, src: asset(base, src), alt: '', loading: 'lazy', decoding: 'async' });
+  const initials = String(name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  let hash = 0;
+  for (const ch of String(name)) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return h('span', { class: `${cls} portrait-initials`, style: { background: `hsl(${hash % 360} 55% 38%)` }, 'aria-hidden': 'true' }, initials);
+}
+
+/**
+ * The 10-box health bar from the character sheet: boxes fill red → green.
+ * `pct` 0..1. Boxes are lit from the left like the printed sheet.
+ */
+export function healthBar(pct, boxes = 10, label = '') {
+  const lit = pct <= 0 ? 0 : Math.max(1, Math.ceil(Math.min(1, pct) * boxes));
+  const bar = h('span', { class: 'hbar', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(pct * 100)), 'aria-label': label || 'Health' });
+  for (let i = 0; i < boxes; i += 1) bar.append(h('span', { class: `hbox${i < lit ? ' on' : ''}`, style: { '--i': String(i / Math.max(1, boxes - 1)) } }));
+  return bar;
+}
+
+/** Mana pips. */
+export function manaPips(cur, max) {
+  if (!max) return null;
+  const el = h('span', { class: 'mana', 'aria-label': `Mana ${cur} of ${max}` });
+  for (let i = 0; i < max; i += 1) el.append(h('span', { class: `pip${i < cur ? ' on' : ''}` }));
+  return el;
+}
+
+/** Coalesce many state updates into one render per frame. */
+export function scheduler(render) {
+  let queued = false;
+  return () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; render(); });
+  };
+}
+
+/** mm:ss until `endsAt`. */
+export function countdown(endsAt, now = Date.now()) {
+  const s = Math.max(0, Math.round((endsAt - now) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export const modText = (n) => (n > 0 ? `+${n}` : n < 0 ? `${n}` : '+0');
+
+/** Ask the browser to keep the screen awake (TV, tablet) where supported. */
+export async function keepAwake() {
+  try { await navigator.wakeLock?.request('screen'); } catch { /* not supported or not allowed */ }
+}
