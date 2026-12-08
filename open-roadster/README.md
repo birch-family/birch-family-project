@@ -18,7 +18,10 @@ Drive a jet-powered roadster around a city and the countryside. The lift jets le
 | `src/world.js` | Builds the map from a seed: road grid, downtown towers, suburbs with pitched-roof houses, an industrial area (warehouses, containers, tanks), farms, forests, ramps, challenge rings, star and balloon spots. Pure data. |
 | `src/sim.js` | Physics (pure JS, no DOM): one or two cars, block smashing, falling columns, building collapse, debris that piles up and goes to sleep, traffic AI and wrecks, balloons. Points go to the player who caused them. |
 | `src/missions.js` | Challenges and gold stars: starting, timing, medals, saving. Pure JS, reports events for `main.js` to show. |
-| `src/render.js` | three.js scene. Blocks and debris are drawn by shape (box, windowed box, cylinder, round tree top, roof), one instanced mesh per shape. Traffic, stars and balloons are instanced too. Two players get a split screen (the scene is drawn once per view). The chase camera is pulled in when a building is between it and the car. |
+| `src/render.js` | three.js scene. Blocks and debris are drawn by style, one instanced mesh per style. Traffic, stars and balloons are instanced too, and a gradient sky dome follows the camera. Two players get a split screen (the scene is drawn once per view). The chase camera is pulled in when a building is between it and the car. |
+| `src/styles.js` | Which look each block gets (glass curtain wall, brick, concrete, shopfront, house siding, corrugated metal, planks, or a plain box, cylinder, tree top or roof). Pure, tested. |
+| `src/facades.js` | The facade textures, drawn on canvases at start-up (no image files). The texture's alpha says where the building's own colour shows, so windows stay glass on every building. |
+| `src/vehicles.js` | Traffic models: sedan, hatchback, SUV, pickup, van and taxi, with wheel arches, glass, lights, bumpers and hubcaps. Body panels are coloured per car; everything else has fixed colours. |
 | `src/main.js` | Input (keyboard, touch, controllers via `shared/gamepad-nav.js`), the fixed-step loop, menus, HUD, Graphics setting, tuning panel. |
 | `src/quality.js` | The Graphics levels and the Auto rule (steps down fast, only steps up after holding 60 fps). |
 | `src/audio.js` | Synthesized motor, thruster and crash sounds (no audio files). |
@@ -34,4 +37,4 @@ Drive a jet-powered roadster around a city and the countryside. The lift jets le
 
 ## Tests
 
-`node --test open-roadster/tests/*.test.js` covers acceleration and boost, jets and fuel, ramps, breaking versus bouncing, collapses, roof landings, traffic staying on the roads, wrecks, rebuilding the city, two players (separate controls, who gets the points, car-to-car bumps), balloons, and the challenges and stars (rings are clear ground, stars aren't buried, medals, time-outs, saving). `node scripts/check.mjs` runs them all.
+`node --test open-roadster/tests/*.test.js` covers acceleration and boost, jets and fuel, ramps, breaking versus bouncing, collapses, roof landings, traffic staying on the roads, wrecks, rebuilding the city, which look each building block gets, two players (separate controls, who gets the points, car-to-car bumps), balloons, and the challenges and stars (rings are clear ground, stars aren't buried, medals, time-outs, saving). `node scripts/check.mjs` runs them all.
