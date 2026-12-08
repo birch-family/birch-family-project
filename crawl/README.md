@@ -137,6 +137,10 @@ adds `count` if both are given. Each crawler's `skills` show on their phone's sh
 add to a d20; the GM's "Ask for a roll" has a Skill picker that fills in the same roll. `notes` show
 as fold-out cards on the sheet. A mana pool bigger than 10 shows as a number, not pips.
 
+A scene's `map` shows on the TV when the GM presses "Map on TV". In map mode the title shrinks and the
+map is fitted into the band between it and the party, so no square or hex at the map's edge is hidden
+behind the health cards. A 16:9 image (for example 1920×1080) fills that band best.
+
 ## Code map
 
 | File | What |

@@ -10,6 +10,7 @@ import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 
 const $ = (id) => document.getElementById(id);
 const bgEl = $('bg');
+const tvEl = bgEl.parentElement;
 const titleEl = $('title');
 const subEl = $('subtitle');
 const timerEl = $('timer');
@@ -44,6 +45,7 @@ const render = scheduler(() => {
     lastBg = bgKey;
     bgEl.style.backgroundImage = img ? `url("${asset(view.assetBase, img)}")` : '';
     bgEl.classList.toggle('map', mode === 'map');
+    tvEl.classList.toggle('map-mode', mode === 'map');
   }
   titleEl.textContent = mode === 'lobby' ? view.packTitle : scene?.title || view.packTitle;
   subEl.textContent = mode === 'lobby' ? '' : scene?.subtitle || '';

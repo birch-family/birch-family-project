@@ -258,6 +258,13 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .tv-bg.map { background-size: contain; background-repeat: no-repeat; background-color: #000; opacity: 1; }
 .tv-bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent 22%, transparent 62%, rgba(0, 0, 0, 0.85)); }
 .tv-bg.map::after { display: none; }
+/* Map mode: the map gets the whole middle band, between the slim title and the party, so no hex is hidden. */
+.tv.map-mode .tv-bg, .tv.map-mode .tv-mid { grid-area: 2 / 1; }
+.tv.map-mode .tv-bg { position: relative; inset: auto; }
+.tv.map-mode .tv-top { padding-block: 1vh; }
+.tv.map-mode .tv-title h1 { font-size: clamp(1.1rem, 2.2vw, 2.6rem); }
+.tv.map-mode .tv-title p { display: none; }
+.tv.map-mode .tv-timer { font-size: clamp(1rem, 1.8vw, 2rem); }
 .tv-top { position: relative; z-index: 2; display: flex; align-items: flex-start; gap: 2vw; padding: 2.2vh 2.5vw; }
 .tv-title { flex: 1; min-width: 0; }
 .tv-title h1 { font-size: clamp(1.8rem, 4.4vw, 5rem); text-transform: uppercase; color: #fff; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.6); }
