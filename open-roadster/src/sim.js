@@ -12,43 +12,62 @@ const DZ = [0, 1, 0, -1];
 const YAW = [Math.PI / 2, 0, -Math.PI / 2, Math.PI];
 const ROAD_MAX = ROADS * SPACING;
 
-export function createSim(world, seed = 1) {
+export function createSim(world, seed = 1, players = 1) {
   const sim = {
     world,
     rnd: mulberry32(seed),
-    car: createCar(world.spawn),
+    cars: [],
+    actor: -1, // which player caused what's happening right now (gets the points), -1 = nobody
     traffic: [],
+    balloons: [],
     debris: [], // moving pieces (indexes into world.blocks)
     broken: [], // every broken piece, moving or asleep
     rubble: new Map(), // resting pieces by hash cell, so falling ones can pile up on them
     dirty: [], // pieces that went to sleep this frame (renderer writes their final pose once)
     events: [], // { type, x, y, z, power } for sound, shake and messages; the caller clears it
     score: 0,
-    stats: { smashed: 0, wrecked: 0, buildingsDown: 0, topSpeed: 0, bestAir: 0 },
+    stats: { smashed: 0, wrecked: 0, buildingsDown: 0, topSpeed: 0, bestAir: 0, popped: 0 },
     time: 0,
     infiniteFuel: false,
     q: 0,
   };
+  // single-player code (and the tests) can keep saying sim.car
+  Object.defineProperty(sim, 'car', { get: () => sim.cars[0] });
+  setPlayers(sim, players);
   for (let i = 0; i < T.trafficCount; i++) sim.traffic.push(spawnTraffic(sim, createTraffic(i)));
+  for (let i = 0; i < (world.balloonSpots || []).length; i++) sim.balloons.push(spawnBalloon(sim, { id: i }, world.balloonSpots[i]));
   return sim;
 }
 
-export function createCar(spawn) {
+export function createCar(spawn, id = 0) {
   return {
-    x: spawn.x, y: 0, z: spawn.z, vx: 0, vy: 0, vz: 0, yaw: spawn.yaw,
+    id, x: spawn.x, y: 0, z: spawn.z, vx: 0, vy: 0, vz: 0, yaw: spawn.yaw,
     grounded: true, fuel: T.fuelMax, fuelLock: false,
     jet: 0, boost: 0, // 0..1 how hard each thruster is firing (for flames and sound)
-    pitch: 0, roll: 0, airTime: 0, wheelSpin: 0, speed: 0,
+    pitch: 0, roll: 0, airTime: 0, wheelSpin: 0, speed: 0, score: 0,
   };
 }
 
-export function resetCar(sim, spawn = sim.world.spawn) {
-  Object.assign(sim.car, createCar(spawn));
+/** Where player `i` starts: player 2 a lane over from player 1. */
+export function spawnFor(world, i) {
+  const s = world.spawn;
+  return i === 0 ? s : { x: s.x + 2 * LANE, z: s.z, yaw: s.yaw };
+}
+
+/** 1 or 2 players. New cars start at their spawn; scores of remaining players are kept. */
+export function setPlayers(sim, n) {
+  while (sim.cars.length < n) sim.cars.push(createCar(spawnFor(sim.world, sim.cars.length), sim.cars.length));
+  sim.cars.length = n;
+}
+
+export function resetCar(sim, i = 0) {
+  const score = sim.cars[i].score;
+  Object.assign(sim.cars[i], createCar(spawnFor(sim.world, i), i), { score });
 }
 
 /** Put the car back on its wheels where it is (or at spawn if it's stuck out of bounds). */
-export function recoverCar(sim) {
-  const c = sim.car;
+export function recoverCar(sim, i = 0) {
+  const c = sim.cars[i];
   c.vx = c.vy = c.vz = 0;
   c.pitch = c.roll = 0;
   c.y = Math.max(c.y, supportHeight(sim, c.x, c.z, Infinity));
@@ -67,20 +86,56 @@ export function rebuildWorld(sim) {
   sim.broken.length = 0;
   sim.dirty.length = 0;
   sim.rubble.clear();
-  for (const t of sim.traffic) spawnTraffic(sim, t, sim.car);
+  for (const t of sim.traffic) spawnTraffic(sim, t, sim.cars);
+  for (const b of sim.balloons) spawnBalloon(sim, b, sim.world.balloonSpots[b.id]);
+}
+
+/** Points go to the player who caused them (and always to the team total). */
+export function addPoints(sim, pts) {
+  sim.score += pts;
+  if (sim.actor >= 0 && sim.cars[sim.actor]) sim.cars[sim.actor].score += pts;
 }
 
 // ---------------------------------------------------------------- one fixed step
-export function step(sim, input, dt = T.dt) {
+/** `inputs`: one input object per player (a single object is fine for one player). */
+export function step(sim, inputs, dt = T.dt) {
   sim.time += dt;
-  stepCar(sim, input, dt);
+  const list = Array.isArray(inputs) ? inputs : [inputs];
+  for (const c of sim.cars) {
+    sim.actor = c.id;
+    stepCar(sim, c, list[c.id] || NO_INPUT, dt);
+  }
+  if (sim.cars.length > 1) collidePlayers(sim);
+  sim.actor = -1;
   stepTraffic(sim, dt);
+  stepBalloons(sim, dt);
+  sim.actor = -1;
   stepDebris(sim, dt);
+}
+const NO_INPUT = {};
+
+// The two Roadsters bump off each other (nobody gets hurt: they're invincible).
+function collidePlayers(sim) {
+  const [a, b] = sim.cars;
+  if (Math.abs(a.y - b.y) > T.carHeight) return;
+  let nx = b.x - a.x, nz = b.z - a.z;
+  const d = Math.hypot(nx, nz);
+  const minD = 2 * T.carRadius + 0.6;
+  if (d >= minD || d < 1e-6) return;
+  nx /= d; nz /= d;
+  const pen = (minD - d) / 2;
+  a.x -= nx * pen; a.z -= nz * pen;
+  b.x += nx * pen; b.z += nz * pen;
+  const closing = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
+  if (closing <= 0) return;
+  const j = closing * (1 + 0.4) / 2;
+  a.vx -= j * nx; a.vz -= j * nz;
+  b.vx += j * nx; b.vz += j * nz;
+  if (closing > 3) sim.events.push({ type: 'bump', x: (a.x + b.x) / 2, y: a.y, z: (a.z + b.z) / 2, power: closing, player: -1 });
 }
 
 // ---------------------------------------------------------------- the Roadster
-function stepCar(sim, inp, dt) {
-  const c = sim.car;
+function stepCar(sim, c, inp, dt) {
   const throttle = clamp(inp.throttle || 0, 0, 1);
   const brake = clamp(inp.brake || 0, 0, 1);
   const steer = clamp(inp.steer || 0, -1, 1);
@@ -166,7 +221,7 @@ function stepCar(sim, inp, dt) {
   if (rampHeight(sim.world, c.x, c.z) > c.y + T.stepUp) {
     c.x = px; c.z = pz;
     c.vx *= -0.2; c.vz *= -0.2;
-    sim.events.push({ type: 'bump', x: c.x, y: c.y, z: c.z, power: 3 });
+    sim.events.push({ type: 'bump', x: c.x, y: c.y, z: c.z, power: 3, player: c.id });
   }
   keepInBounds(sim, c);
 
@@ -212,11 +267,11 @@ function land(sim, c, sup) {
   c.y = sup;
   c.vy = 0;
   c.grounded = true;
-  if (impact > 6) sim.events.push({ type: 'land', x: c.x, y: c.y, z: c.z, power: impact });
+  if (impact > 6) sim.events.push({ type: 'land', x: c.x, y: c.y, z: c.z, power: impact, player: c.id });
   if (c.airTime > 1.5) {
     const pts = Math.round(c.airTime * POINTS.airPerSec);
-    sim.score += pts;
-    sim.events.push({ type: 'air', x: c.x, y: c.y, z: c.z, power: c.airTime, points: pts });
+    addPoints(sim, pts);
+    sim.events.push({ type: 'air', x: c.x, y: c.y, z: c.z, power: c.airTime, points: pts, player: c.id });
   }
   if (c.airTime > sim.stats.bestAir) sim.stats.bestAir = c.airTime;
   c.airTime = 0;
@@ -245,6 +300,15 @@ export function supportHeight(sim, x, z, maxTop) {
     if (top > h && top <= maxTop && Math.abs(x - b.x) <= b.hx && Math.abs(z - b.z) <= b.hz) h = top;
   });
   return h;
+}
+
+/** True if (x, y, z) is inside an unbroken block (used to keep the camera out of buildings). */
+export function solidAt(sim, x, y, z) {
+  let hit = false;
+  forBlocksNear(sim, x, z, 0, (b) => {
+    if (!hit && Math.abs(x - b.x) < b.hx + 0.3 && Math.abs(z - b.z) < b.hz + 0.3 && Math.abs(y - b.y) < b.hy + 0.3) hit = true;
+  });
+  return hit;
 }
 
 function keepInBounds(sim, c) {
@@ -307,7 +371,7 @@ export function collideCircleBlocks(sim, body, cx, cz, r, yLo, yHi, mass, isPlay
       breakBlock(sim, b, body.vx * (1 + sim.rnd() * 0.3), Math.abs(vn) * 0.15 + 1 + sim.rnd() * 3, body.vz * (1 + sim.rnd() * 0.3));
       body.vx -= vn * nx * share * 1.0 + body.vx * share * 0.3;
       body.vz -= vn * nz * share * 1.0 + body.vz * share * 0.3;
-      if (isPlayer) sim.events.push({ type: 'smash', x: b.x, y: b.y, z: b.z, power: -vn, mat: b.mat });
+      if (isPlayer) sim.events.push({ type: 'smash', x: b.x, y: b.y, z: b.z, power: -vn, mat: b.mat, player: sim.actor });
     } else {
       body.x += nx * pen;
       body.z += nz * pen;
@@ -316,7 +380,7 @@ export function collideCircleBlocks(sim, body, cx, cz, r, yLo, yHi, mass, isPlay
         body.vz -= (1 + T.restitution) * vn * nz;
         // scrape
         body.vx *= 0.97; body.vz *= 0.97;
-        if (isPlayer && -vn > 2) sim.events.push({ type: 'bump', x: px, y: b.y, z: pz, power: -vn });
+        if (isPlayer && -vn > 2) sim.events.push({ type: 'bump', x: px, y: b.y, z: pz, power: -vn, player: sim.actor });
       }
     }
   });
@@ -335,7 +399,8 @@ export function breakBlock(sim, b, vx, vy, vz, delay = 0) {
   sim.debris.push(b);
   sim.broken.push(b);
   sim.stats.smashed += 1;
-  sim.score += pointsFor(b);
+  addPoints(sim, pointsFor(b));
+  if (b.building >= 0) sim.world.buildings[b.building].lastHitBy = sim.actor;
   if (sim.debris.length > T.maxActiveDebris) forceSleep(sim, sim.debris.shift());
 
   // whatever rested on this block now falls
@@ -364,8 +429,8 @@ function breakBlockLoose(sim, b, delay) {
 function collapseBuilding(sim, bd) {
   bd.collapsed = true;
   sim.stats.buildingsDown += 1;
-  sim.score += POINTS.buildingDown;
-  sim.events.push({ type: 'collapse', x: bd.cx, y: 0, z: bd.cz, power: bd.blocks.length, points: POINTS.buildingDown });
+  addPoints(sim, POINTS.buildingDown);
+  sim.events.push({ type: 'collapse', x: bd.cx, y: 0, z: bd.cz, power: bd.blocks.length, points: POINTS.buildingDown, player: sim.actor, building: bd.id });
   for (const idx of bd.blocks) {
     const b = sim.world.blocks[idx];
     if (!b.alive) continue;
@@ -562,9 +627,11 @@ function spawnTraffic(sim, t, awayFrom = null) {
     const along = (Math.floor(r() * (2 * ROADS)) - ROADS + 0.3 + r() * 0.4) * SPACING;
     if (DX[t.dir]) { t.x = along; t.z = road + laneOffset(t.dir); }
     else { t.z = along; t.x = road + laneOffset(t.dir); }
-    if (!awayFrom || Math.hypot(t.x - awayFrom.x, t.z - awayFrom.z) > 160) break;
+    const away = !awayFrom ? [] : Array.isArray(awayFrom) ? awayFrom : [awayFrom];
+    if (away.every((a) => Math.hypot(t.x - a.x, t.z - a.z) > 160)) break;
   }
-  t.y = 0; t.vy = 0; t.pitch = 0; t.roll = 0; t.wrecked = false; t.settled = 0; t.grounded = true;
+  t.y = 0; t.vy = 0; t.pitch = 0; t.roll = 0; t.wrecked = false; t.settled = 0; t.grounded = true; t.lastHitBy = -1;
+  t.wy = t.wp = t.wr = 0;
   t.cruise = T.trafficSpeedMin + r() * (T.trafficSpeedMax - T.trafficSpeedMin);
   t.speed = t.cruise;
   t.yaw = YAW[t.dir];
@@ -599,7 +666,6 @@ function planNextIntersection(sim, t, fromIntersection = false) {
 }
 
 function stepTraffic(sim, dt) {
-  const c = sim.car;
   for (const t of sim.traffic) {
     if (t.wrecked) { stepWreck(sim, t, dt); continue; }
     // slow for anything in our lane just ahead (the player or another car)
@@ -611,7 +677,8 @@ function stepTraffic(sim, dt) {
       const side = Math.abs(dx * -fz + dz * fx);
       return along > 0 && along < 14 && side < 2.6 && Math.abs(oy - t.y) < 3 ? along : Infinity;
     };
-    let gap = ahead(c.x, c.z, c.y);
+    let gap = Infinity;
+    for (const c of sim.cars) gap = Math.min(gap, ahead(c.x, c.z, c.y));
     for (const o of sim.traffic) if (o !== t && !o.wrecked) gap = Math.min(gap, ahead(o.x, o.z, o.y));
     if (gap < 14) target = gap < 6 ? 0 : t.cruise * ((gap - 6) / 8);
     t.speed = approach(t.speed, target, (target < t.speed ? 20 : 5) * dt);
@@ -639,6 +706,7 @@ function stepTraffic(sim, dt) {
 }
 
 function stepWreck(sim, t, dt) {
+  sim.actor = t.lastHitBy ?? -1; // what this wreck smashes counts for whoever wrecked it
   t.vy -= T.gravity * dt;
   t.x += t.vx * dt;
   t.y += t.vy * dt;
@@ -669,7 +737,7 @@ function stepWreck(sim, t, dt) {
     t.roll = approach(t.roll, Math.round(t.roll / q) * q, dt * 2);
     t.pitch = approach(t.pitch, Math.round(t.pitch / q) * q, dt * 2);
     t.wy = t.wp = t.wr = 0;
-    if (t.settled > T.wreckRespawnSecs && Math.hypot(t.x - sim.car.x, t.z - sim.car.z) > 150) spawnTraffic(sim, t, sim.car);
+    if (t.settled > T.wreckRespawnSecs && nearestCar(sim, t.x, t.z) > 150) spawnTraffic(sim, t, sim.cars);
   } else {
     t.settled = 0;
   }
@@ -723,12 +791,59 @@ function collideCars(sim, a, massA, cx, cz, ra, t, selfScale, isPlayer) {
   if (!t.wrecked) {
     t.wrecked = true;
     t.settled = 0;
+    t.lastHitBy = sim.actor;
     sim.stats.wrecked += 1;
-    sim.score += POINTS.carWreck;
-    sim.events.push({ type: 'wreck', x: t.x, y: t.y, z: t.z, power: closing, points: POINTS.carWreck, byPlayer: isPlayer });
+    addPoints(sim, POINTS.carWreck);
+    sim.events.push({ type: 'wreck', x: t.x, y: t.y, z: t.z, power: closing, points: POINTS.carWreck, byPlayer: isPlayer, player: sim.actor });
   } else if (isPlayer) {
-    sim.events.push({ type: 'bump', x: t.x, y: t.y, z: t.z, power: closing });
+    sim.events.push({ type: 'bump', x: t.x, y: t.y, z: t.z, power: closing, player: sim.actor });
   }
+}
+
+// ---------------------------------------------------------------- balloons
+// Hot-air balloons drift slowly over the map. Fly into one to pop it.
+function spawnBalloon(sim, b, spot) {
+  b.x = spot.x; b.z = spot.z; b.y = spot.y;
+  b.home = spot;
+  b.phase = sim.rnd() * Math.PI * 2;
+  b.alive = true;
+  b.respawn = 0;
+  b.color = b.id;
+  return b;
+}
+
+function stepBalloons(sim, dt) {
+  for (const b of sim.balloons) {
+    if (!b.alive) {
+      b.respawn -= dt;
+      if (b.respawn <= 0 && nearestCar(sim, b.home.x, b.home.z) > 120) spawnBalloon(sim, b, b.home);
+      continue;
+    }
+    // a slow lazy circle around its home spot, bobbing up and down
+    b.phase += dt * 0.05;
+    b.x = b.home.x + Math.cos(b.phase) * 40;
+    b.z = b.home.z + Math.sin(b.phase) * 40;
+    b.y = b.home.y + Math.sin(b.phase * 7) * 3;
+    for (const c of sim.cars) {
+      const dx = c.x - b.x, dy = c.y + 0.6 - b.y, dz = c.z - b.z;
+      if (dx * dx + dy * dy + dz * dz > (T.balloonRadius + 1.5) ** 2) continue;
+      b.alive = false;
+      b.respawn = T.balloonRespawnSecs;
+      sim.actor = c.id;
+      sim.stats.popped = (sim.stats.popped || 0) + 1;
+      addPoints(sim, POINTS.balloon);
+      sim.events.push({ type: 'pop', x: b.x, y: b.y, z: b.z, power: 10, points: POINTS.balloon, player: c.id, balloon: b.id });
+      c.vy *= 0.6; // a soft bounce, not a wall
+      break;
+    }
+  }
+}
+
+/** Distance from (x, z) to the closest player. */
+export function nearestCar(sim, x, z) {
+  let d = Infinity;
+  for (const c of sim.cars) d = Math.min(d, Math.hypot(c.x - x, c.z - z));
+  return d;
 }
 
 // ---------------------------------------------------------------- helpers
