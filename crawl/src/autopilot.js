@@ -41,6 +41,18 @@ const presentOf = (state) => Object.entries(state.crawlers).filter(([, c]) => !c
 // a player who's here and hasn't stepped away: autopilot waits for them (up to `wait`)
 const onPhone = (c) => !!c?.claimedBy && !c.away;
 
+/**
+ * The loop guard: how many times in a row autopilot has made this same move. The GM console hands
+ * over to the GM once it's past REPEAT_LIMIT, because the same move again and again isn't getting
+ * anywhere. A move that makes progress must differ each time (an NPC's walk step says how far
+ * it has left to go).
+ */
+export const REPEAT_LIMIT = 4;
+export function repeatCount(prev, m) {
+  const sig = JSON.stringify([m.acts, m.narrate]);
+  return sig === prev?.sig ? { sig, n: prev.n + 1 } : { sig, n: 1 };
+}
+
 /** Faces for a roll autopilot makes (its own, or for a player who didn't). */
 export function facesFor(expr, rng = secureRandomInt) {
   return rollDice(parseDice(expr), rng).faces.map((f) => f.value);
@@ -457,7 +469,8 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
     // once they're side by side, whoever closed the gap (players can walk over to them too)
     const who = idx.npcs.get(d.approach)?.name ?? 'Someone';
     const gap = approachGap(state, idx, scene.id, d.approach);
-    if (gap > 1) return act({ type: 'npc-walk', sceneId: scene.id, npcId: d.approach }, gap === Infinity ? PACE.step : PACE.walk, `${step}: ${who} ${gap === Infinity ? 'appears' : 'walks up to the party'}`);
+    // `gap` is only for the loop guard: each step closer is a new move, a step that gets nowhere isn't
+    if (gap > 1) return act({ type: 'npc-walk', sceneId: scene.id, npcId: d.approach, ...(gap === Infinity ? {} : { gap }) }, gap === Infinity ? PACE.step : PACE.walk, `${step}: ${who} ${gap === Infinity ? 'appears' : 'walks up to the party'}`);
     return act(tick, PACE.quick, `${step}: ${who} is with the party`);
   }
   if (d?.narrate) {

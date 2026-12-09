@@ -22,7 +22,7 @@ import { createNarrator } from './narrator.js';
 import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor, matchAudioStem } from './narration.js';
 import { lineStem } from './voices.js';
 import { sceneGuide, fightGuide, readAloudPlan } from './guide.js';
-import { nextMove, handoffNote, rollRequest, WAIT_CHOICES, approachGap } from './autopilot.js';
+import { nextMove, handoffNote, rollRequest, WAIT_CHOICES, approachGap, repeatCount, REPEAT_LIMIT } from './autopilot.js';
 import { vetLine, VET_HELLO } from './veteran.js';
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
 
@@ -1547,9 +1547,8 @@ function autopilotTick() {
   const due = m.at === null ? null : m.at - Date.now();
   if (due === null || due > 0) { paintAutopilot(); if (due !== null) autopilotSoon(Math.min(due, 1000)); return; }
   // the same move again and again means it isn't getting anywhere: hand over rather than loop
-  const sig = JSON.stringify([m.acts, m.narrate]);
-  apSame = sig === apSame.sig ? { sig, n: apSame.n + 1 } : { sig, n: 1 };
-  if (apSame.n > 4) { autopilotOff(`Autopilot got stuck (${m.why}).`); return; }
+  apSame = repeatCount(apSame, m);
+  if (apSame.n > REPEAT_LIMIT) { autopilotOff(`Autopilot got stuck (${m.why}).`); return; }
   log('autopilot', { why: m.why, acts: (m.acts || []).map((a) => a.type), narrate: !!m.narrate });
   if (m.narrate) doNow({ narrate: m.narrate.paras }, idx.scenes.get(m.narrate.sceneId));
   for (const a of m.acts || []) {
