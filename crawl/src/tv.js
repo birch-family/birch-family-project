@@ -48,6 +48,7 @@ connect({
 // words fade in at the voice's pace. Between updates the TV estimates from the speech rate, but
 // never past the end of the piece the voice is saying. A light timer runs only while words show.
 const narrEl = $('narration');
+const narrWhoEl = $('narrationWho');
 const narrWordsEl = $('narrationWords');
 let narr = null; // { words: [{ el, start }], shown, base, baseAt, until, rate }
 let narrTimer = null;
@@ -84,11 +85,12 @@ function onNarration(m) {
   narrSafety = setTimeout(() => hideNarration(0), 30_000);
   if (m.op === 'para') {
     clearTimeout(narrHide);
+    if (narrWhoEl) narrWhoEl.textContent = m.who || '🎙️ Game Master';
     const ranges = wordRanges(m.text);
     const els = ranges.map((r) => h('span', { class: 'w' }, r.word));
     fill(narrWordsEl, els.flatMap((el, i) => (i ? [' ', el] : [el])));
     narrWordsEl.classList.toggle('long', String(m.text).length > 420);
-    narr = { words: ranges.map((r, i) => ({ el: els[i], start: r.start })), shown: 0, base: 0, baseAt: Date.now(), until: 0, rate: Number(m.rate) || 1 };
+    narr = { words: ranges.map((r, i) => ({ el: els[i], start: r.start })), shown: 0, base: 0, baseAt: Date.now(), until: Number(m.until) || 0, rate: Number(m.rate) || 1 };
     if (narrEl.hidden) { narrEl.hidden = false; requestAnimationFrame(() => narrEl.classList.add('show')); }
     else narrEl.classList.add('show');
     if (!narrTimer) narrTimer = setInterval(narrTick, 90);
