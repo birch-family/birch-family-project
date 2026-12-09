@@ -25,7 +25,7 @@ export function deviceId() {
 }
 
 /** The GM key from a "gm.html#key=…" link (only needed on a GM device other than the Mac). */
-function gmKey() {
+export function gmKey() {
   const m = location.hash.match(/key=([\w-]+)/);
   if (m) sessionStorage.setItem('crawl-gm-key', m[1]);
   return sessionStorage.getItem('crawl-gm-key') || '';
@@ -102,7 +102,8 @@ export function connect({ role, onMessage, onStatus = () => {} }) {
 export async function serverInfo() {
   if (MODE !== 'party') return null;
   try {
-    const r = await fetch('/api/info', { cache: 'no-store' });
+    const key = gmKey();
+    const r = await fetch('/api/info', { cache: 'no-store', headers: key ? { 'x-crawl-key': key } : undefined });
     return r.ok ? r.json() : null;
   } catch { return null; }
 }

@@ -1,7 +1,7 @@
 // GM console: owns the game. Loads the content pack, runs every change through reduce(),
 // saves to this browser, and broadcasts the public view + show effects to the other screens.
 
-import { connect, serverInfo, MODE } from './net.js';
+import { connect, serverInfo, gmKey, MODE } from './net.js';
 import { validatePack, indexPack, STAT_KEYS, STAT_NAMES } from './pack.js';
 import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION } from './state.js';
 import { publicView } from './view.js';
@@ -17,7 +17,7 @@ import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { startLog, log, logError, logBug } from './log.js';
 import { summarizeChange } from './logcore.js';
 import { createNarrator } from './narrator.js';
-import { NARRATION_DEFAULTS, isMaleVoice } from './narration.js';
+import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor } from './narration.js';
 
 startLog('gm');
 
@@ -301,20 +301,39 @@ function boardTab() {
 const narrator = createNarrator({ onChange: () => render(), onCue: (cue) => net.send({ type: 'narration', ...cue }).catch(() => {}) });
 const NARRATOR_SAMPLE = 'Welcome, crawlers. The stairwell is behind you, the dungeon is ahead, and the audience is watching. Try to make it entertaining.';
 
+/** Resolve `/content/audio/…` URLs for each paragraph of a scene's Read aloud box. */
+function sceneAudioUrls(scene) {
+  if (!scene?.readAloud?.length) return null;
+  const key = MODE === 'party' ? gmKey() : '';
+  const suffix = key ? `?key=${encodeURIComponent(key)}` : '';
+  const urls = scene.readAloud.map((_, i) => {
+    const rel = audioFileFor(scene.id, i, info?.audio, scene.readAloudAudio);
+    return rel ? `${asset(base, rel)}${suffix}` : null;
+  });
+  return urls.some(Boolean) ? urls : null;
+}
+
 /** A Read aloud box with 🎙️ Narrate (or ⏹ Stop) and ▶ on each paragraph to start from there. */
-function readAloudBlock(key, paras) {
+function readAloudBlock(key, paras, scene = null) {
   const now = narrator.current?.key === key ? narrator.current : null;
   const voice = narrator.voice();
+  const audio = sceneAudioUrls(scene);
+  const clipCount = audio ? audio.filter(Boolean).length : 0;
+  const label = clipCount === paras.length
+    ? 'recorded voice'
+    : clipCount > 0
+      ? `recorded (${clipCount}/${paras.length}) + ${voice ? voice.name : 'browser voice'}`
+      : (voice ? voice.name : 'default voice');
   return h('section', null,
     h('div', { class: 'row read-head' },
       h('h3', null, 'Read aloud'),
       narrator.available ? (now
         ? btn('⏹ Stop', () => narrator.stop(), { class: 'narrate-btn on' })
-        : btn('🎙️ Narrate', () => narrator.speak(key, paras, 0, { show: true }), { class: 'narrate-btn', title: 'Read it aloud in the narrator voice (Setup tab to change it)' })) : null,
-      narrator.available ? h('span', { class: 'muted small' }, voice ? voice.name : 'default voice') : null,
+        : btn('🎙️ Narrate', () => narrator.speak(key, paras, 0, { show: true, audio }), { class: 'narrate-btn', title: 'Read it aloud in the narrator voice (Setup tab to change it)' })) : null,
+      narrator.available ? h('span', { class: 'muted small' }, label) : null,
     ),
     h('div', { class: 'read-aloud' }, paras.map((p, i) => h('p', { class: now?.para === i ? 'speaking' : null },
-      narrator.available ? btn('▶', () => narrator.speak(key, paras, i, { show: true }), { class: 'para-play', 'aria-label': `Narrate from paragraph ${i + 1}`, title: 'Narrate from here' }) : null,
+      narrator.available ? btn('▶', () => narrator.speak(key, paras, i, { show: true, audio }), { class: 'para-play', 'aria-label': `Narrate from paragraph ${i + 1}`, title: 'Narrate from here' }) : null,
       p))),
   );
 }
@@ -343,7 +362,8 @@ function narratorCard() {
       narrator.current?.key === 'test' ? btn('⏹ Stop', () => narrator.stop()) : btn('▶ Test the voice', () => narrator.speak('test', [NARRATOR_SAMPLE]), { class: 'primary' }),
       btn('Reset speed and pitch', () => narrator.setSettings({ rate: NARRATION_DEFAULTS.rate, pitch: NARRATION_DEFAULTS.pitch }), { class: 'ghost' })),
     plain ? h('p', { class: 'small' }, '💡 For a richer, deeper voice, add one to the Mac: System Settings → Accessibility → Spoken Content → System voice → Manage Voices… → English, and download a male voice marked Enhanced or Premium (for example Evan or Nathan). Then reload this page and pick it here.') : null,
-    h('p', { class: 'muted small' }, '★ = the best narrator voice found. Only voices installed on this Mac are listed, so the adventure text never leaves the house.'),
+    info?.audio?.length ? h('p', { class: 'small' }, `🎧 Found ${info.audio.length} recorded clip${info.audio.length === 1 ? '' : 's'} in the private audio/ folder. Matching Read aloud paragraphs play those automatically (Speed still adjusts playback pace).`) : null,
+    h('p', { class: 'muted small' }, '★ = the best narrator voice found. Only voices installed on this Mac (plus any local recordings in audio/) are used at game time.'),
   );
 }
 
@@ -362,7 +382,7 @@ function sceneTab() {
         scene.map ? btn('🗺️ Map on TV', () => { if (scene.id !== state.sceneId) dispatch({ type: 'set-scene', sceneId: scene.id }); dispatch({ type: 'tv', mode: 'map' }); }) : null,
       ),
     ),
-    scene.readAloud?.length ? readAloudBlock(`scene:${scene.id}`, scene.readAloud) : null,
+    scene.readAloud?.length ? readAloudBlock(`scene:${scene.id}`, scene.readAloud, scene) : null,
     scene.gmNotes?.length ? h('section', null, h('h3', null, 'GM notes'), h('ul', { class: 'gm-notes' }, scene.gmNotes.map((n) => h('li', null, n)))) : null,
     scene.npcs?.length ? h('section', null, h('h3', null, 'People here'), scene.npcs.map((id) => npcCard(idx.npcs.get(id)))) : null,
     scene.encounters?.length ? h('section', null, h('h3', null, 'Fights'), h('div', { class: 'bank' }, scene.encounters.map((e) => h('div', { class: 'bank-item' },
@@ -372,6 +392,13 @@ function sceneTab() {
         btn('🗡️ Ambush', () => { if (dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: e.id, surprise: 'crawlers' })) { ui.tab = 'fight'; render(); } }, { title: 'The crawlers got the drop on them: one free action each first' })),
     )))) : null,
   ];
+}
+
+function npcAudioUrl(npc, lineIndex) {
+  const rel = npcAudioFileFor(npc?.id, lineIndex, info?.audio, npc?.lineAudio);
+  if (!rel) return null;
+  const key = MODE === 'party' ? gmKey() : '';
+  return `${asset(base, rel)}${key ? `?key=${encodeURIComponent(key)}` : ''}`;
 }
 
 function npcCard(npc) {
@@ -385,7 +412,20 @@ function npcCard(npc) {
       btn(onTable ? '✓ On table' : '👤 Show on table', () => dispatch({ type: 'table', mode: 'npc', npcId: npc.id, line: '' }), { class: onTable ? 'on' : '' }),
     ),
     npc.gmNotes ? h('p', { class: 'gm-notes small' }, npc.gmNotes) : null,
-    npc.lines?.length ? h('div', { class: 'bank' }, npc.lines.map((line) => h('div', { class: 'bank-item' }, h('span', null, `“${line}”`), btn('💬 Say', () => dispatch({ type: 'table', mode: 'npc', npcId: npc.id, line }))))) : null,
+    npc.lines?.length ? h('div', { class: 'bank' }, npc.lines.map((line, i) => {
+      const url = npcAudioUrl(npc, i);
+      const lineKey = `npc:${npc.id}:${i}`;
+      const speaking = narrator.current?.key === lineKey;
+      return h('div', { class: 'bank-item' },
+        h('span', null, `“${line}”`),
+        speaking
+          ? btn('⏹ Stop', () => narrator.stop(), { class: 'narrate-btn on' })
+          : btn(url ? '🔊 Say' : '💬 Say', () => {
+              dispatch({ type: 'table', mode: 'npc', npcId: npc.id, line });
+              if (url) narrator.speak(lineKey, [line], 0, { show: true, audio: [url], who: `💬 ${npc.name}` });
+            }),
+      );
+    })) : null,
     h('div', { class: 'row', style: { marginTop: '6px' } }, lineInput, btn('💬 Say', () => { if (lineInput.value.trim()) { dispatch({ type: 'table', mode: 'npc', npcId: npc.id, line: lineInput.value.trim() }); lineInput.value = ''; } })),
   );
 }

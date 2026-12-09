@@ -16,7 +16,7 @@
 
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { existsSync, appendFileSync, mkdirSync } from 'node:fs';
+import { existsSync, appendFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, extname, dirname, resolve } from 'node:path';
 import { networkInterfaces, platform, release } from 'node:os';
 import { randomBytes } from 'node:crypto';
@@ -35,13 +35,19 @@ const PORT = Number(arg('port', process.env.CRAWL_PORT || 8080));
 const CONTENT = resolve(arg('content', process.env.CRAWL_CONTENT || join(repoRoot, '..', 'rpg-gamemaster')).replace(/^~(?=\/|$)/, process.env.HOME || '~'));
 const GM_KEY = randomBytes(9).toString('base64url');
 const STATIC_PREFIXES = ['/crawl/', '/shared/'];
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.m4a': 'audio/mp4' };
 const IMAGE_EXT = new Set(['.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif']);
+const AUDIO_EXT = new Set(['.wav', '.mp3', '.ogg', '.m4a']);
 
 const lanIps = () => Object.values(networkInterfaces()).flat().filter((n) => n && n.family === 'IPv4' && !n.internal).map((n) => n.address);
 const joinUrl = () => `http://${lanIps()[0] || 'localhost'}:${PORT}/crawl/`;
 const contentFound = () => existsSync(join(CONTENT, 'pack.json'));
-const isGm = (req) => isLoopback(req.socket.remoteAddress) || req.headers['x-crawl-key'] === GM_KEY;
+const availableAudio = () => {
+  try {
+    return readdirSync(join(CONTENT, 'audio')).filter((f) => !f.startsWith('.') && AUDIO_EXT.has(extname(f).toLowerCase())).sort();
+  } catch { return []; }
+};
+const isGm = (req, url = null) => isLoopback(req.socket.remoteAddress) || req.headers['x-crawl-key'] === GM_KEY || url?.searchParams.get('key') === GM_KEY;
 const ipOf = (req) => String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
 
 // ------------------------------------------------------------------ the debug log
@@ -107,12 +113,33 @@ function broadcast(msg) {
   for (const res of clients) res.write(line);
 }
 
-async function sendFile(res, file, extraHeaders = {}) {
+async function sendFile(req, res, file, extraHeaders = {}) {
   try {
     const info = await stat(file);
     if (!info.isFile()) throw new Error('not a file');
     const body = await readFile(file);
-    res.writeHead(200, { 'content-type': MIME[extname(file).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-store', ...extraHeaders });
+    const baseHeaders = {
+      'content-type': MIME[extname(file).toLowerCase()] || 'application/octet-stream',
+      'cache-control': 'no-store',
+      'accept-ranges': 'bytes',
+      ...extraHeaders,
+    };
+    const range = req.headers.range;
+    const m = typeof range === 'string' && /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (m && body.length > 0) {
+      const start = m[1] ? Number(m[1]) : Math.max(0, body.length - Number(m[2]));
+      const end = m[2] && m[1] ? Math.min(body.length - 1, Number(m[2])) : body.length - 1;
+      if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end < body.length) {
+        const chunk = body.subarray(start, end + 1);
+        res.writeHead(206, { ...baseHeaders, 'content-range': `bytes ${start}-${end}/${body.length}`, 'content-length': chunk.length });
+        res.end(chunk);
+        return;
+      }
+      res.writeHead(416, { 'content-range': `bytes */${body.length}` });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { ...baseHeaders, 'content-length': body.length });
     res.end(body);
   } catch {
     res.writeHead(404, { 'content-type': 'text/plain' });
@@ -210,20 +237,28 @@ async function handle(req, res) {
   }
 
   if (path === '/api/info') {
-    json(res, 200, { joinUrl: joinUrl(), lanIps: lanIps(), port: PORT, content: { found: contentFound(), folder: isGm(req) ? CONTENT : undefined }, gm: isGm(req), clients: clients.size });
+    const gm = isGm(req, url);
+    json(res, 200, { joinUrl: joinUrl(), lanIps: lanIps(), port: PORT, content: { found: contentFound(), folder: gm ? CONTENT : undefined }, audio: gm ? availableAudio() : undefined, gm, clients: clients.size });
     return;
   }
 
   if (path.startsWith('/content/')) {
     const rel = path.slice('/content/'.length);
     if (rel === 'pack.json') {
-      if (!isGm(req)) { json(res, 403, { error: 'GM only' }); return; }
-      await sendFile(res, join(CONTENT, 'pack.json'));
+      if (!isGm(req, url)) { json(res, 403, { error: 'GM only' }); return; }
+      await sendFile(req, res, join(CONTENT, 'pack.json'));
+      return;
+    }
+    if (rel.startsWith('audio/') && AUDIO_EXT.has(extname(rel).toLowerCase())) {
+      if (!isGm(req, url)) { json(res, 403, { error: 'GM only' }); return; }
+      const file = safeJoin(CONTENT, rel);
+      if (!file) { json(res, 404, { error: 'not found' }); return; }
+      await sendFile(req, res, file);
       return;
     }
     const file = rel.startsWith('img/') && IMAGE_EXT.has(extname(rel).toLowerCase()) ? safeJoin(CONTENT, rel) : null;
     if (!file) { json(res, 404, { error: 'not found' }); return; }
-    await sendFile(res, file);
+    await sendFile(req, res, file);
     return;
   }
 
@@ -233,7 +268,7 @@ async function handle(req, res) {
     if (rel.endsWith('/')) rel += 'index.html';
     const file = safeJoin(repoRoot, rel);
     if (!file) { json(res, 404, { error: 'not found' }); return; }
-    await sendFile(res, file);
+    await sendFile(req, res, file);
     return;
   }
 
