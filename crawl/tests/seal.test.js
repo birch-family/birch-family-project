@@ -151,7 +151,11 @@ test('crawl/sealed/ (published) holds only sealed files: no readable content, no
   if (!existsSync(dir)) return;
   for (const f of readdirSync(dir)) {
     assert.match(f, /^([0-9a-f]{32}|gm|players)\.bin$/, `crawl/sealed/${f} isn't a sealed file`);
-    const head = readFileSync(new URL(f, dir)).subarray(0, 64).toString('latin1');
-    assert.ok(!/^\s*[{[<]|^RIFF|^\x89PNG|^GIF8|^ID3/.test(head), `crawl/sealed/${f} looks unsealed`);
+    const body = readFileSync(new URL(f, dir));
+    // a sealed file starts with a random IV, so look for whole signatures, not one byte
+    const head = body.subarray(0, 64).toString('latin1');
+    let json = false;
+    try { JSON.parse(body.toString('utf8')); json = true; } catch { /* not JSON: good */ }
+    assert.ok(!json && !/^RIFF|^\x89PNG|^GIF8|^ID3|^\xff\xd8\xff|^\s*<(svg|\?xml|!doctype|html)|^RIFF....WEBP/i.test(head), `crawl/sealed/${f} looks unsealed`);
   }
 });
