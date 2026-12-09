@@ -318,7 +318,7 @@ function renderClock() {
 }
 
 function renderLobby() {
-  const url = MODE === 'party' && view.joinUrl ? view.joinUrl : '';
+  const url = MODE !== 'demo' && view.joinUrl ? view.joinUrl : '';
   if (url && url === lastQr && midEl.firstChild) { updateJoined(); return; }
   lastQr = url;
   fill(midEl, h('div', { class: 'lobby' },

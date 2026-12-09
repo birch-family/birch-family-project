@@ -40,8 +40,11 @@ export function fill(el, ...children) {
   return el;
 }
 
+/** Opened copies of the sealed adventure's files (vault.js), by pack path, for the base 'sealed:'. */
+export const sealedAssets = new Map();
+
 /** Resolve a pack image path ("img/x.png") against the content base, or '' if none. */
-export const asset = (base, path) => (!path ? '' : /^(https?:|data:|\/)/.test(path) ? path : `${base}${path}`);
+export const asset = (base, path) => (!path ? '' : /^(https?:|data:|blob:|\/)/.test(path) ? path : base === 'sealed:' ? sealedAssets.get(path) || '' : `${base}${path}`);
 
 /** A portrait image, or a colored circle with initials when the pack has no picture. */
 export function portrait(base, src, name, cls = 'portrait') {

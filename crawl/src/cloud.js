@@ -1,0 +1,261 @@
+// Game night from the website: how the screens talk through the relay (relay.js), sealed with the
+// night's key (seal.js). See net.js connect(), which hands MODE 'cloud' to cloudConnect().
+//
+// The room, on the relay:            rooms/<id>/meta   { gm, expires }  (the GM's; the rules read it)
+//                                    rooms/<id>/pub/view  the game state, sealed (GM writes, all read)
+//                                    rooms/<id>/pub/ev/…  short messages: effects, narration (GM → all)
+//                                    rooms/<id>/up/…      players' moves (anyone in → GM only)
+// The room's id and the key that seals its messages both come from the night's secret, which only
+// travels in the QR code. When the hour is up the rules lock the room; "End" deletes it.
+
+import { createRelay, relayChanges } from './relay.js';
+import { nightKeys, sealMessage, openMessage, newKey } from './seal.js';
+import { relayConfig, nightSecret, forgetNight } from './cloud-config.js';
+import { loadPictures, SEALED } from './vault.js';
+import { log } from './log.js';
+
+const HOUR = 3600e3;
+const MAX = 6 * HOUR; // the rules' limit
+const GM_NIGHT = 'crawl-night-gm';
+const EV_KEEP = 40;
+
+/** Players, TV, table: follow the room, open each message, send moves up. */
+function joinNight({ role, me, receive, setStatus, noteSend }) {
+  const relay = createRelay(relayConfig());
+  const secret = nightSecret();
+  let keys = null;
+  let chain = Promise.resolve();
+  const seen = new Set();
+  let greeted = false;
+  const ready = nightKeys(secret).then((k) => { keys = k; return k; });
+
+  const deliver = (c) => {
+    chain = chain.then(async () => {
+      let msg;
+      try { msg = await openMessage(keys.msgKey, c); } catch { log('net-garbled', { size: c.length }, 'warn'); return; }
+      // the pictures come before the first screen that shows them
+      if (msg?.type === 'view' && msg.view?.assetBase === SEALED && msg.view.sealKey) {
+        await loadPictures(msg.view.sealKey).catch((e) => log('pictures', { error: e.message }, 'warn'));
+      }
+      receive(msg);
+    });
+  };
+  const send = async (msg) => {
+    noteSend(msg);
+    const k = keys || (await ready);
+    try {
+      await relay.post(`rooms/${k.room}/up`, { c: await sealMessage(k.msgKey, msg) });
+      return true;
+    } catch (e) {
+      log('send-failed', { type: msg?.type, action: msg?.action?.type, error: e.message }, 'warn');
+      if (e.status === 401 || e.status === 403) nightOver();
+      throw e;
+    }
+  };
+  ready.then((k) => {
+    relay.listen(`rooms/${k.room}/pub`, {
+      onEvent: (kind, { path, data }) => {
+        for (const ch of relayChanges(kind, path, data)) {
+          if (ch.gone) { nightOver(); return; }
+          if (ch.key !== 'view') {
+            if (seen.has(ch.key)) continue;
+            seen.add(ch.key);
+            if (ch.initial) continue; // an old effect from before this screen connected
+          }
+          deliver(ch.c);
+        }
+        if (kind === 'put' && path === '/' && !greeted) { greeted = true; send({ type: 'hello', role, dev: me }).catch(() => {}); }
+      },
+      onState: (s) => { if (s === 'closed') nightOver(); else setStatus(s); },
+    });
+  });
+  return { send, mode: 'cloud' };
+}
+
+let over = false;
+/** The room is gone or locked: say so (and forget its secret) instead of a screen that never updates. */
+export function nightOver() {
+  if (over) return;
+  over = true;
+  forgetNight();
+  log('night-over', {});
+  const main = document.createElement('main');
+  main.className = 'card offline-note';
+  const title = document.createElement('h1');
+  title.textContent = 'Game night is over';
+  const text = document.createElement('p');
+  text.textContent = 'This crawl has ended or its time ran out. For a new one, scan the new QR code on the TV.';
+  main.append(title, text);
+  document.body.replaceChildren(main);
+  document.body.className = 'page-offline';
+}
+
+/**
+ * The GM: opens, extends and ends the night's room; sends the game state and messages sealed;
+ * hears players' moves. Before a night is started, sends go nowhere (the console still works).
+ */
+function hostNight({ receive, setStatus }) {
+  const relay = createRelay(relayConfig());
+  let night = null; // { secret, room, msgKey, expires }
+  let stopUp = null;
+  let endTimer = null;
+  const listeners = new Set();
+  const changed = () => { for (const f of listeners) f(api.status()); };
+  const evIds = [];
+  let viewWanted = null; // the newest view not yet sent (older ones are skipped)
+  let line = Promise.resolve(); // sends go one at a time, in order
+
+  const save = () => { try { if (night) localStorage.setItem(GM_NIGHT, JSON.stringify({ secret: night.secret, expires: night.expires })); else localStorage.removeItem(GM_NIGHT); } catch { /* */ } };
+  const path = (p) => `rooms/${night.room}/${p}`;
+
+  function queue(job) {
+    const run = line.then(job);
+    line = run.catch(() => {});
+    return run;
+  }
+
+  async function send(msg) {
+    if (!night || night.expires <= Date.now()) return false;
+    if (msg?.type === 'view') {
+      const first = !viewWanted;
+      viewWanted = msg;
+      if (!first) return true;
+      return queue(async () => {
+        const m = viewWanted;
+        viewWanted = null;
+        if (!night) return false;
+        await relay.put(path('pub/view'), { c: await sealMessage(night.msgKey, m) });
+        return true;
+      });
+    }
+    return queue(async () => {
+      if (!night) return false;
+      const r = await relay.post(path('pub/ev'), { c: await sealMessage(night.msgKey, msg) });
+      if (r?.name) evIds.push(r.name);
+      if (evIds.length > EV_KEEP) {
+        const old = evIds.splice(0, evIds.length - EV_KEEP);
+        await relay.patch(path('pub/ev'), Object.fromEntries(old.map((id) => [id, null]))).catch(() => {});
+      }
+      return true;
+    });
+  }
+
+  function hearMoves() {
+    stopUp?.();
+    const done = new Set();
+    let chain = Promise.resolve();
+    const msgKey = night.msgKey;
+    stopUp = relay.listen(path('up'), {
+      onEvent: (kind, { path: p, data }) => {
+        const fresh = relayChanges(kind, p, data, { flat: true }).filter((ch) => !ch.gone && !done.has(ch.key));
+        for (const ch of fresh) done.add(ch.key);
+        if (!fresh.length) return;
+        chain = chain.then(async () => {
+          for (const ch of fresh) {
+            try { receive(await openMessage(msgKey, ch.c)); } catch { log('net-garbled', { size: ch.c.length }, 'warn'); }
+          }
+          // handled: clear them off the relay
+          if (night) await relay.patch(path('up'), Object.fromEntries(fresh.map((ch) => [ch.key, null]))).catch(() => {});
+        });
+      },
+      onState: (s) => { setStatus(s === 'closed' ? 'offline' : s); if (s === 'closed') changed(); },
+    });
+  }
+
+  function armTimer() {
+    clearTimeout(endTimer);
+    if (!night) return;
+    endTimer = setTimeout(() => { stopUp?.(); stopUp = null; setStatus('offline'); changed(); }, Math.max(0, night.expires - Date.now()) + 500);
+  }
+
+  async function use(secret, expires) {
+    const k = await nightKeys(secret);
+    night = { secret, room: k.room, msgKey: k.msgKey, expires };
+    save();
+    hearMoves();
+    armTimer();
+    changed();
+  }
+
+  const api = {
+    /** Tell the relay the GM's Firebase web key (from the sealed GM list). */
+    setApiKey: (k) => relay.setApiKey(k),
+    onChange: (f) => { listeners.add(f); return () => listeners.delete(f); },
+    status: () => ({
+      live: !!night && night.expires > Date.now(),
+      expires: night?.expires || 0,
+      uid: relay.uid,
+      joinUrl: night ? linkFor('play.html', night.secret) : '',
+      tvUrl: night ? linkFor('tv.html', night.secret) : '',
+      tableUrl: night ? linkFor('table.html', night.secret) : '',
+    }),
+    /** Open tonight's room for an hour. Throws { code: 'not-gm', uid } until this browser is on the GM list. */
+    async start() {
+      await relay.signIn();
+      const listed = await relay.get(`gms/${relay.uid}`).catch(() => null);
+      if (listed !== true) throw Object.assign(new Error('This browser isn’t on the GM list yet.'), { code: 'not-gm', uid: relay.uid });
+      if (night) await api.end().catch(() => {});
+      const secret = newKey(16);
+      const { room } = await nightKeys(secret);
+      const expires = Date.now() + HOUR;
+      await relay.put(`rooms/${room}/meta`, { gm: relay.uid, expires });
+      evIds.length = 0;
+      await use(secret, expires);
+      setStatus('online');
+      log('night', { started: true });
+    },
+    /** One more hour (never more than six hours from now: the rules' limit). */
+    async extend() {
+      if (!night) return;
+      const expires = Math.min(Math.max(night.expires, Date.now()) + HOUR, Date.now() + MAX - 60e3);
+      await relay.put(path('meta/expires'), expires);
+      night.expires = expires;
+      save();
+      if (!stopUp) hearMoves();
+      armTimer();
+      setStatus('online');
+      changed();
+    },
+    /** Lock the room now and delete it: every screen shows "game night is over". */
+    async end() {
+      if (!night) return;
+      const n = night;
+      try {
+        await relay.put(`rooms/${n.room}/meta/expires`, Date.now() - 1000);
+        await relay.remove(`rooms/${n.room}`);
+      } finally {
+        stopUp?.();
+        stopUp = null;
+        night = null;
+        save();
+        clearTimeout(endTimer);
+        setStatus('offline');
+        changed();
+        log('night', { ended: true });
+      }
+    },
+    /** After a reload: carry on with tonight's room if its time isn't up. */
+    async resume() {
+      let s = null;
+      try { s = JSON.parse(localStorage.getItem(GM_NIGHT) || 'null'); } catch { s = null; }
+      if (!s?.secret || !(s.expires > Date.now())) { save(); return false; }
+      await relay.signIn();
+      await use(s.secret, s.expires);
+      setStatus('online');
+      return true;
+    },
+  };
+  return { send, mode: 'cloud', night: api };
+}
+
+/** A link to one of the screens for tonight: the secret after the "#", which browsers never send. */
+function linkFor(page, secret) {
+  const u = new URL(page, location.href);
+  u.search = location.search; // ?cloud=emu in local tests
+  u.hash = `s=${secret}`;
+  return u.href;
+}
+
+export function cloudConnect(opts) {
+  return opts.role === 'gm' ? hostNight(opts) : joinNight(opts);
+}

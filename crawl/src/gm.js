@@ -12,6 +12,8 @@ import { DEGREES, PHASES, degreeName, phaseName, difficultyFor, isSuccess, encou
 import { createRollPad, prettyDice } from './rollpad.js';
 import { h, btn, fill, asset, portrait, healthBar, manaPips, scheduler, modText } from './ui.js';
 import { qrSvg } from './qr.js';
+import { SEALED, openGmList, openSealedJson, loadPictures, loadClips } from './vault.js';
+import { gmSealKey, forgetGmSealKey, relayConfig } from './cloud-config.js';
 import { unlock, play, setSound } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { startLog, log, logError, logBug } from './log.js';
@@ -52,6 +54,12 @@ const handoffEl = $('handoff');
 let handoffShown = null;
 
 const net = connect({ role: 'gm', onMessage, onStatus: (s) => { online = s === 'online'; renderTop(); } });
+// on the website: tonight's room (cloud.js), started from Setup
+const night = net.night || null;
+let nightProblem = null; // { text, uid? } from the last Start
+let nightBusy = false;
+night?.onChange(() => { broadcastView(); renderAll(); });
+if (night) setInterval(() => { renderTop(); if (ui.tab === 'setup') renderPane(); }, 30000);
 
 // ------------------------------------------------------------------ loading
 async function loadPack() {
@@ -61,6 +69,26 @@ async function loadPack() {
     $('packTitle').textContent = 'GM only';
     fill(paneEl, h('div', { class: 'card' }, h('h2', null, 'This is the Game Master’s screen'), h('p', null, 'It runs on the GM’s Mac. Players: '), h('p', null, h('a', { href: 'play.html' }, 'Go to the player screen →'))));
     return;
+  }
+  if (MODE === 'cloud') {
+    // the sealed adventure on the website, opened with the key from the GM link
+    try {
+      const key = gmSealKey();
+      const list = await openGmList(key);
+      pack = await openSealedJson(key, list.pack);
+      await loadPictures(list.players);
+      base = SEALED;
+      packSource = 'private';
+      info = { audio: [], sealKey: list.players };
+      if (list.firebase?.apiKey) night.setApiKey(list.firebase.apiKey);
+      else if (!relayConfig().apiKey) nightProblem = { text: 'The sealed adventure has no Firebase web key yet: run crawl/seal.mjs with --firebase-key, then publish crawl/sealed/.' };
+      // the clips open in the background; each plays once it's ready
+      loadClips(key, list.audio, (name) => { info.audio.push(name); }).then(() => { log('clips', { ready: info.audio.length }); render(); });
+    } catch (e) {
+      packProblems.errors.push(`Couldn't open the sealed adventure: ${e.message}. Using the demo.`);
+      if (/doesn’t open/.test(e.message)) forgetGmSealKey();
+    }
+    night.resume().catch((e) => log('night', { resume: e.message }, 'warn'));
   }
   if (MODE === 'party' && info?.content?.found) {
     try {
@@ -172,6 +200,11 @@ function broadcastView() {
   view.mode = MODE;
   view.joinUrl = info?.joinUrl || '';
   view.joinAnywhere = !!info?.tunnel; // the web tunnel: any network, private link
+  if (night) {
+    view.joinUrl = night.status().joinUrl;
+    view.joinAnywhere = true;
+    if (base === SEALED) view.sealKey = info.sealKey; // the players' key: opens the pictures (the view itself is sealed)
+  }
   net.send({ type: 'view', view }).catch(() => {});
 }
 
@@ -222,7 +255,11 @@ function renderAll() {
 function renderTop() {
   $('netDot').classList.toggle('online', online);
   const joined = state ? Object.values(state.crawlers).filter((c) => c.claimedBy).length : 0;
-  $('netText').textContent = `${MODE === 'party' ? 'Party' : 'Sample'} · ${online ? `${joined} phone${joined === 1 ? '' : 's'}` : 'offline'}`;
+  if (night) {
+    const n = night.status();
+    $('netText').textContent = n.live ? `Website · ${joined} phone${joined === 1 ? '' : 's'} · ${minutesLeft(n.expires)} left` : 'Website · game night not started (Setup)';
+    $('netDot').classList.toggle('online', n.live && online);
+  } else $('netText').textContent = `${MODE === 'party' ? 'Party' : 'Sample'} · ${online ? `${joined} phone${joined === 1 ? '' : 's'}` : 'offline'}`;
   // The TV and the table follow the game by themselves; the one thing the GM picks is the lobby.
   $('lobbyBtn').setAttribute('aria-pressed', String(state?.tv.mode === 'lobby'));
   document.querySelectorAll('[data-tab]').forEach((b) => (b.dataset.tab === ui.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
@@ -1108,8 +1145,54 @@ function logsCard() {
     }, { disabled: logsSending || l?.sending === false }));
 }
 
+function minutesLeft(at) {
+  const m = Math.max(0, Math.round((at - Date.now()) / 60000));
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+}
+
+/** Website mode: start tonight's room (an hour), add time, end it. The QR code is the way in. */
+function nightCard() {
+  const n = night.status();
+  const doing = (job) => async () => {
+    nightBusy = true; nightProblem = null; renderPane();
+    try { await job(); } catch (e) {
+      nightProblem = e.code === 'not-gm' ? { text: e.message, uid: e.uid } : { text: `That didn’t work: ${e.message}` };
+      log('night', { error: e.message, code: e.code }, 'warn');
+    }
+    nightBusy = false; renderAll();
+  };
+  const problem = nightProblem ? h('div', { class: 'problems' },
+    h('p', null, h('b', null, nightProblem.text)),
+    nightProblem.uid ? h('p', { class: 'small' }, 'Once per browser: in the Firebase console open Realtime Database → Data, add a child gms → ', h('code', { style: { userSelect: 'all' } }, nightProblem.uid), ' with the value true, then press Start again.') : null) : null;
+  if (!n.live) {
+    return h('section', { class: 'card' },
+      h('h3', null, '🌐 Game night'),
+      h('p', null, 'Start tonight’s room: phones, the TV and the table join with a QR code that works for one hour (add more time as you go, up to six). When it ends, the code opens nothing.'),
+      problem,
+      btn(nightBusy ? 'Starting…' : '▶ Start game night (1 hour)', doing(() => night.start()), { class: 'primary', disabled: nightBusy }));
+  }
+  const ends = new Date(n.expires).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return h('section', { class: 'card' },
+    h('h3', null, `🌐 Game night · ends ${ends} (${minutesLeft(n.expires)} left)`),
+    h('div', { class: 'row', style: { alignItems: 'flex-start' } },
+      h('div', { class: 'qr-small' }, qrSvg(n.joinUrl)),
+      h('div', null,
+        h('p', null, 'Phones scan this (any network). The TV shows it in Lobby mode.'),
+        h('p', { class: 'muted small' }, 'This code is tonight’s key: share it only with the players. Everything that passes through the relay is sealed with it.'),
+        h('p', null, h('a', { href: n.tvUrl, target: '_blank' }, '📺 Open the TV screen ↗'), ' · ', h('a', { href: n.tableUrl, target: '_blank' }, '👹 Table ↗')),
+        h('p', { class: 'muted small' }, 'For a TV or tablet browser: open the link on this Mac and share the screen, or send the link to that device (it’s the same key).'),
+      ),
+    ),
+    problem,
+    h('div', { class: 'row' },
+      btn('➕ One more hour', doing(() => night.extend()), { disabled: nightBusy || n.expires - Date.now() > 5 * 3600e3 }),
+      btn('⏹ End game night', doing(() => night.end()), { class: 'ghost', disabled: nightBusy })),
+  );
+}
+
 function setupTab() {
   const out = [];
+  if (night) out.push(nightCard());
   if (MODE === 'party' && info) {
     out.push(h('section', { class: 'card' },
       h('h3', null, '📶 Party mode'),
@@ -1126,7 +1209,7 @@ function setupTab() {
       ),
     ));
     out.push(logsCard());
-  } else {
+  } else if (MODE !== 'cloud') {
     out.push(h('section', { class: 'card' },
       h('h3', null, '🧪 Sample mode'),
       h('p', null, 'Everything runs inside this browser. Open the other screens as tabs or windows:'),
@@ -1136,7 +1219,7 @@ function setupTab() {
   }
   out.push(h('section', { class: 'card' },
     h('h3', null, '📦 Content'),
-    h('p', null, h('b', null, pack?.title || 'No pack'), ' ', h('span', { class: `pill ${packSource === 'private' ? 'ok' : ''}` }, packSource === 'private' ? 'private folder' : 'sample')),
+    h('p', null, h('b', null, pack?.title || 'No pack'), ' ', h('span', { class: `pill ${packSource === 'private' ? 'ok' : ''}` }, packSource !== 'private' ? 'sample' : MODE === 'cloud' ? 'sealed copy' : 'private folder')),
     pack ? h('p', { class: 'muted small' }, ['crawlers', 'scenes', 'monsters', 'npcs', 'items', 'achievements', 'lootBoxes'].map((k) => `${(pack[k] || []).length} ${k}`).join(' · ')) : null,
     MODE === 'party' && info && !info.content?.found ? h('p', { class: 'muted small' }, `No pack.json found in ${info.content?.folder || 'the content folder'}.`) : null,
     packProblems.errors.length ? [h('p', null, h('b', null, 'Problems (fix these):')), h('ul', { class: 'problems' }, packProblems.errors.map((e) => h('li', null, e)))] : null,

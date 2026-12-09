@@ -3,17 +3,19 @@
 //    the TV and the table tablet on the same Wi-Fi all see the GM console. Through the web tunnel
 //    (server.mjs --tunnel) screens ask for news instead (long polling: the request waits on the
 //    server until there is some), because Cloudflare's quick tunnels don't pass Server-Sent Events.
+//  - website mode (GitHub Pages, see cloud.js): through a relay that only carries sealed messages,
+//    in a room that lasts an hour, joined by the QR code.
 //  - sample mode (a local static server, as in the tests): a BroadcastChannel, so tabs of ONE
-//    browser talk to each other, with the made-up sample adventure. On GitHub Pages the app doesn't
-//    run at all (see mode.js).
+//    browser talk to each other, with the made-up sample adventure.
 // Messages: { type: 'view' | 'fx' | 'refused' } from the GM, { type: 'hello' | 'intent' } from anyone.
 
 import { MODE, TRANSPORT } from './mode.js';
 import { log } from './log.js';
+import { cloudConnect } from './cloud.js';
 
 export { MODE };
 
-const store = () => (MODE === 'party' ? localStorage : sessionStorage);
+const store = () => (MODE === 'demo' ? sessionStorage : localStorage);
 
 /** A random id for this phone/tab, kept across reloads so a player gets their crawler back. */
 export function deviceId() {
@@ -57,6 +59,7 @@ export function connect({ role, onMessage, onStatus = () => {} }) {
   const noteSend = (msg) => {
     if (msg?.type === 'intent') log('intent', { action: msg.action?.type, by: msg.by });
   };
+  if (MODE === 'cloud') return cloudConnect({ role, me, receive, setStatus, noteSend });
   if (MODE === 'party') {
     const key = gmKey();
     let es = null;
@@ -148,7 +151,7 @@ function poll({ me, receive, setStatus, hello }) {
 
 /** Party mode: push the game log to the private repo now. Resolves to { sent, failed, message }. */
 export async function sendLogsNow() {
-  if (MODE !== 'party') return { failed: true, message: 'Sample mode keeps no log on disk.' };
+  if (MODE !== 'party') return { failed: true, message: MODE === 'cloud' ? 'On the website the log stays in this browser.' : 'Sample mode keeps no log on disk.' };
   try {
     const key = gmKey();
     const r = await fetch('/api/send-logs', { method: 'POST', headers: key ? { 'x-crawl-key': key } : undefined });
