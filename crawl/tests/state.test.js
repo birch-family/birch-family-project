@@ -384,10 +384,12 @@ test('the public view hides GM notes, read-aloud text and monster numbers', () =
   assert.equal(view.table.npc.name, 'Gary the Hot Dog');
 });
 
-test('a per-crawler fight scales with who is playing tonight', () => {
+test('a per-crawler fight scales with the party: everyone not sitting out, phone or not', () => {
   let { state } = run(createGame(pack), { type: 'claim', crawlerId: 'rosa', by: 'phone-a' }, { type: 'claim', crawlerId: 'lou', by: 'phone-b' });
   ({ state } = run(state, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'pigeons' }));
-  assert.equal(Object.keys(state.encounter.monsters).length, 3, 'two players: one pigeon each plus one');
+  assert.equal(Object.keys(state.encounter.monsters).length, 5, 'two players and two companions: one pigeon each plus one');
+  ({ state } = run(createGame(pack), { type: 'absent', crawlerId: 'theo', absent: true }, { type: 'absent', crawlerId: 'wren', absent: true }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'pigeons' }));
+  assert.equal(Object.keys(state.encounter.monsters).length, 3, 'two sitting out: sized for the other two');
   ({ state } = run(createGame(pack), { type: 'encounter-start', sceneId: 'food-court', encounterId: 'pigeons' }));
   assert.equal(Object.keys(state.encounter.monsters).length, 5, 'nobody joined yet: sized for all four');
 });
@@ -477,10 +479,10 @@ test('battle map: exploring, a phone asks to move and the GM accepts or declines
   assert.deepEqual(s.proposals, {}, 'a new scene drops old requests');
 });
 
-test('battle map: once phones have joined, only the crawlers being played get placed', () => {
+test('battle map: the whole party gets placed, companions too, but not anyone sitting out', () => {
   let s = createGame(pack);
-  ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'claim', crawlerId: 'theo', by: 'p1' }, { type: 'place-party' }));
-  assert.deepEqual(Object.keys(s.board['food-court']), ['c:theo']);
+  ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'claim', crawlerId: 'theo', by: 'p1' }, { type: 'absent', crawlerId: 'lou', absent: true }, { type: 'place-party' }));
+  assert.deepEqual(Object.keys(s.board['food-court']).sort(), ['c:rosa', 'c:theo', 'c:wren']);
   ({ state: s } = run(s, { type: 'move-token', tokenId: 'c:lou', col: 4, row: 4 }));
   assert.ok(s.board['food-court']['c:lou'], 'the GM can still put anyone on the map');
 });
@@ -535,4 +537,33 @@ test('an achievement can carry its reward: AI Favor and a loot box', () => {
   assert.equal(r2.state.crawlers.rosa.pendingLoot.length, 0);
   p.achievements[1].lootBoxId = 'nope';
   assert.ok(validatePack(p).errors.some((e) => e.includes('unknown loot box "nope"')));
+});
+
+test('a round-limited effect lasts through the next round, then wears off; the fight ending clears it too', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }));
+  ({ state: s } = run(s, { type: 'effect-add', targetId: 'c:rosa', name: 'Marked', kind: 'debuff', rounds: 1 }));
+  const has = () => s.crawlers.rosa.effects.some((x) => x.name === 'Marked');
+  const toCleanup = () => { while (s.encounter.phase !== 'cleanup') ({ state: s } = run(s, { type: 'phase-next' })); };
+  toCleanup();
+  assert.ok(has(), 'still on after the round it was given');
+  ({ state: s } = run(s, { type: 'phase-next' }));
+  assert.equal(s.encounter.round, 2);
+  assert.ok(has(), 'on for the next round’s declare');
+  toCleanup();
+  assert.ok(!has(), 'gone after the next round');
+  assert.ok(s.log.some((l) => /Marked wore off/.test(l.text)));
+  // a longer one is cleared when the fight ends
+  ({ state: s } = run(s, { type: 'effect-add', targetId: 'c:rosa', name: 'Marked', kind: 'debuff', rounds: 5 }));
+  ({ state: s } = run(s, { type: 'encounter-end' }));
+  assert.ok(!has());
+});
+
+test('numbered mobs use the short name when the pack gives one', () => {
+  const p2 = JSON.parse(JSON.stringify(pack));
+  const gob = p2.monsters.find((m) => /goblin/i.test(m.name));
+  gob.short = 'Goblin';
+  const idx2 = indexPack(p2);
+  const s = reduce(createGame(p2), idx2, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }, 1).state;
+  assert.deepEqual(Object.values(s.encounter.monsters).map((m) => m.name), ['Goblin 1', 'Goblin 2', 'Goblin 3']);
 });

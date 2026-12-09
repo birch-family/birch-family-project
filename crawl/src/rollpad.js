@@ -2,6 +2,8 @@
 //   🎲 "Roll for me"      → the phone rolls (fair, crypto-random), shows the tumble, sends it
 //   ✋ "I'll roll real dice" → tap the face each real die shows, check the total, send it
 // The choice they made last time is marked, but both are always one tap away.
+// On a player's phone (autoOption) there's also 🎲 "Always roll for me": from then on every roll
+// rolls itself after a short beat, and each auto roll shows "Auto-roll is on" with a Turn off button.
 // Used by the player phones and by the GM console (for monster rolls).
 
 import { h, btn, fill } from './ui.js';
@@ -11,6 +13,12 @@ import { play } from './sound.js';
 const PREF_KEY = 'crawl-roll-pref';
 const pref = () => { try { return localStorage.getItem(PREF_KEY) || ''; } catch { return ''; } };
 const savePref = (v) => { try { localStorage.setItem(PREF_KEY, v); } catch { /* private mode */ } };
+const AUTO_KEY = 'crawl-auto-roll';
+/** Does this phone roll every roll by itself? */
+export const autoRoll = () => { try { return localStorage.getItem(AUTO_KEY) === 'on'; } catch { return false; } };
+export function setAutoRoll(on) { try { if (on) localStorage.setItem(AUTO_KEY, 'on'); else localStorage.removeItem(AUTO_KEY); } catch { /* private mode */ } }
+/** How long an auto roll waits, so the player sees what's being rolled (and can stop it). */
+export const AUTO_ROLL_DELAY_MS = 1500;
 
 /** "1d20+5" → "d20 + 5", "2d6" → "2d6", "2d20kh1+5" → "best of 2d20 + 5". */
 export function prettyDice(expr) {
@@ -25,13 +33,15 @@ export function prettyDice(expr) {
  * Build a roll pad. onSend(values, physical) → Promise; resolve to finish, reject to show the error.
  * Returns { el, destroy }.
  */
-export function createRollPad({ label, expr, who = '', onSend, compact = false }) {
+export function createRollPad({ label, expr, who = '', onSend, compact = false, autoOption = false, onAutoChange = () => {} }) {
   const spec = parseDice(expr);
   const dice = dieList(spec);
   const el = h('div', { class: `rollpad${compact ? ' compact' : ''}` });
   let values = [];
   let timer = null;
+  let autoTimer = null;
   let sent = false;
+  const turnOff = () => { setAutoRoll(false); onAutoChange(false); };
 
   const header = () => [
     who ? h('p', { class: 'rp-who' }, who) : null,
@@ -46,13 +56,37 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false }
     fill(el,
       header(),
       h('div', { class: 'rp-choices' },
-        btn([h('span', { class: 'rp-ico', 'aria-hidden': 'true' }, '🎲'), h('b', null, 'Roll for me'), h('small', null, dice.length ? 'The screen rolls' : 'No dice needed'), tag('digital')], digital, { class: 'rp-choice rp-digital' }),
+        btn([h('span', { class: 'rp-ico', 'aria-hidden': 'true' }, '🎲'), h('b', null, 'Roll for me'), h('small', null, dice.length ? 'The screen rolls' : 'No dice needed'), tag('digital')], () => digital(), { class: 'rp-choice rp-digital' }),
         dice.length ? btn([h('span', { class: 'rp-ico', 'aria-hidden': 'true' }, '✋'), h('b', null, "I'll roll real dice"), h('small', null, 'Then tap what they show'), tag('physical')], () => { savePref('physical'); values = []; physical(); }, { class: 'rp-choice rp-physical' }) : null,
       ),
+      autoOption && dice.length ? btn([h('span', { class: 'rp-box', 'aria-hidden': 'true' }), h('span', null, h('b', null, 'Always roll for me'), h('small', null, 'Every roll rolls itself. You can turn it off any time.'))], () => { setAutoRoll(true); onAutoChange(true); digital(true); }, { class: 'rp-auto-toggle', role: 'switch', 'aria-checked': 'false' }) : null,
     );
   }
 
-  function digital() {
+  /** The bar every auto roll shows, so turning it off is always one tap away. */
+  function autoBar() {
+    const bar = h('div', { class: 'rp-auto-bar' });
+    const on = () => fill(bar, h('span', null, '🎲 ', h('b', null, 'Auto-roll is on')), btn('Turn off', () => { turnOff(); off(); }, { class: 'rp-small', role: 'switch', 'aria-checked': 'true', 'aria-label': 'Turn off auto-roll' }));
+    const off = () => fill(bar, h('span', null, 'Auto-roll is off. Next time you choose.'), btn('Undo', () => { setAutoRoll(true); onAutoChange(true); on(); }, { class: 'rp-small' }));
+    on();
+    return bar;
+  }
+
+  /** Auto-roll: show what's being rolled for a beat, then roll. Either button stops it. */
+  function autoStart() {
+    fill(el,
+      header(),
+      h('p', { class: 'rp-step' }, h('b', null, '🎲 Rolling for you…')),
+      h('div', { class: 'rp-auto-bar' },
+        h('span', null, '🎲 ', h('b', null, 'Auto-roll is on')),
+        btn('✋ Let me roll this one', () => { clearTimeout(autoTimer); autoTimer = null; choose(); }, { class: 'rp-small' }),
+        btn('Turn off', () => { clearTimeout(autoTimer); autoTimer = null; turnOff(); choose(); }, { class: 'rp-small', role: 'switch', 'aria-checked': 'true', 'aria-label': 'Turn off auto-roll' }),
+      ),
+    );
+    autoTimer = setTimeout(() => { autoTimer = null; digital(true); }, AUTO_ROLL_DELAY_MS);
+  }
+
+  function digital(auto = false) {
     savePref('digital');
     const result = rollDice(spec);
     play('dice');
@@ -67,6 +101,7 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false }
         timer = null;
         faces.forEach((f, i) => { f.classList.remove('tumbling'); f.firstChild.textContent = String(result.faces[i].value); if (result.kept !== null && result.kept !== i) f.classList.add('dropped'); });
         showResult(result, false, faces);
+        if (auto) el.append(autoBar());
         send(result.faces.map((f) => f.value), false);
       }
     }, 70);
@@ -135,6 +170,6 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false }
     );
   }
 
-  choose();
-  return { el, destroy: () => { if (timer) clearInterval(timer); } };
+  if (autoOption && dice.length && autoRoll()) autoStart(); else choose();
+  return { el, auto: () => autoOption && autoRoll(), destroy: () => { if (timer) clearInterval(timer); if (autoTimer) clearTimeout(autoTimer); } };
 }

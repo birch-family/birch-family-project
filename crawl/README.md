@@ -51,6 +51,10 @@ While it reads, the **TV shows the words in a Game Master chat bubble**, fading 
 them; the bubble fades away a few seconds after the paragraph ends (at once on Stop). Turn this off
 with **Show the words on the TV** on the Narrator card. The TV keeps pace from where the voice
 says it is (each sentence, and each word where the voice reports it), so it never runs ahead.
+While the bubble reads a card's own words, that card steps aside on the TV (no two copies on top
+of each other) and comes back when the voice is done. Under autopilot, **once every phone has
+tapped ✓ I'm ready the voice stops** and the game moves on: a table that reads faster than the
+voice doesn't sit through it (tap Ready after the voice if you want to hear it all).
 
 - **Pre-recorded clips (optional):** Drop `.wav`, `.mp3`, `.ogg`, or `.m4a` files named
   `<sceneId>-<paragraphIndex>.wav` (e.g. `prologue-0.wav`) for scene Read aloud paragraphs, or
@@ -66,23 +70,79 @@ says it is (each sentence, and each word where the voice reports it), so it neve
   System voice → Manage Voices… → English, a male voice marked Enhanced or Premium (for example
   Evan or Nathan). Reload the GM console and pick it.
 
+## Voices (recorded clips)
+
+Recorded clips make the game sound like more than one person. Each kind of line has its own voice:
+
+| Role | Default voice | Reads |
+|---|---|---|
+| 📖 Narrator | Algenib | scene Read aloud paragraphs |
+| 📣 System host | Laomedeia | announcements, achievements, loot, 🧭 nudge cards, refused rests |
+| ⚔️ Fight caller | Fenrir | short stingers: fight on, ambush, round over, fight over, crawler down |
+| 👑 Boss | Alnilam | the boss intro |
+| 💬 NPCs | one voice each from a pool | NPC lines (`npc-<id>-<n>`) |
+
+`node crawl/voices.mjs plan --content ../rpg-gamemaster` lists every clip and who reads it.
+`node crawl/voices.mjs record --content ../rpg-gamemaster` records the missing ones with Gemini
+text-to-speech (`--only narrator|system|fight|boss|npc|npc:<id>`, `--limit N`, `--force` to redo).
+It reads the API key from `~/.config/gemini-api/api-key.txt` or `GEMINI_API_KEY`; never put the key in
+either repo. The free tier allows only a few requests a day, so it records many lines in one request
+and splits the audio on the pauses, re-recording any clip whose length doesn't fit its text.
+
+Clips are named `<scene>-<n>`, `npc-<id>-<n>`, `announce-<id>`, `ach-<id>`, `loot-<id>`, `boss-<id>`,
+`nudge-<scene>-<n>` and `sys-*`, and live in the private content repo's `audio/` folder. They hold
+adventure text, so the script refuses to write them inside this public repo. Override the cast in the
+pack's `voices`. A clip plays only when nothing else is being read; lines without a clip show on
+screen silently (or in the Mac voice for Read aloud).
+
 ## Autopilot (playing without a GM)
 
 **🤖 Autopilot** at the top of the GM console lets the party play with nobody at the console. Leave
 the GM window open (it does the work), switch autopilot on, and the table takes it from there:
 
-- **Story steps** go on a System card on the TV, the table tablet and every phone. Read-aloud text is
-  spoken by the narrator (recorded clips when the content folder has them, else a Mac voice), or put
-  on the card; NPC lines with a recorded clip are played too. Rolls a step needs are sent to
-  the phones with the card, the card shows everyone's results, and **any phone or the table taps
-  Continue** to move on. Some cards ask a question ("Who crosses the bridge?"), answered on any phone.
+- **It goes at the table's pace.** Everything the players need to take in stays on a card on the TV,
+  the table tablet and every phone until **every phone taps ✓ I'm ready**: the read-aloud (also
+  spoken by the narrator when there's a recorded clip or a Mac voice), an NPC's line (with their face),
+  a System message, who earned an achievement or a loot box, the boss arriving, and how each fight went.
+  Autopilot never moves a card on by itself, so talk as long as you like. The GM, or **Move on for
+  everyone** on the table tablet, can still push it along. Cards are coloured by who's talking:
+  📖 the story, 💬 an NPC, 📣 the System, 🏆 a reward, ⚔️ a recap, 👑 a boss.
+- **Story steps** that need rolls send them to the phones with the card; the card shows everyone's
+  results. Some cards ask a question ("Who crosses the bridge?"), answered on any phone (and fixable
+  until the System acts on it).
+- **What's happening now** is one line on every screen: on the TV over the party, on the table
+  tablet at the top, and under each phone's header (in red when it's on you: "Your move: 2
+  actions", "You're being attacked! Evade or take it.", "Read the card, then tap Ready"). Tap it on a
+  phone to jump to the right tab.
 - **Rewards** that go to "whoever did it" are worked out from the fight (the killing blow, who was hit
   by what) or from an earlier card (who got hurt, the best roll). When it can't tell, it asks the phones.
-- **Fights:** it declares the mobs' attacks (a Boss once per crawler), rolls their damage, announces
-  results (leaving a few seconds for AI Favor and Intervene), and plays the encounter's own moments.
-- **Waiting:** a player has **30 seconds** to roll, Evade or act. Their phone counts down; then
-  autopilot rolls for them, takes the hit for them, or moves the round on. Crawlers with no phone are
-  handled at once.
+- **Fights:** it declares the mobs' attacks (one each a round; a Boss swings once and also uses each
+  once-a-round special, like a barrel), at players and companions alike, rolls their damage, announces
+  results (leaving a few seconds for AI Favor and Intervene on a player's roll; a companion's miss
+  closes straight away, and companion and mob-on-companion rolls move briskly), and plays the encounter's own moments
+  (on a card, like the story). Every blow plays on the TV and table: the attacker, their weapon's
+  icon flying or swinging, and the target taking the damage (or a MISS / DODGED). **Each round ends
+  on a recap card**: who hit whom for how much, everyone's health (monsters by how they look, never
+  their numbers), and "Talk it over, then tap Ready" before the next round starts. When the last
+  monster drops, a "Fight over" card says who did the most damage and who took the hits.
+  A hit's card shows what got through and, when armor or health slots soaked some, what was rolled
+  ("rolled 14 · armor soaked 2"); a mob going down is called out after the blow that did it, and
+  the phone of whoever landed it says so. The phone's target list says who each mob went for.
+- **Icons:** every attack and skill gets one from its name (🗡️ swords, 🔨 clubs and fists, 🏹 bows,
+  ✨⚡🔥 magic, 💣 explosives, 🥷 stealth, 🔍 searching…), on the phone's attack list, sheet and
+  roll screen. An attack or skill with its own `"icon"` in the pack keeps it.
+- **Waiting:** by default there's **no time limit**: autopilot waits while the table talks it over
+  and explores. A player taps **✓ I'm done this round** when they have actions left they don't want.
+  The GM can set a limit on the **Setup** tab (1, 2 or 5 minutes); then the phone counts down and
+  autopilot rolls for them, takes the hit for them, or moves the round on. Cards never time out.
+- **🤝 Companions:** every crawler nobody picked comes along and plays itself (`src/companions.js`).
+  On its turn it pours a potion into a friend who's dying, heals itself when it's down to 40%
+  (the Heal spell if it has the mana, else a potion), and otherwise attacks the weakest mob still up
+  with its best attack. It Evades when it can spare the action or the hit would hurt, and keeps one
+  action to attack with. Out of a fight its token follows the nearest player's on the battle map.
+  Fights are sized for the whole party (everyone not 💤 sitting out), as the adventure expects.
+  That's **solo mode**: open the GM console, turn on 🤖 Autopilot, pick one crawler on your phone,
+  and the rest of the party plays itself. A player who steps away is played the same way.
 - **What it doesn't do:** judgement calls. A step with no player version in the pack is skipped
   (the GM console log says so), anything a player does that isn't an attack or a usable item is
   noted for the table to play out, and nothing improvised happens. Optional scenes marked
@@ -112,8 +172,16 @@ console adds a full snapshot of the game next to it.
 node crawl/logs.mjs          # list the nights, with how many 🐞 marks and errors each has
 node crawl/logs.mjs show     # the latest night as a readable timeline
 node crawl/logs.mjs bugs     # just the 🐞 marks and errors, each with the 2 minutes before it
-node crawl/logs.mjs send     # commit + push the logs to the PRIVATE content repo, to be read later
+node crawl/logs.mjs send     # push the logs to the PRIVATE content repo now (the server does it by itself too)
 ```
+
+**The logs send themselves.** The server pushes them to the private content repo's `crawl-logs`
+branch a minute after it starts (so a night that never got sent goes then), every 10 minutes while
+anything new was logged, and when you stop it (Ctrl+C, or closing the Terminal window). The GM
+console's **Setup** tab shows when it last sent, with **📤 Send the log now**. It's a separate branch
+built without touching the content repo's checkout, so it never commits to `main`, never stages your
+own edits and never conflicts. If a push fails (no internet, GitHub wants a login), the server says
+so and tries again later. `--no-send` (or `CRAWL_SEND_LOGS=0`) keeps the logs on the Mac only.
 
 What's logged, on purpose:
 
@@ -125,7 +193,7 @@ What's logged, on purpose:
 | TV and table | What they show, each time it changes. |
 
 Logs hold names and details from the adventure, so they stay on the Mac or go to the private repo
-only; `logs.mjs send` refuses to push from inside this public repo. Logging never runs per frame:
+only; sending refuses to push from (or to) this public repo. Logging never runs per frame:
 entries are sent in small batches every couple of seconds (errors and 🐞 at once), and a flood guard
 caps any one screen at 150 entries per 10 seconds. In sample mode (no server) a screen's recent
 entries are only kept in memory, as `window.crawlLog` in the browser's dev tools.
@@ -154,12 +222,22 @@ table and every phone show the current step.
    The table tablet shows each monster's aim; the targeted phone jumps to its Turn tab.
 2. **Crawlers react.** A targeted player chooses **Evade (1 action)** or **Take it**. An Evade is a
    d20 check against the attack's Difficulty, which players never see. A Disadvantaged attack
-   gives a free Evade.
+   gives a free Evade. The card says in words whether this one is worth an Evade ("a big hit,
+   about even odds" or "a small hit for you, keep your action"): an Evade costs an action, and
+   missing it by 10+ or rolling a 1 adds damage and an injury, so small hits are better taken.
+   Evading never draws attacks; the mobs already picked their targets.
 3. **Mobs strike.** Every attack that wasn't evaded hits. The GM rolls damage; the console shows the
    damage after DR, resistance and health slots, and the GM taps **Apply**.
 4. **Crawlers act.** Players send actions from their phones. Each costs one of their 2 actions a
    round. For an attack, the GM taps **Roll**, and the phone asks the player how they want to roll:
    **🎲 Roll for me** (a fair crypto-random die) or **✋ I'll roll real dice** (tap the faces).
+   **☐ Always roll for me** turns on auto-roll for that phone: each roll shows what's being rolled
+   for a moment, then rolls itself. Every auto roll shows **Auto-roll is on · Turn off** (plus
+   **✋ Let me roll this one** before it rolls); the Turn tab shows the same while it's on, and the
+   Sheet tab has the switch.
+   A crawler at half health or less who carries a heal (a potion, or a spell they have the mana
+   for) gets a one-tap **Use … on me** button at the top of the Turn tab. **💬 Other** can't be
+   sent empty.
    The GM then announces the degree: Critical, Amazing, Success, Near Miss, Fail, Major Fail or
    Critical Fail.
 5. **Clean up.** Dying crawlers tick down, damage-over-time effects are flagged for the GM, and
@@ -229,7 +307,7 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
     "notes": [{ "title": "Loose end", "text": "…" }]
   }],
   "items": [{ "id", "name", "kind": "weapon|armor|consumable|misc", "icon": "🔨", "equippable": true, "usable": false, "rarity": "", "text", "use": { "healSlots": 2 } }],
-  "monsters": [{ "id", "name", "portrait", "description", "gmNotes", "level", "health": { "max": 16, "boxes": 4 }, "evade": 12, "dr": 1,
+  "monsters": [{ "id", "name", "short", "portrait", "description", "gmNotes", "level", "health": { "max": 16, "boxes": 4 }, "evade": 12, "dr": 1,
     "resist": ["fire"], "immune": [], "vulnerable": [],
     "attacks": [{ "name": "Ram", "difficulty": 12, "damage": "1d6+2", "type": "blunt", "area": false, "effects": "" }], "boss": { "title": "Floor Boss", "intro": "…" } }],
   "npcs": [{ "id", "name", "portrait", "description", "lines": ["…"], "gmNotes": "…" }],
@@ -241,7 +319,11 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
     "goal": "What this scene is for", "breakMinutes": 10, "next": "scene-id",   // next: null = the last scene
     "beats": [{ "text": "Show the NPC", "tip": "…", "do": { "npc": "npc-id", "line": 0 }, "auto": { "text": "…" } }],
     "auto": { "skip": true },   // optional scene: autopilot passes over it
+    "rest": { "allow": "safe|risky|no", "chance": 0.5, "ambush": "encounter-id", "say": "…", "npc": "npc-id", "line": "…" },
+    "nudges": [{ "when": "quiet|wander|rest|any", "title": "🧭 It’s obvious that…", "text": "…", "npc": "npc-id", "line": "…" }],
     "tips": [{ "title": "GM Tip: …", "text": "…" }] }],
+  "voices": { "narrator": { "voice": "algenib", "style": "how to say it" }, "system": {…}, "fight": {…}, "boss": {…},
+    "npcs": { "npc-id": { "voice": "…", "style": "…" } } },
   "announcements": [{ "id", "title", "text" }],
   "achievements": [{ "id", "title", "text", "reward", "favor": 1, "lootBoxId": "box-id" }],   // favor and lootBoxId are given when awarded
   "lootBoxes": [{ "id", "name", "tier": "bronze", "items": [{ "itemId": "…", "qty": 1 }] }],
@@ -251,6 +333,21 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
   "reference": [{ "id", "title", "audience": "all|gm", "body": ["…"] }]
 }
 ```
+
+- `rounds` on an effect: it lasts through the round after the one it was given in, then wears off at
+  clean up; any left when the fight ends go with it. (Dying has its own clock.)
+- `short` on a monster: the name its numbered copies get in a fight ("Goblin 3" instead of a long
+  name repeated six times).
+- `rest`: what happens when the players ask to rest in this scene. `safe` rests go through after
+  the vote (and the GM's OK if there is a GM); `risky` ones roll `chance` for the `ambush` fight;
+  `no` refuses with `say` (or the NPC's `line`). Leave it out and a rest is `risky` with a 25%
+  chance. Any rest is also refused mid-fight, when nobody needs it, or when it would burn more than
+  a quarter of the floor's remaining hours.
+- `nudges`: what the table hears when the players stall. `quiet` fires when a card has waited
+  8 minutes with nobody touching anything, `wander` after three "Other" actions that don't move the
+  story, `rest` when a rest is refused, `any` for all three. At most three per scene, five minutes apart. Each is a 🧭 card
+  (`title`, `text`) or an NPC push (`npc` with a `line`).
+- `voices`: who reads which clip in `voices.mjs` (see **Voices**). Missing roles use the defaults.
 
 A crawler's check is `d20 + statMod + rank` against a Difficulty: a monster's `evade` number for an
 attack, or 10 + Floor for a stat check (the GM picks Stat / Skill / Opposed when asking for a roll).
@@ -341,16 +438,18 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/pack.js` | Content-pack validation, look-ups and crawler sheet sets. Tested. |
 | `src/guide.js` | The GM coach: a scene's next step and checklist, and what the current fight step needs. Pure, tested. |
 | `src/autopilot.js` | Autopilot: what a GM would do next (`nextMove`), who earned a reward, roll requests, the handoff note. Pure, tested. The GM console's loop does the moves. |
+| `src/advice.js` | The phone's hints: is this attack worth an Evade (in words; the Difficulty stays hidden), and which heal to suggest when hurt. Pure; tested. |
+| `src/companions.js` | Companions: what a crawler nobody picked does on its turn (heal, attack, Evade) and following the players on the map. Pure; tested. |
 | `src/ui.js` | Small DOM helpers and the shared health bar. |
 | `src/board.js` | Battle-map grid maths: hex/square cells, pixel ↔ cell, distance, free cells. Pure, tested. |
 | `src/boardview.js` | Draws a board with its tokens as one SVG (TV, GM, phones); drag and tap become cells. |
 | `src/dice.js` | Dice expressions, fair rolling, scoring real dice. |
 | `src/net.js` | Party mode (SSE + POST to `server.mjs`) or sample mode (`BroadcastChannel`). `src/mode.js` says `demo` (and stops the app on GitHub Pages); `server.mjs` serves `party` in its place. |
-| `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll. |
+| `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll, or auto-roll. |
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
-| `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log. |
+| `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log and sends it. |
 | `src/narrator.js`, `src/narration.js` | The narrator: speaking (browser) and the pure parts (sentence pieces, choosing a voice; tested). |
-| `src/log.js`, `src/logcore.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), and the reader / sender. |
+| `src/log.js`, `src/logcore.js`, `src/logship.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), sending to the private repo's `crawl-logs` branch (tested), and the reader. |
 | `gm.js`, `tv.js`, `table.js`, `play.js`, `home.js` | One per screen. |
 | `vendor/qrcode.mjs` | QR encoder (Kazuhiko Arase, MIT). |
 

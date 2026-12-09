@@ -7,6 +7,7 @@ import { createStage } from './stagefx.js';
 import { unlock } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { startLog, log } from './log.js';
+import { roomStatus, toneOf } from './status.js';
 
 startLog('table');
 
@@ -37,18 +38,31 @@ function noteShowing() {
   log('showing', { mode: view.table.mode, npc: view.table.npc?.id || null, fight: view.encounter?.label || null });
 }
 
-// The System's card (autopilot's story steps), with a Continue anyone at the table can tap.
-function promptBox() {
+// The System's card (autopilot's story steps). With phones at the table, each player taps Ready on
+// their own; the table only moves a card on when nobody has a phone (or on purpose, for everyone).
+function promptBox(compact = false) {
   const p = view.prompt;
   if (!p) return null;
   const go = () => net.send({ type: 'intent', by: deviceId(), action: { type: 'continue', promptId: p.id } }).catch(() => {});
-  return h('div', { class: 'table-card' },
-    h('div', { class: 'kicker' }, '📣 The System'),
+  const phones = (p.ready?.length || 0) + (p.waiting?.length || 0);
+  const tone = toneOf(p);
+  const npc = p.tone === 'npc' ? view.table.npc : null;
+  return h('div', { class: `table-card tone-${p.tone || 'system'}${compact ? ' compact' : ''}` },
+    npc ? portrait(view.assetBase, npc.portrait, npc.name, 'portrait card-face') : null,
+    h('div', { class: 'kicker' }, `${tone.icon} ${tone.label}`),
     h('h2', null, p.title),
-    p.text ? h('p', null, p.text) : null,
+    p.text ? h('p', { class: 'text' }, p.text) : null,
     p.question ? h('p', null, h('b', null, p.question), p.answer ? ` ${p.answer.map((x) => x.name).join(', ') || 'Nobody'}` : ' (answer on a phone)') : null,
     p.results.length ? h('p', null, p.results.map((x) => `${x.name} ${x.total} ${x.degreeName}`).join(' · ')) : null,
-    p.canContinue ? btn('Continue ➜', go, { class: 'primary' }) : null);
+    p.canContinue && phones ? h('p', { class: 'ready-line' }, p.ready.length ? `✓ Ready: ${p.ready.join(', ')}${p.waiting.length ? ` · waiting on ${p.waiting.join(', ')}` : ''}` : 'Talk it over, then everyone taps Ready on their phone.') : null,
+    p.canContinue && phones ? btn('Move on for everyone', () => { if (confirm('Move on without waiting for everyone’s Ready?')) go(); }, { class: 'ghost small' }) : null,
+    p.canContinue && !phones ? btn('Continue ➜', go, { class: 'primary' }) : null);
+}
+
+/** What the game is waiting on, over everything else (the same words as the TV and phones). */
+function nowLine() {
+  const st = roomStatus(view);
+  return st ? h('div', { class: `table-now${st.hot ? ' hot' : ''}`, 'aria-live': 'polite' }, `${st.icon} ${st.text}`) : null;
 }
 
 const render = scheduler(() => {
@@ -58,6 +72,8 @@ const render = scheduler(() => {
   const enc = view.encounter;
   if (mode === 'encounter' && enc) {
     fill(wrapEl,
+      nowLine(),
+      view.prompt ? promptBox(true) : null,
       h('div', { class: 'table-head' }, h('h1', null, enc.label), h('span', { class: 'phase-pill' }, enc.phaseName), h('span', { class: 'muted' }, enc.round ? `Round ${enc.round}` : 'Ambush!')),
       h('div', { class: 'opps' }, enc.monsters.map((m) => {
         const aims = enc.attacks.filter((a) => a.attackerId === m.id);
@@ -74,10 +90,10 @@ const render = scheduler(() => {
       })),
     );
   } else if (view.prompt) {
-    fill(wrapEl, promptBox());
+    fill(wrapEl, nowLine(), promptBox());
   } else if (mode === 'npc' && view.table.npc) {
     const npc = view.table.npc;
-    fill(wrapEl, h('div', { class: 'npc' },
+    fill(wrapEl, nowLine(), h('div', { class: 'npc' },
       portrait(view.assetBase, npc.portrait, npc.name),
       h('div', null,
         h('h2', null, npc.name),
@@ -86,7 +102,7 @@ const render = scheduler(() => {
       ),
     ));
   } else {
-    fill(wrapEl, h('div', { class: 'table-idle' }, h('div', null, h('h2', null, view.scene?.title || view.packTitle), h('p', null, view.autopilot?.on ? '🤖 Autopilot is running the game.' : 'Nothing is trying to kill you. Yet.'))));
+    fill(wrapEl, nowLine(), h('div', { class: 'table-idle' }, h('div', null, h('h2', null, view.scene?.title || view.packTitle), h('p', null, view.autopilot?.on ? '🤖 Autopilot is running the game.' : 'Nothing is trying to kill you. Yet.'))));
   }
 });
 

@@ -98,6 +98,16 @@ export function connect({ role, onMessage, onStatus = () => {} }) {
   return { send, mode: MODE };
 }
 
+/** Party mode: push the game log to the private repo now. Resolves to { sent, failed, message }. */
+export async function sendLogsNow() {
+  if (MODE !== 'party') return { failed: true, message: 'Sample mode keeps no log on disk.' };
+  try {
+    const key = gmKey();
+    const r = await fetch('/api/send-logs', { method: 'POST', headers: key ? { 'x-crawl-key': key } : undefined });
+    return r.ok ? r.json() : { failed: true, message: `The server said no (${r.status}).` };
+  } catch (e) { return { failed: true, message: `Couldn't reach the server: ${e.message}` }; }
+}
+
 /** Party-mode server info (join link for the QR code, whether private content was found). */
 export async function serverInfo() {
   if (MODE !== 'party') return null;

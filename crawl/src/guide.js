@@ -122,12 +122,12 @@ export function fightGuide(state, idx) {
     push({ key: `pack:${i}${g.when?.round === undefined && g.when?.fromRound !== undefined ? `:r${enc.round}` : ''}`, tone: 'story', text, do: g.do ? { ...g.do, targetId: target } : null, say: g.say ? fill(g.say) : '', sayTitle: g.sayTitle || '' });
   });
 
-  // A fight is sized by the crawlers with a phone; crawlers without one who aren't sitting out
-  // would fight with no mobs of their own.
+  // A fight is sized for everyone who isn't sitting out. Crawlers with no phone are companions:
+  // autopilot plays them; with it off, the GM does.
   const phones = present.filter(([, c]) => c.claimedBy);
   const noPhone = present.filter(([, c]) => !c.claimedBy);
-  if (phones.length && noPhone.length && enc.round <= 1) {
-    push({ key: 'no-phone', tone: 'warn', text: `${list(noPhone.map(([cid]) => idx.crawlers.get(cid)?.name))} ${noPhone.length === 1 ? 'has' : 'have'} no phone, so this fight was sized for ${phones.length} crawler${phones.length === 1 ? '' : 's'}. If nobody plays them, mark them 💤 Sitting out (Crawlers tab); if someone does, add mobs with + Add.`, do: { sitOut: 'unclaimed' } });
+  if (phones.length && noPhone.length && enc.round <= 1 && !state.autopilot?.on) {
+    push({ key: 'no-phone', tone: 'warn', text: `${list(noPhone.map(([cid]) => idx.crawlers.get(cid)?.name))} ${noPhone.length === 1 ? 'has' : 'have'} no phone: ${noPhone.length === 1 ? 'they’re' : 'they’re'} in this fight too, and it was sized for all ${present.length}. Play them for the table, or turn on 🤖 Autopilot and they fight on their own.` });
   }
   if (!mobs.length && Object.keys(enc.monsters).length) {
     push({ tone: 'do', text: 'Every mob is down. Tap End fight, then hand out what the scene gives (see the checklist).', do: { endFight: true } });

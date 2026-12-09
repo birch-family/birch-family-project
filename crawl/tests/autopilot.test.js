@@ -5,6 +5,9 @@ import { indexPack, validatePack } from '../src/pack.js';
 import { createGame, reduce } from '../src/state.js';
 import { nextMove, whoEarned, rollRequest, playerDeadlines, handoffNote, chooseTargets, scoreOf, resolveBeat, autopilotNext, AUTOPILOT_WAIT } from '../src/autopilot.js';
 
+// most tests here play with a 30 s limit on players' moves, so the game moves on without them
+const TIMED = 30000;
+
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
 
@@ -31,7 +34,7 @@ function party(now = 1000) {
     { type: 'claim', crawlerId: 'theo', by: 'p2' },
     { type: 'absent', crawlerId: 'lou', absent: true },
     { type: 'absent', crawlerId: 'wren', absent: true },
-    { type: 'autopilot', on: true },
+    { type: 'autopilot', on: true, wait: TIMED },
   ], now);
 }
 const dev = { rosa: 'p1', theo: 'p2' };
@@ -73,13 +76,14 @@ test('read-aloud: the narrator reads it when there is a voice, else it goes on a
   let s = run(party(), [{ type: 'beat', sceneId: 'closing-time', index: 0 }]);
   const spoken = nextMove(s, idx, { now: 2000, voice: true });
   assert.deepEqual(spoken.narrate, { sceneId: 'closing-time', paras: true });
-  assert.deepEqual(spoken.acts, [{ type: 'beat', sceneId: 'closing-time', index: 1 }]);
+  assert.equal(spoken.acts[0].type, 'prompt', 'the read-aloud stays on a card while it plays');
+  assert.equal(spoken.acts[0].tone, 'narrator');
   assert.match(nextMove(s, idx, { now: 2000, narrating: true }).why, /narrator is reading/);
   const silent = nextMove(s, idx, { now: 2000, voice: false });
   assert.equal(silent.acts[0].type, 'prompt');
   assert.match(silent.acts[0].text, /\S/);
   s = run(s, silent.acts);
-  assert.match(nextMove(s, idx, { now: 9000, voice: false }).why, /Continue/);
+  assert.match(nextMove(s, idx, { now: 9000, voice: false }).why, /ready/);
 });
 
 test('a card for the players waits for Continue from a phone, then moves on', () => {
@@ -88,12 +92,15 @@ test('a card for the players waits for Continue from a phone, then moves on', ()
   assert.equal(m.acts[0].type, 'prompt');
   assert.equal(m.acts[0].title, 'Who are you?');
   s = run(s, m.acts);
-  m = nextMove(s, idx, { now: 999999 });
-  assert.equal(m.at, null, 'no timeout on a story card');
+  m = nextMove(s, idx, { now: 120000 });
+  assert.equal(m.at, null, 'no timeout on a story card while nobody is ready');
   assert.deepEqual(m.waitingOn.sort(), ['rosa', 'theo']);
   s = run(s, [{ type: 'continue', promptId: s.prompt.id, by: 'p2' }]);
-  assert.equal(s.prompt.continuedBy, 'theo');
-  m = nextMove(s, idx, { now: 999999 });
+  assert.equal(s.prompt.continued, false, 'one phone ready is not the whole table');
+  assert.deepEqual(nextMove(s, idx, { now: 120000 }).waitingOn, ['rosa']);
+  s = run(s, [{ type: 'continue', promptId: s.prompt.id, by: 'p1' }]);
+  assert.equal(s.prompt.continuedBy, 'rosa');
+  m = nextMove(s, idx, { now: 120000 });
   assert.deepEqual(m.acts, [{ type: 'prompt-clear' }, { type: 'beat', sceneId: 'closing-time', index: 2 }]);
 });
 
@@ -115,14 +122,14 @@ test('a card with a roll asks each crawler at the table, then waits for Continue
   // nobody rolls: after the wait autopilot rolls for them
   const later = nextMove(s, idx, { now: 7000 });
   assert.match(later.why, /Waiting for (Rosa|Theo)/);
-  assert.equal(later.at, 6000 + AUTOPILOT_WAIT);
+  assert.equal(later.at, 6000 + TIMED);
 });
 
 test('crawlers with no phone get their rolls made at once', () => {
   let s = run(createGame(pack), [{ type: 'autopilot', on: true }, { type: 'request-roll', crawlerId: 'lou', label: 'Sneak', expr: '1d20+3', difficulty: 12 }], 1000);
   const m = nextMove(s, idx, { now: 1000, rng: seeded() });
   assert.equal(m.acts[0].type, 'roll-result');
-  assert.match(m.why, /no phone/);
+  assert.match(m.why, /companion/);
   s = run(s, m.acts);
   const next = nextMove(s, idx, { now: 5000 });
   assert.equal(next.acts[0].type, 'announce-roll');
@@ -154,7 +161,16 @@ test('a "who earned it" step asks the phones, and the first answer settles it', 
   assert.deepEqual(s.prompt.answer, ['theo'], 'only crawlers at the table');
   assert.match(reduce(s, idx, { type: 'answer', crawlerIds: ['rosa'], by: 'p2' }).error, /already answered/);
   m = nextMove(s, idx, { now: 9000 });
-  assert.deepEqual(m.acts, [{ type: 'award-achievement', achievementId: 'snack-attack', crawlerIds: ['theo'] }, { type: 'prompt-clear' }, { type: 'beat', sceneId: 'food-court', index: 3 }]);
+  assert.deepEqual(m.acts[0], { type: 'award-achievement', achievementId: 'snack-attack', crawlerIds: ['theo'] });
+  assert.equal(m.acts[1].type, 'prompt-set', 'the card now says who earned it');
+  assert.match(m.acts[1].reveal, /Earned by Theo/);
+  s = run(s, m.acts);
+  assert.match(reduce(s, idx, { type: 'answer', crawlerIds: ['rosa'], by: 'p2', change: true }).error, /already answered/, 'too late to change once it is given');
+  assert.equal(nextMove(s, idx, { now: 60000 }).at, null, 'everyone takes it in first');
+  s = run(s, [readyTap(s, s.prompt)]);
+  s = run(s, [readyTap(s, s.prompt)]);
+  m = nextMove(s, idx, { now: 60000 });
+  assert.deepEqual(m.acts, [{ type: 'prompt-clear' }, { type: 'beat', sceneId: 'food-court', index: 3 }]);
 });
 
 test('roll requests: skill, untrained stat at Disadvantage, plain stat check', () => {
@@ -181,10 +197,10 @@ test('in a fight autopilot declares for every mob, waits for Evades, then takes 
   now = m.at; s = run(s, m.acts, now);
   assert.equal(s.encounter.phase, 'react');
   m = nextMove(s, idx, { now });
-  assert.equal(m.at, now + AUTOPILOT_WAIT, 'players get the wait to Evade');
+  assert.equal(m.at, now + TIMED, 'players get the wait to Evade');
   assert.ok(m.acts.every((a) => a.type === 'take-hit'));
   const deadlines = playerDeadlines(s);
-  assert.ok(deadlines.length >= 1 && deadlines.every((d) => d.what === 'react' && d.until === now + AUTOPILOT_WAIT));
+  assert.ok(deadlines.length >= 1 && deadlines.every((d) => d.what === 'react' && d.until === now + TIMED));
   s = run(s, m.acts, m.at);
   m = nextMove(s, idx, { now: m.at });
   assert.deepEqual(m.acts, [{ type: 'phase-next' }]);
@@ -244,7 +260,7 @@ function phones(s) {
   }
   const p = s.prompt;
   if (p?.question && !p.answer) return { type: 'answer', promptId: p.id, crawlerIds: ['rosa'], by: 'p1' };
-  if (p && !p.continued && (!p.awaitRolls || p.rolled) && (!p.awaitAfter || p.after) && !s.rolls.some((r) => r.promptId === p.id && (r.status === 'waiting' || !r.decided))) return { type: 'continue', promptId: p.id, by: 'p2' };
+  if (p && !p.continued && (!p.awaitRolls || p.rolled) && (!p.awaitAfter || p.after) && !s.rolls.some((r) => r.promptId === p.id && (r.status === 'waiting' || !r.decided))) return readyTap(s, p);
   if (enc && (enc.phase === 'act' || enc.phase === 'surprise')) {
     const target = Object.values(enc.monsters).find((m) => !m.down);
     for (const cid of Object.keys(dev)) {
@@ -254,6 +270,11 @@ function phones(s) {
     }
   }
   return null;
+}
+/** The next phone to tap Ready on the card (every phone taps, as players do). */
+function readyTap(s, p) {
+  const cid = Object.keys(dev).find((c) => s.crawlers[c]?.claimedBy === dev[c] && !s.crawlers[c].absent && !p.ready?.[c]);
+  return { type: 'continue', promptId: p.id, by: dev[cid ?? 'theo'] };
 }
 // three quarters of the way up every die: steady, not lucky
 function rollValues(expr) {
@@ -337,7 +358,7 @@ function drive(ix, s, { now = 2000, faces, until, max = 400 }) {
     let a = null;
     if (r) a = { type: 'roll-result', rollId: r.id, values: faces(r, s), by: dev[r.crawlerId] };
     else if (p?.question && !p.answer) a = { type: 'answer', promptId: p.id, crawlerIds: ['rosa'], by: 'p1' };
-    else if (p && !p.continued && (!p.awaitRolls || p.rolled) && (!p.awaitAfter || p.after) && !s.rolls.some((x) => x.promptId === p.id && (x.status === 'waiting' || !x.decided))) a = { type: 'continue', promptId: p.id, by: 'p2' };
+    else if (p && !p.continued && (!p.awaitRolls || p.rolled) && (!p.awaitAfter || p.after) && !s.rolls.some((x) => x.promptId === p.id && (x.status === 'waiting' || !x.decided))) a = readyTap(s, p);
     if (a) { now += 100; s = apply(ix, s, a, now); continue; }
     const m = nextMove(s, ix, { now, voice: false, rng: seeded() });
     assert.ok(m?.acts, `stuck: ${m?.why ?? m?.stop}`);
@@ -503,4 +524,24 @@ test('the handoff note says when autopilot was partway through a step, so the GM
   const note = handoffNote(s, idx);
   assert.ok(note.lines.some((l) => /partway through step 3 \(“Who are you\?”/.test(l)));
   assert.ok(!note.lines.some((l) => /^Next step:/.test(l)));
+});
+
+test('with no time limit (the default) autopilot waits as long as the players need', () => {
+  assert.equal(AUTOPILOT_WAIT, 0);
+  let s = run(party(), [{ type: 'autopilot-wait', wait: 0 }, { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }, { type: 'phase-set', phase: 'act' }]);
+  let m = nextMove(s, idx, { now: 10 ** 9, voice: false });
+  assert.equal(m.at, null, 'an hour later, still waiting');
+  assert.match(m.why, /Rosa Vega and Theo Park to act \(or tap ✓ Done this round\)/);
+  assert.deepEqual(playerDeadlines(s), [], 'no countdown on the phones');
+  s = run(s, [{ type: 'pass', crawlerId: 'rosa', by: 'p1' }, { type: 'pass', crawlerId: 'theo', by: 'p2' }]);
+  m = nextMove(s, idx, { now: 10 ** 9, voice: false });
+  assert.deepEqual(m.acts, [{ type: 'phase-next' }], 'everyone done: the round moves on');
+  assert.match(reduce(s, idx, { type: 'pass', crawlerId: 'rosa', by: 'p2' }).error, /not your crawler/);
+});
+
+test('a game saved with the old 30 s limit loads with no limit, unless the GM chose one', () => {
+  const old = { ...createGame(pack), autopilot: { on: false, wait: 30000, handoff: null } };
+  assert.equal(run(old, [{ type: 'tv', mode: 'lobby' }]).autopilot.wait, 0);
+  const chosen = run(createGame(pack), [{ type: 'autopilot-wait', wait: 30000 }, { type: 'tv', mode: 'lobby' }]);
+  assert.equal(chosen.autopilot.wait, 30000);
 });

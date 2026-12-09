@@ -177,14 +177,16 @@ test('big hits on a monster are remembered for "bigHitOn" prompts', () => {
   assert.match(texts(fightGuide(s, i2)), /Theo Park cracked his handrail!/);
 });
 
-test('a fight sized for the phones warns about crawlers with no phone', () => {
+test('crawlers with no phone are in the fight: the GM is told, and autopilot plays them', () => {
   let s = run(createGame(pack), { type: 'claim', crawlerId: 'rosa', by: 'phone-1' }, { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'pigeons' });
-  assert.equal(Object.keys(s.encounter.monsters).length, 2, 'one pigeon per crawler playing (1) plus one');
+  assert.equal(Object.keys(s.encounter.monsters).length, 5, 'one pigeon per crawler in the party (4) plus one');
   const warn = fightGuide(s, idx).items.find((i) => i.key === 'no-phone');
   assert.ok(warn);
-  assert.match(warn.text, /Theo Park, Big Lou and Wren Okafor have no phone, so this fight was sized for 1 crawler/);
-  assert.deepEqual(warn.do, { sitOut: 'unclaimed' });
-  s = run(s, ...['theo', 'lou', 'wren'].map((crawlerId) => ({ type: 'absent', crawlerId, absent: true })));
+  assert.match(warn.text, /Theo Park, Big Lou and Wren Okafor have no phone: they’re in this fight too, and it was sized for all 4/);
+  assert.ok(!warn.do, 'no button to sit them out');
+  s = run(s, { type: 'autopilot', on: true });
+  assert.ok(!fightGuide(s, idx).items.some((i) => i.key === 'no-phone'), 'under autopilot they’re companions: nothing to tell the GM');
+  s = run(s, { type: 'autopilot', on: false }, ...['theo', 'lou', 'wren'].map((crawlerId) => ({ type: 'absent', crawlerId, absent: true })));
   assert.ok(!fightGuide(s, idx).items.some((i) => i.key === 'no-phone'), 'gone once they sit out');
 });
 

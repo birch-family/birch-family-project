@@ -288,6 +288,29 @@ export function validatePack(pack) {
     if (s.tips !== undefined && (!Array.isArray(s.tips) || s.tips.some((t) => !t?.text))) errors.push(`${w}: tips must be a list of { title, text }`);
     if (s.next && !idx.scenes.has(s.next)) errors.push(`${w}: next names unknown scene "${s.next}"`);
     if (s.auto !== undefined && (!s.auto || typeof s.auto !== 'object' || Object.keys(s.auto).some((k) => k !== 'skip'))) errors.push(`${w}: scene auto can only be { skip: true } (autopilot passes over the scene)`);
+    if (s.rest !== undefined) {
+      // { allow: 'safe'|'risky'|'no', chance, ambush: encounter id, say, npc, line }
+      const r = s.rest;
+      if (!r || typeof r !== 'object') errors.push(`${w}: rest must be an object`);
+      else {
+        if (!['safe', 'risky', 'no'].includes(r.allow)) errors.push(`${w}: rest.allow must be "safe", "risky" or "no"`);
+        if (r.chance !== undefined && !(Number(r.chance) >= 0 && Number(r.chance) <= 1)) errors.push(`${w}: rest.chance is a number from 0 to 1`);
+        if (r.ambush !== undefined && !(s.encounters || []).some((e) => e.id === r.ambush)) warnings.push(`${w}: rest.ambush "${r.ambush}" isn't a fight in this scene, so a rest there is cut short without one`);
+        if (r.npc !== undefined && !idx.npcs.has(r.npc)) errors.push(`${w}: rest.npc "${r.npc}" isn't an NPC`);
+      }
+    }
+    if (s.nudges !== undefined) {
+      // [{ when: 'quiet'|'wander'|'rest'|'any' (or a list), title, text, npc, line }]
+      if (!Array.isArray(s.nudges)) errors.push(`${w}: nudges must be a list`);
+      else s.nudges.forEach((n, i) => {
+        const nw = `${w} nudge ${i + 1}`;
+        if (!n || typeof n !== 'object') { errors.push(`${nw}: must be an object`); return; }
+        if (!n.text && !(n.npc && n.line)) errors.push(`${nw}: needs text, or an npc and a line`);
+        if (n.npc !== undefined && !idx.npcs.has(n.npc)) errors.push(`${nw}: "${n.npc}" isn't an NPC`);
+        const whens = n.when === undefined ? [] : Array.isArray(n.when) ? n.when : [n.when];
+        for (const x of whens) if (!['quiet', 'wander', 'rest', 'any'].includes(x)) errors.push(`${nw}: when "${x}" should be quiet, wander, rest or any`);
+      });
+    }
     for (const e of s.encounters || []) {
       if (!e.id) errors.push(`${w}: an encounter has no id`);
       (e.guide || []).forEach((g, i) => {

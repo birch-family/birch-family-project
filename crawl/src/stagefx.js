@@ -4,8 +4,9 @@
 
 import { h, portrait } from './ui.js';
 import { play } from './sound.js';
+import { attackLook } from './icons.js';
 
-const BIG = new Set(['announce', 'achievement', 'loot-open', 'boss']);
+const BIG = new Set(['announce', 'achievement', 'loot-open', 'boss', 'rest-denied']);
 
 export function createStage(layer, { big = true, small = true, onShake = () => {} } = {}) {
   const queue = [];
@@ -42,7 +43,47 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
     later(1700, () => el.remove());
   }
 
+  // A blow, shown as attacker → weapon → target: hit (with the damage), miss, or dodged. One at a
+  // time from a short queue, so a run of mob attacks plays out in order. CSS animations only
+  // (transform and opacity): nothing runs per frame here.
+  const clashes = [];
+  const afterClashes = []; // callouts held until the blows on screen have played
+  let clashing = false;
+  function who(id) {
+    if (!view || !id) return null;
+    if (id.startsWith('c:')) { const c = view.crawlers.find((x) => x.id === id.slice(2)); return c ? { name: c.name, portrait: c.portrait } : null; }
+    const m = view.encounter?.monsters.find((x) => x.id === id);
+    return m ? { name: m.name, portrait: m.portrait } : null;
+  }
+  function clash(f, outcome) {
+    const a = who(f.attackerId);
+    const b = who(f.targetId);
+    if (!a || !b) return false;
+    clashes.push({ f, outcome, a, b });
+    if (clashes.length > 4) clashes.shift();
+    nextClash();
+    return true;
+  }
+  function nextClash() {
+    if (clashing || !clashes.length) return;
+    clashing = true;
+    const { f, outcome, a, b } = clashes.shift();
+    const look = attackLook(f.attack || {});
+    const us = String(f.attackerId).startsWith('c:');
+    const big = outcome === 'hit' && f.amount >= 8;
+    const el = h('div', { class: `fx-clash k-${look.kind} ${outcome} ${us ? 'us' : 'them'}${big ? ' big' : ''}`, role: 'status' },
+      h('div', { class: 'side a' }, portrait(view?.assetBase || '', a.portrait, a.name), h('b', null, a.name)),
+      h('div', { class: 'lane', 'aria-hidden': 'true' }, h('span', { class: 'weapon' }, h('i', null, look.icon)), outcome === 'hit' ? h('span', { class: 'burst' }, '💥') : null),
+      h('div', { class: 'side b' }, portrait(view?.assetBase || '', b.portrait, b.name), h('b', null, b.name), h('span', { class: 'num' }, outcome === 'hit' ? `−${f.amount}` : outcome === 'evaded' ? (f.half ? 'HALF' : 'DODGED') : 'MISS'),
+        outcome === 'hit' && f.rolled > f.amount ? h('small', { class: 'soak' }, `rolled ${f.rolled} · armor soaked ${f.rolled - f.amount}`) : null),
+      h('div', { class: 'cap' }, `${a.name} · ${f.attack?.name || 'attack'} → ${b.name}`));
+    layer.append(el);
+    later(520, () => { play(outcome === 'hit' ? 'hit' : 'miss'); if (outcome === 'hit') onShake(f.targetId); });
+    later(2300, () => { el.remove(); clashing = false; nextClash(); if (!clashing) while (afterClashes.length) afterClashes.shift()(); });
+  }
+
   const BIG_FX = {
+    'rest-denied'(f, done) { BIG_FX.announce({ ...f, title: '😴 No rest', text: f.text }, done); },
     announce(f, done) {
       play('announce');
       const textEl = h('p', null);
@@ -103,7 +144,7 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
   const SMALL_FX = {
     roll(f) {
       const el = h('div', { class: `fx-roll${f.natural ? ` ${f.natural}` : ''}` },
-        h('div', { class: 'lbl' }, `${f.name} · ${f.label}`),
+        h('div', { class: 'lbl' }, String(f.label || '').startsWith(f.name) ? f.label : `${f.name} · ${f.label}`),
         h('div', { class: 'tot' }, String(f.total), h('small', null, `${f.kept !== null && f.kept !== undefined ? `${f.faces.map((x) => x.value).join('/')} → ${f.faces[f.kept].value}` : f.faces.map((x) => x.value).join('+')}${f.mod ? (f.mod > 0 ? `+${f.mod}` : f.mod) : ''} ${f.physical ? '✋ real dice' : '🎲'}${f.rerolled ? ' · AI Favor' : ''}`)));
       rolls.prepend(el);
       while (rolls.children.length > 3) rolls.lastChild.remove();
@@ -112,8 +153,11 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
       later(7000, () => el.remove());
     },
     hit(f) { play(f.degree === 'crit' ? 'nat20' : 'hit'); callout(f.degree === 'crit' ? 'Critical hit!' : f.degree === 'amazing' ? 'Amazing hit!' : 'Hit!', '', `${f.attacker} → ${f.target}`); onShake(f.targetId); },
-    miss(f) { play(f.degree === 'fumble' ? 'nat1' : 'miss'); callout(f.degree === 'fumble' ? 'Critical fail!' : f.degree === 'major' ? 'Missed badly!' : 'Miss!', 'miss', `${f.attacker} → ${f.target}`); },
-    evaded(f) { play('miss'); callout(f.half ? 'Half damage!' : 'Evaded!', 'miss', `${f.name} vs ${f.attacker}`); },
+    miss(f) {
+      if (f.degree === 'fumble' || f.degree === 'major') { play(f.degree === 'fumble' ? 'nat1' : 'miss'); callout(f.degree === 'fumble' ? 'Critical fail!' : 'Missed badly!', 'miss', `${f.attacker} → ${f.target}`); }
+      if (!clash(f, 'miss') && f.degree !== 'fumble' && f.degree !== 'major') { play('miss'); callout('Miss!', 'miss', `${f.attacker} → ${f.target}`); }
+    },
+    evaded(f) { if (!clash(f, 'evaded')) { play('miss'); callout(f.half ? 'Half damage!' : 'Evaded!', 'miss', `${f.name} vs ${f.attacker}`); } },
     evading(f) { tick(`🛡️ ${f.name} tries to evade ${f.attacker || 'the attack'}`); },
     declare(f) { play('tick'); tick(`⚔️ ${f.attacker} → ${f.target}: ${f.attack}`); },
     degree(f) {
@@ -129,12 +173,29 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
     favor(f) { play('reveal'); callout('AI Favor!', '', `${f.name} rerolls`); },
     intervening(f) { tick(`🤝 ${f.name} jumps in to help ${f.for}`); },
     intervened(f) { play('achievement'); callout(`+${f.value}`, '', `${f.name} intervenes for ${f.for}`); },
-    damage(f) { onShake(f.targetId); tick(`💥 ${f.name} takes ${f.amount}`); },
+    damage(f) {
+      if (f.amount > 0 && clash(f, 'hit')) return;
+      onShake(f.targetId);
+      tick(`💥 ${f.name} takes ${f.amount}`);
+    },
     heal(f) { tick(`💚 ${f.name} heals ${f.amount}`); },
-    down(f) { play('down'); callout(`${f.name}`, 'down', f.monster ? 'is down!' : `is dying! ${f.rounds} round${f.rounds === 1 ? '' : 's'} to save them`); onShake(f.targetId); },
+    down(f) {
+      // the killing blow's own card comes first (it arrives just after this): the callout waits
+      // for the blows on screen to finish instead of showing behind them
+      const show = () => { play('down'); callout(`${f.name}`, 'down', f.monster ? 'is down!' : `is dying! ${f.rounds} round${f.rounds === 1 ? '' : 's'} to save them`); onShake(f.targetId); };
+      later(60, () => (clashing ? afterClashes.push(show) : show()));
+    },
     dead(f) { play('down'); callout(`${f.name}`, 'down', 'has died.'); },
     effect(f) { tick(`${f.effectKind === 'buff' ? '▲' : '▼'} ${f.name}: ${f.effect}`); },
     rest(f) { tick(`😴 ${f.label}: ${f.hours} hour${f.hours === 1 ? '' : 's'} pass`); },
+    'rest-vote'(f) { play('ping'); tick(`😴 ${f.name} wants a ${f.label}. Vote on your phones!`); },
+    'rest-vote-failed'(f) { tick(`😴 No rest: ${f.reason}`); },
+    'rest-asks-gm'(f) { tick(`😴 Everyone wants a ${f.label}. Over to the GM…`); },
+    'rest-start'(f) { play('reveal'); callout('😴 Resting', '', `${f.label}: ${f.hours} hour${f.hours === 1 ? '' : 's'}`); },
+    'rest-interrupted'(f) { play('boss'); callout('Rest over!', 'down', `${f.reason}${f.done ? ` (${f.done} h slept)` : ''}`); },
+    gave(f) { tick(`🤝 ${f.from} gave ${f.qty > 1 ? `${f.qty}× ` : ''}${f.item} to ${f.to}`); },
+    away(f) { tick(f.away ? `🚶 ${f.name} stepped away` : `👋 ${f.name} is back`); },
+    'takeover-done'(f) { tick(`📱 ${f.name} is on another phone now`); },
     encounter(f) { play('boss'); callout(f.surprise ? 'Ambush!' : 'Fight!', '', f.label); },
     'encounter-end'() { tick('🏁 The fight is over'); },
     joined(f) { play('ping'); tick(`📱 ${f.name} has entered the dungeon`); },
