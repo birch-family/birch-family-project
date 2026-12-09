@@ -7,6 +7,7 @@ import { STAT_KEYS } from './pack.js';
 import { PHASES, phaseName, degreeName, isSuccess } from './rules.js';
 import { hasD20 } from './dice.js';
 import { gridOf, center, tokenScale, initials } from './board.js';
+import { playerDeadlines } from './autopilot.js';
 
 const publicEffect = (e) => ({ id: e.id, name: e.name, kind: e.kind, text: e.text || '', rounds: e.rounds ?? null });
 
@@ -177,6 +178,34 @@ export function publicView(state, idx, pack) {
         intervening: !!r.intervening,
       })),
     feed: state.feed.slice(-10),
+    // Autopilot (never its handoff notes: those are for the GM) and the card it puts up.
+    autopilot: { on: !!state.autopilot?.on, deadlines: playerDeadlines(state) },
+    prompt: publicPrompt(state, idx),
     reference: (pack.reference || []).filter((r) => r.audience !== 'gm').map((r) => ({ id: r.id, title: r.title, body: r.body || [] })),
+  };
+}
+
+/** The card on the TV and phones (autopilot's story steps): text, a question, the rolls it asked for. */
+function publicPrompt(state, idx) {
+  const p = state.prompt;
+  if (!p) return null;
+  const nameOf = (cid) => (cid === 'gm' ? 'the GM' : cid === 'table' ? 'the table' : idx.crawlers.get(cid)?.name ?? '');
+  const open = state.rolls.filter((r) => r.promptId === p.id && (r.status === 'waiting' || !r.decided));
+  const rolling = open.filter((r) => r.crawlerId).map((r) => r.crawlerId);
+  // the System still working it out: rolls not sent yet, damage or more story still to come
+  const working = (p.awaitRolls && !p.rolled && (!p.question || !!p.answer)) || (p.awaitAfter && !p.after) || open.some((r) => !r.crawlerId);
+  return {
+    id: p.id,
+    title: p.title,
+    text: p.text,
+    question: p.question,
+    multi: p.multi,
+    answer: p.answer ? p.answer.map((cid) => ({ id: cid, name: nameOf(cid) })) : null,
+    answeredBy: p.answeredBy ? nameOf(p.answeredBy) : '',
+    results: (p.results || []).map((x) => ({ crawlerId: x.crawlerId, name: nameOf(x.crawlerId), total: x.total, degreeName: degreeName(x.degree, idx.rules), success: x.success })),
+    rolling: rolling.map(nameOf),
+    continued: p.continued,
+    continuedBy: p.continuedBy ? nameOf(p.continuedBy) : '',
+    canContinue: !p.continued && (!p.question || !!p.answer) && !rolling.length && !working,
   };
 }

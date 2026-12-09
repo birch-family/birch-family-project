@@ -153,7 +153,7 @@ const render = scheduler(() => {
       portrait(view.assetBase, c.portrait, c.name),
       h('div', { class: 'info' },
         h('b', null, c.name),
-        healthBar(c.maxHp ? c.hp / c.maxHp : 0, c.boxes, `${c.name} health`),
+        healthBar({ hp: c.hp, max: c.maxHp, label: `${c.name} health` }),
         h('div', { class: 'meta' }, manaPips(c.mana, c.maxMana), enc ? h('span', { class: 'acts' }, '●'.repeat(c.actions)) : null, ' ', c.claimed ? '' : mode === 'lobby' ? 'not joined yet' : '', c.down ? (c.dying ? ` ☠ dying: ${c.dying}` : ' ☠') : '', c.effects.length ? ` ${c.effects.map((e) => `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}`).join(' ')}` : '')),
     );
     cards.set(`c:${c.id}`, el);
@@ -161,7 +161,32 @@ const render = scheduler(() => {
   }));
   renderTimer();
   renderClock();
+  renderCard();
 });
+
+// The System's card (autopilot's story steps): what to do, the question, everyone's rolls.
+const cardEl = $('card');
+const autoEl = $('auto');
+let lastCard = '';
+function renderCard() {
+  autoEl.hidden = !view.autopilot?.on;
+  const p = view.prompt;
+  // the lobby has the join code to scan: the card stays on the phones and the table there
+  const show = p && view.tv?.mode !== 'lobby';
+  const key = show ? JSON.stringify(p) : '';
+  if (key === lastCard) return;
+  lastCard = key;
+  cardEl.hidden = !show;
+  if (!show) { fill(cardEl); return; }
+  cardEl.classList.toggle('long', `${p.text} ${p.question || ''}`.length > 320);
+  fill(cardEl,
+    h('div', { class: 'kicker' }, '📣 The System'),
+    h('h2', null, p.title),
+    p.text ? h('p', { class: 'text' }, p.text) : null,
+    p.question ? h('p', { class: 'q' }, p.question, p.answer ? h('b', null, ` ${p.answer.map((x) => x.name).join(', ') || 'Nobody'}`) : null) : null,
+    p.results.length ? h('div', { class: 'results' }, p.results.map((x) => h('span', { class: x.success ? 'ok' : 'no' }, `${x.name} ${x.total} · ${x.degreeName}`))) : null,
+    p.rolling.length ? h('p', { class: 'hint' }, `🎲 Rolling: ${p.rolling.join(', ')}`) : p.continued ? h('p', { class: 'hint' }, '✓ On we go…') : h('p', { class: 'hint' }, p.question && !p.answer ? 'Answer on any phone.' : p.canContinue ? 'Tap Continue on any phone when you’re ready.' : '⏳ One moment…'));
+}
 
 const ATTACK_STATUS = { declared: '…', evading: '🎲', evaded: '🛡️', hit: '💥', rolling: '💥', done: '💥' };
 

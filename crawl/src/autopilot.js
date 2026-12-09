@@ -1,0 +1,565 @@
+// Autopilot: plays the GM so a party can try the game with nobody at the console. Pure: it looks
+// at the game and says what a GM would do next; the GM console (gm.js) does it when it's due.
+//
+// nextMove(state, idx, { now, narrating, voice, rng }) returns null when autopilot is off, else
+//   { acts: [action…], at, why }      do these reducer actions at time `at` (ms)
+//   { narrate: { sceneId, paras }, acts, at, why }   read a scene's read-aloud first (gm.js)
+//   { stop: reason, why }             hand the game back to a person
+//   { at: null, why, waitingOn }      nothing to do until a player does something
+// `why` is a short sentence for the GM screen ("Waiting for Rosa to Evade or take the hit").
+//
+// What it does, in order: roll its own dice; roll for a player who doesn't (after `wait`, 30 s);
+// apply damage; announce results (leaving time for AI Favor and Intervene); accept moves; settle
+// queued actions; run the fight round by round; then work through the scene's checklist. Steps a
+// GM would judge need the pack's `beat.auto` (see the README): a player-safe card, the rolls it
+// asks for, and who earned a reward (tracked from the fight, or asked on the phones).
+//
+// Pacing: moves are timed from the last change (state.changedAt) so the table can follow along.
+
+import { damagePreview, crawlerTarget, boardKey } from './state.js';
+import { sceneGuide, fightGuide, nextSceneId } from './guide.js';
+import { degreeOf, isSuccess, difficultyFor, phaseName } from './rules.js';
+import { parseDice, rollDice, hasD20, withMod, secureRandomInt } from './dice.js';
+import { gridOf, distance } from './board.js';
+import { STAT_NAMES } from './pack.js';
+
+export const AUTOPILOT_WAIT = 30000;
+export const PACE = { quick: 900, step: 1800, read: 2500, perChar: 45, announce: 4000, boss: 9000, decide: 2500, favor: 9000, help: 9000 };
+const D20_PURPOSES = new Set(['check', 'to-hit', 'evade']);
+
+const presentOf = (state) => Object.entries(state.crawlers).filter(([, c]) => !c.absent);
+
+/** Faces for a roll autopilot makes (its own, or for a player who didn't). */
+export function facesFor(expr, rng = secureRandomInt) {
+  return rollDice(parseDice(expr), rng).faces.map((f) => f.value);
+}
+
+export function nextMove(state, idx, { now = Date.now(), narrating = false, voice = true, rng = secureRandomInt } = {}) {
+  if (!state?.autopilot?.on) return null;
+  const wait = state.autopilot.wait || AUTOPILOT_WAIT;
+  const t0 = state.changedAt || now;
+  const name = (cid) => idx.crawlers.get(cid)?.name ?? cid;
+  const act = (acts, ms, why) => ({ acts: Array.isArray(acts) ? acts : [acts], at: t0 + ms, why });
+  const hold = (why, waitingOn = []) => ({ at: null, why, waitingOn });
+  const present = presentOf(state);
+  const enc = state.encounter;
+  // Moves that wait on a player: done at their deadline unless something else comes first.
+  const waits = [];
+  const roll = (r) => ({ type: 'roll-result', rollId: r.id, values: facesFor(r.expr, rng), physical: false });
+
+  // ---- dice
+  const gmRoll = state.rolls.find((r) => r.status === 'waiting' && !r.crawlerId);
+  if (gmRoll) return act(roll(gmRoll), PACE.quick, `Rolling ${gmRoll.label}`);
+  for (const r of state.rolls.filter((x) => x.status === 'waiting' && x.crawlerId)) {
+    if (!state.crawlers[r.crawlerId]?.claimedBy) return act(roll(r), PACE.quick, `Rolling for ${name(r.crawlerId)} (no phone)`);
+    waits.push({ acts: [roll(r)], at: Math.max(t0 + PACE.quick, (r.at || t0) + wait), why: `Waiting for ${name(r.crawlerId)} to roll: ${r.label}`, waitingOn: [r.crawlerId] });
+  }
+
+  // ---- results
+  for (const r of state.rolls.filter((x) => x.status === 'done' && !x.decided)) {
+    if (r.purpose === 'intervene') continue;
+    if (r.purpose === 'damage') {
+      const p = damagePreview(state, idx, r);
+      return act({ type: 'apply-damage', rollId: r.id, amount: p?.loss ?? r.total }, PACE.decide, `${r.label}: ${p?.loss ?? r.total}`);
+    }
+    if (D20_PURPOSES.has(r.purpose) && hasD20(r.expr)) {
+      if (r.window) {
+        if (r.intervening) continue;
+        const helpers = present.filter(([cid, c]) => cid !== r.crawlerId && c.claimedBy && c.hp > 0 && (!enc || c.actions > 0));
+        return act({ type: 'close-roll', rollId: r.id }, helpers.length ? PACE.help : PACE.quick, helpers.length ? 'Giving the others a moment to Intervene' : `Closing ${r.label}`);
+      }
+      if (!r.announced) {
+        const degree = r.degree || degreeOf(r.total, Number.isFinite(r.difficulty) ? r.difficulty : difficultyFor('stat', state.clock.floor, 0, idx.rules.difficultyBase), r.result?.natural, idx.rules);
+        const c = r.crawlerId && state.crawlers[r.crawlerId];
+        const canFavor = c?.claimedBy && !r.rerolled && r.result?.natural !== 'min' && c.favor > 0 && !isSuccess(degree);
+        return act({ type: 'announce-roll', rollId: r.id, degree }, canFavor ? PACE.favor : PACE.decide, canFavor ? `${name(r.crawlerId)} can still spend AI Favor to reroll` : `Announcing ${r.label}`);
+      }
+      continue;
+    }
+    return act({ type: 'dismiss-roll', rollId: r.id }, PACE.decide, `Noting ${r.label}`);
+  }
+
+  // ---- moves and actions from the phones
+  if (Object.keys(state.proposals || {}).length) return act({ type: 'accept-move' }, PACE.quick, 'Accepting moves');
+  for (const q of state.queue.filter((x) => x.status === 'pending')) {
+    const a = q.action;
+    if (a.kind === 'attack') {
+      if (!enc || enc.phase === 'act' || enc.phase === 'surprise') return act({ type: 'resolve-queue', queueId: q.id }, PACE.quick, `${name(q.crawlerId)}: ${q.summary}`);
+      continue;
+    }
+    const item = a.kind === 'item' ? idx.items.get(a.itemId) : null;
+    if (item?.use) return act({ type: 'use-item', queueId: q.id }, PACE.quick, `${name(q.crawlerId)}: ${q.summary}`);
+    return act({ type: 'finish-queue', queueId: q.id, consume: item?.kind === 'consumable', note: 'autopilot: the table plays it out' }, PACE.step, `${name(q.crawlerId)}: ${q.summary} (the table plays it out)`);
+  }
+  const busy = state.rolls.some((r) => r.status === 'waiting' || (r.status === 'done' && !r.decided)) || state.queue.some((q) => q.status === 'pending' || q.status === 'rolling');
+  const earliest = () => (waits.length ? waits.reduce((a, b) => (b.at < a.at ? b : a)) : null);
+
+  // ---- the fight (and story steps marked to happen during it)
+  if (enc) {
+    if (!narrating && !busy) {
+      const mid = duringFight(state, idx, { t0, now, act, hold, present, voice, rng });
+      if (mid) return mid;
+    }
+    const move = fightMove(state, idx, { t0, now, wait, rng, busy, act, waits, present });
+    if (move) return move;
+    return earliest() || hold('Waiting on the players');
+  }
+  if (waits.length) return earliest();
+  if (busy) return hold('Waiting on the rolls');
+
+  // ---- the scene's checklist
+  if (narrating) return hold('The narrator is reading');
+  return sceneMove(state, idx, { t0, now, act, hold, present, voice, rng });
+}
+
+/** A scene step with auto.duringFight { round, phase } plays while its scene's fight runs. */
+function duringFight(state, idx, ctx) {
+  const enc = state.encounter;
+  const g = sceneGuide(state, idx, state.sceneId);
+  const beat = g?.current && idx.scenes.get(state.sceneId).beats[g.current.index];
+  const when = beat?.auto?.duringFight;
+  if (!when || enc.sceneId !== state.sceneId) return null;
+  const up = state.prompt && state.prompt.sceneId === state.sceneId && state.prompt.index === g.current.index;
+  if (!up && (enc.round < (when.round || 1) || enc.phase !== (when.phase || 'act'))) return null;
+  const move = sceneMove(state, idx, ctx);
+  return move && (move.narrate || move.acts?.length) ? move : null;
+}
+
+// ------------------------------------------------------------------ fights
+function fightMove(state, idx, { t0, wait, rng, busy, act, waits, present }) {
+  const enc = state.encounter;
+  const name = (cid) => idx.crawlers.get(cid)?.name ?? cid;
+  const standing = present.filter(([, c]) => c.hp > 0);
+  if (!standing.length) return { stop: 'Every crawler is down. The GM decides what happens next.', why: 'Every crawler is down' };
+  const g = fightGuide(state, idx);
+  const mobs = Object.values(enc.monsters).filter((m) => !m.down && !m.hidden);
+
+  // the adventure's own prompts that do something, and Regeneration
+  const played = new Set((enc.ticked || []).map((k) => k.replace(/:r\d+$/, '')));
+  for (const it of g.items) {
+    if (!it.key || (!it.do && !it.say)) continue;
+    // a "from round N" moment comes round every round for the GM; the players hear it once
+    if (/:r\d+$/.test(it.key) && played.has(it.key.replace(/:r\d+$/, ''))) continue;
+    // tick first: the prompt's own action may end the fight
+    const acts = [{ type: 'fight-tick', key: it.key }];
+    if (it.say) acts.push({ type: 'announce', title: it.sayTitle || '', text: it.say });
+    if (it.do) acts.push(...doActions(it.do, state, idx, { sceneId: enc.sceneId, ids: it.do.targetId?.startsWith('c:') ? [it.do.targetId.slice(2)] : null }));
+    return act(acts, PACE.step, it.do?.endFight ? 'The fight is over' : 'Playing the adventure’s fight moment');
+  }
+  if (Object.keys(enc.monsters).length && !mobs.length && !busy) return act({ type: 'encounter-end' }, PACE.read, 'Every mob is down: ending the fight');
+
+  switch (enc.phase) {
+    case 'surprise':
+    case 'act': {
+      if (busy) return null;
+      const left = standing.filter(([, c]) => c.claimedBy && c.actions > 0).map(([cid]) => cid);
+      if (!left.length) return act({ type: 'phase-next' }, PACE.step, 'Everyone has acted');
+      waits.push({ acts: [{ type: 'phase-next' }], at: t0 + wait, why: `Waiting for ${list(left.map(name))} to act (or the round moves on)`, waitingOn: left });
+      return null;
+    }
+    case 'declare': {
+      for (const m of mobs) {
+        const def = idx.monsters.get(m.monsterId) || {};
+        const want = def.boss ? Math.max(1, standing.length) : 1;
+        // one declaration is one action, even when an area attack hits several crawlers
+        const mine = [...new Map(enc.attacks.filter((a) => a.attackerId === m.id).map((a) => [a.group || a.id, a])).values()];
+        if (mine.length >= want || !def.attacks?.length) continue;
+        // an attack with perRound (a boss's once-a-round special) is used at most that often
+        const usable = def.attacks.map((a, i) => i).filter((i) => !def.attacks[i].perRound || mine.filter((x) => x.attackName === def.attacks[i].name).length < def.attacks[i].perRound);
+        if (!usable.length) continue;
+        const ai = usable[rng(usable.length) - 1];
+        const atk = def.attacks[ai];
+        const targets = chooseTargets(state, idx, m, mine.map((a) => a.targetId), rng);
+        if (!targets.length) continue;
+        const targetIds = atk.area ? targets.all : [targets[0]];
+        return act({ type: 'declare', attackerId: m.id, attack: ai, targetIds, adv: null }, PACE.quick, `${m.name}: ${atk.name} → ${targetIds.map((t) => name(t.slice(2))).join(', ')}`);
+      }
+      return act({ type: 'phase-next' }, PACE.step, 'Every mob has its attack');
+    }
+    case 'react': {
+      const open = enc.attacks.filter((a) => a.status === 'declared');
+      for (const a of open) {
+        const cid = a.targetId.slice(2);
+        const c = state.crawlers[cid];
+        if (c && !c.claimedBy) return act(c.hp > 0 && (a.free || c.actions > 0) ? { type: 'evade', incomingId: a.id } : { type: 'take-hit', incomingId: a.id }, PACE.quick, `${name(cid)} (no phone) reacts`);
+      }
+      if (open.length) {
+        const who = [...new Set(open.map((a) => a.targetId.slice(2)))];
+        waits.push({ acts: open.map((a) => ({ type: 'take-hit', incomingId: a.id })), at: (enc.phaseAt || t0) + wait, why: `Waiting for ${list(who.map(name))} to Evade or take the hit`, waitingOn: who });
+        return null;
+      }
+      if (busy || enc.attacks.some((a) => a.status === 'evading')) return null;
+      return act({ type: 'phase-next' }, PACE.step, 'Everyone has answered');
+    }
+    case 'resolve': {
+      const hit = enc.attacks.find((a) => a.status === 'hit');
+      if (hit) return act({ type: 'mob-damage', incomingId: hit.id }, PACE.quick, `${hit.attackName}: rolling damage`);
+      if (busy || enc.attacks.some((a) => a.status === 'rolling')) return null;
+      return act({ type: 'phase-next' }, PACE.step, 'All damage is in');
+    }
+    case 'cleanup': {
+      const ticked = new Set(enc.ticked || []);
+      const targets = [...present.map(([cid, c]) => [crawlerTarget(cid), c.effects]), ...mobs.map((m) => [m.id, m.effects])];
+      for (const [tid, effects] of targets) {
+        for (const e of effects) {
+          const key = `dot:${tid.startsWith('c:') ? tid.slice(2) : tid}:${e.id}:${enc.round}`;
+          if (e.roundDamage && !ticked.has(key)) return act([{ type: 'effect-damage', targetId: tid, effectId: e.id }, { type: 'fight-tick', key }], PACE.quick, `${e.name} deals damage`);
+        }
+      }
+      if (busy) return null;
+      return act({ type: 'phase-next' }, PACE.step, `Round ${enc.round + 1}`);
+    }
+    default:
+      return act({ type: 'phase-next' }, PACE.step, 'Next step');
+  }
+}
+
+/**
+ * Who a mob goes after: anyone carrying an effect with a fightWarning first (the "every mob goes
+ * after them" kind), then the closest crawler on the board, someone it hasn't targeted yet this
+ * round if it acts more than once, at random among equals. `.all` is every crawler it could hit.
+ */
+export function chooseTargets(state, idx, m, already = [], rng = secureRandomInt) {
+  const enc = state.encounter;
+  let pool = presentOf(state).filter(([, c]) => c.hp > 0);
+  const phones = pool.filter(([, c]) => c.claimedBy);
+  if (phones.length) pool = phones;
+  const all = pool.map(([cid]) => crawlerTarget(cid));
+  const marked = pool.filter(([, c]) => c.effects.some((e) => idx.effects.get(e.effectId)?.fightWarning));
+  if (marked.length) pool = marked;
+  const fresh = pool.filter(([cid]) => !already.includes(crawlerTarget(cid)));
+  if (fresh.length) pool = fresh;
+  const grid = gridOf(idx.scenes.get(enc.sceneId));
+  const board = state.board?.[boardKey(idx, enc.sceneId)] || {};
+  if (grid && board[m.id]) {
+    const d = (cid) => (board[crawlerTarget(cid)] ? distance(grid, board[m.id], board[crawlerTarget(cid)]) : Infinity);
+    const best = Math.min(...pool.map(([cid]) => d(cid)));
+    if (Number.isFinite(best)) pool = pool.filter(([cid]) => d(cid) === best);
+  }
+  if (!pool.length) return Object.assign([], { all });
+  const pick = pool[rng(pool.length) - 1];
+  return Object.assign([crawlerTarget(pick[0])], { all });
+}
+
+// ------------------------------------------------------------------ scenes
+/** The scene after `sceneId` under autopilot: scenes marked auto.skip (optional ones) are passed over. */
+export function autopilotNext(idx, sceneId) {
+  const seen = new Set();
+  let id = nextSceneId(idx, sceneId);
+  while (id && idx.scenes.get(id)?.auto?.skip && !seen.has(id)) { seen.add(id); id = nextSceneId(idx, id); }
+  return id ? { id, title: idx.scenes.get(id).title } : null;
+}
+
+/**
+ * A step's autopilot version: beat.auto, with auto.do in place of the GM's `do` if it has one, and
+ * the matching auto.cases entry merged in (cases are picked by auto.score, e.g. the chase's Ground).
+ */
+export function resolveBeat(state, idx, sceneId, beat) {
+  let auto = beat.auto || {};
+  let d = auto.do !== undefined ? auto.do : beat.do || null;
+  if (Array.isArray(auto.cases)) {
+    const best = scoreOf(state, sceneId, auto.score).best;
+    const c = auto.cases.find((x) => x.ground === undefined || best >= x.ground) || {};
+    const { ground, ...rest } = c;
+    if (rest.do !== undefined) d = rest.do;
+    auto = { ...auto, ...rest, cases: undefined };
+  }
+  return { auto, d };
+}
+
+const GROUND = { crit: 2, amazing: 2, success: 1, near: 0, fail: -1, major: -2 };
+/**
+ * A chase's Ground from the cards of its legs (score: { ground: [beat indexes] }): per crawler a
+ * running total, +2 / +1 / 0 / −1 / −2 by degree; reaching 4 catches the quarry (it stays 4+);
+ * a Critical Fail is out of the chase. { by: { crawlerId: n }, out: [ids], best }
+ */
+export function scoreOf(state, sceneId, score) {
+  const by = {};
+  const out = new Set();
+  const caught = new Set();
+  for (const index of score?.ground || []) {
+    const p = state.prompt;
+    const card = p && p.sceneId === sceneId && p.index === index ? p : (state.cards || []).find((c) => c.sceneId === sceneId && c.index === index);
+    for (const r of card?.results || []) {
+      if (!r.crawlerId || out.has(r.crawlerId)) continue;
+      if (r.degree === 'fumble') { out.add(r.crawlerId); continue; }
+      by[r.crawlerId] = (by[r.crawlerId] || 0) + (GROUND[r.degree] ?? 0);
+      if (by[r.crawlerId] >= 4) caught.add(r.crawlerId);
+    }
+  }
+  for (const cid of caught) by[cid] = Math.max(4, by[cid]);
+  for (const cid of out) delete by[cid];
+  const vals = Object.values(by);
+  return { by, out: [...out], best: vals.length ? Math.max(...vals) : -Infinity };
+}
+
+function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
+  const scene = idx.scenes.get(state.sceneId);
+  if (!scene) return { stop: 'There is no scene to run.', why: 'No scene' };
+  const g = sceneGuide(state, idx, scene.id);
+  const next = autopilotNext(idx, scene.id);
+  const p = state.prompt;
+  const phones = present.filter(([, c]) => c.claimedBy).map(([cid]) => cid);
+  const everyone = present.map(([cid]) => cid);
+  const name = (cid) => idx.crawlers.get(cid)?.name ?? cid;
+
+  // the brain break between scenes
+  if (p && p.sceneId === scene.id && p.index === 'break') {
+    const go = [{ type: 'prompt-clear' }, { type: 'timer', clear: true }, ...(next ? [{ type: 'set-scene', sceneId: next.id }, { type: 'tv', mode: 'scene' }] : [])];
+    if (p.continued) return act(go, PACE.quick, next ? `On to ${next.title}` : 'Break over');
+    const ends = state.timer?.endsAt;
+    return ends ? { acts: go, at: Math.max(ends, t0 + PACE.quick), why: 'Brain break (Continue on a phone ends it early)', waitingOn: phones } : hold('Brain break: waiting for Continue', phones);
+  }
+  if (!g?.current) {
+    if (!next) return hold('The end of the adventure 🎉');
+    if (g.breakMinutes) {
+      return act([
+        { type: 'timer', minutes: g.breakMinutes, label: 'Brain break' },
+        { type: 'prompt', sceneId: scene.id, index: 'break', title: 'Brain break', text: `${g.breakMinutes} minutes. Stretch, grab a snack, heal up and check your gear. Next: ${next.title}. Tap Continue when everyone's back.` },
+      ], PACE.step, `${scene.title} is done: ${g.breakMinutes}-minute break`);
+    }
+    return act([{ type: 'set-scene', sceneId: next.id }, { type: 'tv', mode: 'scene' }], PACE.step, `On to ${next.title}`);
+  }
+
+  const i = g.current.index;
+  const beat = scene.beats[i];
+  const { auto, d } = resolveBeat(state, idx, scene.id, beat);
+  const tick = { type: 'beat', sceneId: scene.id, index: i };
+  const at = lingerAfter(state, idx, scene, i, t0);
+  const mine = p && p.sceneId === scene.id && p.index === i;
+  const step = `Step ${i + 1} of ${g.count}`;
+  const card = (extra = {}) => ({ type: 'prompt', sceneId: scene.id, index: i, title: auto.title || scene.title, text: auto.text || '', question: auto.ask || null, awaitRolls: !!auto.roll, awaitAfter: !!(auto.damage || auto.reveal || auto.showScore), ...extra });
+  const timed = (acts, why) => ({ acts, at, why });
+  const done = () => act([{ type: 'prompt-clear' }, tick], PACE.quick, `${step}: done`);
+
+  if (auto.skip) return act(tick, PACE.quick, `${step}: GM housekeeping, skipped`);
+  if (d?.narrate) {
+    const paras = Array.isArray(d.narrate) ? d.narrate.map((n) => scene.readAloud?.[n]).filter(Boolean) : scene.readAloud || [];
+    if (voice && paras.length) return { narrate: { sceneId: scene.id, paras: d.narrate }, acts: [tick], at, why: `${step}: reading aloud` };
+    // no narrator voice here: the read-aloud goes on the card for the table to read
+    if (!mine) return timed([card({ title: scene.title, text: paras.join('\n\n') || auto.text || '', question: null, awaitRolls: false, awaitAfter: false })], `${step}: read-aloud card`);
+    return p.continued ? done() : hold('Waiting for someone to tap Continue', phones);
+  }
+  if (d && (d.pick && (d.achievement || d.loot))) {
+    const known = whoEarned(auto.who, state, idx);
+    const reward = d.achievement ? idx.achievements.get(d.achievement)?.title : idx.lootBoxes.get(d.loot)?.name;
+    if (known) return timed([...doActions({ ...d, pick: false }, state, idx, { sceneId: scene.id, ids: known }), tick], `${step}: ${reward} → ${known.map(name).join(', ') || 'nobody'}`);
+    if (!mine) return timed([card({ title: reward || scene.title, question: auto.ask || `Who earned ${reward}?`, awaitRolls: false, awaitAfter: false })], `${step}: asking who earned ${reward}`);
+    if (!p.answer) return hold(`Waiting for a phone to say who earned ${reward}`, phones);
+    return act([...doActions({ ...d, pick: false }, state, idx, { sceneId: scene.id, ids: p.answer }), { type: 'prompt-clear' }, tick], PACE.quick, `${step}: ${reward}`);
+  }
+  const pre = d ? doActions(d, state, idx, { sceneId: scene.id, ids: null }) : [];
+  if (!auto.text && !auto.roll && !auto.ask) {
+    if (d) return timed([...pre, tick], `${step}: ${shortDo(d, idx)}`);
+    return act(tick, PACE.quick, `${step}: a GM-only step with no autopilot version, skipped`);
+  }
+
+  // A card on the TV and phones: what happens, maybe a question, maybe rolls; then Continue.
+  // Who rolls: the ones a question picked, a list, or everyone standing (on a phone, if anyone is).
+  const rollers = (answer) => {
+    const here = new Set(everyone);
+    if (auto.roll.who === 'ask') return (answer || []).filter((cid) => here.has(cid));
+    if (Array.isArray(auto.roll.who)) return auto.roll.who.filter((cid) => here.has(cid));
+    const up = everyone.filter((cid) => state.crawlers[cid].hp > 0);
+    const onPhones = up.filter((cid) => state.crawlers[cid].claimedBy);
+    return onPhones.length ? onPhones : up;
+  };
+  // The rolls go out with the card, so nobody can tap Continue before they're asked for.
+  const asksFor = (answer, promptId) => [...rollers(answer).map((cid) => rollRequest(state, idx, cid, auto.roll, promptId, rng)).filter(Boolean), { type: 'prompt-set', rolled: true }];
+  if (!mine) return timed([...pre, card(), ...(auto.roll && auto.roll.who !== 'ask' ? asksFor(null, 'current') : [])], `${step}: card on the TV and phones`);
+  if (auto.ask && !p.answer) return hold('Waiting for a phone to answer the question', phones);
+  if (auto.roll && !p.rolled) return act(asksFor(p.answer, p.id), PACE.quick, `${step}: asking for ${auto.roll.label || auto.roll.skill || 'rolls'}`);
+  if (p.awaitAfter && !p.after) return act(afterRolls(state, idx, scene.id, auto, p), PACE.decide, `${step}: how it went`);
+  if (p.continued) return done();
+  return hold('Waiting for someone to tap Continue', phones);
+}
+
+/**
+ * Once a card's rolls are in: the story they unlock (auto.reveal [{ min, text }], by the best
+ * total), the Ground so far (auto.showScore), and damage (auto.damage { expr, type?, label?,
+ * on: 'all'|'fail'|'major', half?: 'success' }).
+ */
+function afterRolls(state, idx, sceneId, auto, p) {
+  const acts = [];
+  const results = p.results || [];
+  const lines = [];
+  if (auto.reveal && results.length) {
+    const best = Math.max(...results.map((r) => r.total));
+    for (const t of auto.reveal) if (best >= (t.min ?? -Infinity)) lines.push(t.text);
+  }
+  if (auto.showScore && auto.score) {
+    const sc = scoreOf(state, sceneId, auto.score);
+    const parts = Object.entries(sc.by).sort((a, b) => b[1] - a[1]).map(([cid, n]) => `${idx.crawlers.get(cid)?.name ?? cid} ${n > 0 ? '+' : ''}${n}`);
+    const outs = sc.out.map((cid) => `${idx.crawlers.get(cid)?.name ?? cid} is out of the chase`);
+    if (parts.length || outs.length) lines.push(`👣 Ground: ${[parts.join(' · '), ...outs].filter(Boolean).join('. ')}`);
+  }
+  const dmg = auto.damage;
+  if (dmg) {
+    const hits = results.filter((r) => r.crawlerId && (dmg.on === 'fail' ? !r.success : dmg.on === 'major' ? r.degree === 'major' || r.degree === 'fumble' : true));
+    for (const r of hits) acts.push({ type: 'card-damage', targetId: crawlerTarget(r.crawlerId), expr: dmg.expr, damageType: dmg.type || null, label: dmg.label || 'Ouch', half: dmg.half === 'success' && r.success, promptId: p.id });
+  }
+  acts.push({ type: 'prompt-set', after: true, reveal: lines.join('\n') });
+  return acts;
+}
+
+/** How long the table needs with the last step before the next one starts. */
+function lingerAfter(state, idx, scene, i, t0) {
+  const prev = i > 0 ? scene.beats[i - 1] : null;
+  const d = prev?.do;
+  if (!d) return t0 + PACE.step;
+  if (d.timer && state.timer?.endsAt) return Math.max(t0 + PACE.step, state.timer.endsAt);
+  if (d.npc) {
+    const line = d.line !== undefined ? (typeof d.line === 'number' ? idx.npcs.get(d.npc)?.lines?.[d.line] : d.line) : '';
+    return t0 + PACE.read + PACE.perChar * String(line || '').length;
+  }
+  if (d.announce) {
+    const a = idx.announcements.get(d.announce);
+    return t0 + Math.min(15000, PACE.announce + PACE.perChar * `${a?.title || ''} ${a?.text || ''}`.length);
+  }
+  if (d.bossIntro) return t0 + PACE.boss;
+  return t0 + PACE.step;
+}
+
+const shortDo = (d, idx) => (d.npc ? `${idx.npcs.get(d.npc)?.name ?? 'someone'} speaks` : d.announce ? 'a System message' : d.fight ? 'the fight starts' : d.achievement ? `achievement: ${idx.achievements.get(d.achievement)?.title}` : d.loot ? `loot: ${idx.lootBoxes.get(d.loot)?.name}` : d.tv ? 'the TV' : d.bossIntro ? 'the boss arrives' : d.timer ? 'a timer' : d.rest ? 'a rest' : 'done');
+
+/** The reducer actions for a checklist step's or fight prompt's `do` (gm.js doNow, without dialogs). */
+export function doActions(d, state, idx, { sceneId = state.sceneId, ids = null } = {}) {
+  const present = presentOf(state);
+  const who = ids || present.map(([cid]) => cid);
+  if (d.tv) return [{ type: 'tv', mode: d.tv }];
+  if (d.npc) {
+    const line = typeof d.line === 'number' ? idx.npcs.get(d.npc)?.lines?.[d.line] ?? '' : d.line || '';
+    return [{ type: 'table', mode: 'npc', npcId: d.npc, line }];
+  }
+  if (d.announce) { const a = idx.announcements.get(d.announce); return a ? [{ type: 'announce', title: a.title, text: a.text }] : []; }
+  if (d.fight) return [{ type: 'encounter-start', sceneId, encounterId: d.fight, surprise: d.ambush ? 'crawlers' : null }];
+  if (d.achievement) return who.length ? [{ type: 'award-achievement', achievementId: d.achievement, crawlerIds: who }] : [];
+  if (d.loot) return who.map((cid) => ({ type: 'give-loot', crawlerId: cid, lootBoxId: d.loot }));
+  if (d.bossIntro) return [{ type: 'boss-intro', monsterId: d.bossIntro }];
+  if (d.timer) return [{ type: 'timer', minutes: Number(d.timer), label: d.label || 'Brain break' }];
+  if (d.rest) return [{ type: 'rest', kind: d.rest }];
+  if (d.scene) return [{ type: 'set-scene', sceneId: d.scene }, { type: 'tv', mode: 'scene' }];
+  if (d.sitOut) return present.some(([, c]) => c.claimedBy) ? present.filter(([, c]) => !c.claimedBy).map(([cid]) => ({ type: 'absent', crawlerId: cid, absent: true })) : [];
+  if (d.heal) return [{ type: 'hp', targetId: d.heal, delta: Number(d.amount) || 0 }];
+  if (d.effect) return d.targetId ? [{ type: 'effect-add', targetId: d.targetId, effectId: d.effect }] : [];
+  if (d.endFight) return state.encounter ? [{ type: 'encounter-end' }] : [];
+  return [];
+}
+
+/**
+ * Who earned a "pick who" reward, worked out from the fight (the one running, or the last one):
+ *   { killed: monsterId | 'any', first? }   who brought one down
+ *   { notKilled: monsterId | 'any' }        everyone at the table who didn't
+ *   { hitBy: 'attack name', min?, first? }  who took damage from that attack (min: at least that much)
+ *   { downedBy: 'attack name' }             who it dropped to 0
+ *   { hurtOnCard: step }                    who took damage from that step's card (this scene)
+ *   { bestOnCard: step }                    the best success on that step's rolls
+ *   'everyone'
+ * Returns crawler ids (maybe none), or null when it can't tell (ask the phones instead).
+ */
+export function whoEarned(who, state, idx) {
+  if (!who || who === 'ask') return null;
+  const here = presentOf(state).map(([cid]) => cid);
+  if (who === 'everyone') return here;
+  if (who.hurtOnCard !== undefined || who.bestOnCard !== undefined) {
+    const n = who.hurtOnCard ?? who.bestOnCard;
+    const card = (state.cards || []).find((c) => c.sceneId === state.sceneId && c.index === n);
+    if (!card) return null;
+    if (who.hurtOnCard !== undefined) return (card.hurt || []).filter((cid) => here.includes(cid));
+    const ok = (card.results || []).filter((r) => r.success && here.includes(r.crawlerId));
+    if (!ok.length) return [];
+    const top = Math.max(...ok.map((r) => r.total));
+    return [ok.find((r) => r.total === top).crawlerId];
+  }
+  const f = state.encounter || state.lastFight;
+  if (!f) return null;
+  const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+  const uniq = (xs) => [...new Set(xs)];
+  if (who.killed || who.notKilled) {
+    const m = who.killed || who.notKilled;
+    const downs = (f.downs || []).filter((x) => m === 'any' || x.monsterId === m);
+    if (downs.some((x) => !x.by)) return null; // someone typed damage in by hand: can't tell who
+    let killers = uniq(downs.filter((x) => x.by?.startsWith('c:')).map((x) => x.by.slice(2)));
+    if (who.first) killers = killers.slice(0, 1);
+    return who.killed ? killers : here.filter((cid) => !killers.includes(cid));
+  }
+  if (who.hitBy || who.downedBy) {
+    let hits = (f.hurt || []).filter((x) => same(x.attackName, who.hitBy || who.downedBy) && (!who.min || x.amount >= who.min) && (!who.downedBy || x.downed));
+    if (who.first) hits = hits.slice(0, 1);
+    return uniq(hits.map((x) => x.crawlerId));
+  }
+  return null;
+}
+
+/** A request-roll action for one crawler from a card's roll spec. */
+export function rollRequest(state, idx, cid, spec, promptId, rng = secureRandomInt) {
+  const def = idx.crawlers.get(cid);
+  if (!def) return null;
+  const floor = state.clock.floor;
+  const base = idx.rules.difficultyBase;
+  let expr = spec.expr || '1d20';
+  let adv = spec.adv || null;
+  let label = spec.label || '';
+  let statCheck = false;
+  const statMod = (k) => def.stats?.[k]?.mod ?? 0;
+  if (!spec.expr) {
+    const skill = spec.skill ? (def.skills || []).find((k) => k.name.toLowerCase() === String(spec.skill).toLowerCase()) : null;
+    if (skill?.stat) expr = withMod('1d20', (skill.rank || 0) + statMod(skill.stat));
+    else if (spec.stat) {
+      expr = withMod('1d20', statMod(spec.stat));
+      // untrained in the skill: the stat, at Disadvantage (unless the step says untrained is fine)
+      if (spec.skill && spec.untrained !== 'ok') adv = adv || 'dis';
+      if (!spec.skill) statCheck = true;
+    }
+    label ||= spec.skill ? `${spec.skill} check` : spec.stat ? `${STAT_NAMES[spec.stat] ?? spec.stat} check` : 'Roll';
+  }
+  // bonus: a number, or 'move' (the chase's Move modifier: +1 per 10 ft of Move)
+  const bonus = spec.bonus === 'move' ? Math.floor((Number(def.move) || 0) / 10) : Number(spec.bonus) || 0;
+  if (bonus) expr = withMod(expr, bonus);
+  // help: { expr, label } someone at the scene Helps (an NPC's +1d6): rolled now, added to the total
+  const help = spec.help?.expr ? { label: spec.help.label || 'Help', value: rollDice(parseDice(spec.help.expr), rng).total } : undefined;
+  const d = spec.difficulty;
+  const difficulty = Number.isFinite(Number(d)) && d !== null && d !== '' ? Number(d)
+    : d === 'skill' ? difficultyFor('unopposed', floor, 0, base) : difficultyFor('stat', floor, 0, base);
+  return { type: 'request-roll', crawlerId: cid, label, expr, difficulty, adv, statCheck, promptId, ...(help ? { bonus: help } : {}) };
+}
+
+/**
+ * The deadlines a phone counts down to while autopilot waits on its player:
+ * [{ crawlerId, until, what }].
+ */
+export function playerDeadlines(state) {
+  if (!state?.autopilot?.on) return [];
+  const wait = state.autopilot.wait || AUTOPILOT_WAIT;
+  const out = [];
+  const enc = state.encounter;
+  for (const r of state.rolls) if (r.status === 'waiting' && r.crawlerId && state.crawlers[r.crawlerId]?.claimedBy) out.push({ crawlerId: r.crawlerId, until: (r.at || 0) + wait, what: 'roll' });
+  if (enc?.phase === 'react') for (const a of enc.attacks) if (a.status === 'declared') out.push({ crawlerId: a.targetId.slice(2), until: (enc.phaseAt || 0) + wait, what: 'react' });
+  if (enc && (enc.phase === 'act' || enc.phase === 'surprise')) {
+    for (const [cid, c] of presentOf(state)) if (c.claimedBy && c.hp > 0 && c.actions > 0) out.push({ crawlerId: cid, until: (state.changedAt || 0) + wait, what: 'act' });
+  }
+  return out;
+}
+
+/** Where the game stands, for the GM taking over: shown until they tap "Got it". */
+export function handoffNote(state, idx) {
+  const scene = idx.scenes.get(state.sceneId);
+  const g = scene ? sceneGuide(state, idx, scene.id) : null;
+  const enc = state.encounter;
+  const lines = [];
+  if (scene) lines.push(`Scene: ${scene.title}${g?.count ? ` · step ${g.current ? g.current.index + 1 : g.count} of ${g.count}` : ''}`);
+  const p = state.prompt;
+  const midStep = g?.current && p && p.sceneId === scene.id && p.index === g.current.index;
+  if (midStep) lines.push(`Autopilot was partway through step ${g.current.index + 1} (“${p.title}” is on the TV and phones; any fight it started is running). Don't redo it: tick ✓ Done when it's finished.`);
+  else if (g?.current) lines.push(`Next step: ${g.current.text}`);
+  else if (g?.complete) lines.push(g.next ? `This scene is done. Next: ${g.next.title}.` : 'The adventure is done.');
+  if (enc) lines.push(`Fight: ${enc.label} · ${enc.round ? `round ${enc.round}` : 'surprise round'} · ${phaseName(enc.phase, idx.rules)}`);
+  if (p) lines.push(`The TV and phones show a card: “${p.question || p.title}”${p.question && !p.answer ? ' (not answered yet)' : ''}. Clear it on the right when you're done with it.`);
+  const waiting = state.rolls.filter((r) => r.status === 'waiting' && r.crawlerId).map((r) => `${idx.crawlers.get(r.crawlerId)?.name}: ${r.label}`);
+  if (waiting.length) lines.push(`Waiting on rolls: ${waiting.join('; ')}`);
+  const queued = state.queue.filter((q) => q.status === 'pending').length;
+  if (queued) lines.push(`${queued} player action${queued === 1 ? '' : 's'} waiting on the right.`);
+  return { lines, recent: state.log.slice(-6).map((l) => l.text) };
+}
+
+const list = (names) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);

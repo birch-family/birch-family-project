@@ -36,7 +36,7 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
   let lastCallout = null;
   function callout(text, cls = '', sub = '') {
     lastCallout?.remove(); // one at a time, so two quick callouts never pile up
-    const el = h('div', { class: `fx-callout ${cls}` }, text, sub ? h('small', null, sub) : null);
+    const el = h('div', { class: `fx-callout ${cls}${String(text).length > 12 ? ' long' : ''}` }, text, sub ? h('small', null, sub) : null);
     lastCallout = el;
     layer.append(el);
     later(1700, () => el.remove());
