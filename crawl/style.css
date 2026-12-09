@@ -432,7 +432,17 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .scene-list { display: flex; gap: 6px; flex-wrap: wrap; }
 .scene-list button.on { background: var(--ink); color: var(--bg); }
 .read-aloud { border-left: 5px solid var(--gold); background: color-mix(in srgb, var(--gold) 10%, var(--panel)); padding: 10px 14px; border-radius: 8px; font-size: 1.12rem; line-height: 1.55; }
-.read-aloud p { margin: 0 0 0.6em; }
+.read-aloud p { margin: 0 0 0.6em; position: relative; padding-left: 40px; border-radius: 6px; transition: background 0.3s; }
+/* the narrator: ▶ starts from a paragraph; the one being read is highlighted */
+.read-aloud .para-play { position: absolute; left: 0; top: 0; min-width: 32px; min-height: 32px; padding: 0; font-size: 0.8rem; opacity: 0.55; }
+.read-aloud .para-play:hover, .read-aloud .para-play:focus-visible { opacity: 1; }
+.read-aloud p.speaking { background: color-mix(in srgb, var(--gold) 22%, transparent); }
+.read-aloud p.speaking .para-play { opacity: 1; }
+.read-head { align-items: center; margin-bottom: 6px; }
+.read-head h3 { margin: 0; }
+.narrate-btn.on { background: var(--accent); color: #fff; }
+.narr-slider { display: grid; grid-template-columns: 4.5rem 1fr auto; gap: 10px; align-items: center; margin: 8px 0; }
+.narr-slider select, .narr-slider input { width: 100%; min-height: 32px; }
 .gm-notes { border-left: 5px solid var(--focus); background: color-mix(in srgb, var(--focus) 8%, var(--panel)); padding: 10px 14px; border-radius: 8px; }
 .gm-notes li { margin: 4px 0; }
 .combatant { display: grid; grid-template-columns: auto auto 1fr auto; gap: 10px; align-items: center; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); }

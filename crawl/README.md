@@ -40,6 +40,21 @@ may accept incoming connections: choose **Allow**.
 Options: `--content <folder>` (default `../rpg-gamemaster`), `--port <n>` (default 8080),
 `--logs <folder>` (where the debug log goes), `--no-logs`.
 
+## The narrator
+
+The GM console can read the **Read aloud** boxes out loud: **🎙️ Narrate** above a box reads all of
+it, **▶** beside a paragraph starts from there, and **⏹ Stop** stops. The paragraph being read is
+highlighted. Pick the voice, speed and pitch on the **Setup** tab (**▶ Test the voice** to hear it);
+the choice is saved in that browser.
+
+- It uses the voices installed on the Mac (the browser's speech synthesis), best deep male
+  English voice first. Online voices are never offered, so the adventure text stays in the house.
+- It plays from the GM console's computer. To hear it on the TV, make the TV the Mac's sound
+  output (Control Center → Sound).
+- For a richer voice, download one on the Mac: System Settings → Accessibility → Spoken Content →
+  System voice → Manage Voices… → English, a male voice marked Enhanced or Premium (for example
+  Evan or Nathan). Reload the GM console and pick it.
+
 ## Logs and bug reports
 
 Every game night writes a debug log on the Mac, so when something goes wrong it can be looked at
@@ -222,6 +237,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll. |
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
 | `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log. |
+| `src/narrator.js`, `src/narration.js` | The narrator: speaking (browser) and the pure parts (sentence pieces, choosing a voice; tested). |
 | `src/log.js`, `src/logcore.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), and the reader / sender. |
 | `gm.js`, `tv.js`, `table.js`, `play.js`, `home.js` | One per screen. |
 | `vendor/qrcode.mjs` | QR encoder (Kazuhiko Arase, MIT). |
