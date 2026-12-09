@@ -1,0 +1,43 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "gms": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": false
+      }
+    },
+    "rooms": {
+      "$room": {
+        ".write": "auth != null && data.exists() && data.child('meta/gm').val() === auth.uid",
+        "meta": {
+          ".read": "auth != null && data.child('gm').val() === auth.uid",
+          ".write": "auth != null && root.child('gms').child(auth.uid).val() === true && (!data.exists() || data.child('gm').val() === auth.uid)",
+          ".validate": "$room.length >= 20 && $room.length <= 64 && newData.hasChildren(['gm', 'expires']) && newData.child('gm').val() === auth.uid && newData.child('expires').isNumber() && newData.child('expires').val() <= now + 21600000"
+        },
+        "pub": {
+          ".read": "root.child('rooms').child($room).child('meta/expires').val() > now",
+          ".write": "auth != null && root.child('rooms').child($room).child('meta/gm').val() === auth.uid && root.child('rooms').child($room).child('meta/expires').val() > now",
+          "view": {
+            ".validate": "newData.child('c').isString() && newData.child('c').val().length < 600000"
+          },
+          "ev": {
+            "$id": {
+              ".validate": "newData.child('c').isString() && newData.child('c').val().length < 200000"
+            }
+          },
+          "$other": { ".validate": false }
+        },
+        "up": {
+          ".read": "auth != null && root.child('rooms').child($room).child('meta/gm').val() === auth.uid",
+          "$id": {
+            ".write": "!data.exists() && root.child('rooms').child($room).child('meta/expires').val() > now",
+            ".validate": "newData.hasChildren(['c']) && newData.child('c').isString() && newData.child('c').val().length < 20000"
+          }
+        },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}

@@ -26,7 +26,7 @@ const cap = createRateCap({ max: 150, windowMs: 10_000 });
 
 function deviceTag() {
   try {
-    const s = MODE === 'party' ? localStorage : sessionStorage;
+    const s = MODE === 'demo' ? sessionStorage : localStorage;
     return s.getItem('crawl-device') || '';
   } catch { return ''; }
 }

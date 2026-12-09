@@ -9,10 +9,12 @@ A game-master companion for tabletop RPG nights. The GM runs the game; the app r
 | **Table tablet** | `table.html` | What the party is facing: monsters with health bars whenever a fight is on, the story card, or the NPC who's talking. |
 | **Phones** | `play.html` | Each player's crawler: their turn, their spot on the map, dice, character sheet, gear, loot boxes, achievements. |
 
-## Two modes
+## Three ways to run
 
-**Not on the website.** Crawl Night isn't offered to the public: on GitHub Pages every page just
-says it runs from the GM's Mac (`src/mode.js`), and the Family Hub doesn't list it.
+**Not public on the website.** On GitHub Pages a page only opens with a key: the GM console with
+the GM link, everything else with tonight's QR code (see
+[Game night from the website](#game-night-from-the-website)). Without one, every page just shows a
+short note (`src/mode.js`), and the Family Hub doesn't list the game.
 
 **Sample mode** (a local static server, for trying screens and for the tests): everything runs
 inside one browser with the made-up adventure in `demo/`. From the repo root run
@@ -69,6 +71,43 @@ Cloudflare and the Mac). Quick tunnels have no uptime guarantee and allow 200 re
 iPhone the icon keeps its own cookies and would need the link again. For the same address every
 night, run your own Cloudflare tunnel pointing at `http://127.0.0.1:<port+1>` and start with
 `--tunnel-url https://your.address` (`--tunnel-port` moves that port).
+
+### Game night from the website
+
+For when the Mac can't host (a work VPN blocks the local network and tunnels): the app runs from
+GitHub Pages, and the screens talk through a **blind relay**, a free Firebase Realtime Database
+that only ever carries sealed messages.
+
+- **The adventure is sealed.** `node crawl/seal.mjs --content ../rpg-gamemaster` encrypts
+  `pack.json`, the pictures and the clips (AES-256-GCM) into `crawl/sealed/`, under names that are
+  keyed hashes, so the public repo holds only unreadable `.bin` files. Re-run it after changing the
+  content (only what changed is added), then commit `crawl/sealed/` and merge to `main`. The keys
+  live in the private content folder (`crawl-keys.json`, next to what they lock), never here: the
+  GM key opens everything, the players' key only the pictures. `--new-keys` replaces both, and every
+  old GM link stops working.
+- **The GM link** (`seal.mjs` prints it; `--link` prints it again) is
+  `…/crawl/gm.html#gm=<GM key>`. Open it once on the Mac: the browser keeps the key, and the key
+  never leaves the browser (the part after `#` is never sent to any server).
+- **Start game night** (GM console → Setup) opens a room for **one hour**. Its QR code carries a
+  new random secret after the `#`: the secret names the room and seals every message, so the relay
+  only sees noise, and the rules (`firebase-rules.json`) lock the room for everyone when the hour is
+  up. **➕ One more hour** extends it (up to six hours ahead); **⏹ End game night** deletes it, and
+  every screen says the night is over. After that, the old QR code opens nothing.
+- Phones get the players' key inside the sealed game state and decrypt the pictures in memory.
+  Clips are decrypted only on the GM's Mac. On the website the debug log stays in each browser.
+
+**Setting up the relay (once).** In the Firebase console of a Spark (free) project: turn on
+Authentication → Anonymous; create a Realtime Database (locked mode) and paste
+`firebase-rules.json` into its Rules; add a Web app for its `apiKey`. Put the database address in
+`src/cloud-config.js`, and seal the web key in with `node crawl/seal.mjs --content … --firebase-key
+<apiKey>`. The first **Start game night** shows this browser's id: add it in the database as
+`gms/<id> = true`. Only browsers listed there can open rooms. Players need no account.
+
+**Testing it** (needs Java, `firebase-tools` and Playwright): run Firebase's database and auth
+emulators with these rules, then `node crawl/tools/test-firebase-rules.mjs http://127.0.0.1:9411`
+(who may read and write what) and `node crawl/tools/test-cloud.mjs` (the whole night: seal, start,
+join, claim, check the relay holds nothing readable, end). Locally, `?cloud=emu` on any page runs it
+against the emulators.
 
 ## The TV
 
@@ -278,6 +317,9 @@ holders of the night's join link):
 - `pack.json` (everything, GM notes included) and any recorded clips under `audio/` only to the GM:
   requests from the Mac itself, or a device that opened the GM link with the key the server prints.
 - Images under `img/` to anyone on the Wi-Fi (the TV, tablet and phones need them).
+- **The one exception: `crawl/sealed/`**, the encrypted copy for game night from the website. It is
+  unreadable without the keys, which stay in the private folder; its file names give nothing away.
+  Never put unsealed content or `crawl-keys.json` in this repo.
 - Every other screen only ever receives `publicView()` (`src/view.js`): no GM notes, no read-aloud
   text, no monster numbers (players see a monster's health bar, not its hit points). The one
   exception is the narrator: a read-aloud paragraph goes to the screens while it is being read out
@@ -523,7 +565,9 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/board.js` | Battle-map grid maths: hex/square cells, pixel ↔ cell, distance, free cells. Pure, tested. |
 | `src/boardview.js` | Draws a board with its tokens as one SVG (TV, GM, phones); drag and tap become cells. |
 | `src/dice.js` | Dice expressions, fair rolling, scoring real dice. |
-| `src/net.js` | Party mode (SSE + POST to `server.mjs`; long polling through the web tunnel) or sample mode (`BroadcastChannel`). `src/mode.js` says `demo` (and stops the app on GitHub Pages); `server.mjs` serves `party` in its place. |
+| `src/net.js` | Party mode (SSE + POST to `server.mjs`; long polling through the web tunnel), website mode (`src/cloud.js`) or sample mode (`BroadcastChannel`). `src/mode.js` says `cloud` on GitHub Pages (and holds pages without a key) or `demo`; `server.mjs` serves `party` in its place. |
+| `seal.mjs`, `src/seal.js`, `src/vault.js` | Sealing the adventure for the website (AES-GCM, HKDF; tested), and opening it in the browser. |
+| `src/relay.js`, `src/cloud.js`, `src/cloud-config.js`, `firebase-rules.json` | Website game night: the Firebase relay over plain REST (tested), the hour-long sealed room, where keys are kept, and the relay's rules (`tools/test-firebase-rules.mjs`, `tools/test-cloud.mjs`). |
 | `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll, or auto-roll. |
 | `src/tvstage.js` | What the TV shows (lobby, story stage, map, fight), worked out from the game. Pure, tested. |
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |

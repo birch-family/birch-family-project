@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { cookieValue, sameSecret, joinGate, quickTunnelUrl, MessageLog, JOIN_COOKIE } from '../src/server-core.js';
+import { cookieValue, sameSecret, joinGate, quickTunnelUrl, quickTunnelFailure, MessageLog, JOIN_COOKIE } from '../src/server-core.js';
 
 test('the join link sets a cookie and leaves the address bar; anything else is turned away', () => {
   const key = 'k3y-for-tonight_0123456789';
@@ -20,6 +20,11 @@ test('the join link sets a cookie and leaves the address bar; anything else is t
   assert.ok(sameSecret('abc', 'abc') && !sameSecret('abc', 'abd') && !sameSecret('abc', 'abcd') && !sameSecret('', ''));
   assert.equal(quickTunnelUrl('INF |  https://grand-tiny-words.trycloudflare.com   |'), 'https://grand-tiny-words.trycloudflare.com');
   assert.equal(quickTunnelUrl('INF Requesting new quick Tunnel on trycloudflare.com...'), null);
+  // asking failed: the error names Cloudflare's API address, which is not a tunnel
+  const failed = 'INF Requesting new quick Tunnel on trycloudflare.com...\nfailed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel": dial tcp: i/o timeout';
+  assert.equal(quickTunnelUrl(failed), null);
+  assert.match(quickTunnelFailure(failed), /failed to request quick Tunnel/);
+  assert.equal(quickTunnelUrl('see https://api.trycloudflare.com then |  https://ok-words.trycloudflare.com  |'), 'https://ok-words.trycloudflare.com');
 });
 
 test('polling screens get what they missed, or the latest state when too far behind', () => {

@@ -34,7 +34,7 @@ import { networkInterfaces, platform, release } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawn } from 'node:child_process';
-import { safeJoin, isLoopback, logDirFor, GM_MESSAGE_TYPES, PUBLIC_MESSAGE_TYPES, joinGate, quickTunnelUrl, MessageLog } from './src/server-core.js';
+import { safeJoin, isLoopback, logDirFor, GM_MESSAGE_TYPES, PUBLIC_MESSAGE_TYPES, joinGate, quickTunnelUrl, quickTunnelFailure, MessageLog } from './src/server-core.js';
 import { cleanBatch, logFileName, makeEntry } from './src/logcore.js';
 import { shipLogs, LOG_BRANCH } from './src/logship.js';
 
@@ -444,6 +444,15 @@ function startQuickTunnel() {
       process.exit(1);
     });
     tunnelProc.on('exit', async (code) => {
+      if (!url) {
+        // it never got a tunnel: say why, and don't start with a QR code that leads nowhere
+        console.error(`\n  Cloudflare didn't give us a tunnel. cloudflared said:\n${(quickTunnelFailure(said) || said.split('\n').slice(-6).join('\n')).split('\n').map((l) => `    ${l}`).join('\n')}\n
+  Usually: try again in a minute (Cloudflare limits how often a computer can ask), check this Mac
+  is online, or remove ~/.cloudflared/config.yml if you set up a named tunnel (quick tunnels won't
+  start with one). Or play on the local network: node crawl/server.mjs (without --tunnel)\n`);
+        slog('tunnel-failed', { code, said: said.slice(-3000) }, 'error');
+        process.exit(1);
+      }
       await new Promise((later) => setTimeout(later, 500)); // Ctrl+C reaches cloudflared too: that's not a failure
       if (stopping) return;
       console.error(`\n  ⚠️  The tunnel stopped (cloudflared exited, code ${code}). Phones on it can't reach the game. Restart the server to get a new tunnel and QR code.\n`);
