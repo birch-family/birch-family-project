@@ -87,6 +87,7 @@ export function indexPack(pack) {
   idx.rules.rests = { ...DEFAULT_RULES.rests, ...(pack.rules?.rests || {}) };
   idx.effects = new Map([...DEFAULT_EFFECTS.map((e) => [e.id, e]), ...idx.effects]);
   idx.tiers = { ...DEFAULT_TIERS, ...(pack.tiers || {}) };
+  idx.veteran = pack.veteran && typeof pack.veteran === 'object' ? pack.veteran : {};
   return idx;
 }
 
@@ -201,6 +202,8 @@ export function validatePack(pack) {
     if (typeof d !== 'object') { errors.push(`${w}: "do" must be an object`); return; }
     const known = (list, key, what) => { if (d[key] !== undefined && !idx[list].has(d[key])) errors.push(`${w}: unknown ${what} "${d[key]}"`); };
     known('npcs', 'npc', 'npc');
+    known('npcs', 'approach', 'npc');
+    if (d.approach !== undefined && !scene.grid) warnings.push(`${w}: approach needs a map with a grid (without one the step just moves on)`);
     known('announcements', 'announce', 'announcement');
     known('achievements', 'achievement', 'achievement');
     known('lootBoxes', 'loot', 'loot box');
@@ -323,6 +326,49 @@ export function validatePack(pack) {
         if (g.perCrawler !== undefined && !(g.perCrawler > 0)) errors.push(`${w} encounter "${e.id}": perCrawler must be a positive number`);
       }
     }
+    // the veteran (veteran.js): beat.vet { say, lead } and scene.secrets [{ id, before, … }]
+    const line = (x) => typeof x === 'string' || (x && typeof x === 'object' && !Array.isArray(x) && Object.values(x).every((v) => typeof v === 'string'));
+    const checkLead = (lw, L) => {
+      if (!L || typeof L !== 'object') { errors.push(`${lw} must be an object`); return; }
+      for (const k of ['say', 'hint', 'line', 'act', 'button', 'title', 'find', 'miss', 'praise']) if (L[k] !== undefined && !line(L[k])) errors.push(`${lw}: ${k} must be text, or { crawlerId: text, "*": text }`);
+      if (!L.say && !L.hint) errors.push(`${lw} needs say (the veteran's beckon)`);
+      if (L.near !== undefined && !idx.npcs.has(L.near)) errors.push(`${lw}: near names unknown npc "${L.near}"`);
+      if (L.spot !== undefined) {
+        const g = gridOf(s);
+        if (!g) errors.push(`${lw}: spot needs the scene to have a grid`);
+        else if (!Array.isArray(L.spot) || !inBounds(g, { col: L.spot[0], row: L.spot[1] })) errors.push(`${lw}: spot ${JSON.stringify(L.spot)} is off the ${g.cols}×${g.rows} board`);
+      }
+      if (L.roll !== undefined && (!L.roll || typeof L.roll !== 'object' || (!L.roll.skill && !L.roll.stat && !L.roll.expr))) errors.push(`${lw}: roll needs a skill, stat or expr`);
+      if (L.roll?.stat !== undefined && !STAT_KEYS.includes(L.roll.stat)) errors.push(`${lw}: roll.stat "${L.roll.stat}" isn't a stat`);
+      for (const g of L.give || []) item(lw, g?.itemId);
+      if (L.loot !== undefined && !idx.lootBoxes.has(L.loot)) errors.push(`${lw}: unknown loot box "${L.loot}"`);
+      if (L.wait !== undefined && !(Number(L.wait) > 0)) errors.push(`${lw}: wait is a number of milliseconds`);
+      if (L.refill !== undefined && L.refill !== 'mana') errors.push(`${lw}: refill can only be "mana"`);
+      for (const g of L.give || []) if (typeof g?.qty === 'string') { try { parseDice(g.qty); } catch { errors.push(`${lw}: give qty "${g.qty}" isn't dice`); } }
+    };
+    (Array.isArray(s.beats) ? s.beats : []).forEach((b, i) => {
+      if (b?.vet === undefined) return;
+      const vw = `${w} step ${i + 1} vet`;
+      if (!b.vet || typeof b.vet !== 'object') { errors.push(`${vw} must be an object`); return; }
+      if (b.vet.say !== undefined && !line(b.vet.say)) errors.push(`${vw}: say must be text, or { crawlerId: text, "*": text }`);
+      if (b.vet.lead !== undefined) checkLead(`${vw}.lead`, b.vet.lead);
+    });
+    if (s.secrets !== undefined) {
+      if (!Array.isArray(s.secrets)) errors.push(`${w}: secrets must be a list`);
+      else {
+        const seen = new Set();
+        s.secrets.forEach((x, i) => {
+          const sw = `${w} secret ${x?.id ? `"${x.id}"` : i + 1}`;
+          if (!x?.id) errors.push(`${sw} has no id`);
+          else if (seen.has(x.id)) errors.push(`${w}: secret id "${x.id}" is used twice`);
+          else seen.add(x.id);
+          const n = (s.beats || []).length;
+          if (!Number.isInteger(x?.before) || x.before < 0 || x.before > n) errors.push(`${sw}: before must be a step number from 0 to ${n} (the steps count from 0; ${n} = after the last)`);
+          checkLead(sw, x);
+          if (x && !x.find) warnings.push(`${sw} has no find: nobody hears what was found`);
+        });
+      }
+    }
     for (const id of s.npcs || []) if (!idx.npcs.has(id)) errors.push(`${w}: unknown npc "${id}"`);
     if (s.grid) {
       const g = gridOf(s);
@@ -330,11 +376,26 @@ export function validatePack(pack) {
       else if (!g) errors.push(`${w}: grid needs type "hex" or "square" and a number of cols`);
       else {
         if (s.grid.board !== undefined && (typeof s.grid.board !== 'string' || !s.grid.board)) errors.push(`${w}: grid.board must be a name`);
+        if (s.grid.npcs !== undefined) {
+          if (!s.grid.npcs || typeof s.grid.npcs !== 'object' || Array.isArray(s.grid.npcs)) errors.push(`${w}: grid.npcs must be { "npc-id": [col, row] }`);
+          else for (const [id, p] of Object.entries(s.grid.npcs)) {
+            if (!idx.npcs.has(id)) errors.push(`${w}: grid.npcs names unknown npc "${id}"`);
+            if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${w}: grid.npcs.${id} cell ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);
+          }
+        }
         for (const key of ['party', 'foes']) {
           if (s.grid[key] !== undefined && !Array.isArray(s.grid[key])) errors.push(`${w}: grid.${key} must be a list of [col, row]`);
           for (const p of s.grid[key] || []) if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${w}: grid.${key} cell ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);
         }
       }
+    }
+  }
+  if (pack.veteran !== undefined) {
+    const v = pack.veteran;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) errors.push('veteran must be { hello, praise }');
+    else {
+      if (v.hello !== undefined && typeof v.hello !== 'string' && !(v.hello && typeof v.hello === 'object')) errors.push('veteran.hello must be text, or { crawlerId: text, "*": text }');
+      if (v.praise !== undefined && (!Array.isArray(v.praise) || v.praise.some((x) => typeof x !== 'string'))) errors.push('veteran.praise must be a list of lines');
     }
   }
   for (const a of pack.achievements || []) {

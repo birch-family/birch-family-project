@@ -25,6 +25,7 @@ import { STAT_NAMES } from './pack.js';
 import { readyState, restDecision, nudgeDue, ANSWER_GRACE_MS } from './group.js';
 import { roundRecap, fightRecap, momentCard } from './recap.js';
 import { companionAction, companionEvades, followMoves } from './companions.js';
+import { veteranMove } from './veteran.js';
 
 // How long autopilot waits on a player's move (Evade, a roll, their turn) before doing it for them.
 // 0 = no limit, the default: the game waits while the table talks it over and explores. The GM can
@@ -33,7 +34,7 @@ export const AUTOPILOT_WAIT = 0;
 export const WAIT_CHOICES = [0, 60000, 120000, 300000];
 // Slow on purpose: a table wants to watch each roll land and talk it over. Anything the players
 // need to take in (a story card, a reward, a round's recap) also waits for every phone's Ready.
-export const PACE = { quick: 1600, step: 2800, read: 3500, perChar: 50, announce: 5000, boss: 9000, decide: 3500, brisk: 1900, favor: 12000, help: 12000, land: 2200 };
+export const PACE = { walk: 900, quick: 1600, step: 2800, read: 3500, perChar: 50, announce: 5000, boss: 9000, decide: 3500, brisk: 1900, favor: 12000, help: 12000, land: 2200 };
 const D20_PURPOSES = new Set(['check', 'to-hit', 'evade']);
 
 const presentOf = (state) => Object.entries(state.crawlers).filter(([, c]) => !c.absent);
@@ -139,7 +140,8 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
   // ---- resting, and keeping the action moving
   const rest = restMove(state, idx, { act, hold, rng });
   if (rest) return rest;
-  const nd = !narrating && nudgeDue(state, idx, now);
+  // (not while the veteran is already showing them where to go)
+  const nd = !narrating && !state.veteran?.lead && nudgeDue(state, idx, now);
   if (nd && (nd.nudge.text || nd.nudge.npcId)) return act({ type: 'nudge', ...nd.nudge }, PACE.step, `Nudging the party: ${nd.why}`);
 
   // ---- the scene's checklist
@@ -424,6 +426,9 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
     // the timer is a guide: the break ends when everyone's back and taps Ready, not when it runs out
     return hold(state.timer?.endsAt > t0 ? 'Brain break (it ends when everyone taps Ready)' : 'Brain break is over: waiting for everyone to tap Ready', notReady);
   }
+  // the veteran's lines and leads come before the step they're about (veteran.js)
+  const vet = !p && veteranMove(state, idx, g?.current ? g.current.index : g?.count ?? 0, { now: t0, t0, onPhone, rollRequest, rng });
+  if (vet) return vet.acts ? { acts: vet.acts, at: vet.at, why: vet.why, ...(vet.waitingOn ? { waitingOn: vet.waitingOn } : {}) } : hold(vet.why, vet.waitingOn || []);
   if (!g?.current) {
     if (!next) return hold('The end of the adventure 🎉');
     if (g.breakMinutes) {
@@ -447,6 +452,14 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   const done = () => act([{ type: 'prompt-clear' }, tick], PACE.quick, `${step}: done`);
 
   if (auto.skip) return act(tick, PACE.quick, `${step}: GM housekeeping, skipped`);
+  if (d?.approach) {
+    // an NPC walks up to the party on the map, a cell at a time (the TV shows it); the step is done
+    // once they're side by side, whoever closed the gap (players can walk over to them too)
+    const who = idx.npcs.get(d.approach)?.name ?? 'Someone';
+    const gap = approachGap(state, idx, scene.id, d.approach);
+    if (gap > 1) return act({ type: 'npc-walk', sceneId: scene.id, npcId: d.approach }, gap === Infinity ? PACE.step : PACE.walk, `${step}: ${who} ${gap === Infinity ? 'appears' : 'walks up to the party'}`);
+    return act(tick, PACE.quick, `${step}: ${who} is with the party`);
+  }
   if (d?.narrate) {
     const ids = (Array.isArray(d.narrate) ? d.narrate : (scene.readAloud || []).map((_, n) => n)).filter((n) => scene.readAloud?.[n]);
     const paras = ids.map((n) => scene.readAloud[n]);
@@ -509,6 +522,21 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
 }
 
 /**
+ * How many cells between an NPC's token and the nearest crawler on a scene's map: Infinity if the
+ * NPC isn't on it yet, 0 if there's no map or no crawler on it (nothing to walk to).
+ */
+export function approachGap(state, idx, sceneId, npcId) {
+  const g = gridOf(idx.scenes.get(sceneId));
+  if (!g) return 0;
+  const board = state.board?.[boardKey(idx, sceneId)] || {};
+  const at = board[`n:${npcId}`];
+  const party = Object.entries(board).filter(([t]) => t.startsWith('c:') && state.crawlers[t.slice(2)] && !state.crawlers[t.slice(2)].absent).map(([, c]) => c);
+  if (!party.length) return 0;
+  if (!at) return Infinity;
+  return Math.min(...party.map((c) => distance(g, at, c)));
+}
+
+/**
  * Once a card's rolls are in: the story they unlock (auto.reveal [{ min, text }], by the best
  * total), the Ground so far (auto.showScore), and damage (auto.damage { expr, type?, label?,
  * on: 'all'|'fail'|'major', half?: 'success' }).
@@ -556,13 +584,14 @@ function lingerAfter(state, idx, scene, i, t0, carded = false) {
   return t0 + PACE.step;
 }
 
-const shortDo = (d, idx) => (d.npc ? `${idx.npcs.get(d.npc)?.name ?? 'someone'} speaks` : d.announce ? 'a System message' : d.fight ? 'the fight starts' : d.achievement ? `achievement: ${idx.achievements.get(d.achievement)?.title}` : d.loot ? `loot: ${idx.lootBoxes.get(d.loot)?.name}` : d.tv ? 'the TV' : d.bossIntro ? 'the boss arrives' : d.timer ? 'a timer' : d.rest ? 'a rest' : 'done');
+const shortDo = (d, idx) => (d.approach ? `${idx.npcs.get(d.approach)?.name ?? 'someone'} walks up` : d.npc ? `${idx.npcs.get(d.npc)?.name ?? 'someone'} speaks` : d.announce ? 'a System message' : d.fight ? 'the fight starts' : d.achievement ? `achievement: ${idx.achievements.get(d.achievement)?.title}` : d.loot ? `loot: ${idx.lootBoxes.get(d.loot)?.name}` : d.tv ? 'the TV' : d.bossIntro ? 'the boss arrives' : d.timer ? 'a timer' : d.rest ? 'a rest' : 'done');
 
 /** The reducer actions for a checklist step's or fight prompt's `do` (gm.js doNow, without dialogs). */
 export function doActions(d, state, idx, { sceneId = state.sceneId, ids = null } = {}) {
   const present = presentOf(state);
   const who = ids || present.map(([cid]) => cid);
   if (d.tv) return [{ type: 'tv', mode: d.tv }];
+  if (d.approach) return [{ type: 'npc-walk', sceneId, npcId: d.approach, arrive: true }];
   if (d.npc) {
     const line = typeof d.line === 'number' ? idx.npcs.get(d.npc)?.lines?.[d.line] ?? '' : d.line || '';
     return [{ type: 'table', mode: 'npc', npcId: d.npc, line }];

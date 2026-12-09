@@ -9,6 +9,13 @@ A game-master companion for tabletop RPG nights. The GM runs the game; the app r
 | **Table tablet** | `table.html` | What the party is facing: monsters with health bars whenever a fight is on, the story card, or the NPC who's talking. |
 | **Phones** | `play.html` | Each player's crawler: their turn, their spot on the map, dice, character sheet, gear, loot boxes, achievements. |
 
+**Screens stay on.** Every page (phones, TV, table, GM console) keeps its screen from dimming
+and locking while it's open (`src/awake.js`): the browser's Screen Wake Lock where it has one
+(the website is https, so that's most phones and tablets), asked for again whenever the page
+comes back to the front; otherwise a tiny silent looping video, as video players do, which starts on
+the first tap (party mode on plain `http://`, older phones). Switching apps or pressing the side
+button still locks a phone as usual.
+
 ## Three ways to run
 
 **Not public on the website.** On GitHub Pages a page only opens with a key: the GM console with
@@ -252,6 +259,17 @@ the GM window open (it does the work), switch autopilot on, and the table takes 
   Fights are sized for the whole party (everyone not 💤 sitting out), as the adventure expects.
   That's **solo mode**: open the GM console, turn on 🤖 Autopilot, pick one crawler on your phone,
   and the rest of the party plays itself. A player who steps away is played the same way.
+- **🎓 The veteran:** on the **Setup** tab the GM can make one companion the veteran: it plays
+  like someone with hundreds of tabletop games behind them, who spots this adventure's secrets by
+  the pattern ("a counter with the lights still on in a dead mall? Check behind it") and loves to roleplay (`src/veteran.js`). Under
+  autopilot, outside fights, it **leads by example**: before a step the pack marks, it says why
+  something's worth a look in the party chat (a bubble on the TV, a message on the phones), walks
+  over on the map (the spot glows), and waits. A player takes the lead with the phone's button
+  ("💬 Talk to Gary", "🔍 Search the counter") or by walking their token over; they roll
+  if it calls for a roll, and the veteran cheers them on. If nobody bites in 45 seconds it says it
+  plainer; 45 seconds after that it does it itself, in character. It also models the table talk:
+  it gives its own intro first and answers an NPC's question before the others. With nobody on a
+  phone it just does everything. A player can pick the veteran up at any time; it's then theirs.
 - **What it doesn't do:** judgement calls. A step with no player version in the pack is skipped
   (the GM console log says so), anything a player does that isn't an attack or a usable item is
   noted for the table to play out, and nothing improvised happens. Optional scenes marked
@@ -426,15 +444,24 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
   "npcs": [{ "id", "name", "portrait", "description", "lines": ["…"], "gmNotes": "…" }],
   "scenes": [{ "id", "title", "subtitle", "image", "map", "readAloud": ["…"], "gmNotes": ["…"], "npcs": ["npc-id"],
     "grid": { "type": "hex|square", "cols": 30, "width": 1920, "height": 1080, "feet": 5, "board": "shared-name",
-      "party": [[3, 15], [4, 15]], "foes": [[18, 4]] },
+      "party": [[3, 15], [4, 15]], "foes": [[18, 4]], "npcs": { "npc-id": [20, 9] } },
     "encounters": [{ "id", "label", "monsters": [{ "monsterId": "…", "count": 3 }, { "monsterId": "…", "perCrawler": 2 }],
       "guide": [{ "when": { "firstDown": true }, "text": "{killer} gets an achievement", "do": { "achievement": "id", "on": "killer" } }] }],
     "goal": "What this scene is for", "breakMinutes": 10, "next": "scene-id",   // next: null = the last scene
-    "beats": [{ "text": "Show the NPC", "tip": "…", "do": { "npc": "npc-id", "line": 0 }, "auto": { "text": "…" } }],
+    "beats": [{ "text": "Show the NPC", "tip": "…", "do": { "npc": "npc-id", "line": 0 }, "auto": { "text": "…" } }],   // do: { "approach": "npc-id" } walks them up on the map first
     "auto": { "skip": true },   // optional scene: autopilot passes over it
+    // the veteran (src/veteran.js): a beat's vet line and/or lead (the step waits for someone to do it)
+    //   beats[n].vet: { "say": "…", "lead": { "say": "beckon", "hint": "plainer", "line": "what it says doing it itself",
+    //                   "act": "checks the cart", "button": "🔍 Search", "near": "npc-id" | "spot": [col, row], "wait": 45000 } }
+    // and extras off the main path, found before step `before` (0-based; the step count = after the last):
+    "secrets": [{ "id": "…", "before": 2, "spot": [5, 5], "title": "🔍 …", "say": "…", "hint": "…", "line": "…", "act": "…", "button": "…",
+      "roll": { "skill": "Perception", "stat": "int", "difficulty": 12 }, "find": "what they found", "miss": "…",
+      "give": [{ "itemId": "…", "qty": "2d6" }], "loot": "loot-box-id", "refill": "mana" }],
+    // any veteran line can be { "crawler-id": "…", "*": "…" } to suit whoever the veteran is; "{name}" is its name
     "rest": { "allow": "safe|risky|no", "chance": 0.5, "ambush": "encounter-id", "say": "…", "npc": "npc-id", "line": "…" },
     "nudges": [{ "when": "quiet|wander|rest|any", "title": "🧭 It’s obvious that…", "text": "…", "npc": "npc-id", "line": "…" }],
     "tips": [{ "title": "GM Tip: …", "text": "…" }] }],
+  "veteran": { "hello": "how it introduces itself", "praise": ["when a player takes its lead", "…"] },
   "voices": { "narrator": { "voice": "algenib", "style": "how to say it" }, "system": {…}, "fight": {…}, "boss": {…},
     "npcs": { "npc-id": { "voice": "…", "style": "…" } } },
   "announcements": [{ "id", "title", "text" }],
@@ -534,6 +561,13 @@ and the TV shows them all where they stand, like a board game everyone is lookin
   "Party to the start" puts the crawlers on the scene's `party` cells. "Not on the map" lists the
   crawlers, the fight's mobs and the scene's NPCs that aren't placed yet: tap one, then tap the map.
   A selected crawler shows how far one Move reaches (its `move` in feet ÷ the grid's feet per cell).
+- **The game starting** (the TV leaving the lobby) and **every new scene** put the party on the
+  scene's map, on its `party` cells, so the TV shows where everyone stands from the first moment.
+- **An NPC walking up** (a step with `"do": { "approach": "npc-id" }`): they appear at the scene's
+  `grid.npcs` spot (`{ "npc-id": [col, row] }`; default: the far side of the map) and walk to the
+  party a cell at a time on the TV. Autopilot moves on once they're beside a crawler (or a player
+  walked over to them), so a conversation never starts out of nowhere. The GM's button does the
+  same walk.
 - **Starting a fight** puts the party (if they aren't on the map) on the `party` cells and the mobs on
   the `foes` cells (spreading to the nearest free cells), and the TV shows the board. Mob tokens
   leave when the fight ends; the crawlers stay. Monster `size` ("Huge (6)") sets how big a token is drawn.
@@ -561,7 +595,9 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/autopilot.js` | Autopilot: what a GM would do next (`nextMove`), who earned a reward, roll requests, the handoff note. Pure, tested. The GM console's loop does the moves. |
 | `src/advice.js` | The phone's hints: is this attack worth an Evade (in words; the Difficulty stays hidden), and which heal to suggest when hurt. Pure; tested. |
 | `src/companions.js` | Companions: what a crawler nobody picked does on its turn (heal, attack, Evade) and following the players on the map. Pure; tested. |
+| `src/veteran.js` | The 🎓 veteran companion: the lines it says and the leads it beckons the party to before a scene's steps, and the secrets it finds if nobody does. Pure; tested. |
 | `src/ui.js` | Small DOM helpers and the shared health bar. |
+| `src/awake.js` | Keeps every screen on while the game is open (Screen Wake Lock, or a silent looping video where there's none). |
 | `src/board.js` | Battle-map grid maths: hex/square cells, pixel ↔ cell, distance, free cells. Pure, tested. |
 | `src/boardview.js` | Draws a board with its tokens as one SVG (TV, GM, phones); drag and tap become cells. |
 | `src/dice.js` | Dice expressions, fair rolling, scoring real dice. |

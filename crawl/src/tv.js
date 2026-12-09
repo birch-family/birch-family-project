@@ -17,6 +17,7 @@ import { roomStatus, toneOf } from './status.js';
 import { tvStage } from './tvstage.js';
 
 startLog('tv');
+keepAwake(); // the screen stays on while the game is open (awake.js)
 
 const $ = (id) => document.getElementById(id);
 const tvEl = $('tv');
@@ -48,11 +49,28 @@ connect({
   role: 'tv',
   onMessage(msg) {
     if (msg.type === 'view') { view = msg.view; stage.setView(view); render(); noteShowing(); }
-    else if (msg.type === 'fx') for (const f of msg.fx) stage.handle(f);
+    else if (msg.type === 'fx') for (const f of msg.fx) { stage.handle(f); if (f.kind === 'chat') vetSays(f); }
     else if (msg.type === 'narration') onNarration(msg);
   },
   onStatus(s) { $('startNote').textContent = s === 'online' ? 'TV screen · connected' : 'TV screen · waiting for the GM…'; },
 });
+
+// ------------------------------------------------------------------ the veteran's chat bubble
+// What the veteran says (and what the crawler who follows its lead does) pops up bottom left for a
+// while; a long line stays longer. One timer, set per message.
+const vetEl = $('vetBubble');
+let vetHide = null;
+function vetSays(f) {
+  const v = view?.veteran;
+  const c = f.from ? view?.crawlers.find((x) => x.id === f.from) : null;
+  if (!c || (f.tone !== 'vet' && f.tone !== 'act')) return;
+  vetEl.className = `tv-vet${f.tone === 'act' ? ' act' : ''}`;
+  fill(vetEl, portrait(view.assetBase, c.portrait, c.name), h('div', null, h('div', { class: 'who' }, f.tone === 'vet' ? `🎓 ${c.name}${v?.crawlerId === c.id ? ' · the veteran' : ''}` : '🔍 Following the lead'), h('p', null, f.text)));
+  vetEl.hidden = false;
+  requestAnimationFrame(() => vetEl.classList.add('show'));
+  clearTimeout(vetHide);
+  vetHide = setTimeout(() => { vetEl.classList.remove('show'); setTimeout(() => { if (!vetEl.classList.contains('show')) vetEl.hidden = true; }, 500); }, Math.min(20000, 6000 + f.text.length * 60));
+}
 
 // ------------------------------------------------------------------ the narrator's chat bubble
 // The GM console's narrator sends each paragraph as it starts and where the voice is ("at"); the
@@ -148,9 +166,10 @@ const render = scheduler(() => {
   }
   const big = mode === 'map' || mode === 'fight';
   boardEl.hidden = !big;
-  if (big) boardView.update(view.board, scene.map, view.assetBase);
+  const hint = view.veteran?.lead?.spot || null; // where the veteran is beckoning (it pulses)
+  if (big) boardView.update(view.board, scene.map, view.assetBase, { hint });
   miniEl.hidden = !st.minimap;
-  if (st.minimap) miniView.update(view.board, scene.map, view.assetBase);
+  if (st.minimap) miniView.update(view.board, scene.map, view.assetBase, { hint });
   renderCast(st);
   preloadArt();
   titleEl.textContent = mode === 'lobby' ? view.packTitle : scene?.title || view.packTitle;
@@ -364,7 +383,6 @@ $('startBtn').addEventListener('click', async () => {
   keepAwake();
   try { await document.documentElement.requestFullscreen?.(); } catch { /* not allowed: fine */ }
 });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && startEl.hidden) keepAwake(); });
 
 createGamepadMenuNav({
   getItems: () => (startEl.hidden ? [] : [$('startBtn')]),

@@ -873,7 +873,13 @@
             9,
             3
           ]
-        ]
+        ],
+        "npcs": {
+          "gary": [
+            12,
+            2
+          ]
+        }
       },
       "goal": "A first fight that teaches Evade and attacking.",
       "beats": [
@@ -887,6 +893,16 @@
           "text": "Gary waves them over: show him on the table.",
           "do": {
             "npc": "gary"
+          },
+          "vet": {
+            "lead": {
+              "near": "gary",
+              "say": "A hot dog in a tie, waving at us like we owe him money? Every game I’ve ever played: the weird friendly one knows something. Somebody go say hi.",
+              "hint": "Seriously, walk over and talk to the hot dog. Friendly NPCs are free information. Tap 💬 on your phone.",
+              "line": "Evening, friend! Love the tie. Anything a crawler should know about this place?",
+              "act": "walks over to say hi to Gary",
+              "button": "💬 Talk to Gary"
+            }
           }
         },
         {
@@ -894,7 +910,10 @@
           "do": {
             "fight": "goblins"
           },
-          "tip": "No one saw it coming: the mobs act first."
+          "tip": "No one saw it coming: the mobs act first.",
+          "vet": {
+            "say": "Smell that? Fresh pretzels in a dead mall means somebody’s baking, and it isn’t us. Weapons out, backs to the wall."
+          }
         },
         {
           "text": "Anyone who ate something off the floor gets Snack Attack.",
@@ -940,6 +959,35 @@
           "npc": "gary",
           "line": "I can’t feel my legs, but I can feel the vibes.",
           "text": "Gary does not think now is the time to sit down."
+        }
+      ],
+      "secrets": [
+        {
+          "id": "pretzel-counter",
+          "before": 2,
+          "spot": [
+            3,
+            3
+          ],
+          "title": "🔍 Behind the pretzel counter",
+          "say": "Hold up. A counter with the lights still on, in a mall that’s been dead for years? Rule one of crawling: check behind the counter.",
+          "hint": "Behind the pretzel counter, I’m telling you. Somebody roll a Perception check. Tap 🔍 on your phone, or just walk over.",
+          "line": "Fine, I’ll look myself. Oh, I KNEW it.",
+          "act": "leans over the pretzel counter for a look",
+          "button": "🔍 Search the counter",
+          "roll": {
+            "skill": "Perception",
+            "stat": "int",
+            "difficulty": 10,
+            "label": "Perception: search the counter"
+          },
+          "find": "a sealed shaker of pretzel salt. Goblins can’t stand the stuff.",
+          "miss": "crumbs, a very old napkin, and a feeling of being watched.",
+          "give": [
+            {
+              "itemId": "pretzel-salt"
+            }
+          ]
         }
       ]
     },
@@ -1231,5 +1279,8 @@
         "At zero you're dying: someone has a few rounds to heal you."
       ]
     }
-  ]
+  ],
+  "veteran": {
+    "hello": "Alright, crawlers, stick with me. I’ve run more dungeons than I can count, and they all have tells. I’ll point, you poke."
+  }
 }

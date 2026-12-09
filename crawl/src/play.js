@@ -3,7 +3,7 @@
 
 import { connect, deviceId } from './net.js';
 import { STAT_NAMES } from './pack.js';
-import { h, btn, fill, portrait, healthBar, manaPips, scheduler, modText } from './ui.js';
+import { h, btn, fill, portrait, healthBar, manaPips, scheduler, modText, keepAwake } from './ui.js';
 import { createRollPad, prettyDice, autoRoll, setAutoRoll } from './rollpad.js';
 import { unlock, play } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
@@ -17,6 +17,7 @@ import { attackLook, skillIcon, STAT_ICON } from './icons.js';
 import { healHint } from './advice.js';
 
 startLog('play');
+keepAwake(); // the screen stays on while the game is open (awake.js)
 
 const $ = (id) => document.getElementById(id);
 const mainEl = $('main');
@@ -104,6 +105,12 @@ function onFx(f) {
   else if (f.kind === 'announce' && (f.nudge || /^⏳/.test(f.title))) { pop(f.title, '', f.text); play('ping'); }
   else if (f.kind === 'takeover-asked' && f.crawlerId === c.id) { tab = 'turn'; pop('📱 Another phone', `Someone wants to play ${f.name}`, 'Answer on your Turn tab.'); buzz([100, 50, 100]); render(); }
   else if (f.kind === 'gave' && f.toId === c.id) { pop('🤝 For you', f.item, `From ${f.from}. It’s in your Gear.`); play('loot'); }
+  else if (f.kind === 'chat' && f.tone === 'vet') {
+    // the lead card on the Turn tab already shows what it's beckoning at: no second copy on top
+    play('ping'); buzz([40]);
+    setTimeout(() => { if (!(tab === 'turn' && view?.veteran?.lead?.text === f.text)) pop(`🎓 ${f.name}`, '', f.text); }, 120);
+  }
+  else if (f.kind === 'chat' && f.tone === 'act' && f.from !== c.id) toast(`🔍 ${f.text}`);
   else if (f.kind === 'answer-changed') toast('✎ The answer to the card was changed');
   else if (f.kind === 'autopilot') { pop(f.on ? '🤖 Autopilot' : '🧑 The GM is back', f.on ? 'The game runs itself' : 'A person is running the game now', f.on ? 'Cards show up on your Turn tab. Take your time: it waits until everyone taps ✓ I’m ready.' : ''); }
 }
@@ -231,6 +238,7 @@ function mapTab(c) {
     target: t,
     focus: mapUi.whole || !focus ? null : focus,
     span: 11,
+    hint: view.veteran?.lead?.spot || null,
   });
   const unit = b.grid.type === 'hex' ? 'hex' : 'square';
   const units = (n) => `${n} ${unit}${n === 1 ? '' : unit === 'hex' ? 'es' : 's'}`;
@@ -306,6 +314,7 @@ function turnTab(c) {
   const out = [];
   if (view.prompt) out.push(promptCard(c));
   out.push(...groupCards(c));
+  if (!enc && view.veteran?.lead) out.push(vetCard(c, view.veteran));
   const due = myDeadline(c);
   if (due) out.push(h('p', { class: 'ap-line' }, countdownEl(due)));
   if (autoRoll()) out.push(autoRollChip());
@@ -436,6 +445,21 @@ const rollChoice = (v) => (v?.startsWith('skill:') ? { skill: v.slice(6) } : v?.
 
 // ---------------- the group: rest votes, resting, a takeover request, stepping away
 const countEl = (until) => h('span', { class: 'count-secs', 'data-until': String(until) }, String(secsLeft(until)));
+/** The veteran beckoning: what it said, and the button that takes its lead (or who already did). */
+function vetCard(c, v) {
+  const L = v.lead;
+  return h('div', { class: `card vet-card${L.by ? '' : ' attn'}` },
+    h('div', { class: 'row' }, portrait(view.assetBase, v.portrait, v.name), h('div', null, h('div', { class: 'muted small' }, `🎓 ${v.name} · the veteran`), L.title ? h('b', null, L.title) : null)),
+    h('p', { class: 'vet-says' }, `“${L.text}”`),
+    L.by
+      ? h('p', { class: 'muted' }, L.byId === c.id ? '🔍 You’re on it…' : `🔍 ${L.by} is on it…`)
+      : h('div', { class: 'row' },
+        btn(L.button, () => send({ type: 'vet-follow', key: L.key, crawlerId: c.id }).catch(() => {}), { class: 'primary big-btn', disabled: c.down }),
+        L.spot && view.board ? btn('🗺️ Show me', () => { tab = 'map'; window.scrollTo(0, 0); renderAll(); }, { class: 'ghost' }) : null),
+    !L.by ? h('p', { class: 'muted small' }, L.spot && view.board ? 'Tap the button, or walk your token over to the glowing spot on the map.' : 'Tap the button to follow their lead, or let them show you.') : null,
+  );
+}
+
 function groupCards(c) {
   const out = [];
   const t = (view.takeovers || []).find((x) => x.crawlerId === c.id);
@@ -590,6 +614,7 @@ function feedTab(c) {
   return [
     h('div', { class: 'card' }, h('h3', { class: 'display' }, `🏆 Your achievements (${c.achievements.length})`),
       c.achievements.length ? [...c.achievements].reverse().map((a) => h('div', { class: 'feed-item' }, h('b', null, a.title), a.text, a.reward ? h('div', { class: 'small', style: { color: 'var(--ok)' } }, `Reward: ${a.reward}`) : null)) : h('p', { class: 'muted' }, 'None yet. The audience is waiting.')),
+    view.chat?.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, '💬 Party chat'), [...view.chat].reverse().map((m) => h('div', { class: `feed-item chat-${m.tone}` }, m.tone === 'vet' ? h('b', null, `🎓 ${m.name}`) : null, m.text))) : null,
     view.feed.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, '📢 System messages'), [...view.feed].reverse().map((m) => h('div', { class: 'feed-item' }, h('b', null, m.title), m.text))) : null,
   ];
 }

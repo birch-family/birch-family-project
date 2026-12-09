@@ -12,6 +12,7 @@
 // Pack format (all optional):
 //   scene.goal   "What this scene is for" (one line)
 //   scene.beats  [{ text, tip?, do? }]   do: { narrate: true | [paragraph indexes] } · { npc, line? }
+//                · { approach: npcId } (on the map they appear at grid.npcs[npcId] and walk up to the party)
 //                · { announce: id } · { fight: encounterId, ambush? } · { achievement: id, pick? }
 //                · { loot: id, pick? } (everyone at the table, or pick: the GM ticks who)
 //                · { bossIntro: monsterId } · { timer: minutes, label? } · { tv: 'scene'|'map'|'lobby' }

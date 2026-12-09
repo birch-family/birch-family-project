@@ -10,6 +10,7 @@ import { gridOf, center, tokenScale, initials } from './board.js';
 import { playerDeadlines } from './autopilot.js';
 import { voters, readyState, describeRest, TAKEOVER_MS } from './group.js';
 import { evadeAdvice } from './advice.js';
+import { publicVeteran } from './veteran.js';
 
 const publicEffect = (e) => ({ id: e.id, name: e.name, kind: e.kind, text: e.text || '', rounds: e.rounds ?? null });
 
@@ -199,6 +200,9 @@ export function publicView(state, idx, pack) {
         intervening: !!r.intervening,
       })),
     feed: state.feed.slice(-10),
+    // the veteran companion (veteran.js) and the party chat it talks in
+    veteran: publicVeteran(state, idx),
+    chat: (state.chat || []).slice(-12).map((m) => ({ id: m.id, t: m.t, from: m.from, name: m.from ? idx.crawlers.get(m.from)?.name ?? '' : '', portrait: m.from ? idx.crawlers.get(m.from)?.portrait ?? '' : '', text: m.text, tone: m.tone })),
     // Autopilot (never its handoff notes: those are for the GM) and the card it puts up.
     autopilot: { on: !!state.autopilot?.on, deadlines: playerDeadlines(state) },
     prompt: publicPrompt(state, idx),

@@ -10,14 +10,14 @@
 
 import { indexPack, STAT_KEYS } from './pack.js';
 import { parseDice, scoreFaces, withMod, withAdvantage, doubleDice, hasD20 } from './dice.js';
-import { gridOf, inBounds, cellKey, placeMany, tokenScale } from './board.js';
+import { gridOf, inBounds, cellKey, placeMany, tokenScale, nearestFree, stepToward, besideNearest, distance } from './board.js';
 import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER, encounterSize } from './rules.js';
 import { voters, readyState, restPace, clockWarnings, REST_VOTE_MS, REST_COOLDOWN_MS } from './group.js';
 import { STORY_KINDS } from './recap.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
 export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'pass', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move', 'continue', 'answer',
-  'rest-propose', 'rest-vote', 'rest-cancel', 'rest-wake', 'away', 'give', 'takeover-answer']);
+  'rest-propose', 'rest-vote', 'rest-cancel', 'rest-wake', 'away', 'give', 'takeover-answer', 'vet-follow']);
 
 export const SAVE_VERSION = 2;
 const MAX_LOG = 60;
@@ -90,6 +90,11 @@ export function createGame(pack, { sheets = 'default' } = {}) {
     takeovers: {}, // crawlerId → { by, at }
     nudges: null, // { sceneId, n, at }
     wander: null, // { sceneId, n }: "Other" actions since the story last moved
+    // The veteran (veteran.js): a companion the GM marked 🎓 that leads by example. lead: what it
+    // is beckoning the party to right now; done: "sceneId/key" of every line said and lead taken.
+    veteran: null, // { crawlerId, lead: { id, sceneId, key, at, stage: 'open'|'hint', by, text, button, act, line, title } | null, done: [] }
+    // Party chat: the veteran's lines and what the crawlers did about them (newest last).
+    chat: [], // { id, t, from: crawlerId | null, text, tone: 'vet'|'act'|'find' }
     lastPlayerAt: 0,
     changedAt: 0,
   };
@@ -201,6 +206,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
   s.restVote ??= null;
   s.resting ??= null;
   s.takeovers ??= {};
+  s.veteran ??= null;
+  s.chat ??= [];
   if (by !== 'gm') {
     s.lastPlayerAt = now;
     // doing anything from a phone means you're back
@@ -365,6 +372,17 @@ export function reduce(prev, idx, action, now = Date.now()) {
       s.rolls = s.rolls.filter((r) => !drop.has(r.id));
     }
   }
+  /** A line in the party chat (the phones list it; the TV shows it in a bubble). */
+  function chat(from, text, tone) {
+    const m = { id: id('m'), t: now, from: from || null, text: String(text).slice(0, 400), tone };
+    s.chat = [...s.chat, m].slice(-20);
+    emit({ kind: 'chat', from: m.from, name: from ? crawlerDef(from)?.name : '', text: m.text, tone });
+  }
+  function vetMark(sceneId, key) {
+    if (!key) return;
+    const k = `${sceneId}/${key}`;
+    if (!s.veteran.done.includes(k)) s.veteran.done = [...s.veteran.done, k].slice(-300);
+  }
   const rollerName = (roll) => (roll.crawlerId ? crawlerDef(roll.crawlerId)?.name : roll.rollerName) || 'GM';
 
   /** What an announced d20 roll does. Called when the GM announces it (or closes its Intervene window). */
@@ -441,6 +459,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
         for (const other of Object.values(s.crawlers)) if (other.claimedBy === by) other.claimedBy = null;
         c.claimedBy = by;
         c.absent = false;
+        // a player picked the veteran up: it's theirs now, an ordinary crawler
+        if (s.veteran?.crawlerId === action.crawlerId) { s.veteran = null; log(`${crawlerDef(action.crawlerId).name} is a player's crawler now: no veteran`); }
         emit({ kind: 'joined', crawlerId: action.crawlerId, name: crawlerDef(action.crawlerId).name });
         log(`${crawlerDef(action.crawlerId).name} joined from a phone`);
         break;
@@ -531,12 +551,18 @@ export function reduce(prev, idx, action, now = Date.now()) {
         s.sceneId = action.sceneId;
         s.proposals = {};
         s.wander = null;
+        // a scene with a battle map: the party walks onto it (the TV shows where everyone is)
+        if (s.tv.mode !== 'lobby') placeTokens(s.sceneId, partyTokens(), (g) => g.party);
         // the last scene's NPC doesn't follow the party onto the table
         if (s.table.mode === 'npc') s.table = { mode: 'idle', npcId: null, line: '' };
+        // nor does whatever the veteran was beckoning at
+        if (s.veteran) s.veteran.lead = null;
         log(`Scene: ${idx.scenes.get(action.sceneId).title}`);
         break;
       case 'tv':
         s.tv = { mode: action.mode };
+        // off the lobby: the game starts, and the party stands on the scene's map (if it has one)
+        if (action.mode !== 'lobby') placeTokens(s.sceneId, partyTokens(), (g) => g.party);
         break;
       case 'table':
         s.table = { mode: action.mode, npcId: action.npcId ?? null, line: action.line ?? '' };
@@ -664,6 +690,66 @@ export function reduce(prev, idx, action, now = Date.now()) {
         log(`Nudge: ${title}${text ? ` (${text.slice(0, 60)})` : ''}`);
         break;
       }
+      // ------------------------------------------------------------------ the veteran (veteran.js)
+      case 'veteran-set': {
+        const cid = action.crawlerId || null;
+        if (!cid) { if (s.veteran) log(`${crawlerDef(s.veteran.crawlerId)?.name} is an ordinary companion again`); s.veteran = null; break; }
+        if (!live(cid)) return fail('no such crawler');
+        if (live(cid).claimedBy) return fail('a player has that crawler: pick a companion');
+        s.veteran = { crawlerId: cid, lead: null, done: s.veteran?.done || [] };
+        log(`🎓 ${crawlerDef(cid).name} is the veteran`);
+        const hello = String(action.text || '').trim();
+        if (hello) chat(cid, hello, 'vet');
+        break;
+      }
+      case 'vet-say': {
+        if (!s.veteran) return fail('no veteran');
+        const text = String(action.text || '').trim();
+        if (text) chat(s.veteran.crawlerId, text, 'vet');
+        if (action.key) vetMark(action.sceneId || s.sceneId, action.key);
+        break;
+      }
+      case 'vet-lead': {
+        if (!s.veteran) return fail('no veteran');
+        const str = (x, n) => String(x || '').trim().slice(0, n);
+        s.veteran.lead = { id: id('L'), sceneId: action.sceneId || s.sceneId, key: str(action.key, 80), at: now, stage: 'open', by: null, text: str(action.text, 400), button: str(action.button, 60) || 'Do it', act: str(action.act, 120), line: str(action.line, 400), title: str(action.title, 80) };
+        if (s.veteran.lead.text) chat(s.veteran.crawlerId, s.veteran.lead.text, 'vet');
+        break;
+      }
+      case 'vet-hint': {
+        const L = s.veteran?.lead;
+        if (!L || L.by) return fail('nothing to hint at');
+        L.stage = 'hint';
+        L.at = now;
+        const text = String(action.text || '').trim().slice(0, 400);
+        if (text) { L.text = text; chat(s.veteran.crawlerId, text, 'vet'); }
+        break;
+      }
+      case 'vet-follow': {
+        // a crawler takes the veteran's lead (a phone's button, walking over), or the veteran does it
+        const L = s.veteran?.lead;
+        if (!L || (action.key && action.key !== L.key)) return fail('that lead has gone');
+        if (L.by) return fail(`${crawlerDef(L.by)?.name ?? 'Someone'} is already on it`);
+        const cid = action.crawlerId;
+        if (!live(cid) || live(cid).absent || !owns(cid)) return fail('not your crawler');
+        if (live(cid).hp <= 0) return fail('You’re at 0 health');
+        L.by = cid;
+        L.at = now;
+        const vet = cid === s.veteran.crawlerId;
+        if (vet && L.line) chat(cid, L.line, 'vet');
+        else chat(cid, `${crawlerDef(cid).name} ${L.act || `goes for it: ${L.button}`}`, 'act');
+        log(`${crawlerDef(cid).name} takes the lead: ${L.button}`);
+        break;
+      }
+      case 'vet-done': {
+        if (!s.veteran) return fail('no veteran');
+        vetMark(action.sceneId || s.veteran.lead?.sceneId || s.sceneId, action.key || s.veteran.lead?.key);
+        s.veteran.lead = null;
+        const say = String(action.say || '').trim();
+        if (say) chat(s.veteran.crawlerId, say, 'vet');
+        break;
+      }
+
       case 'give': {
         const cid = action.crawlerId;
         const to = action.toId;
@@ -857,6 +943,32 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const sceneId = action.sceneId || s.sceneId;
         if (!sceneGrid(sceneId)) return fail('this scene has no battle map');
         placeTokens(sceneId, partyTokens(), (g) => g.party);
+        break;
+      }
+      case 'npc-walk': {
+        // an NPC comes up to the party on the map: appears at its grid.npcs spot (or the far side),
+        // then one cell nearer each time; arrive: straight to the nearest cell beside the party
+        const sceneId = action.sceneId || s.sceneId;
+        const g = sceneGrid(sceneId);
+        if (!g) return fail('this scene has no battle map');
+        if (!idx.npcs.has(action.npcId)) return fail('no such NPC');
+        const board = boardOf(sceneId);
+        const key = `n:${action.npcId}`;
+        const party = Object.entries(board).filter(([t]) => t.startsWith('c:') && live(t.slice(2)) && !live(t.slice(2)).absent).map(([, c]) => c);
+        const taken = new Set(Object.entries(board).filter(([t]) => t !== key).map(([, c]) => cellKey(c)));
+        if (!board[key]) {
+          const spot = idx.scenes.get(sceneId)?.grid?.npcs?.[action.npcId];
+          const far = party.length ? { col: party[0].col < g.cols / 2 ? g.cols - 1 : 0, row: party[0].row } : { col: g.cols - 1, row: Math.floor(g.rows / 2) };
+          const at = nearestFree(g, spot ? { col: spot[0], row: spot[1] } : far, taken);
+          if (!at) return fail('the board is full');
+          board[key] = at;
+          taken.add(cellKey(at));
+          if (!action.arrive) break;
+        }
+        if (!party.length) break;
+        const here = board[key];
+        const next = action.arrive ? besideNearest(g, here, party, taken) : stepToward(g, here, party, taken) || besideNearest(g, here, party, taken);
+        if (next && Math.min(...party.map((c) => distance(g, next, c))) < Math.min(...party.map((c) => distance(g, here, c)))) board[key] = next;
         break;
       }
       case 'clear-board':
@@ -1094,7 +1206,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const bonus = action.bonus && Number.isFinite(Number(action.bonus.value)) ? [{ by: 'gm', label: String(action.bonus.label || 'Help').slice(0, 60), value: Math.round(Number(action.bonus.value)) }] : [];
         const q = action.queueId ? s.queue.find((x) => x.id === action.queueId) : null;
         if (q) q.status = 'rolling';
-        requestRoll({ crawlerId: action.crawlerId || null, label: action.label || 'Roll', expr: action.expr, purpose: 'check', difficulty, queueId: q?.id ?? null, statCheck: !!action.statCheck, bonuses: bonus, promptId: s.prompt && (action.promptId === s.prompt.id || action.promptId === 'current') ? s.prompt.id : null }, { rollerCid: action.crawlerId && action.applyEffects !== false ? action.crawlerId : null, on: 'check', adv: action.adv });
+        requestRoll({ crawlerId: action.crawlerId || null, label: action.label || 'Roll', expr: action.expr, purpose: 'check', difficulty, queueId: q?.id ?? null, statCheck: !!action.statCheck, bonuses: bonus, promptId: s.prompt && (action.promptId === s.prompt.id || action.promptId === 'current') ? s.prompt.id : null, lead: action.lead ? String(action.lead) : null }, { rollerCid: action.crawlerId && action.applyEffects !== false ? action.crawlerId : null, on: 'check', adv: action.adv });
         break;
       }
       case 'roll-result': {
