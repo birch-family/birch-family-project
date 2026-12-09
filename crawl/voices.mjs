@@ -75,13 +75,13 @@ if (command === 'check') {
   const cacheFile = join(CONTENT, '.heard.json');
   const cache = existsSync(cacheFile) ? JSON.parse(readFileSync(cacheFile, 'utf8')) : {};
   const clips = plan.filter((c) => existsSync(join(audioDir, `${c.stem}.wav`)));
-  const sig = (c) => `${c.stem}:${statSync(join(audioDir, `${c.stem}.wav`)).size}`;
+  const sig = (c) => `${c.stem}:${statSync(join(audioDir, `${c.stem}.wav`)).size}:2`; // :2 = heard without name hints
   const fresh = clips.filter((c) => !cache[sig(c)]);
   console.log(`Listening to ${fresh.length} clip${fresh.length === 1 ? '' : 's'} (${clips.length - fresh.length} heard before; a long paragraph takes several seconds)…`);
   if (fresh.length) {
     const save = () => writeFileSync(cacheFile, JSON.stringify(cache));
     const files = fresh.map((c) => join(audioDir, `${c.stem}.wav`));
-    const heard = await hear(files, hintFor(fresh), (k, file, words) => {
+    const heard = await hear(files, (k, file, words) => {
       cache[sig(fresh[files.indexOf(file)])] = words;
       if (k % 10 === 0) { save(); console.log(`  ${k}/${fresh.length}`); }
     });
@@ -190,9 +190,9 @@ console.log(`Done: ${made} clip${made === 1 ? '' : 's'} from ${calls} request${c
 
 // Listening: crawl/tools/hear.py (faster-whisper, on this computer) says which words were spoken
 // and when. Null when it isn't installed: the caller falls back to pauses and lengths.
-async function hear(files, hint, progress = () => {}) {
+async function hear(files, progress = () => {}) {
   if (ears === false) return null;
-  const argv = [join(appDir, 'tools', 'hear.py'), ...files, ...(hint ? ['--hint', hint] : [])];
+  const argv = [join(appDir, 'tools', 'hear.py'), ...files];
   const got = new Map();
   const code = await new Promise((done) => {
     const p = spawn(process.env.PYTHON || 'python3', argv, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -223,14 +223,8 @@ async function hearWav(wav, batch) {
   try {
     const f = join(dir, 'batch.wav');
     writeFileSync(f, wav);
-    return (await hear([f], hintFor(batch)))?.[0] || null;
+    return (await hear([f]))?.[0] || null;
   } finally { rmSync(dir, { recursive: true, force: true }); }
-}
-// names the listener should expect (capitalised words not starting a sentence), so it spells them
-function hintFor(clips) {
-  const names = new Set();
-  for (const c of clips) for (const m of c.text.matchAll(/(?<![.!?]\s|^)\b[A-Z][a-z]{2,}\b/g)) names.add(m[0]);
-  return [...names].slice(0, 40).join(' ');
 }
 
 async function speak(c) {

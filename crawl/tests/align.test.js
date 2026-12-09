@@ -65,3 +65,11 @@ test('cutting at given times keeps each line and drops the silence around the ba
   assert.ok(Math.abs(tight[0] - 1.6) < 0.03, `a cut with no pause adds no padding past it ${tight[0]}`);
   assert.equal(cutAt(data, 24000, []).length, 1, 'no cuts: one clip, trimmed');
 });
+
+test('a word written as two (or two as one), "vs" and close spellings still match', () => {
+  const [a] = alignLines(['The saferoom is right there! Climbing vs 17.'], spoken('The safe room is right there! Climbing versus seventeen.', 0));
+  assert.equal(a.errors, 0);
+  const [b] = alignLines(['Keep the safe room close.'], spoken('Keep the saferoom close.', 0));
+  assert.equal(b.errors, 0);
+  assert.ok(sameWord('residents', 'residence'));
+});

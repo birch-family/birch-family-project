@@ -15,7 +15,7 @@ export function tokens(text) {
     .replace(/'/g, '')
     .split(/\s+/)
     .filter(Boolean)
-    .map((w) => (/^\d+$/.test(w) && Number(w) <= 20 ? NUMBERS[Number(w)] : w));
+    .map((w) => (/^\d+$/.test(w) && Number(w) <= 20 ? NUMBERS[Number(w)] : w === 'vs' ? 'versus' : w));
 }
 
 function editDistance(a, b) {
@@ -28,8 +28,11 @@ function editDistance(a, b) {
   return row[b.length];
 }
 
-/** Same word, allowing a listener’s spelling of a longer word or name ("Marigold" / "Marigald"): one letter in five may differ. */
-export const sameWord = (a, b) => a === b || (Math.min(a.length, b.length) >= 5 && editDistance(a, b) <= Math.floor(Math.max(a.length, b.length) / 5));
+/**
+ * Same word, allowing a listener’s spelling of a longer word or name ("Marigold" / "Marigald",
+ * "residents" / "residence"): one letter in four may differ, in words of five letters or more.
+ */
+export const sameWord = (a, b) => a === b || (Math.min(a.length, b.length) >= 5 && editDistance(a, b) <= Math.max(1, Math.floor(Math.max(a.length, b.length) / 4)));
 
 /**
  * Which heard words belong to which line. `lines`: the texts in the order read; `words`:
@@ -56,10 +59,13 @@ export function alignLines(lines, words) {
     return r;
   });
   for (let j = 0; j <= m; j += 1) cost[0][j] = j;
+  // one word written as two ("saferoom" heard as "safe room"), or two as one, is still right
+  const split = (i, j) => i >= 1 && j >= 2 && sameWord(exp[i - 1].w, got[j - 2].w + got[j - 1].w);
+  const joined = (i, j) => i >= 2 && j >= 1 && exp[i - 2].li === exp[i - 1].li && sameWord(exp[i - 2].w + exp[i - 1].w, got[j - 1].w);
   for (let i = 1; i <= n; i += 1) {
     for (let j = 1; j <= m; j += 1) {
       const sub = cost[i - 1][j - 1] + (sameWord(exp[i - 1].w, got[j - 1].w) ? 0 : 1);
-      cost[i][j] = Math.min(sub, cost[i - 1][j] + 1, cost[i][j - 1] + 1);
+      cost[i][j] = Math.min(sub, cost[i - 1][j] + 1, cost[i][j - 1] + 1, split(i, j) ? cost[i - 1][j - 2] : Infinity, joined(i, j) ? cost[i - 2][j - 1] : Infinity);
     }
   }
   const errors = lines.map(() => 0);
@@ -71,6 +77,13 @@ export function alignLines(lines, words) {
       if (!sameWord(exp[i - 1].w, got[j - 1].w)) errors[exp[i - 1].li] += 1;
       owner[j - 1] = exp[i - 1].li;
       i -= 1; j -= 1;
+    } else if (split(i, j) && cost[i][j] === cost[i - 1][j - 2]) {
+      owner[j - 1] = exp[i - 1].li;
+      owner[j - 2] = exp[i - 1].li;
+      i -= 1; j -= 2;
+    } else if (joined(i, j) && cost[i][j] === cost[i - 2][j - 1]) {
+      owner[j - 1] = exp[i - 1].li;
+      i -= 2; j -= 1;
     } else if (i > 0 && cost[i][j] === cost[i - 1][j] + 1) {
       errors[exp[i - 1].li] += 1; // a script word nobody said
       i -= 1;
