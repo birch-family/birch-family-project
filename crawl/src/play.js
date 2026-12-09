@@ -104,7 +104,7 @@ function renderTop(c) {
   }
   fill(topEl,
     portrait(view.assetBase, c.portrait, c.name),
-    h('div', { class: 'who' }, h('b', null, c.name), h('div', { class: 'row' }, healthBar(c.maxHp ? c.hp / c.maxHp : 0, c.boxes, 'Your health'), h('span', { class: 'small' }, `${c.hp}/${c.maxHp}`), manaPips(c.mana, c.maxMana), view.encounter ? actionPips(c.actions) : null)),
+    h('div', { class: 'who' }, h('b', null, c.name), h('div', { class: 'row' }, healthBar({ hp: c.hp, max: c.maxHp, label: 'Your health' }), manaPips(c.mana, c.maxMana), view.encounter ? actionPips(c.actions) : null)),
     h('span', { class: `status-dot${online ? ' online' : ''}`, id: 'dot', title: online ? 'Connected' : 'Reconnecting' }),
   );
 }
@@ -282,7 +282,7 @@ function turnTab(c) {
   if (builder.kind === 'attack') {
     out.push(h('div', { class: 'opt-list' }, h('b', null, '1. With what?'), c.attacks.map((a) => btn([h('span', { style: { flex: '1' } }, h('b', null, a.name), h('div', { class: 'muted small' }, `To hit ${prettyDice(a.toHit)} · Damage ${prettyDice(a.damage)}`))], () => { builder.attack = a.index; render(); }, { class: `opt${builder.attack === a.index ? ' chosen' : ''}`, 'aria-pressed': String(builder.attack === a.index) }))));
     if (builder.attack !== null) {
-      out.push(h('div', { class: 'opt-list' }, h('b', null, '2. At who?'), foes.map((m) => btn([portrait(view.assetBase, m.portrait, m.name), h('span', { style: { flex: '1' } }, h('b', null, m.name), h('div', null, healthBar(m.hpPct, m.boxes, `${m.name} health`)))], () => { builder.targetId = m.id; render(); }, { class: `opt${builder.targetId === m.id ? ' chosen' : ''}`, 'aria-pressed': String(builder.targetId === m.id) }))));
+      out.push(h('div', { class: 'opt-list' }, h('b', null, '2. At who?'), foes.map((m) => btn([portrait(view.assetBase, m.portrait, m.name), h('span', { style: { flex: '1' } }, h('b', null, m.name), h('div', null, healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` })))], () => { builder.targetId = m.id; render(); }, { class: `opt${builder.targetId === m.id ? ' chosen' : ''}`, 'aria-pressed': String(builder.targetId === m.id) }))));
     }
     out.push(sendBtn(builder.attack !== null && builder.targetId, () => ({ kind: 'attack', attack: builder.attack, targetId: builder.targetId })));
   } else if (builder.kind === 'item') {

@@ -499,7 +499,7 @@ test('battle map: in a fight a phone moves straight away, unless the GM wants to
 test('battle map: scenes that name the same board share token positions', () => {
   const p2 = structuredClone(pack);
   const fc = p2.scenes.find((x) => x.id === 'food-court');
-  p2.scenes.push({ ...structuredClone(fc), id: 'food-court-later', title: 'Later', encounters: [] });
+  p2.scenes.push({ ...structuredClone(fc), id: 'food-court-later', title: 'Later', encounters: [], beats: [] });
   fc.grid.board = 'court';
   p2.scenes.at(-1).grid.board = 'court';
   const i2 = indexPack(p2);
@@ -514,4 +514,25 @@ test('battle map: scenes that name the same board share token positions', () => 
   assert.equal(publicView(s, i2, p2).board.tokens.find((t) => t.id === 'c:rosa').col, 9);
   p2.scenes.at(-1).grid.party = [[99, 0]];
   assert.match(validatePack(p2).errors.join(' '), /off the 16×10 board/);
+});
+
+test('an achievement can carry its reward: AI Favor and a loot box', () => {
+  const p = structuredClone(pack);
+  p.achievements[0].favor = 1;
+  p.achievements[0].lootBoxId = p.lootBoxes[0].id;
+  assert.deepEqual(validatePack(p).errors, []);
+  const i2 = indexPack(p);
+  const s = createGame(p);
+  const before = s.crawlers.rosa.favor;
+  const r = reduce(s, i2, { type: 'award-achievement', crawlerIds: ['rosa'], achievementId: p.achievements[0].id }, 1000);
+  assert.equal(r.error, undefined);
+  assert.equal(r.state.crawlers.rosa.favor, before + 1);
+  assert.deepEqual(r.state.crawlers.rosa.pendingLoot.map((x) => x.lootBoxId), [p.lootBoxes[0].id]);
+  assert.equal(r.state.crawlers.theo.pendingLoot.length, 0);
+  // a plain achievement gives only the title
+  const r2 = reduce(s, idx, { type: 'award-achievement', crawlerIds: ['rosa'], achievementId: pack.achievements[0].id }, 1000);
+  assert.equal(r2.state.crawlers.rosa.favor, before);
+  assert.equal(r2.state.crawlers.rosa.pendingLoot.length, 0);
+  p.achievements[1].lootBoxId = 'nope';
+  assert.ok(validatePack(p).errors.some((e) => e.includes('unknown loot box "nope"')));
 });

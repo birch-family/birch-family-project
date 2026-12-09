@@ -678,7 +678,42 @@
         "Give each crawler one starting item and send everyone toward the food court."
       ],
       "npcs": [],
-      "encounters": []
+      "encounters": [],
+      "goal": "Everyone knows who they play, and the party heads for the food court.",
+      "beats": [
+        {
+          "text": "Put the scene on the TV.",
+          "do": {
+            "tv": "scene"
+          }
+        },
+        {
+          "text": "Read the opening aloud.",
+          "do": {
+            "narrate": true
+          }
+        },
+        {
+          "text": "Each player introduces their crawler in a sentence or two.",
+          "tip": "Keep it short: a name, what they did before, one thing they carry."
+        },
+        {
+          "text": "Send the welcome message to the TV.",
+          "do": {
+            "announce": "welcome"
+          }
+        },
+        {
+          "text": "Point everyone toward the food court."
+        }
+      ],
+      "tips": [
+        {
+          "title": "Keep it moving",
+          "text": "If the table stalls, have the mall speakers make the decision for them: “Orientation begins in two minutes. Latecomers will be recycled.”"
+        }
+      ],
+      "breakMinutes": 0
     },
     {
       "id": "food-court",
@@ -705,6 +740,24 @@
             {
               "monsterId": "pretzel-goblin",
               "count": 3
+            }
+          ],
+          "guide": [
+            {
+              "when": {
+                "firstDown": true
+              },
+              "text": "First goblin down! It drops a pretzel on {killer}: give them First Blood.",
+              "do": {
+                "achievement": "first-blood",
+                "on": "killer"
+              }
+            },
+            {
+              "when": {
+                "fromRound": 3
+              },
+              "text": "Round {round}: if the goblins are losing, the last one runs for the pizza place. End the fight when it does."
             }
           ]
         },
@@ -734,8 +787,94 @@
           ]
         }
       ],
-      "grid": { "type": "hex", "cols": 16, "width": 1600, "height": 900,
-        "party": [[1, 7], [2, 7], [1, 8], [2, 8]], "foes": [[7, 1], [8, 1], [7, 2], [8, 2], [6, 3], [9, 3]] }
+      "grid": {
+        "type": "hex",
+        "cols": 16,
+        "width": 1600,
+        "height": 900,
+        "party": [
+          [
+            1,
+            7
+          ],
+          [
+            2,
+            7
+          ],
+          [
+            1,
+            8
+          ],
+          [
+            2,
+            8
+          ]
+        ],
+        "foes": [
+          [
+            7,
+            1
+          ],
+          [
+            8,
+            1
+          ],
+          [
+            7,
+            2
+          ],
+          [
+            8,
+            2
+          ],
+          [
+            6,
+            3
+          ],
+          [
+            9,
+            3
+          ]
+        ]
+      },
+      "goal": "A first fight that teaches Evade and attacking.",
+      "beats": [
+        {
+          "text": "Read the food court aloud.",
+          "do": {
+            "narrate": true
+          }
+        },
+        {
+          "text": "Gary waves them over: show him on the table.",
+          "do": {
+            "npc": "gary"
+          }
+        },
+        {
+          "text": "Start the fight with the goblins.",
+          "do": {
+            "fight": "goblins"
+          },
+          "tip": "No one saw it coming: the mobs act first."
+        },
+        {
+          "text": "Give First Blood to whoever landed the first hit."
+        },
+        {
+          "text": "Everyone who survived gets a snack box.",
+          "do": {
+            "loot": "bronze-snack"
+          }
+        }
+      ],
+      "tips": [
+        {
+          "title": "Teach one thing at a time",
+          "text": "In round 1 only explain Evade. In round 2 explain attacks. Players learn faster by doing than by listening."
+        }
+      ],
+      "breakMinutes": 5
     },
     {
       "id": "boss",
@@ -760,7 +899,41 @@
             }
           ]
         }
-      ]
+      ],
+      "goal": "The big finish: beat the Escalator King.",
+      "beats": [
+        {
+          "text": "Read the escalator aloud.",
+          "do": {
+            "narrate": true
+          }
+        },
+        {
+          "text": "Play the Boss intro on the TV.",
+          "do": {
+            "bossIntro": "escalator-king"
+          }
+        },
+        {
+          "text": "Start the boss fight.",
+          "do": {
+            "fight": "king"
+          }
+        },
+        {
+          "text": "Announce the win.",
+          "do": {
+            "announce": "boss-down"
+          }
+        },
+        {
+          "text": "Give each crawler the Gold box.",
+          "do": {
+            "loot": "gold-boss"
+          }
+        }
+      ],
+      "next": null
     }
   ],
   "announcements": [

@@ -151,7 +151,7 @@ const render = scheduler(() => {
       portrait(view.assetBase, c.portrait, c.name),
       h('div', { class: 'info' },
         h('b', null, c.name),
-        healthBar(c.maxHp ? c.hp / c.maxHp : 0, c.boxes, `${c.name} health`),
+        healthBar({ hp: c.hp, max: c.maxHp, label: `${c.name} health` }),
         h('div', { class: 'meta' }, manaPips(c.mana, c.maxMana), enc ? h('span', { class: 'acts' }, '●'.repeat(c.actions)) : null, ' ', c.claimed ? '' : mode === 'lobby' ? 'not joined yet' : '', c.down ? (c.dying ? ` ☠ dying: ${c.dying}` : ' ☠') : '', c.effects.length ? ` ${c.effects.map((e) => `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}`).join(' ')}` : '')),
     );
     cards.set(`c:${c.id}`, el);

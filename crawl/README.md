@@ -137,13 +137,34 @@ natural 1, once per check). After a failed check is announced, any other player 
 **Intervene** (+1d6, costs an action) before the GM closes it. Advantage rolls 2d20 and keeps the
 higher one; Disadvantage keeps the lower one. The roll pad shows both dice and dims the one it dropped.
 
-Health is a bar of slots. Damage is spent in whole slots, and whatever is left over is lost. A
+Health is a bar of slots. Damage is spent in whole slots, and whatever is left over is lost. Every
+screen draws it as one filled bar (red to green) with the numbers on it: `23 / 40` for crawlers, a
+percentage for monsters (players never see a monster's hit points). A
 crawler at 0 is Dying, with a few rounds for someone to heal them. Injuries from bad Evades land
 when the fight ends and clear with rest (Show tab: short, long and full-day rests, plus the floor
 clock).
 
 **The GM approves every result.** The app does the arithmetic and the GM makes the call; every
 number can be overridden.
+
+## The GM coach
+
+The console is built for a first-time GM. It always says what to do next.
+
+- **Scene tab, "What to do now":** the scene's goal, then one step at a time (the pack's `beats`).
+  Each step has the button that does it (show an NPC line, start the fight, open a loot box, award an
+  achievement, start a timer…) and **✓ Done**. The whole checklist folds out below. When every step
+  is done it offers the break the book suggests and **▶ Go to next**.
+- **GM tips:** the pack's `tips` show as brown boxes under the steps, like the tip boxes in a printed
+  adventure.
+- **Live panel (right):** the current step and its button, so the GM can run a scene from there.
+- **In a fight:** the Fight tab and the live panel list what this step needs: who hasn't declared,
+  who still has to Evade, hits to roll, actions left, Dying crawlers, and every mob down ("End the
+  fight"). The encounter's own prompts (`guide`) appear on the round, the first kill or a big hit.
+  It warns when some crawlers have no phone, because fights are sized by crawlers on phones.
+
+**Crawler sheets (Setup tab):** a pack can carry other versions of the crawlers (`sheetSets`), for
+example Level 1 sheets. The adventure's own sheets are the default. Switching starts the game over.
 
 ## Content pack format (`pack.json`, format `crawl-pack/1`)
 
@@ -154,6 +175,8 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
 ```jsonc
 {
   "format": "crawl-pack/1", "id": "unique-id", "title": "Shown on the TV",
+  "sheetsLabel": "Name of the default crawler sheets", "sheetsNote": "…", "startFloor": 2,
+  "sheetSets": [{ "id": "level-1", "label": "Level 1 sheets", "note": "…", "crawlers": [ /* same shape as crawlers, same ids */ ] }],
   "rules": { "statMods": true, "healthSlotIsConMod": true, "degreeNames": { "crit": "…", "amazing": "…" },
              "difficultyBase": 10, "bigMargin": 10, "nearMiss": 2, "mobAdvantage": 5, "actionsPerRound": 2,
              "surpriseActions": 1, "intervene": "1d6", "dayHours": 30, "floorHours": { "1": 150 },
@@ -177,13 +200,17 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
   "scenes": [{ "id", "title", "subtitle", "image", "map", "readAloud": ["…"], "gmNotes": ["…"], "npcs": ["npc-id"],
     "grid": { "type": "hex|square", "cols": 30, "width": 1920, "height": 1080, "feet": 5, "board": "shared-name",
       "party": [[3, 15], [4, 15]], "foes": [[18, 4]] },
-    "encounters": [{ "id", "label", "monsters": [{ "monsterId": "…", "count": 3 }, { "monsterId": "…", "perCrawler": 2 }] }] }],
+    "encounters": [{ "id", "label", "monsters": [{ "monsterId": "…", "count": 3 }, { "monsterId": "…", "perCrawler": 2 }],
+      "guide": [{ "when": { "firstDown": true }, "text": "{killer} gets an achievement", "do": { "achievement": "id", "on": "killer" } }] }],
+    "goal": "What this scene is for", "breakMinutes": 10, "next": "scene-id",   // next: null = the last scene
+    "beats": [{ "text": "Show the NPC", "tip": "…", "do": { "npc": "npc-id", "line": 0 } }],
+    "tips": [{ "title": "GM Tip: …", "text": "…" }] }],
   "announcements": [{ "id", "title", "text" }],
-  "achievements": [{ "id", "title", "text", "reward" }],
+  "achievements": [{ "id", "title", "text", "reward", "favor": 1, "lootBoxId": "box-id" }],   // favor and lootBoxId are given when awarded
   "lootBoxes": [{ "id", "name", "tier": "bronze", "items": [{ "itemId": "…", "qty": 1 }] }],
   "effects": [{ "id", "name", "kind": "debuff|buff", "text", "penalty": -1, "adv": "adv|dis", "on": "attack",
     "once": true, "rounds": 2, "roundDamage": "1d6+F", "stackable": false, "endsOn": "combat|short|long|full",
-    "worse": "effect-id" }],
+    "worse": "effect-id", "fightWarning": "Every mob goes after {who} this round." }],
   "reference": [{ "id", "title", "audience": "all|gm", "body": ["…"] }]
 }
 ```
@@ -200,6 +227,13 @@ marked absent (or every non-absent crawler if nobody has joined yet), multiplies
 adds `count` if both are given. Each crawler's `skills` show on their phone's sheet with the total to
 add to a d20; the GM's "Ask for a roll" has a Skill picker that fills in the same roll. `notes` show
 as fold-out cards on the sheet. A mana pool bigger than 10 shows as a number, not pips.
+
+A beat's or guide prompt's `do` is one of: `narrate` (`true` or read-aloud indexes), `npc` + `line`, `announce`,
+`fight` (+ `ambush`), `achievement` or `loot` (+ `pick` to choose crawlers), `bossIntro`, `timer` (minutes) +
+`label`, `tv` (`lobby|scene|map`), `rest`, `scene`, or `sitOut: "unclaimed"`. Encounter
+`guide` prompts take `when` keys `round`, `fromRound`, `downs`, `firstDown`, `bigHitOn` (a monster
+id: a Critical or Amazing hit on it) and `phase`; text can use `{killer}`, `{by}` and `{round}`,
+and `do` can also be `effect` + `on`, or `endFight`. The full list is at the top of `src/guide.js`.
 
 A scene's `map` shows on the TV when the GM presses "Map on TV". In map mode the title shrinks and the
 map is fitted into the band between it and the party, so no square or hex at the map's edge is hidden
@@ -236,7 +270,9 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | --- | --- |
 | `src/state.js` | The game state and every change to it (`reduce`). Pure, tested. Phones can only send `PLAYER_TYPES` and only for their own crawler. |
 | `src/view.js` | `publicView()`: the only thing non-GM screens receive. |
-| `src/pack.js` | Content-pack validation and look-ups. |
+| `src/pack.js` | Content-pack validation, look-ups and crawler sheet sets. Tested. |
+| `src/guide.js` | The GM coach: a scene's next step and checklist, and what the current fight step needs. Pure, tested. |
+| `src/ui.js` | Small DOM helpers and the shared health bar. |
 | `src/board.js` | Battle-map grid maths: hex/square cells, pixel ↔ cell, distance, free cells. Pure, tested. |
 | `src/boardview.js` | Draws a board with its tokens as one SVG (TV, GM, phones); drag and tap become cells. |
 | `src/dice.js` | Dice expressions, fair rolling, scoring real dice. |

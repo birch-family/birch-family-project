@@ -54,6 +54,30 @@ export const DEFAULT_EFFECTS = [
 
 const LISTS = ['crawlers', 'items', 'monsters', 'npcs', 'scenes', 'announcements', 'achievements', 'lootBoxes', 'effects', 'reference'];
 
+/** The pack's own crawler sheets, as a sheet-set id. */
+export const DEFAULT_SHEETS = 'default';
+
+/**
+ * The sheet sets a GM can pick from: the pack's own crawlers first, then any "sheetSets"
+ * (for example the same crawlers at Level 1). [{ id, label, note }]
+ */
+export function sheetSetsOf(pack) {
+  const own = { id: DEFAULT_SHEETS, label: pack?.sheetsLabel || 'The adventure’s sheets', note: pack?.sheetsNote || '' };
+  return [own, ...(Array.isArray(pack?.sheetSets) ? pack.sheetSets : []).filter((s) => s?.id && s.id !== DEFAULT_SHEETS).map((s) => ({ id: s.id, label: s.label || s.id, note: s.note || '' }))];
+}
+
+/**
+ * The pack with one sheet set's crawlers in place of its own (same ids, same order; a crawler
+ * the set doesn't cover keeps its own sheet). The dungeon floor stays the adventure's: Level 1
+ * sheets on the Second Floor are still on the Second Floor. Unknown ids give the pack unchanged.
+ */
+export function applySheetSet(pack, setId) {
+  const set = setId && setId !== DEFAULT_SHEETS ? (pack.sheetSets || []).find((s) => s.id === setId) : null;
+  if (!set) return pack;
+  const swap = new Map((set.crawlers || []).map((c) => [c.id, c]));
+  return { ...pack, startFloor: pack.startFloor ?? pack.crawlers[0]?.floor, crawlers: pack.crawlers.map((c) => swap.get(c.id) || c) };
+}
+
 /** Look-up tables by id for every list in the pack, plus merged rules and loot tiers. */
 export function indexPack(pack) {
   const byId = (list) => new Map((list || []).map((x) => [x.id, x]));
@@ -105,8 +129,22 @@ export function validatePack(pack) {
   };
   const statTable = Array.isArray(idx.rules.statMods) ? idx.rules.statMods : idx.rules.statMods === true ? DEFAULT_STAT_MODS : null;
 
-  for (const c of pack.crawlers) {
-    const w = `crawler "${c.id}"`;
+  const crawlerIds = new Set(pack.crawlers.map((c) => c.id));
+  if (pack.sheetSets !== undefined && !Array.isArray(pack.sheetSets)) errors.push('sheetSets must be a list');
+  const sets = Array.isArray(pack.sheetSets) ? pack.sheetSets : [];
+  // the pack's own sheets and every alternate sheet get the same checks
+  const everyCrawler = pack.crawlers.map((c) => [c, `crawler "${c.id}"`]);
+  for (const [i, set] of sets.entries()) {
+    const w = `sheet set "${set?.id ?? i + 1}"`;
+    if (!set?.id || set.id === DEFAULT_SHEETS) { errors.push(`${w} needs an id (not "${DEFAULT_SHEETS}")`); continue; }
+    if (!set.label) errors.push(`${w} needs a label`);
+    if (!Array.isArray(set.crawlers)) { errors.push(`${w}: crawlers must be a list`); continue; }
+    for (const c of set.crawlers) {
+      if (!crawlerIds.has(c?.id)) errors.push(`${w}: crawler "${c?.id}" isn't one of the pack's crawlers (a sheet set swaps sheets, it can't add people)`);
+      else everyCrawler.push([c, `${w} crawler "${c.id}"`]);
+    }
+  }
+  for (const [c, w] of everyCrawler) {
     if (!c.name) errors.push(`${w} has no name`);
     slots(w, c.health);
     for (const k of STAT_KEYS) {
@@ -150,11 +188,39 @@ export function validatePack(pack) {
     if (!r.title) errors.push(`reference "${r.id}" has no title`);
     if (!Array.isArray(r.body)) errors.push(`reference "${r.id}": body must be a list of paragraphs`);
   }
+  // A checklist step's or fight prompt's button must point at things the pack has (guide.js).
+  const checkDo = (w, d, scene) => {
+    if (!d) return;
+    if (typeof d !== 'object') { errors.push(`${w}: "do" must be an object`); return; }
+    const known = (list, key, what) => { if (d[key] !== undefined && !idx[list].has(d[key])) errors.push(`${w}: unknown ${what} "${d[key]}"`); };
+    known('npcs', 'npc', 'npc');
+    known('announcements', 'announce', 'announcement');
+    known('achievements', 'achievement', 'achievement');
+    known('lootBoxes', 'loot', 'loot box');
+    known('monsters', 'bossIntro', 'monster');
+    known('scenes', 'scene', 'scene');
+    known('effects', 'effect', 'effect');
+    if (d.fight !== undefined && !(scene.encounters || []).some((e) => e.id === d.fight)) errors.push(`${w}: no fight "${d.fight}" in this scene`);
+    if (d.rest !== undefined && !idx.rules.rests?.[d.rest]) errors.push(`${w}: unknown rest "${d.rest}"`);
+    if (Array.isArray(d.narrate) && d.narrate.some((i) => !Number.isInteger(i) || i < 0 || i >= (scene.readAloud || []).length)) errors.push(`${w}: narrate names a paragraph the scene doesn't have`);
+  };
   for (const s of pack.scenes || []) {
     const w = `scene "${s.id}"`;
     if (!s.title) errors.push(`${w} has no title`);
+    if (s.beats !== undefined && !Array.isArray(s.beats)) errors.push(`${w}: beats must be a list`);
+    (Array.isArray(s.beats) ? s.beats : []).forEach((b, i) => {
+      if (!b?.text) errors.push(`${w} step ${i + 1} has no text`);
+      checkDo(`${w} step ${i + 1}`, b?.do, s);
+    });
+    if (s.tips !== undefined && (!Array.isArray(s.tips) || s.tips.some((t) => !t?.text))) errors.push(`${w}: tips must be a list of { title, text }`);
+    if (s.next && !idx.scenes.has(s.next)) errors.push(`${w}: next names unknown scene "${s.next}"`);
     for (const e of s.encounters || []) {
       if (!e.id) errors.push(`${w}: an encounter has no id`);
+      (e.guide || []).forEach((g, i) => {
+        if (!g?.text) errors.push(`${w} encounter "${e.id}" prompt ${i + 1} has no text`);
+        checkDo(`${w} encounter "${e.id}" prompt ${i + 1}`, g?.do, s);
+        if (g?.when?.bigHitOn !== undefined && !idx.monsters.has(g.when.bigHitOn)) errors.push(`${w} encounter "${e.id}" prompt ${i + 1}: unknown monster "${g.when.bigHitOn}"`);
+      });
       for (const g of e.monsters || []) {
         if (!idx.monsters.has(g.monsterId)) errors.push(`${w} encounter "${e.id}": unknown monster "${g.monsterId}"`);
         if (g.perCrawler !== undefined && !(g.perCrawler > 0)) errors.push(`${w} encounter "${e.id}": perCrawler must be a positive number`);
@@ -173,6 +239,10 @@ export function validatePack(pack) {
         }
       }
     }
+  }
+  for (const a of pack.achievements || []) {
+    if (a.lootBoxId !== undefined && !idx.lootBoxes.has(a.lootBoxId)) errors.push(`achievement "${a.id}": unknown loot box "${a.lootBoxId}"`);
+    if (a.favor !== undefined && !(Number.isInteger(a.favor) && a.favor >= 0)) errors.push(`achievement "${a.id}": favor must be a whole number`);
   }
   for (const b of pack.lootBoxes || []) {
     if (!idx.tiers[b.tier]) warnings.push(`loot box "${b.id}": tier "${b.tier}" has no color (add it under "tiers")`);

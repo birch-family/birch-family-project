@@ -21,7 +21,8 @@ const MAX_LOG = 60;
 const MAX_DONE_ROLLS = 12;
 const D20_PURPOSES = new Set(['check', 'to-hit', 'evade']);
 
-export function createGame(pack) {
+/** A new game. `sheets` records which sheet set's crawlers it was made with (pack.js applySheetSet). */
+export function createGame(pack, { sheets = 'default' } = {}) {
   const idx = indexPack(pack);
   const crawlers = {};
   for (const c of pack.crawlers) {
@@ -43,6 +44,7 @@ export function createGame(pack) {
   return {
     v: SAVE_VERSION,
     packId: pack.id,
+    sheets,
     rev: 0,
     seq: 0,
     crawlers,
@@ -63,6 +65,8 @@ export function createGame(pack) {
     proposals: {},
     // 'auto': phones ask the GM outside a fight and move straight away in one; 'always': phones always ask.
     moveApproval: 'auto',
+    // The GM's checklist for each scene (guide.js): beats[sceneId] = indexes of the steps ticked off.
+    beats: {},
   };
 }
 
@@ -233,7 +237,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
   function refundAction(cid) {
     if (s.encounter) live(cid).actions = Math.min(rules.actionsPerRound, live(cid).actions + 1);
   }
-  function setHp(tid, hp) {
+  function setHp(tid, hp, by = null) {
     const t = describeTarget(s, idx, tid);
     if (!t) return null;
     const next = Math.max(0, Math.min(t.maxHp, Math.round(hp)));
@@ -256,7 +260,12 @@ export function reduce(prev, idx, action, now = Date.now()) {
       const m = s.encounter.monsters[tid];
       m.hp = next;
       m.down = next <= 0;
-      if (next <= 0 && !t.down) { emit({ kind: 'down', targetId: tid, name: t.name, monster: true }); log(`${t.name} is down!`); }
+      if (next <= 0 && !t.down) {
+        // remembered for the GM's prompts: "whoever kills the first mob gets marked"
+        s.encounter.downs = [...(s.encounter.downs || []), { id: tid, monsterId: m.monsterId, by, round: s.encounter.round }];
+        emit({ kind: 'down', targetId: tid, name: t.name, monster: true });
+        log(`${t.name} is down!`);
+      }
     }
     return { ...t, hp: next, change: next - t.hp };
   }
@@ -333,6 +342,9 @@ export function reduce(prev, idx, action, now = Date.now()) {
       const target = describeTarget(s, idx, r.targetId);
       if (ok) {
         emit({ kind: 'hit', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId, degree: r.degree });
+        // big hits on a monster are remembered for the GM's prompts (a boss reacting to the first one)
+        const m = s.encounter?.monsters[r.targetId];
+        if (m && (r.degree === 'crit' || r.degree === 'amazing')) s.encounter.bigHits = [...(s.encounter.bigHits || []), { id: r.targetId, monsterId: m.monsterId, by: r.attackerId, round: s.encounter.round }];
         let expr = r.attack.damage;
         let note = '';
         if (r.degree === 'crit') { expr = doubleDice(expr); note = ' (double dice!)'; }
@@ -375,6 +387,25 @@ export function reduce(prev, idx, action, now = Date.now()) {
       }
 
       // ------------------------------------------------------------------ scene, screens, timer, clock
+      case 'beat': {
+        // the GM ticks (or unticks) a step of a scene's checklist
+        const scene = idx.scenes.get(action.sceneId);
+        const i = Number(action.index);
+        if (!scene || !Number.isInteger(i) || i < 0 || i >= (scene.beats || []).length) return fail('no such step');
+        s.beats = { ...(s.beats || {}) };
+        const done = new Set(s.beats[action.sceneId] || []);
+        if (action.done === false) done.delete(i); else done.add(i);
+        s.beats[action.sceneId] = [...done].sort((a, b) => a - b);
+        break;
+      }
+      case 'fight-tick': {
+        // the GM has dealt with one of the fight prompts (guide.js), so it stops showing
+        const e = enc();
+        if (!e) return fail('no fight running');
+        if (!action.key || typeof action.key !== 'string') return fail('nothing to tick');
+        if (!(e.ticked || []).includes(action.key)) e.ticked = [...(e.ticked || []), action.key];
+        break;
+      }
       case 'set-scene':
         if (!idx.scenes.has(action.sceneId)) return fail('no such scene');
         s.sceneId = action.sceneId;
@@ -442,10 +473,14 @@ export function reduce(prev, idx, action, now = Date.now()) {
           if (!live(cid)) continue;
           live(cid).achievements.push({ id: id('a'), title: base.title, text: base.text || '', reward: base.reward || '', t: now });
           names.push(crawlerDef(cid).name);
+          // the reward itself, when the pack spells it out: AI Favor, and/or a loot box waiting on their phone
+          if (Number(base.favor) > 0) live(cid).favor += Math.round(Number(base.favor));
+          const box = base.lootBoxId && idx.lootBoxes.get(base.lootBoxId);
+          if (box) live(cid).pendingLoot.push({ id: id('l'), lootBoxId: box.id });
         }
         if (!names.length) return fail('pick at least one crawler');
         emit({ kind: 'achievement', crawlerIds: action.crawlerIds, names, title: base.title, text: base.text || '', reward: base.reward || '' });
-        log(`Achievement "${base.title}" → ${names.join(', ')}`);
+        log(`Achievement "${base.title}" → ${names.join(', ')}${Number(base.favor) > 0 ? ` (+${base.favor} AI Favor)` : ''}${base.lootBoxId ? ` (+ ${idx.lootBoxes.get(base.lootBoxId)?.name ?? 'a box'})` : ''}`);
         break;
       }
       case 'give-loot': {
@@ -612,7 +647,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (!groups) return fail('no such encounter');
         const surprise = action.surprise === 'crawlers';
         const fightScene = action.sceneId && idx.scenes.has(action.sceneId) ? action.sceneId : s.sceneId;
-        s.encounter = { label: def?.label || action.label || 'Fight!', round: surprise ? 0 : 1, phase: surprise ? 'surprise' : 'declare', monsters: {}, attacks: [], sceneId: fightScene };
+        // downs / bigHits / ticked feed the GM's prompts (guide.js)
+        s.encounter = { label: def?.label || action.label || 'Fight!', encounterId: def?.id ?? null, round: surprise ? 0 : 1, phase: surprise ? 'surprise' : 'declare', monsters: {}, attacks: [], sceneId: fightScene, downs: [], bigHits: [], ticked: [] };
         placeTokens(fightScene, partyTokens(), (g) => g.party);
         for (const c of Object.values(s.crawlers)) c.actions = surprise ? rules.surpriseActions : rules.actionsPerRound;
         const players = playingCount();
@@ -931,7 +967,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const amount = Math.max(0, Math.round(Number(action.amount) || 0));
         const t = describeTarget(s, idx, targetId);
         if (!t) return fail('no such target');
-        const res = setHp(targetId, t.hp - amount);
+        const res = setHp(targetId, t.hp - amount, r?.attackerId ?? null);
         emit({ kind: 'damage', targetId, name: t.name, amount, attacker: r ? describeTarget(s, idx, r.attackerId)?.name : undefined });
         log(`${t.name} took ${amount} damage (${res.hp}/${t.maxHp})`);
         if (r) {

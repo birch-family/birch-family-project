@@ -53,14 +53,28 @@ export function portrait(base, src, name, cls = 'portrait') {
 }
 
 /**
- * The 10-box health bar from the character sheet: boxes fill red → green.
- * `pct` 0..1. Boxes are lit from the left like the printed sheet.
+ * A health bar: one continuous bar, filled from the left, colored by how full it is (a red →
+ * amber → green gradient across the whole track, so a low bar shows only red), with the numbers
+ * written on top.
+ *   healthBar({ hp: 23, max: 40, label })                  → "23 / 40"
+ *   healthBar({ pct: 0.5, text: 'percent', label })        → "50%" (players never see a mob's numbers)
+ * `text: 'none'` leaves the words off.
  */
-export function healthBar(pct, boxes = 10, label = '') {
-  const lit = pct <= 0 ? 0 : Math.max(1, Math.ceil(Math.min(1, pct) * boxes));
-  const bar = h('span', { class: 'hbar', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(pct * 100)), 'aria-label': label || 'Health' });
-  for (let i = 0; i < boxes; i += 1) bar.append(h('span', { class: `hbox${i < lit ? ' on' : ''}`, style: { '--i': String(i / Math.max(1, boxes - 1)) } }));
-  return bar;
+export function healthBar({ hp = null, max = null, pct = null, text = 'numbers', label = 'Health' } = {}) {
+  const raw = pct ?? (max > 0 ? hp / max : 0);
+  const p = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0;
+  const percent = Math.round(p * 100);
+  const words = text === 'numbers' && max > 0 ? `${Math.max(0, hp)} / ${max}` : text === 'percent' ? `${percent}%` : '';
+  return h('span', {
+    class: 'hbar',
+    role: 'meter',
+    'aria-valuemin': '0',
+    'aria-valuemax': '100',
+    'aria-valuenow': String(percent),
+    'aria-valuetext': words ? (text === 'numbers' ? `${Math.max(0, hp)} of ${max} health` : `${percent}% health`) : `${percent}%`,
+    'aria-label': label,
+    style: { '--hb-empty': `${100 - percent}%` },
+  }, h('span', { class: 'hb-empty', 'aria-hidden': 'true' }), words ? h('span', { class: 'hb-text', 'aria-hidden': 'true' }, words) : null);
 }
 
 /** Mana pips. A big pool (more than 10) shows as one pip and a number so it can't overflow a phone or TV card. */

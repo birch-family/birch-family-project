@@ -2,7 +2,7 @@
 // saves to this browser, and broadcasts the public view + show effects to the other screens.
 
 import { connect, serverInfo, MODE } from './net.js';
-import { validatePack, indexPack, STAT_KEYS, STAT_NAMES } from './pack.js';
+import { validatePack, indexPack, applySheetSet, sheetSetsOf, DEFAULT_SHEETS, STAT_KEYS, STAT_NAMES } from './pack.js';
 import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION } from './state.js';
 import { publicView } from './view.js';
 import { createBoardView } from './boardview.js';
@@ -18,6 +18,7 @@ import { startLog, log, logError, logBug } from './log.js';
 import { summarizeChange } from './logcore.js';
 import { createNarrator } from './narrator.js';
 import { NARRATION_DEFAULTS, isMaleVoice } from './narration.js';
+import { sceneGuide, fightGuide } from './guide.js';
 
 startLog('gm');
 
@@ -26,7 +27,8 @@ const paneEl = $('pane');
 const liveEl = $('live');
 const dialogEl = $('dialog');
 
-let pack = null;
+let rawPack = null; // the pack as loaded
+let pack = null; // the pack with the game's chosen crawler sheets swapped in (applySheetSet)
 let idx = null;
 let base = 'demo/';
 let state = null;
@@ -73,13 +75,20 @@ async function loadPack() {
     renderPane();
     return;
   }
-  idx = indexPack(pack);
+  rawPack = pack;
   const saved = loadSave();
-  state = saved || createGame(pack);
+  useSheets(saved?.sheets);
+  state = saved || createGame(pack, { sheets: DEFAULT_SHEETS });
   snapshot(saved ? 'loaded the saved game' : 'new game');
   $('packTitle').textContent = pack.title;
   broadcastView();
   renderAll();
+}
+
+/** Swap in a sheet set's crawlers (see Setup → Crawler sheets) and re-index the pack. */
+function useSheets(sheets) {
+  pack = applySheetSet(rawPack, sheets || DEFAULT_SHEETS);
+  idx = indexPack(pack);
 }
 
 const saveKey = () => `crawl-game:${pack.id}`;
@@ -198,7 +207,7 @@ function renderTop() {
 
 function typing() {
   const a = document.activeElement;
-  return a && paneEl.contains(a) && a.matches('input:not([type=checkbox]), textarea');
+  return a && paneEl.contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]), textarea');
 }
 paneEl.addEventListener('focusout', () => setTimeout(() => { if (panePending && !typing()) { panePending = false; renderPane(); } }, 0));
 
@@ -362,6 +371,8 @@ function sceneTab() {
         scene.map ? btn('🗺️ Map on TV', () => { if (scene.id !== state.sceneId) dispatch({ type: 'set-scene', sceneId: scene.id }); dispatch({ type: 'tv', mode: 'map' }); }) : null,
       ),
     ),
+    scene.id === state.sceneId ? nextUpCard(scene) : h('p', { class: 'muted small' }, 'You’re looking at another scene. Press 📺 Scene on TV to make it the current one.'),
+    tipBoxes(scene),
     scene.readAloud?.length ? readAloudBlock(`scene:${scene.id}`, scene.readAloud) : null,
     scene.gmNotes?.length ? h('section', null, h('h3', null, 'GM notes'), h('ul', { class: 'gm-notes' }, scene.gmNotes.map((n) => h('li', null, n)))) : null,
     scene.npcs?.length ? h('section', null, h('h3', null, 'People here'), scene.npcs.map((id) => npcCard(idx.npcs.get(id)))) : null,
@@ -390,15 +401,147 @@ function npcCard(npc) {
   );
 }
 
+// ---------------- GM coach: the scene checklist, the book's GM Tips and the fight prompts (guide.js)
+/** The words on a checklist step's or prompt's button. */
+function doLabel(d) {
+  if (d.narrate) return '🎙️ Narrate';
+  if (d.tv) return `📺 ${d.tv === 'map' ? 'Map' : d.tv === 'lobby' ? 'Lobby' : 'Scene'} on TV`;
+  if (d.npc) return `👤 Show ${idx.npcs.get(d.npc)?.name ?? 'them'}${d.line ? ' saying it' : ''}`;
+  if (d.announce) return '📢 Send it';
+  if (d.fight) return d.ambush ? '🗡️ Start it as an ambush' : '⚔️ Start the fight';
+  if (d.achievement) return `🏆 Award${d.on || d.pick ? '' : ' everyone'}`;
+  if (d.loot) return d.pick ? '🎁 Give the box' : '🎁 Give everyone the box';
+  if (d.bossIntro) return '👑 Boss intro';
+  if (d.timer) return `⏱️ ${d.timer}-minute timer`;
+  if (d.rest) return `😴 ${idx.rules.rests?.[d.rest]?.label ?? 'Rest'}`;
+  if (d.scene) return `▶ ${idx.scenes.get(d.scene)?.title ?? 'Next scene'}`;
+  if (d.heal) return `+${d.amount} health`;
+  if (d.effect) return `▼ ${idx.effects.get(d.effect)?.name ?? 'Effect'}`;
+  if (d.endFight) return 'End fight';
+  if (d.sitOut) return '💤 Sit out the ones with no phone';
+  return 'Do it';
+}
+
+/** Do what a checklist step or fight prompt says, then `after()` once it has happened. */
+function doIt(d, scene, after = () => {}) {
+  if (d.effect && !d.targetId) {
+    // the prompt doesn't know who (damage typed in by hand): ask
+    pickCrawlers(doLabel(d), idx.effects.get(d.effect)?.text || '', (ids) => {
+      if (ids.map((cid) => dispatch({ type: 'effect-add', targetId: crawlerTarget(cid), effectId: d.effect })).every(Boolean)) after();
+    });
+    return;
+  }
+  if (d.pick && (d.achievement || d.loot)) {
+    // "who earned it?": tick the crawlers, then award / give
+    pickCrawlers(doLabel(d).replace(' everyone', '').replace('everyone ', ''), d.achievement ? idx.achievements.get(d.achievement)?.title : idx.lootBoxes.get(d.loot)?.name, (ids) => {
+      if (doNow({ ...d, pick: false, ids }, scene)) after();
+    });
+    return;
+  }
+  if (doNow(d, scene)) after();
+}
+
+/** Tick who: a dialog with a checkbox per crawler at the table. */
+function pickCrawlers(title, what, onOk) {
+  const chosen = new Set();
+  openDialog(title, [
+    what ? h('p', null, h('b', null, what)) : null,
+    h('p', { class: 'muted small' }, 'Who gets it?'),
+    h('div', { class: 'check-row' }, presentCrawlers().map((c) => h('label', null, h('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? chosen.add(c.id) : chosen.delete(c.id)) }), c.name))),
+    h('div', { class: 'row', style: { marginTop: '10px' } },
+      btn('OK', () => { if (!chosen.size) { toast('Tick who gets it, or Cancel'); return; } dialogEl.close(); onOk([...chosen]); }, { class: 'primary' }),
+      btn('Nobody this time', () => dialogEl.close(), { class: 'ghost' })),
+  ]);
+}
+
+function doNow(d, scene) {
+  const everyone = () => presentCrawlers().map((c) => c.id);
+  const who = () => (d.ids ? d.ids : d.targetId?.startsWith('c:') ? [d.targetId.slice(2)] : everyone());
+  if (d.narrate) {
+    const paras = Array.isArray(d.narrate) ? d.narrate.map((i) => scene.readAloud[i]) : scene.readAloud || [];
+    if (!paras.length || !narrator.available) { toast('Read it aloud yourself (no narrator voice here).'); return true; }
+    narrator.speak(Array.isArray(d.narrate) ? `scene:${scene.id}:${d.narrate.join(',')}` : `scene:${scene.id}`, paras, 0, { show: true });
+    return true;
+  }
+  if (d.tv) return dispatch({ type: 'tv', mode: d.tv });
+  if (d.npc) return dispatch({ type: 'table', mode: 'npc', npcId: d.npc, line: d.line || '' });
+  if (d.announce) { const a = idx.announcements.get(d.announce); return dispatch({ type: 'announce', title: a.title, text: a.text }); }
+  if (d.fight) { const ok = dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: d.fight, surprise: d.ambush ? 'crawlers' : null }); if (ok) { ui.tab = 'fight'; render(); } return ok; }
+  if (d.achievement) return dispatch({ type: 'award-achievement', crawlerIds: who(), achievementId: d.achievement });
+  if (d.loot) return who().map((cid) => dispatch({ type: 'give-loot', crawlerId: cid, lootBoxId: d.loot })).every(Boolean);
+  if (d.bossIntro) return dispatch({ type: 'boss-intro', monsterId: d.bossIntro });
+  if (d.timer) return dispatch({ type: 'timer', minutes: Number(d.timer), label: d.label || 'Brain break' });
+  if (d.rest) { const r = idx.rules.rests[d.rest]; return confirm(`${r.label}: everyone present rests ${r.hours} hour(s)?`) && dispatch({ type: 'rest', kind: d.rest }); }
+  if (d.scene) { const ok = dispatch({ type: 'set-scene', sceneId: d.scene }); if (ok) { dispatch({ type: 'tv', mode: 'scene' }); ui.tab = 'scene'; window.scrollTo(0, 0); render(); } return ok; }
+  if (d.heal) return dispatch({ type: 'hp', targetId: d.heal, delta: Number(d.amount) || 0 });
+  if (d.effect) return dispatch({ type: 'effect-add', targetId: d.targetId, effectId: d.effect });
+  if (d.endFight) return confirm('End this fight? Injuries from it land now.') && dispatch({ type: 'encounter-end' });
+  if (d.sitOut) {
+    const idle = presentCrawlers().filter((c) => !state.crawlers[c.id].claimedBy);
+    if (!idle.length) { toast('Everyone here has a phone'); return true; }
+    if (!confirm(`Mark ${idle.map((c) => c.name).join(', ')} as sitting out? They leave the TV and the fights (💤 on the Crawlers tab brings them back).`)) return false;
+    return idle.map((c) => dispatch({ type: 'absent', crawlerId: c.id, absent: true })).every(Boolean);
+  }
+  return false;
+}
+
+/** The step that's up now, big, with its button; the whole checklist under it. */
+function nextUpCard(scene) {
+  const g = sceneGuide(state, idx, scene.id);
+  if (!g || (!g.count && !g.goal)) return null;
+  const tick = (b, done = true) => dispatch({ type: 'beat', sceneId: scene.id, index: b.index, done });
+  const stepButtons = (b) => [
+    b.do ? btn(doLabel(b.do), () => doIt(b.do, scene, () => tick(b)), { class: 'primary' }) : null,
+    btn(b.do ? '✓ Done' : '✓ Done, next', () => tick(b), { class: b.do ? 'ghost' : 'primary', title: 'Tick it off' }),
+  ];
+  let now;
+  if (g.current) {
+    now = h('div', { class: 'next-step' },
+      h('div', { class: 'muted small' }, `Next up · step ${g.current.index + 1} of ${g.count}`),
+      h('div', { class: 'next-text' }, g.current.text),
+      g.current.tip ? h('p', { class: 'small next-tip' }, `💡 ${g.current.tip}`) : null,
+      h('div', { class: 'row' }, stepButtons(g.current)));
+  } else if (g.complete) {
+    now = h('div', { class: 'next-step done' },
+      h('div', { class: 'next-text' }, '✓ Scene done.'),
+      g.breakMinutes ? h('p', { class: 'small' }, `The book suggests a ${g.breakMinutes}-minute brain break between scenes.`) : null,
+      h('div', { class: 'row' },
+        g.breakMinutes ? btn(`⏱️ ${g.breakMinutes}-minute break on the TV`, () => dispatch({ type: 'timer', minutes: g.breakMinutes, label: 'Brain break' })) : null,
+        g.next ? btn(`▶ Go to ${g.next.title}`, () => doIt({ scene: g.next.id }, scene), { class: 'primary' }) : h('span', { class: 'muted' }, 'That’s the end of the adventure. 🎉')));
+  }
+  return h('section', { class: 'card next-up' },
+    h('h3', null, '🧭 What to do now'),
+    g.goal ? h('p', { class: 'goal' }, h('b', null, 'This scene: '), g.goal) : null,
+    now,
+    g.count ? h('details', { class: 'beats', open: ui.beatsOpen ?? false, ontoggle: (e) => { ui.beatsOpen = e.target.open; } },
+      h('summary', null, `The whole scene, step by step (${g.doneCount}/${g.count} done)`),
+      h('ol', null, g.beats.map((b) => h('li', { class: b.done ? 'done' : b === g.current ? 'now' : null },
+        h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: b.done, onchange: (e) => tick(b, e.target.checked) }), h('span', null, b.text)),
+        b.do && !b.done ? btn(doLabel(b.do), () => doIt(b.do, scene, () => tick(b)), { class: 'ghost small' }) : null)))) : null,
+  );
+}
+
+/** The book's brown GM Tip boxes for a scene. */
+function tipBoxes(scene) {
+  const tips = (scene.tips || []).filter((t) => t?.text);
+  if (!tips.length) return null;
+  return h('section', { class: 'gm-tips' }, tips.map((t) => h('aside', { class: 'gm-tip' }, h('b', null, `GM Tip${t.title ? `: ${t.title}` : ''}`), h('p', null, t.text))));
+}
+
+/** The fight prompts for this step of the round, with buttons where a prompt can be done here. */
+function fightCoach(compact = false) {
+  const g = fightGuide(state, idx);
+  if (!g) return null;
+  const scene = idx.scenes.get(state.encounter.sceneId) || idx.scenes.get(state.sceneId);
+  const shown = compact ? g.items.filter((i) => i.tone !== 'rule') : g.items;
+  return h('ul', { class: `coach${compact ? ' compact' : ''}` }, shown.map((i) => h('li', { class: `tone-${i.tone}` },
+    h('span', null, i.text),
+    i.do || i.key ? h('span', { class: 'row' },
+      i.do ? btn(doLabel(i.do), () => doIt(i.do, scene, () => { if (i.key && state.encounter) dispatch({ type: 'fight-tick', key: i.key }); }), { class: 'small' }) : null,
+      i.key ? btn('✓', () => dispatch({ type: 'fight-tick', key: i.key }), { class: 'ghost small', 'aria-label': 'Done, hide this', title: 'Done, hide this' }) : null) : null)));
+}
+
 // ---------------- shared bits
-const PHASE_HINTS = {
-  surprise: 'The crawlers got the drop on them: everyone has one free action. Then press Next step.',
-  declare: 'Say what each mob does. Pick a target and tap its attack. Phones see what’s coming at them.',
-  react: 'Players tap Evade on their phones (it costs an action) or take the hit. You can tap for them here.',
-  resolve: 'Roll damage for every attack that wasn’t evaded. Armor and slots are worked out for you.',
-  act: 'Players send their actions (two each). Resolve them in the Live panel on the right.',
-  cleanup: 'End-of-round effects (burning, bleeding…) and dying countdowns. Then the next round.',
-};
 
 /** Three-way Disadvantage / normal / Advantage switch. */
 function advSeg(value, onChange, label = 'Advantage') {
@@ -410,7 +553,7 @@ function advSeg(value, onChange, label = 'Advantage') {
 function hpCtl(t) {
   const amount = h('input', { type: 'number', min: '0', value: String(ui.amount[t.id] ?? ''), placeholder: String(t.slot), 'aria-label': `Amount for ${t.name}`, onchange: (e) => { ui.amount[t.id] = e.target.value; } });
   const adj = (sign) => { const n = Math.abs(Number(amount.value) || t.slot); ui.amount[t.id] = ''; dispatch({ type: 'hp', targetId: t.id, delta: sign * n }); };
-  return h('div', { class: 'hp-ctl' }, btn('−', () => adj(-1), { 'aria-label': `Hurt ${t.name}`, title: `− one slot (${t.slot}) or the amount typed` }), amount, btn('+', () => adj(1), { 'aria-label': `Heal ${t.name}`, title: `+ one slot (${t.slot}) or the amount typed` }), h('span', { class: 'hp-num' }, `${t.hp}/${t.maxHp}`));
+  return h('div', { class: 'hp-ctl' }, h('span', { class: 'small muted' }, 'Health'), btn('−', () => adj(-1), { 'aria-label': `Hurt ${t.name}`, title: `− one slot (${t.slot}) or the amount typed` }), amount, btn('+', () => adj(1), { 'aria-label': `Heal ${t.name}`, title: `+ one slot (${t.slot}) or the amount typed` }));
 }
 
 function pips(n, max, label) {
@@ -445,7 +588,7 @@ function fightTab() {
         btn('End fight', () => { if (confirm('End this fight? Injuries from it land now.')) dispatch({ type: 'encounter-end' }); }, { class: 'danger' }),
       ),
       h('div', { class: 'steps', role: 'group', 'aria-label': 'Round steps' }, steps.map((p, i) => btn(`${p === 'surprise' ? '★' : i + (enc.phase === 'surprise' ? 0 : 1)}. ${phaseName(p, idx.rules)}`, () => dispatch({ type: 'phase-set', phase: p }), { 'aria-current': enc.phase === p ? 'step' : null, class: enc.phase === p ? 'on' : '' }))),
-      h('p', { class: 'muted small', style: { margin: '6px 0 0' } }, PHASE_HINTS[enc.phase] || ''),
+      fightCoach(),
     ),
     enc.attacks.length ? h('section', null, h('h3', null, `Mob attacks this round (${enc.attacks.length})`), h('div', { class: 'gm-section' }, enc.attacks.map(incomingRow))) : null,
     gridOf(idx.scenes.get(state.sceneId)) ? h('details', { class: 'card gm-board-fold', open: ui.boardInFight !== false, ontoggle: (e) => { ui.boardInFight = e.target.open; } }, h('summary', null, '🗺️ Board'), boardPanel()) : null,
@@ -494,7 +637,7 @@ function monsterRow(m) {
   return h('div', { class: `combatant${t.down ? ' down' : ''}` },
     portrait(base, def.portrait, t.name),
     h('div', { style: { minWidth: '0' } },
-      h('div', { class: 'row' }, h('span', { class: 'name' }, t.name), healthBar(t.hp / t.maxHp, def.health?.boxes ?? 10, `${t.name} health`), t.down ? h('span', { class: 'pill hot' }, 'DOWN') : null, declared ? h('span', { class: 'pill' }, `${declared} declared`) : null),
+      h('div', { class: 'row' }, h('span', { class: 'name' }, t.name), healthBar({ hp: t.hp, max: t.maxHp, label: `${t.name} health` }), t.down ? h('span', { class: 'pill hot' }, 'DOWN') : null, declared ? h('span', { class: 'pill' }, `${declared} declared`) : null),
       h('div', { class: 'stats' }, `Evade ${t.evade} · DR ${t.dr} · slots of ${t.slot}${def.rank ? ` · ${def.rank}` : ''}`),
       def.gmNotes ? h('div', { class: 'stats' }, `📝 ${def.gmNotes}`) : null,
       effectsRow(m.id, m),
@@ -518,7 +661,7 @@ function crawlerFightRow(def) {
   return h('div', { class: `combatant${t.down ? ' down' : ''}` },
     portrait(base, def.portrait, def.name),
     h('div', { style: { minWidth: '0' } },
-      h('div', { class: 'row' }, h('span', { class: 'name' }, def.name), healthBar(t.hp / t.maxHp, def.health.boxes ?? 10, `${def.name} health`), t.down ? h('span', { class: 'pill hot' }, 'DOWN') : null),
+      h('div', { class: 'row' }, h('span', { class: 'name' }, def.name), healthBar({ hp: t.hp, max: t.maxHp, label: `${def.name} health` }), t.down ? h('span', { class: 'pill hot' }, 'DOWN') : null),
       h('div', { class: 'stats' }, `Evade ${modText(t.evade)} · DR ${t.dr} · slots of ${t.slot} · ${c.claimedBy ? '📱' : 'no phone'}`),
       effectsRow(tid, c),
     ),
@@ -586,7 +729,7 @@ function crawlersTab() {
         h('div', { style: { flex: '1', minWidth: '0' } }, h('b', null, def.name), h('div', { class: 'muted small' }, [def.race, def.class, `Lvl ${def.level ?? 1}`].filter(Boolean).join(' · '))),
         c.claimedBy ? h('span', { class: 'pill ok' }, '📱 joined') : h('span', { class: 'pill' }, 'no phone'),
       ),
-      h('div', { class: 'row' }, healthBar(c.hp / def.health.max, def.health.boxes ?? 10, `${def.name} health`), hpCtl(t)),
+      h('div', { class: 'row' }, healthBar({ hp: c.hp, max: def.health.max, label: `${def.name} health` }), hpCtl(t)),
       def.mana?.max ? h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Mana'), manaPips(c.mana, def.mana.max), btn('−', () => dispatch({ type: 'mana', crawlerId: def.id, delta: -1 }), { 'aria-label': 'Spend mana' }), btn('+', () => dispatch({ type: 'mana', crawlerId: def.id, delta: 1 }), { 'aria-label': 'Restore mana' })) : null,
       h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'AI Favor'), pips(c.favor, Number(def.aiFavor) || 0, 'AI Favor left'), btn('−', () => dispatch({ type: 'favor', crawlerId: def.id, delta: -1 }), { 'aria-label': 'Use AI Favor' }), btn('+', () => dispatch({ type: 'favor', crawlerId: def.id, delta: 1 }), { 'aria-label': 'Give AI Favor' })),
       h('div', { class: 'small muted' }, STAT_KEYS.map((k) => `${k.toUpperCase()} ${def.stats?.[k]?.enhanced ?? '?'} (${modText(def.stats?.[k]?.mod ?? 0)})`).join(' · '), ` · Evade ${modText(def.evade ?? 0)} · DR ${def.armor ?? 0}${pen ? ` · ${pen} to checks` : ''}`),
@@ -758,6 +901,32 @@ function rulesTab() {
 }
 
 // ---------------- Setup
+/** Which crawler sheets tonight's game uses. Changing them starts the game over. */
+function sheetsCard() {
+  const sets = sheetSetsOf(rawPack);
+  const current = state.sheets || DEFAULT_SHEETS;
+  const pick = (id) => {
+    if (id === current) return;
+    const set = sets.find((x) => x.id === id);
+    if (!confirm(`Switch to ${set.label}? This starts the game over: health, loot, achievements and phones all reset.`)) { renderPane(); return; }
+    snapshot(`before switching sheets to ${id}`);
+    useSheets(id);
+    state = createGame(pack, { sheets: id });
+    log('sheets', { sheets: id });
+    save();
+    broadcastView();
+    renderAll();
+    toast(`Now using ${set.label}`);
+  };
+  return h('section', { class: 'card' },
+    h('h3', null, '🧑‍🤝‍🧑 Crawler sheets'),
+    sets.map((x) => h('label', { class: 'sheet-opt' },
+      h('input', { type: 'radio', name: 'sheets', checked: x.id === current, onchange: () => pick(x.id) }),
+      h('span', null, h('b', null, x.label), x.note ? h('span', { class: 'muted small' }, ` ${x.note}`) : null))),
+    h('p', { class: 'muted small' }, `Now: ${pack.crawlers.map((c) => `${c.name} Lvl ${c.level ?? '?'}`).join(' · ')}`),
+  );
+}
+
 function setupTab() {
   const out = [];
   if (MODE === 'party' && info) {
@@ -790,12 +959,14 @@ function setupTab() {
     packProblems.warnings.length ? [h('p', null, h('b', null, 'To check:')), h('ul', { class: 'problems warn' }, packProblems.warnings.map((e) => h('li', null, e)))] : null,
     pack?.rules?.notes ? h('p', { class: 'muted small' }, `Rules notes: ${pack.rules.notes}`) : null,
   ));
+  if (state && sheetSetsOf(rawPack).length > 1) out.push(sheetsCard());
   out.push(narratorCard());
   if (state) {
     const file = h('input', { type: 'file', accept: 'application/json', 'aria-label': 'Load a saved game', onchange: async (e) => {
       try {
         const s = JSON.parse(await e.target.files[0].text());
         if (s?.v !== SAVE_VERSION || s.packId !== pack.id) throw new Error('that save is for a different adventure');
+        useSheets(s.sheets);
         state = s;
         save();
         broadcastView();
@@ -813,7 +984,7 @@ function setupTab() {
           setTimeout(() => URL.revokeObjectURL(a.href), 1000);
         }),
         file,
-        btn('🔄 Reset game', () => { if (confirm('Start over? Health, loot, achievements and phones all reset.')) { snapshot('before a reset'); state = createGame(pack); log('reset'); save(); broadcastView(); renderAll(); } }, { class: 'danger' }),
+        btn('🔄 Reset game', () => { if (confirm('Start over? Health, loot, achievements and phones all reset.')) { snapshot('before a reset'); state = createGame(pack, { sheets: state.sheets }); log('reset'); save(); broadcastView(); renderAll(); } }, { class: 'danger' }),
       ),
     ));
   }
@@ -832,10 +1003,10 @@ function renderLive() {
 
   fill(liveEl,
     enc ? h('div', { class: 'live-item attn' },
-      h('div', { class: 'row' }, h('span', { class: 'muted' }, enc.round ? `Round ${enc.round}` : 'Surprise round'), h('span', { class: 'spacer' }), btn('Next step ▶', () => dispatch({ type: 'phase-next' }), { class: 'primary' })),
+      h('div', { class: 'row' }, h('span', { class: 'muted' }, enc.round ? `Round ${enc.round}` : 'Surprise round'), h('span', { class: 'spacer' }), btn('Next step ▶', () => dispatch({ type: 'phase-next' }), { class: `primary${fightGuide(state, idx)?.ready ? ' ready' : ''}` })),
       h('div', { class: 'big' }, phaseName(enc.phase, idx.rules)),
-      enc.phase === 'act' || enc.phase === 'surprise' ? h('div', { class: 'muted small' }, presentCrawlers().map((c) => `${c.name} ${'●'.repeat(state.crawlers[c.id].actions)}`).join(' · ')) : null,
-    ) : null,
+      fightCoach(true),
+    ) : liveNextUp(),
 
     decisions.length ? h('section', { class: 'live-section' }, h('h3', null, '🎯 Decide'), decisions.map(decisionCard)) : null,
 
@@ -858,6 +1029,21 @@ function renderLive() {
 
     h('section', { class: 'live-section' }, h('h3', null, '📜 Log'), h('div', { class: 'log' }, [...state.log].reverse().slice(0, 30).map((l) => h('div', null, l.text)))),
   );
+}
+
+/** Outside a fight: the scene's next step, so it's on screen whatever tab is open. */
+function liveNextUp() {
+  const scene = idx.scenes.get(state.sceneId);
+  const g = scene && sceneGuide(state, idx, scene.id);
+  if (!g?.count) return null;
+  const b = g.current;
+  return h('div', { class: 'live-item next-live' },
+    h('div', { class: 'muted small' }, `🧭 ${scene.title} · ${g.doneCount}/${g.count}`),
+    b ? h('div', null, h('b', null, b.text)) : h('div', null, h('b', null, '✓ Scene done.'), g.next ? ` Next: ${g.next.title}` : ''),
+    h('div', { class: 'row' },
+      b?.do ? btn(doLabel(b.do), () => doIt(b.do, scene, () => dispatch({ type: 'beat', sceneId: scene.id, index: b.index })), { class: 'primary small' }) : null,
+      b ? btn('✓ Done', () => dispatch({ type: 'beat', sceneId: scene.id, index: b.index }), { class: 'ghost small' }) : g.next ? btn(`▶ ${g.next.title}`, () => doIt({ scene: g.next.id }, scene), { class: 'primary small' }) : null,
+      ui.tab !== 'scene' ? btn('Open the scene', () => { ui.tab = 'scene'; renderTop(); renderPane(); }, { class: 'ghost small' }) : null));
 }
 
 function rollMath(r) {
