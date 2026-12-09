@@ -83,9 +83,20 @@ export function joinGate({ url, cookieHeader, key, secure = true }) {
   return { allow: sameSecret(cookieValue(cookieHeader, JOIN_COOKIE), key) };
 }
 
-/** The https://….trycloudflare.com address in cloudflared's output, or null. */
+/**
+ * The tunnel's https://….trycloudflare.com address in cloudflared's output, or null. Not
+ * api.trycloudflare.com: that's where cloudflared asks for a tunnel, and it shows up in the error
+ * when asking fails ("failed to request quick Tunnel: Post https://api.trycloudflare.com/tunnel…").
+ */
 export function quickTunnelUrl(text) {
-  return String(text || '').match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i)?.[0] || null;
+  return String(text || '').match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com(?![\w/.-])/i)?.[0] || null;
+}
+
+/** cloudflared's own words when it couldn't get a quick tunnel (its error lines), or ''. */
+export function quickTunnelFailure(text) {
+  const lines = String(text || '').split('\n');
+  const bad = lines.filter((l) => /failed to (request|unmarshal|parse) quick tunnel|\bERR\b|error=|too many requests|429/i.test(l));
+  return bad.slice(-4).map((l) => l.trim()).join('\n');
 }
 
 /**
