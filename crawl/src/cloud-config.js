@@ -4,7 +4,7 @@
 // web key is the GM's alone: it's sealed into the GM's copy of the adventure, not written here.
 
 /** The family's Firebase Realtime Database (the address from the Firebase console). */
-export const FIREBASE = { databaseURL: '' };
+export const FIREBASE = { databaseURL: 'https://rpg-gamemaster-default-rtdb.firebaseio.com' };
 
 /** For local tests only (?cloud=emu, on this computer): Firebase's emulators. */
 export const EMULATOR = { databaseURL: 'http://127.0.0.1:9411', ns: 'demo-crawl-default-rtdb', authHost: 'http://127.0.0.1:9099', apiKey: 'demo-key' };
