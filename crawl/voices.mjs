@@ -8,17 +8,25 @@
 //                                              boss, npc, or npc:<id>)
 //   node crawl/voices.mjs record --limit 5     at most 5 clips this run (to try a voice first)
 //   node crawl/voices.mjs record --force       re-record clips that exist (with --only, just those)
+//   node crawl/voices.mjs check                listen to every recorded clip and list any that don't
+//                                              say their line (--delete removes them, so record redoes them)
+//
+// Listening needs crawl/tools/hear.py (pip install faster-whisper; it runs on this computer). With
+// it, record cuts each batch after each line's last word and keeps only clips that say their line;
+// without it, record cuts at the pauses and checks only each clip's length.
 //
 // Options: --content <folder> (default ../rpg-gamemaster). The API key comes from GEMINI_API_KEY or
 // ~/.config/gemini-api/api-key.txt and is never written anywhere. Clips hold the adventure's words,
 // so this refuses to write inside this public repo.
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, mkdtempSync, rmSync, unlinkSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { spawn } from 'node:child_process';
 import { clipPlan } from './src/voices.js';
-import { readWav, wavBytes, splitLines, plausible } from './src/wavsplit.js';
+import { readWav, wavBytes, splitLines, plausible, cutAt, quietSeconds } from './src/wavsplit.js';
+import { alignLines, cutsBetween, saysLine } from './src/align.js';
 import { isInside } from './src/server-core.js';
 
 const appDir = dirname(fileURLToPath(import.meta.url));
@@ -35,6 +43,8 @@ const command = words[0] || 'plan';
 const only = arg('only', '');
 const limit = Number(arg('limit', Infinity));
 const force = args.includes('--force');
+const del = args.includes('--delete');
+let ears = null; // can we listen (crawl/tools/hear.py)? null until tried
 const MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
 const PAUSE = ' <long pause> <long pause> ';
 
@@ -59,7 +69,25 @@ if (command === 'plan') {
   console.log('\nRecord the missing ones: node crawl/voices.mjs record   (try one part first: --only system --limit 3)');
   process.exit(0);
 }
-if (command !== 'record') { console.error(`Unknown command "${command}". Try: plan, record.`); process.exit(1); }
+if (command === 'check') {
+  const clips = plan.filter((c) => existsSync(join(audioDir, `${c.stem}.wav`)));
+  console.log(`Listening to ${clips.length} clip${clips.length === 1 ? '' : 's'} (about 2 s each)…`);
+  const heard = await hear(clips.map((c) => join(audioDir, `${c.stem}.wav`)), hintFor(clips), (k) => process.stdout.write(k % 10 ? '' : `  ${k}/${clips.length}\n`));
+  if (!heard) process.exit(1);
+  const bad = [];
+  clips.forEach((c, i) => {
+    const a = alignLines([c.text], heard[i])[0];
+    if (!saysLine(a)) bad.push({ c, a });
+  });
+  for (const { c, a } of bad) console.log(`  ✗ ${c.stem} (${c.role}, ${a.errors} word${a.errors === 1 ? '' : 's'} off)\n      script: ${c.text}\n      heard:  ${a.heard || '(nothing)'}`);
+  console.log(`${clips.length - bad.length} of ${clips.length} clips say their line.`);
+  if (bad.length && del) {
+    for (const { c } of bad) unlinkSync(join(audioDir, `${c.stem}.wav`));
+    console.log(`Deleted ${bad.length}: node crawl/voices.mjs record   records them again.`);
+  } else if (bad.length) console.log('Listen to them, then --delete to have record redo them (a misheard name can be a false alarm).');
+  process.exit(0);
+}
+if (command !== 'record') { console.error(`Unknown command "${command}". Try: plan, record, check.`); process.exit(1); }
 if (isInside(audioDir, repoRoot)) { console.error('Refusing to write clips inside the public repo. Point --content at the private folder.'); process.exit(1); }
 
 const key = (process.env.GEMINI_API_KEY || (existsSync(join(homedir(), '.config/gemini-api/api-key.txt')) ? readFileSync(join(homedir(), '.config/gemini-api/api-key.txt'), 'utf8') : '')).trim();
@@ -69,9 +97,11 @@ mkdirSync(audioDir, { recursive: true });
 const todo = plan.filter((c) => force || !have.has(c.stem)).slice(0, limit);
 console.log(`Recording ${todo.length} clip${todo.length === 1 ? '' : 's'} into ${audioDir}`);
 // The free tier allows only a few requests a day, so each voice reads its lines in batches with
-// long pauses between them, and the pauses are found locally (src/wavsplit.js). A batch that
-// doesn't split cleanly is read again in two halves (not line by line, which would spend a request
-// per line); a single line that comes out the wrong length is recorded on its own.
+// long pauses between them, split here. With a listener (tools/hear.py) each cut goes after a
+// line's last heard word (src/align.js) and a clip is kept only if it says its line; without one,
+// cuts go at the pauses (src/wavsplit.js) and a clip only has to be about the right length. A
+// batch that won't split is read again in two halves (not line by line, which would spend a
+// request per line); a single line that comes out wrong is recorded on its own.
 const groups = new Map();
 for (const c of todo) {
   const k = `${c.voice}|${c.style}`;
@@ -106,14 +136,30 @@ while (batches.length) {
   if (wav === 'quota') { out = true; console.log('Out of requests for today. Run it again tomorrow: recorded clips are kept.'); break; }
   if (!wav) { console.log(`  ✗ ${batch.map((c) => c.stem).join(', ')}: no audio`); continue; }
   const { rate, data } = readWav(wav);
-  const parts = batch.length === 1 ? [data] : splitLines(data, rate, batch.length, { weights: batch.map((c) => c.text.length) });
+  const words = (await hearWav(wav, batch)) || null;
+  let parts = null;
+  let said = null;
+  if (words) {
+    said = alignLines(batch.map((c) => c.text), words);
+    const cuts = batch.length > 1 ? cutsBetween(said, quietSeconds(data, rate)) : [];
+    const even = (sec) => Math.round(sec * rate) * 2;
+    if (cuts) parts = cutAt(data, rate, cuts.map((c) => ({ start: even(c.start), end: even(c.end) })));
+  } else parts = batch.length === 1 ? [data] : splitLines(data, rate, batch.length, { weights: batch.map((c) => c.text.length) });
   if (!parts) {
     const half = Math.ceil(batch.length / 2);
-    console.log(`  ↻ ${batch.length} lines didn't split cleanly: reading them again in two halves`);
-    batches.unshift(batch.slice(0, half), batch.slice(half));
+    const lost = said ? batch.filter((_, i) => said[i].start === null).map((c) => c.stem) : [];
+    console.log(`  ↻ ${batch.length} lines didn't split cleanly${lost.length ? ` (not heard: ${lost.join(', ')})` : ''}: reading them again in two halves`);
+    if (batch.length > 1) batches.unshift(batch.slice(0, half), batch.slice(half));
+    else retry.push(batch[0]);
     continue;
   }
-  batch.forEach((c, i) => (plausible(parts[i].length / (rate * 2), c.text) ? save(c, parts[i], rate) : retry.push(c)));
+  batch.forEach((c, i) => {
+    if (said ? saysLine(said[i]) : plausible(parts[i].length / (rate * 2), c.text)) save(c, parts[i], rate);
+    else {
+      if (said) console.log(`  ✗ ${c.stem}: heard "${said[i].heard}"`);
+      retry.push(c);
+    }
+  });
 }
 for (const c of out ? [] : retry) {
   const wav = await speak(c);
@@ -121,9 +167,55 @@ for (const c of out ? [] : retry) {
   if (wav === 'quota') { console.log('Out of requests for today. Run it again tomorrow: recorded clips are kept.'); break; }
   if (!wav) { console.log(`  ✗ ${c.stem} (${c.voice}): no audio`); continue; }
   const { rate, data } = readWav(wav);
-  save(c, data, rate);
+  const words = await hearWav(wav, [c]);
+  const said = words && alignLines([c.text], words)[0];
+  if (said && !saysLine(said)) { console.log(`  ✗ ${c.stem} read wrong again (heard "${said.heard}"): left for the next run`); continue; }
+  save(c, said ? cutAt(data, rate, [])[0] : data, rate);
 }
 console.log(`Done: ${made} clip${made === 1 ? '' : 's'} from ${calls} request${calls === 1 ? '' : 's'}. They're private: commit them in the content repo, not this one.`);
+
+// Listening: crawl/tools/hear.py (faster-whisper, on this computer) says which words were spoken
+// and when. Null when it isn't installed: the caller falls back to pauses and lengths.
+async function hear(files, hint, progress = () => {}) {
+  if (ears === false) return null;
+  const argv = [join(appDir, 'tools', 'hear.py'), ...files, ...(hint ? ['--hint', hint] : [])];
+  const got = new Map();
+  const code = await new Promise((done) => {
+    const p = spawn(process.env.PYTHON || 'python3', argv, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let buf = '';
+    let err = '';
+    p.stdout.on('data', (d) => {
+      buf += d;
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        try { const j = JSON.parse(line); got.set(j.file, j.words); progress(got.size); } catch { /* not ours */ }
+      }
+    });
+    p.stderr.on('data', (d) => { err += d; });
+    p.on('error', () => done(-1));
+    p.on('close', (c) => { if (c && ears === null) console.log(`  (not listening: ${err.trim().split('\n').pop() || 'python3 not found'}. pip install faster-whisper to check clips by ear.)`); done(c); });
+  });
+  if (code !== 0) { ears = false; return null; }
+  ears = true;
+  return files.map((f) => got.get(f) || []);
+}
+async function hearWav(wav, batch) {
+  if (ears === false) return null;
+  const dir = mkdtempSync(join(tmpdir(), 'crawl-hear-'));
+  try {
+    const f = join(dir, 'batch.wav');
+    writeFileSync(f, wav);
+    return (await hear([f], hintFor(batch)))?.[0] || null;
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+// names the listener should expect (capitalised words not starting a sentence), so it spells them
+function hintFor(clips) {
+  const names = new Set();
+  for (const c of clips) for (const m of c.text.matchAll(/(?<![.!?]\s|^)\b[A-Z][a-z]{2,}\b/g)) names.add(m[0]);
+  return [...names].slice(0, 40).join(' ');
+}
 
 async function speak(c) {
   let capped = 0;

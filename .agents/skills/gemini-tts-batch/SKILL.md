@@ -40,6 +40,15 @@ and splitting the WAV locally** instead of making one API call per sentence.
      re-record **only** flagged clips individually.
    - Always skip files that already exist on disk (`size > 1000` bytes) so retries never waste quota.
 
+5. **Better: listen, then cut at the words (Crawl Night does this).** Long dramatic pauses inside a
+   line can be longer than the gap between lines, so "longest pauses" alone mis-cuts. With a local
+   speech-to-text model (`pip install faster-whisper`; `crawl/tools/hear.py` prints each word with
+   its start/end time, all on this computer) line the heard words up with the script by edit
+   distance (`crawl/src/align.js`), cut in the quiet between one line's last word and the next
+   line's first, and keep a clip only if its words match (≤ 1 word in 5 missing/wrong/extra).
+   `node crawl/voices.mjs check` re-checks every clip already on disk. Without the model, fall back
+   to pauses weighted by each line's share of the characters, plus the length check above.
+
 ## 2. Model Priority & Quota Failover
 
 Use models in this order, failing over immediately on a daily cap (`per day` / `Retry-After > 120s`)

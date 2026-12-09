@@ -78,18 +78,31 @@ export function splitLines(data, rate, n, { padSec = 0.1, weights = null, ...opt
     ? pickCuts(inner, weights, leadAt, tailAt, rate * 2)
     : [...inner].sort((a, b) => (b.end - b.start) - (a.end - a.start)).slice(0, n - 1).sort((a, b) => a.start - b.start);
   if (!cuts) return null;
+  return cutAt(data, rate, cuts, { padSec, spans });
+}
+
+/**
+ * Cut `data` at the given pauses ([{ start, end }] in bytes, in order; a pause may have no length),
+ * dropping the leading and trailing silence; each piece keeps `padSec` of quiet either side.
+ */
+export function cutAt(data, rate, cuts, { padSec = 0.1, spans = silentSpans(data, rate, { minSec: 0 }) } = {}) {
   const pad = Math.round(rate * padSec) * 2;
   const lead = spans[0]?.start === 0 ? spans[0].end : 0;
   const tail = spans.at(-1)?.end === data.length ? spans.at(-1).start : data.length;
   const bounds = [lead, ...cuts.flatMap((c) => [c.start, c.end]), tail];
   const out = [];
   for (let i = 0; i < bounds.length; i += 2) {
-    const a = Math.max(0, bounds[i] - pad);
-    const b = Math.min(data.length, bounds[i + 1] + pad);
+    // a cut with no pause (start === end) gets no padding into the neighbouring line
+    const a = Math.max(0, bounds[i] - (i > 0 && bounds[i] === bounds[i - 1] ? 0 : pad));
+    const b = Math.min(data.length, bounds[i + 1] + (bounds[i + 1] === bounds[i + 2] ? 0 : pad));
     out.push(data.subarray(a - (a % 2), b - (b % 2)));
   }
   return out;
 }
+
+/** Quiet stretches in seconds (for crawl/src/align.js), every one at least `minSec` long. */
+export const quietSeconds = (data, rate, minSec = 0.08) =>
+  silentSpans(data, rate, { minSec }).map((s) => ({ start: s.start / (rate * 2), end: s.end / (rate * 2) }));
 
 /**
  * The n-1 pauses (in order) that score best: each pause's length in seconds, less a quarter of a

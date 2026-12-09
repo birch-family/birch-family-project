@@ -111,8 +111,17 @@ Recorded clips make the game sound like more than one person. Each kind of line 
 text-to-speech (`--only narrator|system|fight|boss|npc|npc:<id>`, `--limit N`, `--force` to redo).
 It reads the API key from `~/.config/gemini-api/api-key.txt` or `GEMINI_API_KEY`; never put the key in
 either repo. The free tier allows only a few requests a day, so it records many lines in one request
-and splits the audio on the pauses (up to 20 lines a request). A batch that doesn't split cleanly is
-read again in two halves, and only a clip whose length doesn't fit its text is re-recorded on its own.
+(up to 20) and splits the audio. A batch that doesn't split cleanly is read again in two halves, and
+only a clip that came out wrong is re-recorded on its own.
+
+**Listening to the clips (optional, recommended).** With `pip install faster-whisper`, the recorder
+listens to each batch on this computer (`crawl/tools/hear.py`, a speech-to-text model; the first run
+downloads it, about 0.5 GB, and no audio leaves the computer). It cuts after each line's last spoken
+word rather than at the longest pause, and keeps a clip only if it says its line (at most one word in
+five missing, wrong or extra). Without it, cuts go at the pauses and a clip only has to be about the
+right length for its text. `node crawl/voices.mjs check --content ../rpg-gamemaster` listens to every
+recorded clip and lists any that don't say their line; `--delete` removes them so `record` redoes
+them. A misheard name can be a false alarm, so listen to the list before deleting.
 
 Clips are named `<scene>-<n>`, `npc-<id>-<n>`, `announce-<id>`, `ach-<id>`, `loot-<id>`, `boss-<id>`
 and `sys-*`. Everything else a card or nudge says is `line-<who>-<hash>`: named from who says it
