@@ -501,7 +501,7 @@ test('battle map: in a fight a phone moves straight away, unless the GM wants to
 test('battle map: scenes that name the same board share token positions', () => {
   const p2 = structuredClone(pack);
   const fc = p2.scenes.find((x) => x.id === 'food-court');
-  p2.scenes.push({ ...structuredClone(fc), id: 'food-court-later', title: 'Later', encounters: [], beats: [] });
+  p2.scenes.push({ ...structuredClone(fc), id: 'food-court-later', title: 'Later', encounters: [], beats: [], secrets: [] });
   fc.grid.board = 'court';
   p2.scenes.at(-1).grid.board = 'court';
   const i2 = indexPack(p2);

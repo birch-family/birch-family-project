@@ -101,6 +101,8 @@ export function followMoves(state, board, { neighbors, distance, near = 2 }) {
   const out = [];
   for (const [cid, c] of present) {
     if (c.claimedBy || !tok(cid)) continue;
+    // the veteran goes its own way while it's showing the party something
+    if (state.veteran?.lead && state.veteran.crawlerId === cid) continue;
     const at = tok(cid);
     const lead = leaders.reduce((a, b) => (distance(at, b) < distance(at, a) ? b : a));
     if (distance(at, lead) <= near) continue;

@@ -25,6 +25,7 @@ import { STAT_NAMES } from './pack.js';
 import { readyState, restDecision, nudgeDue, ANSWER_GRACE_MS } from './group.js';
 import { roundRecap, fightRecap, momentCard } from './recap.js';
 import { companionAction, companionEvades, followMoves } from './companions.js';
+import { veteranMove } from './veteran.js';
 
 // How long autopilot waits on a player's move (Evade, a roll, their turn) before doing it for them.
 // 0 = no limit, the default: the game waits while the table talks it over and explores. The GM can
@@ -139,7 +140,8 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
   // ---- resting, and keeping the action moving
   const rest = restMove(state, idx, { act, hold, rng });
   if (rest) return rest;
-  const nd = !narrating && nudgeDue(state, idx, now);
+  // (not while the veteran is already showing them where to go)
+  const nd = !narrating && !state.veteran?.lead && nudgeDue(state, idx, now);
   if (nd && (nd.nudge.text || nd.nudge.npcId)) return act({ type: 'nudge', ...nd.nudge }, PACE.step, `Nudging the party: ${nd.why}`);
 
   // ---- the scene's checklist
@@ -424,6 +426,9 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
     // the timer is a guide: the break ends when everyone's back and taps Ready, not when it runs out
     return hold(state.timer?.endsAt > t0 ? 'Brain break (it ends when everyone taps Ready)' : 'Brain break is over: waiting for everyone to tap Ready', notReady);
   }
+  // the veteran's lines and leads come before the step they're about (veteran.js)
+  const vet = !p && veteranMove(state, idx, g?.current ? g.current.index : g?.count ?? 0, { now: t0, t0, onPhone, rollRequest, rng });
+  if (vet) return vet.acts ? { acts: vet.acts, at: vet.at, why: vet.why, ...(vet.waitingOn ? { waitingOn: vet.waitingOn } : {}) } : hold(vet.why, vet.waitingOn || []);
   if (!g?.current) {
     if (!next) return hold('The end of the adventure 🎉');
     if (g.breakMinutes) {
