@@ -19,7 +19,7 @@
 // ~/.config/gemini-api/api-key.txt and is never written anywhere. Clips hold the adventure's words,
 // so this refuses to write inside this public repo.
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, mkdtempSync, rmSync, unlinkSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, mkdtempSync, rmSync, unlinkSync, statSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir, tmpdir } from 'node:os';
@@ -70,15 +70,29 @@ if (command === 'plan') {
   process.exit(0);
 }
 if (command === 'check') {
+  // what was heard is kept (by clip and file size) in the content folder, so a second check only
+  // listens to clips recorded since; .heard.json is private like the clips (it holds their words)
+  const cacheFile = join(CONTENT, '.heard.json');
+  const cache = existsSync(cacheFile) ? JSON.parse(readFileSync(cacheFile, 'utf8')) : {};
   const clips = plan.filter((c) => existsSync(join(audioDir, `${c.stem}.wav`)));
-  console.log(`Listening to ${clips.length} clip${clips.length === 1 ? '' : 's'} (about 2 s each)…`);
-  const heard = await hear(clips.map((c) => join(audioDir, `${c.stem}.wav`)), hintFor(clips), (k) => process.stdout.write(k % 10 ? '' : `  ${k}/${clips.length}\n`));
-  if (!heard) process.exit(1);
+  const sig = (c) => `${c.stem}:${statSync(join(audioDir, `${c.stem}.wav`)).size}`;
+  const fresh = clips.filter((c) => !cache[sig(c)]);
+  console.log(`Listening to ${fresh.length} clip${fresh.length === 1 ? '' : 's'} (${clips.length - fresh.length} heard before; a long paragraph takes several seconds)…`);
+  if (fresh.length) {
+    const save = () => writeFileSync(cacheFile, JSON.stringify(cache));
+    const files = fresh.map((c) => join(audioDir, `${c.stem}.wav`));
+    const heard = await hear(files, hintFor(fresh), (k, file, words) => {
+      cache[sig(fresh[files.indexOf(file)])] = words;
+      if (k % 10 === 0) { save(); console.log(`  ${k}/${fresh.length}`); }
+    });
+    save();
+    if (!heard) process.exit(1);
+  }
   const bad = [];
-  clips.forEach((c, i) => {
-    const a = alignLines([c.text], heard[i])[0];
+  for (const c of clips) {
+    const a = alignLines([c.text], cache[sig(c)] || [])[0];
     if (!saysLine(a)) bad.push({ c, a });
-  });
+  }
   for (const { c, a } of bad) console.log(`  ✗ ${c.stem} (${c.role}, ${a.errors} word${a.errors === 1 ? '' : 's'} off)\n      script: ${c.text}\n      heard:  ${a.heard || '(nothing)'}`);
   console.log(`${clips.length - bad.length} of ${clips.length} clips say their line.`);
   if (bad.length && del) {
@@ -190,7 +204,9 @@ async function hear(files, hint, progress = () => {}) {
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl);
         buf = buf.slice(nl + 1);
-        try { const j = JSON.parse(line); got.set(j.file, j.words); progress(got.size); } catch { /* not ours */ }
+        let j = null;
+        try { j = JSON.parse(line); } catch { /* not ours */ }
+        if (j?.file) { got.set(j.file, j.words); progress(got.size, j.file, j.words); }
       }
     });
     p.stderr.on('data', (d) => { err += d; });

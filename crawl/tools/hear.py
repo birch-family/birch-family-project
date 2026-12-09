@@ -31,7 +31,8 @@ def main(argv):
         i = argv.index("--hint")
         hint = argv[i + 1] if i + 1 < len(argv) else None
         argv = argv[:i] + argv[i + 2:]
-    model = WhisperModel(os.environ.get("CRAWL_ASR_MODEL", "small.en"), device="cpu", compute_type="int8")
+    model = WhisperModel(os.environ.get("CRAWL_ASR_MODEL", "small.en"), device="cpu", compute_type="int8",
+                         cpu_threads=os.cpu_count() or 4)
     for path in argv:
         audio = load(path)
         segs, _ = model.transcribe(audio, language="en", beam_size=5, word_timestamps=True,

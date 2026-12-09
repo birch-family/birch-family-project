@@ -121,7 +121,9 @@ word rather than at the longest pause, and keeps a clip only if it says its line
 five missing, wrong or extra). Without it, cuts go at the pauses and a clip only has to be about the
 right length for its text. `node crawl/voices.mjs check --content ../rpg-gamemaster` listens to every
 recorded clip and lists any that don't say their line; `--delete` removes them so `record` redoes
-them. A misheard name can be a false alarm, so listen to the list before deleting.
+them. A misheard name can be a false alarm, so listen to the list before deleting. What it heard is
+kept in the content folder's `.heard.json` (git-ignored there), so the next check only listens to
+new or re-recorded clips.
 
 Clips are named `<scene>-<n>`, `npc-<id>-<n>`, `announce-<id>`, `ach-<id>`, `loot-<id>`, `boss-<id>`
 and `sys-*`. Everything else a card or nudge says is `line-<who>-<hash>`: named from who says it
