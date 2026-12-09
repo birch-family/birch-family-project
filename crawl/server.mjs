@@ -4,6 +4,7 @@
 //   node crawl/server.mjs                       (content from ../rpg-gamemaster next to this repo)
 //   node crawl/server.mjs --content ~/somewhere/rpg-gamemaster --port 8080
 //   node crawl/server.mjs --logs ~/Desktop/crawl-logs     (log somewhere else)   --no-logs (don't log)
+//   node crawl/server.mjs --no-send                       (keep the logs on this Mac only)
 //
 // It serves the app, relays messages between the GM console and the other screens (Server-Sent
 // Events down, POST up), and serves the PRIVATE content folder to this network only:
@@ -12,7 +13,9 @@
 //  - images under img/ to anyone on the Wi-Fi (the TV, tablet and phones need them).
 // It also keeps a debug log for the night (one .jsonl file per run, in <content>/logs/): what every
 // screen did, every game action, snapshots, errors and 🐞 marks. Read it with `node crawl/logs.mjs`.
-// Nothing here talks to the internet. No dependencies: plain Node 18+.
+// The logs send themselves to the PRIVATE content repo's `crawl-logs` branch (src/logship.js): a
+// minute after start (last night's), every 10 minutes while there's anything new, and on the way out.
+// That git push is the only thing here that talks to the internet. No dependencies: plain Node 18+.
 
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
@@ -24,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { safeJoin, isLoopback, logDirFor, GM_MESSAGE_TYPES, PUBLIC_MESSAGE_TYPES } from './src/server-core.js';
 import { cleanBatch, logFileName, makeEntry } from './src/logcore.js';
+import { shipLogs, LOG_BRANCH } from './src/logship.js';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -60,6 +64,7 @@ let logFile = null;
 let logPart = 0;
 let logBytes = 0;
 let logBroken = false;
+let logWritten = 0; // bytes written this run, so the sender knows when there's something new
 
 function writeLog(entries) {
   if (NO_LOGS || logBroken || !entries.length) return;
@@ -73,12 +78,39 @@ function writeLog(entries) {
     }
     appendFileSync(logFile, text);
     logBytes += text.length;
+    logWritten += text.length;
   } catch (e) {
     logBroken = true;
     console.error(`\n  Couldn't write the game log in ${LOG_DIR}: ${e.message}. The game still works; it just isn't logging.\n`);
   }
 }
 const slog = (ev, data = {}, lvl = 'info') => writeLog([makeEntry({ page: 'server', lvl, ev, data, now: new Date() })]);
+
+// ---- sending the logs to the private repo, so they can be read without anyone remembering to
+const SEND_LOGS = !NO_LOGS && !args.includes('--no-send') && process.env.CRAWL_SEND_LOGS !== '0';
+const SEND_EVERY_MS = 10 * 60 * 1000;
+let sending = null;
+let sentUpTo = -1; // logWritten at the last successful send
+let lastSend = null; // { sent, failed, message, at, why }
+let lastFailure = '';
+function sendLogs(why) {
+  if (!SEND_LOGS) return Promise.resolve({ sent: false, failed: true, message: 'Sending logs is turned off (--no-send).' });
+  if (sending) return sending;
+  const upTo = logWritten;
+  sending = shipLogs({ logDir: LOG_DIR, publicRoot: join(appDir, '..') }).then((r) => {
+    lastSend = { ...r, at: Date.now(), why };
+    if (!r.failed) sentUpTo = upTo;
+    if (r.sent) { console.log(`  📤 ${r.message}`); lastFailure = ''; }
+    // a failure goes in the log once (logging every retry would make "something new" forever)
+    if (r.failed && r.message !== lastFailure) { lastFailure = r.message; console.log(`  📤 ${r.message}`); slog('logs-not-sent', { why, message: r.message }, 'warn'); }
+    return lastSend;
+  }).finally(() => { sending = null; });
+  return sending;
+}
+if (SEND_LOGS) {
+  setTimeout(() => { sendLogs('start'); }, 60 * 1000).unref(); // last night's log, if it never went
+  setInterval(() => { if (logWritten !== sentUpTo) sendLogs('every 10 minutes'); }, SEND_EVERY_MS).unref();
+}
 
 /** Which version of the code and content is running: the commit and whether there are local edits. */
 function gitVersion(dir) {
@@ -99,11 +131,20 @@ process.on('uncaughtException', (e) => {
   console.error(e);
   process.exit(1);
 });
-process.on('SIGINT', () => {
+let stopping = false;
+async function stop() {
+  if (stopping) process.exit(0); // a second Ctrl+C: don't wait for the log to send
+  stopping = true;
   slog('server-stop', { minutes: Math.round((Date.now() - startedAt) / 60000), ...stats });
+  if (SEND_LOGS && logFile) {
+    console.log('\n  Sending tonight\'s log to the private repo… (Ctrl+C again to skip)');
+    const r = await Promise.race([sendLogs('server stopped'), new Promise((ok) => setTimeout(() => ok({ failed: true, message: 'Took too long; it sends next time the server starts.' }), 45000))]);
+    if (!r.sent) console.log(`  📤 ${r.message}`);
+  }
   console.log(logFile ? `\n  Stopped. Tonight's log: ${logFile}\n` : '\n  Stopped.\n');
   process.exit(0);
-});
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, stop);
 
 const clients = new Set();
 let lastView = null;
@@ -236,9 +277,15 @@ async function handle(req, res) {
     return;
   }
 
+  if (path === '/api/send-logs' && req.method === 'POST') {
+    if (!isGm(req, url)) { json(res, 403, { error: 'GM only' }); return; }
+    json(res, 200, await sendLogs('the GM asked'));
+    return;
+  }
+
   if (path === '/api/info') {
     const gm = isGm(req, url);
-    json(res, 200, { joinUrl: joinUrl(), lanIps: lanIps(), port: PORT, content: { found: contentFound(), folder: gm ? CONTENT : undefined }, audio: gm ? availableAudio() : undefined, gm, clients: clients.size });
+    json(res, 200, { joinUrl: joinUrl(), lanIps: lanIps(), port: PORT, content: { found: contentFound(), folder: gm ? CONTENT : undefined }, audio: gm ? availableAudio() : undefined, gm, clients: clients.size, logs: gm ? { sending: SEND_LOGS, branch: LOG_BRANCH, last: lastSend } : undefined });
     return;
   }
 
@@ -307,6 +354,7 @@ server.listen(PORT, '0.0.0.0', () => {
 
   Content: ${contentFound() ? `${CONTENT}` : `NOT FOUND at ${CONTENT} (using the sample adventure)`}
   Log:     ${NO_LOGS ? 'off (--no-logs)' : `${LOG_DIR}/  (something wrong? tap 🐞 on the GM console or a phone's Sheet tab)`}
+  Sending: ${SEND_LOGS ? `the logs push to the private repo's ${LOG_BRANCH} branch every 10 minutes and when you stop` : 'off: the logs stay on this Mac (node crawl/logs.mjs send to push them)'}
   Stop with Ctrl+C. If macOS asks whether node may accept incoming connections, choose Allow.
 `);
 });

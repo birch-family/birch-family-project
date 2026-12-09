@@ -1,7 +1,7 @@
 // GM console: owns the game. Loads the content pack, runs every change through reduce(),
 // saves to this browser, and broadcasts the public view + show effects to the other screens.
 
-import { connect, serverInfo, gmKey, MODE } from './net.js';
+import { connect, serverInfo, gmKey, sendLogsNow, MODE } from './net.js';
 import { validatePack, indexPack, applySheetSet, sheetSetsOf, DEFAULT_SHEETS, STAT_KEYS, STAT_NAMES } from './pack.js';
 import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION } from './state.js';
 import { publicView } from './view.js';
@@ -1024,6 +1024,28 @@ function sheetsCard() {
   );
 }
 
+/** Where the night's debug log goes, and a button to send it now. */
+let logsSending = false;
+function logsCard() {
+  const l = info?.logs;
+  const last = l?.last;
+  const when = last ? new Date(last.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  const status = !l ? '' : !l.sending ? 'Sending is off (the server was started with --no-send): the log stays on this Mac.'
+    : !last ? 'It sends itself to the private repo every 10 minutes and when the server stops.'
+    : last.failed ? `Last try at ${when} didn’t send: ${last.message}` : `Last sent at ${when}. ${last.message}`;
+  return h('section', { class: 'card' },
+    h('h3', null, '📤 Game log'),
+    h('p', { class: 'muted small' }, 'Everything that happens tonight is logged on this Mac, so problems can be fixed afterwards. ', status),
+    btn(logsSending ? 'Sending…' : '📤 Send the log now', async () => {
+      logsSending = true; renderAll();
+      const r = await sendLogsNow();
+      logsSending = false;
+      info = (await serverInfo()) || info;
+      toast(r.sent ? '📤 Log sent to the private repo.' : r.message);
+      renderAll();
+    }, { disabled: logsSending || l?.sending === false }));
+}
+
 function setupTab() {
   const out = [];
   if (MODE === 'party' && info) {
@@ -1039,6 +1061,7 @@ function setupTab() {
         ),
       ),
     ));
+    out.push(logsCard());
   } else {
     out.push(h('section', { class: 'card' },
       h('h3', null, '🧪 Sample mode'),

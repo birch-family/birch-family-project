@@ -154,8 +154,16 @@ console adds a full snapshot of the game next to it.
 node crawl/logs.mjs          # list the nights, with how many 🐞 marks and errors each has
 node crawl/logs.mjs show     # the latest night as a readable timeline
 node crawl/logs.mjs bugs     # just the 🐞 marks and errors, each with the 2 minutes before it
-node crawl/logs.mjs send     # commit + push the logs to the PRIVATE content repo, to be read later
+node crawl/logs.mjs send     # push the logs to the PRIVATE content repo now (the server does it by itself too)
 ```
+
+**The logs send themselves.** The server pushes them to the private content repo's `crawl-logs`
+branch a minute after it starts (so a night that never got sent goes then), every 10 minutes while
+anything new was logged, and when you stop it (Ctrl+C, or closing the Terminal window). The GM
+console's **Setup** tab shows when it last sent, with **📤 Send the log now**. It's a separate branch
+built without touching the content repo's checkout, so it never commits to `main`, never stages your
+own edits and never conflicts. If a push fails (no internet, GitHub wants a login), the server says
+so and tries again later. `--no-send` (or `CRAWL_SEND_LOGS=0`) keeps the logs on the Mac only.
 
 What's logged, on purpose:
 
@@ -167,7 +175,7 @@ What's logged, on purpose:
 | TV and table | What they show, each time it changes. |
 
 Logs hold names and details from the adventure, so they stay on the Mac or go to the private repo
-only; `logs.mjs send` refuses to push from inside this public repo. Logging never runs per frame:
+only; sending refuses to push from (or to) this public repo. Logging never runs per frame:
 entries are sent in small batches every couple of seconds (errors and 🐞 at once), and a flood guard
 caps any one screen at 150 entries per 10 seconds. In sample mode (no server) a screen's recent
 entries are only kept in memory, as `window.crawlLog` in the browser's dev tools.
@@ -409,9 +417,9 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/net.js` | Party mode (SSE + POST to `server.mjs`) or sample mode (`BroadcastChannel`). `src/mode.js` says `demo` (and stops the app on GitHub Pages); `server.mjs` serves `party` in its place. |
 | `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll, or auto-roll. |
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
-| `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log. |
+| `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log and sends it. |
 | `src/narrator.js`, `src/narration.js` | The narrator: speaking (browser) and the pure parts (sentence pieces, choosing a voice; tested). |
-| `src/log.js`, `src/logcore.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), and the reader / sender. |
+| `src/log.js`, `src/logcore.js`, `src/logship.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), sending to the private repo's `crawl-logs` branch (tested), and the reader. |
 | `gm.js`, `tv.js`, `table.js`, `play.js`, `home.js` | One per screen. |
 | `vendor/qrcode.mjs` | QR encoder (Kazuhiko Arase, MIT). |
 
