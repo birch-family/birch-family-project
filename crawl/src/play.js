@@ -10,6 +10,7 @@ import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { createBoardView } from './boardview.js';
 import { distance, center } from './board.js';
 import { startLog, logBug } from './log.js';
+import { createTour } from './tour.js';
 
 startLog('play');
 
@@ -35,6 +36,18 @@ const net = connect({
     else if (msg.type === 'refused' && msg.to === me) toast(msg.error);
   },
   onStatus(s) { online = s === 'online'; render(); },
+});
+
+// The phone tour (tutorial.js): offered when a player joins, and on the ❓ button any time.
+const tour = createTour({
+  context: () => {
+    const c = mine();
+    return {
+      name: c?.name, hasMap: !!view?.board, actions: view?.actionsPerRound, favor: c?.favor ?? 0,
+      autopilot: !!view?.autopilot?.on, rests: view?.rest?.options || [], hoursLeft: view?.clock?.hoursLeft ?? null, dayHours: view?.clock?.dayHours,
+    };
+  },
+  showTab: (t) => { if (t === 'map' && !view?.board) return; tab = t; window.scrollTo(0, 0); renderAll(); },
 });
 
 const send = (action) => net.send({ type: 'intent', by: me, action }).catch((e) => { toast(`Not sent: ${e.message}`); throw e; });
@@ -95,6 +108,9 @@ function renderAll() {
   if (tab === 'map' && !view.board) tab = 'turn';
   const screens = { turn: turnTab, map: mapTab, sheet: sheetTab, gear: gearTab, feed: feedTab };
   fill(mainEl, screens[tab](c));
+  // just joined: offer the tour (not while a roll is waiting for them)
+  tour.offer(!!rollSheet || view.rolls.some((r) => r.crawlerId === c.id));
+  tour.apply();
 }
 mainEl.addEventListener('focusout', () => setTimeout(() => { if (pendingMain) { pendingMain = false; renderAll(); } }, 0));
 
@@ -106,6 +122,7 @@ function renderTop(c) {
   fill(topEl,
     portrait(view.assetBase, c.portrait, c.name),
     h('div', { class: 'who' }, h('b', null, c.name), h('div', { class: 'row' }, healthBar({ hp: c.hp, max: c.maxHp, label: 'Your health' }), manaPips(c.mana, c.maxMana), view.encounter ? actionPips(c.actions) : null)),
+    btn('❓', () => tour.start(), { class: 'tour-btn', 'aria-label': 'Phone tour: how to play', title: 'How to play' }),
     h('span', { class: `status-dot${online ? ' online' : ''}`, id: 'dot', title: online ? 'Connected' : 'Reconnecting' }),
   );
 }
@@ -338,6 +355,7 @@ function sheetTab(c) {
     c.effects.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, 'Effects'), c.effects.map((e) => h('div', { class: 'feed-item' }, h('b', { class: `tag-${e.kind}` }, `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}${e.rounds !== null ? ` (${e.rounds})` : ''}`), e.text)), c.penalty ? h('p', { class: 'muted small' }, `Your rolls above already include ${c.penalty}.`) : null) : null,
     c.notes.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, 'About you'), c.notes.map((n) => h('details', null, h('summary', null, n.title), h('p', null, n.text)))) : null,
     view.reference?.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, '📖 Rules'), view.reference.map((r) => h('details', null, h('summary', null, r.title), r.body.map((p) => h('p', null, p))))) : null,
+    btn('📘 Phone tour: how to play', () => tour.start(), { class: 'ghost' }),
     btn('Switch crawler', () => { if (confirm(`Leave ${c.name}? You can pick again.`)) send({ type: 'release', crawlerId: c.id }).catch(() => {}); }, { class: 'ghost' }),
     btn('🐞 Something’s wrong? Mark it', () => markBug(c), { class: 'ghost small bug-mark' }),
   ];
@@ -451,6 +469,6 @@ tabsEl.querySelectorAll('button').forEach((b) => b.addEventListener('click', () 
 window.addEventListener('pointerdown', unlock, { once: true });
 
 createGamepadMenuNav({
-  getItems: () => Array.from(document.querySelectorAll(rollSheet ? '.roll-sheet button' : '#main button, #tabs:not([hidden]) button')),
+  getItems: () => Array.from(document.querySelectorAll(rollSheet ? '.roll-sheet button' : tour.active() ? '.tour button' : '#main button, #tabs:not([hidden]) button')),
   getInitialItem: (items) => items[0] || null,
 });

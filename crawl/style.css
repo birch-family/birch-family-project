@@ -658,3 +658,34 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .table-card h2 { font-size: clamp(1.6rem, 4vw, 3rem); text-transform: uppercase; margin: 0.2em 0; }
 .table-card p { white-space: pre-line; font-size: clamp(1rem, 2.2vw, 1.6rem); line-height: 1.4; }
 .table-card button { min-height: 56px; font-size: 1.3rem; }
+
+/* ------------------------------------------------------------------ phone tour (tour.js) */
+/* Layers: shade 44 < the lit-up part 46 < the coach card 47 < the roll sheet 50 (a roll always wins). */
+.tour-btn { flex: none; width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 50%; font-size: 1rem; }
+.tour-shade { position: fixed; inset: 0; z-index: 44; background: rgba(0, 0, 0, 0.55); }
+.tour-shade.clear { background: transparent; }
+.tour-spot { z-index: 46; box-shadow: 0 0 0 4px var(--gold), 0 0 0 9999px rgba(0, 0, 0, 0.55); border-radius: 12px; }
+.tour-spot:not(.play-top):not(.tabs) { position: relative; }
+.tour { position: fixed; left: 10px; right: 10px; bottom: calc(70px + env(safe-area-inset-bottom)); z-index: 47; max-width: 540px; margin: 0 auto; max-height: min(64vh, 560px); overflow: auto; padding: 14px 16px; border: 2px solid var(--accent); border-radius: 16px; background: var(--panel); color: var(--ink); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45); }
+.tour h2 { font-size: 1.35rem; margin: 2px 0 6px; }
+.tour p { margin: 6px 0; line-height: 1.4; }
+.tour-kicker { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 0.8rem; color: var(--muted); }
+.tour-look { font-weight: 700; color: var(--ink); }
+.tour-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.tour-row .spacer { flex: 1; }
+.tour-nav { position: sticky; bottom: -14px; margin: 10px -16px -14px; padding: 10px 16px 14px; background: var(--panel); border-top: 1px solid var(--line); }
+.tour-remember { display: flex; gap: 8px; align-items: center; min-height: 32px; margin-top: 8px; font-size: 0.9rem; }
+.tour-remember input { width: 22px; height: 22px; }
+.tour-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.tour-list li { display: flex; gap: 8px; }
+.tour-demo { margin: 8px 0; padding: 10px; border: 1px dashed var(--line); border-radius: 12px; background: var(--panel-2); display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; }
+.tour-ex { grid-column: 1 / -1; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.tour-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; font-size: 0.85rem; }
+.tour-tile b { font-size: 1.6rem; }
+.tour-mini { display: flex; flex-direction: column; gap: 4px; grid-column: 1 / -1; }
+.tour-mini.center { align-items: center; text-align: center; }
+.tour-mini small { color: var(--muted); }
+.tour-roll { font-size: 1.6rem; color: var(--accent); }
+.tour-fake { display: inline-block; align-self: flex-start; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-weight: 700; }
+.tour-mini.center .tour-fake { align-self: center; }
+.tour-fake.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
