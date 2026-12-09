@@ -576,6 +576,11 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .phase-dots span { padding: 1px 6px; border-radius: 99px; border: 1px solid currentColor; opacity: 0.55; }
 .phase-dots span.on { opacity: 1; font-weight: 700; background: color-mix(in srgb, currentColor 18%, transparent); }
 .card.attn, .incoming-card.attn { border: 2px solid var(--accent); }
+.evade-tip { margin: 8px 0 0; padding: 6px 10px; border-radius: 8px; font-weight: 600; font-size: 0.95rem; background: color-mix(in srgb, currentColor 8%, transparent); }
+.evade-tip.evade { border-left: 4px solid var(--accent); }
+.evade-tip.take { border-left: 4px solid var(--muted); }
+.heal-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; border: 2px solid var(--warn); }
+.heal-hint button { min-height: 44px; }
 .big-num { font-family: var(--display); font-weight: 800; font-synthesis: none; font-size: 2.4rem; color: var(--accent); line-height: 1; }
 .favor-btn { width: 100%; min-height: 48px; margin-top: 8px; font-weight: 700; background: linear-gradient(90deg, #6d3bff, #00b3c7); color: #fff; border-color: transparent; }
 .big-btn { min-height: 52px; font-size: 1.1rem; flex: 1; }

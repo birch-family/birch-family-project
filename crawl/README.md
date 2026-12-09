@@ -214,7 +214,10 @@ table and every phone show the current step.
    The table tablet shows each monster's aim; the targeted phone jumps to its Turn tab.
 2. **Crawlers react.** A targeted player chooses **Evade (1 action)** or **Take it**. An Evade is a
    d20 check against the attack's Difficulty, which players never see. A Disadvantaged attack
-   gives a free Evade.
+   gives a free Evade. The card says in words whether this one is worth an Evade ("a big hit,
+   about even odds" or "a small hit for you, keep your action"): an Evade costs an action, and
+   missing it by 10+ or rolling a 1 adds damage and an injury, so small hits are better taken.
+   Evading never draws attacks; the mobs already picked their targets.
 3. **Mobs strike.** Every attack that wasn't evaded hits. The GM rolls damage; the console shows the
    damage after DR, resistance and health slots, and the GM taps **Apply**.
 4. **Crawlers act.** Players send actions from their phones. Each costs one of their 2 actions a
@@ -224,6 +227,9 @@ table and every phone show the current step.
    for a moment, then rolls itself. Every auto roll shows **Auto-roll is on · Turn off** (plus
    **✋ Let me roll this one** before it rolls); the Turn tab shows the same while it's on, and the
    Sheet tab has the switch.
+   A crawler at half health or less who carries a heal (a potion, or a spell they have the mana
+   for) gets a one-tap **Use … on me** button at the top of the Turn tab. **💬 Other** can't be
+   sent empty.
    The GM then announces the degree: Critical, Amazing, Success, Near Miss, Fail, Major Fail or
    Critical Fail.
 5. **Clean up.** Dying crawlers tick down, damage-over-time effects are flagged for the GM, and
@@ -422,6 +428,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/pack.js` | Content-pack validation, look-ups and crawler sheet sets. Tested. |
 | `src/guide.js` | The GM coach: a scene's next step and checklist, and what the current fight step needs. Pure, tested. |
 | `src/autopilot.js` | Autopilot: what a GM would do next (`nextMove`), who earned a reward, roll requests, the handoff note. Pure, tested. The GM console's loop does the moves. |
+| `src/advice.js` | The phone's hints: is this attack worth an Evade (in words; the Difficulty stays hidden), and which heal to suggest when hurt. Pure; tested. |
 | `src/companions.js` | Companions: what a crawler nobody picked does on its turn (heal, attack, Evade) and following the players on the map. Pure; tested. |
 | `src/ui.js` | Small DOM helpers and the shared health bar. |
 | `src/board.js` | Battle-map grid maths: hex/square cells, pixel ↔ cell, distance, free cells. Pure, tested. |

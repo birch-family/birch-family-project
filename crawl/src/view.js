@@ -9,8 +9,23 @@ import { hasD20 } from './dice.js';
 import { gridOf, center, tokenScale, initials } from './board.js';
 import { playerDeadlines } from './autopilot.js';
 import { voters, readyState, describeRest, TAKEOVER_MS } from './group.js';
+import { evadeAdvice } from './advice.js';
 
 const publicEffect = (e) => ({ id: e.id, name: e.name, kind: e.kind, text: e.text || '', rounds: e.rounds ?? null });
+
+/** The phone's "worth evading?" line for an attack aimed at a crawler, or null. */
+function incomingAdvice(state, idx, a) {
+  const cid = a.targetId?.startsWith('c:') ? a.targetId.slice(2) : null;
+  const live = cid && state.crawlers[cid];
+  const def = cid && idx.crawlers.get(cid);
+  const m = state.encounter?.monsters[a.attackerId];
+  const atk = m && idx.monsters.get(m.monsterId)?.attacks?.[a.attack];
+  if (!live || !def || !atk) return null;
+  return evadeAdvice({
+    evadeMod: (def.evade ?? 0) + effectPenalty(live.effects), difficulty: a.difficulty, damage: atk.damage, area: a.area,
+    free: a.free && a.tries === 0, hp: live.hp, floor: state.clock?.floor ?? 1, bigMargin: idx.rules.bigMargin,
+  });
+}
 
 export function publicView(state, idx, pack) {
   const scene = state.sceneId ? idx.scenes.get(state.sceneId) : null;
@@ -56,7 +71,7 @@ export function publicView(state, idx, pack) {
       notes: (def.notes || []).map((n) => ({ title: n.title, text: n.text })),
       inventory: live.inventory.map((slot) => {
         const it = idx.items.get(slot.itemId) || {};
-        return { itemId: slot.itemId, qty: slot.qty, equipped: slot.equipped, name: it.name || slot.itemId, kind: it.kind || 'misc', rarity: it.rarity || '', icon: it.icon || '', text: it.text || '', equippable: !!it.equippable, usable: !!it.usable };
+        return { itemId: slot.itemId, qty: slot.qty, equipped: slot.equipped, name: it.name || slot.itemId, kind: it.kind || 'misc', rarity: it.rarity || '', icon: it.icon || '', text: it.text || '', equippable: !!it.equippable, usable: !!it.usable, heal: it.use?.healSlots ? { manaCost: it.use.manaCost || 0 } : null };
       }),
       achievements: live.achievements,
       pendingLoot: live.pendingLoot.map((p) => {
@@ -101,6 +116,8 @@ export function publicView(state, idx, pack) {
         area: a.area,
         free: a.free && a.tries === 0,
         retry: a.status === 'hit' && !!a.freeFailed && a.tries === 1,
+        // Evade or take it, in words (the numbers behind it stay here)
+        advice: a.status === 'declared' ? incomingAdvice(state, idx, a) : null,
       })),
     };
   }

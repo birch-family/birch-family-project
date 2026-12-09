@@ -14,6 +14,7 @@ import { createTour } from './tour.js';
 import { clockText } from './tutorial.js';
 import { myStatus, toneOf } from './status.js';
 import { attackLook, skillIcon, STAT_ICON } from './icons.js';
+import { healHint } from './advice.js';
 
 startLog('play');
 
@@ -317,9 +318,11 @@ function turnTab(c) {
       h('div', { class: 'muted small' }, a.area ? 'Area attack!' : 'Coming at you'),
       h('h3', { class: 'display', style: { fontSize: '1.4rem', margin: '2px 0' } }, `⚔️ ${a.attacker}: ${a.attack}`),
       canReact(a) && !c.down ? h('div', { class: 'row' },
-        btn(a.free ? '🛡️ Free Evade!' : `🛡️ Evade (1 action)`, () => send({ type: 'evade', incomingId: a.id }).catch(() => {}), { class: 'primary big-btn', disabled: !a.free && c.actions < 1 }),
-        a.status === 'declared' ? btn('💪 Take it', () => send({ type: 'take-hit', incomingId: a.id }).catch(() => {}), { class: 'ghost' }) : null,
+        // the advised choice is the big button
+        btn(a.free ? '🛡️ Free Evade!' : `🛡️ Evade (1 action)`, () => send({ type: 'evade', incomingId: a.id }).catch(() => {}), { class: a.advice?.pick === 'take' && a.status === 'declared' ? 'ghost' : 'primary big-btn', disabled: !a.free && c.actions < 1 }),
+        a.status === 'declared' ? btn('💪 Take it', () => send({ type: 'take-hit', incomingId: a.id }).catch(() => {}), { class: a.advice?.pick === 'take' ? 'primary big-btn' : 'ghost' }) : null,
       ) : h('b', null, settled),
+      canReact(a) && !c.down && a.advice?.text && (a.free || c.actions >= 1) ? h('p', { class: `evade-tip ${a.advice.pick}` }, `${a.advice.pick === 'evade' ? '🛡️' : '💪'} ${a.advice.text}`) : null,
       canReact(a) && !a.free && c.actions < 1 ? h('p', { class: 'muted small' }, 'No actions left to Evade with.') : null,
     ));
   }
@@ -359,6 +362,13 @@ function turnTab(c) {
   }
   const attackPhase = !enc || enc.phase === 'act' || enc.phase === 'surprise';
   out.push(h('h2', { class: 'display', style: { fontSize: '1.8rem' } }, queued.length ? 'Anything else?' : 'What do you do?'));
+  // hurt and carrying a heal: one tap to use it (in a playtest a crawler went down with three potions unused)
+  const heal = !queued.length && healHint(c);
+  if (heal) {
+    out.push(h('div', { class: 'card heal-hint' },
+      h('b', null, `❤️‍🩹 You’re hurt (${c.hp}/${c.maxHp}).`),
+      btn(`Use ${heal.name} on me${enc ? ' (1 action)' : ''}`, () => send({ type: 'submit', crawlerId: c.id, action: { kind: 'item', itemId: heal.itemId, targetId: `c:${c.id}` } }).then(() => play('ping'), () => {}), { class: 'primary' })));
+  }
   const foes = enc ? enc.monsters.filter((m) => !m.down) : [];
   out.push(h('div', { class: 'big-choice' },
     btn([h('span', { 'aria-hidden': 'true' }, '⚔️'), 'Attack'], () => { builder = { ...builder, kind: 'attack', attack: null, targetId: null }; scrollNext = '.opt-list'; render(); }, { class: builder.kind === 'attack' ? 'on' : '', disabled: !foes.length || !c.attacks.length || !attackPhase, title: !foes.length ? 'Nothing to attack right now' : attackPhase ? '' : 'Attacks happen on your move' }),
@@ -383,12 +393,15 @@ function turnTab(c) {
     }
     out.push(sendBtn(!!builder.itemId, () => ({ kind: 'item', itemId: builder.itemId, targetId: builder.targetId || undefined })));
   } else if (builder.kind === 'other') {
-    const ta = h('textarea', { placeholder: 'I sneak behind the counter and grab the cash register…', 'aria-label': 'What you do', maxlength: '280', oninput: (e) => { builder.text = e.target.value; } }, builder.text);
+    // Send wakes up as soon as there's something to send (typing doesn't re-render the tab)
+    let sendOther = null;
+    const ta = h('textarea', { placeholder: 'I sneak behind the counter and grab the cash register…', 'aria-label': 'What you do', maxlength: '280', oninput: (e) => { builder.text = e.target.value; if (sendOther) sendOther.disabled = !builder.text.trim(); } }, builder.text);
     // what they'd roll for it (optional): one of their skills, or a plain stat
     const choices = [['', 'Not sure / no roll needed'], ...c.skills.filter((k) => k.check !== null).map((k) => [`skill:${k.name}`, `${skillIcon(k)} ${k.name} (d20${modText(k.check)})`]), ...c.stats.map((st) => [`stat:${st.key}`, `${STAT_ICON[st.key] || ''} ${STAT_NAMES[st.key]} (d20${modText(st.mod ?? 0)})`])];
     const sel = h('select', { 'aria-label': 'What you would roll for it', onchange: (e) => { builder.roll = e.target.value; } }, choices.map(([v, l]) => h('option', { value: v, selected: builder.roll === v }, l)));
     out.push(ta, h('label', { class: 'roll-pick' }, h('span', { class: 'small' }, '🎲 What would you roll for it? (optional)'), sel),
-      sendBtn(true, () => ({ kind: 'other', text: ta.value, roll: rollChoice(builder.roll) })));
+      (sendOther = sendBtn(!!builder.text?.trim(), () => ({ kind: 'other', text: ta.value, roll: rollChoice(builder.roll) }))),
+      builder.text?.trim() ? null : h('p', { class: 'muted small', style: { textAlign: 'center' } }, 'Type what you do, then send it.'));
   }
   // with no time limit the round waits for everyone: say when you're done
   if (enc && attackPhase && c.actions > 0) out.push(btn(`✓ I’m done this round (skip ${c.actions} action${c.actions === 1 ? '' : 's'})`, () => { builder = { ...builder, kind: null }; send({ type: 'pass', crawlerId: c.id }).catch(() => {}); }, { class: 'ghost pass-btn' }));
