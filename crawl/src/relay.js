@@ -84,6 +84,7 @@ export function createRelay(cfg, deps = {}) {
     let stopped = false;
     let retry = null;
     let renew = null;
+    let retried = false;
     const close = () => { es?.close(); es = null; clearTimeout(renew); };
     const again = (ms) => { close(); clearTimeout(retry); if (!stopped) retry = setTimeout(start, ms); };
     async function start() {
@@ -95,12 +96,22 @@ export function createRelay(cfg, deps = {}) {
       // the sign-in in the address lasts an hour: reconnect with a new one before it runs out
       if (auth?.exp && apiKey) renew = setTimeout(() => again(0), Math.max(60000, auth.exp - Date.now() - 300000));
       const data = (e) => { try { return JSON.parse(e.data); } catch { return null; } };
-      es.addEventListener('put', (e) => { onState('online'); const d = data(e); if (d) onEvent('put', d); });
+      es.addEventListener('put', (e) => { retried = false; onState('online'); const d = data(e); if (d) onEvent('put', d); });
       es.addEventListener('patch', (e) => { const d = data(e); if (d) onEvent('patch', d); });
       es.addEventListener('keep-alive', () => onState('online'));
       es.addEventListener('cancel', () => { close(); stopped = true; onState('closed'); });
       es.addEventListener('auth_revoked', () => { token(true).catch(() => {}).finally(() => again(0)); });
-      es.onerror = () => { onState('offline'); again(3000); };
+      es.onerror = () => {
+        close();
+        // the rules said no (the room's time is up, or it's gone), or just the network?
+        doFetch(u.replace('.json?', '.json?shallow=true&').replace(/\.json$/, '.json?shallow=true'))
+          .then((r) => {
+            const denied = r.status === 401 || r.status === 403;
+            if (denied && apiKey && !retried) { retried = true; token(true).catch(() => {}).finally(() => again(0)); return; } // an old sign-in?
+            if (denied) { stopped = true; onState('closed'); } else { onState('offline'); again(3000); }
+          })
+          .catch(() => { onState('offline'); again(3000); });
+      };
     }
     start();
     return () => { stopped = true; clearTimeout(retry); close(); };
