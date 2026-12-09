@@ -121,7 +121,7 @@ const AUDIO_ORDER = ['.mp3', '.ogg', '.m4a', '.wav'];
  * Relative path (`audio/…`) for a stem (e.g. `prologue-0` or `npc-rosie-0`) if a pre-recorded
  * clip exists in `availableAudio`, else null.
  */
-function matchAudioStem(stem, availableAudio = []) {
+export function matchAudioStem(stem, availableAudio = []) {
   if (!stem || !Array.isArray(availableAudio) || !availableAudio.length) return null;
   const byLower = new Map(availableAudio.map((f) => [String(f || '').toLowerCase(), String(f)]));
   for (const ext of AUDIO_ORDER) {
