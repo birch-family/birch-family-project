@@ -250,8 +250,22 @@ export function reduce(prev, idx, action, now = Date.now()) {
     // the same debuff twice only counts once, unless it's stackable
     if (base.id && !base.stackable && list.some((e) => e.effectId === base.id)) return null;
     const e = makeEffect(base, extra);
+    // a round-limited effect counts from the round it was given (it lasts through the next one)
+    if (e.rounds && e.effectId !== 'dying' && s.encounter) e.fromRound = s.encounter.round;
     list.push(e);
     return e;
+  }
+  /** Clean up: round-limited effects (not Dying, which has its own clock) count down and wear off. */
+  function tickRounds(round) {
+    const tick = (name, list) => list.filter((x) => {
+      if (!x.rounds || x.effectId === 'dying' || x.fromRound === round) return true;
+      x.rounds -= 1;
+      if (x.rounds > 0) return true;
+      log(`${name}: ${x.name} wore off`);
+      return false;
+    });
+    for (const [cid, c] of Object.entries(s.crawlers)) c.effects = tick(crawlerDef(cid)?.name ?? cid, c.effects);
+    for (const m of Object.values(s.encounter?.monsters || {})) m.effects = tick(m.name, m.effects);
   }
   function giveInjury(cid, effectId) {
     const list = live(cid).effects;
@@ -878,7 +892,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
         for (const [cid, c] of Object.entries(s.crawlers)) {
           for (const inj of c.pendingInjuries) giveInjury(cid, inj);
           c.pendingInjuries = [];
-          c.effects = c.effects.filter((e) => e.endsOn !== 'combat' && !(e.vsId && !e.vsId.startsWith('c:')));
+          // fight-only effects end with the fight, round-limited ones included (Dying has its own rules)
+          c.effects = c.effects.filter((e) => e.endsOn !== 'combat' && !(e.vsId && !e.vsId.startsWith('c:')) && !(e.rounds && e.effectId !== 'dying'));
           c.actions = rules.actionsPerRound;
         }
         dropTokens((t) => !!s.encounter.monsters[t]);
@@ -1494,6 +1509,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
       }
       for (const m of Object.values(e.monsters)) for (const x of m.effects) if (x.roundDamage && !m.down) reminders.push(`${m.name}: ${x.name} (${x.roundDamage})`);
       for (const r of reminders) log(`Clean up: ${r}`);
+      tickRounds(e.round);
     }
     e.phase = to;
     e.phaseAt = now;

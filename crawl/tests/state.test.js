@@ -538,3 +538,23 @@ test('an achievement can carry its reward: AI Favor and a loot box', () => {
   p.achievements[1].lootBoxId = 'nope';
   assert.ok(validatePack(p).errors.some((e) => e.includes('unknown loot box "nope"')));
 });
+
+test('a round-limited effect lasts through the next round, then wears off; the fight ending clears it too', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }));
+  ({ state: s } = run(s, { type: 'effect-add', targetId: 'c:rosa', name: 'Marked', kind: 'debuff', rounds: 1 }));
+  const has = () => s.crawlers.rosa.effects.some((x) => x.name === 'Marked');
+  const toCleanup = () => { while (s.encounter.phase !== 'cleanup') ({ state: s } = run(s, { type: 'phase-next' })); };
+  toCleanup();
+  assert.ok(has(), 'still on after the round it was given');
+  ({ state: s } = run(s, { type: 'phase-next' }));
+  assert.equal(s.encounter.round, 2);
+  assert.ok(has(), 'on for the next round’s declare');
+  toCleanup();
+  assert.ok(!has(), 'gone after the next round');
+  assert.ok(s.log.some((l) => /Marked wore off/.test(l.text)));
+  // a longer one is cleared when the fight ends
+  ({ state: s } = run(s, { type: 'effect-add', targetId: 'c:rosa', name: 'Marked', kind: 'debuff', rounds: 5 }));
+  ({ state: s } = run(s, { type: 'encounter-end' }));
+  assert.ok(!has());
+});
