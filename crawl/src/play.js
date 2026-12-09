@@ -12,7 +12,7 @@ import { distance, center } from './board.js';
 import { startLog, logBug } from './log.js';
 import { createTour } from './tour.js';
 import { clockText } from './tutorial.js';
-import { myStatus, toneOf } from './status.js';
+import { myStatus, toneOf, stillToAct, names } from './status.js';
 import { attackLook, skillIcon, STAT_ICON } from './icons.js';
 import { healHint } from './advice.js';
 
@@ -65,6 +65,10 @@ const send = (action) => net.send({ type: 'intent', by: me, action }).catch((e) 
 const mine = () => view?.crawlers.find((c) => c.claimedBy === me) || null;
 
 // ------------------------------------------------------------------ effects aimed at me
+/** "Rolled 9: armor soaked 3", when less got through than was rolled. */
+const myKills = new Set(); // mobs my hit just put down (the 'down' arrives before its 'damage')
+const soaked = (f) => (f.rolled > f.amount ? `Rolled ${f.rolled}: armor and health slots soaked ${f.rolled - f.amount}.` : '');
+
 function onFx(f) {
   if (f.kind === 'takeover-refused' && f.to === me) { toast(`📱 ${f.name}'s player wants to keep playing them.`); return; }
   if (f.kind === 'takeover-done' && f.to === me) { toast(`📱 You're playing ${f.name} now.`); return; }
@@ -74,9 +78,14 @@ function onFx(f) {
   if (f.kind === 'achievement' && f.crawlerIds.includes(c.id)) { pop('★ New achievement!', f.title, f.text + (f.reward ? ` · Reward: ${f.reward}` : '')); play('achievement'); buzz([80, 60, 160]); }
   else if (f.kind === 'loot-given' && f.crawlerId === c.id) { pop('🎁 Loot box!', f.box, 'Open it from your Gear tab.'); play('loot'); buzz([60, 40, 60]); }
   else if (f.kind === 'loot-open' && f.crawlerId === c.id) { pop(`🎁 ${f.box}`, f.items.map((x) => `${x.qty > 1 ? `${x.qty}× ` : ''}${x.name}`).join(', ') || 'Empty!', 'Added to your Gear.'); play('reveal'); }
-  else if (f.kind === 'damage' && f.attacker === c.name && f.targetId !== meT) { pop(`${attackLook(f.attack || {}).icon} Hit!`, `${f.name} −${f.amount}`, 'Watch the TV.'); play('hit'); buzz([40, 30, 40]); }
+  else if (f.kind === 'damage' && f.attacker === c.name && f.targetId !== meT) {
+    const kill = myKills.delete(f.targetId);
+    pop(kill ? '☠️ Down!' : `${attackLook(f.attack || {}).icon} Hit!`, `${f.name} −${f.amount}`, kill ? `Your hit took it out of the fight.${soaked(f) ? ` ${soaked(f)}` : ''}` : soaked(f) || 'Nice.');
+    play('hit'); buzz(kill ? [60, 40, 60, 40, 120] : [40, 30, 40]);
+  }
+  else if (f.kind === 'down' && f.monster && f.byId === meT) { myKills.add(f.targetId); }
   else if (f.kind === 'miss' && f.attacker === c.name) { pop('💨 Missed', `${f.target} got out of the way.`, ''); play('miss'); }
-  else if ((f.kind === 'damage' || f.kind === 'down') && f.targetId === meT) { pop(f.kind === 'down' ? '☠ You are dying!' : `💥 −${f.amount}`, f.kind === 'down' ? `${f.rounds} round${f.rounds === 1 ? '' : 's'} for someone to heal you.` : 'Ouch.', '', true); hurtFlash(); play('hit'); buzz([200]); }
+  else if ((f.kind === 'damage' || f.kind === 'down') && f.targetId === meT) { pop(f.kind === 'down' ? '☠ You are dying!' : `💥 −${f.amount}`, f.kind === 'down' ? `${f.rounds} round${f.rounds === 1 ? '' : 's'} for someone to heal you.` : 'Ouch.', f.kind === 'down' ? '' : soaked(f), true); hurtFlash(); play('hit'); buzz([200]); }
   else if (f.kind === 'dead' && f.targetId === meT) { pop('☠', 'You died.', 'Talk to the GM. Maybe there’s a way back.', true); hurtFlash(); }
   else if (f.kind === 'declare' && f.targetId === meT) { tab = 'turn'; pop('⚔️ Incoming!', `${f.attacker}: ${f.attack}`, 'Evade it or take it, on your Turn tab.', true); play('turn'); buzz([120, 60, 120]); render(); }
   else if (f.kind === 'phase' && (f.phase === 'act' || f.phase === 'surprise') && !c.absent && !c.down) { pop(f.phase === 'surprise' ? 'Ambush!' : 'Your move!', `${c.actions} action${c.actions === 1 ? '' : 's'}`, 'Attack, use an item, or try something.'); play('turn'); buzz([100, 50, 100]); }
@@ -267,7 +276,8 @@ function pickScreen() {
 const actionPips = (n) => h('span', { class: 'pips act', 'aria-label': `${n} action${n === 1 ? '' : 's'} left`, title: 'Actions left this round' }, Array.from({ length: Math.max(n, 2) }, (_, i) => h('span', { class: `pip${i < n ? ' on' : ''}` })));
 const myAttacks = (c) => view.encounter?.attacks.filter((a) => a.targetId === `c:${c.id}`) ?? [];
 const canReact = (a) => a.status === 'declared' || a.retry;
-const helpable = (c) => view.openRolls.filter((r) => r.window && r.crawlerId !== c.id && !r.intervening);
+// under autopilot a companion's miss isn't offered for Intervene (it closes straight away)
+const helpable = (c) => view.openRolls.filter((r) => r.window && r.crawlerId !== c.id && !r.intervening && !(view.autopilot?.on && r.crawlerId && !view.crawlers.find((x) => x.id === r.crawlerId)?.claimed));
 /** Something on the Turn tab is waiting for this player. */
 function needsMe(c) {
   const enc = view.encounter;
@@ -300,8 +310,15 @@ function turnTab(c) {
   if (due) out.push(h('p', { class: 'ap-line' }, countdownEl(due)));
   if (autoRoll()) out.push(autoRollChip());
   if (enc) {
-    const [title, sub] = PHASE_TEXT[enc.phase] || [enc.phaseName, ''];
-    const hot = enc.phase === 'act' || enc.phase === 'surprise' || (enc.phase === 'react' && myAttacks(c).some(canReact));
+    let [title, sub] = PHASE_TEXT[enc.phase] || [enc.phaseName, ''];
+    const moving = enc.phase === 'act' || enc.phase === 'surprise';
+    // used your actions: say so, and who the round is waiting on, instead of a red "Your move!"
+    if (moving && c.actions < 1) {
+      const left = stillToAct(view).filter((x) => x.id !== c.id).map((x) => x.name);
+      title = '✓ Done this round';
+      sub = left.length ? `Waiting on ${names(left)}.` : 'The round is wrapping up.';
+    }
+    const hot = (moving && c.actions > 0) || (enc.phase === 'react' && myAttacks(c).some(canReact));
     out.push(h('div', { class: hot ? 'turn-banner' : 'card' },
       h(hot ? 'h2' : 'b', null, enc.phase === 'react' && !myAttacks(c).some(canReact) ? enc.phaseName : title),
       h('div', { class: hot ? '' : 'muted' }, `${enc.label} · ${enc.round ? `Round ${enc.round}` : 'Surprise'} · ${hot || enc.phase !== 'react' ? sub : 'Nothing is aimed at you.'}`),
@@ -356,6 +373,13 @@ function turnTab(c) {
 
   if (c.down) return out;
   if (view.rest?.resting) return out;
+  // nothing to decide yet: before the first scene, or while a card waits for Ready / an answer
+  if (!view.scene && !enc) return out;
+  // a card is waiting for Ready / an answer: the action menu folds away behind one small button
+  if (view.prompt && !view.prompt.continued && (view.prompt.canContinue || view.prompt.question) && !enc && builder.openFor !== view.prompt.id && !builder.kind && !queued.length) {
+    out.push(btn('💬 Do something before moving on…', () => { builder.openFor = view.prompt.id; render(); }, { class: 'ghost fold-btn' }));
+    return out;
+  }
   if (enc && c.actions < 1) {
     out.push(h('p', { class: 'muted', style: { textAlign: 'center' } }, 'No actions left this round.'));
     return out;
@@ -380,7 +404,7 @@ function turnTab(c) {
   if (builder.kind === 'attack') {
     out.push(h('div', { class: 'opt-list' }, h('b', null, '1. With what?'), c.attacks.map((a) => btn([h('span', { class: 'opt-ico', 'aria-hidden': 'true' }, attackLook(a).icon), h('span', { style: { flex: '1' } }, h('b', null, a.name), h('div', { class: 'muted small' }, `To hit ${prettyDice(a.toHit)} · Damage ${prettyDice(a.damage)}`))], () => { builder.attack = a.index; scrollNext = builder.targetId ? '.send-btn' : '.opt-list.targets'; render(); }, { class: `opt${builder.attack === a.index ? ' chosen' : ''}`, 'aria-pressed': String(builder.attack === a.index) }))));
     if (builder.attack !== null) {
-      out.push(h('div', { class: 'opt-list targets' }, h('b', null, '2. At who?'), foes.map((m) => btn([portrait(view.assetBase, m.portrait, m.name), h('span', { style: { flex: '1' } }, h('b', null, m.name), h('div', null, healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` })))], () => { builder.targetId = m.id; scrollNext = '.send-btn'; render(); }, { class: `opt${builder.targetId === m.id ? ' chosen' : ''}`, 'aria-pressed': String(builder.targetId === m.id) }))));
+      out.push(h('div', { class: 'opt-list targets' }, h('b', null, '2. At who?'), foes.map((m) => btn([portrait(view.assetBase, m.portrait, m.name), h('span', { style: { flex: '1' } }, h('b', null, m.name), aimText(m, c) ? h('div', { class: 'small aim' }, aimText(m, c)) : null, h('div', null, healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` })))], () => { builder.targetId = m.id; scrollNext = '.send-btn'; render(); }, { class: `opt${builder.targetId === m.id ? ' chosen' : ''}`, 'aria-pressed': String(builder.targetId === m.id) }))));
     }
     out.push(sendBtn(builder.attack !== null && builder.targetId, () => ({ kind: 'attack', attack: builder.attack, targetId: builder.targetId })));
   } else if (builder.kind === 'item') {
@@ -471,6 +495,12 @@ function restAsk(c) {
     h('div', { class: 'opt-list' }, r.options.map((o) => btn([h('span', { style: { flex: '1' } }, h('b', null, `${o.label} · ${o.hours} h`), h('div', { class: 'muted small' }, o.what))],
       () => { restUi.open = false; send({ type: 'rest-propose', crawlerId: c.id, kind: o.kind }).catch(() => {}); }, { class: 'opt', disabled: wait > 0 }))),
     btn('Never mind', () => { restUi.open = false; render(); }, { class: 'ghost' }));
+}
+
+/** Who a mob went after this round, for the target list: "⚔️ went for you" / "went for Rosa". */
+function aimText(m, c) {
+  const at = (view.encounter?.attacks || []).filter((a) => a.attackerId === m.id).map((a) => (a.targetId === `c:${c.id}` ? 'you' : a.target));
+  return at.length ? `⚔️ went for ${[...new Set(at)].join(', ')}` : '';
 }
 
 function sendBtn(ready, make) {
@@ -587,7 +617,7 @@ function renderRollSheet(c) {
     onAutoChange: () => render(),
   });
   const due = view.autopilot?.deadlines.find((d) => d.crawlerId === c.id && d.what === 'roll');
-  entry.el = h('div', { class: 'roll-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Roll the dice' }, h('div', { class: 'inner' }, h('h2', null, `${want.purpose === 'to-hit' || want.purpose === 'damage' ? attackLook({ name: want.label }).icon : want.purpose === 'evade' ? '🛡️' : skillIcon({ name: want.label })} Roll!`), due ? h('p', { class: 'ap-line' }, countdownEl(due)) : null, entry.pad.el));
+  entry.el = h('div', { class: 'roll-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Roll the dice' }, h('div', { class: 'inner' }, h('h2', null, `${want.purpose === 'to-hit' || want.purpose === 'damage' ? attackLook({ name: want.label }).icon : want.purpose === 'evade' ? '🛡️' : skillIcon({ name: want.label })} ${want.purpose === 'damage' && want.crawlerId ? 'It hits! Roll damage' : 'Roll!'}`), due ? h('p', { class: 'ap-line' }, countdownEl(due)) : null, entry.pad.el));
   document.body.append(entry.el);
   rollSheet = entry;
   buzz([60, 40, 60]);

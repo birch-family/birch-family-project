@@ -581,6 +581,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .evade-tip.take { border-left: 4px solid var(--muted); }
 .heal-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; border: 2px solid var(--warn); }
 .heal-hint button { min-height: 44px; }
+.fold-btn { display: block; margin: 4px auto 0; min-height: 44px; }
 .big-num { font-family: var(--display); font-weight: 800; font-synthesis: none; font-size: 2.4rem; color: var(--accent); line-height: 1; }
 .favor-btn { width: 100%; min-height: 48px; margin-top: 8px; font-weight: 700; background: linear-gradient(90deg, #6d3bff, #00b3c7); color: #fff; border-color: transparent; }
 .big-btn { min-height: 52px; font-size: 1.1rem; flex: 1; }
@@ -653,6 +654,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .tv-card[hidden] { display: none; }
 .tv-card .kicker { font-family: var(--display); font-weight: 800; font-synthesis: none; color: #3be8ff; text-transform: uppercase; letter-spacing: 0.12em; font-size: clamp(0.8rem, 1.2vw, 1.5rem); }
 .tv-card h2 { font-size: clamp(1.6rem, 3.2vw, 4rem); text-transform: uppercase; margin: 0.15em 0 0.25em; }
+.tv-card.voiced { visibility: hidden; }
 .tv-card .text { white-space: pre-line; font-size: clamp(1rem, 1.8vw, 2.3rem); line-height: 1.4; margin: 0; }
 .tv-card .q { font-size: clamp(1.1rem, 2vw, 2.5rem); font-weight: 700; margin: 0.6em 0 0; }
 .tv-card .q b { color: #3be8ff; }
@@ -766,11 +768,12 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .prompt-card.tone-narrator .muted.small:first-child { color: #8f7745; }
 
 /* ---- a blow, attacker → weapon → target (stagefx.js clash). Transform and opacity only. */
-.fx-clash { position: fixed; left: 50%; top: 64%; transform: translate(-50%, -50%); width: min(66vw, 1150px); display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; align-items: center; gap: 0.4vh 1.4vw; padding: 1.4vh 1.8vw; border-radius: 1.3vw; background: rgba(8, 7, 14, 0.9); border: 3px solid var(--hud); box-shadow: 0 1vw 3vw rgba(0, 0, 0, 0.7); color: #fff; animation: clash-in 0.25s ease-out, clash-out 0.35s ease-in 1.95s forwards; }
+.fx-clash { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); width: min(66vw, 1150px); display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; align-items: center; gap: 0.4vh 1.4vw; padding: 1.4vh 1.8vw; border-radius: 1.3vw; background: rgba(8, 7, 14, 0.9); border: 3px solid var(--hud); box-shadow: 0 1vw 3vw rgba(0, 0, 0, 0.7); color: #fff; animation: clash-in 0.25s ease-out, clash-out 0.35s ease-in 1.95s forwards; }
 .fx-clash.them { border-color: var(--accent); }
 .fx-clash .side { display: grid; justify-items: center; gap: 0.4vh; position: relative; }
 .fx-clash .side .portrait { width: clamp(56px, 7vw, 150px); height: clamp(56px, 7vw, 150px); border-radius: 50%; border: 3px solid rgba(255, 255, 255, 0.5); font-size: clamp(1.2rem, 2.4vw, 3rem); }
 .fx-clash .side b { font-size: clamp(0.85rem, 1.3vw, 1.7rem); max-width: 14vw; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-clash .soak { font-size: clamp(0.7rem, 0.95vw, 1.2rem); color: #c9d3dc; white-space: nowrap; }
 .fx-clash .cap { grid-column: 1 / -1; text-align: center; color: #c9d3dc; font-size: clamp(0.8rem, 1.15vw, 1.5rem); }
 .fx-clash .lane { position: relative; height: clamp(48px, 6vw, 120px); overflow: visible; }
 .fx-clash .weapon { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: clamp(2.2rem, 4.6vw, 6.5rem); will-change: transform; animation: weapon-fly 0.55s cubic-bezier(0.5, 0, 0.9, 0.6) forwards; }

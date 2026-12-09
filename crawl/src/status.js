@@ -5,7 +5,7 @@
 // roomStatus(view)       → { icon, text, hot }       for the TV and the table
 // myStatus(view, crawler) → { icon, text, hot, tab } for a phone (hot: it's on you; tab: where to look)
 
-const names = (list) => (list.length <= 1 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
+export const names = (list) => (list.length <= 1 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
 
 /** The kicker over a card, by its tone (autopilot sets it; the GM's own cards have none). */
 export const TONE = {
@@ -23,7 +23,7 @@ function nameOf(view, cid) {
 }
 
 /** Crawlers who still have actions this round (on the field and able). */
-function stillToAct(view) {
+export function stillToAct(view) {
   return view.crawlers.filter((c) => !c.absent && !c.down && c.actions > 0);
 }
 
@@ -53,7 +53,7 @@ export function roomStatus(view) {
       const open = enc.attacks.filter((a) => a.status === 'declared' || a.retry);
       return open.length
         ? { icon: '🛡️', text: `${names([...new Set(open.map((a) => a.target))])}: Evade or take the hit`, hot: true }
-        : { icon: '🛡️', text: 'Dodging…', hot: false };
+        : { icon: '🛡️', text: 'The dodges are being rolled…', hot: false };
     }
     if (enc.phase === 'resolve') return { icon: '💥', text: 'The hits land…', hot: false };
     if (enc.phase === 'cleanup') return { icon: '⏱️', text: 'End of the round', hot: false };

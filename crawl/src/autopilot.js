@@ -33,7 +33,7 @@ export const AUTOPILOT_WAIT = 0;
 export const WAIT_CHOICES = [0, 60000, 120000, 300000];
 // Slow on purpose: a table wants to watch each roll land and talk it over. Anything the players
 // need to take in (a story card, a reward, a round's recap) also waits for every phone's Ready.
-export const PACE = { quick: 1600, step: 2800, read: 3500, perChar: 50, announce: 5000, boss: 9000, decide: 3500, favor: 12000, help: 12000, land: 2200 };
+export const PACE = { quick: 1600, step: 2800, read: 3500, perChar: 50, announce: 5000, boss: 9000, decide: 3500, brisk: 1900, favor: 12000, help: 12000, land: 2200 };
 const D20_PURPOSES = new Set(['check', 'to-hit', 'evade']);
 
 const presentOf = (state) => Object.entries(state.crawlers).filter(([, c]) => !c.absent);
@@ -69,27 +69,33 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
   }
 
   // ---- results
+  // a player's own roll, or a hit on them, gets time to sink in; the companions' and mobs' rolls
+  // among themselves move briskly (in a playtest they were most of a round's waiting)
+  const players = (r) => onPhone(state.crawlers[r.crawlerId]) || (String(r.targetId || '').startsWith('c:') && onPhone(state.crawlers[r.targetId.slice(2)]));
   for (const r of state.rolls.filter((x) => x.status === 'done' && !x.decided)) {
+    const decide = players(r) ? PACE.decide : PACE.brisk;
     if (r.purpose === 'intervene') continue;
     if (r.purpose === 'damage') {
       const p = damagePreview(state, idx, r);
-      return act({ type: 'apply-damage', rollId: r.id, amount: p?.loss ?? r.total }, PACE.decide, `${r.label}: ${p?.loss ?? r.total}`);
+      return act({ type: 'apply-damage', rollId: r.id, amount: p?.loss ?? r.total }, decide, `${r.label}: ${p?.loss ?? r.total}`);
     }
     if (D20_PURPOSES.has(r.purpose) && hasD20(r.expr)) {
       if (r.window) {
         if (r.intervening) continue;
-        const helpers = present.filter(([cid, c]) => cid !== r.crawlerId && onPhone(c) && c.hp > 0 && (!enc || c.actions > 0));
+        // a companion's miss closes straight away: holding every phone for an Intervene on it was
+        // dead time in a playtest
+        const helpers = onPhone(state.crawlers[r.crawlerId]) || !r.crawlerId ? present.filter(([cid, c]) => cid !== r.crawlerId && onPhone(c) && c.hp > 0 && (!enc || c.actions > 0)) : [];
         return act({ type: 'close-roll', rollId: r.id }, helpers.length ? PACE.help : PACE.quick, helpers.length ? 'Giving the others a moment to Intervene' : `Closing ${r.label}`);
       }
       if (!r.announced) {
         const degree = r.degree || degreeOf(r.total, Number.isFinite(r.difficulty) ? r.difficulty : difficultyFor('stat', state.clock.floor, 0, idx.rules.difficultyBase), r.result?.natural, idx.rules);
         const c = r.crawlerId && state.crawlers[r.crawlerId];
         const canFavor = onPhone(c) && !r.rerolled && r.result?.natural !== 'min' && c.favor > 0 && !isSuccess(degree);
-        return act({ type: 'announce-roll', rollId: r.id, degree }, canFavor ? PACE.favor : PACE.decide, canFavor ? `${name(r.crawlerId)} can still spend AI Favor to reroll` : `Announcing ${r.label}`);
+        return act({ type: 'announce-roll', rollId: r.id, degree }, canFavor ? PACE.favor : decide, canFavor ? `${name(r.crawlerId)} can still spend AI Favor to reroll` : `Announcing ${r.label}`);
       }
       continue;
     }
-    return act({ type: 'dismiss-roll', rollId: r.id }, PACE.decide, `Noting ${r.label}`);
+    return act({ type: 'dismiss-roll', rollId: r.id }, decide, `Noting ${r.label}`);
   }
 
   // ---- moves and actions from the phones
@@ -209,7 +215,7 @@ function fightMove(state, idx, { t0, wait, timed, rng, busy, act, hold, waits, p
       const bot = standing.find(([, c]) => !onPhone(c) && c.actions > 0);
       if (bot) {
         const { action, why } = companionAction(state, idx, bot[0], rng);
-        return act(action, action.type === 'submit' ? PACE.step : PACE.quick, `🤝 ${why}`);
+        return act(action, PACE.quick, `🤝 ${why}`);
       }
       const left = standing.filter(([, c]) => onPhone(c) && c.actions > 0).map(([cid]) => cid);
       if (!left.length) return act({ type: 'phase-next' }, PACE.step, 'Everyone has acted');

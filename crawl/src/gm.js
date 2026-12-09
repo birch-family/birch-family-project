@@ -1364,6 +1364,8 @@ function autopilotTick() {
   try {
     // a voice: the browser's, or this scene's recorded narration
     const voice = !!(narrator.available && (narrator.voice() || sceneAudioUrls(idx.scenes.get(state.sceneId))));
+    // everyone has read the card and tapped Ready: don't make them sit through the rest of the voice
+    if (narrator.current && narrator.current.key !== 'test' && state.prompt && (state.prompt.continued || readyState(state).all)) { narrator.stop(); log('narration-skipped', { why: 'everyone ready' }); }
     m = nextMove(state, idx, { now: Date.now(), narrating: !!narrator.current, voice });
   } catch (err) {
     logError('autopilot-crashed', { error: err });

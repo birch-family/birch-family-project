@@ -77,6 +77,7 @@ function hideNarration(delay) {
     clearInterval(narrTimer);
     narrTimer = null;
     narr = null;
+    markVoiced();
     narrEl.classList.remove('show');
     setTimeout(() => { if (!narr) narrEl.hidden = true; }, 600);
   }, delay);
@@ -93,7 +94,8 @@ function onNarration(m) {
     const els = ranges.map((r) => h('span', { class: 'w' }, r.word));
     fill(narrWordsEl, els.flatMap((el, i) => (i ? [' ', el] : [el])));
     narrWordsEl.classList.toggle('long', String(m.text).length > 420);
-    narr = { words: ranges.map((r, i) => ({ el: els[i], start: r.start })), shown: 0, base: 0, baseAt: Date.now(), until: Number(m.until) || 0, rate: Number(m.rate) || 1 };
+    narr = { text: String(m.text || ''), words: ranges.map((r, i) => ({ el: els[i], start: r.start })), shown: 0, base: 0, baseAt: Date.now(), until: Number(m.until) || 0, rate: Number(m.rate) || 1 };
+    markVoiced();
     if (narrEl.hidden) { narrEl.hidden = false; requestAnimationFrame(() => narrEl.classList.add('show')); }
     else narrEl.classList.add('show');
     if (!narrTimer) narrTimer = setInterval(narrTick, 90);
@@ -157,7 +159,7 @@ const render = scheduler(() => {
       h('div', { class: 'info' },
         h('b', null, c.name),
         healthBar({ hp: c.hp, max: c.maxHp, label: `${c.name} health` }),
-        h('div', { class: 'meta' }, manaPips(c.mana, c.maxMana), enc ? h('span', { class: 'acts' }, '●'.repeat(c.actions)) : null, ' ', c.claimed ? '' : mode === 'lobby' ? 'not joined yet' : '', c.down ? (c.dying ? ` ☠ dying: ${c.dying}` : ' ☠') : '', c.effects.length ? ` ${c.effects.map((e) => `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}`).join(' ')}` : '')),
+        h('div', { class: 'meta' }, manaPips(c.mana, c.maxMana), enc ? h('span', { class: 'acts' }, '●'.repeat(c.actions)) : null, ' ', c.claimed ? '' : view.autopilot?.on ? '🤝 companion' : mode === 'lobby' ? 'not joined yet' : '', c.down ? (c.dying ? ` ☠ dying: ${c.dying}` : ' ☠') : '', c.effects.length ? ` ${c.effects.map((e) => `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}`).join(' ')}` : '')),
     );
     cards.set(`c:${c.id}`, el);
     return el;
@@ -209,6 +211,13 @@ function renderCard() {
     p.question ? h('p', { class: 'q' }, p.question, p.answer ? h('b', null, ` ${p.answer.map((x) => x.name).join(', ') || 'Nobody'}`) : null) : null,
     p.results.length ? h('div', { class: 'results' }, p.results.map((x) => h('span', { class: x.success ? 'ok' : 'no' }, `${x.name} ${x.total} · ${x.degreeName}`))) : null,
     p.rolling.length ? h('p', { class: 'hint' }, `🎲 Rolling: ${p.rolling.join(', ')}`) : p.continued ? h('p', { class: 'hint' }, '✓ On we go…') : h('p', { class: 'hint' }, p.question && !p.answer ? 'Answer on any phone.' : p.canContinue ? readyHint(p) : '⏳ One moment…'));
+  markVoiced();
+}
+/** While the narrator reads the card's own words, the bubble has them: the card steps aside until it's done. */
+function markVoiced() {
+  const text = view?.prompt?.text || '';
+  const said = narr?.text?.trim().slice(0, 60);
+  cardEl.classList.toggle('voiced', !!said && text.includes(said));
 }
 /** Who's ready on the card, and who it's waiting for. */
 function readyHint(p) {

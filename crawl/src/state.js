@@ -317,7 +317,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
       if (next <= 0 && !t.down) {
         // remembered for the GM's prompts: "whoever kills the first mob gets marked"
         s.encounter.downs = [...(s.encounter.downs || []), { id: tid, monsterId: m.monsterId, by, round: s.encounter.round }];
-        emit({ kind: 'down', targetId: tid, name: t.name, monster: true });
+        emit({ kind: 'down', targetId: tid, name: t.name, monster: true, byId: by });
         log(`${t.name} is down!`);
       }
     }
@@ -433,6 +433,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
           break;
         }
         delete s.takeovers[action.crawlerId];
+        // this phone picked someone: any other crawler it asked to take over stays where it is
+        for (const [k, t] of Object.entries(s.takeovers)) if (t.by === by) delete s.takeovers[k];
         for (const other of Object.values(s.crawlers)) if (other.claimedBy === by) other.claimedBy = null;
         c.claimedBy = by;
         c.absent = false;
@@ -1195,7 +1197,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const t = describeTarget(s, idx, targetId);
         if (!t) return fail('no such target');
         const res = setHp(targetId, t.hp - amount, r?.attackerId ?? null);
-        emit({ kind: 'damage', targetId, name: t.name, amount, attacker: r ? describeTarget(s, idx, r.attackerId)?.name : undefined, attackerId: r?.attackerId ?? null, attack: r?.attack ? { name: r.attack.name, type: r.attack.type || null, effects: r.attack.effects || '' } : null });
+        emit({ kind: 'damage', targetId, name: t.name, amount, rolled: r?.result?.total ?? amount, attacker: r ? describeTarget(s, idx, r.attackerId)?.name : undefined, attackerId: r?.attackerId ?? null, attack: r?.attack ? { name: r.attack.name, type: r.attack.type || null, effects: r.attack.effects || '' } : null });
         log(`${t.name} took ${amount} damage (${res.hp}/${t.maxHp})`);
         if (r) {
           r.decided = true;
@@ -1483,7 +1485,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
       const mid = id('m');
       const n = existing + i + 1;
       const numbered = count > 1 || existing > 0;
-      s.encounter.monsters[mid] = { id: mid, monsterId, name: numbered ? `${def.name} ${n}` : def.name, hp: def.health.max, maxHp: def.health.max, effects: [], down: false, hidden: false };
+      // numbered copies use the short name when there is one: "Goblin 3", not a long name six times
+      s.encounter.monsters[mid] = { id: mid, monsterId, name: numbered ? `${def.short || def.name} ${n}` : def.name, hp: def.health.max, maxHp: def.health.max, effects: [], down: false, hidden: false };
       added.push(mid);
     }
     if (place && s.encounter.sceneId) placeTokens(s.encounter.sceneId, added, (g) => g.foes);

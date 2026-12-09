@@ -558,3 +558,12 @@ test('a round-limited effect lasts through the next round, then wears off; the f
   ({ state: s } = run(s, { type: 'encounter-end' }));
   assert.ok(!has());
 });
+
+test('numbered mobs use the short name when the pack gives one', () => {
+  const p2 = JSON.parse(JSON.stringify(pack));
+  const gob = p2.monsters.find((m) => /goblin/i.test(m.name));
+  gob.short = 'Goblin';
+  const idx2 = indexPack(p2);
+  const s = reduce(createGame(p2), idx2, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }, 1).state;
+  assert.deepEqual(Object.values(s.encounter.monsters).map((m) => m.name), ['Goblin 1', 'Goblin 2', 'Goblin 3']);
+});

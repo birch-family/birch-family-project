@@ -202,6 +202,17 @@ test('taking over someone’s crawler asks their phone first, and is granted if 
   assert.equal(run(s, [{ type: 'release', crawlerId: 'rosa', by: 'p1' }]).crawlers.rosa.claimedBy, 'p9');
 });
 
+test('a phone that asked to take over someone, then picked a free crawler, drops the ask', () => {
+  let s = party();
+  s = run(s, [{ type: 'claim', crawlerId: 'rosa', by: 'p9' }], 1000);
+  assert.equal(s.takeovers.rosa.by, 'p9');
+  s = run(s, [{ type: 'claim', crawlerId: 'wren', by: 'p9' }], 2000);
+  assert.equal(s.takeovers.rosa, undefined);
+  assert.deepEqual(chores(s, idx, 1000 + TAKEOVER_MS).filter((a) => a.type === 'takeover-answer'), []);
+  assert.equal(s.crawlers.rosa.claimedBy, 'p1');
+  assert.equal(s.crawlers.wren.claimedBy, 'p9');
+});
+
 test('stepping away: autopilot stops waiting on you, and doing anything brings you back', () => {
   let s = run(party(), [{ type: 'autopilot', on: true }, { type: 'away', crawlerId: 'theo', away: true, by: 'p2' }]);
   s = run(s, [{ type: 'request-roll', crawlerId: 'theo', expr: '1d20', label: 'Look around' }]);

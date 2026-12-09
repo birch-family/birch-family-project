@@ -47,6 +47,7 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
   // time from a short queue, so a run of mob attacks plays out in order. CSS animations only
   // (transform and opacity): nothing runs per frame here.
   const clashes = [];
+  const afterClashes = []; // callouts held until the blows on screen have played
   let clashing = false;
   function who(id) {
     if (!view || !id) return null;
@@ -73,11 +74,12 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
     const el = h('div', { class: `fx-clash k-${look.kind} ${outcome} ${us ? 'us' : 'them'}${big ? ' big' : ''}`, role: 'status' },
       h('div', { class: 'side a' }, portrait(view?.assetBase || '', a.portrait, a.name), h('b', null, a.name)),
       h('div', { class: 'lane', 'aria-hidden': 'true' }, h('span', { class: 'weapon' }, h('i', null, look.icon)), outcome === 'hit' ? h('span', { class: 'burst' }, '💥') : null),
-      h('div', { class: 'side b' }, portrait(view?.assetBase || '', b.portrait, b.name), h('b', null, b.name), h('span', { class: 'num' }, outcome === 'hit' ? `−${f.amount}` : outcome === 'evaded' ? (f.half ? 'HALF' : 'DODGED') : 'MISS')),
+      h('div', { class: 'side b' }, portrait(view?.assetBase || '', b.portrait, b.name), h('b', null, b.name), h('span', { class: 'num' }, outcome === 'hit' ? `−${f.amount}` : outcome === 'evaded' ? (f.half ? 'HALF' : 'DODGED') : 'MISS'),
+        outcome === 'hit' && f.rolled > f.amount ? h('small', { class: 'soak' }, `rolled ${f.rolled} · armor soaked ${f.rolled - f.amount}`) : null),
       h('div', { class: 'cap' }, `${a.name} · ${f.attack?.name || 'attack'} → ${b.name}`));
     layer.append(el);
     later(520, () => { play(outcome === 'hit' ? 'hit' : 'miss'); if (outcome === 'hit') onShake(f.targetId); });
-    later(2300, () => { el.remove(); clashing = false; nextClash(); });
+    later(2300, () => { el.remove(); clashing = false; nextClash(); if (!clashing) while (afterClashes.length) afterClashes.shift()(); });
   }
 
   const BIG_FX = {
@@ -142,7 +144,7 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
   const SMALL_FX = {
     roll(f) {
       const el = h('div', { class: `fx-roll${f.natural ? ` ${f.natural}` : ''}` },
-        h('div', { class: 'lbl' }, `${f.name} · ${f.label}`),
+        h('div', { class: 'lbl' }, String(f.label || '').startsWith(f.name) ? f.label : `${f.name} · ${f.label}`),
         h('div', { class: 'tot' }, String(f.total), h('small', null, `${f.kept !== null && f.kept !== undefined ? `${f.faces.map((x) => x.value).join('/')} → ${f.faces[f.kept].value}` : f.faces.map((x) => x.value).join('+')}${f.mod ? (f.mod > 0 ? `+${f.mod}` : f.mod) : ''} ${f.physical ? '✋ real dice' : '🎲'}${f.rerolled ? ' · AI Favor' : ''}`)));
       rolls.prepend(el);
       while (rolls.children.length > 3) rolls.lastChild.remove();
@@ -177,7 +179,12 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
       tick(`💥 ${f.name} takes ${f.amount}`);
     },
     heal(f) { tick(`💚 ${f.name} heals ${f.amount}`); },
-    down(f) { play('down'); callout(`${f.name}`, 'down', f.monster ? 'is down!' : `is dying! ${f.rounds} round${f.rounds === 1 ? '' : 's'} to save them`); onShake(f.targetId); },
+    down(f) {
+      // the killing blow's own card comes first (it arrives just after this): the callout waits
+      // for the blows on screen to finish instead of showing behind them
+      const show = () => { play('down'); callout(`${f.name}`, 'down', f.monster ? 'is down!' : `is dying! ${f.rounds} round${f.rounds === 1 ? '' : 's'} to save them`); onShake(f.targetId); };
+      later(60, () => (clashing ? afterClashes.push(show) : show()));
+    },
     dead(f) { play('down'); callout(`${f.name}`, 'down', 'has died.'); },
     effect(f) { tick(`${f.effectKind === 'buff' ? '▲' : '▼'} ${f.name}: ${f.effect}`); },
     rest(f) { tick(`😴 ${f.label}: ${f.hours} hour${f.hours === 1 ? '' : 's'} pass`); },

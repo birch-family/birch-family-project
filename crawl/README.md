@@ -51,6 +51,10 @@ While it reads, the **TV shows the words in a Game Master chat bubble**, fading 
 them; the bubble fades away a few seconds after the paragraph ends (at once on Stop). Turn this off
 with **Show the words on the TV** on the Narrator card. The TV keeps pace from where the voice
 says it is (each sentence, and each word where the voice reports it), so it never runs ahead.
+While the bubble reads a card's own words, that card steps aside on the TV (no two copies on top
+of each other) and comes back when the voice is done. Under autopilot, **once every phone has
+tapped ✓ I'm ready the voice stops** and the game moves on: a table that reads faster than the
+voice doesn't sit through it (tap Ready after the voice if you want to hear it all).
 
 - **Pre-recorded clips (optional):** Drop `.wav`, `.mp3`, `.ogg`, or `.m4a` files named
   `<sceneId>-<paragraphIndex>.wav` (e.g. `prologue-0.wav`) for scene Read aloud paragraphs, or
@@ -114,12 +118,16 @@ the GM window open (it does the work), switch autopilot on, and the table takes 
   by what) or from an earlier card (who got hurt, the best roll). When it can't tell, it asks the phones.
 - **Fights:** it declares the mobs' attacks (one each a round; a Boss swings once and also uses each
   once-a-round special, like a barrel), at players and companions alike, rolls their damage, announces
-  results (leaving a few seconds for AI Favor and Intervene), and plays the encounter's own moments
+  results (leaving a few seconds for AI Favor and Intervene on a player's roll; a companion's miss
+  closes straight away, and companion and mob-on-companion rolls move briskly), and plays the encounter's own moments
   (on a card, like the story). Every blow plays on the TV and table: the attacker, their weapon's
   icon flying or swinging, and the target taking the damage (or a MISS / DODGED). **Each round ends
   on a recap card**: who hit whom for how much, everyone's health (monsters by how they look, never
   their numbers), and "Talk it over, then tap Ready" before the next round starts. When the last
   monster drops, a "Fight over" card says who did the most damage and who took the hits.
+  A hit's card shows what got through and, when armor or health slots soaked some, what was rolled
+  ("rolled 14 · armor soaked 2"); a mob going down is called out after the blow that did it, and
+  the phone of whoever landed it says so. The phone's target list says who each mob went for.
 - **Icons:** every attack and skill gets one from its name (🗡️ swords, 🔨 clubs and fists, 🏹 bows,
   ✨⚡🔥 magic, 💣 explosives, 🥷 stealth, 🔍 searching…), on the phone's attack list, sheet and
   roll screen. An attack or skill with its own `"icon"` in the pack keeps it.
@@ -299,7 +307,7 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
     "notes": [{ "title": "Loose end", "text": "…" }]
   }],
   "items": [{ "id", "name", "kind": "weapon|armor|consumable|misc", "icon": "🔨", "equippable": true, "usable": false, "rarity": "", "text", "use": { "healSlots": 2 } }],
-  "monsters": [{ "id", "name", "portrait", "description", "gmNotes", "level", "health": { "max": 16, "boxes": 4 }, "evade": 12, "dr": 1,
+  "monsters": [{ "id", "name", "short", "portrait", "description", "gmNotes", "level", "health": { "max": 16, "boxes": 4 }, "evade": 12, "dr": 1,
     "resist": ["fire"], "immune": [], "vulnerable": [],
     "attacks": [{ "name": "Ram", "difficulty": 12, "damage": "1d6+2", "type": "blunt", "area": false, "effects": "" }], "boss": { "title": "Floor Boss", "intro": "…" } }],
   "npcs": [{ "id", "name", "portrait", "description", "lines": ["…"], "gmNotes": "…" }],
@@ -328,6 +336,8 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
 
 - `rounds` on an effect: it lasts through the round after the one it was given in, then wears off at
   clean up; any left when the fight ends go with it. (Dying has its own clock.)
+- `short` on a monster: the name its numbered copies get in a fight ("Goblin 3" instead of a long
+  name repeated six times).
 - `rest`: what happens when the players ask to rest in this scene. `safe` rests go through after
   the vote (and the GM's OK if there is a GM); `risky` ones roll `chance` for the `ambush` fight;
   `no` refuses with `say` (or the NPC's `line`). Leave it out and a rest is `risky` with a 25%
