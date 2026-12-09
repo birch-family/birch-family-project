@@ -8,6 +8,7 @@ import { PHASES, phaseName, degreeName, isSuccess } from './rules.js';
 import { hasD20 } from './dice.js';
 import { gridOf, center, tokenScale, initials } from './board.js';
 import { playerDeadlines } from './autopilot.js';
+import { voters, readyState, describeRest, TAKEOVER_MS } from './group.js';
 
 const publicEffect = (e) => ({ id: e.id, name: e.name, kind: e.kind, text: e.text || '', rounds: e.rounds ?? null });
 
@@ -65,6 +66,7 @@ export function publicView(state, idx, pack) {
       claimed: !!live.claimedBy,
       claimedBy: live.claimedBy,
       absent: live.absent,
+      away: !!live.away,
       down: live.hp <= 0,
       dying: live.effects.find((e) => e.effectId === 'dying')?.rounds ?? null,
     };
@@ -181,7 +183,29 @@ export function publicView(state, idx, pack) {
     // Autopilot (never its handoff notes: those are for the GM) and the card it puts up.
     autopilot: { on: !!state.autopilot?.on, deadlines: playerDeadlines(state) },
     prompt: publicPrompt(state, idx),
+    rest: publicRest(state, idx),
+    // phones asking to take over a crawler someone else holds (the holder's phone answers)
+    takeovers: Object.entries(state.takeovers || {}).map(([cid, t]) => ({ crawlerId: cid, by: t.by, until: t.at + TAKEOVER_MS })),
+    actionsPerRound: rules.actionsPerRound,
     reference: (pack.reference || []).filter((r) => r.audience !== 'gm').map((r) => ({ id: r.id, title: r.title, body: r.body || [] })),
+  };
+}
+
+/** Resting: the rests on offer (what each does), a vote under way, a rest in progress. */
+function publicRest(state, idx) {
+  const rules = idx.rules;
+  const effects = [...idx.effects.values()];
+  const name = (cid) => idx.crawlers.get(cid)?.name ?? cid;
+  const v = state.restVote;
+  const r = state.resting;
+  return {
+    options: Object.entries(rules.rests || {}).map(([kind, x]) => ({ kind, label: x.label || kind, hours: x.hours || 0, what: describeRest(x, kind, effects) })),
+    vote: v ? {
+      id: v.id, kind: v.kind, label: rules.rests[v.kind]?.label || v.kind, hours: rules.rests[v.kind]?.hours || 0, by: v.by, byName: name(v.by), status: v.status, until: v.until,
+      votes: voters(state).map((cid) => ({ id: cid, name: name(cid), yes: !!v.votes[cid] })),
+    } : null,
+    resting: r ? { kind: r.kind, label: r.label, hours: r.hours, done: r.done, nextAt: r.nextAt } : null, // never the GM's plan
+    cooldownUntil: state.restCooldownUntil || 0,
   };
 }
 
@@ -205,6 +229,11 @@ function publicPrompt(state, idx) {
     results: (p.results || []).map((x) => ({ crawlerId: x.crawlerId, name: nameOf(x.crawlerId), total: x.total, degreeName: degreeName(x.degree, idx.rules), success: x.success })),
     rolling: rolling.map(nameOf),
     continued: p.continued,
+    // Ready taps: the card moves on when every phone is ready (or the table / GM moves it on)
+    ready: readyState(state, p).ready.map(nameOf),
+    readyIds: Object.keys(p.ready || {}),
+    waiting: readyState(state, p).waiting.map(nameOf),
+    changeable: !!p.answer && !p.rolled && !p.continued && !state.rolls.some((r) => r.promptId === p.id),
     continuedBy: p.continuedBy ? nameOf(p.continuedBy) : '',
     canContinue: !p.continued && (!p.question || !!p.answer) && !rolling.length && !working,
   };

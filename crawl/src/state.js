@@ -8,13 +8,15 @@
 // the crawlers act (two actions each), then clean-up. The GM never rolls a d20 for a mob:
 // crawlers roll Evade against a mob's attack and Attack against a mob's Evade score.
 
-import { indexPack } from './pack.js';
+import { indexPack, STAT_KEYS } from './pack.js';
 import { parseDice, scoreFaces, withMod, withAdvantage, doubleDice, hasD20 } from './dice.js';
 import { gridOf, inBounds, cellKey, placeMany, tokenScale } from './board.js';
 import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER, encounterSize } from './rules.js';
+import { voters, readyState, restPace, clockWarnings, REST_VOTE_MS, REST_COOLDOWN_MS } from './group.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
-export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move', 'continue', 'answer']);
+export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move', 'continue', 'answer',
+  'rest-propose', 'rest-vote', 'rest-cancel', 'rest-wake', 'away', 'give', 'takeover-answer']);
 
 export const SAVE_VERSION = 2;
 const MAX_LOG = 60;
@@ -76,6 +78,15 @@ export function createGame(pack, { sheets = 'default' } = {}) {
     cards: [], // finished cards: { sceneId, index, answer, results, hurt } (autopilot's memory)
     // The last finished fight, for rewards like "whoever landed the killing blow".
     lastFight: null,
+    // Group decisions (group.js): a rest the party is voting on, a rest under way, a phone asking
+    // to take over a crawler someone else holds, and the GM's nudges to keep the action moving.
+    restVote: null, // { id, kind, by, at, until, votes: { crawlerId: true }, status: 'voting'|'gm' }
+    resting: null, // { id, kind, label, hours, done, at, nextAt, plan: { at, encounterId } | null }
+    restCooldownUntil: 0,
+    takeovers: {}, // crawlerId → { by, at }
+    nudges: null, // { sceneId, n, at }
+    wander: null, // { sceneId, n }: "Other" actions since the story last moved
+    lastPlayerAt: 0,
     changedAt: 0,
   };
 }
@@ -181,6 +192,14 @@ export function reduce(prev, idx, action, now = Date.now()) {
   s.autopilot ??= { on: false, wait: 30000, handoff: null };
   s.prompt ??= null;
   s.cards ??= [];
+  s.restVote ??= null;
+  s.resting ??= null;
+  s.takeovers ??= {};
+  if (by !== 'gm') {
+    s.lastPlayerAt = now;
+    // doing anything from a phone means you're back
+    if (action.type !== 'away') for (const c of Object.values(s.crawlers)) if (c.claimedBy === by && c.away) c.away = false;
+  }
   const fx = [];
   const rules = idx.rules;
   const fail = (error) => ({ state: prev, fx: [], error });
@@ -329,6 +348,12 @@ export function reduce(prev, idx, action, now = Date.now()) {
     r.decided = true;
     r.window = false;
     const ok = isSuccess(r.degree);
+    if (r.purpose === 'check' && r.queueId) {
+      // a player's "Other" action that needed a roll: done, with how it went
+      const q = s.queue.find((x) => x.id === r.queueId);
+      if (q) { s.queue = s.queue.filter((x) => x !== q); log(`${crawlerDef(q.crawlerId).name}: ${q.summary} → ${degreeName(r.degree, rules)}`); }
+      return;
+    }
     if (r.purpose === 'evade') {
       const inc = findAttack(r.incomingId);
       if (!inc) return;
@@ -379,6 +404,14 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const c = live(action.crawlerId);
         if (!c) return fail('no such crawler');
         if (by === 'gm') return fail('claim comes from a phone');
+        if (c.claimedBy && c.claimedBy !== by) {
+          // someone else is playing them: ask their phone first (it's granted if nobody answers)
+          s.takeovers[action.crawlerId] = { by, at: now };
+          emit({ kind: 'takeover-asked', crawlerId: action.crawlerId, name: crawlerDef(action.crawlerId).name });
+          log(`Another phone asks to play ${crawlerDef(action.crawlerId).name}`);
+          break;
+        }
+        delete s.takeovers[action.crawlerId];
         for (const other of Object.values(s.crawlers)) if (other.claimedBy === by) other.claimedBy = null;
         c.claimedBy = by;
         c.absent = false;
@@ -390,6 +423,43 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const c = live(action.crawlerId);
         if (!c || !owns(action.crawlerId)) return fail('not your crawler');
         c.claimedBy = null;
+        c.away = false;
+        // someone was waiting to take them over: they're theirs now
+        const t = s.takeovers[action.crawlerId];
+        if (t) {
+          delete s.takeovers[action.crawlerId];
+          for (const other of Object.values(s.crawlers)) if (other.claimedBy === t.by) other.claimedBy = null;
+          c.claimedBy = t.by;
+          emit({ kind: 'takeover-done', crawlerId: action.crawlerId, name: crawlerDef(action.crawlerId).name, to: t.by });
+        }
+        break;
+      }
+      case 'takeover-answer': {
+        const cid = action.crawlerId;
+        const t = s.takeovers[cid];
+        if (!t) return fail('nobody is asking for that crawler');
+        if (!owns(cid)) return fail('not your crawler');
+        delete s.takeovers[cid];
+        const name = crawlerDef(cid).name;
+        if (action.ok) {
+          for (const other of Object.values(s.crawlers)) if (other.claimedBy === t.by) other.claimedBy = null;
+          live(cid).claimedBy = t.by;
+          live(cid).away = false;
+          emit({ kind: 'takeover-done', crawlerId: cid, name, to: t.by, timeout: !!action.timeout });
+          log(`${name} moved to another phone${action.timeout ? ' (nobody answered on the old one)' : ''}`);
+        } else {
+          emit({ kind: 'takeover-refused', crawlerId: cid, name, to: t.by });
+          log(`${name}'s player said no to handing them over`);
+        }
+        break;
+      }
+      case 'away': {
+        const cid = action.crawlerId;
+        if (!live(cid) || !owns(cid)) return fail('not your crawler');
+        live(cid).away = !!action.away;
+        emit({ kind: 'away', crawlerId: cid, name: crawlerDef(cid).name, away: !!action.away });
+        log(`${crawlerDef(cid).name} ${action.away ? 'stepped away' : 'is back'}`);
+        settleVote();
         break;
       }
       case 'absent': {
@@ -408,7 +478,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (!scene || !Number.isInteger(i) || i < 0 || i >= (scene.beats || []).length) return fail('no such step');
         s.beats = { ...(s.beats || {}) };
         const done = new Set(s.beats[action.sceneId] || []);
-        if (action.done === false) done.delete(i); else done.add(i);
+        if (action.done === false) done.delete(i); else { done.add(i); s.wander = null; }
         s.beats[action.sceneId] = [...done].sort((a, b) => a - b);
         break;
       }
@@ -424,6 +494,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (!idx.scenes.has(action.sceneId)) return fail('no such scene');
         s.sceneId = action.sceneId;
         s.proposals = {};
+        s.wander = null;
         log(`Scene: ${idx.scenes.get(action.sceneId).title}`);
         break;
       case 'tv':
@@ -441,32 +512,134 @@ export function reduce(prev, idx, action, now = Date.now()) {
           if (f !== s.clock.floor) { s.clock.floor = f; s.clock.hoursLeft = rules.floorHours?.[f] ?? s.clock.hoursLeft; log(`Floor ${f}`); }
         }
         if (action.hoursLeft !== undefined) s.clock.hoursLeft = action.hoursLeft === null ? null : Math.max(0, Number(action.hoursLeft) || 0);
-        if (action.advance && s.clock.hoursLeft !== null) s.clock.hoursLeft = Math.max(0, s.clock.hoursLeft - Number(action.advance));
+        if (action.advance) spendHours(Number(action.advance) || 0);
         break;
       }
       case 'rest': {
         const rest = rules.rests?.[action.kind];
         if (!rest) return fail('no such rest');
-        const ids = action.crawlerIds || Object.keys(s.crawlers).filter((cid) => !live(cid).absent);
-        const rank = REST_ORDER.indexOf(action.kind);
-        for (const cid of ids) {
-          const c = live(cid);
-          const def = crawlerDef(cid);
-          if (!c) continue;
-          const maxMana = def.mana?.max ?? 0;
-          if (rest.full) { c.hp = def.health.max; c.mana = maxMana; }
-          else {
-            const slot = slotSize(def.health.max, def.health.boxes ?? 10);
-            c.hp = Math.min(def.health.max, c.hp + (rest.slots || 0) * slot);
-            const gain = rest.mana ?? (rest.manaHalfInt ? Math.floor((def.stats?.int?.enhanced ?? 0) / 2) : 0);
-            c.mana = Math.min(maxMana, c.mana + gain);
-          }
-          if (rank >= 0) c.effects = c.effects.filter((e) => !(REST_ORDER.includes(e.endsOn) && REST_ORDER.indexOf(e.endsOn) <= rank));
-          if (c.hp > 0) c.effects = c.effects.filter((e) => e.effectId !== 'dying');
-        }
-        if (s.clock.hoursLeft !== null) s.clock.hoursLeft = Math.max(0, s.clock.hoursLeft - (rest.hours || 0));
+        restHeal(action.kind, rest, action.crawlerIds);
+        spendHours(rest.hours || 0);
         emit({ kind: 'rest', label: rest.label || action.kind, hours: rest.hours || 0 });
         log(`${rest.label || action.kind} (${rest.hours || 0} h)`);
+        break;
+      }
+
+      // ---- resting as a group: every player votes yes, then the GM (or autopilot) approves
+      case 'rest-propose': {
+        const cid = action.crawlerId;
+        if (!live(cid) || !owns(cid)) return fail('not your crawler');
+        const rest = rules.rests?.[action.kind];
+        if (!rest) return fail('no such rest');
+        if (s.encounter) return fail('Not in the middle of a fight!');
+        if (s.resting) return fail('You’re already resting');
+        if (s.restVote) return fail('There’s already a rest vote going');
+        if (now < (s.restCooldownUntil || 0)) return fail(`The GM just said no. Ask again in ${Math.ceil((s.restCooldownUntil - now) / 60000)} min.`);
+        s.restVote = { id: id('v'), kind: action.kind, by: cid, at: now, until: now + REST_VOTE_MS, votes: { [cid]: true }, status: 'voting' };
+        emit({ kind: 'rest-vote', crawlerId: cid, name: crawlerDef(cid).name, label: rest.label || action.kind, hours: rest.hours || 0 });
+        log(`${crawlerDef(cid).name} wants a ${rest.label || action.kind}: voting`);
+        settleVote();
+        break;
+      }
+      case 'rest-vote': {
+        const v = s.restVote;
+        if (!v || v.status !== 'voting' || (action.voteId && action.voteId !== v.id)) return fail('that vote is over');
+        const cid = action.crawlerId;
+        if (!live(cid) || !owns(cid)) return fail('not your crawler');
+        if (!voters(s).includes(cid)) return fail('you don’t have a vote right now');
+        if (action.yes) { v.votes[cid] = true; settleVote(); break; }
+        s.restVote = null;
+        emit({ kind: 'rest-vote-failed', name: crawlerDef(cid).name, reason: `${crawlerDef(cid).name} wants to keep going` });
+        log(`Rest vote: ${crawlerDef(cid).name} said no`);
+        break;
+      }
+      case 'rest-cancel': {
+        const v = s.restVote;
+        if (!v) return fail('no rest vote going');
+        if (by !== 'gm' && !owns(v.by)) return fail('only the one who asked can call it off');
+        s.restVote = null;
+        emit({ kind: 'rest-vote-failed', reason: 'The rest was called off' });
+        break;
+      }
+      case 'rest-vote-expire': {
+        const v = s.restVote;
+        if (!v || v.status !== 'voting' || now < v.until) return fail('the vote is still open');
+        s.restVote = null;
+        emit({ kind: 'rest-vote-failed', reason: 'Not everyone answered in time' });
+        log('Rest vote ran out of time');
+        break;
+      }
+      case 'rest-decide': {
+        const v = s.restVote;
+        if (!v || v.status !== 'gm') return fail('nobody is asking to rest');
+        if (action.approve) { startRest(v.kind, action.plan); break; }
+        s.restVote = null;
+        s.restCooldownUntil = now + REST_COOLDOWN_MS;
+        const text = String(action.say || 'There’s no time for that. Keep moving.').slice(0, 400);
+        emit({ kind: 'rest-denied', text });
+        s.feed.push({ t: now, kind: 'announce', title: '😴 No rest', text });
+        if (s.feed.length > 30) s.feed.shift();
+        if (action.npcId && idx.npcs.has(action.npcId)) s.table = { mode: 'npc', npcId: action.npcId, line: String(action.line || '') };
+        bumpNudge();
+        log(`Rest: no. ${text}`);
+        break;
+      }
+      case 'rest-start':
+        startRest(action.kind, action.plan);
+        break;
+      case 'rest-hour': {
+        const r = s.resting;
+        if (!r) return fail('nobody is resting');
+        if (now < r.nextAt && !action.force) return fail('not an hour yet');
+        r.done += 1;
+        spendHours(1);
+        if (r.done >= r.hours) {
+          s.resting = null;
+          restHeal(r.kind, rules.rests[r.kind]);
+          emit({ kind: 'rest', label: r.label, hours: r.hours });
+          log(`${r.label} (${r.hours} h): done`);
+        } else r.nextAt = now + restPace(r.hours);
+        break;
+      }
+      case 'rest-interrupt':
+        interruptRest(String(action.reason || 'Something’s coming!').slice(0, 200));
+        break;
+      case 'rest-wake': {
+        if (!s.resting) return fail('nobody is resting');
+        if (!live(action.crawlerId) || !owns(action.crawlerId)) return fail('not your crawler');
+        interruptRest(`${crawlerDef(action.crawlerId).name} got everyone up early`);
+        break;
+      }
+      case 'nudge': {
+        // keep the action moving (p. 9 of the adventure): a System message, maybe an NPC pushing them on
+        const text = String(action.text || '').trim().slice(0, 600);
+        const title = String(action.title || '🧭 Keep moving').slice(0, 80);
+        if (!text && !action.npcId) return fail('say something');
+        bumpNudge();
+        if (text) {
+          emit({ kind: 'announce', title, text, nudge: true });
+          s.feed.push({ t: now, kind: 'announce', title, text });
+          if (s.feed.length > 30) s.feed.shift();
+        }
+        if (action.npcId && idx.npcs.has(action.npcId)) s.table = { mode: 'npc', npcId: action.npcId, line: String(action.line || '') };
+        s.wander = null;
+        log(`Nudge: ${title}${text ? ` (${text.slice(0, 60)})` : ''}`);
+        break;
+      }
+      case 'give': {
+        const cid = action.crawlerId;
+        const to = action.toId;
+        if (!live(cid) || !owns(cid)) return fail('not your crawler');
+        if (!live(to) || live(to).absent || to === cid) return fail('give it to who?');
+        const slot = live(cid).inventory.find((x) => x.itemId === action.itemId);
+        if (!slot) return fail('item not in inventory');
+        if (s.encounter && live(cid).hp <= 0) return fail('You’re at 0 health: no actions until someone heals you');
+        spendAction(cid, 'handing something over');
+        const qty = Math.max(1, Math.min(slot.qty, Math.round(Number(action.qty) || 1)));
+        removeItem(cid, action.itemId, qty);
+        addItem(to, action.itemId, qty);
+        emit({ kind: 'gave', crawlerId: cid, toId: to, from: crawlerDef(cid).name, to: crawlerDef(to).name, item: itemName(action.itemId), qty });
+        log(`${crawlerDef(cid).name} gave ${qty > 1 ? `${qty}× ` : ''}${itemName(action.itemId)} to ${crawlerDef(to).name}`);
         break;
       }
 
@@ -660,6 +833,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const groups = def ? def.monsters : action.monsters;
         if (!groups) return fail('no such encounter');
         const surprise = action.surprise === 'crawlers';
+        if (s.resting) interruptRest(action.restReason || 'Ambush!');
+        s.restVote = null;
         const fightScene = action.sceneId && idx.scenes.has(action.sceneId) ? action.sceneId : s.sceneId;
         // downs / bigHits / ticked feed the GM's prompts (guide.js)
         s.encounter = { label: def?.label || action.label || 'Fight!', encounterId: def?.id ?? null, round: surprise ? 0 : 1, phase: surprise ? 'surprise' : 'declare', phaseAt: now, monsters: {}, attacks: [], sceneId: fightScene, downs: [], bigHits: [], hurt: [], ticked: [] };
@@ -819,6 +994,13 @@ export function reduce(prev, idx, action, now = Date.now()) {
           if (!text) return fail('say what you do');
           a.text = text;
           summary = text;
+          // what they'd roll for it, if they picked something: a skill on their sheet, or a stat
+          const sk = a.roll?.skill ? (def.skills || []).find((k) => k.name.toLowerCase() === String(a.roll.skill).toLowerCase()) : null;
+          if (sk) a.roll = { skill: sk.name };
+          else if (a.roll?.stat && STAT_KEYS.includes(a.roll.stat)) a.roll = { stat: a.roll.stat };
+          else delete a.roll;
+          if (a.roll) summary = `${text} (🎲 ${a.roll.skill || a.roll.stat.toUpperCase()})`;
+          if (!e) s.wander = { sceneId: s.sceneId, n: (s.wander?.sceneId === s.sceneId ? s.wander.n : 0) + 1 };
         } else return fail('unknown action');
         spendAction(cid, 'that');
         s.queue.push({ id: id('q'), crawlerId: cid, action: a, summary, status: 'pending', at: now, inFight: !!e });
@@ -871,7 +1053,9 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const d = action.difficulty;
         const difficulty = d === '' || d === null || d === undefined || !Number.isFinite(Number(d)) ? null : Number(d);
         const bonus = action.bonus && Number.isFinite(Number(action.bonus.value)) ? [{ by: 'gm', label: String(action.bonus.label || 'Help').slice(0, 60), value: Math.round(Number(action.bonus.value)) }] : [];
-        requestRoll({ crawlerId: action.crawlerId || null, label: action.label || 'Roll', expr: action.expr, purpose: 'check', difficulty, statCheck: !!action.statCheck, bonuses: bonus, promptId: s.prompt && (action.promptId === s.prompt.id || action.promptId === 'current') ? s.prompt.id : null }, { rollerCid: action.crawlerId && action.applyEffects !== false ? action.crawlerId : null, on: 'check', adv: action.adv });
+        const q = action.queueId ? s.queue.find((x) => x.id === action.queueId) : null;
+        if (q) q.status = 'rolling';
+        requestRoll({ crawlerId: action.crawlerId || null, label: action.label || 'Roll', expr: action.expr, purpose: 'check', difficulty, queueId: q?.id ?? null, statCheck: !!action.statCheck, bonuses: bonus, promptId: s.prompt && (action.promptId === s.prompt.id || action.promptId === 'current') ? s.prompt.id : null }, { rollerCid: action.crawlerId && action.applyEffects !== false ? action.crawlerId : null, on: 'check', adv: action.adv });
         break;
       }
       case 'roll-result': {
@@ -1079,18 +1263,29 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (p.awaitAfter && !p.after) return fail('one moment: the System is still working it out');
         if (s.rolls.some((r) => r.promptId === p.id && (r.status === 'waiting' || !r.decided))) return fail('wait for the rolls to finish');
         if (p.continued) break;
+        // a phone says "I'm ready"; the card moves on when every phone is (the GM or the table can move it on any time)
+        const cid = by === 'gm' ? null : Object.entries(s.crawlers).find(([, c]) => c.claimedBy === by)?.[0] ?? null;
+        if (cid) {
+          p.ready = { ...(p.ready || {}), [cid]: p.ready?.[cid] || now };
+          if (!readyState(s, p).all) break;
+        }
         p.continued = true;
-        p.continuedBy = by === 'gm' ? 'gm' : Object.entries(s.crawlers).find(([, c]) => c.claimedBy === by)?.[0] ?? 'table';
+        p.continuedBy = by === 'gm' ? 'gm' : cid ?? 'table';
         break;
       }
       case 'answer': {
         const p = s.prompt;
         if (!p?.question || (action.promptId && action.promptId !== p.id)) return fail('that question has gone');
-        if (p.answer) return fail(`${p.answeredBy && crawlerDef(p.answeredBy) ? crawlerDef(p.answeredBy).name : 'Someone'} already answered`);
+        // a wrong answer can be fixed until the System acts on it (rolls asked for, or the card moved on)
+        const acted = p.rolled || p.continued || s.rolls.some((r) => r.promptId === p.id);
+        if (p.answer && (!action.change || acted)) return fail(`${p.answeredBy && crawlerDef(p.answeredBy) ? crawlerDef(p.answeredBy).name : 'Someone'} already answered`);
+        const changed = !!p.answer;
         const ids = (Array.isArray(action.crawlerIds) ? action.crawlerIds : []).filter((cid) => live(cid) && !live(cid).absent);
         p.answer = p.multi ? [...new Set(ids)] : ids.slice(0, 1);
         p.answeredBy = by === 'gm' ? 'gm' : Object.entries(s.crawlers).find(([, c]) => c.claimedBy === by)?.[0] ?? 'table';
-        log(`${p.question} → ${p.answer.map((cid) => crawlerDef(cid).name).join(', ') || 'nobody'}`);
+        p.answeredAt = now;
+        if (changed) emit({ kind: 'answer-changed', by: p.answeredBy });
+        log(`${changed ? '(changed) ' : ''}${p.question} → ${p.answer.map((cid) => crawlerDef(cid).name).join(', ') || 'nobody'}`);
         break;
       }
       case 'use-item': {
@@ -1139,6 +1334,76 @@ export function reduce(prev, idx, action, now = Date.now()) {
     const all = Object.values(s.crawlers).filter((c) => !c.absent);
     const claimed = all.filter((c) => c.claimedBy);
     return (claimed.length || all.length);
+  }
+  // ---- group decisions
+  function settleVote() {
+    const v = s.restVote;
+    if (!v || v.status !== 'voting') return;
+    const vs = voters(s);
+    if (vs.length && vs.every((cid) => v.votes[cid])) {
+      v.status = 'gm';
+      emit({ kind: 'rest-asks-gm', label: rules.rests[v.kind]?.label || v.kind });
+      log(`Everyone wants a ${rules.rests[v.kind]?.label || v.kind}. Over to the GM.`);
+    }
+  }
+  function startRest(kind, plan) {
+    const rest = rules.rests?.[kind];
+    if (!rest) throw new Error('no such rest');
+    if (s.encounter) throw new Error('Not in the middle of a fight!');
+    if (s.resting) throw new Error('already resting');
+    const hours = Math.max(1, Math.round(rest.hours || 1));
+    const at = Math.round(Number(plan?.at));
+    s.restVote = null;
+    s.resting = { id: id('z'), kind, label: rest.label || kind, hours, done: 0, at: now, nextAt: now + restPace(hours), plan: at >= 1 && at < hours ? { at, encounterId: plan.encounterId || null } : null };
+    emit({ kind: 'rest-start', label: s.resting.label, hours });
+    log(`${s.resting.label} (${hours} h): resting`);
+  }
+  /** A rest cut short: the hourly rate for each full hour slept, and nothing else. */
+  function interruptRest(reason) {
+    const r = s.resting;
+    if (!r) throw new Error('nobody is resting');
+    s.resting = null;
+    const hourly = rules.rests.hour;
+    if (hourly && r.done) restHeal('hour', hourly, null, r.done);
+    emit({ kind: 'rest-interrupted', reason, label: r.label, done: r.done, hours: r.hours });
+    log(`${r.label} cut short after ${r.done} h: ${reason}`);
+  }
+  /** Health, mana and injuries from a rest (`times` hours at the hourly rate). The clock is separate. */
+  function restHeal(kind, rest, crawlerIds = null, times = 1) {
+    const ids = crawlerIds || Object.keys(s.crawlers).filter((cid) => !live(cid).absent);
+    const rank = REST_ORDER.indexOf(kind);
+    for (const cid of ids) {
+      const c = live(cid);
+      const def = crawlerDef(cid);
+      if (!c) continue;
+      const maxMana = def.mana?.max ?? 0;
+      if (rest.full) { c.hp = def.health.max; c.mana = maxMana; }
+      else {
+        const slot = slotSize(def.health.max, def.health.boxes ?? 10);
+        c.hp = Math.min(def.health.max, c.hp + (rest.slots || 0) * slot * times);
+        const gain = rest.mana ?? (rest.manaHalfInt ? Math.floor((def.stats?.int?.enhanced ?? 0) / 2) : 0);
+        c.mana = Math.min(maxMana, c.mana + gain * times);
+      }
+      if (rank >= 0) c.effects = c.effects.filter((e) => !(REST_ORDER.includes(e.endsOn) && REST_ORDER.indexOf(e.endsOn) <= rank));
+      if (c.hp > 0) c.effects = c.effects.filter((e) => e.effectId !== 'dying');
+    }
+  }
+  /** Time passes on the floor clock, with a warning on the TV as it runs low. */
+  function spendHours(n) {
+    if (s.clock.hoursLeft === null || s.clock.hoursLeft === undefined || !n) return;
+    const before = s.clock.hoursLeft;
+    s.clock.hoursLeft = Math.max(0, before - n);
+    const warn = clockWarnings(before, s.clock.hoursLeft, rules.dayHours);
+    if (s.clock.hoursLeft === 0 && before > 0) warn.push('The floor clock has run out. The floor is collapsing!');
+    for (const text of warn) {
+      emit({ kind: 'announce', title: '⏳ The floor clock', text });
+      s.feed.push({ t: now, kind: 'announce', title: '⏳ The floor clock', text });
+      if (s.feed.length > 30) s.feed.shift();
+    }
+  }
+  function bumpNudge() {
+    const same = s.nudges?.sceneId === s.sceneId;
+    s.nudges = { sceneId: s.sceneId, n: (same ? s.nudges.n : 0) + 1, at: now };
   }
   // ---- battle-map tokens
   function sceneGrid(sceneId) { return gridOf(idx.scenes.get(sceneId)); }

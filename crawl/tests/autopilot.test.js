@@ -79,7 +79,7 @@ test('read-aloud: the narrator reads it when there is a voice, else it goes on a
   assert.equal(silent.acts[0].type, 'prompt');
   assert.match(silent.acts[0].text, /\S/);
   s = run(s, silent.acts);
-  assert.match(nextMove(s, idx, { now: 9000, voice: false }).why, /Continue/);
+  assert.match(nextMove(s, idx, { now: 9000, voice: false }).why, /ready/);
 });
 
 test('a card for the players waits for Continue from a phone, then moves on', () => {
@@ -88,12 +88,15 @@ test('a card for the players waits for Continue from a phone, then moves on', ()
   assert.equal(m.acts[0].type, 'prompt');
   assert.equal(m.acts[0].title, 'Who are you?');
   s = run(s, m.acts);
-  m = nextMove(s, idx, { now: 999999 });
-  assert.equal(m.at, null, 'no timeout on a story card');
+  m = nextMove(s, idx, { now: 120000 });
+  assert.equal(m.at, null, 'no timeout on a story card while nobody is ready');
   assert.deepEqual(m.waitingOn.sort(), ['rosa', 'theo']);
   s = run(s, [{ type: 'continue', promptId: s.prompt.id, by: 'p2' }]);
-  assert.equal(s.prompt.continuedBy, 'theo');
-  m = nextMove(s, idx, { now: 999999 });
+  assert.equal(s.prompt.continued, false, 'one phone ready is not the whole table');
+  assert.deepEqual(nextMove(s, idx, { now: 120000 }).waitingOn, ['rosa']);
+  s = run(s, [{ type: 'continue', promptId: s.prompt.id, by: 'p1' }]);
+  assert.equal(s.prompt.continuedBy, 'rosa');
+  m = nextMove(s, idx, { now: 120000 });
   assert.deepEqual(m.acts, [{ type: 'prompt-clear' }, { type: 'beat', sceneId: 'closing-time', index: 2 }]);
 });
 
@@ -244,7 +247,7 @@ function phones(s) {
   }
   const p = s.prompt;
   if (p?.question && !p.answer) return { type: 'answer', promptId: p.id, crawlerIds: ['rosa'], by: 'p1' };
-  if (p && !p.continued && (!p.awaitRolls || p.rolled) && (!p.awaitAfter || p.after) && !s.rolls.some((r) => r.promptId === p.id && (r.status === 'waiting' || !r.decided))) return { type: 'continue', promptId: p.id, by: 'p2' };
+  if (p && !p.continued && (!p.awaitRolls || p.rolled) && (!p.awaitAfter || p.after) && !s.rolls.some((r) => r.promptId === p.id && (r.status === 'waiting' || !r.decided))) return readyTap(s, p);
   if (enc && (enc.phase === 'act' || enc.phase === 'surprise')) {
     const target = Object.values(enc.monsters).find((m) => !m.down);
     for (const cid of Object.keys(dev)) {
@@ -254,6 +257,11 @@ function phones(s) {
     }
   }
   return null;
+}
+/** The next phone to tap Ready on the card (every phone taps, as players do). */
+function readyTap(s, p) {
+  const cid = Object.keys(dev).find((c) => s.crawlers[c]?.claimedBy === dev[c] && !s.crawlers[c].absent && !p.ready?.[c]);
+  return { type: 'continue', promptId: p.id, by: dev[cid ?? 'theo'] };
 }
 // three quarters of the way up every die: steady, not lucky
 function rollValues(expr) {
@@ -337,7 +345,7 @@ function drive(ix, s, { now = 2000, faces, until, max = 400 }) {
     let a = null;
     if (r) a = { type: 'roll-result', rollId: r.id, values: faces(r, s), by: dev[r.crawlerId] };
     else if (p?.question && !p.answer) a = { type: 'answer', promptId: p.id, crawlerIds: ['rosa'], by: 'p1' };
-    else if (p && !p.continued && (!p.awaitRolls || p.rolled) && (!p.awaitAfter || p.after) && !s.rolls.some((x) => x.promptId === p.id && (x.status === 'waiting' || !x.decided))) a = { type: 'continue', promptId: p.id, by: 'p2' };
+    else if (p && !p.continued && (!p.awaitRolls || p.rolled) && (!p.awaitAfter || p.after) && !s.rolls.some((x) => x.promptId === p.id && (x.status === 'waiting' || !x.decided))) a = readyTap(s, p);
     if (a) { now += 100; s = apply(ix, s, a, now); continue; }
     const m = nextMove(s, ix, { now, voice: false, rng: seeded() });
     assert.ok(m?.acts, `stuck: ${m?.why ?? m?.stop}`);

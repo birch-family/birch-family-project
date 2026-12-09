@@ -730,7 +730,26 @@
           "text": "If the table stalls, have the mall speakers make the decision for them: “Orientation begins in two minutes. Latecomers will be recycled.”"
         }
       ],
-      "breakMinutes": 0
+      "breakMinutes": 0,
+      "rest": {
+        "allow": "no",
+        "say": "The mall closes in thirty minutes. There’s no time for a nap: get to the food court!"
+      },
+      "nudges": [
+        {
+          "when": [
+            "quiet",
+            "wander"
+          ],
+          "title": "🧭 It’s obvious that…",
+          "text": "…the food court is the only place still lit. The shutters behind you are coming down. Head that way."
+        },
+        {
+          "when": "any",
+          "title": "📢 Mall announcement",
+          "text": "Attention shoppers: the food court is now open for one final, very special event. Please make your way there. Now."
+        }
+      ]
     },
     {
       "id": "food-court",
@@ -900,7 +919,29 @@
           "text": "In round 1 only explain Evade. In round 2 explain attacks. Players learn faster by doing than by listening."
         }
       ],
-      "breakMinutes": 5
+      "breakMinutes": 5,
+      "rest": {
+        "allow": "risky",
+        "chance": 0.5,
+        "ambush": "pigeons"
+      },
+      "nudges": [
+        {
+          "when": [
+            "quiet",
+            "wander"
+          ],
+          "npc": "gary",
+          "line": "Psst. The kitchens. Through the kitchens. That’s where the fun is!",
+          "text": "Gary the Hot Dog points, very hard, at the kitchen doors."
+        },
+        {
+          "when": "rest",
+          "npc": "gary",
+          "line": "I can’t feel my legs, but I can feel the vibes.",
+          "text": "Gary does not think now is the time to sit down."
+        }
+      ]
     },
     {
       "id": "boss",
@@ -971,7 +1012,18 @@
           }
         }
       ],
-      "next": null
+      "next": null,
+      "rest": {
+        "allow": "no",
+        "say": "The Escalator King will not wait for you to finish your nap. There’s no time for that!"
+      },
+      "nudges": [
+        {
+          "when": "any",
+          "title": "🧭 It’s obvious that…",
+          "text": "…the only way out is up. The escalator is waiting."
+        }
+      ]
     }
   ],
   "announcements": [
