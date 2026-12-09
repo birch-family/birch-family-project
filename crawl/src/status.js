@@ -58,6 +58,8 @@ export function roomStatus(view) {
     if (enc.phase === 'resolve') return { icon: '💥', text: 'The hits land…', hot: false };
     if (enc.phase === 'cleanup') return { icon: '⏱️', text: 'End of the round', hot: false };
   }
+  const vl = view.veteran?.lead;
+  if (vl) return vl.by ? { icon: '🔍', text: `${vl.by} is on it…`, hot: false } : { icon: '🎓', text: `${view.veteran.name} has spotted something: follow their lead (${vl.button})`, hot: false };
   const queued = (view.queue || []).filter((q) => q.status !== 'done');
   if (queued.length) return { icon: '⏳', text: `The GM is working out what ${names([...new Set(queued.map((q) => nameOf(view, q.crawlerId)))])} did`, hot: false };
   return { icon: '🧭', text: 'Your call: talk it over, then say what you do on a phone (💬 Other)', hot: false };
@@ -87,5 +89,8 @@ export function myStatus(view, c) {
   }
   if (enc) return roomStatus(view);
   if ((view.queue || []).some((q) => q.crawlerId === c.id && q.status !== 'done')) return { icon: '⏳', text: 'The GM is working out what you did…', hot: false, tab: 'turn' };
+  const vl = view.veteran?.lead;
+  if (vl && !vl.by) return { icon: '🎓', text: `${view.veteran.name} is beckoning: ${vl.button}?`, hot: false, tab: 'turn' };
+  if (vl?.by) return { icon: '🔍', text: vl.byId === c.id ? 'You’re on it…' : `${vl.by} is on it…`, hot: false, tab: 'turn' };
   return { icon: '🧭', text: 'Your call. Talk it over, then tell the GM what you do below.', hot: false, tab: 'turn' };
 }

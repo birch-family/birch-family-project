@@ -35,6 +35,7 @@ export function createBoardView(container, opts = {}) {
   const img = el('image', { x: 0, y: 0, width: 1920, height: 1080, preserveAspectRatio: 'none' }, svg);
   const marks = el('path', { class: 'board-reach' }, svg);
   const target = el('path', { class: 'board-target' }, svg);
+  const hint = el('path', { class: 'board-hint' }, svg); // where the veteran is beckoning
   const ghosts = el('g', { class: 'board-ghosts' }, svg);
   const layer = el('g', { class: 'board-tokens' }, svg);
   container.append(svg);
@@ -94,7 +95,7 @@ export function createBoardView(container, opts = {}) {
    * @param {object|null} b view.board
    * @param {string} mapUrl the scene's map path
    * @param {string} base asset base
-   * @param {{ reach?: { from: {col,row}, steps: number }, focus?: {x,y}, span?: number, mine?: string, target?: {col,row}|null }} extra
+   * @param {{ reach?: { from: {col,row}, steps: number }, focus?: {x,y}, span?: number, mine?: string, target?: {col,row}|null, hint?: {col,row}|null }} extra
    */
   function update(b, mapUrl, base, extra = {}) {
     board = b;
@@ -131,6 +132,7 @@ export function createBoardView(container, opts = {}) {
     }
     marks.setAttribute('d', reach);
     target.setAttribute('d', extra.target ? hexPath(grid, extra.target, 0.96) : '');
+    hint.setAttribute('d', extra.hint ? hexPath(grid, extra.hint, 0.9) : '');
 
     const seen = new Set();
     for (const t of b.tokens) {

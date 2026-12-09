@@ -23,6 +23,7 @@ import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor, matchAu
 import { lineStem } from './voices.js';
 import { sceneGuide, fightGuide, readAloudPlan } from './guide.js';
 import { nextMove, handoffNote, rollRequest, WAIT_CHOICES, approachGap } from './autopilot.js';
+import { vetLine, VET_HELLO } from './veteran.js';
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
 
 startLog('gm');
@@ -925,7 +926,7 @@ function crawlersTab() {
       h('header', null,
         portrait(base, def.portrait, def.name),
         h('div', { style: { flex: '1', minWidth: '0' } }, h('b', null, def.name), h('div', { class: 'muted small' }, [def.race, def.class, `Lvl ${def.level ?? 1}`].filter(Boolean).join(' · '))),
-        c.claimedBy ? h('span', { class: 'pill ok' }, '📱 joined') : h('span', { class: 'pill' }, '🤝 companion'),
+        c.claimedBy ? h('span', { class: 'pill ok' }, '📱 joined') : h('span', { class: 'pill' }, state.veteran?.crawlerId === def.id ? '🎓 veteran' : '🤝 companion'),
       ),
       h('div', { class: 'row' }, healthBar({ hp: c.hp, max: def.health.max, label: `${def.name} health` }), hpCtl(t)),
       def.mana?.max ? h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Mana'), manaPips(c.mana, def.mana.max), btn('−', () => dispatch({ type: 'mana', crawlerId: def.id, delta: -1 }), { 'aria-label': 'Spend mana' }), btn('+', () => dispatch({ type: 'mana', crawlerId: def.id, delta: 1 }), { 'aria-label': 'Restore mana' })) : null,
@@ -1135,6 +1136,23 @@ function autopilotCard() {
     h('div', { class: 'row' }, WAIT_CHOICES.map((ms) => btn(label(ms), () => { dispatch({ type: 'autopilot-wait', wait: ms }); }, { class: ms === wait ? 'primary' : 'ghost', 'aria-pressed': String(ms === wait) }))));
 }
 
+/** The veteran: one companion who plays like an old hand and leads the party by example (veteran.js). */
+function veteranCard() {
+  const vet = state.veteran?.crawlerId || null;
+  const free = pack.crawlers.filter((c) => !state.crawlers[c.id].claimedBy && !state.crawlers[c.id].absent);
+  const hello = (def) => vetLine(idx.veteran?.hello, def.id, def.name) || VET_HELLO;
+  const has = (pack.scenes || []).some((sc) => (sc.secrets || []).length || (sc.beats || []).some((b) => b.vet));
+  return h('section', { class: 'card' },
+    h('h3', null, '🎓 The veteran'),
+    h('p', { class: 'muted small' }, 'Pick a companion to play like someone with hundreds of games behind them. Under autopilot, outside fights, they lead by example: they walk over to what’s worth a look, beckon the others in chat, hint if nobody bites, and do it themselves only if the table is stuck. Phones get a button to follow their lead.'),
+    has ? null : h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'This adventure has no veteran lines yet, so they’d just be a companion.'),
+    h('div', { class: 'row' },
+      btn('Nobody', () => dispatch({ type: 'veteran-set', crawlerId: null }), { class: vet ? 'ghost' : 'primary', 'aria-pressed': String(!vet) }),
+      free.map((def) => btn(`🎓 ${def.name}`, () => dispatch({ type: 'veteran-set', crawlerId: def.id, text: vet === def.id ? '' : hello(def) }), { class: vet === def.id ? 'primary' : 'ghost', 'aria-pressed': String(vet === def.id) }))),
+    !free.length && !vet ? h('p', { class: 'muted small' }, 'Every crawler has a player: there’s nobody left to be the veteran.') : null,
+  );
+}
+
 /** Where the night's debug log goes, and a button to send it now. */
 let logsSending = false;
 function logsCard() {
@@ -1254,6 +1272,7 @@ function setupTab() {
       } catch (err) { toast(`Couldn't load: ${err.message}`); }
     } });
       out.push(autopilotCard());
+      out.push(veteranCard());
   out.push(h('section', { class: 'card' },
       h('h3', null, '💾 This game'),
       h('p', { class: 'muted small' }, 'The game saves itself in this browser after every change. Download a copy before the party ends if you want to continue another night.'),
