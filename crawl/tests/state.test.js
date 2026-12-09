@@ -404,3 +404,114 @@ test('skills and sheet notes reach the phone with the check number worked out', 
   assert.ok(r.errors.some((e) => e.includes('rank must be')));
   assert.ok(r.errors.some((e) => e.includes('stat must be one of')));
 });
+
+test('battle map: a fight puts the party and the mobs on the board, and the TV shows it', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'absent', crawlerId: 'wren', absent: true }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }));
+  const board = s.board['food-court'];
+  const monsters = Object.keys(s.encounter.monsters);
+  assert.deepEqual(board['c:rosa'], { col: 1, row: 7 }, 'first crawler on the first party cell');
+  assert.equal(board['c:wren'], undefined, 'a crawler sitting out gets no token');
+  for (const m of monsters) assert.ok(board[m], `${m} is on the board`);
+  const cells = Object.values(board).map((c) => `${c.col},${c.row}`);
+  assert.equal(new Set(cells).size, cells.length, 'no two tokens share a cell');
+  assert.equal(s.tv.mode, 'map');
+  const v = publicView(s, idx, pack);
+  assert.equal(v.board.grid.type, 'square');
+  assert.equal(v.board.tokens.filter((t) => t.kind === 'monster').length, monsters.length);
+  const rosa = v.board.tokens.find((t) => t.id === 'c:rosa');
+  assert.equal(rosa.x, 150);
+  assert.equal(rosa.y, 750);
+  ({ state: s } = run(s, { type: 'encounter-remove', targetId: monsters[0] }));
+  assert.equal(s.board['food-court'][monsters[0]], undefined);
+  ({ state: s } = run(s, { type: 'encounter-end' }));
+  assert.deepEqual(Object.keys(s.board['food-court']).sort(), ['c:lou', 'c:rosa', 'c:theo'], 'mob tokens leave with the fight, the party stays');
+});
+
+test('battle map: a phone moves only its own crawler, onto the map', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'place-party' }));
+  ({ state: s } = run(s, { type: 'move-approval', value: 'always' }, { type: 'move-token', tokenId: 'c:rosa', col: 5, row: 4, by: 'p1' }, { type: 'accept-move', crawlerId: 'rosa' }));
+  assert.deepEqual(s.board['food-court']['c:rosa'], { col: 5, row: 4 });
+  assert.match(reduce(s, idx, { type: 'move-token', tokenId: 'c:theo', col: 5, row: 5, by: 'p1' }).error, /own crawler/);
+  assert.match(reduce(s, idx, { type: 'move-token', tokenId: 'c:rosa', col: 16, row: 0, by: 'p1' }).error, /off the map/);
+  assert.match(reduce(s, idx, { type: 'remove-token', tokenId: 'c:rosa', by: 'p1' }).error, /GM-only/);
+  ({ state: s } = run(s, { type: 'move-token', tokenId: 'n:gary', col: 3, row: 3 }));
+  assert.equal(publicView(s, idx, pack).board.tokens.find((t) => t.id === 'n:gary').kind, 'npc');
+  ({ state: s } = run(s, { type: 'set-scene', sceneId: 'boss' }));
+  assert.equal(publicView(s, idx, pack).board, null, 'no board on a scene without a gridded map');
+  assert.match(reduce(s, idx, { type: 'move-token', tokenId: 'c:rosa', col: 1, row: 1, by: 'p1' }).error, /no battle map/);
+  ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'clear-board' }));
+  assert.deepEqual(s.board['food-court'], {});
+});
+
+test('battle map: saves from before the board still load', () => {
+  const old = createGame(pack);
+  delete old.board;
+  const { state: s } = run(old, { type: 'set-scene', sceneId: 'food-court' }, { type: 'place-party' });
+  assert.equal(Object.keys(s.board['food-court']).length, 4);
+  assert.ok(publicView(s, idx, pack).board);
+});
+
+test('battle map: exploring, a phone asks to move and the GM accepts or declines', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'claim', crawlerId: 'theo', by: 'p2' }, { type: 'place-party' }));
+  const start = s.board['food-court']['c:rosa'];
+  let fx;
+  ({ state: s, fx } = run(s, { type: 'move-token', tokenId: 'c:rosa', col: 6, row: 5, by: 'p1' }));
+  assert.deepEqual(s.board['food-court']['c:rosa'], start, 'nothing moves yet');
+  assert.ok(fx.some((f) => f.kind === 'move-proposed' && f.crawlerId === 'rosa'));
+  const v = publicView(s, idx, pack);
+  assert.deepEqual(v.board.proposals.map((p) => [p.crawlerId, p.col, p.row, p.x, p.y]), [['rosa', 6, 5, 650, 550]]);
+  ({ state: s } = run(s, { type: 'move-token', tokenId: 'c:theo', col: 7, row: 6, by: 'p2' }, { type: 'decline-move', crawlerId: 'theo' }));
+  assert.equal(s.proposals.theo, undefined);
+  ({ state: s } = run(s, { type: 'move-token', tokenId: 'c:theo', col: 7, row: 6, by: 'p2' }, { type: 'accept-move' }));
+  assert.deepEqual(s.board['food-court']['c:rosa'], { col: 6, row: 5 }, 'accept all');
+  assert.deepEqual(s.board['food-court']['c:theo'], { col: 7, row: 6 });
+  assert.deepEqual(s.proposals, {});
+  ({ state: s } = run(s, { type: 'move-token', tokenId: 'c:rosa', col: 2, row: 2, by: 'p1' }));
+  assert.match(reduce(s, idx, { type: 'cancel-move', crawlerId: 'rosa', by: 'p2' }).error, /not your crawler/);
+  ({ state: s } = run(s, { type: 'cancel-move', crawlerId: 'rosa', by: 'p1' }));
+  assert.deepEqual(s.proposals, {});
+  ({ state: s } = run(s, { type: 'move-token', tokenId: 'c:rosa', col: 2, row: 2, by: 'p1' }, { type: 'set-scene', sceneId: 'boss' }));
+  assert.deepEqual(s.proposals, {}, 'a new scene drops old requests');
+});
+
+test('battle map: once phones have joined, only the crawlers being played get placed', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'claim', crawlerId: 'theo', by: 'p1' }, { type: 'place-party' }));
+  assert.deepEqual(Object.keys(s.board['food-court']), ['c:theo']);
+  ({ state: s } = run(s, { type: 'move-token', tokenId: 'c:lou', col: 4, row: 4 }));
+  assert.ok(s.board['food-court']['c:lou'], 'the GM can still put anyone on the map');
+});
+
+test('battle map: in a fight a phone moves straight away, unless the GM wants to approve every move', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }));
+  ({ state: s } = run(s, { type: 'move-token', tokenId: 'c:rosa', col: 4, row: 4, by: 'p1' }));
+  assert.deepEqual(s.board['food-court']['c:rosa'], { col: 4, row: 4 });
+  ({ state: s } = run(s, { type: 'move-approval', value: 'always' }, { type: 'move-token', tokenId: 'c:rosa', col: 5, row: 4, by: 'p1' }));
+  assert.deepEqual(s.board['food-court']['c:rosa'], { col: 4, row: 4 });
+  assert.deepEqual(s.proposals.rosa, { col: 5, row: 4, sceneId: 'food-court' });
+  assert.match(reduce(s, idx, { type: 'accept-move', crawlerId: 'rosa', by: 'p1' }).error, /GM-only/);
+});
+
+test('battle map: scenes that name the same board share token positions', () => {
+  const p2 = structuredClone(pack);
+  const fc = p2.scenes.find((x) => x.id === 'food-court');
+  p2.scenes.push({ ...structuredClone(fc), id: 'food-court-later', title: 'Later', encounters: [] });
+  fc.grid.board = 'court';
+  p2.scenes.at(-1).grid.board = 'court';
+  const i2 = indexPack(p2);
+  assert.deepEqual(validatePack(p2).errors, []);
+  let s = createGame(p2);
+  const go = (a) => { const r = reduce(s, i2, a, 1000); assert.equal(r.error, undefined); s = r.state; };
+  go({ type: 'set-scene', sceneId: 'food-court' });
+  go({ type: 'place-party' });
+  go({ type: 'move-token', tokenId: 'c:rosa', col: 9, row: 4 });
+  go({ type: 'set-scene', sceneId: 'food-court-later' });
+  assert.deepEqual(s.board.court['c:rosa'], { col: 9, row: 4 });
+  assert.equal(publicView(s, i2, p2).board.tokens.find((t) => t.id === 'c:rosa').col, 9);
+  p2.scenes.at(-1).grid.party = [[99, 0]];
+  assert.match(validatePack(p2).errors.join(' '), /off the 16×9 board/);
+});

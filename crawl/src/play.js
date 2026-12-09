@@ -7,6 +7,8 @@ import { h, btn, fill, portrait, healthBar, manaPips, scheduler, modText } from 
 import { createRollPad, prettyDice } from './rollpad.js';
 import { unlock, play } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { createBoardView } from './boardview.js';
+import { distance, center } from './board.js';
 
 const $ = (id) => document.getElementById(id);
 const mainEl = $('main');
@@ -49,6 +51,8 @@ function onFx(f) {
   else if (f.kind === 'phase' && (f.phase === 'act' || f.phase === 'surprise') && !c.absent && !c.down) { pop(f.phase === 'surprise' ? 'Ambush!' : 'Your move!', `${c.actions} action${c.actions === 1 ? '' : 's'}`, 'Attack, use an item, or try something.'); play('turn'); buzz([100, 50, 100]); }
   else if (f.kind === 'degree' && f.crawlerId === c.id) { pop(f.success ? '✓' : '✗', f.name, f.label, !f.success); play(f.degree === 'crit' ? 'nat20' : f.degree === 'fumble' ? 'nat1' : f.success ? 'achievement' : 'miss'); }
   else if (f.kind === 'evaded' && f.targetId === meT) { pop('🛡️', f.half ? 'Half damage!' : 'Evaded!', `${f.attacker} misses you.`); }
+  else if (f.kind === 'move-accepted' && f.crawlerId === c.id) { toast('✓ The GM moved you.'); buzz([40]); }
+  else if (f.kind === 'move-declined' && f.crawlerId === c.id) { toast('✗ The GM said no to that move.'); }
   else if (f.kind === 'roll-request' && f.crawlerId === c.id) { play('ping'); buzz([60]); }
 }
 function hurtFlash() { document.body.classList.remove('flash-hurt'); void document.body.offsetWidth; document.body.classList.add('flash-hurt'); }
@@ -84,7 +88,8 @@ function renderAll() {
   if (a && mainEl.contains(a) && a.matches('textarea, input')) { pendingMain = true; return; }
   if (!view) { fill(mainEl, h('div', { class: 'empty' }, h('p', null, online ? 'Waiting for the Game Master to open the console…' : 'Connecting…'), btn('↻ Try again', () => location.reload()))); return; }
   if (!c) { fill(mainEl, pickScreen()); return; }
-  const screens = { turn: turnTab, sheet: sheetTab, gear: gearTab, feed: feedTab };
+  if (tab === 'map' && !view.board) tab = 'turn';
+  const screens = { turn: turnTab, map: mapTab, sheet: sheetTab, gear: gearTab, feed: feedTab };
   fill(mainEl, screens[tab](c));
 }
 mainEl.addEventListener('focusout', () => setTimeout(() => { if (pendingMain) { pendingMain = false; renderAll(); } }, 0));
@@ -104,10 +109,61 @@ function renderTop(c) {
 function renderTabs(c) {
   const badges = { turn: needsMe(c), gear: c.pendingLoot.length > 0, feed: c.achievements.length > seenAch };
   tabsEl.querySelectorAll('button').forEach((b) => {
+    if (b.dataset.tab === 'map') b.hidden = !view.board;
     if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     b.querySelector('.badge-dot')?.remove();
     if (badges[b.dataset.tab]) b.append(h('i', { class: 'badge-dot', 'aria-label': 'new' }));
   });
+}
+
+// ---------------- map: where everyone stands; move your own token
+const mapUi = { target: null, whole: false };
+const boardWrap = h('div', { class: 'play-board' });
+const phoneBoard = createBoardView(boardWrap, {
+  label: 'Battle map. Tap a space to move there.',
+  canDrag: (t) => t.crawlerId && t.crawlerId === mine()?.id,
+  onDrop: (tokenId, cell) => { mapUi.target = null; send({ type: 'move-token', tokenId, col: cell.col, row: cell.row }).catch(() => {}); },
+  onToken: (tokenId) => { if (tokenId === `c:${mine()?.id}`) { mapUi.target = null; render(); } },
+  onCell: (cell) => { mapUi.target = cell; render(); },
+});
+
+function mapTab(c) {
+  const b = view.board;
+  const meTok = b.tokens.find((t) => t.id === `c:${c.id}`);
+  const move = Number.parseInt(c.move, 10);
+  const steps = move > 0 ? Math.floor(move / b.grid.feet) : 0;
+  const t = mapUi.target;
+  // Stay centred on your own token (or, before you're placed, on the spot you picked).
+  const focus = meTok ? { x: meTok.x, y: meTok.y } : t ? center(b.grid, t) : null;
+  phoneBoard.update(b, view.scene.map, view.assetBase, {
+    mine: c.id,
+    reach: meTok && steps ? { from: meTok, steps } : null,
+    target: t,
+    focus: mapUi.whole || !focus ? null : focus,
+    span: 11,
+  });
+  const unit = b.grid.type === 'hex' ? 'hex' : 'square';
+  const units = (n) => `${n} ${unit}${n === 1 ? '' : unit === 'hex' ? 'es' : 's'}`;
+  const asked = b.proposals.find((p) => p.crawlerId === c.id);
+  const asks = !view.encounter || b.approval === 'always';
+  const far = t && meTok ? distance(b.grid, meTok, t) : null;
+  return [
+    boardWrap,
+    h('div', { class: 'card map-help' },
+      asked && !t
+        ? [h('b', null, '⏳ Waiting for the GM to OK your move.'), h('div', { class: 'row' }, btn('Cancel my request', () => send({ type: 'cancel-move', crawlerId: c.id }).catch(() => {})))]
+        : t
+        ? [h('b', null, meTok ? `Move here? ${units(far)} (${far * b.grid.feet} ft)` : 'Start here?'),
+          far !== null && steps && far > steps ? h('p', { class: 'small muted' }, `That's more than one Move (${units(steps)}).`) : null,
+          h('div', { class: 'row' },
+            btn(asks ? '✓ Ask the GM' : '✓ Move', () => { const cell = mapUi.target; mapUi.target = null; send({ type: 'move-token', tokenId: `c:${c.id}`, col: cell.col, row: cell.row }).catch(() => {}); render(); }, { class: 'primary' }),
+            btn('Cancel', () => { mapUi.target = null; render(); }))]
+        : h('p', { class: 'small' }, meTok
+          ? `Tap a ${unit} to ${asks ? 'ask to move' : 'move'} there${asks ? '' : ', or drag your token'}. Shaded = one Move (${c.move || '?'} ft).${asks ? ' The GM OKs moves while you explore.' : ''}`
+          : `You're not on the map yet. Tap where you are.`),
+      h('div', { class: 'row' }, btn(mapUi.whole ? '🔍 Zoom in' : '🗺️ Whole map', () => { mapUi.whole = !mapUi.whole; render(); })),
+    ),
+  ];
 }
 
 // ---------------- pick a crawler

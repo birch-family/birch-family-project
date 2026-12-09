@@ -5,6 +5,7 @@
 
 import { parseDice } from './dice.js';
 import { DEFAULT_STAT_MODS, statModFor, REST_ORDER } from './rules.js';
+import { gridOf, inBounds } from './board.js';
 
 export const PACK_FORMAT = 'crawl-pack/1';
 export const STAT_KEYS = ['str', 'int', 'con', 'dex', 'cha'];
@@ -160,6 +161,18 @@ export function validatePack(pack) {
       }
     }
     for (const id of s.npcs || []) if (!idx.npcs.has(id)) errors.push(`${w}: unknown npc "${id}"`);
+    if (s.grid) {
+      const g = gridOf(s);
+      if (!s.map) errors.push(`${w}: grid needs a map image`);
+      else if (!g) errors.push(`${w}: grid needs type "hex" or "square" and a number of cols`);
+      else {
+        if (s.grid.board !== undefined && (typeof s.grid.board !== 'string' || !s.grid.board)) errors.push(`${w}: grid.board must be a name`);
+        for (const key of ['party', 'foes']) {
+          if (s.grid[key] !== undefined && !Array.isArray(s.grid[key])) errors.push(`${w}: grid.${key} must be a list of [col, row]`);
+          for (const p of s.grid[key] || []) if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${w}: grid.${key} cell ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);
+        }
+      }
+    }
   }
   for (const b of pack.lootBoxes || []) {
     if (!idx.tiers[b.tier]) warnings.push(`loot box "${b.id}": tier "${b.tier}" has no color (add it under "tiers")`);

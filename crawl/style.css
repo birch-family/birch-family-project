@@ -203,9 +203,10 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .play-top .who b { display: block; font-size: 1.05rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .play-top .hbox { width: 10px; height: 12px; }
 .play-main { padding: 14px; max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
-.tabs { position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--panel); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+.tabs { position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--panel); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
 .tabs button { border: 0; border-radius: 0; background: transparent; min-height: 60px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 0.78rem; position: relative; }
 .tabs button span { font-size: 1.35rem; }
+.tabs button[hidden] { display: none; }
 .tabs button[aria-current='page'] { color: var(--accent); font-weight: 700; }
 .tabs .badge-dot { position: absolute; top: 8px; right: calc(50% - 22px); width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
 .pick-list { display: grid; gap: 10px; }
@@ -265,6 +266,40 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .tv.map-mode .tv-title h1 { font-size: clamp(1.1rem, 2.2vw, 2.6rem); }
 .tv.map-mode .tv-title p { display: none; }
 .tv.map-mode .tv-timer { font-size: clamp(1rem, 1.8vw, 2rem); }
+.tv-board { grid-area: 2 / 1; position: relative; z-index: 1; min-height: 0; }
+.tv-board[hidden] { display: none; }
+.tv-board .board { width: 100%; height: 100%; }
+
+/* Battle-map board (TV, GM console, phones) */
+.board { display: block; width: 100%; height: auto; background: #000; touch-action: none; user-select: none; -webkit-user-select: none; }
+.board.interactive { cursor: crosshair; }
+.board .tok { transition: transform 0.45s cubic-bezier(0.3, 1.2, 0.5, 1); }
+.board .tok.dragging { transition: none; cursor: grabbing; }
+.board.interactive .tok { cursor: grab; }
+.board .tok-ring { --tok: #fff; fill: #15121c; stroke: var(--tok); stroke-width: 5; filter: drop-shadow(0 4px 4px rgba(0, 0, 0, 0.7)); }
+.board .tok.monster .tok-ring { fill: #5a0f0a; }
+.board .tok.boss .tok-ring { stroke-width: 8; }
+.board .tok.npc .tok-ring { fill: #1d3a14; }
+.board .tok-initials { fill: #fff; font-family: var(--display), system-ui, sans-serif; font-weight: 800; }
+.board .tok-name { fill: #fff; stroke: #000; stroke-width: 4px; paint-order: stroke; font-family: system-ui, sans-serif; font-weight: 700; }
+.board .tok-down { stroke: #ff2a1a; stroke-width: 7; stroke-linecap: round; }
+.board .tok.down .tok-face, .board .tok.down .tok-initials { opacity: 0.45; }
+.board .tok.selected .tok-ring, .board .tok.mine .tok-ring { stroke-width: 9; }
+.board .tok.selected .tok-ring { stroke: #fff; stroke-dasharray: 10 6; }
+.gm-board .board { border-radius: 10px; max-height: 70vh; }
+.board-help, .board-tray { margin-top: 8px; gap: 6px; flex-wrap: wrap; }
+.gm-board-fold > summary { cursor: pointer; font-weight: 700; }
+.play-board .board { border-radius: 12px; max-height: 62vh; }
+.map-help { margin-top: 10px; }
+.board .ghost-line { stroke-width: 5; stroke-dasharray: 4 12; stroke-linecap: round; opacity: 0.9; pointer-events: none; }
+.board .ghost-ring { fill: rgba(0, 0, 0, 0.35); stroke-width: 5; stroke-dasharray: 10 7; }
+.board .ghost-q { fill: #fff; font-weight: 800; font-family: system-ui, sans-serif; pointer-events: none; }
+.board .ghost { animation: ghost-pulse 1.6s ease-in-out infinite; }
+@keyframes ghost-pulse { 50% { opacity: 0.55; } }
+.board-asks { margin-top: 8px; display: grid; gap: 6px; }
+.board-asks .bank-item { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.board-reach { fill: rgba(59, 232, 255, 0.16); stroke: rgba(59, 232, 255, 0.55); stroke-width: 2; pointer-events: none; }
+.board-target { fill: rgba(255, 210, 63, 0.35); stroke: #ffd23f; stroke-width: 4; pointer-events: none; }
 .tv-top { position: relative; z-index: 2; display: flex; align-items: flex-start; gap: 2vw; padding: 2.2vh 2.5vw; }
 .tv-title { flex: 1; min-width: 0; }
 .tv-title h1 { font-size: clamp(1.8rem, 4.4vw, 5rem); text-transform: uppercase; color: #fff; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.6); }

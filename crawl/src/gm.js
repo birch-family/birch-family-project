@@ -5,6 +5,8 @@ import { connect, serverInfo, MODE } from './net.js';
 import { validatePack, indexPack, STAT_KEYS, STAT_NAMES } from './pack.js';
 import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION } from './state.js';
 import { publicView } from './view.js';
+import { createBoardView } from './boardview.js';
+import { gridOf, distance } from './board.js';
 import { parseDice, rollDice, hasD20 } from './dice.js';
 import { DEGREES, PHASES, degreeName, phaseName, difficultyFor, isSuccess, encounterSize } from './rules.js';
 import { createRollPad, prettyDice } from './rollpad.js';
@@ -123,6 +125,7 @@ function onMessage(msg) {
 function gmFx(f) {
   if (f.kind === 'submitted' || f.kind === 'joined') { play('ping'); toast(f.kind === 'joined' ? `${f.name} joined` : `${f.name}: ${f.summary}`); }
   if (f.kind === 'roll' && f.crawlerId) play('ping');
+  if (f.kind === 'move-proposed') { play('ping'); toast(`${f.name} wants to move. Accept it on the board.`); }
   if (f.kind === 'favor') toast(`${f.name} spends AI Favor to reroll`);
   if (f.kind === 'intervening') toast(`${f.name} intervenes for ${f.for}`);
 }
@@ -165,13 +168,95 @@ function renderPane() {
   if (typing()) { panePending = true; return; }
   const scroll = window.scrollY;
   if (!state) { fill(paneEl, ui.tab === 'setup' ? setupTab() : h('p', { class: 'empty' }, 'Loading…')); return; }
-  const tabs = { scene: sceneTab, fight: fightTab, crawlers: crawlersTab, show: showTab, rules: rulesTab, setup: setupTab };
+  const tabs = { scene: sceneTab, board: boardTab, fight: fightTab, crawlers: crawlersTab, show: showTab, rules: rulesTab, setup: setupTab };
   fill(paneEl, tabs[ui.tab]());
   window.scrollTo(0, scroll);
 }
 
 const crawlerName = (cid) => idx.crawlers.get(cid)?.name ?? cid;
 const presentCrawlers = () => pack.crawlers.filter((c) => !state.crawlers[c.id].absent);
+
+// ---------------- Board (battle map with tokens)
+// One board element for the whole session, moved between the Board and Fight tabs, so tokens
+// keep their elements and slide when they move.
+const boardWrap = h('div', { class: 'gm-board' });
+const gmBoard = createBoardView(boardWrap, {
+  label: 'Battle map: drag a token to move it',
+  onDrop: (tokenId, cell) => { ui.boardSel = null; dispatch({ type: 'move-token', tokenId, col: cell.col, row: cell.row }); },
+  onToken: (tokenId) => { ui.boardSel = ui.boardSel === tokenId ? null : tokenId; render(); },
+  onCell: (cell) => {
+    if (!ui.boardSel) return;
+    const tokenId = ui.boardSel;
+    ui.boardSel = null;
+    dispatch({ type: 'move-token', tokenId, col: cell.col, row: cell.row });
+  },
+  onGhost: (crawlerId) => dispatch({ type: 'accept-move', crawlerId }),
+});
+
+function boardPanel() {
+  const scene = idx.scenes.get(state.sceneId);
+  const view = publicView(state, idx, pack);
+  const board = view.board;
+  if (!board) return h('p', { class: 'empty' }, 'This scene has no battle map with a grid.');
+  if (ui.boardSel && !board.tokens.some((t) => t.id === ui.boardSel) && !trayPieces(board).some((p) => p.id === ui.boardSel)) ui.boardSel = null;
+  const sel = board.tokens.find((t) => t.id === ui.boardSel);
+  gmBoard.update(board, scene.map, base, sel ? { reach: reachOf(sel, board), target: null } : {});
+  gmBoard.select(ui.boardSel);
+  const tray = trayPieces(board);
+  return [
+    boardWrap,
+    h('div', { class: 'row board-help' },
+      sel
+        ? [h('b', null, `${sel.name}:`), ` tap a ${board.grid.type === 'hex' ? 'hex' : 'square'} to move. ${sel.kind === 'crawler' ? 'Shaded = one Move.' : ''}`, btn('Take off the map', () => { ui.boardSel = null; dispatch({ type: 'remove-token', tokenId: sel.id }); }), btn('Cancel', () => { ui.boardSel = null; render(); })]
+        : ui.boardSel ? [h('b', null, `${tray.find((p) => p.id === ui.boardSel)?.name ?? 'Piece'}:`), ' tap where it goes.', btn('Cancel', () => { ui.boardSel = null; render(); })]
+          : h('span', { class: 'muted small' }, `Drag a token, or tap it and then a ${board.grid.type === 'hex' ? 'hex' : 'square'}. 1 ${board.grid.type === 'hex' ? 'hex' : 'square'} = ${board.grid.feet} ft. Players can move their own token from their phone.`),
+    ),
+    board.proposals.length ? h('div', { class: 'board-asks' },
+      board.proposals.map((p) => {
+        const from = board.tokens.find((t) => t.id === p.tokenId);
+        const steps = from ? distance(board.grid, from, p) : null;
+        return h('div', { class: 'bank-item' }, h('b', null, `${p.name} wants to move`), h('span', { class: 'muted small' }, steps === null ? 'onto the map' : `${steps} ${board.grid.type === 'hex' ? (steps === 1 ? 'hex' : 'hexes') : (steps === 1 ? 'square' : 'squares')} (${steps * board.grid.feet} ft)`), h('span', { class: 'spacer' }),
+          btn('✓ OK', () => dispatch({ type: 'accept-move', crawlerId: p.crawlerId }), { class: 'primary' }),
+          btn('✗ No', () => dispatch({ type: 'decline-move', crawlerId: p.crawlerId })));
+      }),
+      board.proposals.length > 1 ? btn(`✓ OK all ${board.proposals.length}`, () => dispatch({ type: 'accept-move' }), { class: 'primary' }) : null,
+    ) : null,
+    tray.length ? h('div', { class: 'row board-tray' }, h('span', { class: 'muted small' }, 'Not on the map:'), tray.map((p) => btn(p.name, () => { ui.boardSel = ui.boardSel === p.id ? null : p.id; render(); }, { class: ui.boardSel === p.id ? 'on' : '', title: 'Tap, then tap the map' }))) : null,
+  ];
+}
+
+/** Pieces that could go on the board but aren't there: the party, the fight's mobs, the scene's people. */
+function trayPieces(board) {
+  const on = new Set(board.tokens.map((t) => t.id));
+  const scene = idx.scenes.get(state.sceneId);
+  const out = [];
+  for (const c of presentCrawlers()) if (!on.has(`c:${c.id}`)) out.push({ id: `c:${c.id}`, name: c.name });
+  for (const m of Object.values(state.encounter?.monsters || {})) if (!m.hidden && !on.has(m.id)) out.push({ id: m.id, name: m.name });
+  for (const nid of scene?.npcs || []) if (!on.has(`n:${nid}`) && idx.npcs.has(nid)) out.push({ id: `n:${nid}`, name: idx.npcs.get(nid).name });
+  return out;
+}
+
+function reachOf(t, board) {
+  if (t.kind !== 'crawler') return null;
+  const move = Number.parseInt(idx.crawlers.get(t.crawlerId)?.move, 10);
+  return move > 0 ? { from: { col: t.col, row: t.row }, steps: Math.floor(move / board.grid.feet) } : null;
+}
+
+function boardTab() {
+  const scene = idx.scenes.get(state.sceneId);
+  const g = gridOf(scene);
+  return [
+    h('div', { class: 'card row' },
+      h('div', null, h('h2', null, scene?.title ?? 'No scene'), h('span', { class: 'muted' }, g ? `${g.cols}×${g.rows} ${g.type === 'hex' ? 'hexes' : 'squares'}, ${g.feet} ft each` : 'No battle map')),
+      h('span', { class: 'spacer' }),
+      g ? btn('📺 Board on TV', () => dispatch({ type: 'tv', mode: 'map' }), { class: state.tv.mode === 'map' ? 'on' : '' }) : null,
+      g ? btn('🧑‍🤝‍🧑 Party to the start', () => dispatch({ type: 'place-party' })) : null,
+      g ? h('label', { class: 'row small', title: 'Exploring, phones always ask first. In a fight they move straight away unless this is on.' }, h('input', { type: 'checkbox', checked: state.moveApproval === 'always', onchange: (e) => dispatch({ type: 'move-approval', value: e.target.checked ? 'always' : 'auto' }) }), 'Approve every move (fights too)') : null,
+      g ? btn('Clear the board', () => { if (confirm('Take every token off this map?')) dispatch({ type: 'clear-board' }); }, { class: 'danger' }) : null,
+    ),
+    g ? boardPanel() : h('p', { class: 'empty' }, scene?.map ? 'This scene has a map but no grid, so there are no tokens. Add "grid" to the scene in the pack (see the README).' : 'This scene has no map. Pick another scene on the Scene tab.'),
+  ];
+}
 
 // ---------------- Scene
 function sceneTab() {
@@ -274,6 +359,7 @@ function fightTab() {
       h('p', { class: 'muted small', style: { margin: '6px 0 0' } }, PHASE_HINTS[enc.phase] || ''),
     ),
     enc.attacks.length ? h('section', null, h('h3', null, `Mob attacks this round (${enc.attacks.length})`), h('div', { class: 'gm-section' }, enc.attacks.map(incomingRow))) : null,
+    gridOf(idx.scenes.get(state.sceneId)) ? h('details', { class: 'card gm-board-fold', open: ui.boardInFight !== false, ontoggle: (e) => { ui.boardInFight = e.target.open; } }, h('summary', null, '🗺️ Board'), boardPanel()) : null,
     h('section', null, h('h3', null, 'Mobs'), h('div', { class: 'gm-section' }, monsters.map(monsterRow))),
     h('div', { class: 'card row' }, h('b', null, 'Reinforcements:'), addSel, btn('+ Add', () => dispatch({ type: 'encounter-add', monsterId: addSel.value }))),
     h('section', null, h('h3', null, 'Crawlers'), h('div', { class: 'gm-section' }, presentCrawlers().map((c) => crawlerFightRow(c)))),

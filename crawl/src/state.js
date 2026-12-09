@@ -10,10 +10,11 @@
 
 import { indexPack } from './pack.js';
 import { parseDice, scoreFaces, withMod, withAdvantage, doubleDice, hasD20 } from './dice.js';
+import { gridOf, inBounds, cellKey, placeMany, tokenScale } from './board.js';
 import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER, encounterSize } from './rules.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
-export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene']);
+export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move']);
 
 export const SAVE_VERSION = 2;
 const MAX_LOG = 60;
@@ -55,7 +56,19 @@ export function createGame(pack) {
     feed: [],
     timer: null,
     log: [],
+    // Battle-map tokens per scene: board[sceneId][tokenId] = { col, row }. Token ids: "c:<crawler>",
+    // a fight's monster ids ("m4") and "n:<npc>".
+    board: {},
+    // Moves a phone has asked for and the GM hasn't settled: proposals[crawlerId] = { col, row, sceneId }.
+    proposals: {},
+    // 'auto': phones ask the GM outside a fight and move straight away in one; 'always': phones always ask.
+    moveApproval: 'auto',
   };
+}
+
+/** The key a scene's tokens are kept under: its grid's "board" name, or the scene id. */
+export function boardKey(idx, sceneId) {
+  return idx.scenes.get(sceneId)?.grid?.board || sceneId;
 }
 
 /** Crawler ids look like "c:rosa" inside a fight; monsters get "m<number>". */
@@ -147,6 +160,9 @@ export function reduce(prev, idx, action, now = Date.now()) {
   const by = action.by ?? 'gm';
   if (by !== 'gm' && !PLAYER_TYPES.has(action.type)) return { state: prev, fx: [], error: `${action.type} is GM-only` };
   const s = structuredClone(prev);
+  s.board ??= {};
+  s.proposals ??= {};
+  s.moveApproval ??= 'auto';
   const fx = [];
   const rules = idx.rules;
   const fail = (error) => ({ state: prev, fx: [], error });
@@ -362,6 +378,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
       case 'set-scene':
         if (!idx.scenes.has(action.sceneId)) return fail('no such scene');
         s.sceneId = action.sceneId;
+        s.proposals = {};
         log(`Scene: ${idx.scenes.get(action.sceneId).title}`);
         break;
       case 'tv':
@@ -528,6 +545,65 @@ export function reduce(prev, idx, action, now = Date.now()) {
         break;
       }
 
+      // ------------------------------------------------------------------ battle map
+      case 'move-token': {
+        const sceneId = by === 'gm' && action.sceneId ? action.sceneId : s.sceneId;
+        const g = sceneGrid(sceneId);
+        if (!g) return fail('this scene has no battle map');
+        const tokenId = String(action.tokenId || '');
+        if (by !== 'gm' && !(tokenId.startsWith('c:') && owns(tokenId.slice(2)))) return fail('you can only move your own crawler');
+        if (!tokenExists(tokenId)) return fail('no such token');
+        const cell = { col: action.col, row: action.row };
+        if (!inBounds(g, cell)) return fail('that spot is off the map');
+        const cid = tokenId.startsWith('c:') ? tokenId.slice(2) : null;
+        // Exploring, a phone's move is a request the GM accepts; in a fight it happens on the spot.
+        if (by !== 'gm' && (s.moveApproval === 'always' || !s.encounter)) {
+          s.proposals[cid] = { ...cell, sceneId };
+          emit({ kind: 'move-proposed', crawlerId: cid, name: crawlerDef(cid).name });
+          break;
+        }
+        boardOf(sceneId)[tokenId] = cell;
+        if (cid) delete s.proposals[cid];
+        break;
+      }
+      case 'cancel-move': {
+        if (!owns(action.crawlerId)) return fail('not your crawler');
+        delete s.proposals[action.crawlerId];
+        break;
+      }
+      case 'accept-move': {
+        const ids = action.crawlerId ? [action.crawlerId] : Object.keys(s.proposals);
+        for (const cid of ids) {
+          const p = s.proposals[cid];
+          if (!p) continue;
+          delete s.proposals[cid];
+          if (!live(cid) || !inBounds(sceneGrid(p.sceneId) || { cols: 0, rows: 0 }, p)) continue;
+          boardOf(p.sceneId)[crawlerTarget(cid)] = { col: p.col, row: p.row };
+          emit({ kind: 'move-accepted', crawlerId: cid });
+        }
+        break;
+      }
+      case 'decline-move':
+        if (s.proposals[action.crawlerId]) emit({ kind: 'move-declined', crawlerId: action.crawlerId });
+        delete s.proposals[action.crawlerId];
+        break;
+      case 'move-approval':
+        s.moveApproval = action.value === 'always' ? 'always' : 'auto';
+        break;
+      case 'remove-token':
+        delete boardOf(action.sceneId || s.sceneId)[action.tokenId];
+        break;
+      case 'place-party': {
+        const sceneId = action.sceneId || s.sceneId;
+        if (!sceneGrid(sceneId)) return fail('this scene has no battle map');
+        placeTokens(sceneId, partyTokens(), (g) => g.party);
+        break;
+      }
+      case 'clear-board':
+        s.board[boardKey(idx, action.sceneId || s.sceneId)] = {};
+        for (const [cid, p] of Object.entries(s.proposals)) if (p.sceneId === (action.sceneId || s.sceneId)) delete s.proposals[cid];
+        break;
+
       // ------------------------------------------------------------------ fights
       case 'encounter-start': {
         const scene = idx.scenes.get(action.sceneId);
@@ -535,12 +611,19 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const groups = def ? def.monsters : action.monsters;
         if (!groups) return fail('no such encounter');
         const surprise = action.surprise === 'crawlers';
-        s.encounter = { label: def?.label || action.label || 'Fight!', round: surprise ? 0 : 1, phase: surprise ? 'surprise' : 'declare', monsters: {}, attacks: [] };
+        const fightScene = action.sceneId && idx.scenes.has(action.sceneId) ? action.sceneId : s.sceneId;
+        s.encounter = { label: def?.label || action.label || 'Fight!', round: surprise ? 0 : 1, phase: surprise ? 'surprise' : 'declare', monsters: {}, attacks: [], sceneId: fightScene };
+        placeTokens(fightScene, partyTokens(), (g) => g.party);
         for (const c of Object.values(s.crawlers)) c.actions = surprise ? rules.surpriseActions : rules.actionsPerRound;
         const players = playingCount();
-        for (const g of groups) addMonsters(g.monsterId, encounterSize(g, players));
+        for (const g of groups) addMonsters(g.monsterId, encounterSize(g, players), false);
+        // biggest first, so a boss gets the first start cell and its minions spread around it
+        const mobs = Object.values(s.encounter.monsters).map((m) => ({ id: m.id, size: tokenScale(idx.monsters.get(m.monsterId)?.size), boss: idx.monsters.get(m.monsterId)?.boss ? 1 : 0 }));
+        mobs.sort((a, b) => b.boss - a.boss || b.size - a.size);
+        placeTokens(fightScene, mobs.map((m) => m.id), (gr) => gr.foes);
         s.table = { mode: 'encounter', npcId: null, line: '' };
-        s.tv = { mode: 'scene' };
+        // On a scene with a battle map the TV shows the board, so everyone sees where they stand.
+        s.tv = { mode: fightScene === s.sceneId && sceneGrid(fightScene) ? 'map' : 'scene' };
         emit({ kind: 'encounter', label: s.encounter.label, surprise });
         emit({ kind: 'phase', phase: s.encounter.phase, name: phaseName(s.encounter.phase, rules), round: s.encounter.round });
         log(`Fight: ${s.encounter.label}${surprise ? ' (the crawlers get the drop on them)' : ''}`);
@@ -554,6 +637,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
       case 'encounter-remove':
         if (!enc()) return fail('no fight running');
         delete s.encounter.monsters[action.targetId];
+        dropTokens((t) => t === action.targetId);
         s.encounter.attacks = s.encounter.attacks.filter((a) => a.attackerId !== action.targetId);
         break;
       case 'encounter-end': {
@@ -565,6 +649,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
           c.effects = c.effects.filter((e) => e.endsOn !== 'combat' && !(e.vsId && !e.vsId.startsWith('c:')));
           c.actions = rules.actionsPerRound;
         }
+        dropTokens((t) => !!s.encounter.monsters[t]);
         s.encounter = null;
         s.table = { mode: 'idle', npcId: null, line: '' };
         s.queue = s.queue.filter((q) => q.status === 'pending' && q.action.kind === 'other');
@@ -886,16 +971,48 @@ export function reduce(prev, idx, action, now = Date.now()) {
     const claimed = all.filter((c) => c.claimedBy);
     return (claimed.length || all.length);
   }
-  function addMonsters(monsterId, count) {
+  // ---- battle-map tokens
+  function sceneGrid(sceneId) { return gridOf(idx.scenes.get(sceneId)); }
+  // Scenes whose grid names the same "board" share token positions (e.g. one battlefield, two scenes).
+  function boardOf(sceneId) { return (s.board[boardKey(idx, sceneId)] ??= {}); }
+  function takenOn(sceneId) { return new Set(Object.values(boardOf(sceneId)).map(cellKey)); }
+  function tokenExists(tokenId) {
+    if (tokenId.startsWith('c:')) return !!live(tokenId.slice(2));
+    if (tokenId.startsWith('n:')) return idx.npcs.has(tokenId.slice(2));
+    return !!s.encounter?.monsters[tokenId];
+  }
+  /** Put tokens that aren't on the scene's board yet onto its start cells (or wherever is free). */
+  function placeTokens(sceneId, tokenIds, wanted) {
+    const g = sceneGrid(sceneId);
+    if (!g) return;
+    const board = boardOf(sceneId);
+    const todo = tokenIds.filter((t) => !board[t]);
+    const spots = placeMany(g, wanted(g), todo.length, takenOn(sceneId));
+    todo.forEach((t, i) => { if (spots[i]) board[t] = spots[i]; });
+  }
+  // The crawlers someone is playing tonight (claimed by a phone), or everyone present if no phone has joined.
+  function partyTokens() {
+    const here = Object.entries(s.crawlers).filter(([, c]) => !c.absent);
+    const played = here.filter(([, c]) => c.claimedBy);
+    return (played.length ? played : here).map(([cid]) => crawlerTarget(cid));
+  }
+  function dropTokens(test) {
+    for (const board of Object.values(s.board)) for (const t of Object.keys(board)) if (test(t)) delete board[t];
+  }
+
+  function addMonsters(monsterId, count, place = true) {
     const def = idx.monsters.get(monsterId);
     if (!def) throw new Error(`unknown monster "${monsterId}"`);
     const existing = Object.values(s.encounter.monsters).filter((m) => m.monsterId === monsterId).length;
+    const added = [];
     for (let i = 0; i < count; i += 1) {
       const mid = id('m');
       const n = existing + i + 1;
       const numbered = count > 1 || existing > 0;
       s.encounter.monsters[mid] = { id: mid, monsterId, name: numbered ? `${def.name} ${n}` : def.name, hp: def.health.max, maxHp: def.health.max, effects: [], down: false, hidden: false };
+      added.push(mid);
     }
+    if (place && s.encounter.sceneId) placeTokens(s.encounter.sceneId, added, (g) => g.foes);
   }
   function enterPhase(to) {
     const e = s.encounter;

@@ -4,10 +4,10 @@ A game-master companion for tabletop RPG nights. The GM runs the game; the app r
 
 | Screen | Page | Who |
 | --- | --- | --- |
-| **GM console** | `gm.html` | The GM's MacBook. Owns the game: scenes, read-aloud text, fights, rolls, loot, achievements. |
-| **TV** | `tv.html` | The world: scene art or map, party health, the round steps and floor clock, the join QR code, and every big moment (System announcements, achievements, loot reveals, boss intros). |
+| **GM console** | `gm.html` | The GM's MacBook. Owns the game: scenes, read-aloud text, the battle-map board, fights, rolls, loot, achievements. |
+| **TV** | `tv.html` | The world: scene art, or the battle map with everyone's token on it like a board game, party health, the round steps and floor clock, the join QR code, and every big moment (System announcements, achievements, loot reveals, boss intros). |
 | **Table tablet** | `table.html` | What the party is facing: monsters with health bars in a fight, or the NPC who's talking. |
-| **Phones** | `play.html` | Each player's crawler: their turn, dice, character sheet, gear, loot boxes, achievements. |
+| **Phones** | `play.html` | Each player's crawler: their turn, their spot on the map, dice, character sheet, gear, loot boxes, achievements. |
 
 ## Two modes
 
@@ -113,6 +113,8 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
     "attacks": [{ "name": "Ram", "difficulty": 12, "damage": "1d6+2", "type": "blunt", "area": false, "effects": "" }], "boss": { "title": "Floor Boss", "intro": "…" } }],
   "npcs": [{ "id", "name", "portrait", "description", "lines": ["…"], "gmNotes": "…" }],
   "scenes": [{ "id", "title", "subtitle", "image", "map", "readAloud": ["…"], "gmNotes": ["…"], "npcs": ["npc-id"],
+    "grid": { "type": "hex|square", "cols": 30, "width": 1920, "height": 1080, "feet": 5, "board": "shared-name",
+      "party": [[3, 15], [4, 15]], "foes": [[18, 4]] },
     "encounters": [{ "id", "label", "monsters": [{ "monsterId": "…", "count": 3 }, { "monsterId": "…", "perCrawler": 2 }] }] }],
   "announcements": [{ "id", "title", "text" }],
   "achievements": [{ "id", "title", "text", "reward" }],
@@ -141,6 +143,31 @@ A scene's `map` shows on the TV when the GM presses "Map on TV". In map mode the
 map is fitted into the band between it and the party, so no square or hex at the map's edge is hidden
 behind the health cards. A 16:9 image (for example 1920×1080) fills that band best.
 
+## The battle map (tokens)
+
+When a scene's map has a `grid`, it becomes a board: every crawler, monster and NPC on it is a token,
+and the TV shows them all where they stand, like a board game everyone is looking at.
+
+- **GM (Board tab, and folded into the Fight tab):** drag any token, or tap it and then a hex or square.
+  "Party to the start" puts the crawlers on the scene's `party` cells. "Not on the map" lists the
+  crawlers, the fight's mobs and the scene's NPCs that aren't placed yet: tap one, then tap the map.
+  A selected crawler shows how far one Move reaches (its `move` in feet ÷ the grid's feet per cell).
+- **Starting a fight** puts the party (if they aren't on the map) on the `party` cells and the mobs on
+  the `foes` cells (spreading to the nearest free cells), and switches the TV to the board. Mob tokens
+  leave when the fight ends; the crawlers stay. Monster `size` ("Huge (6)") sets how big a token is drawn.
+- **Phones (Map tab):** the map zoomed around your own token. Tap a cell (or drag your token) to move.
+  - **Exploring** (no fight running), a move is a *request*: the TV and the GM's board show a faded
+    token with a dotted line to where you want to go, and the GM taps ✓ OK (or "OK all") or ✗ No.
+  - **In a fight**, you move straight away; the GM can still move anyone back.
+  - The GM's "Approve every move" switch makes phones ask in fights too.
+- Moves are straight-line steps; walls and difficult terrain are the GM's call.
+- Scenes whose grids share a `board` name share token positions (e.g. Scene 5's field becomes Scene
+  6's boss arena with everyone where they were). Positions are saved with the game.
+- `grid` must match how the map image was drawn: `cols` cells across `width` pixels (default
+  1920×1080, 5 ft a cell). Hex grids are pointy-top with odd rows shifted half a hex right; cell
+  `[0, 0]` is the top-left one. The number of rows follows from the height. `party` and `foes` are
+  `[col, row]` start cells; validation rejects any off the board.
+
 ## Code map
 
 | File | What |
@@ -148,6 +175,8 @@ behind the health cards. A 16:9 image (for example 1920×1080) fills that band b
 | `src/state.js` | The game state and every change to it (`reduce`). Pure, tested. Phones can only send `PLAYER_TYPES` and only for their own crawler. |
 | `src/view.js` | `publicView()`: the only thing non-GM screens receive. |
 | `src/pack.js` | Content-pack validation and look-ups. |
+| `src/board.js` | Battle-map grid maths: hex/square cells, pixel ↔ cell, distance, free cells. Pure, tested. |
+| `src/boardview.js` | Draws a board with its tokens as one SVG (TV, GM, phones); drag and tap become cells. |
 | `src/dice.js` | Dice expressions, fair rolling, scoring real dice. |
 | `src/net.js` | Party mode (SSE + POST to `server.mjs`) or demo mode (`BroadcastChannel`). `src/mode.js` says `demo`; `server.mjs` serves `party` in its place. |
 | `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll. |

@@ -5,6 +5,7 @@ import { connect, MODE } from './net.js';
 import { h, fill, asset, portrait, healthBar, manaPips, scheduler, countdown, keepAwake } from './ui.js';
 import { qrSvg } from './qr.js';
 import { createStage } from './stagefx.js';
+import { createBoardView } from './boardview.js';
 import { unlock } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 
@@ -19,6 +20,8 @@ const midEl = $('mid');
 const orderEl = $('order');
 const partyEl = $('party');
 const startEl = $('start');
+const boardEl = $('board');
+const boardView = createBoardView(boardEl, { label: 'Battle map with everyone\'s position' });
 
 let view = null;
 let lastQr = '';
@@ -39,7 +42,9 @@ const render = scheduler(() => {
   if (!view) return;
   const mode = view.tv.mode;
   const scene = view.scene;
-  const img = mode === 'map' ? scene?.map : mode === 'scene' ? scene?.image : '';
+  // A gridded map is drawn as a board with tokens; a plain map is just the background.
+  const onBoard = mode === 'map' && !!view.board;
+  const img = onBoard ? '' : mode === 'map' ? scene?.map : mode === 'scene' ? scene?.image : '';
   const bgKey = `${mode}|${img}`;
   if (bgKey !== lastBg) {
     lastBg = bgKey;
@@ -47,6 +52,8 @@ const render = scheduler(() => {
     bgEl.classList.toggle('map', mode === 'map');
     tvEl.classList.toggle('map-mode', mode === 'map');
   }
+  boardEl.hidden = !onBoard;
+  if (onBoard) boardView.update(view.board, scene.map, view.assetBase);
   titleEl.textContent = mode === 'lobby' ? view.packTitle : scene?.title || view.packTitle;
   subEl.textContent = mode === 'lobby' ? '' : scene?.subtitle || '';
 

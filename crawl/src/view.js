@@ -2,10 +2,11 @@
 // publicView(state) after every change; it never contains GM notes, read-aloud text, monster
 // stats, Difficulties or anything the players haven't been shown yet. Pure: no DOM.
 
-import { describeTarget, toHitExpr, evadeExpr, effectPenalty } from './state.js';
+import { describeTarget, toHitExpr, evadeExpr, effectPenalty, boardKey } from './state.js';
 import { STAT_KEYS } from './pack.js';
 import { PHASES, phaseName, degreeName, isSuccess } from './rules.js';
 import { hasD20 } from './dice.js';
+import { gridOf, center, tokenScale, initials } from './board.js';
 
 const publicEffect = (e) => ({ id: e.id, name: e.name, kind: e.kind, text: e.text || '', rounds: e.rounds ?? null });
 
@@ -101,6 +102,41 @@ export function publicView(state, idx, pack) {
     };
   }
 
+  // The battle map: every token on the current scene's board, in map pixels.
+  let board = null;
+  const grid = gridOf(scene);
+  if (grid) {
+    const tokens = [];
+    const crawlerIndex = new Map(pack.crawlers.map((c, i) => [c.id, i]));
+    for (const [tokenId, cell] of Object.entries(state.board?.[boardKey(idx, scene.id)] || {})) {
+      let t = null;
+      if (tokenId.startsWith('c:')) {
+        const cid = tokenId.slice(2);
+        const def = idx.crawlers.get(cid);
+        const live = state.crawlers[cid];
+        if (!def || !live || live.absent) continue;
+        t = { kind: 'crawler', crawlerId: cid, name: def.name, portrait: def.portrait || '', scale: tokenScale(def.size), down: live.hp <= 0, color: crawlerIndex.get(cid) };
+      } else if (tokenId.startsWith('n:')) {
+        const npc = idx.npcs.get(tokenId.slice(2));
+        if (!npc) continue;
+        t = { kind: 'npc', name: npc.name, portrait: npc.portrait || '', scale: tokenScale(npc.size), down: false };
+      } else {
+        const m = state.encounter?.monsters[tokenId];
+        if (!m || m.hidden) continue;
+        const def = idx.monsters.get(m.monsterId) || {};
+        t = { kind: 'monster', name: m.name, portrait: def.portrait || '', scale: tokenScale(def.size), down: m.down, boss: !!def.boss };
+      }
+      tokens.push({ id: tokenId, label: initials(t.name), col: cell.col, row: cell.row, ...center(grid, cell), ...t });
+    }
+    const proposals = [];
+    for (const [cid, p] of Object.entries(state.proposals || {})) {
+      const def = idx.crawlers.get(cid);
+      if (!def || p.sceneId !== scene.id || state.crawlers[cid]?.absent) continue;
+      proposals.push({ crawlerId: cid, tokenId: `c:${cid}`, name: def.name, col: p.col, row: p.row, ...center(grid, p), color: crawlerIndex.get(cid) });
+    }
+    board = { proposals, approval: state.moveApproval || 'auto', grid: { type: grid.type, cols: grid.cols, rows: grid.rows, width: grid.width, height: grid.height, cell: grid.cell, r: grid.r, feet: grid.feet }, tokens };
+  }
+
   const crawlerRolls = state.rolls.filter((r) => r.crawlerId);
   return {
     rev: state.rev,
@@ -109,6 +145,7 @@ export function publicView(state, idx, pack) {
     clock: { floor: state.clock.floor, hoursLeft: state.clock.hoursLeft, dayHours: rules.dayHours },
     scene: scene ? { id: scene.id, title: scene.title, subtitle: scene.subtitle || '', image: scene.image || '', map: scene.map || '' } : null,
     tv: state.tv,
+    board,
     table: {
       mode: state.table.mode,
       npc: npc ? { id: npc.id, name: npc.name, portrait: npc.portrait || '', description: npc.description || '' } : null,
