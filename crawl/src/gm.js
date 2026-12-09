@@ -171,6 +171,7 @@ function broadcastView() {
   view.assetBase = base;
   view.mode = MODE;
   view.joinUrl = info?.joinUrl || '';
+  view.joinAnywhere = !!info?.tunnel; // the web tunnel: any network, private link
   net.send({ type: 'view', view }).catch(() => {});
 }
 
@@ -1115,9 +1116,11 @@ function setupTab() {
       h('div', { class: 'row', style: { alignItems: 'flex-start' } },
         h('div', { class: 'qr-small' }, qrSvg(info.joinUrl)),
         h('div', null,
-          h('p', null, 'Phones and the table tablet join at:'),
-          h('p', null, h('b', null, info.joinUrl)),
-          h('p', { class: 'muted small' }, 'Everyone must be on the same Wi-Fi as this Mac. The TV shows this QR code in Lobby mode.'),
+          h('p', null, info.tunnel ? 'Phones and the table tablet join (from any network) at:' : 'Phones and the table tablet join at:'),
+          h('p', { class: info.tunnel ? 'small' : null, style: { wordBreak: 'break-all' } }, h('b', null, info.joinUrl)),
+          h('p', { class: 'muted small' }, info.tunnel
+            ? 'Web tunnel: this link is tonight’s key. Anyone with it can join, so share it only with the players. Restarting the server makes a new one. The TV shows this QR code in Lobby mode.'
+            : 'Everyone must be on the same Wi-Fi as this Mac. The TV shows this QR code in Lobby mode.'),
           h('p', null, h('a', { href: 'tv.html', target: '_blank' }, 'Open the TV screen ↗'), ' · ', h('a', { href: 'table.html', target: '_blank' }, 'Table ↗')),
         ),
       ),

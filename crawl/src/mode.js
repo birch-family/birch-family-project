@@ -5,6 +5,9 @@
 // The game isn't offered on the public website: on GitHub Pages every page shows a short note
 // instead, and this module never finishes loading, so none of the app's code starts there.
 export const MODE = 'demo';
+// How screens hear each other in party mode: 'events' (a live connection) or, through the web
+// tunnel, 'poll' (asking; see net.js). The server's copy of this file says which.
+export const TRANSPORT = 'events';
 
 if (/\.github\.io$/i.test(location.hostname)) {
   document.title = 'Crawl Night';

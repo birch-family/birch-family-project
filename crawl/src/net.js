@@ -1,12 +1,14 @@
 // Talks to the other screens.
 //  - party mode (served by crawl/server.mjs on the GM's Mac): Server-Sent Events + POST, so phones,
-//    the TV and the table tablet on the same Wi-Fi all see the GM console.
+//    the TV and the table tablet on the same Wi-Fi all see the GM console. Through the web tunnel
+//    (server.mjs --tunnel) screens ask for news instead (long polling: the request waits on the
+//    server until there is some), because Cloudflare's quick tunnels don't pass Server-Sent Events.
 //  - sample mode (a local static server, as in the tests): a BroadcastChannel, so tabs of ONE
 //    browser talk to each other, with the made-up sample adventure. On GitHub Pages the app doesn't
 //    run at all (see mode.js).
 // Messages: { type: 'view' | 'fx' | 'refused' } from the GM, { type: 'hello' | 'intent' } from anyone.
 
-import { MODE } from './mode.js';
+import { MODE, TRANSPORT } from './mode.js';
 import { log } from './log.js';
 
 export { MODE };
@@ -83,6 +85,10 @@ export function connect({ role, onMessage, onStatus = () => {} }) {
           throw err;
         });
     };
+    if (TRANSPORT === 'poll') {
+      poll({ me, receive, setStatus, hello: () => send({ type: 'hello', role, dev: me }) });
+      return { send, mode: MODE };
+    }
     open();
     // Phones drop the connection when the screen locks; come back as soon as it's visible again.
     document.addEventListener('visibilitychange', () => {
@@ -96,6 +102,48 @@ export function connect({ role, onMessage, onStatus = () => {} }) {
   const send = (msg) => { noteSend(msg); ch.postMessage(msg); return Promise.resolve(true); };
   queueMicrotask(() => { setStatus('online'); send({ type: 'hello', role, dev: me }); });
   return { send, mode: MODE };
+}
+
+/**
+ * Through the tunnel: ask for everything after the last message seen. The server answers at once
+ * when there's news, or after about 25 s with nothing; ask again straight away. A phone that slept
+ * gets the latest game state on its next ask (the server keeps only recent messages).
+ */
+function poll({ me, receive, setStatus, hello }) {
+  let since = -1;
+  let greeted = false;
+  let wake = null;
+  const nap = (ms) => new Promise((ok) => { wake = ok; setTimeout(ok, ms); });
+  // back on screen after a lock: don't wait out a request that may have stalled while asleep
+  let ctl = null;
+  let kicked = false;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    kicked = true;
+    ctl?.abort();
+    wake?.();
+  });
+  (async () => {
+    for (;;) {
+      ctl = new AbortController();
+      const stall = setTimeout(() => ctl.abort(), 40000);
+      try {
+        const r = await fetch(`/api/poll?since=${since}&c=${encodeURIComponent(me)}`, { cache: 'no-store', signal: ctl.signal });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const j = await r.json();
+        kicked = false;
+        setStatus('online');
+        if (!greeted) { greeted = true; hello(); }
+        since = j.seq;
+        for (const m of j.msgs || []) receive(m);
+      } catch {
+        if (kicked) { kicked = false; continue; } // asked again on purpose, not offline
+        setStatus('offline');
+        greeted = false; // say hello again once back, as a new live connection would
+        await nap(2000);
+      } finally { clearTimeout(stall); }
+    }
+  })();
 }
 
 /** Party mode: push the game log to the private repo now. Resolves to { sent, failed, message }. */

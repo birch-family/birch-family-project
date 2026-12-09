@@ -38,7 +38,37 @@ scan it. Everyone must be on the same Wi-Fi as the Mac. The first time, macOS as
 may accept incoming connections: choose **Allow**.
 
 Options: `--content <folder>` (default `../rpg-gamemaster`), `--port <n>` (default 8080),
-`--logs <folder>` (where the debug log goes), `--no-logs`.
+`--logs <folder>` (where the debug log goes), `--no-logs`, `--tunnel` (below).
+
+### Local or web tunnel: choose when you start
+
+**Local (the default, `node crawl/server.mjs`)** is the setup above: every device on the Mac's
+Wi-Fi. Use it whenever it works; it needs no internet.
+
+**Web tunnel (`node crawl/server.mjs --tunnel`)** is for when the devices can't reach the Mac
+directly: a guest or hotel network that keeps devices apart, a firewall, someone on cellular.
+Install `cloudflared` once (`brew install cloudflared`; no account needed). The server then:
+
+- starts a Cloudflare quick tunnel and puts its address, plus **tonight's join key**, in the TV's
+  QR code (a new random address and key every start, so a restart locks out the old link);
+- lets a phone in only through that link: the first visit swaps the key for a cookie and takes it
+  out of the address bar; anything else gets "not found" (pages, pictures, audio and messages
+  alike);
+- never treats a tunnel visitor as the GM (on the Mac itself the GM console works as usual; the
+  GM link with `#key=` works from another device);
+- shuts the normal port to the local network: only the Mac and the link reach the game;
+- has the screens on the tunnel ask for news (long polling), because quick tunnels don't pass the
+  live connection the local setup uses. Over the tunnel, a move reaches the other screens in
+  about the time a web page takes to load.
+
+Things to know: anyone holding the link can join, so share it only with the players. The
+content never leaves the Mac except to the screens that ask for it, but the traffic passes
+through Cloudflare on the way (encrypted between each phone and Cloudflare, and between
+Cloudflare and the Mac). Quick tunnels have no uptime guarantee and allow 200 requests in flight
+(a party of phones uses a handful). Join in the browser, not from a home-screen icon: on an
+iPhone the icon keeps its own cookies and would need the link again. For the same address every
+night, run your own Cloudflare tunnel pointing at `http://127.0.0.1:<port+1>` and start with
+`--tunnel-url https://your.address` (`--tunnel-port` moves that port).
 
 ## The TV
 
@@ -242,7 +272,8 @@ entries are only kept in memory, as `window.crawlLog` in the browser's dev tools
 
 This repository is **public**. The adventure, rules text, stat blocks and art from the purchased
 game are **never committed here**. They live only in the private `rpg-gamemaster` repo / folder on
-the GM's Mac, and `server.mjs` serves them on the home network only:
+the GM's Mac, and `server.mjs` serves them on the home network only (or, with `--tunnel`, only to
+holders of the night's join link):
 
 - `pack.json` (everything, GM notes included) and any recorded clips under `audio/` only to the GM:
   requests from the Mac itself, or a device that opened the GM link with the key the server prints.
@@ -492,11 +523,11 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/board.js` | Battle-map grid maths: hex/square cells, pixel ↔ cell, distance, free cells. Pure, tested. |
 | `src/boardview.js` | Draws a board with its tokens as one SVG (TV, GM, phones); drag and tap become cells. |
 | `src/dice.js` | Dice expressions, fair rolling, scoring real dice. |
-| `src/net.js` | Party mode (SSE + POST to `server.mjs`) or sample mode (`BroadcastChannel`). `src/mode.js` says `demo` (and stops the app on GitHub Pages); `server.mjs` serves `party` in its place. |
+| `src/net.js` | Party mode (SSE + POST to `server.mjs`; long polling through the web tunnel) or sample mode (`BroadcastChannel`). `src/mode.js` says `demo` (and stops the app on GitHub Pages); `server.mjs` serves `party` in its place. |
 | `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll, or auto-roll. |
 | `src/tvstage.js` | What the TV shows (lobby, story stage, map, fight), worked out from the game. Pure, tested. |
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
-| `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log and sends it. |
+| `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log and sends it. With `--tunnel`, the join-link door, the tunnel and the polled message log. |
 | `src/narrator.js`, `src/narration.js` | The narrator: speaking (browser) and the pure parts (sentence pieces, choosing a voice; tested). |
 | `src/log.js`, `src/logcore.js`, `src/logship.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), sending to the private repo's `crawl-logs` branch (tested), and the reader. |
 | `gm.js`, `tv.js`, `table.js`, `play.js`, `home.js` | One per screen. |
