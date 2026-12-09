@@ -152,7 +152,7 @@ function renderAll() {
 function renderTop() {
   $('netDot').classList.toggle('online', online);
   const joined = state ? Object.values(state.crawlers).filter((c) => c.claimedBy).length : 0;
-  $('netText').textContent = `${MODE === 'party' ? 'Party' : 'Demo'} · ${online ? `${joined} phone${joined === 1 ? '' : 's'}` : 'offline'}`;
+  $('netText').textContent = `${MODE === 'party' ? 'Party' : 'Sample'} · ${online ? `${joined} phone${joined === 1 ? '' : 's'}` : 'offline'}`;
   document.querySelectorAll('[data-tv]').forEach((b) => b.setAttribute('aria-pressed', String(state?.tv.mode === b.dataset.tv)));
   document.querySelectorAll('[data-table]').forEach((b) => b.setAttribute('aria-pressed', String(state?.table.mode === b.dataset.table)));
   document.querySelectorAll('[data-tab]').forEach((b) => (b.dataset.tab === ui.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
@@ -686,7 +686,7 @@ function setupTab() {
     ));
   } else {
     out.push(h('section', { class: 'card' },
-      h('h3', null, '🧪 Demo mode'),
+      h('h3', null, '🧪 Sample mode'),
       h('p', null, 'Everything runs inside this browser. Open the other screens as tabs or windows:'),
       h('p', { class: 'row' }, h('a', { href: 'tv.html', target: '_blank' }, '📺 TV ↗'), h('a', { href: 'table.html', target: '_blank' }, '👹 Table ↗'), h('a', { href: 'play.html', target: '_blank' }, '📱 Player ↗ (open one per crawler)')),
       h('p', { class: 'muted small' }, 'For a real game night, run "node crawl/server.mjs" on the Mac (see crawl/README.md).'),
@@ -694,7 +694,7 @@ function setupTab() {
   }
   out.push(h('section', { class: 'card' },
     h('h3', null, '📦 Content'),
-    h('p', null, h('b', null, pack?.title || 'No pack'), ' ', h('span', { class: `pill ${packSource === 'private' ? 'ok' : ''}` }, packSource === 'private' ? 'private folder' : 'demo')),
+    h('p', null, h('b', null, pack?.title || 'No pack'), ' ', h('span', { class: `pill ${packSource === 'private' ? 'ok' : ''}` }, packSource === 'private' ? 'private folder' : 'sample')),
     pack ? h('p', { class: 'muted small' }, ['crawlers', 'scenes', 'monsters', 'npcs', 'items', 'achievements', 'lootBoxes'].map((k) => `${(pack[k] || []).length} ${k}`).join(' · ')) : null,
     MODE === 'party' && info && !info.content?.found ? h('p', { class: 'muted small' }, `No pack.json found in ${info.content?.folder || 'the content folder'}.`) : null,
     packProblems.errors.length ? [h('p', null, h('b', null, 'Problems (fix these):')), h('ul', { class: 'problems' }, packProblems.errors.map((e) => h('li', null, e)))] : null,

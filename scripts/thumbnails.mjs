@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Makes the hub's app thumbnails (thumbs/<app>.jpg) in headless Chromium and saves 800×450 JPEGs.
 // Pinball and Wizard Mutations are framed from the running game (HUD hidden); Open Roadster is a
-// close-up render of the game's own car model; Foam Blitz is a drawn foam dart; Crawl Night is
-// its TV screen mid-fight in demo mode.
+// close-up render of the game's own car model; Foam Blitz is a drawn foam dart.
 // Run it again when an app's look changes, and add a SHOTS entry when a new app joins the hub.
 //
 // Usage: node scripts/thumbnails.mjs              (needs Playwright: npm i --no-save playwright)
@@ -212,26 +211,6 @@ const SHOTS = [
       const hero = await page.locator('.combatant-hero .stage-box svg').screenshot({ omitBackground: true });
       const bg = await page.evaluate(() => getComputedStyle(document.querySelector('.stage-box')).backgroundColor);
       return { pair: [monster, hero], bg };
-    },
-  },
-  {
-    name: 'crawl',
-    async shoot(page) {
-      // the TV mid-fight with the made-up demo adventure, run by a GM console in a hidden iframe
-      // (demo-mode screens in one browser talk over a BroadcastChannel)
-      await page.goto(url('/crawl/tv.html'));
-      await page.click('#startBtn');
-      await page.evaluate(() => {
-        const f = document.createElement('iframe');
-        f.src = '/crawl/gm.html';
-        f.style.cssText = 'position:fixed;left:-3000px;top:0;width:1280px;height:900px';
-        document.body.appendChild(f);
-      });
-      const gm = page.frameLocator('iframe');
-      await gm.locator('.scene-list >> text=The Food Court').dispatchEvent('click'); // off-screen, so no real pointer
-      await gm.locator('.bank-item:has-text("Pretzels and a cart") >> text=Start fight').dispatchEvent('click');
-      await page.waitForTimeout(2200); // let the FIGHT! callout fade
-      return { png: await page.screenshot() };
     },
   },
 ];

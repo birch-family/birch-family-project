@@ -11,9 +11,14 @@ A game-master companion for tabletop RPG nights. The GM runs the game; the app r
 
 ## Two modes
 
-**Demo mode** (GitHub Pages, or any static server): everything runs inside one browser. Open
-`gm.html`, `tv.html`, `table.html` and a couple of `play.html` tabs side by side; they talk over a
-`BroadcastChannel`. It uses the made-up adventure in `demo/`.
+**Not on the website.** Crawl Night isn't offered to the public: on GitHub Pages every page just
+says it runs from the GM's Mac (`src/mode.js`), and the Family Hub doesn't list it.
+
+**Sample mode** (a local static server, for trying screens and for the tests): everything runs
+inside one browser with the made-up adventure in `demo/`. From the repo root run
+`python3 -m http.server 8000`, then open `localhost:8000/crawl/gm.html`, `tv.html`, `table.html` and
+a couple of `play.html` tabs side by side; they talk over a `BroadcastChannel`. `scripts/smoke.mjs`
+loads the pages this way.
 
 **Party mode** (game night): the GM's Mac runs a tiny server and everyone joins over home Wi-Fi.
 
@@ -178,7 +183,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/board.js` | Battle-map grid maths: hex/square cells, pixel ↔ cell, distance, free cells. Pure, tested. |
 | `src/boardview.js` | Draws a board with its tokens as one SVG (TV, GM, phones); drag and tap become cells. |
 | `src/dice.js` | Dice expressions, fair rolling, scoring real dice. |
-| `src/net.js` | Party mode (SSE + POST to `server.mjs`) or demo mode (`BroadcastChannel`). `src/mode.js` says `demo`; `server.mjs` serves `party` in its place. |
+| `src/net.js` | Party mode (SSE + POST to `server.mjs`) or sample mode (`BroadcastChannel`). `src/mode.js` says `demo` (and stops the app on GitHub Pages); `server.mjs` serves `party` in its place. |
 | `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll. |
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
 | `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. |

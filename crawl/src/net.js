@@ -1,8 +1,9 @@
 // Talks to the other screens.
 //  - party mode (served by crawl/server.mjs on the GM's Mac): Server-Sent Events + POST, so phones,
 //    the TV and the table tablet on the same Wi-Fi all see the GM console.
-//  - demo mode (GitHub Pages, or any static server): a BroadcastChannel, so tabs of ONE browser
-//    talk to each other. Good for trying it out on one computer.
+//  - sample mode (a local static server, as in the tests): a BroadcastChannel, so tabs of ONE
+//    browser talk to each other, with the made-up sample adventure. On GitHub Pages the app doesn't
+//    run at all (see mode.js).
 // Messages: { type: 'view' | 'fx' | 'refused' } from the GM, { type: 'hello' | 'intent' } from anyone.
 
 import { MODE } from './mode.js';

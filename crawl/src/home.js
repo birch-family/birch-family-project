@@ -7,8 +7,6 @@ if (MODE === 'party') {
   pill.textContent = 'Party mode';
   pill.classList.add('ok');
   note.hidden = true;
-  // In party mode the hub isn't served, so the back link would go nowhere.
-  document.getElementById('hubLink').hidden = true;
 }
 
 createGamepadMenuNav({

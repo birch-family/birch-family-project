@@ -16,7 +16,6 @@ a place for our family to try out ai-built applications to help run our house an
 | FOAM BLITZ (Nerf Gun Fight) | [`nerf-gun-fight/`](nerf-gun-fight/index.html) | Static (GitHub Pages) | Live game (touch, mouse + keyboard, or controller) |
 | Birch Arcade Pinball | [`pinball/`](pinball/index.html) | Static + optional Sheets leaderboard ([`pinball/apps-script/`](pinball/apps-script/README.md)) | Live game |
 | Open Roadster | [`open-roadster/`](open-roadster/index.html) | Static (GitHub Pages) | New game (keyboard, touch or controller); tune the feel in [`open-roadster/src/tuning.js`](open-roadster/src/tuning.js) |
-| Crawl Night | [`crawl/`](crawl/index.html) | Static demo on Pages; party mode runs [`crawl/server.mjs`](crawl/server.mjs) on the GM's Mac with private content ([`crawl/README.md`](crawl/README.md)) | New: tabletop RPG GM companion (TV, table tablet, phones, GM console) |
 
 *(New apps will live in their own subfolder—e.g. `calendar/`, `chores/`—and be linked from the Family Hub.)*
 

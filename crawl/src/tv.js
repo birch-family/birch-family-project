@@ -99,7 +99,7 @@ function renderLobby() {
   if (url && url === lastQr && midEl.firstChild) { updateJoined(); return; }
   lastQr = url;
   fill(midEl, h('div', { class: 'lobby' },
-    url ? h('div', { class: 'qr' }, qrSvg(url)) : h('div', { class: 'qr', style: { color: '#111', textAlign: 'center', fontSize: '1.4vw' } }, 'Demo mode', h('br'), 'Open play.html in another tab of this browser'),
+    url ? h('div', { class: 'qr' }, qrSvg(url)) : h('div', { class: 'qr', style: { color: '#111', textAlign: 'center', fontSize: '1.4vw' } }, 'Sample mode', h('br'), 'Open play.html in another tab of this browser'),
     h('div', null,
       h('h2', null, 'Join the crawl'),
       h('p', { class: 'steps' }, '1. Get on the Wi-Fi. 2. Scan the code. 3. Pick your crawler.'),
