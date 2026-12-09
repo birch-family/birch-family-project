@@ -8,6 +8,13 @@
 //                                                     audio/announce-<id>.wav, ach-<id>, loot-<id>, nudge-<sceneId>-<n>
 //   👑 boss      a boss arriving                       audio/boss-<monsterId>.wav
 //   ⚔️ fight     the fight caller: short stingers      audio/sys-<what>.wav (SYSTEM_LINES)
+//   🗨️ lines     everything else a card or a nudge says: autopilot's step cards (and the story
+//                their rolls unlock), the System mid-fight, the answer to a rest, the scene's
+//                nudges (the System's, or an NPC's line)  audio/line-<who>-<hash>.wav
+//
+// A line's file is named from who says it and its words (lineStem), not where it sits: the same
+// words anywhere share one clip, the game finds the clip from the text it is about to show, and a
+// line edited in the pack simply shows up as not recorded yet.
 //
 // A pack can recast any part: "voices": { "narrator": { "voice": "algenib", "style": "…" },
 // "system": {…}, "fight": {…}, "boss": {…}, "npcs": { "<npcId>": { "voice": "…", "style": "…" } } }.
@@ -34,6 +41,30 @@ export const SYSTEM_LINES = {
   'sys-rest-denied': ['system', 'Rest? Now? Absolutely not. The audience would riot.'],
   'sys-reward': ['system', 'Ooh, presents! The sponsors love you!'],
 };
+
+/** Words as the game compares them: trimmed, whitespace collapsed. */
+const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+/** Text with a {placeholder} is filled in at play time (a name, a round): it can't be pre-recorded. */
+export const isTemplate = (t) => /\{\w+\}/.test(String(t || ''));
+
+/**
+ * The clip name for a line, from who says it ('system', 'narrator' or an NPC id) and its words:
+ * line-<who>-<8 hex digits> (FNV-1a of the words). Stable, file-name safe, the same on every screen.
+ */
+export function lineStem(who, text) {
+  let x = 0x811c9dc5;
+  for (const ch of norm(text)) { x ^= ch.codePointAt(0); x = Math.imul(x, 0x01000193) >>> 0; }
+  return `line-${String(who || 'system').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${x.toString(16).padStart(8, '0')}`;
+}
+
+/** The app's own System lines (rest answers, the GM's stock nudge), recorded like the pack's lines.
+ *  Each is copied from where the game says it; a test checks they still match. */
+export const STOCK_LINES = [
+  'Keep moving, crawlers. The floor won’t wait.',
+  'Not in the middle of a fight!',
+  'There’s no time for that. Keep moving.',
+  'Everyone’s already fit to go. There’s no time for that: keep moving.',
+];
 
 export function castFor(pack) {
   const v = pack?.voices || {};
@@ -65,7 +96,29 @@ export function clipPlan(pack) {
   for (const a of pack?.achievements || []) add(`ach-${a.id}`, 'system', cast.system, `New achievement! ${a.title}. ${a.text || ''}`);
   for (const b of pack?.lootBoxes || []) add(`loot-${b.id}`, 'system', cast.system, `You got a ${b.name}!`);
   for (const m of pack?.monsters || []) if (m.boss) add(`boss-${m.id}`, 'boss', cast.boss, `${m.boss.title || 'Boss'}: ${m.name}! ${m.boss.intro || ''}`);
-  for (const s of pack?.scenes || []) (s.nudges || []).forEach((x, i) => { if (!x.npc && x.text) add(`nudge-${s.id}-${i}`, 'system', cast.system, x.text); });
   for (const [stem, [role, text]] of Object.entries(SYSTEM_LINES)) add(stem, role, cast[role], text);
+  // lines named by their words (see lineStem): one clip per voice and wording
+  const seen = new Set(out.map((c) => c.stem));
+  const line = (who, text) => {
+    const t = norm(text);
+    const npc = who !== 'system' && who !== 'narrator' ? cast.npcs[who] : null;
+    if (!t || isTemplate(t) || (who !== 'system' && who !== 'narrator' && !npc)) return;
+    const stem = lineStem(who, t);
+    if (seen.has(stem)) return;
+    seen.add(stem);
+    add(stem, npc ? `npc:${who}` : who, npc || cast[who], t);
+  };
+  for (const s of pack?.scenes || []) {
+    for (const b of s.beats || []) {
+      const a = b.auto;
+      if (!a || (a.do ?? b.do)?.narrate) continue; // read-aloud steps are the narrator's paragraphs
+      for (const x of [a, ...(a.cases || [])]) { line('system', x.text); line('system', x.ask); }
+      for (const t of a.reveal || []) line('system', t.text);
+    }
+    for (const e of s.encounters || []) for (const g of e.guide || []) line('system', g.say);
+    for (const x of s.nudges || []) x.npc ? line(x.npc, x.line) : line('system', x.text);
+    if (s.rest) { line('system', s.rest.say); if (s.rest.npc) line(s.rest.npc, s.rest.line); }
+  }
+  for (const t of STOCK_LINES) line('system', t);
   return out;
 }

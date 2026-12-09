@@ -39,3 +39,78 @@ export function isInside(dir, root) {
   const r = resolve(root);
   return d === r || d.startsWith(r + sep);
 }
+
+// ------------------------------------------------------------------ the web tunnel (--tunnel)
+// Phones that can't reach the Mac over the local network join through a tunnel (Cloudflare, or one
+// you run yourself) to a second listener that only lets in holders of tonight's join link.
+
+/** One cookie's value from a Cookie header, or ''. */
+export function cookieValue(header, name) {
+  for (const part of String(header || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return '';
+}
+
+/** Same string, compared without leaking how much of it matched through timing. */
+export function sameSecret(a, b) {
+  const x = String(a || '');
+  const y = String(b || '');
+  if (!x || !y) return false;
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) diff |= (x.charCodeAt(i % x.length) || 0) ^ (y.charCodeAt(i % y.length) || 0);
+  return diff === 0;
+}
+
+export const JOIN_COOKIE = 'crawl-join';
+
+/**
+ * Who may in through the tunnel: { allow: true }, { redirect, cookie } (the join link: set the
+ * cookie and go to the same address without ?join=, so it doesn't sit in the address bar or get
+ * shared by accident), or { allow: false } (no link: the caller answers "not found").
+ */
+export function joinGate({ url, cookieHeader, key, secure = true }) {
+  const fromLink = url.searchParams.get('join');
+  if (fromLink !== null && sameSecret(fromLink, key)) {
+    const clean = new URL(url);
+    clean.searchParams.delete('join');
+    return {
+      redirect: `${clean.pathname}${clean.search}`,
+      cookie: `${JOIN_COOKIE}=${encodeURIComponent(key)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${secure ? '; Secure' : ''}`,
+    };
+  }
+  return { allow: sameSecret(cookieValue(cookieHeader, JOIN_COOKIE), key) };
+}
+
+/** The https://….trycloudflare.com address in cloudflared's output, or null. */
+export function quickTunnelUrl(text) {
+  return String(text || '').match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i)?.[0] || null;
+}
+
+/**
+ * The messages screens on the tunnel collect by asking (long polling): Cloudflare's quick tunnels
+ * don't pass Server-Sent Events through. Numbered, so a screen asks for "everything after N"; only
+ * the last `keep` are held. A screen that fell further behind (or just arrived) gets the latest
+ * game state instead, which is all a reconnecting screen gets over the live connection too.
+ */
+export class MessageLog {
+  constructor(keep = 300) { this.keep = keep; this.list = []; this.seq = 0; this.lastView = null; }
+
+  push(msg) {
+    this.seq += 1;
+    this.list.push({ seq: this.seq, msg });
+    if (this.list.length > this.keep) this.list.shift();
+    if (msg?.type === 'view') this.lastView = msg;
+    return this.seq;
+  }
+
+  /** { seq, msgs } after `since` (a view followed by a newer one is left out: only the newest state matters). */
+  since(since) {
+    const first = this.list[0]?.seq ?? this.seq + 1;
+    if (!(since >= 0) || since > this.seq || since < first - 1) return { seq: this.seq, msgs: this.lastView ? [this.lastView] : [] };
+    const after = this.list.filter((e) => e.seq > since).map((e) => e.msg);
+    const lastViewAt = after.map((m) => m?.type).lastIndexOf('view');
+    return { seq: this.seq, msgs: after.filter((m, i) => m?.type !== 'view' || i === lastViewAt) };
+  }
+}

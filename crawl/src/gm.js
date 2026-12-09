@@ -18,6 +18,7 @@ import { startLog, log, logError, logBug } from './log.js';
 import { summarizeChange } from './logcore.js';
 import { createNarrator } from './narrator.js';
 import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor, matchAudioStem } from './narration.js';
+import { lineStem } from './voices.js';
 import { sceneGuide, fightGuide, readAloudPlan } from './guide.js';
 import { nextMove, handoffNote, rollRequest, WAIT_CHOICES } from './autopilot.js';
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
@@ -170,6 +171,7 @@ function broadcastView() {
   view.assetBase = base;
   view.mode = MODE;
   view.joinUrl = info?.joinUrl || '';
+  view.joinAnywhere = !!info?.tunnel; // the web tunnel: any network, private link
   net.send({ type: 'view', view }).catch(() => {});
 }
 
@@ -189,7 +191,8 @@ function gmFx(f) {
   if (f.kind === 'encounter') playClip(f.surprise ? 'sys-ambush' : 'sys-fight', f.surprise ? 'Ambush!' : 'Fight!', '⚔️ Fight');
   if (f.kind === 'down' && f.monster && idx.monsters.get(state?.encounter?.monsters?.[f.targetId]?.monsterId)?.boss) playClip('sys-boss-down', `${f.name} is down!`, '⚔️ Fight');
   else if (f.kind === 'down' && !f.monster) playClip('sys-crawler-down', `${f.name} is down!`, '⚔️ Fight');
-  if (f.kind === 'rest-denied' && !f.npcId) playClip('sys-rest-denied', f.text || 'No rest.', '📣 The System');
+  // the scene's own answer to a rest, if it's recorded; else the stock "no"
+  if (f.kind === 'rest-denied' && !f.npcId && !playLines('system', [f.text])) playClip('sys-rest-denied', f.text || 'No rest.', '📣 The System');
   if (f.kind === 'submitted' || f.kind === 'joined') { play('ping'); toast(f.kind === 'joined' ? `${f.name} joined` : `${f.name}: ${f.summary}`); }
   if (f.kind === 'roll' && f.crawlerId) play('ping');
   if (f.kind === 'move-proposed') { play('ping'); toast(`${f.name} wants to move. Accept it on the board.`); }
@@ -479,6 +482,30 @@ function sayRecorded(npcId, line) {
   const i = line ? (npc?.lines || []).indexOf(line) : -1;
   const url = i >= 0 ? npcAudioUrl(npc, i) : null;
   if (url) narrator.speak(`npc:${npcId}:${i}`, [line], 0, { show: true, audio: [url], who: `💬 ${npc.name}` });
+  // a line that isn't one of the NPC's scripted ones (a nudge, a rest answer): its own clip
+  else if (npc && line) playLines(npcId, [line]);
+}
+
+/**
+ * Play the recorded clips of lines the game is showing now (a card, its question, the story the
+ * rolls unlocked, a nudge), named from who says them and their words (lineStem; voices.mjs records
+ * them). Lines without a clip are skipped; nothing plays over the narrator or an NPC. NPC lines
+ * show in the TV's bubble; the System's are on the card already. Returns true if anything played.
+ */
+function playLines(who, texts) {
+  if (narrator.current || !narrator.available) return false;
+  const found = [];
+  for (const t of texts || []) {
+    const rel = t ? matchAudioStem(lineStem(who, t), info?.audio) : null;
+    if (rel) found.push([String(t), rel]);
+  }
+  if (!found.length) return false;
+  const key = MODE === 'party' ? gmKey() : '';
+  const npc = idx.npcs.get(who);
+  narrator.speak(`clip:${lineStem(who, found.map(([t]) => t).join('|'))}`, found.map(([t]) => t), 0, {
+    show: !!npc, audio: found.map(([, rel]) => `${asset(base, rel)}${key ? `?key=${encodeURIComponent(key)}` : ''}`), who: npc ? `💬 ${npc.name}` : '📣 The System',
+  });
+  return true;
 }
 
 function npcCard(npc) {
@@ -1089,9 +1116,11 @@ function setupTab() {
       h('div', { class: 'row', style: { alignItems: 'flex-start' } },
         h('div', { class: 'qr-small' }, qrSvg(info.joinUrl)),
         h('div', null,
-          h('p', null, 'Phones and the table tablet join at:'),
-          h('p', null, h('b', null, info.joinUrl)),
-          h('p', { class: 'muted small' }, 'Everyone must be on the same Wi-Fi as this Mac. The TV shows this QR code in Lobby mode.'),
+          h('p', null, info.tunnel ? 'Phones and the table tablet join (from any network) at:' : 'Phones and the table tablet join at:'),
+          h('p', { class: info.tunnel ? 'small' : null, style: { wordBreak: 'break-all' } }, h('b', null, info.joinUrl)),
+          h('p', { class: 'muted small' }, info.tunnel
+            ? 'Web tunnel: this link is tonight’s key. Anyone with it can join, so share it only with the players. Restarting the server makes a new one. The TV shows this QR code in Lobby mode.'
+            : 'Everyone must be on the same Wi-Fi as this Mac. The TV shows this QR code in Lobby mode.'),
           h('p', null, h('a', { href: 'tv.html', target: '_blank' }, 'Open the TV screen ↗'), ' · ', h('a', { href: 'table.html', target: '_blank' }, 'Table ↗')),
         ),
       ),
@@ -1258,7 +1287,9 @@ const D20_KINDS = new Set(['check', 'to-hit', 'evade']);
 // ------------------------------------------------------------------ the group (group.js)
 /** Send a nudge (and play the NPC's recorded line if it has one). */
 function sendNudge(n) {
-  if (dispatch({ type: 'nudge', title: n.title, text: n.text, npcId: n.npcId || undefined, line: n.line || undefined }) && n.npcId && n.line) sayRecorded(n.npcId, n.line);
+  if (!dispatch({ type: 'nudge', title: n.title, text: n.text, npcId: n.npcId || undefined, line: n.line || undefined })) return;
+  if (n.npcId && n.line) sayRecorded(n.npcId, n.line);
+  else playLines('system', [n.text]);
 }
 /** Scene tab: "keep the action moving" (p. 9 of a good adventure): the scene's nudges and a quick one of your own. */
 function movingCard(scene) {
@@ -1411,8 +1442,14 @@ function autopilotTick() {
     if (!dispatch({ ...a, auto: true })) { autopilotOff(`Autopilot couldn’t carry on: “${lastRefusal}” (${m.why}).`); return; }
     if (a.type === 'table' && a.mode === 'npc' && a.line) sayRecorded(a.npcId, a.line);
     if ((a.type === 'nudge' || a.type === 'rest-decide') && a.npcId && a.line) sayRecorded(a.npcId, a.line);
+    else if (a.type === 'nudge' && a.text) playLines('system', [a.text]);
+    if (a.type === 'announce' && a.text) playLines('system', [a.text]); // a mid-fight System message with no phones at the table
     // a card with a recorded clip: the System reads its message, a reward, the boss, a recap stinger
     if (a.type === 'prompt' && a.clip) playClip(a.clip, a.text, a.tone === 'boss' ? '👑 Boss' : '📣 The System');
+    // the System's own cards (a story step, a mid-fight message): its words and its question
+    else if (a.type === 'prompt' && (!a.tone || a.tone === 'system')) playLines('system', [a.text, a.question]);
+    // the story the rolls unlocked, line by line (the score line has no clip and is skipped)
+    if (a.type === 'prompt-set' && a.reveal) playLines('system', a.reveal.split('\n'));
   }
   paintAutopilot();
   autopilotSoon(60);
