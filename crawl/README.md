@@ -52,6 +52,12 @@ them; the bubble fades away a few seconds after the paragraph ends (at once on S
 with **Show the words on the TV** on the Narrator card. The TV keeps pace from where the voice
 says it is (each sentence, and each word where the voice reports it), so it never runs ahead.
 
+- **Pre-recorded clips (optional):** Drop `.wav`, `.mp3`, `.ogg`, or `.m4a` files named
+  `<sceneId>-<paragraphIndex>.wav` (e.g. `prologue-0.wav`) for scene Read aloud paragraphs, or
+  `npc-<npcId>-<lineIndex>.wav` (e.g. `npc-rosie-0.wav`) for NPC lines, into the private content
+  folder's `audio/` directory (or list explicit paths in `scene.readAloudAudio` / `npc.lineAudio`).
+  Matching lines play automatically (with the TV caption bubble synced to playback and **Speed**
+  adjusting playback rate); any paragraph without a clip falls back to the browser voice.
 - It uses the voices installed on the Mac (the browser's speech synthesis), best deep male
   English voice first. Online voices are never offered, so the adventure text stays in the house.
 - It plays from the GM console's computer. To hear it on the TV, make the TV the Mac's sound
@@ -100,8 +106,8 @@ This repository is **public**. The adventure, rules text, stat blocks and art fr
 game are **never committed here**. They live only in the private `rpg-gamemaster` repo / folder on
 the GM's Mac, and `server.mjs` serves them on the home network only:
 
-- `pack.json` (everything, GM notes included) only to the GM: requests from the Mac itself, or a
-  device that opened the GM link with the key the server prints.
+- `pack.json` (everything, GM notes included) and any recorded clips under `audio/` only to the GM:
+  requests from the Mac itself, or a device that opened the GM link with the key the server prints.
 - Images under `img/` to anyone on the Wi-Fi (the TV, tablet and phones need them).
 - Every other screen only ever receives `publicView()` (`src/view.js`): no GM notes, no read-aloud
   text, no monster numbers (players see a monster's health bar, not its hit points). The one

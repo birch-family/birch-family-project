@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitForSpeech, rankVoices, chooseVoice, voiceScore, cleanSettings, isMaleVoice, NARRATION_DEFAULTS, speechPlan, wordRanges, estimateChar } from '../src/narration.js';
+import { splitForSpeech, rankVoices, chooseVoice, voiceScore, cleanSettings, isMaleVoice, NARRATION_DEFAULTS, speechPlan, wordRanges, estimateChar, audioFileFor, npcAudioFileFor, audioCharAt, audioSyncRate } from '../src/narration.js';
 
 test('read-aloud text is cut into short pieces at sentence ends', () => {
   assert.deepEqual(splitForSpeech(''), []);
@@ -69,4 +69,32 @@ test('the TV reveals words at the voice pace, never ahead of the piece being spo
   assert.equal(estimateChar(10, -5, 1, 50), 10);
   assert.equal(cleanSettings({ showOnTv: false }).showOnTv, false);
   assert.equal(cleanSettings({}).showOnTv, true);
+});
+
+test('recorded audio lookup matches convention files, NPC clips, and explicit overrides', () => {
+  const avail = ['prologue-0.wav', 'jar-job-0.mp3', 'jar-job-0.wav', 'jar-job-1.ogg', 'npc-rosie-0.wav'];
+  assert.equal(audioFileFor('prologue', 0, avail), 'audio/prologue-0.wav');
+  assert.equal(audioFileFor('prologue', 1, avail), null);
+  assert.equal(audioFileFor('jar-job', 0, avail), 'audio/jar-job-0.mp3', 'prefers compressed mp3 over wav');
+  assert.equal(audioFileFor('jar-job', 1, avail), 'audio/jar-job-1.ogg');
+  assert.equal(audioFileFor('prologue', 0, avail, ['audio/custom-intro.wav']), 'audio/custom-intro.wav');
+  assert.equal(audioFileFor('prologue', 0, []), null);
+  assert.equal(npcAudioFileFor('rosie', 0, avail), 'audio/npc-rosie-0.wav');
+  assert.equal(npcAudioFileFor('rosie', 1, avail), null);
+  assert.equal(npcAudioFileFor('rosie', 0, avail, ['audio/custom-rosie.wav']), 'audio/custom-rosie.wav');
+});
+
+test('audio progress maps smoothly to caption character position and sync rate (including Infinity duration)', () => {
+  const text = 'Welcome, crawlers. Try to make it entertaining.';
+  assert.equal(audioCharAt(text, 0, 10), 0);
+  assert.equal(audioCharAt(text, 5, 10), Math.round(text.length / 2));
+  assert.equal(audioCharAt(text, 12, 10), text.length);
+  // Unknown or Infinity duration falls back to rate-based estimate instead of stalling at 0
+  assert.equal(audioCharAt(text, 2, Infinity, 1), 30);
+  assert.equal(audioCharAt(text, 2, 0, 1), 30);
+  assert.equal(audioSyncRate('a'.repeat(150), Infinity, 0.9), 0.9);
+  // 150 chars over 10s = 15 chars/s -> rate 1.0 at 1x playback
+  assert.equal(audioSyncRate('a'.repeat(150), 10, 1), 1);
+  assert.equal(audioSyncRate('a'.repeat(150), 10, 1.2), 1.2);
+  assert.equal(audioSyncRate('a'.repeat(150), 0, 0.9), 0.9);
 });

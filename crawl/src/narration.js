@@ -114,3 +114,62 @@ export function chooseVoice(voices, savedURI) {
 
 /** True if the best voice on offer is a male voice (to suggest downloading a better one if not). */
 export const isMaleVoice = (v) => !!v && MALE.some((m) => words(v.name).includes(m));
+
+const AUDIO_ORDER = ['.mp3', '.ogg', '.m4a', '.wav'];
+
+/**
+ * Relative path (`audio/…`) for a stem (e.g. `prologue-0` or `npc-rosie-0`) if a pre-recorded
+ * clip exists in `availableAudio`, else null.
+ */
+function matchAudioStem(stem, availableAudio = []) {
+  if (!stem || !Array.isArray(availableAudio) || !availableAudio.length) return null;
+  const byLower = new Map(availableAudio.map((f) => [String(f || '').toLowerCase(), String(f)]));
+  for (const ext of AUDIO_ORDER) {
+    const hit = byLower.get(`${stem}${ext}`.toLowerCase());
+    if (hit) return `audio/${hit}`;
+  }
+  return null;
+}
+
+/**
+ * Relative path (`audio/…`) for a scene read-aloud paragraph if a pre-recorded clip exists,
+ * else null. Explicit paths in `explicitList` (e.g. `scene.readAloudAudio`) win; otherwise look
+ * for `<sceneId>-<paraIndex>.(mp3|ogg|m4a|wav)` in the server's `availableAudio` list.
+ */
+export function audioFileFor(sceneId, paraIndex, availableAudio = [], explicitList = null) {
+  const explicit = Array.isArray(explicitList) ? explicitList[paraIndex] : null;
+  if (typeof explicit === 'string' && explicit.trim()) return explicit.trim();
+  return sceneId ? matchAudioStem(`${sceneId}-${paraIndex}`, availableAudio) : null;
+}
+
+/** Relative path (`audio/…`) for an NPC's scripted line (`npc-<npcId>-<lineIndex>.wav`), else null. */
+export function npcAudioFileFor(npcId, lineIndex, availableAudio = [], explicitList = null) {
+  const explicit = Array.isArray(explicitList) ? explicitList[lineIndex] : null;
+  if (typeof explicit === 'string' && explicit.trim()) return explicit.trim();
+  return npcId ? matchAudioStem(`npc-${npcId}-${lineIndex}`, availableAudio) : null;
+}
+
+/**
+ * Character position in `text` corresponding to playback progress `currentTime / duration`.
+ * Falls back to `charsPerSecond(playbackRate)` if duration is unknown or Infinity.
+ */
+export function audioCharAt(text, currentTime, duration, playbackRate = 1) {
+  const len = String(text || '').length;
+  if (!len || !Number.isFinite(currentTime) || !(currentTime > 0)) return 0;
+  if (Number.isFinite(duration) && duration > 0) {
+    const frac = Math.min(1, Math.max(0, currentTime / duration));
+    return Math.round(len * frac);
+  }
+  return Math.min(len, Math.round(currentTime * charsPerSecond(playbackRate)));
+}
+
+/**
+ * Equivalent speech-rate multiplier (for the TV's `estimateChar`) so words fade in at the
+ * recorded clip's actual speaking speed instead of a fixed 15 chars/sec guess.
+ */
+export function audioSyncRate(text, duration, playbackRate = 1) {
+  const len = String(text || '').length;
+  const pr = Number(playbackRate) > 0 ? Number(playbackRate) : 1;
+  if (!len || !Number.isFinite(duration) || !(duration > 0)) return pr;
+  return Math.max(0.25, Math.min(4, (len / duration) / 15 * pr));
+}
