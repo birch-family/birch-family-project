@@ -3,22 +3,27 @@
 //
 //   node crawl/server.mjs                       (content from ../rpg-gamemaster next to this repo)
 //   node crawl/server.mjs --content ~/somewhere/rpg-gamemaster --port 8080
+//   node crawl/server.mjs --logs ~/Desktop/crawl-logs     (log somewhere else)   --no-logs (don't log)
 //
 // It serves the app, relays messages between the GM console and the other screens (Server-Sent
 // Events down, POST up), and serves the PRIVATE content folder to this network only:
 //  - pack.json (the whole adventure, GM notes included) only to the GM: this Mac, or a device
 //    that opened the GM link with the key printed below;
 //  - images under img/ to anyone on the Wi-Fi (the TV, tablet and phones need them).
+// It also keeps a debug log for the night (one .jsonl file per run, in <content>/logs/): what every
+// screen did, every game action, snapshots, errors and 🐞 marks. Read it with `node crawl/logs.mjs`.
 // Nothing here talks to the internet. No dependencies: plain Node 18+.
 
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, appendFileSync, mkdirSync } from 'node:fs';
 import { join, extname, dirname, resolve } from 'node:path';
-import { networkInterfaces } from 'node:os';
+import { networkInterfaces, platform, release } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { safeJoin, isLoopback, GM_MESSAGE_TYPES, PUBLIC_MESSAGE_TYPES } from './src/server-core.js';
+import { execFileSync } from 'node:child_process';
+import { safeJoin, isLoopback, logDirFor, GM_MESSAGE_TYPES, PUBLIC_MESSAGE_TYPES } from './src/server-core.js';
+import { cleanBatch, logFileName, makeEntry } from './src/logcore.js';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -37,6 +42,62 @@ const lanIps = () => Object.values(networkInterfaces()).flat().filter((n) => n &
 const joinUrl = () => `http://${lanIps()[0] || 'localhost'}:${PORT}/crawl/`;
 const contentFound = () => existsSync(join(CONTENT, 'pack.json'));
 const isGm = (req) => isLoopback(req.socket.remoteAddress) || req.headers['x-crawl-key'] === GM_KEY;
+const ipOf = (req) => String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+
+// ------------------------------------------------------------------ the debug log
+const appDir = dirname(fileURLToPath(import.meta.url));
+const NO_LOGS = args.includes('--no-logs');
+const LOG_DIR = logDirFor({ override: arg('logs', process.env.CRAWL_LOGS)?.replace(/^~(?=\/|$)/, process.env.HOME || '~'), contentFound: contentFound(), content: CONTENT, appDir });
+const MAX_LOG_FILE = 25 * 1024 * 1024; // then start a "-part2" file
+const startedAt = new Date();
+let logFile = null;
+let logPart = 0;
+let logBytes = 0;
+let logBroken = false;
+
+function writeLog(entries) {
+  if (NO_LOGS || logBroken || !entries.length) return;
+  try {
+    const text = `${entries.map((e) => JSON.stringify(e)).join('\n')}\n`;
+    if (!logFile || logBytes + text.length > MAX_LOG_FILE) {
+      if (logFile) logPart += 1;
+      mkdirSync(LOG_DIR, { recursive: true });
+      logFile = join(LOG_DIR, logFileName(startedAt, logPart));
+      logBytes = 0;
+    }
+    appendFileSync(logFile, text);
+    logBytes += text.length;
+  } catch (e) {
+    logBroken = true;
+    console.error(`\n  Couldn't write the game log in ${LOG_DIR}: ${e.message}. The game still works; it just isn't logging.\n`);
+  }
+}
+const slog = (ev, data = {}, lvl = 'info') => writeLog([makeEntry({ page: 'server', lvl, ev, data, now: new Date() })]);
+
+/** Which version of the code and content is running: the commit and whether there are local edits. */
+function gitVersion(dir) {
+  try {
+    const sha = execFileSync('git', ['-C', dir, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const dirty = execFileSync('git', ['-C', dir, 'status', '--porcelain', '--untracked-files=no'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return `${sha}${dirty ? ' (+ local edits)' : ''}`;
+  } catch { return 'unknown'; }
+}
+
+const stats = { views: 0, viewBytes: 0, intents: 0, fx: 0, refused: 0, logEntries: 0 };
+setInterval(() => {
+  slog('stats', { clients: clients.size, ...stats, memoryMB: Math.round(process.memoryUsage().rss / 1048576) });
+}, 5 * 60 * 1000).unref();
+
+process.on('uncaughtException', (e) => {
+  slog('server-crash', { error: e }, 'error');
+  console.error(e);
+  process.exit(1);
+});
+process.on('SIGINT', () => {
+  slog('server-stop', { minutes: Math.round((Date.now() - startedAt) / 60000), ...stats });
+  console.log(logFile ? `\n  Stopped. Tonight's log: ${logFile}\n` : '\n  Stopped.\n');
+  process.exit(0);
+});
 
 const clients = new Set();
 let lastView = null;
@@ -76,6 +137,16 @@ function readBody(req, limit = 512 * 1024) {
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
 
 const server = createServer(async (req, res) => {
+  try {
+    await handle(req, res);
+  } catch (e) {
+    slog('request-error', { url: req.url, method: req.method, error: e }, 'error');
+    if (!res.headersSent) json(res, 500, { error: 'server error (it is in the log)' });
+    else res.end();
+  }
+});
+
+async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const path = decodeURIComponent(url.pathname);
 
@@ -93,21 +164,46 @@ const server = createServer(async (req, res) => {
     res.write('retry: 2000\n\n');
     if (lastView) res.write(`data: ${JSON.stringify(lastView)}\n\n`);
     clients.add(res);
+    const since = Date.now();
+    slog('connect', { ip: ipOf(req), clients: clients.size, agent: req.headers['user-agent'] });
     const beat = setInterval(() => res.write(': beat\n\n'), 20000);
-    req.on('close', () => { clearInterval(beat); clients.delete(res); });
+    req.on('close', () => {
+      clearInterval(beat);
+      clients.delete(res);
+      slog('disconnect', { ip: ipOf(req), clients: clients.size, seconds: Math.round((Date.now() - since) / 1000) });
+    });
+    return;
+  }
+
+  if (path === '/api/log' && req.method === 'POST') {
+    let body;
+    try { body = JSON.parse(await readBody(req, 4 * 1024 * 1024)); } catch { json(res, 400, { error: 'bad log batch' }); return; }
+    const ip = ipOf(req);
+    const entries = cleanBatch(body).map((e) => ({ ...e, ip }));
+    stats.logEntries += entries.length;
+    writeLog(entries);
+    json(res, 200, { ok: true });
     return;
   }
 
   if (path === '/api/send' && req.method === 'POST') {
     let msg;
-    try { msg = JSON.parse(await readBody(req)); } catch { json(res, 400, { error: 'bad message' }); return; }
+    let raw;
+    try { raw = await readBody(req); msg = JSON.parse(raw); } catch (e) { slog('send-rejected', { ip: ipOf(req), why: e.message }, 'warn'); json(res, 400, { error: 'bad message' }); return; }
     if (GM_MESSAGE_TYPES.has(msg?.type)) {
-      if (!isGm(req)) { json(res, 403, { error: 'only the GM console can send that' }); return; }
-      if (msg.type === 'view') lastView = msg;
+      if (!isGm(req)) { slog('send-rejected', { ip: ipOf(req), type: msg.type, why: 'not the GM' }, 'warn'); json(res, 403, { error: 'only the GM console can send that' }); return; }
+      if (msg.type === 'view') { lastView = msg; stats.views += 1; stats.viewBytes += raw.length; }
     } else if (!PUBLIC_MESSAGE_TYPES.has(msg?.type)) {
+      slog('send-rejected', { ip: ipOf(req), type: msg?.type, why: 'unknown message' }, 'warn');
       json(res, 400, { error: 'unknown message' });
       return;
     }
+    // the GM console logs each action in full; here, who sent what, so a lost message shows up
+    if (msg.type === 'hello') slog('hello', { ip: ipOf(req), role: msg.role, dev: msg.dev });
+    else if (msg.type === 'intent') { stats.intents += 1; slog('intent', { ip: ipOf(req), by: msg.by, action: msg.action?.type }); }
+    else if (msg.type === 'bug') slog('bug-relayed', { ip: ipOf(req), by: msg.by, note: msg.note }); // the phone logs the 🐞 itself
+    else if (msg.type === 'refused') { stats.refused += 1; slog('refused', { to: msg.to, error: msg.error }, 'warn'); }
+    else if (msg.type === 'fx') stats.fx += 1;
     broadcast(msg);
     json(res, 200, { ok: true });
     return;
@@ -132,6 +228,7 @@ const server = createServer(async (req, res) => {
   }
 
   if (STATIC_PREFIXES.some((p) => path.startsWith(p))) {
+    if (path.startsWith('/crawl/logs/')) { json(res, 404, { error: 'not found' }); return; } // never serve logs
     let rel = path.slice(1);
     if (rel.endsWith('/')) rel += 'index.html';
     const file = safeJoin(repoRoot, rel);
@@ -141,7 +238,7 @@ const server = createServer(async (req, res) => {
   }
 
   json(res, 404, { error: 'not found' });
-});
+}
 
 server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') console.error(`\nPort ${PORT} is busy. Is the game already running? Or try: node crawl/server.mjs --port 8090\n`);
@@ -151,6 +248,14 @@ server.on('error', (e) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   const local = `http://localhost:${PORT}/crawl`;
+  slog('server-start', {
+    app: gitVersion(repoRoot),
+    content: contentFound() ? { folder: CONTENT, version: gitVersion(CONTENT) } : { folder: CONTENT, found: false },
+    node: process.version,
+    os: `${platform()} ${release()}`,
+    port: PORT,
+    lan: lanIps(),
+  });
   console.log(`
   ┌───────────────────────────────────────────────────────────────┐
   │  CRAWL NIGHT is running (party mode)                          │
@@ -165,7 +270,8 @@ server.listen(PORT, '0.0.0.0', () => {
   GM console from another device (keep this link private):
     ${joinUrl()}gm.html#key=${GM_KEY}
 
-  Content: ${contentFound() ? `${CONTENT}` : `NOT FOUND at ${CONTENT} (using the demo adventure)`}
+  Content: ${contentFound() ? `${CONTENT}` : `NOT FOUND at ${CONTENT} (using the sample adventure)`}
+  Log:     ${NO_LOGS ? 'off (--no-logs)' : `${LOG_DIR}/  (something wrong? tap 🐞 on the GM console or a phone's Sheet tab)`}
   Stop with Ctrl+C. If macOS asks whether node may accept incoming connections, choose Allow.
 `);
 });

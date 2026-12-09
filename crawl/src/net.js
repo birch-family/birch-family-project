@@ -7,6 +7,7 @@
 // Messages: { type: 'view' | 'fx' | 'refused' } from the GM, { type: 'hello' | 'intent' } from anyone.
 
 import { MODE } from './mode.js';
+import { log } from './log.js';
 
 export { MODE };
 
@@ -35,26 +36,53 @@ function gmKey() {
  * Returns { send(msg) → Promise, mode }.
  */
 export function connect({ role, onMessage, onStatus = () => {} }) {
+  // Log connection changes (not every retry), what this screen asks for, and anything refused.
+  let status = '';
+  let drops = 0;
+  const setStatus = (next) => {
+    if (next !== status) {
+      if (next === 'offline') drops += 1;
+      if (status || next !== 'online') log('net', { status: next, drops }, next === 'offline' ? 'warn' : 'info');
+      status = next;
+    }
+    onStatus(next);
+  };
+  const me = role === 'gm' ? 'gm' : deviceId();
+  const receive = (msg) => {
+    if (msg?.type === 'refused' && msg.to === me) log('refused', { error: msg.error }, 'warn');
+    onMessage(msg);
+  };
+  const noteSend = (msg) => {
+    if (msg?.type === 'intent') log('intent', { action: msg.action?.type, by: msg.by });
+  };
   if (MODE === 'party') {
     const key = gmKey();
     let es = null;
     const open = () => {
       es = new EventSource('/api/events');
       es.onopen = () => {
-        onStatus('online');
-        send({ type: 'hello', role });
+        setStatus('online');
+        send({ type: 'hello', role, dev: me });
       };
-      es.onerror = () => onStatus('offline');
+      es.onerror = () => setStatus('offline');
       es.onmessage = (e) => {
-        try { onMessage(JSON.parse(e.data)); } catch { /* ignore a garbled line */ }
+        let msg;
+        try { msg = JSON.parse(e.data); } catch { log('net-garbled', { size: e.data?.length }, 'warn'); return; }
+        receive(msg);
       };
     };
-    const send = (msg) =>
-      fetch('/api/send', { method: 'POST', headers: { 'content-type': 'application/json', 'x-crawl-key': key }, body: JSON.stringify(msg) })
+    const send = (msg) => {
+      noteSend(msg);
+      return fetch('/api/send', { method: 'POST', headers: { 'content-type': 'application/json', 'x-crawl-key': key }, body: JSON.stringify(msg) })
         .then(async (r) => {
           if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
           return true;
+        })
+        .catch((err) => {
+          log('send-failed', { type: msg?.type, action: msg?.action?.type, error: err.message }, 'warn');
+          throw err;
         });
+    };
     open();
     // Phones drop the connection when the screen locks; come back as soon as it's visible again.
     document.addEventListener('visibilitychange', () => {
@@ -64,9 +92,9 @@ export function connect({ role, onMessage, onStatus = () => {} }) {
   }
 
   const ch = new BroadcastChannel('crawl-demo');
-  ch.onmessage = (e) => onMessage(e.data);
-  const send = (msg) => { ch.postMessage(msg); return Promise.resolve(true); };
-  queueMicrotask(() => { onStatus('online'); send({ type: 'hello', role }); });
+  ch.onmessage = (e) => receive(e.data);
+  const send = (msg) => { noteSend(msg); ch.postMessage(msg); return Promise.resolve(true); };
+  queueMicrotask(() => { setStatus('online'); send({ type: 'hello', role, dev: me }); });
   return { send, mode: MODE };
 }
 

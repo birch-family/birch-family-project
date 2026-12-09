@@ -8,6 +8,9 @@ import { createStage } from './stagefx.js';
 import { createBoardView } from './boardview.js';
 import { unlock } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { startLog, log } from './log.js';
+
+startLog('tv');
 
 const $ = (id) => document.getElementById(id);
 const bgEl = $('bg');
@@ -32,11 +35,21 @@ const stage = createStage($('fx'), { onShake: shake });
 connect({
   role: 'tv',
   onMessage(msg) {
-    if (msg.type === 'view') { view = msg.view; stage.setView(view); render(); }
+    if (msg.type === 'view') { view = msg.view; stage.setView(view); render(); noteShowing(); }
     else if (msg.type === 'fx') for (const f of msg.fx) stage.handle(f);
   },
   onStatus(s) { $('startNote').textContent = s === 'online' ? 'TV screen · connected' : 'TV screen · waiting for the GM…'; },
 });
+
+// Log what the TV shows each time it changes (not every update), so "the TV showed the wrong
+// thing" can be checked against what the GM did.
+let showing = '';
+function noteShowing() {
+  const now = `${view.tv.mode}|${view.scene?.id || ''}|${view.board ? `${view.board.tokens.length} tokens` : 'no board'}|${view.encounter ? 'fight' : ''}`;
+  if (now === showing) return;
+  showing = now;
+  log('showing', { mode: view.tv.mode, scene: view.scene?.id, board: view.board ? view.board.tokens.length : null, fight: view.encounter?.label || null });
+}
 
 const render = scheduler(() => {
   if (!view) return;

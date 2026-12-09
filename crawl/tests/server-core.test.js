@@ -20,7 +20,7 @@ test('only this machine counts as the GM without a key', () => {
   assert.ok(!isLoopback('192.168.1.20'));
 });
 
-test('phones can only send hello and intents', () => {
-  assert.deepEqual([...PUBLIC_MESSAGE_TYPES].sort(), ['hello', 'intent']);
+test('phones can only send hello, intents and 🐞 marks', () => {
+  assert.deepEqual([...PUBLIC_MESSAGE_TYPES].sort(), ['bug', 'hello', 'intent']);
   for (const t of PUBLIC_MESSAGE_TYPES) assert.ok(!GM_MESSAGE_TYPES.has(t));
 });

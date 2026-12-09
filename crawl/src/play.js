@@ -9,6 +9,9 @@ import { unlock, play } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { createBoardView } from './boardview.js';
 import { distance, center } from './board.js';
+import { startLog, logBug } from './log.js';
+
+startLog('play');
 
 const $ = (id) => document.getElementById(id);
 const mainEl = $('main');
@@ -330,7 +333,17 @@ function sheetTab(c) {
     c.notes.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, 'About you'), c.notes.map((n) => h('details', null, h('summary', null, n.title), h('p', null, n.text)))) : null,
     view.reference?.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, '📖 Rules'), view.reference.map((r) => h('details', null, h('summary', null, r.title), r.body.map((p) => h('p', null, p))))) : null,
     btn('Switch crawler', () => { if (confirm(`Leave ${c.name}? You can pick again.`)) send({ type: 'release', crawlerId: c.id }).catch(() => {}); }, { class: 'ghost' }),
+    btn('🐞 Something’s wrong? Mark it', () => markBug(c), { class: 'ghost small bug-mark' }),
   ];
+}
+
+/** A 🐞 mark in the debug log, with this phone's view of things, and a game snapshot from the GM. */
+function markBug(c) {
+  const note = prompt('What went wrong? (A few words is plenty. It goes in the game log for fixing later.)');
+  if (note === null) return;
+  logBug(note, { crawler: c?.id, tab, online, scene: view?.scene?.id, fight: view?.encounter ? `${view.encounter.round}/${view.encounter.phase}` : null, me: view?.crawlers?.find((x) => x.claimedBy === me) || null });
+  net.send({ type: 'bug', by: me, note: note.slice(0, 200) }).catch(() => {});
+  toast('🐞 Marked. Thanks!');
 }
 const kv = (k, v) => h('div', null, h('small', null, k), h('b', null, String(v ?? '')));
 

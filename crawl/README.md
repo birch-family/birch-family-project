@@ -37,7 +37,42 @@ the TV and click **Start the show**). The TV's lobby shows a QR code; phones and
 scan it. Everyone must be on the same Wi-Fi as the Mac. The first time, macOS asks whether `node`
 may accept incoming connections: choose **Allow**.
 
-Options: `--content <folder>` (default `../rpg-gamemaster`), `--port <n>` (default 8080).
+Options: `--content <folder>` (default `../rpg-gamemaster`), `--port <n>` (default 8080),
+`--logs <folder>` (where the debug log goes), `--no-logs`.
+
+## Logs and bug reports
+
+Every game night writes a debug log on the Mac, so when something goes wrong it can be looked at
+afterwards instead of remembered. One file per server run (`crawl-<date>_<time>.jsonl`, one JSON
+entry per line) in the **private** content folder's `logs/` (or `--logs <folder>`). With no private
+folder it goes to `crawl/logs/`, which `.gitignore` keeps out of this public repo and the server
+never serves.
+
+**When something goes wrong, tap 🐞**: on the GM console's top bar, or at the bottom of a phone's
+**Sheet** tab. Type a few words. That marks the moment in the log with your note, and the GM
+console adds a full snapshot of the game next to it.
+
+```sh
+node crawl/logs.mjs          # list the nights, with how many 🐞 marks and errors each has
+node crawl/logs.mjs show     # the latest night as a readable timeline
+node crawl/logs.mjs bugs     # just the 🐞 marks and errors, each with the 2 minutes before it
+node crawl/logs.mjs send     # commit + push the logs to the PRIVATE content repo, to be read later
+```
+
+What's logged, on purpose:
+
+| Where | What |
+| --- | --- |
+| Server | Start (which version of the app and content, Node, the Wi-Fi address), every screen connecting and dropping, every message relayed (who asked for what), refused or bad messages, crashes, stats every 5 minutes. |
+| GM console | The pack loaded (and its problems); **every game action** with who sent it, whether it was refused, and what it changed (the game's own log line, health, mana, effects, monsters, token moves, move requests, scene, fight round and phase); a **full game snapshot** on load, scene changes, fight start/end, rests, every 40 actions, any crash, and every 🐞. A bug in the rules code no longer breaks the console: the action is refused and logged. |
+| Every screen | Page loads (screen size, browser), connection drops and reconnects, requests that failed or were refused, the screen going to sleep, and any uncaught error with where it happened. |
+| TV and table | What they show, each time it changes. |
+
+Logs hold names and details from the adventure, so they stay on the Mac or go to the private repo
+only; `logs.mjs send` refuses to push from inside this public repo. Logging never runs per frame:
+entries are sent in small batches every couple of seconds (errors and 🐞 at once), and a flood guard
+caps any one screen at 150 entries per 10 seconds. In sample mode (no server) a screen's recent
+entries are only kept in memory, as `window.crawlLog` in the browser's dev tools.
 
 ## Keeping the book content private
 
@@ -186,7 +221,8 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/net.js` | Party mode (SSE + POST to `server.mjs`) or sample mode (`BroadcastChannel`). `src/mode.js` says `demo` (and stops the app on GitHub Pages); `server.mjs` serves `party` in its place. |
 | `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll. |
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
-| `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. |
+| `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log. |
+| `src/log.js`, `src/logcore.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), and the reader / sender. |
 | `gm.js`, `tv.js`, `table.js`, `play.js`, `home.js` | One per screen. |
 | `vendor/qrcode.mjs` | QR encoder (Kazuhiko Arase, MIT). |
 

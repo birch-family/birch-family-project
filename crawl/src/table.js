@@ -6,6 +6,9 @@ import { h, fill, portrait, healthBar, scheduler, keepAwake } from './ui.js';
 import { createStage } from './stagefx.js';
 import { unlock } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { startLog, log } from './log.js';
+
+startLog('table');
 
 const $ = (id) => document.getElementById(id);
 const wrapEl = $('wrap');
@@ -19,11 +22,20 @@ const TABLE_FX = new Set(['boss', 'hit', 'miss', 'down', 'damage', 'evaded', 'de
 connect({
   role: 'table',
   onMessage(msg) {
-    if (msg.type === 'view') { view = msg.view; stage.setView(view); render(); }
+    if (msg.type === 'view') { view = msg.view; stage.setView(view); render(); noteShowing(); }
     else if (msg.type === 'fx') for (const f of msg.fx) if (TABLE_FX.has(f.kind)) stage.handle(f);
   },
   onStatus(s) { $('startNote').textContent = s === 'online' ? 'Connected. Monsters and NPCs show up here.' : 'Waiting for the GM…'; },
 });
+
+// Log what the table shows each time it changes (not every update).
+let showing = '';
+function noteShowing() {
+  const now = `${view.table.mode}|${view.table.npc?.id || ''}|${view.encounter?.label || ''}`;
+  if (now === showing) return;
+  showing = now;
+  log('showing', { mode: view.table.mode, npc: view.table.npc?.id || null, fight: view.encounter?.label || null });
+}
 
 const render = scheduler(() => {
   if (!view) return;

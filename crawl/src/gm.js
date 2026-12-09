@@ -14,6 +14,10 @@ import { h, btn, fill, asset, portrait, healthBar, manaPips, scheduler, modText 
 import { qrSvg } from './qr.js';
 import { unlock, play, setSound } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { startLog, log, logError, logBug } from './log.js';
+import { summarizeChange } from './logcore.js';
+
+startLog('gm');
 
 const $ = (id) => document.getElementById(id);
 const paneEl = $('pane');
@@ -60,6 +64,7 @@ async function loadPack() {
   }
   const v = validatePack(pack);
   packProblems = { errors: [...packProblems.errors, ...v.errors], warnings: v.warnings };
+  log('pack', { id: pack.id, title: pack.title, source: packSource, ok: v.ok, errors: packProblems.errors, warnings: v.warnings.length, scenes: (pack.scenes || []).length, crawlers: (pack.crawlers || []).length }, v.ok ? 'info' : 'error');
   if (!v.ok) {
     ui.tab = 'setup';
     $('packTitle').textContent = `${pack.title || 'Pack'}: has problems, see Setup`;
@@ -67,7 +72,9 @@ async function loadPack() {
     return;
   }
   idx = indexPack(pack);
-  state = loadSave() || createGame(pack);
+  const saved = loadSave();
+  state = saved || createGame(pack);
+  snapshot(saved ? 'loaded the saved game' : 'new game');
   $('packTitle').textContent = pack.title;
   broadcastView();
   renderAll();
@@ -88,15 +95,39 @@ function save() {
 }
 
 // ------------------------------------------------------------------ changes
+// Every action goes in the debug log with what it changed; the whole game state goes in as a
+// snapshot at the big moments (and every SNAPSHOT_EVERY actions), so a bug can be replayed.
+const SNAPSHOT_ON = new Set(['set-scene', 'encounter-start', 'encounter-end', 'rest']);
+const SNAPSHOT_EVERY = 40;
+let actionCount = 0;
+
+function snapshot(why) {
+  if (state) log('snapshot', { why, actions: actionCount, state }, 'info', { raw: true });
+}
+
 function dispatch(action) {
   if (!state) return false;
-  const r = reduce(state, idx, action);
+  let r;
+  try {
+    r = reduce(state, idx, action);
+  } catch (err) {
+    // a bug in the rules code: keep the game as it was, and say so
+    logError('action-crashed', { action, error: err });
+    snapshot('an action crashed');
+    toast(`That broke something (${err.message}). Nothing changed; it's in the log.`);
+    return false;
+  }
   if (r.error) {
+    log('action', { type: action.type, action, refused: r.error }, 'warn');
     if (action.by && action.by !== 'gm') net.send({ type: 'refused', to: action.by, error: r.error }).catch(() => {});
     else toast(r.error);
     return false;
   }
+  const before = state;
   state = r.state;
+  actionCount += 1;
+  log('action', { type: action.type, action, fx: r.fx.map((f) => f.kind), changed: summarizeChange(before, state) });
+  if (SNAPSHOT_ON.has(action.type) || actionCount % SNAPSHOT_EVERY === 0) snapshot(action.type);
   save();
   broadcastView();
   if (r.fx.length) {
@@ -119,6 +150,11 @@ function broadcastView() {
 function onMessage(msg) {
   if (!msg || !state) return;
   if (msg.type === 'hello') broadcastView();
+  else if (msg.type === 'bug') {
+    // a phone marked a problem: put the whole game next to it in the log
+    snapshot(`🐞 from a phone: ${String(msg.note || '').slice(0, 200)}`);
+    toast('🐞 A phone marked a problem. It’s in the log.');
+  }
   else if (msg.type === 'intent' && msg.by && msg.action) dispatch({ ...msg.action, by: msg.by });
 }
 
@@ -723,7 +759,7 @@ function setupTab() {
           setTimeout(() => URL.revokeObjectURL(a.href), 1000);
         }),
         file,
-        btn('🔄 Reset game', () => { if (confirm('Start over? Health, loot, achievements and phones all reset.')) { state = createGame(pack); save(); broadcastView(); renderAll(); } }, { class: 'danger' }),
+        btn('🔄 Reset game', () => { if (confirm('Start over? Health, loot, achievements and phones all reset.')) { snapshot('before a reset'); state = createGame(pack); log('reset'); save(); broadcastView(); renderAll(); } }, { class: 'danger' }),
       ),
     ));
   }
@@ -846,6 +882,15 @@ document.querySelectorAll('[data-table]').forEach((b) => b.addEventListener('cli
     dispatch({ type: 'table', mode, npcId, line: state.table.line });
   } else dispatch({ type: 'table', mode });
 }));
+// 🐞: the GM marks "something went wrong just now" in the debug log, with a note and the whole game.
+$('bugBtn').addEventListener('click', () => {
+  const note = prompt('What went wrong? (A few words is plenty. It goes in the game log with everything that just happened.)');
+  if (note === null) return;
+  logBug(note, { tab: ui.tab, online });
+  snapshot(`🐞 ${note.slice(0, 200)}`);
+  toast(`🐞 Marked at ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. It’s in the log.`);
+});
+
 const soundBtn = $('soundBtn');
 soundBtn.addEventListener('click', () => {
   const on = soundBtn.getAttribute('aria-pressed') !== 'true';
