@@ -230,6 +230,13 @@ the GM window open (it does the work), switch autopilot on, and the table takes 
   tablet at the top, and under each phone's header (in red when it's on you: "Your move: 2
   actions", "You're being attacked! Evade or take it.", "Read the card, then tap Ready"). Tap it on a
   phone to jump to the right tab.
+- **💬 Chat** (a phone tab, with or without autopilot) keeps everything said tonight, newest at the bottom like a messaging
+  app: what the NPCs say, the veteran and the players following it, the story cards (and the
+  story a roll unlocks), System and GM messages. Two people talking at once, or a card that went by
+  while you rolled: scroll back up and read it. It follows new lines while you're at the bottom;
+  scrolled up, it stays put and offers **↓ New messages**. A dot on the tab means something new was
+  said. The phone keeps its own copy (300 lines; a reload keeps it), and your 🏆 achievements are
+  at the top of the tab (`src/transcript.js`).
 - **Rewards** that go to "whoever did it" are worked out from the fight (the killing blow, who was hit
   by what) or from an earlier card (who got hurt, the best roll). When it can't tell, it asks the phones.
 - **Fights:** it declares the mobs' attacks (one each a round; a Boss swings once and also uses each
@@ -596,6 +603,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/advice.js` | The phone's hints: is this attack worth an Evade (in words; the Difficulty stays hidden), and which heal to suggest when hurt. Pure; tested. |
 | `src/companions.js` | Companions: what a crawler nobody picked does on its turn (heal, attack, Evade) and following the players on the map. Pure; tested. |
 | `src/veteran.js` | The 🎓 veteran companion: the lines it says and the leads it beckons the party to before a scene's steps, and the secrets it finds if nobody does. Pure; tested. |
+| `src/transcript.js` | What's been said at the table, for the phones' 💬 Chat tab: worked out after every change by comparing the game before and after, plus the phone's own longer copy. Pure; tested. |
 | `src/ui.js` | Small DOM helpers and the shared health bar. |
 | `src/awake.js` | Keeps every screen on while the game is open (Screen Wake Lock, or a silent looping video where there's none). |
 | `src/board.js` | Battle-map grid maths: hex/square cells, pixel ↔ cell, distance, free cells. Pure, tested. |

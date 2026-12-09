@@ -14,6 +14,7 @@ import { gridOf, inBounds, cellKey, placeMany, tokenScale, nearestFree, stepTowa
 import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER, encounterSize } from './rules.js';
 import { voters, readyState, restPace, clockWarnings, REST_VOTE_MS, REST_COOLDOWN_MS } from './group.js';
 import { STORY_KINDS } from './recap.js';
+import { newLines, appendSaid } from './transcript.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
 export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'pass', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move', 'continue', 'answer',
@@ -59,6 +60,8 @@ export function createGame(pack, { sheets = 'default' } = {}) {
     queue: [],
     rolls: [],
     feed: [],
+    // what's been said, in order, for the phones' Chat tab (transcript.js)
+    said: [],
     timer: null,
     log: [],
     // Battle-map tokens per scene: board[sceneId][tokenId] = { col, row }. Token ids: "c:<crawler>",
@@ -208,6 +211,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
   s.takeovers ??= {};
   s.veteran ??= null;
   s.chat ??= [];
+  s.said ??= [];
   if (by !== 'gm') {
     s.lastPlayerAt = now;
     // doing anything from a phone means you're back
@@ -1496,6 +1500,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
   pruneRolls();
   s.rev += 1;
   s.changedAt = now;
+  s.said = appendSaid(s.said, newLines(prev, s), s.rev, now);
   return { state: s, fx };
 
   // -- helpers that need the working copy

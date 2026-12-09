@@ -261,12 +261,28 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 @keyframes wiggle { 0%, 80%, 100% { transform: rotate(0); } 85% { transform: rotate(-3deg); } 90% { transform: rotate(3deg); } 95% { transform: rotate(-2deg); } }
 .feed-item { padding: 10px 0; border-top: 1px solid var(--line); }
 .feed-item b { display: block; }
+/* phone Chat tab: what's been said tonight, newest at the bottom */
+.ach-card summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
+.chat-log { display: flex; flex-direction: column; gap: 10px; }
+.chat-line { overflow-wrap: anywhere; }
+.chat-line p { margin: 2px 0 0; white-space: pre-line; }
+.chat-time { white-space: nowrap; font-weight: 400; font-size: 0.75rem; color: var(--muted); margin-left: 8px; }
+.chat-say { display: flex; gap: 8px; align-items: flex-start; }
+.chat-say .portrait { width: 36px; height: 36px; font-size: 0.9rem; }
+.chat-bubble { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 4px 14px 14px 14px; background: var(--panel-2); }
+.chat-vet .chat-bubble { border: 1px solid var(--gold); }
+.chat-me .chat-bubble { border-color: var(--accent); }
+.chat-act { text-align: center; font-size: 0.9rem; color: var(--muted); font-style: italic; }
+.chat-card, .chat-system { padding: 6px 12px; border-left: 3px solid var(--gold); }
+.chat-system { border-left-color: var(--accent); }
+.chat-more { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(72px + env(safe-area-inset-bottom)); z-index: 25; border-radius: 999px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3); }
 .roll-sheet { position: fixed; inset: 0; z-index: 50; background: var(--bg); overflow: auto; padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)); }
 .roll-sheet .inner { max-width: 480px; margin: 0 auto; }
 .roll-sheet h2 { text-align: center; font-size: 2.4rem; color: var(--accent); text-transform: uppercase; margin-bottom: 6px; }
 .phone-pop { position: fixed; left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top)); z-index: 70; padding: 16px; border-radius: 16px; background: var(--ink); color: var(--bg); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4); animation: drop-in 0.35s cubic-bezier(0.2, 1.4, 0.4, 1); }
 .phone-pop h3 { font-size: 1.5rem; color: var(--gold); }
 .phone-pop.hurt { background: #7d0f0a; color: #fff; }
+.phone-pop .pop-more { margin-top: 6px; opacity: 0.8; }
 @keyframes drop-in { from { transform: translateY(-120%); } }
 .flash-hurt { animation: flash-hurt 0.6s; }
 @keyframes flash-hurt { 0%, 100% { background: var(--bg); } 30% { background: #b3150d; } }

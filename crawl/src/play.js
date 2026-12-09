@@ -15,6 +15,7 @@ import { clockText } from './tutorial.js';
 import { myStatus, toneOf, stillToAct, names } from './status.js';
 import { attackLook, skillIcon, STAT_ICON } from './icons.js';
 import { healHint } from './advice.js';
+import { mergeHeard } from './transcript.js';
 
 startLog('play');
 keepAwake(); // the screen stays on while the game is open (awake.js)
@@ -34,6 +35,11 @@ const restUi = { open: false };
 let giveItem = null; // the Gear item being handed to someone
 let answerEdit = null; // the card whose answer this phone is fixing
 let seenAch = Number(localStorage.getItem('crawl-seen-ach') || 0);
+// The Chat tab: everything said tonight (transcript.js), kept on this phone for scrolling back.
+// sessionStorage: a reload keeps it, tomorrow's game starts clean.
+let heard = (() => { try { return JSON.parse(sessionStorage.getItem('crawl-heard') || '[]'); } catch { return []; } })();
+let seenSaid = Number(sessionStorage.getItem('crawl-seen-said') || 0); // the newest line's time when Chat was last open
+let chatOpened = false; // just switched to Chat: start at the newest line
 let rollSheet = null; // { id, pad, el, sent }
 let pendingMain = false;
 let pressing = false; // a finger is down on the screen: don't redraw under it (the tap would be lost)
@@ -43,7 +49,12 @@ const answerPick = { id: null, ids: new Set() }; // ticks on the card's question
 const net = connect({
   role: 'player',
   onMessage(msg) {
-    if (msg.type === 'view') { view = msg.view; render(); }
+    if (msg.type === 'view') {
+      view = msg.view;
+      const more = mergeHeard(heard, view.said);
+      if (more !== heard) { heard = more; try { sessionStorage.setItem('crawl-heard', JSON.stringify(heard.slice(-150))); } catch { /* full: keep it in memory */ } }
+      render();
+    }
     else if (msg.type === 'fx') msg.fx.forEach(onFx);
     else if (msg.type === 'refused' && msg.to === me) toast(msg.error);
   },
@@ -108,7 +119,7 @@ function onFx(f) {
   else if (f.kind === 'chat' && f.tone === 'vet') {
     // the lead card on the Turn tab already shows what it's beckoning at: no second copy on top
     play('ping'); buzz([40]);
-    setTimeout(() => { if (!(tab === 'turn' && view?.veteran?.lead?.text === f.text)) pop(`🎓 ${f.name}`, '', f.text); }, 120);
+    setTimeout(() => { if (!(tab === 'turn' && view?.veteran?.lead?.text === f.text)) pop(`🎓 ${f.name}`, '', f.text, false, 'feed'); }, 120);
   }
   else if (f.kind === 'chat' && f.tone === 'act' && f.from !== c.id) toast(`🔍 ${f.text}`);
   else if (f.kind === 'answer-changed') toast('✎ The answer to the card was changed');
@@ -118,10 +129,12 @@ function hurtFlash() { document.body.classList.remove('flash-hurt'); void docume
 const buzz = (p) => { try { navigator.vibrate?.(p); } catch { /* iPhone has no vibrate */ } };
 
 let popTimer = null;
-function pop(kicker, title, text, hurt = false) {
+function pop(kicker, title, text, hurt = false, openTab = null) {
   if (rollSheet) { toast(`${kicker} ${title}`); return; } // never cover the dice
   document.querySelector('.phone-pop')?.remove();
-  const el = h('div', { class: `phone-pop${hurt ? ' hurt' : ''}`, role: 'alert', onclick: () => el.remove() }, h('div', { class: 'small' }, kicker), title ? h('h3', null, title) : null, text ? h('p', null, text) : null);
+  // openTab: a tap takes you there (a chat line: the Chat tab, to read it again or what came before)
+  const tap = () => { el.remove(); if (openTab && mine()) { tab = openTab; chatOpened = openTab === 'feed'; window.scrollTo(0, 0); renderAll(); } };
+  const el = h('div', { class: `phone-pop${hurt ? ' hurt' : ''}`, role: 'alert', onclick: tap }, h('div', { class: 'small' }, kicker), title ? h('h3', null, title) : null, text ? h('p', null, text) : null, openTab === 'feed' ? h('div', { class: 'small pop-more' }, '💬 Tap to see the whole chat') : null);
   document.body.append(el);
   clearTimeout(popTimer);
   popTimer = setTimeout(() => el.remove(), 5000);
@@ -151,7 +164,16 @@ function renderAll() {
   if (!c) { fill(mainEl, pickScreen()); return; }
   if (tab === 'map' && !view.board) tab = 'turn';
   const screens = { turn: turnTab, map: mapTab, sheet: sheetTab, gear: gearTab, feed: feedTab };
+  // Chat reads like a messaging app: the newest line at the bottom. Reading at the bottom: follow
+  // new lines down. Scrolled up to read back: stay put, and say there's more below.
+  const chat = tab === 'feed' ? { atEnd: chatOpened || window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120, shown: mainEl.querySelectorAll('.chat-line').length } : null;
   fill(mainEl, screens[tab](c));
+  if (chat) {
+    const lines = mainEl.querySelectorAll('.chat-line').length;
+    if (chat.atEnd) window.scrollTo(0, document.documentElement.scrollHeight);
+    else if (lines > chat.shown && chat.shown) mainEl.append(btn('↓ New messages', () => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }), { class: 'chat-more primary' }));
+    chatOpened = false;
+  }
   if (scrollNext) {
     const el = mainEl.querySelector(scrollNext);
     scrollNext = null;
@@ -204,7 +226,7 @@ function renderTop(c) {
 }
 
 function renderTabs(c) {
-  const badges = { turn: needsMe(c), gear: c.pendingLoot.length > 0, feed: c.achievements.length > seenAch };
+  const badges = { turn: needsMe(c), gear: c.pendingLoot.length > 0, feed: c.achievements.length > seenAch || (tab !== 'feed' && heard.some((e) => e.t > seenSaid && e.who !== c.id)) };
   tabsEl.querySelectorAll('button').forEach((b) => {
     if (b.dataset.tab === 'map') b.hidden = !view.board;
     if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -608,14 +630,36 @@ function gearTab(c) {
 
 const friends = (c) => view.crawlers.filter((x) => x.id !== c.id && !x.absent);
 
-// ---------------- feed
+// ---------------- chat: what's been said tonight, oldest first (and your achievements)
+const timeOf = (t) => { try { return new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch { return ''; } };
+function chatLine(e, c) {
+  const when = h('span', { class: 'chat-time' }, timeOf(e.t));
+  if (e.kind === 'act') return h('div', { class: 'chat-line chat-act' }, `🔍 ${e.text}`, when);
+  if (e.kind === 'npc' || e.kind === 'vet') {
+    const name = e.kind === 'vet' ? `🎓 ${e.name}` : e.name;
+    return h('div', { class: `chat-line chat-say chat-${e.kind}${e.who === c.id ? ' chat-me' : ''}` },
+      portrait(view.assetBase, e.portrait, e.name),
+      h('div', { class: 'chat-bubble' }, h('b', null, name, when), h('p', null, e.text)));
+  }
+  const icon = e.kind === 'system' ? '📢' : e.tone === 'narrator' ? '📖' : '📜';
+  const title = e.title || (e.kind === 'system' ? 'The System' : 'The story');
+  return h('div', { class: `chat-line chat-${e.kind}` }, h('b', null, /^\p{Extended_Pictographic}/u.test(title) ? title : `${icon} ${title}`, when), h('p', null, e.text));
+}
 function feedTab(c) {
-  if (c.achievements.length > seenAch) { seenAch = c.achievements.length; localStorage.setItem('crawl-seen-ach', String(seenAch)); setTimeout(() => renderTabs(c), 0); }
+  const newAch = c.achievements.length > seenAch;
+  if (newAch) { seenAch = c.achievements.length; localStorage.setItem('crawl-seen-ach', String(seenAch)); }
+  const newest = heard.length ? heard[heard.length - 1].t : 0;
+  if (newest > seenSaid) { seenSaid = newest; sessionStorage.setItem('crawl-seen-said', String(seenSaid)); }
+  if (newAch || newest) setTimeout(() => renderTabs(c), 0);
   return [
-    h('div', { class: 'card' }, h('h3', { class: 'display' }, `🏆 Your achievements (${c.achievements.length})`),
+    h('details', { class: 'card ach-card', open: newAch || undefined },
+      h('summary', null, h('span', { class: 'display' }, `🏆 Your achievements (${c.achievements.length})`)),
       c.achievements.length ? [...c.achievements].reverse().map((a) => h('div', { class: 'feed-item' }, h('b', null, a.title), a.text, a.reward ? h('div', { class: 'small', style: { color: 'var(--ok)' } }, `Reward: ${a.reward}`) : null)) : h('p', { class: 'muted' }, 'None yet. The audience is waiting.')),
-    view.chat?.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, '💬 Party chat'), [...view.chat].reverse().map((m) => h('div', { class: `feed-item chat-${m.tone}` }, m.tone === 'vet' ? h('b', null, `🎓 ${m.name}`) : null, m.text))) : null,
-    view.feed.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, '📢 System messages'), [...view.feed].reverse().map((m) => h('div', { class: 'feed-item' }, h('b', null, m.title), m.text))) : null,
+    h('div', { class: 'card chat-box' },
+      h('h3', { class: 'display' }, '💬 What’s been said'),
+      heard.length
+        ? h('div', { class: 'chat-log', role: 'log', 'aria-label': 'Everything said tonight, newest at the bottom' }, heard.map((e) => chatLine(e, c)))
+        : h('p', { class: 'muted' }, 'Nothing yet. What the characters, the System and your party say shows up here, so you can scroll back if you miss something.')),
   ];
 }
 
@@ -707,7 +751,7 @@ setInterval(() => {
 }, 1000);
 
 // ------------------------------------------------------------------ wiring
-tabsEl.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; window.scrollTo(0, 0); renderAll(); }));
+tabsEl.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; chatOpened = tab === 'feed'; window.scrollTo(0, 0); renderAll(); }));
 window.addEventListener('pointerdown', unlock, { once: true });
 
 createGamepadMenuNav({
