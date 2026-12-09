@@ -72,4 +72,7 @@ test('a word written as two (or two as one), "vs" and close spellings still matc
   const [b] = alignLines(['Keep the safe room close.'], spoken('Keep the saferoom close.', 0));
   assert.equal(b.errors, 0);
   assert.ok(sameWord('residents', 'residence'));
+  assert.ok(sameWord('marigold', 'marygold'), 'two letters off in eight');
+  const [c] = alignLines(['Want to do the honors?'], spoken('Wanna do the honors?', 0));
+  assert.equal(c.errors, 0, 'wanna = want to');
 });

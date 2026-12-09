@@ -46,7 +46,9 @@ and splitting the WAV locally** instead of making one API call per sentence.
    its start/end time, all on this computer) line the heard words up with the script by edit
    distance (`crawl/src/align.js`), cut in the quiet between one line's last word and the next
    line's first, and keep a clip only if its words match (≤ 1 word in 5 missing/wrong/extra).
-   `node crawl/voices.mjs check` re-checks every clip already on disk. Without the model, fall back
+   `node crawl/voices.mjs check` re-checks every clip already on disk. Don't prime the listener
+   with names (Whisper `hotwords` / `initial_prompt`): it then invents text in silent tails
+   ("Subs by www…"); forgive misspelt names in the matcher instead. Without the model, fall back
    to pauses weighted by each line's share of the characters, plus the length check above.
 
 ## 2. Model Priority & Quota Failover

@@ -6,7 +6,10 @@
 const NUMBERS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
   'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
 
-/** Lower-case words without punctuation ("Won’t" → "wont", "10" → "ten"), for comparing. */
+// how a listener writes what people say ("wanna"), as the script would write it
+const SPOKEN = { vs: ['versus'], wanna: ['want', 'to'], gonna: ['going', 'to'], gotta: ['got', 'to'], kinda: ['kind', 'of'], lemme: ['let', 'me'] };
+
+/** Lower-case words without punctuation ("Won’t" → "wont", "10" → "ten", "wanna" → "want to"), for comparing. */
 export function tokens(text) {
   return String(text || '')
     .toLowerCase()
@@ -15,7 +18,7 @@ export function tokens(text) {
     .replace(/'/g, '')
     .split(/\s+/)
     .filter(Boolean)
-    .map((w) => (/^\d+$/.test(w) && Number(w) <= 20 ? NUMBERS[Number(w)] : w === 'vs' ? 'versus' : w));
+    .flatMap((w) => SPOKEN[w] || [/^\d+$/.test(w) && Number(w) <= 20 ? NUMBERS[Number(w)] : w]);
 }
 
 function editDistance(a, b) {
@@ -29,10 +32,10 @@ function editDistance(a, b) {
 }
 
 /**
- * Same word, allowing a listener’s spelling of a longer word or name ("Marigold" / "Marigald",
- * "residents" / "residence"): one letter in four may differ, in words of five letters or more.
+ * Same word, allowing a listener’s spelling of a longer word or name ("Marigold" / "Marigald" / "Marygold",
+ * "residents" / "residence"): one letter in three may differ, in words of five letters or more.
  */
-export const sameWord = (a, b) => a === b || (Math.min(a.length, b.length) >= 5 && editDistance(a, b) <= Math.max(1, Math.floor(Math.max(a.length, b.length) / 4)));
+export const sameWord = (a, b) => a === b || (Math.min(a.length, b.length) >= 5 && editDistance(a, b) <= Math.max(1, Math.floor(Math.max(a.length, b.length) / 3)));
 
 /**
  * Which heard words belong to which line. `lines`: the texts in the order read; `words`:
