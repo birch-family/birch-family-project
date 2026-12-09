@@ -17,7 +17,7 @@ import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { startLog, log, logError, logBug } from './log.js';
 import { summarizeChange } from './logcore.js';
 import { createNarrator } from './narrator.js';
-import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor } from './narration.js';
+import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor, matchAudioStem } from './narration.js';
 import { sceneGuide, fightGuide } from './guide.js';
 import { nextMove, handoffNote, rollRequest, AUTOPILOT_WAIT } from './autopilot.js';
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
@@ -185,6 +185,11 @@ function onMessage(msg) {
 }
 
 function gmFx(f) {
+  // the fight caller's stingers (recorded clips in the content folder, when there are any)
+  if (f.kind === 'encounter') playClip(f.surprise ? 'sys-ambush' : 'sys-fight', f.surprise ? 'Ambush!' : 'Fight!', '⚔️ Fight');
+  if (f.kind === 'down' && f.monster && idx.monsters.get(state?.encounter?.monsters?.[f.targetId]?.monsterId)?.boss) playClip('sys-boss-down', `${f.name} is down!`, '⚔️ Fight');
+  else if (f.kind === 'down' && !f.monster) playClip('sys-crawler-down', `${f.name} is down!`, '⚔️ Fight');
+  if (f.kind === 'rest-denied' && !f.npcId) playClip('sys-rest-denied', f.text || 'No rest.', '📣 The System');
   if (f.kind === 'submitted' || f.kind === 'joined') { play('ping'); toast(f.kind === 'joined' ? `${f.name} joined` : `${f.name}: ${f.summary}`); }
   if (f.kind === 'roll' && f.crawlerId) play('ping');
   if (f.kind === 'move-proposed') { play('ping'); toast(`${f.name} wants to move. Accept it on the board.`); }
@@ -435,6 +440,19 @@ function npcAudioUrl(npc, lineIndex) {
 }
 
 /** Play an NPC's recorded clip for a scripted line, if the content folder has one. */
+/**
+ * A recorded clip from the content folder's audio/ (crawl/voices.mjs makes them): the System's
+ * messages, rewards, a boss, the fight caller. Nothing plays when there's no clip, and a clip never
+ * talks over the narrator or an NPC.
+ */
+function playClip(stem, text, who) {
+  if (!stem || narrator.current || !narrator.available) return;
+  const rel = matchAudioStem(stem, info?.audio);
+  if (!rel) return;
+  const key = MODE === 'party' ? gmKey() : '';
+  narrator.speak(`clip:${stem}`, [String(text || '')], 0, { show: false, audio: [`${asset(base, rel)}${key ? `?key=${encodeURIComponent(key)}` : ''}`], who });
+}
+
 function sayRecorded(npcId, line) {
   const npc = idx.npcs.get(npcId);
   const i = line ? (npc?.lines || []).indexOf(line) : -1;
@@ -544,11 +562,11 @@ function doNow(d, scene) {
     if (ok) sayRecorded(d.npc, line);
     return ok;
   }
-  if (d.announce) { const a = idx.announcements.get(d.announce); return dispatch({ type: 'announce', title: a.title, text: a.text }); }
+  if (d.announce) { const a = idx.announcements.get(d.announce); const ok = dispatch({ type: 'announce', title: a.title, text: a.text }); if (ok) playClip(`announce-${a.id}`, a.text, '📣 The System'); return ok; }
   if (d.fight) { const ok = dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: d.fight, surprise: d.ambush ? 'crawlers' : null }); if (ok) { ui.tab = 'fight'; render(); } return ok; }
-  if (d.achievement) return dispatch({ type: 'award-achievement', crawlerIds: who(), achievementId: d.achievement });
+  if (d.achievement) { const ok = dispatch({ type: 'award-achievement', crawlerIds: who(), achievementId: d.achievement }); if (ok) playClip(`ach-${d.achievement}`, '', '📣 The System'); return ok; }
   if (d.loot) return who().map((cid) => dispatch({ type: 'give-loot', crawlerId: cid, lootBoxId: d.loot })).every(Boolean);
-  if (d.bossIntro) return dispatch({ type: 'boss-intro', monsterId: d.bossIntro });
+  if (d.bossIntro) { const ok = dispatch({ type: 'boss-intro', monsterId: d.bossIntro }); if (ok) playClip(`boss-${d.bossIntro}`, '', '👑 Boss'); return ok; }
   if (d.timer) return dispatch({ type: 'timer', minutes: Number(d.timer), label: d.label || 'Brain break' });
   if (d.rest) { const r = idx.rules.rests[d.rest]; return confirm(`${r.label}: everyone present rests ${r.hours} hour(s)?`) && dispatch({ type: 'rest', kind: d.rest }); }
   if (d.scene) { const ok = dispatch({ type: 'set-scene', sceneId: d.scene }); if (ok) { dispatch({ type: 'tv', mode: 'scene' }); ui.tab = 'scene'; window.scrollTo(0, 0); render(); } return ok; }
@@ -1332,6 +1350,8 @@ function autopilotTick() {
     if (!dispatch({ ...a, auto: true })) { autopilotOff(`Autopilot couldn’t carry on: “${lastRefusal}” (${m.why}).`); return; }
     if (a.type === 'table' && a.mode === 'npc' && a.line) sayRecorded(a.npcId, a.line);
     if ((a.type === 'nudge' || a.type === 'rest-decide') && a.npcId && a.line) sayRecorded(a.npcId, a.line);
+    // a card with a recorded clip: the System reads its message, a reward, the boss, a recap stinger
+    if (a.type === 'prompt' && a.clip) playClip(a.clip, a.text, a.tone === 'boss' ? '👑 Boss' : '📣 The System');
   }
   paintAutopilot();
   autopilotSoon(60);

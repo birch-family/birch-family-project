@@ -5,7 +5,7 @@ import { indexPack, validatePack } from '../src/pack.js';
 import { createGame, reduce } from '../src/state.js';
 import { nextMove } from '../src/autopilot.js';
 import { publicView } from '../src/view.js';
-import { chores, restDecision, restPace, describeRest, nudgeDue, pickNudge, readyState, clockWarnings, voters, REST_VOTE_MS, TAKEOVER_MS, NUDGE, READY_GRACE_MS } from '../src/group.js';
+import { chores, restDecision, restPace, describeRest, nudgeDue, pickNudge, readyState, clockWarnings, voters, REST_VOTE_MS, TAKEOVER_MS, NUDGE } from '../src/group.js';
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
@@ -159,15 +159,16 @@ test('the floor clock warns as it runs low', () => {
 });
 
 // ------------------------------------------------------------------ the card: Ready, and fixing an answer
-test('Ready: the card waits for every phone; autopilot moves on once half are ready and the rest had time', () => {
+test('Ready: the card waits for every phone while the table talks it over', () => {
   let s = run(party('closing-time'), [{ type: 'prompt', title: 'A door', text: 'It creaks.' }]);
   s = run(s, [{ type: 'continue', by: 'p1' }], 5000);
   assert.equal(s.prompt.continued, false);
   assert.deepEqual(readyState(s), { ready: ['rosa'], waiting: ['theo'], all: false, quorum: true });
   const ap = run(s, [{ type: 'autopilot', on: true }], 5000);
-  const m = nextMove(ap, idx, { now: 6000 });
-  assert.equal(m.acts[0].type, 'continue');
-  assert.equal(m.at, 5000 + READY_GRACE_MS, 'Theo gets a moment to catch up');
+  const m = nextMove(ap, idx, { now: 5000 + NUDGE.quietMs - 1 });
+  assert.equal(m.at, null, 'autopilot never moves a card on for the players');
+  assert.deepEqual(m.waitingOn, ['theo']);
+  assert.match(m.why, /A door.*Ready/);
   // the table (a device with no crawler) or the GM moves it on for everyone
   assert.equal(run(s, [{ type: 'continue', by: 'table-device' }]).prompt.continuedBy, 'table');
   s = run(s, [{ type: 'continue', by: 'p2' }]);

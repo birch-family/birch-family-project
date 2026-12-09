@@ -12,12 +12,15 @@ import { distance, center } from './board.js';
 import { startLog, logBug } from './log.js';
 import { createTour } from './tour.js';
 import { clockText } from './tutorial.js';
+import { myStatus, toneOf } from './status.js';
+import { attackLook, skillIcon, STAT_ICON } from './icons.js';
 
 startLog('play');
 
 const $ = (id) => document.getElementById(id);
 const mainEl = $('main');
 const topEl = $('top');
+const nowEl = $('now');
 const tabsEl = $('tabs');
 const me = deviceId();
 
@@ -31,6 +34,9 @@ let answerEdit = null; // the card whose answer this phone is fixing
 let seenAch = Number(localStorage.getItem('crawl-seen-ach') || 0);
 let rollSheet = null; // { id, pad, el, sent }
 let pendingMain = false;
+let pressing = false; // a finger is down on the screen: don't redraw under it (the tap would be lost)
+let scrollNext = null; // after picking an option: bring the next step (or Send) into view
+const answerPick = { id: null, ids: new Set() }; // ticks on the card's question, kept across redraws
 
 const net = connect({
   role: 'player',
@@ -67,6 +73,8 @@ function onFx(f) {
   if (f.kind === 'achievement' && f.crawlerIds.includes(c.id)) { pop('★ New achievement!', f.title, f.text + (f.reward ? ` · Reward: ${f.reward}` : '')); play('achievement'); buzz([80, 60, 160]); }
   else if (f.kind === 'loot-given' && f.crawlerId === c.id) { pop('🎁 Loot box!', f.box, 'Open it from your Gear tab.'); play('loot'); buzz([60, 40, 60]); }
   else if (f.kind === 'loot-open' && f.crawlerId === c.id) { pop(`🎁 ${f.box}`, f.items.map((x) => `${x.qty > 1 ? `${x.qty}× ` : ''}${x.name}`).join(', ') || 'Empty!', 'Added to your Gear.'); play('reveal'); }
+  else if (f.kind === 'damage' && f.attacker === c.name && f.targetId !== meT) { pop(`${attackLook(f.attack || {}).icon} Hit!`, `${f.name} −${f.amount}`, 'Watch the TV.'); play('hit'); buzz([40, 30, 40]); }
+  else if (f.kind === 'miss' && f.attacker === c.name) { pop('💨 Missed', `${f.target} got out of the way.`, ''); play('miss'); }
   else if ((f.kind === 'damage' || f.kind === 'down') && f.targetId === meT) { pop(f.kind === 'down' ? '☠ You are dying!' : `💥 −${f.amount}`, f.kind === 'down' ? `${f.rounds} round${f.rounds === 1 ? '' : 's'} for someone to heal you.` : 'Ouch.', '', true); hurtFlash(); play('hit'); buzz([200]); }
   else if (f.kind === 'dead' && f.targetId === meT) { pop('☠', 'You died.', 'Talk to the GM. Maybe there’s a way back.', true); hurtFlash(); }
   else if (f.kind === 'declare' && f.targetId === meT) { tab = 'turn'; pop('⚔️ Incoming!', `${f.attacker}: ${f.attack}`, 'Evade it or take it, on your Turn tab.', true); play('turn'); buzz([120, 60, 120]); render(); }
@@ -87,7 +95,7 @@ function onFx(f) {
   else if (f.kind === 'takeover-asked' && f.crawlerId === c.id) { tab = 'turn'; pop('📱 Another phone', `Someone wants to play ${f.name}`, 'Answer on your Turn tab.'); buzz([100, 50, 100]); render(); }
   else if (f.kind === 'gave' && f.toId === c.id) { pop('🤝 For you', f.item, `From ${f.from}. It’s in your Gear.`); play('loot'); }
   else if (f.kind === 'answer-changed') toast('✎ The answer to the card was changed');
-  else if (f.kind === 'autopilot') { pop(f.on ? '🤖 Autopilot' : '🧑 The GM is back', f.on ? 'The game runs itself' : 'A person is running the game now', f.on ? 'Cards show up on your Turn tab. Tap Continue when you’re ready.' : ''); }
+  else if (f.kind === 'autopilot') { pop(f.on ? '🤖 Autopilot' : '🧑 The GM is back', f.on ? 'The game runs itself' : 'A person is running the game now', f.on ? 'Cards show up on your Turn tab. Take your time: it waits until everyone taps ✓ I’m ready.' : ''); }
 }
 function hurtFlash() { document.body.classList.remove('flash-hurt'); void document.body.offsetWidth; document.body.classList.add('flash-hurt'); }
 const buzz = (p) => { try { navigator.vibrate?.(p); } catch { /* iPhone has no vibrate */ } };
@@ -112,12 +120,14 @@ function toast(text) {
 const render = scheduler(renderAll);
 
 function renderAll() {
+  if (pressing) { pendingMain = true; return; }
   $('dot').classList.toggle('online', online);
   const c = mine();
   renderTop(c);
   tabsEl.hidden = !c;
   if (c) renderTabs(c);
   renderRollSheet(c);
+  renderNow(c);
   const a = document.activeElement;
   if (a && mainEl.contains(a) && a.matches('textarea, input, select')) { pendingMain = true; return; }
   if (!view) { fill(mainEl, h('div', { class: 'empty' }, h('p', null, online ? 'Waiting for the Game Master to open the console…' : 'Connecting…'), btn('↻ Try again', () => location.reload()))); return; }
@@ -125,11 +135,41 @@ function renderAll() {
   if (tab === 'map' && !view.board) tab = 'turn';
   const screens = { turn: turnTab, map: mapTab, sheet: sheetTab, gear: gearTab, feed: feedTab };
   fill(mainEl, screens[tab](c));
+  if (scrollNext) {
+    const el = mainEl.querySelector(scrollNext);
+    scrollNext = null;
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
   // just joined: offer the tour (not while a roll is waiting for them)
   tour.offer(!!rollSheet || view.rolls.some((r) => r.crawlerId === c.id));
   tour.apply();
 }
 mainEl.addEventListener('focusout', () => setTimeout(() => { if (pendingMain) { pendingMain = false; renderAll(); } }, 0));
+// Taps: a redraw between finger-down and finger-up replaces the button, and the tap goes nowhere.
+// Hold redraws while a finger is down; catch up just after the tap's click has fired.
+let pressSafety = null;
+document.addEventListener('pointerdown', () => { pressing = true; clearTimeout(pressSafety); pressSafety = setTimeout(released, 4000); }, true);
+const released = () => {
+  if (!pressing) return;
+  pressing = false;
+  setTimeout(() => { if (!pressing && pendingMain) { pendingMain = false; renderAll(); } }, 150);
+};
+window.addEventListener('pointerup', released, true);
+window.addEventListener('pointercancel', released, true);
+
+/** The one line under the header: what's happening, and what (if anything) is on you. */
+let lastNow = '';
+function renderNow(c) {
+  const st = c && view ? myStatus(view, c) : null;
+  const key = st ? `${st.icon}${st.text}${st.hot}${tab}` : '';
+  if (key === lastNow) return;
+  lastNow = key;
+  nowEl.hidden = !st;
+  if (!st) return;
+  nowEl.className = `now-strip${st.hot ? ' hot' : ''}`;
+  fill(nowEl, h('span', { class: 'ico', 'aria-hidden': 'true' }, st.icon), h('span', null, st.text), st.tab && st.tab !== tab ? h('span', { class: 'go' }, 'Open ➜') : null);
+}
+nowEl.addEventListener('click', () => { const c = mine(); const st = c && myStatus(view, c); if (st?.tab && st.tab !== tab) { tab = st.tab; window.scrollTo(0, 0); renderAll(); } });
 
 function renderTop(c) {
   if (!c) {
@@ -141,7 +181,9 @@ function renderTop(c) {
     h('div', { class: 'who' }, h('b', null, c.name), h('div', { class: 'row' }, healthBar({ hp: c.hp, max: c.maxHp, label: 'Your health' }), manaPips(c.mana, c.maxMana), view.encounter ? actionPips(c.actions) : null)),
     btn('❓', () => tour.start(), { class: 'tour-btn', 'aria-label': 'Phone tour: how to play', title: 'How to play' }),
     h('span', { class: `status-dot${online ? ' online' : ''}`, id: 'dot', title: online ? 'Connected' : 'Reconnecting' }),
+    nowEl, // the "what's happening" line rides along under the header
   );
+  lastNow = '';
 }
 
 function renderTabs(c) {
@@ -318,31 +360,31 @@ function turnTab(c) {
   out.push(h('h2', { class: 'display', style: { fontSize: '1.8rem' } }, queued.length ? 'Anything else?' : 'What do you do?'));
   const foes = enc ? enc.monsters.filter((m) => !m.down) : [];
   out.push(h('div', { class: 'big-choice' },
-    btn([h('span', { 'aria-hidden': 'true' }, '⚔️'), 'Attack'], () => { builder = { ...builder, kind: 'attack', attack: null, targetId: null }; render(); }, { class: builder.kind === 'attack' ? 'on' : '', disabled: !foes.length || !c.attacks.length || !attackPhase, title: !foes.length ? 'Nothing to attack right now' : attackPhase ? '' : 'Attacks happen on your move' }),
-    btn([h('span', { 'aria-hidden': 'true' }, '🧪'), 'Use item'], () => { builder = { ...builder, kind: 'item', itemId: null, targetId: null }; render(); }, { class: builder.kind === 'item' ? 'on' : '', disabled: !c.inventory.length }),
+    btn([h('span', { 'aria-hidden': 'true' }, '⚔️'), 'Attack'], () => { builder = { ...builder, kind: 'attack', attack: null, targetId: null }; scrollNext = '.opt-list'; render(); }, { class: builder.kind === 'attack' ? 'on' : '', disabled: !foes.length || !c.attacks.length || !attackPhase, title: !foes.length ? 'Nothing to attack right now' : attackPhase ? '' : 'Attacks happen on your move' }),
+    btn([h('span', { 'aria-hidden': 'true' }, '🧪'), 'Use item'], () => { builder = { ...builder, kind: 'item', itemId: null, targetId: null }; scrollNext = '.opt-list'; render(); }, { class: builder.kind === 'item' ? 'on' : '', disabled: !c.inventory.length }),
     btn([h('span', { 'aria-hidden': 'true' }, '💬'), 'Other'], () => { builder = { ...builder, kind: 'other' }; render(); }, { class: builder.kind === 'other' ? 'on' : '' }),
   ));
   if ((!foes.length || !attackPhase) && builder.kind === 'attack') builder.kind = null;
 
   if (builder.kind === 'attack') {
-    out.push(h('div', { class: 'opt-list' }, h('b', null, '1. With what?'), c.attacks.map((a) => btn([h('span', { style: { flex: '1' } }, h('b', null, a.name), h('div', { class: 'muted small' }, `To hit ${prettyDice(a.toHit)} · Damage ${prettyDice(a.damage)}`))], () => { builder.attack = a.index; render(); }, { class: `opt${builder.attack === a.index ? ' chosen' : ''}`, 'aria-pressed': String(builder.attack === a.index) }))));
+    out.push(h('div', { class: 'opt-list' }, h('b', null, '1. With what?'), c.attacks.map((a) => btn([h('span', { class: 'opt-ico', 'aria-hidden': 'true' }, attackLook(a).icon), h('span', { style: { flex: '1' } }, h('b', null, a.name), h('div', { class: 'muted small' }, `To hit ${prettyDice(a.toHit)} · Damage ${prettyDice(a.damage)}`))], () => { builder.attack = a.index; scrollNext = builder.targetId ? '.send-btn' : '.opt-list.targets'; render(); }, { class: `opt${builder.attack === a.index ? ' chosen' : ''}`, 'aria-pressed': String(builder.attack === a.index) }))));
     if (builder.attack !== null) {
-      out.push(h('div', { class: 'opt-list' }, h('b', null, '2. At who?'), foes.map((m) => btn([portrait(view.assetBase, m.portrait, m.name), h('span', { style: { flex: '1' } }, h('b', null, m.name), h('div', null, healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` })))], () => { builder.targetId = m.id; render(); }, { class: `opt${builder.targetId === m.id ? ' chosen' : ''}`, 'aria-pressed': String(builder.targetId === m.id) }))));
+      out.push(h('div', { class: 'opt-list targets' }, h('b', null, '2. At who?'), foes.map((m) => btn([portrait(view.assetBase, m.portrait, m.name), h('span', { style: { flex: '1' } }, h('b', null, m.name), h('div', null, healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` })))], () => { builder.targetId = m.id; scrollNext = '.send-btn'; render(); }, { class: `opt${builder.targetId === m.id ? ' chosen' : ''}`, 'aria-pressed': String(builder.targetId === m.id) }))));
     }
     out.push(sendBtn(builder.attack !== null && builder.targetId, () => ({ kind: 'attack', attack: builder.attack, targetId: builder.targetId })));
   } else if (builder.kind === 'item') {
     const items = [...c.inventory].sort((a, b) => Number(b.usable) - Number(a.usable));
-    out.push(h('div', { class: 'opt-list' }, h('b', null, '1. Which item?'), items.map((it) => btn([h('span', { class: 'ico', style: { fontSize: '1.5rem' }, 'aria-hidden': 'true' }, it.icon || '•'), h('span', { style: { flex: '1' } }, h('b', null, `${it.name}${it.qty > 1 ? ` ×${it.qty}` : ''}`), h('div', { class: 'muted small' }, it.text))], () => { builder.itemId = it.itemId; render(); }, { class: `opt${builder.itemId === it.itemId ? ' chosen' : ''}`, 'aria-pressed': String(builder.itemId === it.itemId) }))));
+    out.push(h('div', { class: 'opt-list' }, h('b', null, '1. Which item?'), items.map((it) => btn([h('span', { class: 'ico', style: { fontSize: '1.5rem' }, 'aria-hidden': 'true' }, it.icon || '•'), h('span', { style: { flex: '1' } }, h('b', null, `${it.name}${it.qty > 1 ? ` ×${it.qty}` : ''}`), h('div', { class: 'muted small' }, it.text))], () => { builder.itemId = it.itemId; scrollNext = '.opt-list.targets'; render(); }, { class: `opt${builder.itemId === it.itemId ? ' chosen' : ''}`, 'aria-pressed': String(builder.itemId === it.itemId) }))));
     if (builder.itemId) {
       const allies = view.crawlers.filter((x) => !x.absent).map((x) => ({ id: `c:${x.id}`, name: x.id === c.id ? `${x.name} (me)` : x.name, portrait: x.portrait }));
       const targets = [{ id: null, name: 'No one in particular' }, ...allies, ...foes.map((m) => ({ id: m.id, name: m.name, portrait: m.portrait }))];
-      out.push(h('div', { class: 'opt-list' }, h('b', null, '2. On who?'), targets.map((t) => btn([t.id ? portrait(view.assetBase, t.portrait, t.name) : null, h('b', null, t.name)], () => { builder.targetId = t.id; render(); }, { class: `opt${builder.targetId === t.id ? ' chosen' : ''}`, 'aria-pressed': String(builder.targetId === t.id) }))));
+      out.push(h('div', { class: 'opt-list targets' }, h('b', null, '2. On who?'), targets.map((t) => btn([t.id ? portrait(view.assetBase, t.portrait, t.name) : null, h('b', null, t.name)], () => { builder.targetId = t.id; scrollNext = '.send-btn'; render(); }, { class: `opt${builder.targetId === t.id ? ' chosen' : ''}`, 'aria-pressed': String(builder.targetId === t.id) }))));
     }
     out.push(sendBtn(!!builder.itemId, () => ({ kind: 'item', itemId: builder.itemId, targetId: builder.targetId || undefined })));
   } else if (builder.kind === 'other') {
     const ta = h('textarea', { placeholder: 'I sneak behind the counter and grab the cash register…', 'aria-label': 'What you do', maxlength: '280', oninput: (e) => { builder.text = e.target.value; } }, builder.text);
     // what they'd roll for it (optional): one of their skills, or a plain stat
-    const choices = [['', 'Not sure / no roll needed'], ...c.skills.filter((k) => k.check !== null).map((k) => [`skill:${k.name}`, `${k.name} (d20${modText(k.check)})`]), ...c.stats.map((st) => [`stat:${st.key}`, `${STAT_NAMES[st.key]} (d20${modText(st.mod ?? 0)})`])];
+    const choices = [['', 'Not sure / no roll needed'], ...c.skills.filter((k) => k.check !== null).map((k) => [`skill:${k.name}`, `${skillIcon(k)} ${k.name} (d20${modText(k.check)})`]), ...c.stats.map((st) => [`stat:${st.key}`, `${STAT_ICON[st.key] || ''} ${STAT_NAMES[st.key]} (d20${modText(st.mod ?? 0)})`])];
     const sel = h('select', { 'aria-label': 'What you would roll for it', onchange: (e) => { builder.roll = e.target.value; } }, choices.map(([v, l]) => h('option', { value: v, selected: builder.roll === v }, l)));
     out.push(ta, h('label', { class: 'roll-pick' }, h('span', { class: 'small' }, '🎲 What would you roll for it? (optional)'), sel),
       sendBtn(true, () => ({ kind: 'other', text: ta.value, roll: rollChoice(builder.roll) })));
@@ -419,7 +461,7 @@ function sendBtn(ready, make) {
   return btn(view.encounter ? 'Send to GM ➜ (1 action)' : 'Send to GM ➜', () => {
     const action = make();
     send({ type: 'submit', crawlerId: mine().id, action }).then(() => { builder = { kind: null, attack: null, itemId: null, targetId: null, text: '', roll: '' }; play('ping'); }, () => {});
-  }, { class: 'primary', disabled: !ready, style: { minHeight: '56px', fontSize: '1.2rem' } });
+  }, { class: 'primary send-btn', disabled: !ready, style: { minHeight: '56px', fontSize: '1.2rem' } });
 }
 
 // ---------------- sheet
@@ -437,11 +479,11 @@ function sheetTab(c) {
       kv('Evade', prettyDice(c.evadeExpr)), kv('Armor (DR)', c.armor), kv('Mana', `${c.mana}/${c.maxMana}`),
       kv('Move', c.move), kv('Step', c.step), kv('AI Favor', `${c.favor} left`), kv('Size', c.size)),
     h('div', { class: 'card' }, h('h3', { class: 'display' }, 'Attacks'),
-      c.attacks.map((a) => h('div', { class: 'attack-row' }, h('div', null, h('b', null, a.name), a.effects ? h('div', { class: 'muted small' }, a.effects) : null), h('div', { style: { textAlign: 'right' } }, h('div', null, `Hit ${prettyDice(a.toHit)}`), h('div', { class: 'muted small' }, `Dmg ${prettyDice(a.damage)}`))))),
+      c.attacks.map((a) => h('div', { class: 'attack-row' }, h('div', null, h('b', null, `${attackLook(a).icon} ${a.name}`), a.effects ? h('div', { class: 'muted small' }, a.effects) : null), h('div', { style: { textAlign: 'right' } }, h('div', null, `Hit ${prettyDice(a.toHit)}`), h('div', { class: 'muted small' }, `Dmg ${prettyDice(a.damage)}`))))),
     c.skills.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, 'Skills'),
       h('p', { class: 'muted small' }, 'Your GM asks for a skill roll: d20 plus the number shown. No rank in it? Roll the stat with disadvantage.'),
       c.skills.map((k) => h('div', { class: 'skill-row' },
-        h('div', null, h('b', null, k.name), h('span', { class: 'muted small' }, ` rank ${k.rank}${k.stat ? ` · ${k.stat.toUpperCase()} ${modText(k.mod)}` : ''}${k.type ? ` · ${k.type}` : ''}`), k.notes ? h('div', { class: 'muted small' }, k.notes) : null),
+        h('div', null, h('b', null, `${skillIcon(k)} ${k.name}`), h('span', { class: 'muted small' }, ` rank ${k.rank}${k.stat ? ` · ${k.stat.toUpperCase()} ${modText(k.mod)}` : ''}${k.type ? ` · ${k.type}` : ''}`), k.notes ? h('div', { class: 'muted small' }, k.notes) : null),
         h('b', { class: 'skill-check' }, k.check === null ? '—' : `d20${modText(k.check)}`)))) : null,
     c.effects.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, 'Effects'), c.effects.map((e) => h('div', { class: 'feed-item' }, h('b', { class: `tag-${e.kind}` }, `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}${e.rounds !== null ? ` (${e.rounds})` : ''}`), e.text)), c.penalty ? h('p', { class: 'muted small' }, `Your rolls above already include ${c.penalty}.`) : null) : null,
     c.notes.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, 'About you'), c.notes.map((n) => h('details', null, h('summary', null, n.title), h('p', null, n.text)))) : null,
@@ -512,7 +554,7 @@ function renderRollSheet(c) {
     onSend: (values, physical) => send({ type: 'roll-result', rollId: want.id, values, physical }).then(() => { entry.sent = true; }),
   });
   const due = view.autopilot?.deadlines.find((d) => d.crawlerId === c.id && d.what === 'roll');
-  entry.el = h('div', { class: 'roll-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Roll the dice' }, h('div', { class: 'inner' }, h('h2', null, 'Roll!'), due ? h('p', { class: 'ap-line' }, countdownEl(due)) : null, entry.pad.el));
+  entry.el = h('div', { class: 'roll-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Roll the dice' }, h('div', { class: 'inner' }, h('h2', null, `${want.purpose === 'to-hit' || want.purpose === 'damage' ? attackLook({ name: want.label }).icon : want.purpose === 'evade' ? '🛡️' : skillIcon({ name: want.label })} Roll!`), due ? h('p', { class: 'ap-line' }, countdownEl(due)) : null, entry.pad.el));
   document.body.append(entry.el);
   rollSheet = entry;
   buzz([60, 40, 60]);
@@ -527,15 +569,17 @@ function closeRollSheet(entry) {
 /** The card autopilot (or the GM) put up: read it, answer its question, Continue. */
 function promptCard(c) {
   const p = view.prompt;
-  const out = [h('div', { class: 'muted small' }, '📣 The System'), h('h3', { class: 'display', style: { fontSize: '1.35rem', margin: '2px 0' } }, p.title)];
+  const tone = toneOf(p);
+  const out = [h('div', { class: 'muted small' }, `${tone.icon} ${tone.label}`), h('h3', { class: 'display', style: { fontSize: '1.35rem', margin: '2px 0' } }, p.title)];
   if (p.text) out.push(h('p', { class: 'prompt-text' }, p.text));
   if (p.question) {
     out.push(h('p', null, h('b', null, p.question)));
     const changing = answerEdit === p.id && p.changeable;
     if (!p.answer || changing) {
-      const chosen = new Set(changing ? p.answer.map((x) => x.id) : []);
+      if (answerPick.id !== `${p.id}:${changing}`) { answerPick.id = `${p.id}:${changing}`; answerPick.ids = new Set(changing ? p.answer.map((x) => x.id) : []); }
+      const chosen = answerPick.ids;
       const here = view.crawlers.filter((x) => !x.absent);
-      out.push(h('div', { class: 'check-list' }, here.map((x) => h('label', { class: 'check-opt' }, h('input', { type: 'checkbox', checked: chosen.has(x.id), onchange: (e) => (e.target.checked ? chosen.add(x.id) : chosen.delete(x.id)) }), h('span', null, x.id === c.id ? `${x.name} (me)` : x.name)))));
+      out.push(h('div', { class: 'check-list' }, here.map((x) => h('label', { class: 'check-opt' }, h('input', { type: 'checkbox', checked: chosen.has(x.id), onchange: (e) => { if (e.target.checked) chosen.add(x.id); else chosen.delete(x.id); e.target.blur(); } }), h('span', null, x.id === c.id ? `${x.name} (me)` : x.name)))));
       const answer = (ids) => { answerEdit = null; send({ type: 'answer', promptId: p.id, crawlerIds: ids, change: changing }).catch(() => {}); };
       out.push(h('div', { class: 'row' },
         btn(changing ? 'Fix the answer' : 'Send answer', () => answer([...chosen]), { class: 'primary' }),
@@ -555,7 +599,7 @@ function promptCard(c) {
     out.push(btn('✓ I’m ready', () => send({ type: 'continue', promptId: p.id }).catch(() => {}), { class: 'primary big-btn' }));
     if (p.ready?.length) out.push(h('p', { class: 'muted small' }, `Ready: ${p.ready.join(', ')}`));
   }
-  return h('div', { class: 'card prompt-card attn', role: 'region', 'aria-label': 'Message from the System' }, out);
+  return h('div', { class: `card prompt-card attn tone-${p.tone || 'system'}`, role: 'region', 'aria-label': tone.label }, out);
 }
 
 const DEADLINE_TEXT = { react: 'Autopilot takes the hit for you', roll: 'Autopilot rolls for you', act: 'The round moves on' };

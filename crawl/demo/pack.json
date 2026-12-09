@@ -701,7 +701,7 @@
           "tip": "Keep it short: a name, what they did before, one thing they carry.",
           "auto": {
             "title": "Who are you?",
-            "text": "Go around the table: each of you introduces your crawler. A name, what you did before the dungeon, one thing you carry. Tap Continue when everyone's done."
+            "text": "Go around the table: each of you introduces your crawler. A name, what you did before the dungeon, one thing you carry. Everyone taps ✓ I’m ready when you're done."
           }
         },
         {

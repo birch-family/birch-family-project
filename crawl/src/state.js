@@ -13,6 +13,7 @@ import { parseDice, scoreFaces, withMod, withAdvantage, doubleDice, hasD20 } fro
 import { gridOf, inBounds, cellKey, placeMany, tokenScale } from './board.js';
 import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER, encounterSize } from './rules.js';
 import { voters, readyState, restPace, clockWarnings, REST_VOTE_MS, REST_COOLDOWN_MS } from './group.js';
+import { STORY_KINDS } from './recap.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
 export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move', 'continue', 'answer',
@@ -205,7 +206,11 @@ export function reduce(prev, idx, action, now = Date.now()) {
   const fail = (error) => ({ state: prev, fx: [], error });
   const id = (prefix) => `${prefix}${(s.seq += 1)}`;
   const log = (text) => { s.log.push({ t: now, text }); if (s.log.length > MAX_LOG) s.log.splice(0, s.log.length - MAX_LOG); };
-  const emit = (e) => fx.push({ id: id('fx'), at: now, ...e });
+  const emit = (e) => {
+    fx.push({ id: id('fx'), at: now, ...e });
+    // what happened in the fight, round by round, for the recap cards (recap.js)
+    if (s.encounter && STORY_KINDS.has(e.kind)) s.encounter.story = [...(s.encounter.story || []), { round: s.encounter.round, ...e }].slice(-80);
+  };
   const crawlerDef = (cid) => idx.crawlers.get(cid);
   const live = (cid) => s.crawlers[cid];
   // A phone may only act for the crawler it has claimed.
@@ -365,7 +370,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (r.degree === 'crit' || r.degree === 'amazing') {
           giveEffect(inc.targetId, { name: `Advantage vs ${attacker?.name ?? 'that foe'}`, kind: 'buff', text: 'On your next attack against them.' }, { adv: 'adv', on: 'attack', vsId: inc.attackerId, once: true, endsOn: 'combat' });
         }
-        emit({ kind: 'evaded', targetId: inc.targetId, name: rollerName(r), attacker: attacker?.name ?? 'the attack', half: inc.area });
+        emit({ kind: 'evaded', targetId: inc.targetId, name: rollerName(r), attacker: attacker?.name ?? 'the attack', half: inc.area, attackerId: inc.attackerId, attack: { name: inc.attackName } });
       } else {
         inc.result = 'hit';
         inc.status = 'hit';
@@ -390,7 +395,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (r.degree === 'amazing') { expr = withMod(expr, floor()); note = ` (+${floor()})`; }
         requestRoll({ crawlerId: r.crawlerId, rollerName: r.rollerName, label: `${r.attack.name}: damage to ${target?.name ?? 'target'}${note}`, expr, purpose: 'damage', queueId: r.queueId, attackerId: r.attackerId, targetId: r.targetId, attack: r.attack });
       } else {
-        emit({ kind: 'miss', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId, degree: r.degree });
+        emit({ kind: 'miss', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId, degree: r.degree, attackerId: r.attackerId ?? null, attack: r.attack ? { name: r.attack.name, type: r.attack.type || null, effects: r.attack.effects || '' } : null });
         log(`${attacker?.name} missed ${target?.name} (${degreeName(r.degree, rules)})`);
         if (r.queueId) s.queue = s.queue.filter((x) => x.id !== r.queueId);
       }
@@ -576,7 +581,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         s.restVote = null;
         s.restCooldownUntil = now + REST_COOLDOWN_MS;
         const text = String(action.say || 'There’s no time for that. Keep moving.').slice(0, 400);
-        emit({ kind: 'rest-denied', text });
+        emit({ kind: 'rest-denied', text, npcId: action.npcId && idx.npcs.has(action.npcId) ? action.npcId : null });
         s.feed.push({ t: now, kind: 'announce', title: '😴 No rest', text });
         if (s.feed.length > 30) s.feed.shift();
         if (action.npcId && idx.npcs.has(action.npcId)) s.table = { mode: 'npc', npcId: action.npcId, line: String(action.line || '') };
@@ -876,7 +881,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         }
         dropTokens((t) => !!s.encounter.monsters[t]);
         const ended = s.encounter;
-        s.lastFight = { encounterId: ended.encounterId ?? null, sceneId: ended.sceneId, downs: ended.downs || [], bigHits: ended.bigHits || [], hurt: ended.hurt || [], rounds: Math.max(1, ended.round) };
+        s.lastFight = { encounterId: ended.encounterId ?? null, sceneId: ended.sceneId, downs: ended.downs || [], bigHits: ended.bigHits || [], hurt: ended.hurt || [], rounds: Math.max(1, ended.round), label: ended.label, story: ended.story || [] };
         s.encounter = null;
         s.table = { mode: 'idle', npcId: null, line: '' };
         s.queue = s.queue.filter((q) => q.status === 'pending' && q.action.kind === 'other');
@@ -1173,7 +1178,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const t = describeTarget(s, idx, targetId);
         if (!t) return fail('no such target');
         const res = setHp(targetId, t.hp - amount, r?.attackerId ?? null);
-        emit({ kind: 'damage', targetId, name: t.name, amount, attacker: r ? describeTarget(s, idx, r.attackerId)?.name : undefined });
+        emit({ kind: 'damage', targetId, name: t.name, amount, attacker: r ? describeTarget(s, idx, r.attackerId)?.name : undefined, attackerId: r?.attackerId ?? null, attack: r?.attack ? { name: r.attack.name, type: r.attack.type || null, effects: r.attack.effects || '' } : null });
         log(`${t.name} took ${amount} damage (${res.hp}/${t.maxHp})`);
         if (r) {
           r.decided = true;
@@ -1224,7 +1229,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
           title: String(action.title || 'The System').slice(0, 80), text: text.slice(0, 1200),
           question: action.question ? String(action.question).slice(0, 200) : null, multi: action.multi !== false,
           answer: null, answeredBy: null, rolled: false, awaitRolls: !!action.awaitRolls, results: [], continued: false, continuedBy: null,
-          awaitAfter: !!action.awaitAfter, after: false, hurt: [],
+          awaitAfter: !!action.awaitAfter, after: false, hurt: [], tone: action.tone ? String(action.tone).slice(0, 20) : null,
         };
         break;
       }
@@ -1239,7 +1244,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
       case 'prompt-clear': {
         // remember how the card went: later steps ask "who rigged it best?" or "who got hurt?"
         const p = s.prompt;
-        if (p && p.index !== null && p.index !== 'break') {
+        if (p && typeof p.index === 'number') {
           s.cards = [...s.cards.filter((c) => !(c.sceneId === p.sceneId && c.index === p.index)), { sceneId: p.sceneId, index: p.index, answer: p.answer, results: p.results, hurt: p.hurt || [] }].slice(-60);
         }
         s.prompt = null;
@@ -1277,7 +1282,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const p = s.prompt;
         if (!p?.question || (action.promptId && action.promptId !== p.id)) return fail('that question has gone');
         // a wrong answer can be fixed until the System acts on it (rolls asked for, or the card moved on)
-        const acted = p.rolled || p.continued || s.rolls.some((r) => r.promptId === p.id);
+        const acted = p.rolled || p.after || p.continued || s.rolls.some((r) => r.promptId === p.id);
         if (p.answer && (!action.change || acted)) return fail(`${p.answeredBy && crawlerDef(p.answeredBy) ? crawlerDef(p.answeredBy).name : 'Someone'} already answered`);
         const changed = !!p.answer;
         const ids = (Array.isArray(action.crawlerIds) ? action.crawlerIds : []).filter((cid) => live(cid) && !live(cid).absent);

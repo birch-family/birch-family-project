@@ -10,6 +10,7 @@ import { unlock } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { startLog, log } from './log.js';
 import { wordRanges, estimateChar } from './narration.js';
+import { roomStatus, toneOf } from './status.js';
 
 startLog('tv');
 
@@ -23,6 +24,7 @@ const clockEl = $('clock');
 const groupEl = $('group');
 const midEl = $('mid');
 const orderEl = $('order');
+const nowEl = $('now');
 const partyEl = $('party');
 const startEl = $('start');
 const boardEl = $('board');
@@ -164,7 +166,21 @@ const render = scheduler(() => {
   renderClock();
   renderCard();
   renderGroup();
+  renderNow(mode);
 });
+
+// One line over the party: what the game is waiting on right now (the same words as the phones).
+let lastNow = '';
+function renderNow(mode) {
+  const st = mode === 'lobby' ? null : roomStatus(view);
+  const key = st ? `${st.icon}${st.text}${st.hot}` : '';
+  if (key === lastNow) return;
+  lastNow = key;
+  nowEl.hidden = !st;
+  if (!st) return;
+  nowEl.classList.toggle('hot', st.hot);
+  fill(nowEl, h('span', { 'aria-hidden': 'true' }, st.icon), ' ', st.text);
+}
 
 // The System's card (autopilot's story steps): what to do, the question, everyone's rolls.
 const cardEl = $('card');
@@ -181,8 +197,13 @@ function renderCard() {
   cardEl.hidden = !show;
   if (!show) { fill(cardEl); return; }
   cardEl.classList.toggle('long', `${p.text} ${p.question || ''}`.length > 320);
+  cardEl.className = cardEl.className.replace(/\btone-\S+/g, '').trim();
+  cardEl.classList.add(`tone-${p.tone || 'system'}`);
+  const tone = toneOf(p);
+  const npc = p.tone === 'npc' ? view.table?.npc : null;
   fill(cardEl,
-    h('div', { class: 'kicker' }, '📣 The System'),
+    npc ? portrait(view.assetBase, npc.portrait, npc.name, 'portrait card-face') : null,
+    h('div', { class: 'kicker' }, `${tone.icon} ${tone.label}`),
     h('h2', null, p.title),
     p.text ? h('p', { class: 'text' }, p.text) : null,
     p.question ? h('p', { class: 'q' }, p.question, p.answer ? h('b', null, ` ${p.answer.map((x) => x.name).join(', ') || 'Nobody'}`) : null) : null,

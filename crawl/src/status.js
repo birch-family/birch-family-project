@@ -1,0 +1,91 @@
+// "What's happening now", in one line, from the public view: the TV and table show it for the
+// room, and each phone shows its own version ("Your move", "Tap Ready", "Waiting on Rosa").
+// Pure (no DOM), so it's tested and every screen says the same thing.
+//
+// roomStatus(view)       → { icon, text, hot }       for the TV and the table
+// myStatus(view, crawler) → { icon, text, hot, tab } for a phone (hot: it's on you; tab: where to look)
+
+const names = (list) => (list.length <= 1 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
+
+/** The kicker over a card, by its tone (autopilot sets it; the GM's own cards have none). */
+export const TONE = {
+  narrator: { icon: '📖', label: 'The story' },
+  npc: { icon: '💬', label: 'Someone’s talking' },
+  system: { icon: '📣', label: 'The System' },
+  reward: { icon: '🏆', label: 'Reward' },
+  recap: { icon: '⚔️', label: 'How it went' },
+  boss: { icon: '👑', label: 'Boss' },
+};
+export const toneOf = (p) => TONE[p?.tone] || TONE.system;
+
+function nameOf(view, cid) {
+  return view.crawlers.find((c) => c.id === cid)?.name ?? 'someone';
+}
+
+/** Crawlers who still have actions this round (on the field and able). */
+function stillToAct(view) {
+  return view.crawlers.filter((c) => !c.absent && !c.down && c.actions > 0);
+}
+
+export function roomStatus(view) {
+  if (!view) return null;
+  const enc = view.encounter;
+  const p = view.prompt;
+  const r = view.rest;
+  if (r?.resting) return { icon: '😴', text: `Resting: hour ${Math.min(r.resting.done + 1, r.resting.hours)} of ${r.resting.hours}`, hot: false };
+  if (r?.vote) return { icon: '😴', text: r.vote.status === 'gm' ? 'Everyone wants to rest. The GM is deciding…' : `Rest vote: ${r.vote.votes.filter((v) => !v.yes).map((v) => v.name).join(', ') || 'nobody'} still to vote`, hot: true };
+  const rolls = view.rolls || [];
+  if (rolls.length) return { icon: '🎲', text: `Waiting on ${names([...new Set(rolls.map((x) => nameOf(view, x.crawlerId)))])} to roll`, hot: true };
+  if (p && !p.continued) {
+    if (p.question && !p.answer) return { icon: '❓', text: `Answer on any phone: ${p.question}`, hot: true };
+    if (p.canContinue) return { icon: '✓', text: p.waiting?.length ? `Talk it over, then tap Ready · waiting on ${names(p.waiting)}` : 'Tap Ready on your phone', hot: false };
+    return { icon: '⏳', text: 'The System is working it out…', hot: false };
+  }
+  if (enc) {
+    if (enc.phase === 'act' || enc.phase === 'surprise') {
+      const left = stillToAct(view);
+      return left.length
+        ? { icon: '⚔️', text: `Your move: ${left.map((c) => `${c.name} (${c.actions})`).join(' · ')}`, hot: true }
+        : { icon: '⚔️', text: 'Everyone has acted', hot: false };
+    }
+    if (enc.phase === 'declare') return { icon: '👾', text: 'The monsters pick their targets…', hot: false };
+    if (enc.phase === 'react') {
+      const open = enc.attacks.filter((a) => a.status === 'declared' || a.retry);
+      return open.length
+        ? { icon: '🛡️', text: `${names([...new Set(open.map((a) => a.target))])}: Evade or take the hit`, hot: true }
+        : { icon: '🛡️', text: 'Dodging…', hot: false };
+    }
+    if (enc.phase === 'resolve') return { icon: '💥', text: 'The hits land…', hot: false };
+    if (enc.phase === 'cleanup') return { icon: '⏱️', text: 'End of the round', hot: false };
+  }
+  const queued = (view.queue || []).filter((q) => q.status !== 'done');
+  if (queued.length) return { icon: '⏳', text: `The GM is working out what ${names([...new Set(queued.map((q) => nameOf(view, q.crawlerId)))])} did`, hot: false };
+  return { icon: '🧭', text: 'Your call: talk it over, then say what you do on a phone (💬 Other)', hot: false };
+}
+
+export function myStatus(view, c) {
+  if (!view || !c) return null;
+  const enc = view.encounter;
+  const p = view.prompt;
+  const r = view.rest;
+  if (c.away) return { icon: '💤', text: 'You’ve stepped away. Tap “I’m back” when you are.', hot: true, tab: 'turn' };
+  if (c.down) return { icon: '☠️', text: c.dying ? `You’re dying: ${c.dying} round${c.dying === 1 ? '' : 's'} for a friend to heal you` : 'You’re down. Talk to the GM.', hot: true, tab: 'turn' };
+  if ((view.rolls || []).some((x) => x.crawlerId === c.id)) return { icon: '🎲', text: 'Roll! Your dice are waiting.', hot: true, tab: 'turn' };
+  if (r?.vote && r.vote.status === 'voting' && r.vote.votes.some((v) => v.id === c.id && !v.yes)) return { icon: '😴', text: 'Vote: does the party rest?', hot: true, tab: 'turn' };
+  if (r?.resting) return { icon: '😴', text: 'Resting…', hot: false, tab: 'turn' };
+  if (enc?.phase === 'react' && enc.attacks.some((a) => a.targetId === `c:${c.id}` && (a.status === 'declared' || a.retry))) return { icon: '🛡️', text: 'You’re being attacked! Evade or take it.', hot: true, tab: 'turn' };
+  if (p && !p.continued) {
+    if (p.question && !p.answer) return { icon: '❓', text: 'Answer the card’s question (anyone can)', hot: true, tab: 'turn' };
+    if (p.canContinue && !(p.readyIds || []).includes(c.id)) return { icon: '✓', text: 'Read the card, talk it over, then tap Ready', hot: true, tab: 'turn' };
+    if (p.canContinue) return { icon: '✓', text: p.waiting?.length ? `You’re ready · waiting on ${names(p.waiting)}` : 'Everyone’s ready', hot: false, tab: 'turn' };
+    return { icon: '⏳', text: 'The System is working it out…', hot: false, tab: 'turn' };
+  }
+  if (enc && (enc.phase === 'act' || enc.phase === 'surprise')) {
+    if (c.actions > 0) return { icon: '⚔️', text: `Your move: ${c.actions} action${c.actions === 1 ? '' : 's'}. Pick one below.`, hot: true, tab: 'turn' };
+    const left = stillToAct(view).filter((x) => x.id !== c.id);
+    return { icon: '⏳', text: left.length ? `Done for this round. Waiting on ${names(left.map((x) => x.name))}` : 'Done for this round', hot: false, tab: 'turn' };
+  }
+  if (enc) return roomStatus(view);
+  if ((view.queue || []).some((q) => q.crawlerId === c.id && q.status !== 'done')) return { icon: '⏳', text: 'The GM is working out what you did…', hot: false, tab: 'turn' };
+  return { icon: '🧭', text: 'Your call. Talk it over, then tell the GM what you do below.', hot: false, tab: 'turn' };
+}

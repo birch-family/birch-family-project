@@ -48,7 +48,7 @@ export function publicView(state, idx, pack) {
       penalty: pen,
       effects: live.effects.map(publicEffect),
       actions: live.actions,
-      attacks: (def.attacks || []).map((a, i) => ({ index: i, name: a.name, toHit: toHitExpr(idx, a, pen), damage: a.damage, effects: a.effects || '' })),
+      attacks: (def.attacks || []).map((a, i) => ({ index: i, name: a.name, toHit: toHitExpr(idx, a, pen), damage: a.damage, effects: a.effects || '', type: a.type || null, icon: a.icon || null })),
       skills: (def.skills || []).map((k) => {
         const mod = k.stat ? def.stats?.[k.stat]?.mod ?? 0 : 0;
         return { name: k.name, rank: k.rank, stat: k.stat || '', mod, check: k.stat ? k.rank + mod + pen : null, type: k.type || (k.stat ? '' : 'Passive'), notes: k.notes || '' };
@@ -222,6 +222,7 @@ function publicPrompt(state, idx) {
     id: p.id,
     title: p.title,
     text: p.text,
+    tone: p.tone || null,
     question: p.question,
     multi: p.multi,
     answer: p.answer ? p.answer.map((cid) => ({ id: cid, name: nameOf(cid) })) : null,

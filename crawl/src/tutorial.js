@@ -69,6 +69,7 @@ export function tourSteps(ctx = {}) {
         '💧 Mana dots: spells use them up.',
         `⚡ In a fight, action dots show how many of your ${actions} actions you have left this round.`,
         'The little dot on the right is green while your phone is connected.',
+        '👉 The line just under it always says what’s happening now. When it turns red, it’s on you (“Your move”, “Roll!”, “Tap Ready”). Tap it to jump there.',
       ],
     },
     {
@@ -183,7 +184,8 @@ export function tourSteps(ctx = {}) {
         ['🎲', 'Roll! pops up: roll on screen or with real dice.'],
         ['📣', 'A card is up: read it, then tap ✓ I’m ready.'],
         ['🎁', 'A dot on Gear: open your loot.'],
-        ['🗣️', ap ? 'Stuck? Ask the table. The TV says what autopilot is waiting for.' : 'Stuck? Ask the table, or the GM.'],
+        ['👉', 'Not sure what to do? Read the line under your health bar (and over the party on the TV).'],
+        ['🗣️', ap ? 'Stuck? Ask the table. Nothing moves on until everyone’s ready, so take your time.' : 'Stuck? Ask the table, or the GM.'],
       ],
       body: ['That’s it! You’re ready to crawl. Tap ❓ at the top any time to see this again.'],
     },

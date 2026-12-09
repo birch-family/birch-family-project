@@ -5,9 +5,9 @@
 //   restDecision(). A rest plays out an hour at a time on the floor clock, so it can be cut
 //   short by an ambush (the GM's, or one autopilot planned) or by a player getting up early.
 //   A short rest gives the hourly rate for the hours slept.
-// - Ready on cards. Each phone taps Ready. The card moves on when everyone is ready. Autopilot
-//   moves it on when at least half are ready and READY_GRACE_MS has passed. The table or the
-//   GM can always move it on.
+// - Ready on cards. Each phone taps Ready. The card moves on only when everyone is ready
+//   (autopilot never hurries a table that's still talking). The table or the GM can always
+//   move it on.
 // - Keeping the action moving. nudgeDue() spots a party that has gone quiet, keeps trying
 //   things that aren't the story ("Other" actions), or wants to rest where it can't. It picks the
 //   scene's own nudge (a System message or an NPC pushing them on), or a general one.
@@ -19,9 +19,8 @@ import { REST_ORDER } from './rules.js';
 export const REST_VOTE_MS = 90000; // a rest vote lapses if not everyone answers in time
 export const REST_COOLDOWN_MS = 120000; // after the GM says no, wait before asking again
 export const TAKEOVER_MS = 30000; // nobody answers on the other phone: the crawler is yours
-export const READY_GRACE_MS = 20000; // half the table is ready: autopilot moves on after this
 export const ANSWER_GRACE_MS = 8000; // time to fix a wrong answer before autopilot acts on it
-export const NUDGE = { quietMs: 4 * 60000, againMs: 3 * 60000, max: 3, wander: 3 };
+export const NUDGE = { quietMs: 8 * 60000, againMs: 5 * 60000, max: 3, wander: 3 };
 export const REST_DEFAULT = { allow: 'risky', chance: 0.25 };
 
 /** Crawlers who get a say: here tonight, on a phone, and not stepped away. */

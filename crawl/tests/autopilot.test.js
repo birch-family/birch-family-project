@@ -73,7 +73,8 @@ test('read-aloud: the narrator reads it when there is a voice, else it goes on a
   let s = run(party(), [{ type: 'beat', sceneId: 'closing-time', index: 0 }]);
   const spoken = nextMove(s, idx, { now: 2000, voice: true });
   assert.deepEqual(spoken.narrate, { sceneId: 'closing-time', paras: true });
-  assert.deepEqual(spoken.acts, [{ type: 'beat', sceneId: 'closing-time', index: 1 }]);
+  assert.equal(spoken.acts[0].type, 'prompt', 'the read-aloud stays on a card while it plays');
+  assert.equal(spoken.acts[0].tone, 'narrator');
   assert.match(nextMove(s, idx, { now: 2000, narrating: true }).why, /narrator is reading/);
   const silent = nextMove(s, idx, { now: 2000, voice: false });
   assert.equal(silent.acts[0].type, 'prompt');
@@ -157,7 +158,16 @@ test('a "who earned it" step asks the phones, and the first answer settles it', 
   assert.deepEqual(s.prompt.answer, ['theo'], 'only crawlers at the table');
   assert.match(reduce(s, idx, { type: 'answer', crawlerIds: ['rosa'], by: 'p2' }).error, /already answered/);
   m = nextMove(s, idx, { now: 9000 });
-  assert.deepEqual(m.acts, [{ type: 'award-achievement', achievementId: 'snack-attack', crawlerIds: ['theo'] }, { type: 'prompt-clear' }, { type: 'beat', sceneId: 'food-court', index: 3 }]);
+  assert.deepEqual(m.acts[0], { type: 'award-achievement', achievementId: 'snack-attack', crawlerIds: ['theo'] });
+  assert.equal(m.acts[1].type, 'prompt-set', 'the card now says who earned it');
+  assert.match(m.acts[1].reveal, /Earned by Theo/);
+  s = run(s, m.acts);
+  assert.match(reduce(s, idx, { type: 'answer', crawlerIds: ['rosa'], by: 'p2', change: true }).error, /already answered/, 'too late to change once it is given');
+  assert.equal(nextMove(s, idx, { now: 60000 }).at, null, 'everyone takes it in first');
+  s = run(s, [readyTap(s, s.prompt)]);
+  s = run(s, [readyTap(s, s.prompt)]);
+  m = nextMove(s, idx, { now: 60000 });
+  assert.deepEqual(m.acts, [{ type: 'prompt-clear' }, { type: 'beat', sceneId: 'food-court', index: 3 }]);
 });
 
 test('roll requests: skill, untrained stat at Disadvantage, plain stat check', () => {

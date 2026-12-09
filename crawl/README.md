@@ -66,21 +66,63 @@ says it is (each sentence, and each word where the voice reports it), so it neve
   System voice → Manage Voices… → English, a male voice marked Enhanced or Premium (for example
   Evan or Nathan). Reload the GM console and pick it.
 
+## Voices (recorded clips)
+
+Recorded clips make the game sound like more than one person. Each kind of line has its own voice:
+
+| Role | Default voice | Reads |
+|---|---|---|
+| 📖 Narrator | Algenib | scene Read aloud paragraphs |
+| 📣 System host | Laomedeia | announcements, achievements, loot, 🧭 nudge cards, refused rests |
+| ⚔️ Fight caller | Fenrir | short stingers: fight on, ambush, round over, fight over, crawler down |
+| 👑 Boss | Alnilam | the boss intro |
+| 💬 NPCs | one voice each from a pool | NPC lines (`npc-<id>-<n>`) |
+
+`node crawl/voices.mjs plan --content ../rpg-gamemaster` lists every clip and who reads it.
+`node crawl/voices.mjs record --content ../rpg-gamemaster` records the missing ones with Gemini
+text-to-speech (`--only narrator|system|fight|boss|npc|npc:<id>`, `--limit N`, `--force` to redo).
+It reads the API key from `~/.config/gemini-api/api-key.txt` or `GEMINI_API_KEY`; never put the key in
+either repo. The free tier allows only a few requests a day, so it records many lines in one request
+and splits the audio on the pauses, re-recording any clip whose length doesn't fit its text.
+
+Clips are named `<scene>-<n>`, `npc-<id>-<n>`, `announce-<id>`, `ach-<id>`, `loot-<id>`, `boss-<id>`,
+`nudge-<scene>-<n>` and `sys-*`, and live in the private content repo's `audio/` folder. They hold
+adventure text, so the script refuses to write them inside this public repo. Override the cast in the
+pack's `voices`. A clip plays only when nothing else is being read; lines without a clip show on
+screen silently (or in the Mac voice for Read aloud).
+
 ## Autopilot (playing without a GM)
 
 **🤖 Autopilot** at the top of the GM console lets the party play with nobody at the console. Leave
 the GM window open (it does the work), switch autopilot on, and the table takes it from there:
 
-- **Story steps** go on a System card on the TV, the table tablet and every phone. Read-aloud text is
-  spoken by the narrator (recorded clips when the content folder has them, else a Mac voice), or put
-  on the card; NPC lines with a recorded clip are played too. Rolls a step needs are sent to
-  the phones with the card, the card shows everyone's results, and **any phone or the table taps
-  Continue** to move on. Some cards ask a question ("Who crosses the bridge?"), answered on any phone.
+- **It goes at the table's pace.** Everything the players need to take in stays on a card on the TV,
+  the table tablet and every phone until **every phone taps ✓ I'm ready**: the read-aloud (also
+  spoken by the narrator when there's a recorded clip or a Mac voice), an NPC's line (with their face),
+  a System message, who earned an achievement or a loot box, the boss arriving, and how each fight went.
+  Autopilot never moves a card on by itself, so talk as long as you like. The GM, or **Move on for
+  everyone** on the table tablet, can still push it along. Cards are coloured by who's talking:
+  📖 the story, 💬 an NPC, 📣 the System, 🏆 a reward, ⚔️ a recap, 👑 a boss.
+- **Story steps** that need rolls send them to the phones with the card; the card shows everyone's
+  results. Some cards ask a question ("Who crosses the bridge?"), answered on any phone (and fixable
+  until the System acts on it).
+- **What's happening now** is one line on every screen: on the TV over the party, on the table
+  tablet at the top, and under each phone's header (in red when it's on you: "Your move: 2
+  actions", "You're being attacked! Evade or take it.", "Read the card, then tap Ready"). Tap it on a
+  phone to jump to the right tab.
 - **Rewards** that go to "whoever did it" are worked out from the fight (the killing blow, who was hit
   by what) or from an earlier card (who got hurt, the best roll). When it can't tell, it asks the phones.
 - **Fights:** it declares the mobs' attacks (a Boss once per crawler), rolls their damage, announces
-  results (leaving a few seconds for AI Favor and Intervene), and plays the encounter's own moments.
-- **Waiting:** a player has **30 seconds** to roll, Evade or act. Their phone counts down; then
+  results (leaving a few seconds for AI Favor and Intervene), and plays the encounter's own moments
+  (on a card, like the story). Every blow plays on the TV and table: the attacker, their weapon's
+  icon flying or swinging, and the target taking the damage (or a MISS / DODGED). **Each round ends
+  on a recap card**: who hit whom for how much, everyone's health (monsters by how they look, never
+  their numbers), and "Talk it over, then tap Ready" before the next round starts. When the last
+  monster drops, a "Fight over" card says who did the most damage and who took the hits.
+- **Icons:** every attack and skill gets one from its name (🗡️ swords, 🔨 clubs and fists, 🏹 bows,
+  ✨⚡🔥 magic, 💣 explosives, 🥷 stealth, 🔍 searching…), on the phone's attack list, sheet and
+  roll screen. An attack or skill with its own `"icon"` in the pack keeps it.
+- **Waiting:** a player has **30 seconds** to roll, Evade or act (cards never time out). Their phone counts down; then
   autopilot rolls for them, takes the hit for them, or moves the round on. Crawlers with no phone are
   handled at once.
 - **What it doesn't do:** judgement calls. A step with no player version in the pack is skipped
@@ -241,7 +283,11 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
     "goal": "What this scene is for", "breakMinutes": 10, "next": "scene-id",   // next: null = the last scene
     "beats": [{ "text": "Show the NPC", "tip": "…", "do": { "npc": "npc-id", "line": 0 }, "auto": { "text": "…" } }],
     "auto": { "skip": true },   // optional scene: autopilot passes over it
+    "rest": { "allow": "safe|risky|no", "chance": 0.5, "ambush": "encounter-id", "say": "…", "npc": "npc-id", "line": "…" },
+    "nudges": [{ "when": "quiet|wander|rest|any", "title": "🧭 It’s obvious that…", "text": "…", "npc": "npc-id", "line": "…" }],
     "tips": [{ "title": "GM Tip: …", "text": "…" }] }],
+  "voices": { "narrator": { "voice": "algenib", "style": "how to say it" }, "system": {…}, "fight": {…}, "boss": {…},
+    "npcs": { "npc-id": { "voice": "…", "style": "…" } } },
   "announcements": [{ "id", "title", "text" }],
   "achievements": [{ "id", "title", "text", "reward", "favor": 1, "lootBoxId": "box-id" }],   // favor and lootBoxId are given when awarded
   "lootBoxes": [{ "id", "name", "tier": "bronze", "items": [{ "itemId": "…", "qty": 1 }] }],
@@ -251,6 +297,17 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
   "reference": [{ "id", "title", "audience": "all|gm", "body": ["…"] }]
 }
 ```
+
+- `rest`: what happens when the players ask to rest in this scene. `safe` rests go through after
+  the vote (and the GM's OK if there is a GM); `risky` ones roll `chance` for the `ambush` fight;
+  `no` refuses with `say` (or the NPC's `line`). Leave it out and a rest is `risky` with a 25%
+  chance. Any rest is also refused mid-fight, when nobody needs it, or when it would burn more than
+  a quarter of the floor's remaining hours.
+- `nudges`: what the table hears when the players stall. `quiet` fires when a card has waited
+  8 minutes with nobody touching anything, `wander` after three "Other" actions that don't move the
+  story, `rest` when a rest is refused, `any` for all three. At most three per scene, five minutes apart. Each is a 🧭 card
+  (`title`, `text`) or an NPC push (`npc` with a `line`).
+- `voices`: who reads which clip in `voices.mjs` (see **Voices**). Missing roles use the defaults.
 
 A crawler's check is `d20 + statMod + rank` against a Difficulty: a monster's `evade` number for an
 attack, or 10 + Floor for a stat check (the GM picks Stat / Skill / Opposed when asking for a roll).

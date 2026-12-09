@@ -22,10 +22,13 @@ import { degreeOf, isSuccess, difficultyFor, phaseName } from './rules.js';
 import { parseDice, rollDice, hasD20, withMod, secureRandomInt } from './dice.js';
 import { gridOf, distance } from './board.js';
 import { STAT_NAMES } from './pack.js';
-import { readyState, canMoveOn, restDecision, nudgeDue, READY_GRACE_MS, ANSWER_GRACE_MS } from './group.js';
+import { readyState, restDecision, nudgeDue, ANSWER_GRACE_MS } from './group.js';
+import { roundRecap, fightRecap, momentCard } from './recap.js';
 
 export const AUTOPILOT_WAIT = 30000;
-export const PACE = { quick: 900, step: 1800, read: 2500, perChar: 45, announce: 4000, boss: 9000, decide: 2500, favor: 9000, help: 9000 };
+// Slow on purpose: a table wants to watch each roll land and talk it over. Anything the players
+// need to take in (a story card, a reward, a round's recap) also waits for every phone's Ready.
+export const PACE = { quick: 1600, step: 2800, read: 3500, perChar: 50, announce: 5000, boss: 9000, decide: 3500, favor: 12000, help: 12000, land: 2200 };
 const D20_PURPOSES = new Set(['check', 'to-hit', 'evade']);
 
 const presentOf = (state) => Object.entries(state.crawlers).filter(([, c]) => !c.absent);
@@ -110,7 +113,7 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
       const mid = duringFight(state, idx, { t0, now, act, hold, present, voice, rng });
       if (mid) return mid;
     }
-    const move = fightMove(state, idx, { t0, now, wait, rng, busy, act, waits, present });
+    const move = fightMove(state, idx, { t0, now, wait, rng, busy, act, hold, waits, present });
     if (move) return move;
     return earliest() || hold('Waiting on the players');
   }
@@ -142,7 +145,7 @@ function duringFight(state, idx, ctx) {
 }
 
 // ------------------------------------------------------------------ fights
-function fightMove(state, idx, { t0, wait, rng, busy, act, waits, present }) {
+function fightMove(state, idx, { t0, wait, rng, busy, act, hold, waits, present }) {
   const enc = state.encounter;
   const name = (cid) => idx.crawlers.get(cid)?.name ?? cid;
   const standing = present.filter(([, c]) => c.hp > 0);
@@ -158,11 +161,23 @@ function fightMove(state, idx, { t0, wait, rng, busy, act, waits, present }) {
     if (/:r\d+$/.test(it.key) && played.has(it.key.replace(/:r\d+$/, ''))) continue;
     // tick first: the prompt's own action may end the fight
     const acts = [{ type: 'fight-tick', key: it.key }];
-    if (it.say) acts.push({ type: 'announce', title: it.sayTitle || '', text: it.say });
+    // what the adventure says mid-fight stays on a card until everyone has read it
+    if (it.say) acts.push(anyPhone(present) ? { type: 'prompt', sceneId: enc.sceneId, index: `say:${it.key}`, title: it.sayTitle || 'The System', text: it.say, tone: 'system' } : { type: 'announce', title: it.sayTitle || '', text: it.say });
     if (it.do) acts.push(...doActions(it.do, state, idx, { sceneId: enc.sceneId, ids: it.do.targetId?.startsWith('c:') ? [it.do.targetId.slice(2)] : null }));
     return act(acts, PACE.step, it.do?.endFight ? 'The fight is over' : 'Playing the adventure’s fight moment');
   }
-  if (Object.keys(enc.monsters).length && !mobs.length && !busy) return act({ type: 'encounter-end' }, PACE.read, 'Every mob is down: ending the fight');
+  if (Object.keys(enc.monsters).length && !mobs.length && !busy) {
+    // the fight's over: a card with how it went, for everyone to take in before the story moves on
+    const r = fightRecap(state, idx);
+    return act([{ type: 'encounter-end' }, ...(r && anyPhone(present) ? [{ type: 'prompt', sceneId: enc.sceneId, index: 'fight-over', title: r.title, text: r.text, tone: r.tone, clip: r.clip }] : [])], PACE.read, 'Every mob is down: ending the fight');
+  }
+  // a card from the fight (a round's recap, something the adventure says) stays until every
+  // phone is ready; after a recap, the next round starts
+  const p = state.prompt;
+  if (p && typeof p.index === 'string' && p.index !== 'break') {
+    if (!p.continued) return hold(`“${p.title}”: waiting for everyone to tap Ready`, readyState(state, p).waiting);
+    return act([{ type: 'prompt-clear' }, ...(p.index.startsWith('recap:') ? [{ type: 'phase-next' }] : [])], PACE.quick, p.index.startsWith('recap:') ? `Round ${enc.round + 1}` : 'On with the fight');
+  }
 
   switch (enc.phase) {
     case 'surprise':
@@ -188,7 +203,7 @@ function fightMove(state, idx, { t0, wait, rng, busy, act, waits, present }) {
         const targets = chooseTargets(state, idx, m, mine.map((a) => a.targetId), rng);
         if (!targets.length) continue;
         const targetIds = atk.area ? targets.all : [targets[0]];
-        return act({ type: 'declare', attackerId: m.id, attack: ai, targetIds, adv: null }, PACE.quick, `${m.name}: ${atk.name} → ${targetIds.map((t) => name(t.slice(2))).join(', ')}`);
+        return act({ type: 'declare', attackerId: m.id, attack: ai, targetIds, adv: null }, PACE.land, `${m.name}: ${atk.name} → ${targetIds.map((t) => name(t.slice(2))).join(', ')}`);
       }
       return act({ type: 'phase-next' }, PACE.step, 'Every mob has its attack');
     }
@@ -209,7 +224,7 @@ function fightMove(state, idx, { t0, wait, rng, busy, act, waits, present }) {
     }
     case 'resolve': {
       const hit = enc.attacks.find((a) => a.status === 'hit');
-      if (hit) return act({ type: 'mob-damage', incomingId: hit.id }, PACE.quick, `${hit.attackName}: rolling damage`);
+      if (hit) return act({ type: 'mob-damage', incomingId: hit.id }, PACE.land, `${hit.attackName}: rolling damage`);
       if (busy || enc.attacks.some((a) => a.status === 'rolling')) return null;
       return act({ type: 'phase-next' }, PACE.step, 'All damage is in');
     }
@@ -223,6 +238,9 @@ function fightMove(state, idx, { t0, wait, rng, busy, act, waits, present }) {
         }
       }
       if (busy) return null;
+      // end of the round: what happened, on the TV and phones, until everyone's ready for the next
+      const r = anyPhone(present) && roundRecap(state, idx, enc.round);
+      if (r) return act({ type: 'prompt', sceneId: enc.sceneId, index: `recap:${enc.round}`, title: r.title, text: r.text, tone: r.tone, clip: r.clip }, PACE.land, 'Round recap');
       return act({ type: 'phase-next' }, PACE.step, `Round ${enc.round + 1}`);
     }
     default:
@@ -338,13 +356,15 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   const phones = present.filter(([, c]) => c.claimedBy).map(([cid]) => cid);
   const everyone = present.map(([cid]) => cid);
   const name = (cid) => idx.crawlers.get(cid)?.name ?? cid;
-  // Ready on the card: once at least half the phones are, the rest get READY_GRACE_MS to catch up
+  // Every phone taps Ready before a card moves on: nobody gets left behind mid-conversation.
   const rs = p ? readyState(state, p) : null;
-  if (p && canMoveOn(state, p) && rs.quorum && !rs.all) {
-    const first = Math.min(...rs.ready.map((cid) => p.ready[cid]));
-    return { acts: [{ type: 'continue', promptId: p.id }], at: Math.max(t0 + PACE.quick, first + READY_GRACE_MS), why: `${rs.ready.length} of ${rs.ready.length + rs.waiting.length} ready: moving on soon`, waitingOn: rs.waiting };
-  }
   const notReady = rs ? rs.waiting : phones;
+  // a card that isn't one of this scene's steps (how a fight went, or one the GM put up): it stays
+  // until everyone's ready, then clears
+  if (p && p.index !== 'break' && (p.index === null || typeof p.index === 'string')) {
+    if (!p.continued) return hold(`“${p.title}”: waiting for everyone to tap Ready`, notReady);
+    return act({ type: 'prompt-clear' }, PACE.quick, 'On we go');
+  }
   // after a phone answers a question, a few seconds for someone to fix a wrong answer
   const grace = p?.answeredBy && p.answeredBy !== 'gm' && phones.length > 1 ? ANSWER_GRACE_MS : PACE.quick;
 
@@ -352,15 +372,15 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   if (p && p.sceneId === scene.id && p.index === 'break') {
     const go = [{ type: 'prompt-clear' }, { type: 'timer', clear: true }, ...(next ? [{ type: 'set-scene', sceneId: next.id }, { type: 'tv', mode: 'scene' }] : [])];
     if (p.continued) return act(go, PACE.quick, next ? `On to ${next.title}` : 'Break over');
-    const ends = state.timer?.endsAt;
-    return ends ? { acts: go, at: Math.max(ends, t0 + PACE.quick), why: 'Brain break (Continue on a phone ends it early)', waitingOn: phones } : hold('Brain break: waiting for Continue', notReady);
+    // the timer is a guide: the break ends when everyone's back and taps Ready, not when it runs out
+    return hold(state.timer?.endsAt > t0 ? 'Brain break (it ends when everyone taps Ready)' : 'Brain break is over: waiting for everyone to tap Ready', notReady);
   }
   if (!g?.current) {
     if (!next) return hold('The end of the adventure 🎉');
     if (g.breakMinutes) {
       return act([
         { type: 'timer', minutes: g.breakMinutes, label: 'Brain break' },
-        { type: 'prompt', sceneId: scene.id, index: 'break', title: 'Brain break', text: `${g.breakMinutes} minutes. Stretch, grab a snack, heal up and check your gear. Next: ${next.title}. Tap Continue when everyone's back.` },
+        { type: 'prompt', sceneId: scene.id, index: 'break', title: 'Brain break', text: `${g.breakMinutes} minutes. Stretch, grab a snack, heal up and check your gear. Next: ${next.title}. Everyone taps ✓ I’m ready when they’re back.` },
       ], PACE.step, `${scene.title} is done: ${g.breakMinutes}-minute break`);
     }
     return act([{ type: 'set-scene', sceneId: next.id }, { type: 'tv', mode: 'scene' }], PACE.step, `On to ${next.title}`);
@@ -370,7 +390,7 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   const beat = scene.beats[i];
   const { auto, d } = resolveBeat(state, idx, scene.id, beat);
   const tick = { type: 'beat', sceneId: scene.id, index: i };
-  const at = lingerAfter(state, idx, scene, i, t0);
+  const at = lingerAfter(state, idx, scene, i, t0, anyPhone(present));
   const mine = p && p.sceneId === scene.id && p.index === i;
   const step = `Step ${i + 1} of ${g.count}`;
   const card = (extra = {}) => ({ type: 'prompt', sceneId: scene.id, index: i, title: auto.title || scene.title, text: auto.text || '', question: auto.ask || null, awaitRolls: !!auto.roll, awaitAfter: !!(auto.damage || auto.reveal || auto.showScore), ...extra });
@@ -380,21 +400,37 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   if (auto.skip) return act(tick, PACE.quick, `${step}: GM housekeeping, skipped`);
   if (d?.narrate) {
     const paras = Array.isArray(d.narrate) ? d.narrate.map((n) => scene.readAloud?.[n]).filter(Boolean) : scene.readAloud || [];
-    if (voice && paras.length) return { narrate: { sceneId: scene.id, paras: d.narrate }, acts: [tick], at, why: `${step}: reading aloud` };
-    // no narrator voice here: the read-aloud goes on the card for the table to read
-    if (!mine) return timed([card({ title: scene.title, text: paras.join('\n\n') || auto.text || '', question: null, awaitRolls: false, awaitAfter: false })], `${step}: read-aloud card`);
+    // the read-aloud goes on the card (with the narrator's voice, if there is one) for everyone to take in
+    const readCard = card({ title: scene.title, text: paras.join('\n\n') || auto.text || '', question: null, awaitRolls: false, awaitAfter: false, tone: 'narrator' });
+    if (!mine && voice && paras.length) return { narrate: { sceneId: scene.id, paras: d.narrate }, acts: [readCard], at, why: `${step}: reading aloud` };
+    if (!mine) return timed([readCard], `${step}: read-aloud card`);
     return p.continued ? done() : hold('Waiting for the table to be ready', notReady);
   }
   if (d && (d.pick && (d.achievement || d.loot))) {
     const known = whoEarned(auto.who, state, idx);
     const reward = d.achievement ? idx.achievements.get(d.achievement)?.title : idx.lootBoxes.get(d.loot)?.name;
-    if (known) return timed([...doActions({ ...d, pick: false }, state, idx, { sceneId: scene.id, ids: known }), tick], `${step}: ${reward} → ${known.map(name).join(', ') || 'nobody'}`);
+    if (known) {
+      if (mine) return p.continued ? done() : hold('Waiting for everyone to tap Ready', notReady);
+      const m = momentCard(d, state, idx, known);
+      const acts = doActions({ ...d, pick: false }, state, idx, { sceneId: scene.id, ids: known });
+      return timed(m && anyPhone(present) ? [...acts, card({ title: m.title, text: m.text, question: null, awaitRolls: false, awaitAfter: false, tone: m.tone, clip: m.clip })] : [...acts, tick], `${step}: ${reward} → ${known.map(name).join(', ') || 'nobody'}`);
+    }
     if (!mine) return timed([card({ title: reward || scene.title, question: auto.ask || `Who earned ${reward}?`, awaitRolls: false, awaitAfter: false })], `${step}: asking who earned ${reward}`);
     if (!p.answer) return hold(`Waiting for a phone to say who earned ${reward}`, phones);
-    return act([...doActions({ ...d, pick: false }, state, idx, { sceneId: scene.id, ids: p.answer }), { type: 'prompt-clear' }, tick], grace, `${step}: ${reward}`);
+    if (!p.after) {
+      // the reward goes out, and the card says who got it; then everyone taps Ready
+      const m = momentCard(d, state, idx, p.answer);
+      return act([...doActions({ ...d, pick: false }, state, idx, { sceneId: scene.id, ids: p.answer }), { type: 'prompt-set', after: true, reveal: m ? `${m.title}\n${m.text}` : '' }], grace, `${step}: ${reward}`);
+    }
+    return p.continued ? done() : hold('Waiting for everyone to tap Ready', notReady);
   }
   const pre = d ? doActions(d, state, idx, { sceneId: scene.id, ids: null }) : [];
   if (!auto.text && !auto.roll && !auto.ask) {
+    // something the table sees or hears (an NPC, a System message, a reward, the boss): it stays
+    // on a card until everyone's ready, so nobody misses it
+    if (mine) return p.continued ? done() : hold('Waiting for everyone to tap Ready', notReady);
+    const m = d && anyPhone(present) ? momentCard(d, state, idx, d.achievement || d.loot ? present.map(([cid]) => cid) : null) : null;
+    if (m) return timed([...pre, card({ title: m.title, text: m.text, question: null, awaitRolls: false, awaitAfter: false, tone: m.tone, clip: m.clip })], `${step}: ${shortDo(d, idx)}`);
     if (d) return timed([...pre, tick], `${step}: ${shortDo(d, idx)}`);
     return act(tick, PACE.quick, `${step}: a GM-only step with no autopilot version, skipped`);
   }
@@ -448,11 +484,13 @@ function afterRolls(state, idx, sceneId, auto, p) {
 }
 
 /** How long the table needs with the last step before the next one starts. */
-function lingerAfter(state, idx, scene, i, t0) {
+function lingerAfter(state, idx, scene, i, t0, carded = false) {
   const prev = i > 0 ? scene.beats[i - 1] : null;
   const d = prev?.do;
   if (!d) return t0 + PACE.step;
   if (d.timer && state.timer?.endsAt) return Math.max(t0 + PACE.step, state.timer.endsAt);
+  // with phones at the table, the last step sat on a card until everyone was ready: a breath, then on
+  if (carded && !d.bossIntro) return t0 + PACE.step;
   if (d.npc) {
     const line = d.line !== undefined ? (typeof d.line === 'number' ? idx.npcs.get(d.npc)?.lines?.[d.line] : d.line) : '';
     return t0 + PACE.read + PACE.perChar * String(line || '').length;
@@ -607,4 +645,5 @@ export function handoffNote(state, idx) {
   return { lines, recent: state.log.slice(-6).map((l) => l.text) };
 }
 
+const anyPhone = (present) => present.some(([, c]) => onPhone(c));
 const list = (names) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
