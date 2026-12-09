@@ -505,7 +505,10 @@
       "icon": "🥤",
       "usable": true,
       "rarity": "common",
-      "text": "Heals 1d6+2. Tastes like kale and regret."
+      "text": "Heals 2 health slots. Tastes like kale and regret.",
+      "use": {
+        "healSlots": 2
+      }
     },
     {
       "id": "smoke-bomb",
@@ -695,7 +698,11 @@
         },
         {
           "text": "Each player introduces their crawler in a sentence or two.",
-          "tip": "Keep it short: a name, what they did before, one thing they carry."
+          "tip": "Keep it short: a name, what they did before, one thing they carry.",
+          "auto": {
+            "title": "Who are you?",
+            "text": "Go around the table: each of you introduces your crawler. A name, what you did before the dungeon, one thing you carry. Tap Continue when everyone's done."
+          }
         },
         {
           "text": "Send the welcome message to the TV.",
@@ -704,7 +711,17 @@
           }
         },
         {
-          "text": "Point everyone toward the food court."
+          "text": "Point everyone toward the food court.",
+          "auto": {
+            "title": "Which way?",
+            "text": "The food court is that way. Before you go, everyone takes a look around: roll Perception. (No Perception? Roll your INT at Disadvantage.)",
+            "roll": {
+              "skill": "Perception",
+              "stat": "int",
+              "difficulty": "skill",
+              "who": "each"
+            }
+          }
         }
       ],
       "tips": [
@@ -751,7 +768,9 @@
               "do": {
                 "achievement": "first-blood",
                 "on": "killer"
-              }
+              },
+              "say": "First goblin down! It drops a pretzel on {killer}.",
+              "sayTitle": "Pretzel!"
             },
             {
               "when": {
@@ -859,7 +878,14 @@
           "tip": "No one saw it coming: the mobs act first."
         },
         {
-          "text": "Give First Blood to whoever landed the first hit."
+          "text": "Anyone who ate something off the floor gets Snack Attack.",
+          "do": {
+            "achievement": "snack-attack",
+            "pick": true
+          },
+          "auto": {
+            "ask": "Did anyone eat something off the food court floor? Tick them."
+          }
         },
         {
           "text": "Everyone who survived gets a snack box.",
@@ -918,6 +944,18 @@
           "text": "Start the boss fight.",
           "do": {
             "fight": "king"
+          }
+        },
+        {
+          "text": "Whoever brought the Escalator King down gets Floor Boss Slayer.",
+          "do": {
+            "achievement": "boss-slayer",
+            "pick": true
+          },
+          "auto": {
+            "who": {
+              "killed": "escalator-king"
+            }
           }
         },
         {

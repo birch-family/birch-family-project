@@ -57,6 +57,7 @@ function onFx(f) {
   else if (f.kind === 'move-accepted' && f.crawlerId === c.id) { toast('✓ The GM moved you.'); buzz([40]); }
   else if (f.kind === 'move-declined' && f.crawlerId === c.id) { toast('✗ The GM said no to that move.'); }
   else if (f.kind === 'roll-request' && f.crawlerId === c.id) { play('ping'); buzz([60]); }
+  else if (f.kind === 'autopilot') { pop(f.on ? '🤖 Autopilot' : '🧑 The GM is back', f.on ? 'The game runs itself' : 'A person is running the game now', f.on ? 'Cards show up on your Turn tab. Tap Continue when you’re ready.' : ''); }
 }
 function hurtFlash() { document.body.classList.remove('flash-hurt'); void document.body.offsetWidth; document.body.classList.add('flash-hurt'); }
 const buzz = (p) => { try { navigator.vibrate?.(p); } catch { /* iPhone has no vibrate */ } };
@@ -193,7 +194,9 @@ const helpable = (c) => view.openRolls.filter((r) => r.window && r.crawlerId !==
 /** Something on the Turn tab is waiting for this player. */
 function needsMe(c) {
   const enc = view.encounter;
-  return myAttacks(c).some(canReact)
+  const p = view.prompt;
+  return (!!p && ((p.question && !p.answer) || p.canContinue))
+    || myAttacks(c).some(canReact)
     || view.openRolls.some((r) => r.crawlerId === c.id && r.canFavor && c.favor > 0)
     || (helpable(c).length > 0 && (!enc || c.actions > 0))
     || (!!enc && (enc.phase === 'act' || enc.phase === 'surprise') && c.actions > 0 && !c.down);
@@ -211,6 +214,9 @@ const PHASE_TEXT = {
 function turnTab(c) {
   const enc = view.encounter;
   const out = [];
+  if (view.prompt) out.push(promptCard(c));
+  const due = myDeadline(c);
+  if (due) out.push(h('p', { class: 'ap-line' }, countdownEl(due)));
   if (enc) {
     const [title, sub] = PHASE_TEXT[enc.phase] || [enc.phaseName, ''];
     const hot = enc.phase === 'act' || enc.phase === 'surprise' || (enc.phase === 'react' && myAttacks(c).some(canReact));
@@ -389,7 +395,8 @@ function renderRollSheet(c) {
     expr: want.expr,
     onSend: (values, physical) => send({ type: 'roll-result', rollId: want.id, values, physical }).then(() => { entry.sent = true; }),
   });
-  entry.el = h('div', { class: 'roll-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Roll the dice' }, h('div', { class: 'inner' }, h('h2', null, 'Roll!'), entry.pad.el));
+  const due = view.autopilot?.deadlines.find((d) => d.crawlerId === c.id && d.what === 'roll');
+  entry.el = h('div', { class: 'roll-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Roll the dice' }, h('div', { class: 'inner' }, h('h2', null, 'Roll!'), due ? h('p', { class: 'ap-line' }, countdownEl(due)) : null, entry.pad.el));
   document.body.append(entry.el);
   rollSheet = entry;
   buzz([60, 40, 60]);
@@ -399,6 +406,45 @@ function closeRollSheet(entry) {
   entry.el.remove();
   if (rollSheet === entry) { rollSheet = null; render(); }
 }
+
+// ---------------- autopilot: its cards, and how long it waits for you
+/** The card autopilot (or the GM) put up: read it, answer its question, Continue. */
+function promptCard(c) {
+  const p = view.prompt;
+  const out = [h('div', { class: 'muted small' }, '📣 The System'), h('h3', { class: 'display', style: { fontSize: '1.35rem', margin: '2px 0' } }, p.title)];
+  if (p.text) out.push(h('p', { class: 'prompt-text' }, p.text));
+  if (p.question) {
+    out.push(h('p', null, h('b', null, p.question)));
+    if (!p.answer) {
+      const chosen = new Set();
+      const here = view.crawlers.filter((x) => !x.absent);
+      out.push(h('div', { class: 'check-list' }, here.map((x) => h('label', { class: 'check-opt' }, h('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? chosen.add(x.id) : chosen.delete(x.id)) }), h('span', null, x.id === c.id ? `${x.name} (me)` : x.name)))));
+      out.push(h('div', { class: 'row' },
+        btn('Send answer', () => send({ type: 'answer', promptId: p.id, crawlerIds: [...chosen] }).catch(() => {}), { class: 'primary' }),
+        btn('Nobody', () => send({ type: 'answer', promptId: p.id, crawlerIds: [] }).catch(() => {}), { class: 'ghost' })));
+    } else out.push(h('p', { class: 'muted small' }, `${p.answeredBy ? `${p.answeredBy}: ` : ''}${p.answer.map((x) => x.name).join(', ') || 'nobody'}`));
+  }
+  if (p.results.length) out.push(h('div', { class: 'prompt-results' }, p.results.map((x) => h('span', { class: `pill ${x.success ? 'ok' : 'hot'}` }, `${x.name} ${x.total}: ${x.degreeName}`))));
+  if (p.rolling.length) out.push(h('p', { class: 'muted small' }, `Rolling: ${p.rolling.join(', ')}`));
+  if (p.continued) out.push(h('p', { class: 'muted small' }, `✓ ${p.continuedBy || 'Someone'} tapped Continue`));
+  else if (p.canContinue) out.push(btn('Continue ➜', () => send({ type: 'continue', promptId: p.id }).catch(() => {}), { class: 'primary big-btn' }));
+  return h('div', { class: 'card prompt-card attn', role: 'region', 'aria-label': 'Message from the System' }, out);
+}
+
+const DEADLINE_TEXT = { react: 'Autopilot takes the hit for you', roll: 'Autopilot rolls for you', act: 'The round moves on' };
+function myDeadline(c) {
+  const mineNow = (view.autopilot?.deadlines || []).filter((d) => d.crawlerId === c.id);
+  return mineNow.length ? mineNow.reduce((a, b) => (b.until < a.until ? b : a)) : null;
+}
+const secsLeft = (until) => Math.max(0, Math.ceil((until - Date.now()) / 1000));
+function countdownEl(d) {
+  return h('span', { class: 'ap-count', 'data-until': String(d.until), 'data-what': d.what }, `🤖 ${DEADLINE_TEXT[d.what] || 'Autopilot moves on'} in ${secsLeft(d.until)} s`);
+}
+// One light timer while a countdown is on screen: it only rewrites those few words.
+setInterval(() => {
+  if (!view?.autopilot?.on) return;
+  for (const el of document.querySelectorAll('.ap-count')) el.textContent = `🤖 ${DEADLINE_TEXT[el.dataset.what] || 'Autopilot moves on'} in ${secsLeft(Number(el.dataset.until))} s`;
+}, 1000);
 
 // ------------------------------------------------------------------ wiring
 tabsEl.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; window.scrollTo(0, 0); renderAll(); }));

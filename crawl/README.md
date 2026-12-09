@@ -60,6 +60,35 @@ says it is (each sentence, and each word where the voice reports it), so it neve
   System voice → Manage Voices… → English, a male voice marked Enhanced or Premium (for example
   Evan or Nathan). Reload the GM console and pick it.
 
+## Autopilot (playing without a GM)
+
+**🤖 Autopilot** at the top of the GM console lets the party play with nobody at the console. Leave
+the GM window open (it does the work), switch autopilot on, and the table takes it from there:
+
+- **Story steps** go on a System card on the TV, the table tablet and every phone. Read-aloud text is
+  spoken by the narrator if the Mac has a voice, or put on the card. Rolls a step needs are sent to
+  the phones with the card, the card shows everyone's results, and **any phone or the table taps
+  Continue** to move on. Some cards ask a question ("Who crosses the bridge?"), answered on any phone.
+- **Rewards** that go to "whoever did it" are worked out from the fight (the killing blow, who was hit
+  by what) or from an earlier card (who got hurt, the best roll). When it can't tell, it asks the phones.
+- **Fights:** it declares the mobs' attacks (a Boss once per crawler), rolls their damage, announces
+  results (leaving a few seconds for AI Favor and Intervene), and plays the encounter's own moments.
+- **Waiting:** a player has **30 seconds** to roll, Evade or act. Their phone counts down; then
+  autopilot rolls for them, takes the hit for them, or moves the round on. Crawlers with no phone are
+  handled at once.
+- **What it doesn't do:** judgement calls. A step with no player version in the pack is skipped
+  (the GM console log says so), anything a player does that isn't an attack or a usable item is
+  noted for the table to play out, and nothing improvised happens. Optional scenes marked
+  `"auto": { "skip": true }` are passed over.
+
+**Taking over.** Switching autopilot off (or autopilot stopping itself: the whole party is down, it
+got stuck, or a step was refused) puts a **"🧑 You're the GM now"** banner at the top of the GM
+console: why it stopped, where things stand (scene, step, fight round, the card on screen, rolls
+still out, queued player actions) and the last few things that happened, with **▶ Open the scene**
+and **✓ Got it**. The phones and TV only see "Autopilot off"; the banner is GM-only.
+
+For testing, `gm.html?autopilotWait=4` shortens the 30-second wait to 4.
+
 ## Logs and bug reports
 
 Every game night writes a debug log on the Mac, so when something goes wrong it can be looked at
@@ -192,7 +221,7 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
     "skills": [{ "name": "Climbing", "rank": 2, "stat": "str", "type": "Unopposed", "notes": "" }],   // no stat = passive
     "notes": [{ "title": "Loose end", "text": "…" }]
   }],
-  "items": [{ "id", "name", "kind": "weapon|armor|consumable|misc", "icon": "🔨", "equippable": true, "usable": false, "rarity": "", "text" }],
+  "items": [{ "id", "name", "kind": "weapon|armor|consumable|misc", "icon": "🔨", "equippable": true, "usable": false, "rarity": "", "text", "use": { "healSlots": 2 } }],
   "monsters": [{ "id", "name", "portrait", "description", "gmNotes", "level", "health": { "max": 16, "boxes": 4 }, "evade": 12, "dr": 1,
     "resist": ["fire"], "immune": [], "vulnerable": [],
     "attacks": [{ "name": "Ram", "difficulty": 12, "damage": "1d6+2", "type": "blunt", "area": false, "effects": "" }], "boss": { "title": "Floor Boss", "intro": "…" } }],
@@ -203,7 +232,8 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
     "encounters": [{ "id", "label", "monsters": [{ "monsterId": "…", "count": 3 }, { "monsterId": "…", "perCrawler": 2 }],
       "guide": [{ "when": { "firstDown": true }, "text": "{killer} gets an achievement", "do": { "achievement": "id", "on": "killer" } }] }],
     "goal": "What this scene is for", "breakMinutes": 10, "next": "scene-id",   // next: null = the last scene
-    "beats": [{ "text": "Show the NPC", "tip": "…", "do": { "npc": "npc-id", "line": 0 } }],
+    "beats": [{ "text": "Show the NPC", "tip": "…", "do": { "npc": "npc-id", "line": 0 }, "auto": { "text": "…" } }],
+    "auto": { "skip": true },   // optional scene: autopilot passes over it
     "tips": [{ "title": "GM Tip: …", "text": "…" }] }],
   "announcements": [{ "id", "title", "text" }],
   "achievements": [{ "id", "title", "text", "reward", "favor": 1, "lootBoxId": "box-id" }],   // favor and lootBoxId are given when awarded
@@ -234,6 +264,37 @@ A beat's or guide prompt's `do` is one of: `narrate` (`true` or read-aloud index
 `guide` prompts take `when` keys `round`, `fromRound`, `downs`, `firstDown`, `bigHitOn` (a monster
 id: a Critical or Amazing hit on it) and `phase`; text can use `{killer}`, `{by}` and `{round}`,
 and `do` can also be `effect` + `on`, or `endFight`. The full list is at the top of `src/guide.js`.
+
+A step's `auto` is what autopilot does with it (`src/autopilot.js`). Without one, a step with a `do`
+just does it; a step without either is skipped. `auto` can have:
+
+- `title`, `text`: the player-safe card (no GM-only secrets: everyone sees it). A card waits for Continue.
+- `ask`: a question answered on the phones by ticking crawlers. On a `pick` step (`achievement` or
+  `loot` with `pick`), the answer is who gets it.
+- `roll`: `{ skill, stat, expr?, difficulty, who?, adv?, bonus?, help?, untrained?, label? }`. A crawler
+  with the skill rolls `d20 + rank + stat`; without it, the stat at Disadvantage (unless
+  `untrained: "ok"`). `difficulty` is a number, `"skill"` (unopposed: 10 + 2 × Floor) or left out (a stat
+  check: 10 + Floor). `who`: everyone (default), `"ask"` (the answer to `ask`) or a list of crawler
+  ids. `bonus`: a number or `"move"` (+1 per 10 ft of Move, for chases). `help: { expr, label }`: an
+  NPC's Help die, rolled and added.
+- `reveal: [{ min, text }]`: more text on the card once the rolls are in, for each `min` the best total reached.
+- `damage: { expr, type?, label?, on: "all"|"fail"|"major", half?: "success" }`: after the rolls, damage
+  to the crawlers whose roll matched (`half: "success"`: a success takes half).
+- `score: { ground: [step indexes] }` + `showScore`: a chase's Ground from those steps' rolls
+  (Amazing or better +2, Success +1, Near Miss 0, Fail −1, Major Fail −2, Critical Fail out; 4 at any
+  point catches the quarry). `cases: [{ ground: 4, …auto fields, do? }, …, { … }]`: the first case
+  whose `ground` the best crawler reached (the last case catches the rest) replaces the step's fields.
+- `who`: who earned a `pick` reward: `"everyone"`, `{ killed: monsterId|"any", first? }`,
+  `{ notKilled }`, `{ hitBy: "attack name", min?, first? }`, `{ downedBy }`, `{ hurtOnCard: step }`,
+  `{ bestOnCard: step }`. Worked out from the last fight or that step's card; if it can't tell, it asks.
+- `do`: an action for autopilot in place of the step's own (`null` for none).
+- `duringFight: { round, phase }`: play this step while the scene's fight runs, from that round
+  (step `act` by default). `skip: true`: GM housekeeping autopilot passes over.
+
+Encounter `guide` prompts can carry `say` and `sayTitle`: what autopilot tells the players (a
+System message) when the prompt comes up. A monster attack with `perRound: 1` is used at most once a
+round by autopilot. An item with `use` is applied when a phone uses it: `{ healSlots, mana,
+manaFull, manaCost, damage, type, selfOnly }`.
 
 A scene's `map` shows on the TV when the GM presses "Map on TV". In map mode the title shrinks and the
 map is fitted into the band between it and the party, so no square or hex at the map's edge is hidden
@@ -272,6 +333,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/view.js` | `publicView()`: the only thing non-GM screens receive. |
 | `src/pack.js` | Content-pack validation, look-ups and crawler sheet sets. Tested. |
 | `src/guide.js` | The GM coach: a scene's next step and checklist, and what the current fight step needs. Pure, tested. |
+| `src/autopilot.js` | Autopilot: what a GM would do next (`nextMove`), who earned a reward, roll requests, the handoff note. Pure, tested. The GM console's loop does the moves. |
 | `src/ui.js` | Small DOM helpers and the shared health bar. |
 | `src/board.js` | Battle-map grid maths: hex/square cells, pixel ↔ cell, distance, free cells. Pure, tested. |
 | `src/boardview.js` | Draws a board with its tokens as one SVG (TV, GM, phones); drag and tap become cells. |

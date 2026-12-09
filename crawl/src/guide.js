@@ -22,7 +22,8 @@
 //   effect.fightWarning  "text with {who}": shown while declaring, naming crawlers who have the effect
 //   encounter.guide [{ when, text, do? }] when: { round: n } · { fromRound: n } · { downs: n }
 //                · { firstDown: true } · { bigHitOn: monsterId } · { phase: step } (all must hold)
-//                text may use {killer} / {by} (who did it) and {round}.
+//                text may use {killer} / {by} (who did it) and {round}. say / sayTitle: what the
+//                players are told (autopilot sends it to the TV and phones as a System message).
 //                do: { effect: effectId, on: 'killer'|'by' } · { announce: id } · { achievement: id, on }
 //                · { endFight: true }
 
@@ -35,8 +36,7 @@ export function sceneGuide(state, idx, sceneId) {
   const done = new Set(state.beats?.[sceneId] || []);
   const beats = (scene.beats || []).map((b, index) => ({ index, text: b.text, tip: b.tip || '', do: b.do || null, done: done.has(index) }));
   const current = beats.find((b) => !b.done) || null;
-  const ids = [...idx.scenes.keys()];
-  const nextId = scene.next === null ? null : scene.next && idx.scenes.has(scene.next) ? scene.next : ids[ids.indexOf(sceneId) + 1] ?? null;
+  const nextId = nextSceneId(idx, sceneId);
   return {
     sceneId,
     goal: scene.goal || '',
@@ -49,6 +49,15 @@ export function sceneGuide(state, idx, sceneId) {
     next: nextId ? { id: nextId, title: idx.scenes.get(nextId).title } : null,
     breakMinutes: Number(scene.breakMinutes) || 0,
   };
+}
+
+/** The scene after this one: scene.next, or the next in the list (null at the end). */
+export function nextSceneId(idx, sceneId) {
+  const scene = idx.scenes.get(sceneId);
+  if (!scene || scene.next === null) return null;
+  if (scene.next && idx.scenes.has(scene.next)) return scene.next;
+  const ids = [...idx.scenes.keys()];
+  return ids[ids.indexOf(sceneId) + 1] ?? null;
 }
 
 const name = (state, idx, tid) => {
@@ -109,7 +118,8 @@ export function fightGuide(state, idx) {
       .replace(/\{by\}/g, name(state, idx, facts.by))
       .replace(/\{round\}/g, String(enc.round));
     const target = g.do?.on === 'killer' ? facts.killer : g.do?.on === 'by' ? facts.by : null;
-    push({ key: `pack:${i}${g.when?.round === undefined && g.when?.fromRound !== undefined ? `:r${enc.round}` : ''}`, tone: 'story', text, do: g.do ? { ...g.do, targetId: target } : null });
+    const fill = (t) => String(t || '').replace(/\{killer\}/g, name(state, idx, facts.killer)).replace(/\{by\}/g, name(state, idx, facts.by)).replace(/\{round\}/g, String(enc.round));
+    push({ key: `pack:${i}${g.when?.round === undefined && g.when?.fromRound !== undefined ? `:r${enc.round}` : ''}`, tone: 'story', text, do: g.do ? { ...g.do, targetId: target } : null, say: g.say ? fill(g.say) : '', sayTitle: g.sayTitle || '' });
   });
 
   // A fight is sized by the crawlers with a phone; crawlers without one who aren't sitting out

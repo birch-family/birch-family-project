@@ -19,6 +19,7 @@ import { summarizeChange } from './logcore.js';
 import { createNarrator } from './narrator.js';
 import { NARRATION_DEFAULTS, isMaleVoice } from './narration.js';
 import { sceneGuide, fightGuide } from './guide.js';
+import { nextMove, handoffNote, AUTOPILOT_WAIT } from './autopilot.js';
 
 startLog('gm');
 
@@ -38,6 +39,15 @@ let packSource = 'demo';
 let online = false;
 const ui = { tab: 'scene', achTargets: new Set(), giveItem: {}, lootTo: '', monsterTarget: {}, monsterAdv: {}, attackAdv: {}, amount: {}, customFight: { monsterId: '', count: 1, ambush: false }, announceTitle: '', announceText: '', npcLine: '' };
 const rollPads = new Map();
+// autopilot (see the autopilot section below)
+const AP_WAIT = (Number(new URLSearchParams(location.search).get('autopilotWait')) || 0) * 1000 || AUTOPILOT_WAIT; // ?autopilotWait=3 for testing
+let apTimer = null;
+let apMove = null; // the last thing autopilot decided: shown on this screen
+let apSame = { sig: '', n: 0 };
+const apStatusEl = h('div', { class: 'live-item ap-status', role: 'status' });
+const autoBtn = $('autoBtn');
+const handoffEl = $('handoff');
+let handoffShown = null;
 
 const net = connect({ role: 'gm', onMessage, onStatus: (s) => { online = s === 'online'; renderTop(); } });
 
@@ -83,6 +93,7 @@ async function loadPack() {
   $('packTitle').textContent = pack.title;
   broadcastView();
   renderAll();
+  autopilotSoon(1500); // a reload mid-game picks up where autopilot was
 }
 
 /** Swap in a sheet set's crawlers (see Setup → Crawler sheets) and re-index the pack. */
@@ -116,6 +127,7 @@ function snapshot(why) {
   if (state) log('snapshot', { why, actions: actionCount, state }, 'info', { raw: true });
 }
 
+let lastRefusal = '';
 function dispatch(action) {
   if (!state) return false;
   let r;
@@ -129,6 +141,7 @@ function dispatch(action) {
     return false;
   }
   if (r.error) {
+    lastRefusal = r.error;
     log('action', { type: action.type, action, refused: r.error }, 'warn');
     if (action.by && action.by !== 'gm') net.send({ type: 'refused', to: action.by, error: r.error }).catch(() => {});
     else toast(r.error);
@@ -146,6 +159,7 @@ function dispatch(action) {
     for (const f of r.fx) gmFx(f);
   }
   render();
+  if (state.autopilot?.on && !action.auto) autopilotSoon(0);
   return true;
 }
 
@@ -203,6 +217,12 @@ function renderTop() {
   document.querySelectorAll('[data-tv]').forEach((b) => b.setAttribute('aria-pressed', String(state?.tv.mode === b.dataset.tv)));
   document.querySelectorAll('[data-table]').forEach((b) => b.setAttribute('aria-pressed', String(state?.table.mode === b.dataset.table)));
   document.querySelectorAll('[data-tab]').forEach((b) => (b.dataset.tab === ui.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  const ap = !!state?.autopilot?.on;
+  autoBtn.setAttribute('aria-pressed', String(ap));
+  autoBtn.textContent = ap ? '🤖 Autopilot is on' : '🤖 Autopilot';
+  autoBtn.classList.toggle('ap-on', ap);
+  document.body.classList.toggle('autopilot-on', ap);
+  renderHandoff();
 }
 
 function typing() {
@@ -307,7 +327,7 @@ function boardTab() {
 
 // ---------------- Narrator: reads the Read aloud boxes in a voice installed on this Mac
 // While it speaks, the words go to the TV (a chat bubble where they fade in as they're said).
-const narrator = createNarrator({ onChange: () => render(), onCue: (cue) => net.send({ type: 'narration', ...cue }).catch(() => {}) });
+const narrator = createNarrator({ onChange: () => { render(); autopilotSoon(300); }, onCue: (cue) => net.send({ type: 'narration', ...cue }).catch(() => {}) });
 const NARRATOR_SAMPLE = 'Welcome, crawlers. The stairwell is behind you, the dungeon is ahead, and the audience is watching. Try to make it entertaining.';
 
 /** A Read aloud box with 🎙️ Narrate (or ⏹ Stop) and ▶ on each paragraph to start from there. */
@@ -1002,6 +1022,8 @@ function renderLive() {
   for (const id of rollPads.keys()) if (!gmRolls.some((r) => r.id === id)) { rollPads.get(id).destroy(); rollPads.delete(id); }
 
   fill(liveEl,
+    state.autopilot?.on ? apStatusEl : null,
+    state.prompt ? promptCard() : null,
     enc ? h('div', { class: 'live-item attn' },
       h('div', { class: 'row' }, h('span', { class: 'muted' }, enc.round ? `Round ${enc.round}` : 'Surprise round'), h('span', { class: 'spacer' }), btn('Next step ▶', () => dispatch({ type: 'phase-next' }), { class: `primary${fightGuide(state, idx)?.ready ? ' ready' : ''}` })),
       h('div', { class: 'big' }, phaseName(enc.phase, idx.rules)),
@@ -1111,6 +1133,126 @@ function queueCard(q) {
   return h('div', { class: `live-item${q.status === 'pending' ? ' attn' : ''}` }, h('div', null, h('b', null, crawlerName(q.crawlerId)), ` · ${a.kind === 'attack' ? '⚔️' : a.kind === 'item' ? '🧪' : '💬'} ${q.summary}`), h('div', { class: 'row' }, buttons));
 }
 
+// ------------------------------------------------------------------ autopilot
+// autopilot.js says what a GM would do next; this runs it when it's due. A worker keeps a
+// once-a-second beat going, because browsers slow a page's own timers right down when it's in the
+// background (and the GM's window may well be behind the TV's).
+
+const apClock = (() => {
+  let worker = null;
+  let iv = null;
+  return {
+    start() {
+      if (worker || iv) return;
+      try {
+        worker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 1000);'], { type: 'text/javascript' })));
+        worker.onmessage = () => { if (!apTimer) autopilotTick(); };
+      } catch { iv = setInterval(() => { if (!apTimer) autopilotTick(); }, 1000); }
+    },
+    stop() { worker?.terminate(); worker = null; clearInterval(iv); iv = null; },
+  };
+})();
+
+function autopilotSoon(ms = 0) {
+  clearTimeout(apTimer);
+  apTimer = null;
+  if (!state?.autopilot?.on) { apClock.stop(); return; }
+  apClock.start();
+  apTimer = setTimeout(() => { apTimer = null; autopilotTick(); }, Math.max(0, ms));
+}
+
+function autopilotTick() {
+  if (!state?.autopilot?.on) { apMove = null; apClock.stop(); return; }
+  let m;
+  try {
+    m = nextMove(state, idx, { now: Date.now(), narrating: !!narrator.current, voice: !!(narrator.available && narrator.voice()) });
+  } catch (err) {
+    logError('autopilot-crashed', { error: err });
+    autopilotOff(`Autopilot hit a bug (${err.message}). It’s in the log.`);
+    return;
+  }
+  apMove = m;
+  if (m.stop) { autopilotOff(m.stop); return; }
+  const due = m.at === null ? null : m.at - Date.now();
+  if (due === null || due > 0) { paintAutopilot(); if (due !== null) autopilotSoon(Math.min(due, 1000)); return; }
+  // the same move again and again means it isn't getting anywhere: hand over rather than loop
+  const sig = JSON.stringify([m.acts, m.narrate]);
+  apSame = sig === apSame.sig ? { sig, n: apSame.n + 1 } : { sig, n: 1 };
+  if (apSame.n > 4) { autopilotOff(`Autopilot got stuck (${m.why}).`); return; }
+  log('autopilot', { why: m.why, acts: (m.acts || []).map((a) => a.type), narrate: !!m.narrate });
+  if (m.narrate) doNow({ narrate: m.narrate.paras }, idx.scenes.get(m.narrate.sceneId));
+  for (const a of m.acts || []) {
+    if (!dispatch({ ...a, auto: true })) { autopilotOff(`Autopilot couldn’t carry on: “${lastRefusal}” (${m.why}).`); return; }
+  }
+  paintAutopilot();
+  autopilotSoon(60);
+}
+
+function autopilotOff(reason) {
+  if (!state?.autopilot?.on) return;
+  clearTimeout(apTimer);
+  apTimer = null;
+  apClock.stop();
+  dispatch({ type: 'autopilot', on: false, reason, handoff: handoffNote(state, idx) });
+  play('ping');
+  apMove = null;
+}
+
+/** Autopilot's line in the live panel: what it's doing or waiting for, with a countdown. */
+function paintAutopilot() {
+  if (!state?.autopilot?.on) return;
+  const m = apMove;
+  const secs = m?.at ? Math.max(0, Math.ceil((m.at - Date.now()) / 1000)) : null;
+  const waitingOn = (m?.waitingOn || []).map((cid) => crawlerName(cid));
+  fill(apStatusEl,
+    h('div', { class: 'row' }, h('b', null, '🤖 Autopilot is running the game'), h('span', { class: 'spacer' }), btn('🧑 Take over', () => autopilotOff('The GM took over.'), { class: 'primary small' })),
+    h('div', { class: 'small' }, m ? `${m.at === null ? '⏳ ' : '▶ '}${m.why}${secs !== null && secs > 1 ? ` · in ${secs} s` : ''}` : 'Starting…'),
+    waitingOn.length ? h('div', { class: 'muted small' }, `Waiting on: ${waitingOn.join(', ')}`) : null);
+}
+
+/** After autopilot: where it left off, until the GM taps "Got it". */
+function renderHandoff() {
+  const hand = state && !state.autopilot?.on ? state.autopilot?.handoff : null;
+  handoffEl.hidden = !hand;
+  if (!hand || handoffShown === hand.at) return;
+  handoffShown = hand.at;
+  fill(handoffEl,
+    h('div', { class: 'handoff-head' },
+      h('h2', null, '🧑 You’re the GM now'),
+      h('span', { class: 'muted' }, `Autopilot handed over at ${new Date(hand.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${hand.reason ? `: ${hand.reason}` : '.'}`),
+      h('span', { class: 'spacer' }),
+      btn('▶ Open the scene', () => { ui.tab = state.encounter ? 'fight' : 'scene'; renderTop(); renderPane(); }, { class: 'ghost' }),
+      btn('✓ Got it', () => { dispatch({ type: 'autopilot-ack' }); handoffShown = null; }, { class: 'primary' })),
+    h('div', { class: 'handoff-cols' },
+      h('div', null, h('h3', null, 'Where things stand'), h('ul', null, (hand.lines || []).map((l) => h('li', null, l)))),
+      hand.recent?.length ? h('div', null, h('h3', null, 'What just happened'), h('ol', { class: 'muted small' }, hand.recent.map((l) => h('li', null, l)))) : null),
+    h('p', { class: 'small' }, 'The 🧭 checklist on the Scene tab and the Fight tab’s prompts carry on from here. 🤖 Autopilot turns it back on.'));
+}
+
+/** The card on the TV and phones, with the GM's buttons for it. */
+function promptCard() {
+  const p = state.prompt;
+  const rolling = state.rolls.filter((r) => r.promptId === p.id && (r.status === 'waiting' || !r.decided));
+  return h('div', { class: 'live-item prompt-live' },
+    h('div', { class: 'muted small' }, '📣 On the TV and phones'),
+    h('b', null, p.question || p.title),
+    p.text ? h('div', { class: 'small prompt-text' }, p.text) : null,
+    p.question ? h('div', { class: 'small' }, p.answer ? `Answer${p.answeredBy ? ` (from ${p.answeredBy === 'gm' ? 'you' : crawlerName(p.answeredBy)})` : ''}: ${p.answer.map(crawlerName).join(', ') || 'nobody'}` : 'Not answered yet.') : null,
+    (p.results || []).length ? h('div', { class: 'small' }, p.results.map((x) => `${crawlerName(x.crawlerId)} ${x.total} ${degreeName(x.degree, idx.rules)}`).join(' · ')) : null,
+    rolling.length ? h('div', { class: 'muted small' }, `Rolling: ${rolling.map((r) => crawlerName(r.crawlerId)).join(', ')}`) : null,
+    p.continued ? h('div', { class: 'muted small' }, `✓ ${p.continuedBy === 'gm' ? 'You' : crawlerName(p.continuedBy)} tapped Continue`) : null,
+    h('div', { class: 'row' },
+      p.question && !p.answer ? btn('Answer…', () => pickCrawlers(p.question, '', (ids) => dispatch({ type: 'answer', promptId: p.id, crawlerIds: ids })), { class: 'small' }) : null,
+      !p.continued && (!p.question || p.answer) && !rolling.length ? btn('Continue', () => dispatch({ type: 'continue', promptId: p.id }), { class: 'small' }) : null,
+      btn('Clear the card', () => dispatch({ type: 'prompt-clear' }), { class: 'ghost small' })));
+}
+
+autoBtn.addEventListener('click', () => {
+  if (!state) return;
+  if (state.autopilot?.on) { autopilotOff('The GM took over.'); return; }
+  if (dispatch({ type: 'autopilot', on: true, wait: AP_WAIT })) { handoffShown = null; autopilotSoon(300); toast('🤖 Autopilot is running the game. Tap it again to take over.'); }
+});
+
 // ------------------------------------------------------------------ wiring
 document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { ui.tab = b.dataset.tab; renderTop(); renderPane(); }));
 document.querySelectorAll('[data-tv]').forEach((b) => b.addEventListener('click', () => dispatch({ type: 'tv', mode: b.dataset.tv })));
@@ -1142,7 +1284,7 @@ window.addEventListener('pointerdown', unlock, { once: true });
 window.addEventListener('keydown', unlock, { once: true });
 
 createGamepadMenuNav({
-  getItems: () => Array.from(document.querySelectorAll('.gm-top button, .gm-nav button, #pane button, #live button')),
+  getItems: () => Array.from(document.querySelectorAll('.gm-top button, #handoff button, .gm-nav button, #pane button, #live button')),
   getInitialItem: (items) => items.find((el) => el.closest('.gm-nav')) || items[0] || null,
   isActive: () => !dialogEl.open,
 });

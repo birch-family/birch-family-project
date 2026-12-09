@@ -610,3 +610,51 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 @media (prefers-reduced-motion: reduce) {
   .tv-narration, .tv-narration .w { transition: none; }
 }
+
+/* ---------- Autopilot: the GM's switch, its status line, the handoff banner, and its cards */
+#autoBtn.ap-on { background: var(--hud); color: #04161a; border-color: var(--hud); font-weight: 800; }
+.ap-status { border: 2px solid var(--hud); background: color-mix(in srgb, var(--hud) 10%, var(--panel)); }
+.prompt-live { border: 2px dashed var(--hud); }
+.prompt-live .prompt-text, .prompt-card .prompt-text { white-space: pre-line; }
+.handoff { position: sticky; top: 52px; z-index: 25; margin: 10px 14px 0; padding: 12px 16px; border: 3px solid var(--warn); border-radius: var(--radius); background: color-mix(in srgb, var(--warn) 14%, var(--panel)); box-shadow: var(--shadow); }
+.handoff[hidden] { display: none; }
+.handoff-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.handoff-head h2 { font-size: 1.4rem; margin: 0; }
+.handoff-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 6px 24px; margin-top: 6px; }
+.handoff h3 { font-size: 0.95rem; margin: 6px 0 2px; }
+.handoff ul, .handoff ol { margin: 0; padding-left: 1.2em; }
+.handoff p { margin: 6px 0 0; }
+
+/* phones */
+.prompt-card { border: 2px solid var(--hud); }
+.prompt-card .muted.small:first-child { color: var(--hud); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.check-list { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.check-opt { display: flex; gap: 10px; align-items: center; min-height: 44px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.check-opt input { width: 22px; height: 22px; }
+.prompt-results { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.ap-line { margin: 0 0 8px; text-align: center; font-weight: 700; color: var(--warn); }
+
+/* TV: the System's card, and a quiet badge while autopilot runs */
+.tv-card { grid-area: 2 / 1; align-self: center; justify-self: center; position: relative; z-index: 3; width: min(78vw, 1400px); max-height: 70vh; overflow: hidden; padding: 1.6vw 2.4vw; border-radius: 1.4vw; border: 3px solid #3be8ff; background: rgba(6, 12, 20, 0.93); box-shadow: 0 1vw 3vw rgba(0, 0, 0, 0.7), 0 0 2.5vw rgba(59, 232, 255, 0.25); color: #f1f6fa; }
+.tv-card[hidden] { display: none; }
+.tv-card .kicker { font-family: var(--display); font-weight: 800; font-synthesis: none; color: #3be8ff; text-transform: uppercase; letter-spacing: 0.12em; font-size: clamp(0.8rem, 1.2vw, 1.5rem); }
+.tv-card h2 { font-size: clamp(1.6rem, 3.2vw, 4rem); text-transform: uppercase; margin: 0.15em 0 0.25em; }
+.tv-card .text { white-space: pre-line; font-size: clamp(1rem, 1.8vw, 2.3rem); line-height: 1.4; margin: 0; }
+.tv-card .q { font-size: clamp(1.1rem, 2vw, 2.5rem); font-weight: 700; margin: 0.6em 0 0; }
+.tv-card .q b { color: #3be8ff; }
+.tv-card .results { display: flex; flex-wrap: wrap; gap: 0.6vw; margin-top: 0.8em; }
+.tv-card .results span { padding: 0.25em 0.7em; border-radius: 99px; font-size: clamp(0.9rem, 1.5vw, 1.9rem); font-weight: 700; background: rgba(255, 255, 255, 0.08); }
+.tv-card .results .ok { background: rgba(74, 211, 122, 0.25); }
+.tv-card .results .no { background: rgba(255, 77, 61, 0.25); }
+.tv-card.long .text { font-size: clamp(0.9rem, 1.45vw, 1.85rem); }
+.tv-card.long h2 { font-size: clamp(1.3rem, 2.4vw, 3rem); }
+.tv-card .hint { margin: 0.8em 0 0; color: #b8c7d2; font-size: clamp(0.85rem, 1.3vw, 1.6rem); }
+.tv-auto { position: absolute; right: 1.2vw; bottom: 0.6vh; z-index: 4; padding: 0.2em 0.7em; border-radius: 99px; background: rgba(6, 12, 20, 0.8); border: 1px solid #3be8ff; color: #3be8ff; font-weight: 700; font-size: clamp(0.7rem, 1vw, 1.2rem); }
+.tv-auto[hidden] { display: none; }
+
+/* table tablet */
+.table-card { flex: 1; align-self: center; width: min(100%, 900px); margin: auto; padding: 3vh 3vw; border: 3px solid #3be8ff; border-radius: 18px; background: rgba(6, 12, 20, 0.9); color: #f1f6fa; }
+.table-card .kicker { color: #3be8ff; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+.table-card h2 { font-size: clamp(1.6rem, 4vw, 3rem); text-transform: uppercase; margin: 0.2em 0; }
+.table-card p { white-space: pre-line; font-size: clamp(1rem, 2.2vw, 1.6rem); line-height: 1.4; }
+.table-card button { min-height: 56px; font-size: 1.3rem; }

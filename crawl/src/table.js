@@ -1,8 +1,8 @@
 // Table tablet: what the party is facing. In a fight, the monsters with health bars; when talking,
 // the NPC's portrait and what they just said.
 
-import { connect } from './net.js';
-import { h, fill, portrait, healthBar, scheduler, keepAwake } from './ui.js';
+import { connect, deviceId } from './net.js';
+import { h, btn, fill, portrait, healthBar, scheduler, keepAwake } from './ui.js';
 import { createStage } from './stagefx.js';
 import { unlock } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
@@ -19,7 +19,7 @@ const cards = new Map();
 const stage = createStage($('fx'), { big: true, small: true, onShake: shake });
 const TABLE_FX = new Set(['boss', 'hit', 'miss', 'down', 'damage', 'evaded', 'declare']);
 
-connect({
+const net = connect({
   role: 'table',
   onMessage(msg) {
     if (msg.type === 'view') { view = msg.view; stage.setView(view); render(); noteShowing(); }
@@ -35,6 +35,20 @@ function noteShowing() {
   if (now === showing) return;
   showing = now;
   log('showing', { mode: view.table.mode, npc: view.table.npc?.id || null, fight: view.encounter?.label || null });
+}
+
+// The System's card (autopilot's story steps), with a Continue anyone at the table can tap.
+function promptBox() {
+  const p = view.prompt;
+  if (!p) return null;
+  const go = () => net.send({ type: 'intent', by: deviceId(), action: { type: 'continue', promptId: p.id } }).catch(() => {});
+  return h('div', { class: 'table-card' },
+    h('div', { class: 'kicker' }, '📣 The System'),
+    h('h2', null, p.title),
+    p.text ? h('p', null, p.text) : null,
+    p.question ? h('p', null, h('b', null, p.question), p.answer ? ` ${p.answer.map((x) => x.name).join(', ') || 'Nobody'}` : ' (answer on a phone)') : null,
+    p.results.length ? h('p', null, p.results.map((x) => `${x.name} ${x.total} ${x.degreeName}`).join(' · ')) : null,
+    p.canContinue ? btn('Continue ➜', go, { class: 'primary' }) : null);
 }
 
 const render = scheduler(() => {
@@ -59,6 +73,8 @@ const render = scheduler(() => {
         return el;
       })),
     );
+  } else if (view.prompt) {
+    fill(wrapEl, promptBox());
   } else if (mode === 'npc' && view.table.npc) {
     const npc = view.table.npc;
     fill(wrapEl, h('div', { class: 'npc' },
@@ -70,7 +86,7 @@ const render = scheduler(() => {
       ),
     ));
   } else {
-    fill(wrapEl, h('div', { class: 'table-idle' }, h('div', null, h('h2', null, view.scene?.title || view.packTitle), h('p', null, 'Nothing is trying to kill you. Yet.'))));
+    fill(wrapEl, h('div', { class: 'table-idle' }, h('div', null, h('h2', null, view.scene?.title || view.packTitle), h('p', null, view.autopilot?.on ? '🤖 Autopilot is running the game.' : 'Nothing is trying to kill you. Yet.'))));
   }
 });
 
@@ -90,6 +106,6 @@ $('startBtn').addEventListener('click', async () => {
 });
 
 createGamepadMenuNav({
-  getItems: () => (startEl.hidden ? [] : [$('startBtn')]),
+  getItems: () => (startEl.hidden ? Array.from(wrapEl.querySelectorAll('button')) : [$('startBtn')]),
   getInitialItem: (items) => items[0] || null,
 });

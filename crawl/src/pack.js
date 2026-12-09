@@ -4,7 +4,7 @@
 // Pure: no DOM.
 
 import { parseDice } from './dice.js';
-import { DEFAULT_STAT_MODS, statModFor, REST_ORDER } from './rules.js';
+import { DEFAULT_STAT_MODS, statModFor, REST_ORDER, PHASES } from './rules.js';
 import { gridOf, inBounds } from './board.js';
 
 export const PACK_FORMAT = 'crawl-pack/1';
@@ -119,6 +119,13 @@ export function validatePack(pack) {
     try { parseDice(expr); } catch (e) { errors.push(`${where}: ${e.message}`); }
   };
   const item = (where, id) => { if (!idx.items.has(id)) errors.push(`${where}: unknown item "${id}"`); };
+  for (const it of pack.items || []) {
+    const u = it.use;
+    if (u === undefined) continue;
+    if (!u || typeof u !== 'object') { errors.push(`item "${it.id}": use must be an object`); continue; }
+    if (!['healSlots', 'mana', 'manaFull', 'damage'].some((k) => u[k])) errors.push(`item "${it.id}": use needs healSlots, mana, manaFull or damage`);
+    if (u.damage) { try { parseDice(u.damage); } catch (e) { errors.push(`item "${it.id}": use.damage: ${e.message}`); } }
+  }
   dice('rules.attackDie', idx.rules.attackDie);
   dice('rules.intervene', idx.rules.intervene);
   const slots = (w, health) => {
@@ -204,6 +211,71 @@ export function validatePack(pack) {
     if (d.rest !== undefined && !idx.rules.rests?.[d.rest]) errors.push(`${w}: unknown rest "${d.rest}"`);
     if (Array.isArray(d.narrate) && d.narrate.some((i) => !Number.isInteger(i) || i < 0 || i >= (scene.readAloud || []).length)) errors.push(`${w}: narrate names a paragraph the scene doesn't have`);
   };
+  // What autopilot does at a step (autopilot.js): a card for the players, rolls, who earned a reward.
+  const WHO_KEYS = ['killed', 'notKilled', 'hitBy', 'downedBy', 'hurtOnCard', 'bestOnCard'];
+  const diceOk = (w, what, expr) => { try { parseDice(expr); } catch (e) { errors.push(`${w}: ${what}: ${e.message}`); } };
+  const checkAuto = (w, b, scene, a = b?.auto, inCase = false) => {
+    if (a === undefined) return;
+    if (!a || typeof a !== 'object') { errors.push(`${w}: "auto" must be an object`); return; }
+    const steps = (scene.beats || []).length;
+    const isStep = (n) => Number.isInteger(n) && n >= 0 && n < steps;
+    if (a.do !== undefined && a.do !== null) checkDo(`${w} auto.do`, a.do, scene);
+    if (a.roll !== undefined) {
+      const r = a.roll;
+      if (!r || typeof r !== 'object') errors.push(`${w}: auto.roll must be an object`);
+      else {
+        if (!r.expr && !r.skill && !r.stat) errors.push(`${w}: auto.roll needs a skill, a stat or dice`);
+        if (r.stat && !STAT_KEYS.includes(r.stat)) errors.push(`${w}: auto.roll has unknown stat "${r.stat}"`);
+        if (r.skill && !r.stat && !r.expr) errors.push(`${w}: auto.roll needs a stat too, for crawlers without the skill`);
+        if (r.who === 'ask' && !a.ask) errors.push(`${w}: auto.roll is for "ask" but there's no auto.ask question`);
+        if (Array.isArray(r.who)) for (const cid of r.who) if (!idx.crawlers.has(cid)) errors.push(`${w}: auto.roll.who names unknown crawler "${cid}"`);
+        if (r.expr) diceOk(w, 'auto.roll dice', r.expr);
+        if (r.bonus !== undefined && r.bonus !== 'move' && !Number.isFinite(Number(r.bonus))) errors.push(`${w}: auto.roll.bonus must be a number or "move"`);
+        if (r.help !== undefined) { if (!r.help?.expr) errors.push(`${w}: auto.roll.help needs dice ({ expr, label })`); else diceOk(w, 'auto.roll.help', r.help.expr); }
+      }
+    }
+    const who = a.who;
+    if (who !== undefined && who !== 'ask' && who !== 'everyone') {
+      if (!who || typeof who !== 'object' || !WHO_KEYS.some((k) => who[k] !== undefined)) errors.push(`${w}: auto.who must be "ask", "everyone" or one of ${WHO_KEYS.join(', ')}`);
+      else {
+        for (const k of ['killed', 'notKilled']) if (who[k] !== undefined && who[k] !== 'any' && !idx.monsters.has(who[k])) errors.push(`${w}: auto.who names unknown monster "${who[k]}"`);
+        for (const k of ['hurtOnCard', 'bestOnCard']) if (who[k] !== undefined && !isStep(who[k])) errors.push(`${w}: auto.who.${k} must be a step number in this scene (from 0)`);
+      }
+    }
+    if (a.damage !== undefined) {
+      if (!a.damage?.expr) errors.push(`${w}: auto.damage needs dice ({ expr, on, half? })`);
+      else diceOk(w, 'auto.damage', a.damage.expr);
+      if (a.damage?.on !== undefined && !['all', 'fail', 'major'].includes(a.damage.on)) errors.push(`${w}: auto.damage.on must be "all", "fail" or "major"`);
+      if (a.damage?.half !== undefined && a.damage.half !== 'success') errors.push(`${w}: auto.damage.half can only be "success"`);
+      if (!a.roll && !inCase) errors.push(`${w}: auto.damage needs auto.roll (it hits by how the rolls went)`);
+    }
+    if (a.reveal !== undefined && (!Array.isArray(a.reveal) || a.reveal.some((t) => !t?.text || (t.min !== undefined && !Number.isFinite(t.min))))) errors.push(`${w}: auto.reveal must be a list of { min, text }`);
+    if (a.score !== undefined && (!Array.isArray(a.score?.ground) || a.score.ground.some((n) => !isStep(n)))) errors.push(`${w}: auto.score must be { ground: [step numbers in this scene] }`);
+    if (a.showScore && !a.score) errors.push(`${w}: auto.showScore needs auto.score`);
+    if (a.duringFight !== undefined) {
+      const f = a.duringFight;
+      if (!f || typeof f !== 'object') errors.push(`${w}: auto.duringFight must be { round, phase }`);
+      else {
+        if (f.round !== undefined && !(Number.isInteger(f.round) && f.round >= 0)) errors.push(`${w}: auto.duringFight.round must be a whole number`);
+        if (f.phase !== undefined && ![...PHASES, 'surprise'].includes(f.phase)) errors.push(`${w}: auto.duringFight.phase must be one of ${PHASES.join(', ')}`);
+      }
+    }
+    if (a.cases !== undefined) {
+      if (!Array.isArray(a.cases) || !a.cases.length) { errors.push(`${w}: auto.cases must be a list`); return; }
+      if (!a.score) errors.push(`${w}: auto.cases needs auto.score to choose between them`);
+      a.cases.forEach((c, i) => {
+        if (!c || typeof c !== 'object') { errors.push(`${w} case ${i + 1} must be an object`); return; }
+        if (c.ground !== undefined && !Number.isFinite(c.ground)) errors.push(`${w} case ${i + 1}: ground must be a number`);
+        const { ground, ...rest } = c;
+        const merged = { ...a, ...rest, cases: undefined };
+        checkAuto(`${w} case ${i + 1}`, { do: rest.do !== undefined ? rest.do : b.do }, scene, merged, true);
+      });
+      if (a.cases[a.cases.length - 1]?.ground !== undefined) warnings.push(`${w}: the last auto.cases entry has a ground, so nothing catches the rest`);
+      return;
+    }
+    const d = a.do !== undefined ? a.do : b.do;
+    if (!d && !a.skip && !a.text && !a.roll && !a.ask) errors.push(`${w}: auto needs text, a roll, a question, or skip`);
+  };
   for (const s of pack.scenes || []) {
     const w = `scene "${s.id}"`;
     if (!s.title) errors.push(`${w} has no title`);
@@ -211,9 +283,11 @@ export function validatePack(pack) {
     (Array.isArray(s.beats) ? s.beats : []).forEach((b, i) => {
       if (!b?.text) errors.push(`${w} step ${i + 1} has no text`);
       checkDo(`${w} step ${i + 1}`, b?.do, s);
+      checkAuto(`${w} step ${i + 1}`, b, s);
     });
     if (s.tips !== undefined && (!Array.isArray(s.tips) || s.tips.some((t) => !t?.text))) errors.push(`${w}: tips must be a list of { title, text }`);
     if (s.next && !idx.scenes.has(s.next)) errors.push(`${w}: next names unknown scene "${s.next}"`);
+    if (s.auto !== undefined && (!s.auto || typeof s.auto !== 'object' || Object.keys(s.auto).some((k) => k !== 'skip'))) errors.push(`${w}: scene auto can only be { skip: true } (autopilot passes over the scene)`);
     for (const e of s.encounters || []) {
       if (!e.id) errors.push(`${w}: an encounter has no id`);
       (e.guide || []).forEach((g, i) => {

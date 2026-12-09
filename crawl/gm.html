@@ -29,10 +29,13 @@
         <button type="button" data-table="encounter">Fight</button>
         <button type="button" data-table="npc">NPC</button>
       </div>
+      <button type="button" id="autoBtn" aria-pressed="false" title="Autopilot runs the game when nobody is at this screen: story steps, fights, rolls. Switch it off any time to take over.">🤖 Autopilot</button>
       <button type="button" id="soundBtn" aria-pressed="true">🔊 Sound</button>
       <button type="button" id="bugBtn" aria-label="Something went wrong? Mark it in the game log" title="Something went wrong? Mark it in the game log">🐞</button>
     </div>
   </header>
+
+  <section class="handoff" id="handoff" hidden aria-live="polite"></section>
 
   <div class="gm-body">
     <main>
