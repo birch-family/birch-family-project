@@ -202,6 +202,10 @@ table and every phone show the current step.
 4. **Crawlers act.** Players send actions from their phones. Each costs one of their 2 actions a
    round. For an attack, the GM taps **Roll**, and the phone asks the player how they want to roll:
    **🎲 Roll for me** (a fair crypto-random die) or **✋ I'll roll real dice** (tap the faces).
+   **☐ Always roll for me** turns on auto-roll for that phone: each roll shows what's being rolled
+   for a moment, then rolls itself. Every auto roll shows **Auto-roll is on · Turn off** (plus
+   **✋ Let me roll this one** before it rolls); the Turn tab shows the same while it's on, and the
+   Sheet tab has the switch.
    The GM then announces the degree: Critical, Amazing, Success, Near Miss, Fail, Major Fail or
    Critical Fail.
 5. **Clean up.** Dying crawlers tick down, damage-over-time effects are flagged for the GM, and
@@ -403,7 +407,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/boardview.js` | Draws a board with its tokens as one SVG (TV, GM, phones); drag and tap become cells. |
 | `src/dice.js` | Dice expressions, fair rolling, scoring real dice. |
 | `src/net.js` | Party mode (SSE + POST to `server.mjs`) or sample mode (`BroadcastChannel`). `src/mode.js` says `demo` (and stops the app on GitHub Pages); `server.mjs` serves `party` in its place. |
-| `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll. |
+| `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll, or auto-roll. |
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
 | `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log. |
 | `src/narrator.js`, `src/narration.js` | The narrator: speaking (browser) and the pure parts (sentence pieces, choosing a voice; tested). |

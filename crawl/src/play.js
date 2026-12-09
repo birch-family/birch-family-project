@@ -4,7 +4,7 @@
 import { connect, deviceId } from './net.js';
 import { STAT_NAMES } from './pack.js';
 import { h, btn, fill, portrait, healthBar, manaPips, scheduler, modText } from './ui.js';
-import { createRollPad, prettyDice } from './rollpad.js';
+import { createRollPad, prettyDice, autoRoll, setAutoRoll } from './rollpad.js';
 import { unlock, play } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { createBoardView } from './boardview.js';
@@ -297,6 +297,7 @@ function turnTab(c) {
   out.push(...groupCards(c));
   const due = myDeadline(c);
   if (due) out.push(h('p', { class: 'ap-line' }, countdownEl(due)));
+  if (autoRoll()) out.push(autoRollChip());
   if (enc) {
     const [title, sub] = PHASE_TEXT[enc.phase] || [enc.phaseName, ''];
     const hot = enc.phase === 'act' || enc.phase === 'surprise' || (enc.phase === 'react' && myAttacks(c).some(canReact));
@@ -488,11 +489,25 @@ function sheetTab(c) {
     c.effects.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, 'Effects'), c.effects.map((e) => h('div', { class: 'feed-item' }, h('b', { class: `tag-${e.kind}` }, `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}${e.rounds !== null ? ` (${e.rounds})` : ''}`), e.text)), c.penalty ? h('p', { class: 'muted small' }, `Your rolls above already include ${c.penalty}.`) : null) : null,
     c.notes.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, 'About you'), c.notes.map((n) => h('details', null, h('summary', null, n.title), h('p', null, n.text)))) : null,
     view.reference?.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, '📖 Rules'), view.reference.map((r) => h('details', null, h('summary', null, r.title), r.body.map((p) => h('p', null, p))))) : null,
+    autoRollSwitch(),
     btn(c.away ? '👋 I’m back' : '🚶 Step away for a bit', () => send({ type: 'away', crawlerId: c.id, away: !c.away }).catch(() => {}), { class: 'ghost', title: 'The game won’t wait on you while you’re away' }),
     btn('📘 Phone tour: how to play', () => tour.start(), { class: 'ghost' }),
     btn('Switch crawler', () => { if (confirm(`Leave ${c.name}? You can pick again.`)) send({ type: 'release', crawlerId: c.id }).catch(() => {}); }, { class: 'ghost' }),
     btn('🐞 Something’s wrong? Mark it', () => markBug(c), { class: 'ghost small bug-mark' }),
   ];
+}
+
+/** While auto-roll is on, the Turn tab says so, with the way to turn it off right there. */
+function autoRollChip() {
+  return h('p', { class: 'auto-roll-chip' }, h('span', null, '🎲 ', h('b', null, 'Auto-roll is on:'), ' your dice roll themselves.'),
+    btn('Turn off', () => { setAutoRoll(false); toast('Auto-roll is off. You’ll choose each roll.'); render(); }, { class: 'ghost small', role: 'switch', 'aria-checked': 'true', 'aria-label': 'Turn off auto-roll' }));
+}
+/** The Sheet tab's switch: on or off any time. */
+function autoRollSwitch() {
+  const on = autoRoll();
+  return btn([h('span', { class: `rp-box${on ? ' on' : ''}`, 'aria-hidden': 'true' }), h('span', null, h('b', null, '🎲 Always roll my dice for me'), h('small', { class: 'muted' }, on ? ' On: every roll rolls itself. Tap to turn off.' : ' Off: you choose screen or real dice each roll.'))],
+    () => { setAutoRoll(!on); toast(on ? 'Auto-roll is off. You’ll choose each roll.' : '🎲 Auto-roll is on. Turn it off here or on any roll.'); render(); },
+    { class: 'ghost auto-roll-switch', role: 'switch', 'aria-checked': String(on) });
 }
 
 /** A 🐞 mark in the debug log, with this phone's view of things, and a game snapshot from the GM. */
@@ -540,7 +555,8 @@ function renderRollSheet(c) {
   if (rollSheet && (!want || want.id !== rollSheet.id)) {
     if (rollSheet.sent) {
       const done = rollSheet;
-      if (!done.closing) { done.closing = true; setTimeout(() => closeRollSheet(done), 2200); }
+      // an auto roll stays up longer, so its "Auto-roll is on · Turn off" bar can be read and tapped
+      if (!done.closing) { done.closing = true; setTimeout(() => closeRollSheet(done), done.pad.auto() ? 4000 : 2200); }
       return;
     }
     closeRollSheet(rollSheet);
@@ -552,6 +568,8 @@ function renderRollSheet(c) {
     label: want.label,
     expr: want.expr,
     onSend: (values, physical) => send({ type: 'roll-result', rollId: want.id, values, physical }).then(() => { entry.sent = true; }),
+    autoOption: true,
+    onAutoChange: () => render(),
   });
   const due = view.autopilot?.deadlines.find((d) => d.crawlerId === c.id && d.what === 'roll');
   entry.el = h('div', { class: 'roll-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Roll the dice' }, h('div', { class: 'inner' }, h('h2', null, `${want.purpose === 'to-hit' || want.purpose === 'damage' ? attackLook({ name: want.label }).icon : want.purpose === 'evade' ? '🛡️' : skillIcon({ name: want.label })} Roll!`), due ? h('p', { class: 'ap-line' }, countdownEl(due)) : null, entry.pad.el));

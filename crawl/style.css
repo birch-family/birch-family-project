@@ -807,3 +807,13 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 }
 
 .opt-ico { font-size: 1.7rem; width: 2.2rem; text-align: center; flex: none; }
+
+/* Auto-roll: the switch, and the "it's on, turn it off" bars */
+.rp-auto-toggle, .auto-roll-switch { display: flex; align-items: center; gap: 12px; text-align: left; min-height: 52px; padding: 10px 14px; border-radius: 14px; width: 100%; }
+.rp-auto-toggle small, .auto-roll-switch small { display: block; color: var(--muted); font-weight: 400; }
+.rp-box { flex: none; width: 26px; height: 26px; border-radius: 7px; border: 2px solid currentColor; display: inline-grid; place-items: center; opacity: 0.8; }
+.rp-box.on { background: var(--ok); border-color: var(--ok); opacity: 1; }
+.rp-box.on::after { content: '✓'; color: #fff; font-weight: 800; }
+.rp-auto-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; padding: 8px 10px; border-radius: 12px; border: 1px dashed var(--muted); }
+.auto-roll-chip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin: 0 0 10px; padding: 6px 6px 6px 12px; border-radius: 12px; border: 1px dashed var(--muted); font-size: 0.9rem; }
+.auto-roll-chip button { min-height: 36px; }

@@ -102,6 +102,7 @@ export function tourSteps(ctx = {}) {
       body: [
         'When the game needs a roll from you, a big Roll! screen pops up.',
         'Tap 🎲 Roll for me, or ✋ roll real dice and tap the numbers they show. Either is fine.',
+        'Tired of tapping? Tick ☐ Always roll for me and your dice roll themselves. Turn it off on any roll, on the ⚔️ Turn tab, or on the 📋 Sheet tab.',
         'Higher is better. A natural 20 (the die shows 20) is amazing. A natural 1 is a disaster. Your sheet’s bonuses are already added in.',
         ap ? `If you don’t roll within ${wait} seconds, autopilot rolls for you.` : 'The GM tells everyone how it went.',
       ],
@@ -181,7 +182,7 @@ export function tourSteps(ctx = {}) {
       list: [
         ['📺', 'The story is being told: look at the TV and listen.'],
         ['📱', 'Your phone buzzes or says Incoming!: open Turn.'],
-        ['🎲', 'Roll! pops up: roll on screen or with real dice.'],
+        ['🎲', 'Roll! pops up: roll on screen or with real dice, or tick Always roll for me.'],
         ['📣', 'A card is up: read it, then tap ✓ I’m ready.'],
         ['🎁', 'A dot on Gear: open your loot.'],
         ['👉', 'Not sure what to do? Read the line under your health bar (and over the party on the TV).'],
