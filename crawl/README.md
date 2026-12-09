@@ -47,6 +47,11 @@ it, **▶** beside a paragraph starts from there, and **⏹ Stop** stops. The pa
 highlighted. Pick the voice, speed and pitch on the **Setup** tab (**▶ Test the voice** to hear it);
 the choice is saved in that browser.
 
+While it reads, the **TV shows the words in a Game Master chat bubble**, fading in as the voice says
+them; the bubble fades away a few seconds after the paragraph ends (at once on Stop). Turn this off
+with **Show the words on the TV** on the Narrator card. The TV keeps pace from where the voice
+says it is (each sentence, and each word where the voice reports it), so it never runs ahead.
+
 - It uses the voices installed on the Mac (the browser's speech synthesis), best deep male
   English voice first. Online voices are never offered, so the adventure text stays in the house.
 - It plays from the GM console's computer. To hear it on the TV, make the TV the Mac's sound
@@ -99,7 +104,9 @@ the GM's Mac, and `server.mjs` serves them on the home network only:
   device that opened the GM link with the key the server prints.
 - Images under `img/` to anyone on the Wi-Fi (the TV, tablet and phones need them).
 - Every other screen only ever receives `publicView()` (`src/view.js`): no GM notes, no read-aloud
-  text, no monster numbers (players see a monster's health bar, not its hit points).
+  text, no monster numbers (players see a monster's health bar, not its hit points). The one
+  exception is the narrator: a read-aloud paragraph goes to the screens while it is being read out
+  loud, for the TV's chat bubble.
 
 ## How a fight works
 

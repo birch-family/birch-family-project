@@ -9,6 +9,7 @@ import { createBoardView } from './boardview.js';
 import { unlock } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { startLog, log } from './log.js';
+import { wordRanges, estimateChar } from './narration.js';
 
 startLog('tv');
 
@@ -37,9 +38,73 @@ connect({
   onMessage(msg) {
     if (msg.type === 'view') { view = msg.view; stage.setView(view); render(); noteShowing(); }
     else if (msg.type === 'fx') for (const f of msg.fx) stage.handle(f);
+    else if (msg.type === 'narration') onNarration(msg);
   },
   onStatus(s) { $('startNote').textContent = s === 'online' ? 'TV screen · connected' : 'TV screen · waiting for the GM…'; },
 });
+
+// ------------------------------------------------------------------ the narrator's chat bubble
+// The GM console's narrator sends each paragraph as it starts and where the voice is ("at"); the
+// words fade in at the voice's pace. Between updates the TV estimates from the speech rate, but
+// never past the end of the piece the voice is saying. A light timer runs only while words show.
+const narrEl = $('narration');
+const narrWordsEl = $('narrationWords');
+let narr = null; // { words: [{ el, start }], shown, base, baseAt, until, rate }
+let narrTimer = null;
+let narrHide = null;
+let narrSafety = null;
+
+function revealTo(pos) {
+  if (!narr) return;
+  while (narr.shown < narr.words.length && narr.words[narr.shown].start < pos) {
+    narr.words[narr.shown].el.classList.add('on');
+    narr.shown += 1;
+  }
+}
+
+function narrTick() {
+  if (!narr) return;
+  revealTo(estimateChar(narr.base, Date.now() - narr.baseAt, narr.rate, narr.until));
+}
+
+function hideNarration(delay) {
+  clearTimeout(narrHide);
+  narrHide = setTimeout(() => {
+    clearInterval(narrTimer);
+    narrTimer = null;
+    narr = null;
+    narrEl.classList.remove('show');
+    setTimeout(() => { if (!narr) narrEl.hidden = true; }, 600);
+  }, delay);
+}
+
+function onNarration(m) {
+  clearTimeout(narrSafety);
+  // if the GM console goes quiet mid-paragraph (closed, crashed), don't leave the bubble up forever
+  narrSafety = setTimeout(() => hideNarration(0), 30_000);
+  if (m.op === 'para') {
+    clearTimeout(narrHide);
+    const ranges = wordRanges(m.text);
+    const els = ranges.map((r) => h('span', { class: 'w' }, r.word));
+    fill(narrWordsEl, els.flatMap((el, i) => (i ? [' ', el] : [el])));
+    narrWordsEl.classList.toggle('long', String(m.text).length > 420);
+    narr = { words: ranges.map((r, i) => ({ el: els[i], start: r.start })), shown: 0, base: 0, baseAt: Date.now(), until: 0, rate: Number(m.rate) || 1 };
+    if (narrEl.hidden) { narrEl.hidden = false; requestAnimationFrame(() => narrEl.classList.add('show')); }
+    else narrEl.classList.add('show');
+    if (!narrTimer) narrTimer = setInterval(narrTick, 90);
+    log('narration', { key: m.key, para: m.para, words: ranges.length });
+  } else if (m.op === 'at' && narr) {
+    const char = Number(m.char) || 0;
+    revealTo(char);
+    narr.base = Math.max(char, narr.base);
+    narr.baseAt = Date.now();
+    narr.until = Math.max(narr.base, Number(m.until) || 0);
+  } else if (m.op === 'end') {
+    clearTimeout(narrSafety);
+    if (narr && m.why === 'done') { revealTo(Infinity); hideNarration(3000); }
+    else hideNarration(400);
+  }
+}
 
 // Log what the TV shows each time it changes (not every update), so "the TV showed the wrong
 // thing" can be checked against what the GM did.

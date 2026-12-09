@@ -4,7 +4,7 @@
 // Only voices installed on this computer are offered (localService), so the adventure's text is
 // never sent to a speech service on the internet.
 
-export const NARRATION_DEFAULTS = { voiceURI: '', rate: 0.9, pitch: 0.85 };
+export const NARRATION_DEFAULTS = { voiceURI: '', rate: 0.9, pitch: 0.85, showOnTv: true };
 
 /** Clamp saved settings to sensible ranges. */
 export function cleanSettings(s) {
@@ -13,6 +13,7 @@ export function cleanSettings(s) {
     voiceURI: typeof s?.voiceURI === 'string' ? s.voiceURI : '',
     rate: num(s?.rate, 0.5, 1.5, NARRATION_DEFAULTS.rate),
     pitch: num(s?.pitch, 0.3, 1.5, NARRATION_DEFAULTS.pitch),
+    showOnTv: s?.showOnTv !== false,
   };
 }
 
@@ -48,6 +49,32 @@ export function splitForSpeech(text, max = 220) {
     else out.push(p);
   }
   return out;
+}
+
+/**
+ * A paragraph as the narrator says it: the text (whitespace tidied), its spoken pieces, and the
+ * character where each piece starts. The TV gets the text and these positions to stay in step.
+ */
+export function speechPlan(paragraph, max = 220) {
+  const pieces = splitForSpeech(paragraph, max);
+  const starts = [];
+  let pos = 0;
+  for (const p of pieces) { starts.push(pos); pos += p.length + 1; }
+  return { text: pieces.join(' '), pieces, starts };
+}
+
+/** The words of a text with their character positions, for the TV to fade in one at a time. */
+export const wordRanges = (text) => [...String(text || '').matchAll(/\S+/g)].map((m) => ({ word: m[0], start: m.index, end: m.index + m[0].length }));
+
+/** About how many characters a voice says per second at a given rate (1 = normal). */
+export const charsPerSecond = (rate) => 15 * (Number(rate) || 1);
+
+/**
+ * Where the voice probably is: it was at character `from` `ms` milliseconds ago, speaking at
+ * `rate`, and it can't be past `limit` (the end of the piece it's saying) until it says so.
+ */
+export function estimateChar(from, ms, rate, limit) {
+  return Math.max(from, Math.min(limit, from + (Math.max(0, ms) / 1000) * charsPerSecond(rate)));
 }
 
 // Male English voices, best narrator first. macOS: Evan, Nathan, Tom (US, Enhanced/Premium versions

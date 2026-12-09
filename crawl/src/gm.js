@@ -297,7 +297,8 @@ function boardTab() {
 }
 
 // ---------------- Narrator: reads the Read aloud boxes in a voice installed on this Mac
-const narrator = createNarrator({ onChange: () => render() });
+// While it speaks, the words go to the TV (a chat bubble where they fade in as they're said).
+const narrator = createNarrator({ onChange: () => render(), onCue: (cue) => net.send({ type: 'narration', ...cue }).catch(() => {}) });
 const NARRATOR_SAMPLE = 'Welcome, crawlers. The stairwell is behind you, the dungeon is ahead, and the audience is watching. Try to make it entertaining.';
 
 /** A Read aloud box with 🎙️ Narrate (or ⏹ Stop) and ▶ on each paragraph to start from there. */
@@ -309,11 +310,11 @@ function readAloudBlock(key, paras) {
       h('h3', null, 'Read aloud'),
       narrator.available ? (now
         ? btn('⏹ Stop', () => narrator.stop(), { class: 'narrate-btn on' })
-        : btn('🎙️ Narrate', () => narrator.speak(key, paras, 0), { class: 'narrate-btn', title: 'Read it aloud in the narrator voice (Setup tab to change it)' })) : null,
+        : btn('🎙️ Narrate', () => narrator.speak(key, paras, 0, { show: true }), { class: 'narrate-btn', title: 'Read it aloud in the narrator voice (Setup tab to change it)' })) : null,
       narrator.available ? h('span', { class: 'muted small' }, voice ? voice.name : 'default voice') : null,
     ),
     h('div', { class: 'read-aloud' }, paras.map((p, i) => h('p', { class: now?.para === i ? 'speaking' : null },
-      narrator.available ? btn('▶', () => narrator.speak(key, paras, i), { class: 'para-play', 'aria-label': `Narrate from paragraph ${i + 1}`, title: 'Narrate from here' }) : null,
+      narrator.available ? btn('▶', () => narrator.speak(key, paras, i, { show: true }), { class: 'para-play', 'aria-label': `Narrate from paragraph ${i + 1}`, title: 'Narrate from here' }) : null,
       p))),
   );
 }
@@ -337,6 +338,7 @@ function narratorCard() {
       : h('p', { class: 'muted' }, 'No English voices found yet. They can take a moment to load; if none appear, see the tip below.'),
     slider('Speed', 'rate', '0.6', '1.3', '(1 = normal)'),
     slider('Pitch', 'pitch', '0.5', '1.2', '(lower = deeper)'),
+    h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.showOnTv, onchange: (e) => narrator.setSettings({ showOnTv: e.target.checked }) }), 'Show the words on the TV as they’re spoken'),
     h('div', { class: 'row' },
       narrator.current?.key === 'test' ? btn('⏹ Stop', () => narrator.stop()) : btn('▶ Test the voice', () => narrator.speak('test', [NARRATOR_SAMPLE]), { class: 'primary' }),
       btn('Reset speed and pitch', () => narrator.setSettings({ rate: NARRATION_DEFAULTS.rate, pitch: NARRATION_DEFAULTS.pitch }), { class: 'ghost' })),

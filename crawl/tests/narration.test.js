@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitForSpeech, rankVoices, chooseVoice, voiceScore, cleanSettings, isMaleVoice, NARRATION_DEFAULTS } from '../src/narration.js';
+import { splitForSpeech, rankVoices, chooseVoice, voiceScore, cleanSettings, isMaleVoice, NARRATION_DEFAULTS, speechPlan, wordRanges, estimateChar } from '../src/narration.js';
 
 test('read-aloud text is cut into short pieces at sentence ends', () => {
   assert.deepEqual(splitForSpeech(''), []);
@@ -49,5 +49,24 @@ test('a saved voice is kept while it is installed', () => {
 
 test('settings are clamped', () => {
   assert.deepEqual(cleanSettings(null), NARRATION_DEFAULTS);
-  assert.deepEqual(cleanSettings({ voiceURI: 'x', rate: 9, pitch: -1 }), { voiceURI: 'x', rate: 1.5, pitch: 0.3 });
+  assert.deepEqual(cleanSettings({ voiceURI: 'x', rate: 9, pitch: -1 }), { voiceURI: 'x', rate: 1.5, pitch: 0.3, showOnTv: true });
+});
+
+test('a speech plan keeps the paragraph text and where each spoken piece starts', () => {
+  const p = 'The lights flicker.   A voice booms across the hall! Nobody moves. Then, slowly, the doors open.';
+  const plan = speechPlan(p, 40);
+  assert.equal(plan.text, p.replace(/\s+/g, ' '));
+  assert.equal(plan.starts.length, plan.pieces.length);
+  plan.pieces.forEach((piece, i) => assert.equal(plan.text.slice(plan.starts[i], plan.starts[i] + piece.length), piece));
+});
+
+test('the TV reveals words at the voice pace, never ahead of the piece being spoken', () => {
+  assert.deepEqual(wordRanges(' Hi  there, crawler. '), [{ word: 'Hi', start: 1, end: 3 }, { word: 'there,', start: 5, end: 11 }, { word: 'crawler.', start: 12, end: 20 }]);
+  assert.equal(estimateChar(10, 0, 1, 100), 10);
+  assert.equal(estimateChar(10, 1000, 1, 100), 25);
+  assert.equal(estimateChar(10, 1000, 2, 100), 40, 'faster voice, faster words');
+  assert.equal(estimateChar(10, 60_000, 1, 50), 50, 'capped at the end of the piece');
+  assert.equal(estimateChar(10, -5, 1, 50), 10);
+  assert.equal(cleanSettings({ showOnTv: false }).showOnTv, false);
+  assert.equal(cleanSettings({}).showOnTv, true);
 });

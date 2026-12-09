@@ -545,3 +545,17 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 /* On the public website the app doesn't run: src/mode.js swaps each page for this note. */
 .page-offline { display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 24px; }
 .offline-note { max-width: 28rem; padding: 24px; text-align: center; }
+
+/* ---------- TV: the narrator's chat bubble (words fade in as the voice says them) */
+.tv-narration { grid-area: 2 / 1; align-self: end; justify-self: center; position: relative; z-index: 3; width: min(80vw, 1500px); margin: 0 0 3vh; padding: 1.2vw 2.2vw 1.5vw; border-radius: 1.6vw; border: 2px solid var(--gold); background: rgba(9, 7, 16, 0.9); box-shadow: 0 1vw 3vw rgba(0, 0, 0, 0.65), 0 0 2vw color-mix(in srgb, var(--gold) 25%, transparent); opacity: 0; transform: translateY(2vh) scale(0.98); transition: opacity 0.5s ease, transform 0.5s ease; pointer-events: none; }
+.tv-narration[hidden] { display: none; }
+.tv-narration.show { opacity: 1; transform: none; }
+.tv-narration::after { content: ''; position: absolute; left: 4vw; bottom: -1.3vw; border: 0.65vw solid transparent; border-top: 1.3vw solid var(--gold); }
+.tv-narration .who { font-family: var(--display); font-weight: 800; font-synthesis: none; color: var(--gold); text-transform: uppercase; letter-spacing: 0.1em; font-size: clamp(0.8rem, 1.1vw, 1.4rem); margin-bottom: 0.35em; }
+.tv-narration .words { margin: 0; color: #f7f3ea; font-size: clamp(1.1rem, 2.1vw, 2.7rem); line-height: 1.42; }
+.tv-narration .words.long { font-size: clamp(1rem, 1.6vw, 2.1rem); }
+.tv-narration .w { opacity: 0; transition: opacity 0.5s ease, text-shadow 0.9s ease; text-shadow: 0 0 0.6em var(--gold); }
+.tv-narration .w.on { opacity: 1; text-shadow: 0 0 0 transparent; }
+@media (prefers-reduced-motion: reduce) {
+  .tv-narration, .tv-narration .w { transition: none; }
+}

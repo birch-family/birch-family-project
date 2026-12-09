@@ -2,8 +2,8 @@
 
 import { resolve, sep } from 'node:path';
 
-/** Messages only the GM console may send (state for everyone, show effects, refusals). */
-export const GM_MESSAGE_TYPES = new Set(['view', 'fx', 'refused']);
+/** Messages only the GM console may send (state for everyone, show effects, refusals, the narrator's words). */
+export const GM_MESSAGE_TYPES = new Set(['view', 'fx', 'refused', 'narration']);
 /** Messages any screen may send: "I'm here", a player's request, and a 🐞 "something's wrong" mark. */
 export const PUBLIC_MESSAGE_TYPES = new Set(['hello', 'intent', 'bug']);
 
