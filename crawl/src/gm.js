@@ -19,7 +19,8 @@ import { summarizeChange } from './logcore.js';
 import { createNarrator } from './narrator.js';
 import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor } from './narration.js';
 import { sceneGuide, fightGuide } from './guide.js';
-import { nextMove, handoffNote, AUTOPILOT_WAIT } from './autopilot.js';
+import { nextMove, handoffNote, rollRequest, AUTOPILOT_WAIT } from './autopilot.js';
+import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
 
 startLog('gm');
 
@@ -37,7 +38,7 @@ let info = null;
 let packProblems = { errors: [], warnings: [] };
 let packSource = 'demo';
 let online = false;
-const ui = { tab: 'scene', achTargets: new Set(), giveItem: {}, lootTo: '', monsterTarget: {}, monsterAdv: {}, attackAdv: {}, amount: {}, customFight: { monsterId: '', count: 1, ambush: false }, announceTitle: '', announceText: '', npcLine: '' };
+const ui = { restSay: null, nudgeText: '', tab: 'scene', achTargets: new Set(), giveItem: {}, lootTo: '', monsterTarget: {}, monsterAdv: {}, attackAdv: {}, amount: {}, customFight: { monsterId: '', count: 1, ambush: false }, announceTitle: '', announceText: '', npcLine: '' };
 const rollPads = new Map();
 // autopilot (see the autopilot section below)
 const AP_WAIT = (Number(new URLSearchParams(location.search).get('autopilotWait')) || 0) * 1000 || AUTOPILOT_WAIT; // ?autopilotWait=3 for testing
@@ -413,6 +414,7 @@ function sceneTab() {
     ),
     scene.id === state.sceneId ? nextUpCard(scene) : h('p', { class: 'muted small' }, 'You’re looking at another scene. Press 📺 Scene on TV to make it the current one.'),
     tipBoxes(scene),
+    scene.id === state.sceneId ? movingCard(scene) : null,
     scene.readAloud?.length ? readAloudBlock(`scene:${scene.id}`, scene.readAloud, scene) : null,
     scene.gmNotes?.length ? h('section', null, h('h3', null, 'GM notes'), h('ul', { class: 'gm-notes' }, scene.gmNotes.map((n) => h('li', null, n)))) : null,
     scene.npcs?.length ? h('section', null, h('h3', null, 'People here'), scene.npcs.map((id) => npcCard(idx.npcs.get(id)))) : null,
@@ -907,7 +909,7 @@ function showTab() {
         btn('−1 h', () => dispatch({ type: 'clock', advance: 1 })),
       ),
       h('p', { class: 'muted small' }, clock.hoursLeft === null ? 'No clock on this floor.' : `${clockText(clock.hoursLeft)} until the floor collapses. Floor ${clock.floor} sets every Difficulty and damage bonus.`),
-      h('div', { class: 'row' }, Object.entries(idx.rules.rests || {}).map(([k, r]) => btn(`😴 ${r.label || k} (${r.hours} h)`, () => { if (confirm(`${r.label || k}: everyone present rests ${r.hours} hour(s)?`)) dispatch({ type: 'rest', kind: k }); }, { title: r.full ? 'Full health and mana' : `+${r.slots || 0} health slots` }))),
+      h('div', { class: 'row' }, Object.entries(idx.rules.rests || {}).map(([k, r]) => btn(`😴 ${r.label || k} (${r.hours} h)`, () => { if (confirm(`${r.label || k}: everyone present rests ${r.hours} hour(s)? The hours tick by on the TV (about half a minute), and you can cut it short with an ambush from the live panel.`)) dispatch({ type: 'rest-start', kind: k }); }, { title: r.full ? 'Full health and mana' : `+${r.slots || 0} health slots`, disabled: !!state.resting || !!state.encounter }))),
     ),
     h('section', { class: 'card' },
       h('h3', null, '📢 System announcement (TV)'),
@@ -1081,6 +1083,7 @@ function renderLive() {
   fill(liveEl,
     state.autopilot?.on ? apStatusEl : null,
     state.prompt ? promptCard() : null,
+    groupLive(),
     enc ? h('div', { class: 'live-item attn' },
       h('div', { class: 'row' }, h('span', { class: 'muted' }, enc.round ? `Round ${enc.round}` : 'Surprise round'), h('span', { class: 'spacer' }), btn('Next step ▶', () => dispatch({ type: 'phase-next' }), { class: `primary${fightGuide(state, idx)?.ready ? ' ready' : ''}` })),
       h('div', { class: 'big' }, phaseName(enc.phase, idx.rules)),
@@ -1175,6 +1178,77 @@ function decisionCard(r) {
 }
 const D20_KINDS = new Set(['check', 'to-hit', 'evade']);
 
+// ------------------------------------------------------------------ the group (group.js)
+/** Send a nudge (and play the NPC's recorded line if it has one). */
+function sendNudge(n) {
+  if (dispatch({ type: 'nudge', title: n.title, text: n.text, npcId: n.npcId || undefined, line: n.line || undefined }) && n.npcId && n.line) sayRecorded(n.npcId, n.line);
+}
+/** Scene tab: "keep the action moving" (p. 9 of a good adventure): the scene's nudges and a quick one of your own. */
+function movingCard(scene) {
+  const pol = restPolicy(idx, scene.id);
+  const nudges = scene.nudges || [];
+  const input = h('input', { type: 'text', placeholder: '…the only way out is through the kitchen.', 'aria-label': 'It’s obvious that…', value: ui.nudgeText, oninput: (e) => { ui.nudgeText = e.target.value; } });
+  return h('details', { class: 'card moving', open: nudges.length ? true : null },
+    h('summary', null, h('b', null, '🧭 Keep them moving'), h('span', { class: 'muted small' }, ` · resting here: ${pol.allow === 'safe' ? 'safe' : pol.allow === 'no' ? 'not allowed' : `risky (${Math.round((pol.chance ?? 0) * 100)}% ambush)`}`)),
+    h('p', { class: 'muted small' }, 'Lost, stalling, or wandering off? Point them back without stopping the game. It goes on the TV and every phone.'),
+    nudges.length ? h('div', { class: 'row wrap' }, nudges.map((n) => btn(`${n.npc ? '🗣️' : '📣'} ${n.title || (n.npc ? idx.npcs.get(n.npc)?.name : 'Nudge')}${n.when ? ` (${[].concat(n.when).join(', ')})` : ''}`, () => sendNudge({ title: n.title || '🧭 Keep moving', text: n.text || '', npcId: n.npc, line: n.line }), { title: n.text || n.line || '' }))) : null,
+    h('div', { class: 'row' }, h('span', { class: 'small' }, 'It’s obvious that…'), input,
+      btn('📣 Send', () => { const t = ui.nudgeText.trim(); if (!t) return; sendNudge({ title: '🧭 It’s obvious that…', text: t.startsWith('…') ? t : `…${t}` }); ui.nudgeText = ''; renderPane(); }, { class: 'primary' }),
+      btn('⏳ No time for that', () => sendNudge({ title: '🧭 There’s no time for that', text: 'Keep moving, crawlers. The floor won’t wait.' }), { class: 'ghost' })));
+}
+
+/** Live panel: a rest vote, the party's rest request, a rest under way, a takeover, a suggested nudge. */
+function groupLive() {
+  const out = [];
+  const v = state.restVote;
+  const rest = (k) => idx.rules.rests[k] || {};
+  if (v?.status === 'voting') {
+    out.push(h('div', { class: 'live-item' }, h('b', null, `😴 ${crawlerName(v.by)} wants a ${rest(v.kind).label || v.kind}`),
+      h('div', { class: 'small' }, Object.keys(state.crawlers).filter((cid) => !state.crawlers[cid].absent && state.crawlers[cid].claimedBy && !state.crawlers[cid].away).map((cid) => `${v.votes[cid] ? '✓' : '…'} ${crawlerName(cid)}`).join(' · ')),
+      h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'The players are voting. Everyone has to say yes.'), h('span', { class: 'spacer' }), btn('Cancel the vote', () => dispatch({ type: 'rest-cancel' }), { class: 'ghost small' }))));
+  }
+  if (v?.status === 'gm') {
+    const r = rest(v.kind);
+    const pol = restPolicy(idx, state.sceneId);
+    const tip = restDecision(state, idx, v.kind, () => 0.99); // what autopilot would say (ignoring the ambush dice)
+    const scene = idx.scenes.get(state.sceneId);
+    if (ui.restSay === null) ui.restSay = tip.approve ? (pol.say || 'There’s no time for that. Keep moving.') : tip.say;
+    const say = h('input', { type: 'text', value: ui.restSay, 'aria-label': 'What the System says', oninput: (e) => { ui.restSay = e.target.value; } });
+    const half = Math.max(1, Math.floor((r.hours || 2) / 2));
+    out.push(h('div', { class: 'live-item attn rest-decide' },
+      h('b', null, `😴 Everyone wants a ${r.label || v.kind} (${r.hours} h)`),
+      h('div', { class: 'small' }, `${state.clock.hoursLeft ?? '?'} h left on the floor. Here: ${pol.allow === 'safe' ? 'a safe place' : pol.allow === 'no' ? 'no time to rest' : `risky (${Math.round((pol.chance ?? 0) * 100)}% chance something finds them)`}.`),
+      h('div', { class: 'muted small' }, `🤖 Autopilot would ${tip.approve ? 'say yes' : 'say no'}: ${tip.why}.`),
+      h('div', { class: 'row wrap' },
+        btn('✓ Let them rest', () => { ui.restSay = null; dispatch({ type: 'rest-decide', approve: true }); }, { class: 'primary' }),
+        (scene?.encounters || []).map((e) => btn(`✓ …then ambush: ${e.label || e.id}`, () => { ui.restSay = null; dispatch({ type: 'rest-decide', approve: true, plan: { at: half, encounterId: e.id } }); }, { class: 'ghost', title: `They rest, and ${e.label || e.id} finds them after ${half} h` }))),
+      h('div', { class: 'row' }, say,
+        btn('✗ No time for that', () => { const npcId = pol.npc || tip.npcId; const line = pol.line || tip.line; if (dispatch({ type: 'rest-decide', approve: false, say: ui.restSay, npcId: npcId || undefined, line: line || undefined }) && npcId && line) sayRecorded(npcId, line); ui.restSay = null; }, { class: 'danger' }))));
+  }
+  const z = state.resting;
+  if (z) {
+    const scene = idx.scenes.get(state.sceneId);
+    out.push(h('div', { class: 'live-item attn' },
+      h('b', null, `😴 ${z.label}: hour ${Math.min(z.done + 1, z.hours)} of ${z.hours}`),
+      z.plan ? h('div', { class: 'muted small' }, `Planned: ${z.plan.encounterId ? (scene?.encounters?.find((e) => e.id === z.plan.encounterId)?.label || z.plan.encounterId) : 'something'} finds them after ${z.plan.at} h.`) : null,
+      h('div', { class: 'row wrap' },
+        (scene?.encounters || []).map((e) => btn(`⚔️ Ambush now: ${e.label || e.id}`, () => { if (dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: e.id, restReason: 'Ambush!' })) { ui.tab = 'fight'; render(); } }, { class: 'primary' })),
+        btn('⚠️ Something’s coming (wake them)', () => dispatch({ type: 'rest-interrupt', reason: 'Something’s coming! You pack up and move on.' }), { class: 'ghost' }),
+        btn('⏩ Finish now', () => { for (let i = z.done; i < z.hours; i += 1) dispatch({ type: 'rest-hour', force: true }); }, { class: 'ghost' }))));
+  }
+  for (const [cid, t] of Object.entries(state.takeovers || {})) {
+    out.push(h('div', { class: 'live-item' }, h('b', null, `📱 Another phone wants to play ${crawlerName(cid)}`),
+      h('div', { class: 'muted small' }, `Their phone is asked first. If nobody answers in ${Math.max(0, Math.ceil((t.at + 30000 - Date.now()) / 1000))} s, it’s handed over.`),
+      h('div', { class: 'row' }, btn('Hand over', () => dispatch({ type: 'takeover-answer', crawlerId: cid, ok: true })), btn('Keep', () => dispatch({ type: 'takeover-answer', crawlerId: cid, ok: false }), { class: 'ghost' }))));
+  }
+  const nd = !state.autopilot?.on && nudgeDue(state, idx, Date.now(), { narrating: !!narrator.current });
+  if (nd) {
+    out.push(h('div', { class: 'live-item attn' }, h('b', null, `🧭 ${nd.why}`), h('div', { class: 'muted small' }, 'A nudge might help.'),
+      h('div', { class: 'row' }, btn(`📣 ${nd.nudge.title}`, () => sendNudge(nd.nudge), { class: 'primary small', title: nd.nudge.text || nd.nudge.line }), btn('More nudges', () => { ui.tab = 'scene'; renderTop(); renderPane(); }, { class: 'ghost small' }))));
+  }
+  return out;
+}
+
 function queueCard(q) {
   const a = q.action;
   let buttons;
@@ -1186,7 +1260,9 @@ function queueCard(q) {
       btn('Skip', () => dispatch({ type: 'finish-queue', queueId: q.id, note: 'skipped', refund: true }), { class: 'ghost', title: 'Drop it and give the action back' }),
     ];
   } else if (a.kind === 'item') buttons = [btn('Used (−1)', () => dispatch({ type: 'finish-queue', queueId: q.id, consume: true }), { class: 'primary' }), btn('Done', () => dispatch({ type: 'finish-queue', queueId: q.id })), btn('Ask a roll', () => askRollFor(q.crawlerId, q.summary), { class: 'ghost' })];
-  else buttons = [btn('Done', () => dispatch({ type: 'finish-queue', queueId: q.id }), { class: 'primary' }), btn('Ask a roll', () => askRollFor(q.crawlerId, q.summary), { class: 'ghost' }), btn('Refund', () => dispatch({ type: 'finish-queue', queueId: q.id, note: 'not allowed', refund: true }), { class: 'ghost', title: 'Drop it and give the action back' })];
+  else buttons = [
+    a.roll ? btn(`🎲 Ask for ${a.roll.skill || STAT_NAMES[a.roll.stat]}`, () => { const rq = rollRequest(state, idx, q.crawlerId, { ...a.roll, label: `${a.roll.skill || STAT_NAMES[a.roll.stat]}: ${a.text}`.slice(0, 90), difficulty: a.roll.skill ? 'skill' : undefined }, null); if (rq) dispatch({ ...rq, queueId: q.id }); }, { class: 'primary', title: 'The roll the player picked, at the usual Difficulty. The result settles the action.' }) : null,
+    btn('Done', () => dispatch({ type: 'finish-queue', queueId: q.id }), { class: a.roll ? '' : 'primary' }), btn('Ask a roll', () => askRollFor(q.crawlerId, q.summary), { class: 'ghost' }), btn('Refund', () => dispatch({ type: 'finish-queue', queueId: q.id, note: 'not allowed', refund: true }), { class: 'ghost', title: 'Drop it and give the action back' })];
   return h('div', { class: `live-item${q.status === 'pending' ? ' attn' : ''}` }, h('div', null, h('b', null, crawlerName(q.crawlerId)), ` · ${a.kind === 'attack' ? '⚔️' : a.kind === 'item' ? '🧪' : '💬'} ${q.summary}`), h('div', { class: 'row' }, buttons));
 }
 
@@ -1203,23 +1279,35 @@ const apClock = (() => {
       if (worker || iv) return;
       try {
         worker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 1000);'], { type: 'text/javascript' })));
-        worker.onmessage = () => { if (!apTimer) autopilotTick(); };
-      } catch { iv = setInterval(() => { if (!apTimer) autopilotTick(); }, 1000); }
+        worker.onmessage = onTick;
+      } catch { iv = setInterval(onTick, 1000); }
     },
     stop() { worker?.terminate(); worker = null; clearInterval(iv); iv = null; },
   };
 })();
 
+// Every second, whoever drives: timed group chores (rest hours, votes running out, unanswered
+// takeovers), autopilot's next move, and a redraw when a nudge becomes due.
+let nudgeShown = false;
+function onTick() {
+  if (!state) return;
+  for (const a of chores(state, idx, Date.now())) dispatch({ ...a, auto: true });
+  if (state.autopilot?.on) { if (!apTimer) autopilotTick(); return; }
+  const due = !!nudgeDue(state, idx, Date.now(), { narrating: !!narrator.current });
+  const live = !!(state.takeovers && Object.keys(state.takeovers).length) || state.restVote?.status === 'voting';
+  if (due !== nudgeShown || live) { nudgeShown = due; renderLive(); }
+}
+
 function autopilotSoon(ms = 0) {
   clearTimeout(apTimer);
   apTimer = null;
-  if (!state?.autopilot?.on) { apClock.stop(); return; }
+  if (!state?.autopilot?.on) return;
   apClock.start();
   apTimer = setTimeout(() => { apTimer = null; autopilotTick(); }, Math.max(0, ms));
 }
 
 function autopilotTick() {
-  if (!state?.autopilot?.on) { apMove = null; apClock.stop(); return; }
+  if (!state?.autopilot?.on) { apMove = null; return; }
   let m;
   try {
     // a voice: the browser's, or this scene's recorded narration
@@ -1243,6 +1331,7 @@ function autopilotTick() {
   for (const a of m.acts || []) {
     if (!dispatch({ ...a, auto: true })) { autopilotOff(`Autopilot couldn’t carry on: “${lastRefusal}” (${m.why}).`); return; }
     if (a.type === 'table' && a.mode === 'npc' && a.line) sayRecorded(a.npcId, a.line);
+    if ((a.type === 'nudge' || a.type === 'rest-decide') && a.npcId && a.line) sayRecorded(a.npcId, a.line);
   }
   paintAutopilot();
   autopilotSoon(60);
@@ -1252,7 +1341,6 @@ function autopilotOff(reason) {
   if (!state?.autopilot?.on) return;
   clearTimeout(apTimer);
   apTimer = null;
-  apClock.stop();
   dispatch({ type: 'autopilot', on: false, reason, handoff: handoffNote(state, idx) });
   play('ping');
   apMove = null;
@@ -1300,10 +1388,10 @@ function promptCard() {
     p.question ? h('div', { class: 'small' }, p.answer ? `Answer${p.answeredBy ? ` (from ${p.answeredBy === 'gm' ? 'you' : crawlerName(p.answeredBy)})` : ''}: ${p.answer.map(crawlerName).join(', ') || 'nobody'}` : 'Not answered yet.') : null,
     (p.results || []).length ? h('div', { class: 'small' }, p.results.map((x) => `${crawlerName(x.crawlerId)} ${x.total} ${degreeName(x.degree, idx.rules)}`).join(' · ')) : null,
     rolling.length ? h('div', { class: 'muted small' }, `Rolling: ${rolling.map((r) => crawlerName(r.crawlerId)).join(', ')}`) : null,
-    p.continued ? h('div', { class: 'muted small' }, `✓ ${p.continuedBy === 'gm' ? 'You' : crawlerName(p.continuedBy)} tapped Continue`) : null,
+    p.continued ? h('div', { class: 'muted small' }, '✓ Moved on') : Object.keys(p.ready || {}).length ? h('div', { class: 'small' }, `✓ Ready: ${readyState(state, p).ready.map(crawlerName).join(', ')}${readyState(state, p).waiting.length ? ` · waiting on ${readyState(state, p).waiting.map(crawlerName).join(', ')}` : ''}`) : null,
     h('div', { class: 'row' },
       p.question && !p.answer ? btn('Answer…', () => pickCrawlers(p.question, '', (ids) => dispatch({ type: 'answer', promptId: p.id, crawlerIds: ids })), { class: 'small' }) : null,
-      !p.continued && (!p.question || p.answer) && !rolling.length ? btn('Continue', () => dispatch({ type: 'continue', promptId: p.id }), { class: 'small' }) : null,
+      !p.continued && (!p.question || p.answer) && !rolling.length ? btn('Move on now', () => dispatch({ type: 'continue', promptId: p.id }), { class: 'small', title: 'Moves the card on for everyone, ready or not' }) : null,
       btn('Clear the card', () => dispatch({ type: 'prompt-clear' }), { class: 'ghost small' })));
 }
 
@@ -1349,6 +1437,7 @@ createGamepadMenuNav({
   isActive: () => !dialogEl.open,
 });
 
+apClock.start();
 loadPack().catch((e) => {
   packProblems.errors.push(`Couldn't start: ${e.message}`);
   ui.tab = 'setup';

@@ -5,7 +5,7 @@
 import { h, portrait } from './ui.js';
 import { play } from './sound.js';
 
-const BIG = new Set(['announce', 'achievement', 'loot-open', 'boss']);
+const BIG = new Set(['announce', 'achievement', 'loot-open', 'boss', 'rest-denied']);
 
 export function createStage(layer, { big = true, small = true, onShake = () => {} } = {}) {
   const queue = [];
@@ -43,6 +43,7 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
   }
 
   const BIG_FX = {
+    'rest-denied'(f, done) { BIG_FX.announce({ ...f, title: '😴 No rest', text: f.text }, done); },
     announce(f, done) {
       play('announce');
       const textEl = h('p', null);
@@ -135,6 +136,14 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
     dead(f) { play('down'); callout(`${f.name}`, 'down', 'has died.'); },
     effect(f) { tick(`${f.effectKind === 'buff' ? '▲' : '▼'} ${f.name}: ${f.effect}`); },
     rest(f) { tick(`😴 ${f.label}: ${f.hours} hour${f.hours === 1 ? '' : 's'} pass`); },
+    'rest-vote'(f) { play('ping'); tick(`😴 ${f.name} wants a ${f.label}. Vote on your phones!`); },
+    'rest-vote-failed'(f) { tick(`😴 No rest: ${f.reason}`); },
+    'rest-asks-gm'(f) { tick(`😴 Everyone wants a ${f.label}. Over to the GM…`); },
+    'rest-start'(f) { play('reveal'); callout('😴 Resting', '', `${f.label}: ${f.hours} hour${f.hours === 1 ? '' : 's'}`); },
+    'rest-interrupted'(f) { play('boss'); callout('Rest over!', 'down', `${f.reason}${f.done ? ` (${f.done} h slept)` : ''}`); },
+    gave(f) { tick(`🤝 ${f.from} gave ${f.qty > 1 ? `${f.qty}× ` : ''}${f.item} to ${f.to}`); },
+    away(f) { tick(f.away ? `🚶 ${f.name} stepped away` : `👋 ${f.name} is back`); },
+    'takeover-done'(f) { tick(`📱 ${f.name} is on another phone now`); },
     encounter(f) { play('boss'); callout(f.surprise ? 'Ambush!' : 'Fight!', '', f.label); },
     'encounter-end'() { tick('🏁 The fight is over'); },
     joined(f) { play('ping'); tick(`📱 ${f.name} has entered the dungeon`); },

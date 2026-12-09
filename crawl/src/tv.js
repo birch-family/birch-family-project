@@ -20,6 +20,7 @@ const titleEl = $('title');
 const subEl = $('subtitle');
 const timerEl = $('timer');
 const clockEl = $('clock');
+const groupEl = $('group');
 const midEl = $('mid');
 const orderEl = $('order');
 const partyEl = $('party');
@@ -162,6 +163,7 @@ const render = scheduler(() => {
   renderTimer();
   renderClock();
   renderCard();
+  renderGroup();
 });
 
 // The System's card (autopilot's story steps): what to do, the question, everyone's rolls.
@@ -185,7 +187,34 @@ function renderCard() {
     p.text ? h('p', { class: 'text' }, p.text) : null,
     p.question ? h('p', { class: 'q' }, p.question, p.answer ? h('b', null, ` ${p.answer.map((x) => x.name).join(', ') || 'Nobody'}`) : null) : null,
     p.results.length ? h('div', { class: 'results' }, p.results.map((x) => h('span', { class: x.success ? 'ok' : 'no' }, `${x.name} ${x.total} · ${x.degreeName}`))) : null,
-    p.rolling.length ? h('p', { class: 'hint' }, `🎲 Rolling: ${p.rolling.join(', ')}`) : p.continued ? h('p', { class: 'hint' }, '✓ On we go…') : h('p', { class: 'hint' }, p.question && !p.answer ? 'Answer on any phone.' : p.canContinue ? 'Tap Continue on any phone when you’re ready.' : '⏳ One moment…'));
+    p.rolling.length ? h('p', { class: 'hint' }, `🎲 Rolling: ${p.rolling.join(', ')}`) : p.continued ? h('p', { class: 'hint' }, '✓ On we go…') : h('p', { class: 'hint' }, p.question && !p.answer ? 'Answer on any phone.' : p.canContinue ? readyHint(p) : '⏳ One moment…'));
+}
+/** Who's ready on the card, and who it's waiting for. */
+function readyHint(p) {
+  if (!p.ready?.length) return 'Tap ✓ I’m ready on your phone when you’ve read it.';
+  return `✓ Ready: ${p.ready.join(', ')}${p.waiting?.length ? ` · waiting on ${p.waiting.join(', ')}` : ''}`;
+}
+
+// Resting as a group: the vote on everyone's phones, then the hours ticking by.
+let lastGroup = '';
+function renderGroup() {
+  const r = view.rest;
+  const key = JSON.stringify([r?.vote, r?.resting]);
+  if (key === lastGroup) return;
+  lastGroup = key;
+  const v = r?.vote;
+  const z = r?.resting;
+  groupEl.hidden = !v && !z;
+  if (z) {
+    fill(groupEl, h('div', { class: 'kicker' }, '😴 Resting'), h('b', null, `${z.label}: hour ${Math.min(z.done + 1, z.hours)} of ${z.hours}`),
+      h('div', { class: 'tv-rest-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(z.hours), 'aria-valuenow': String(z.done) }, h('span', { style: { width: `${Math.round((z.done / z.hours) * 100)}%` } })),
+      h('small', null, 'Zzz… every hour comes off the floor clock.'));
+  } else if (v) {
+    fill(groupEl, h('div', { class: 'kicker' }, v.status === 'gm' ? '😴 Everyone said yes' : '😴 Rest vote'),
+      h('b', null, `${v.byName} wants a ${v.label} (${v.hours} h)`),
+      h('div', { class: 'votes' }, v.votes.map((x) => h('span', { class: x.yes ? 'yes' : '' }, `${x.yes ? '✓' : '…'} ${x.name}`))),
+      h('small', null, v.status === 'gm' ? 'Waiting for the GM to decide…' : 'Vote on your phone. Everyone has to say yes.'));
+  } else fill(groupEl);
 }
 
 const ATTACK_STATUS = { declared: '…', evading: '🎲', evaded: '🛡️', hit: '💥', rolling: '💥', done: '💥' };

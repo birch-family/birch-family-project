@@ -136,7 +136,7 @@ export function nudgeDue(state, idx, now, { narrating = false } = {}) {
   if (state.encounter || state.resting || narrating) return null;
   const sceneId = state.sceneId;
   const n = state.nudges?.sceneId === sceneId ? state.nudges : { n: 0, at: 0 };
-  if (n.n >= NUDGE.max || now - (n.at || 0) < NUDGE.againMs) return null;
+  if (n.n >= NUDGE.max || (n.at && now - n.at < NUDGE.againMs)) return null;
   if (state.rolls.some((r) => r.status === 'waiting' || (r.status === 'done' && !r.decided))) return null;
   const w = state.wander?.sceneId === sceneId ? state.wander.n : 0;
   if (w >= NUDGE.wander) return { kind: 'wander', why: `${w} things tried here, but the story hasn’t moved`, nudge: pickNudge(idx, sceneId, 'wander', n.n) };

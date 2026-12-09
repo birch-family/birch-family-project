@@ -11,6 +11,7 @@ import { createBoardView } from './boardview.js';
 import { distance, center } from './board.js';
 import { startLog, logBug } from './log.js';
 import { createTour } from './tour.js';
+import { clockText } from './tutorial.js';
 
 startLog('play');
 
@@ -23,7 +24,10 @@ const me = deviceId();
 let view = null;
 let online = false;
 let tab = 'turn';
-let builder = { kind: null, attack: null, itemId: null, targetId: null, text: '' };
+let builder = { kind: null, attack: null, itemId: null, targetId: null, text: '', roll: '' };
+const restUi = { open: false };
+let giveItem = null; // the Gear item being handed to someone
+let answerEdit = null; // the card whose answer this phone is fixing
 let seenAch = Number(localStorage.getItem('crawl-seen-ach') || 0);
 let rollSheet = null; // { id, pad, el, sent }
 let pendingMain = false;
@@ -55,6 +59,8 @@ const mine = () => view?.crawlers.find((c) => c.claimedBy === me) || null;
 
 // ------------------------------------------------------------------ effects aimed at me
 function onFx(f) {
+  if (f.kind === 'takeover-refused' && f.to === me) { toast(`📱 ${f.name}'s player wants to keep playing them.`); return; }
+  if (f.kind === 'takeover-done' && f.to === me) { toast(`📱 You're playing ${f.name} now.`); return; }
   const c = mine();
   if (!c) return;
   const meT = `c:${c.id}`;
@@ -70,6 +76,17 @@ function onFx(f) {
   else if (f.kind === 'move-accepted' && f.crawlerId === c.id) { toast('✓ The GM moved you.'); buzz([40]); }
   else if (f.kind === 'move-declined' && f.crawlerId === c.id) { toast('✗ The GM said no to that move.'); }
   else if (f.kind === 'roll-request' && f.crawlerId === c.id) { play('ping'); buzz([60]); }
+  else if (f.kind === 'rest-vote' && f.crawlerId !== c.id && !c.away) { tab = 'turn'; pop('😴 Rest vote', `${f.name} wants a ${f.label}`, 'Vote on your Turn tab. Everyone has to say yes.'); play('ping'); buzz([60, 40, 60]); render(); }
+  else if (f.kind === 'rest-vote-failed') toast(`😴 No rest: ${f.reason}`);
+  else if (f.kind === 'rest-asks-gm') toast('😴 Everyone said yes. The GM decides…');
+  else if (f.kind === 'rest-denied') pop('😴 No rest', 'Keep moving', f.text);
+  else if (f.kind === 'rest-start') pop('😴 Resting', f.label, `${f.hours} hour${f.hours === 1 ? '' : 's'}. Zzz…`);
+  else if (f.kind === 'rest-interrupted') { pop('⏰ Rest over!', f.reason, f.done ? `You got ${f.done} hour${f.done === 1 ? '' : 's'} of rest.` : 'No rest at all.', true); buzz([200]); }
+  else if (f.kind === 'rest') toast(`😴 ${f.label} done. You feel better.`);
+  else if (f.kind === 'announce' && (f.nudge || /^⏳/.test(f.title))) { pop(f.title, '', f.text); play('ping'); }
+  else if (f.kind === 'takeover-asked' && f.crawlerId === c.id) { tab = 'turn'; pop('📱 Another phone', `Someone wants to play ${f.name}`, 'Answer on your Turn tab.'); buzz([100, 50, 100]); render(); }
+  else if (f.kind === 'gave' && f.toId === c.id) { pop('🤝 For you', f.item, `From ${f.from}. It’s in your Gear.`); play('loot'); }
+  else if (f.kind === 'answer-changed') toast('✎ The answer to the card was changed');
   else if (f.kind === 'autopilot') { pop(f.on ? '🤖 Autopilot' : '🧑 The GM is back', f.on ? 'The game runs itself' : 'A person is running the game now', f.on ? 'Cards show up on your Turn tab. Tap Continue when you’re ready.' : ''); }
 }
 function hurtFlash() { document.body.classList.remove('flash-hurt'); void document.body.offsetWidth; document.body.classList.add('flash-hurt'); }
@@ -79,7 +96,7 @@ let popTimer = null;
 function pop(kicker, title, text, hurt = false) {
   if (rollSheet) { toast(`${kicker} ${title}`); return; } // never cover the dice
   document.querySelector('.phone-pop')?.remove();
-  const el = h('div', { class: `phone-pop${hurt ? ' hurt' : ''}`, role: 'alert', onclick: () => el.remove() }, h('div', { class: 'small' }, kicker), h('h3', null, title), text ? h('p', null, text) : null);
+  const el = h('div', { class: `phone-pop${hurt ? ' hurt' : ''}`, role: 'alert', onclick: () => el.remove() }, h('div', { class: 'small' }, kicker), title ? h('h3', null, title) : null, text ? h('p', null, text) : null);
   document.body.append(el);
   clearTimeout(popTimer);
   popTimer = setTimeout(() => el.remove(), 5000);
@@ -102,7 +119,7 @@ function renderAll() {
   if (c) renderTabs(c);
   renderRollSheet(c);
   const a = document.activeElement;
-  if (a && mainEl.contains(a) && a.matches('textarea, input')) { pendingMain = true; return; }
+  if (a && mainEl.contains(a) && a.matches('textarea, input, select')) { pendingMain = true; return; }
   if (!view) { fill(mainEl, h('div', { class: 'empty' }, h('p', null, online ? 'Waiting for the Game Master to open the console…' : 'Connecting…'), btn('↻ Try again', () => location.reload()))); return; }
   if (!c) { fill(mainEl, pickScreen()); return; }
   if (tab === 'map' && !view.board) tab = 'turn';
@@ -194,10 +211,10 @@ function pickScreen() {
     h('div', { class: 'pick-list' }, view.crawlers.map((c) => btn([
       portrait(view.assetBase, c.portrait, c.name),
       h('span', { style: { flex: '1', minWidth: '0' } }, h('b', null, c.name), h('div', { class: 'muted small' }, [c.race, c.pronouns].filter(Boolean).join(' · ')), c.blurb ? h('div', { class: 'small' }, c.blurb) : null),
-      c.claimed ? h('span', { class: 'pill' }, 'taken') : h('span', { class: 'pill ok' }, 'free'),
+      (view.takeovers || []).some((t) => t.crawlerId === c.id && t.by === me) ? h('span', { class: 'pill' }, 'asking…') : c.claimed ? h('span', { class: 'pill' }, 'taken') : h('span', { class: 'pill ok' }, 'free'),
     ], () => {
       unlock();
-      if (c.claimed && !confirm(`${c.name} is already on someone's phone. Take over?`)) return;
+      if (c.claimed && !confirm(`${c.name} is already on someone's phone. Ask to take over? Their phone gets asked first.`)) return;
       send({ type: 'claim', crawlerId: c.id }).catch(() => {});
     }, { class: `card pick${c.claimed ? ' taken' : ''}` }))),
   ];
@@ -212,7 +229,10 @@ const helpable = (c) => view.openRolls.filter((r) => r.window && r.crawlerId !==
 function needsMe(c) {
   const enc = view.encounter;
   const p = view.prompt;
-  return (!!p && ((p.question && !p.answer) || p.canContinue))
+  const v = view.rest?.vote;
+  return (!!p && ((p.question && !p.answer) || (p.canContinue && !(p.readyIds || []).includes(c.id))))
+    || (v?.status === 'voting' && v.votes.some((x) => x.id === c.id && !x.yes))
+    || (view.takeovers || []).some((t) => t.crawlerId === c.id)
     || myAttacks(c).some(canReact)
     || view.openRolls.some((r) => r.crawlerId === c.id && r.canFavor && c.favor > 0)
     || (helpable(c).length > 0 && (!enc || c.actions > 0))
@@ -232,6 +252,7 @@ function turnTab(c) {
   const enc = view.encounter;
   const out = [];
   if (view.prompt) out.push(promptCard(c));
+  out.push(...groupCards(c));
   const due = myDeadline(c);
   if (due) out.push(h('p', { class: 'ap-line' }, countdownEl(due)));
   if (enc) {
@@ -288,6 +309,7 @@ function turnTab(c) {
   }
 
   if (c.down) return out;
+  if (view.rest?.resting) return out;
   if (enc && c.actions < 1) {
     out.push(h('p', { class: 'muted', style: { textAlign: 'center' } }, 'No actions left this round.'));
     return out;
@@ -319,15 +341,84 @@ function turnTab(c) {
     out.push(sendBtn(!!builder.itemId, () => ({ kind: 'item', itemId: builder.itemId, targetId: builder.targetId || undefined })));
   } else if (builder.kind === 'other') {
     const ta = h('textarea', { placeholder: 'I sneak behind the counter and grab the cash register…', 'aria-label': 'What you do', maxlength: '280', oninput: (e) => { builder.text = e.target.value; } }, builder.text);
-    out.push(ta, sendBtn(true, () => ({ kind: 'other', text: ta.value })));
+    // what they'd roll for it (optional): one of their skills, or a plain stat
+    const choices = [['', 'Not sure / no roll needed'], ...c.skills.filter((k) => k.check !== null).map((k) => [`skill:${k.name}`, `${k.name} (d20${modText(k.check)})`]), ...c.stats.map((st) => [`stat:${st.key}`, `${STAT_NAMES[st.key]} (d20${modText(st.mod ?? 0)})`])];
+    const sel = h('select', { 'aria-label': 'What you would roll for it', onchange: (e) => { builder.roll = e.target.value; } }, choices.map(([v, l]) => h('option', { value: v, selected: builder.roll === v }, l)));
+    out.push(ta, h('label', { class: 'roll-pick' }, h('span', { class: 'small' }, '🎲 What would you roll for it? (optional)'), sel),
+      sendBtn(true, () => ({ kind: 'other', text: ta.value, roll: rollChoice(builder.roll) })));
+  }
+  if (!enc) { const ask = restAsk(c); if (ask) out.push(ask); }
+  return out;
+}
+const rollChoice = (v) => (v?.startsWith('skill:') ? { skill: v.slice(6) } : v?.startsWith('stat:') ? { stat: v.slice(5) } : undefined);
+
+// ---------------- the group: rest votes, resting, a takeover request, stepping away
+const countEl = (until) => h('span', { class: 'count-secs', 'data-until': String(until) }, String(secsLeft(until)));
+function groupCards(c) {
+  const out = [];
+  const t = (view.takeovers || []).find((x) => x.crawlerId === c.id);
+  if (t) {
+    out.push(h('div', { class: 'card attn' },
+      h('b', null, `📱 Another phone wants to play ${c.name}`),
+      h('p', { class: 'muted small' }, 'If you don’t answer in ', countEl(t.until), ' s, it’s theirs.'),
+      h('div', { class: 'row' },
+        btn('No, I’m playing', () => send({ type: 'takeover-answer', crawlerId: c.id, ok: false }).catch(() => {}), { class: 'primary' }),
+        btn('Let them', () => send({ type: 'takeover-answer', crawlerId: c.id, ok: true }).catch(() => {}), { class: 'ghost' }))));
+  }
+  if (c.away) {
+    out.push(h('div', { class: 'card attn' }, h('b', null, '💤 You’ve stepped away'),
+      h('p', { class: 'muted small' }, view.autopilot?.on ? 'The game won’t wait for you: autopilot rolls and dodges for you.' : 'The GM knows you’re away.'),
+      btn('👋 I’m back', () => send({ type: 'away', crawlerId: c.id, away: false }).catch(() => {}), { class: 'primary' })));
+  }
+  const v = view.rest?.vote;
+  if (v) {
+    const me4 = v.votes.find((x) => x.id === c.id);
+    const opt = view.rest.options.find((o) => o.kind === v.kind);
+    const left = view.clock?.hoursLeft;
+    out.push(h('div', { class: `card rest-card${me4 && !me4.yes && v.status === 'voting' ? ' attn' : ''}` },
+      h('div', { class: 'muted small' }, '😴 Rest vote'),
+      h('h3', { class: 'display', style: { fontSize: '1.35rem', margin: '2px 0' } }, `${v.byName === c.name ? 'You want' : `${v.byName} wants`} a ${v.label}`),
+      h('p', { class: 'small' }, `${v.hours} hour${v.hours === 1 ? '' : 's'}${opt?.what ? `: ${opt.what}` : ''}.${left !== null && left !== undefined ? ` It costs ${v.hours} of the ${left} hours left on this floor.` : ''}`),
+      h('div', { class: 'votes-row' }, v.votes.map((x) => h('span', { class: `pill${x.yes ? ' ok' : ''}` }, `${x.yes ? '✓' : '…'} ${x.name}`))),
+      v.status === 'gm' ? h('p', null, h('b', null, 'Everyone said yes. Waiting for the GM to decide…'))
+        : me4 && !me4.yes ? h('div', { class: 'row' },
+          btn('✓ Yes, rest', () => send({ type: 'rest-vote', crawlerId: c.id, voteId: v.id, yes: true }).catch(() => {}), { class: 'primary' }),
+          btn('✗ No, keep going', () => send({ type: 'rest-vote', crawlerId: c.id, voteId: v.id, yes: false }).catch(() => {}), { class: 'ghost' }))
+          : h('p', { class: 'muted small' }, 'Waiting for the others… The vote closes in ', countEl(v.until), ' s.'),
+      v.by === c.id && v.status === 'voting' ? btn('Call it off', () => send({ type: 'rest-cancel', crawlerId: c.id }).catch(() => {}), { class: 'ghost small' }) : null));
+  }
+  const z = view.rest?.resting;
+  if (z) {
+    out.push(h('div', { class: 'card rest-card' },
+      h('div', { class: 'muted small' }, '😴 Resting'),
+      h('h3', { class: 'display', style: { fontSize: '1.35rem', margin: '2px 0' } }, `${z.label}: hour ${Math.min(z.done + 1, z.hours)} of ${z.hours}`),
+      h('div', { class: 'rest-bar', role: 'progressbar', 'aria-label': 'Rest so far', 'aria-valuemin': '0', 'aria-valuemax': String(z.hours), 'aria-valuenow': String(z.done) }, h('span', { style: { width: `${Math.round((z.done / z.hours) * 100)}%` } })),
+      h('p', { class: 'muted small' }, 'Every hour comes off the floor clock. If something finds you, the rest ends early and you keep the hours you slept.'),
+      btn('⏰ Get up early', () => { if (confirm(`Get everyone up now? You only get the ${z.done} hour${z.done === 1 ? '' : 's'} you've slept.`)) send({ type: 'rest-wake', crawlerId: c.id }).catch(() => {}); }, { class: 'ghost' })));
   }
   return out;
+}
+
+/** "😴 Ask the party to rest": pick how long; everyone votes, then the GM decides. */
+function restAsk(c) {
+  const r = view.rest;
+  if (!r || r.vote || r.resting || !r.options.length || c.away) return null;
+  if (!restUi.open) return h('div', { class: 'row rest-ask' }, btn('😴 Ask the party to rest', () => { restUi.open = true; render(); }, { class: 'ghost' }));
+  const wait = (r.cooldownUntil || 0) - Date.now();
+  const left = view.clock?.hoursLeft;
+  return h('div', { class: 'card rest-pick' },
+    h('h3', { class: 'display' }, '😴 Rest for how long?'),
+    h('p', { class: 'muted small' }, `Every hour comes off the floor clock${left !== null && left !== undefined ? ` (${clockText(left, view.clock.dayHours)} left)` : ''}. Everyone has to say yes, then the GM decides. Outside a safe room, something might find you.`),
+    wait > 0 ? h('p', { class: 'small' }, `The GM just said no. You can ask again in ${Math.ceil(wait / 60000)} min.`) : null,
+    h('div', { class: 'opt-list' }, r.options.map((o) => btn([h('span', { style: { flex: '1' } }, h('b', null, `${o.label} · ${o.hours} h`), h('div', { class: 'muted small' }, o.what))],
+      () => { restUi.open = false; send({ type: 'rest-propose', crawlerId: c.id, kind: o.kind }).catch(() => {}); }, { class: 'opt', disabled: wait > 0 }))),
+    btn('Never mind', () => { restUi.open = false; render(); }, { class: 'ghost' }));
 }
 
 function sendBtn(ready, make) {
   return btn(view.encounter ? 'Send to GM ➜ (1 action)' : 'Send to GM ➜', () => {
     const action = make();
-    send({ type: 'submit', crawlerId: mine().id, action }).then(() => { builder = { kind: null, attack: null, itemId: null, targetId: null, text: '' }; play('ping'); }, () => {});
+    send({ type: 'submit', crawlerId: mine().id, action }).then(() => { builder = { kind: null, attack: null, itemId: null, targetId: null, text: '', roll: '' }; play('ping'); }, () => {});
   }, { class: 'primary', disabled: !ready, style: { minHeight: '56px', fontSize: '1.2rem' } });
 }
 
@@ -355,6 +446,7 @@ function sheetTab(c) {
     c.effects.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, 'Effects'), c.effects.map((e) => h('div', { class: 'feed-item' }, h('b', { class: `tag-${e.kind}` }, `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}${e.rounds !== null ? ` (${e.rounds})` : ''}`), e.text)), c.penalty ? h('p', { class: 'muted small' }, `Your rolls above already include ${c.penalty}.`) : null) : null,
     c.notes.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, 'About you'), c.notes.map((n) => h('details', null, h('summary', null, n.title), h('p', null, n.text)))) : null,
     view.reference?.length ? h('div', { class: 'card' }, h('h3', { class: 'display' }, '📖 Rules'), view.reference.map((r) => h('details', null, h('summary', null, r.title), r.body.map((p) => h('p', null, p))))) : null,
+    btn(c.away ? '👋 I’m back' : '🚶 Step away for a bit', () => send({ type: 'away', crawlerId: c.id, away: !c.away }).catch(() => {}), { class: 'ghost', title: 'The game won’t wait on you while you’re away' }),
     btn('📘 Phone tour: how to play', () => tour.start(), { class: 'ghost' }),
     btn('Switch crawler', () => { if (confirm(`Leave ${c.name}? You can pick again.`)) send({ type: 'release', crawlerId: c.id }).catch(() => {}); }, { class: 'ghost' }),
     btn('🐞 Something’s wrong? Mark it', () => markBug(c), { class: 'ghost small bug-mark' }),
@@ -379,10 +471,16 @@ function gearTab(c) {
       c.inventory.length ? c.inventory.map((it) => h('div', { class: 'inv-item' },
         h('span', { class: 'ico', 'aria-hidden': 'true' }, it.icon || '•'),
         h('div', { class: 'body' }, h('b', null, `${it.name}${it.qty > 1 ? ` ×${it.qty}` : ''}`), it.rarity ? h('span', { class: 'pill', style: { marginLeft: '6px' } }, it.rarity) : null, h('div', { class: 'muted small' }, it.text)),
-        it.equippable ? btn(it.equipped ? 'Equipped' : 'Equip', () => send({ type: 'equip', crawlerId: c.id, itemId: it.itemId, equipped: !it.equipped }).catch(() => {}), { 'aria-pressed': String(it.equipped), class: 'small' }) : null,
+        h('div', { class: 'inv-btns' },
+          it.equippable ? btn(it.equipped ? 'Equipped' : 'Equip', () => send({ type: 'equip', crawlerId: c.id, itemId: it.itemId, equipped: !it.equipped }).catch(() => {}), { 'aria-pressed': String(it.equipped), class: 'small' }) : null,
+          friends(c).length ? btn('🤝 Give', () => { giveItem = giveItem === it.itemId ? null : it.itemId; render(); }, { class: 'small ghost', 'aria-expanded': String(giveItem === it.itemId) }) : null),
+        giveItem === it.itemId ? h('div', { class: 'give-to' }, h('span', { class: 'small' }, `Give ${it.name} to${view.encounter ? ' (1 action)' : ''}:`),
+          friends(c).map((f) => btn(f.name, () => { giveItem = null; send({ type: 'give', crawlerId: c.id, itemId: it.itemId, toId: f.id }).catch(() => {}); }, { class: 'small' }))) : null,
       )) : h('p', { class: 'muted' }, 'Empty. Go loot something.')),
   ];
 }
+
+const friends = (c) => view.crawlers.filter((x) => x.id !== c.id && !x.absent);
 
 // ---------------- feed
 function feedTab(c) {
@@ -433,19 +531,30 @@ function promptCard(c) {
   if (p.text) out.push(h('p', { class: 'prompt-text' }, p.text));
   if (p.question) {
     out.push(h('p', null, h('b', null, p.question)));
-    if (!p.answer) {
-      const chosen = new Set();
+    const changing = answerEdit === p.id && p.changeable;
+    if (!p.answer || changing) {
+      const chosen = new Set(changing ? p.answer.map((x) => x.id) : []);
       const here = view.crawlers.filter((x) => !x.absent);
-      out.push(h('div', { class: 'check-list' }, here.map((x) => h('label', { class: 'check-opt' }, h('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? chosen.add(x.id) : chosen.delete(x.id)) }), h('span', null, x.id === c.id ? `${x.name} (me)` : x.name)))));
+      out.push(h('div', { class: 'check-list' }, here.map((x) => h('label', { class: 'check-opt' }, h('input', { type: 'checkbox', checked: chosen.has(x.id), onchange: (e) => (e.target.checked ? chosen.add(x.id) : chosen.delete(x.id)) }), h('span', null, x.id === c.id ? `${x.name} (me)` : x.name)))));
+      const answer = (ids) => { answerEdit = null; send({ type: 'answer', promptId: p.id, crawlerIds: ids, change: changing }).catch(() => {}); };
       out.push(h('div', { class: 'row' },
-        btn('Send answer', () => send({ type: 'answer', promptId: p.id, crawlerIds: [...chosen] }).catch(() => {}), { class: 'primary' }),
-        btn('Nobody', () => send({ type: 'answer', promptId: p.id, crawlerIds: [] }).catch(() => {}), { class: 'ghost' })));
-    } else out.push(h('p', { class: 'muted small' }, `${p.answeredBy ? `${p.answeredBy}: ` : ''}${p.answer.map((x) => x.name).join(', ') || 'nobody'}`));
+        btn(changing ? 'Fix the answer' : 'Send answer', () => answer([...chosen]), { class: 'primary' }),
+        btn('Nobody', () => answer([]), { class: 'ghost' }),
+        changing ? btn('Cancel', () => { answerEdit = null; render(); }, { class: 'ghost' }) : null));
+    } else {
+      out.push(h('p', { class: 'muted small' }, `${p.answeredBy ? `${p.answeredBy}: ` : ''}${p.answer.map((x) => x.name).join(', ') || 'nobody'}`));
+      if (p.changeable) out.push(btn('✎ That’s wrong: change it', () => { answerEdit = p.id; render(); }, { class: 'ghost small' }));
+    }
   }
   if (p.results.length) out.push(h('div', { class: 'prompt-results' }, p.results.map((x) => h('span', { class: `pill ${x.success ? 'ok' : 'hot'}` }, `${x.name} ${x.total}: ${x.degreeName}`))));
   if (p.rolling.length) out.push(h('p', { class: 'muted small' }, `Rolling: ${p.rolling.join(', ')}`));
-  if (p.continued) out.push(h('p', { class: 'muted small' }, `✓ ${p.continuedBy || 'Someone'} tapped Continue`));
-  else if (p.canContinue) out.push(btn('Continue ➜', () => send({ type: 'continue', promptId: p.id }).catch(() => {}), { class: 'primary big-btn' }));
+  const iReady = (p.readyIds || []).includes(c.id);
+  if (p.continued) out.push(h('p', { class: 'muted small' }, '✓ On we go…'));
+  else if (p.canContinue && iReady) out.push(h('p', { class: 'ready-line' }, `✓ You’re ready${p.waiting?.length ? ` · waiting on ${p.waiting.join(', ')}` : ''}`));
+  else if (p.canContinue) {
+    out.push(btn('✓ I’m ready', () => send({ type: 'continue', promptId: p.id }).catch(() => {}), { class: 'primary big-btn' }));
+    if (p.ready?.length) out.push(h('p', { class: 'muted small' }, `Ready: ${p.ready.join(', ')}`));
+  }
   return h('div', { class: 'card prompt-card attn', role: 'region', 'aria-label': 'Message from the System' }, out);
 }
 
@@ -460,6 +569,7 @@ function countdownEl(d) {
 }
 // One light timer while a countdown is on screen: it only rewrites those few words.
 setInterval(() => {
+  for (const el of document.querySelectorAll('.count-secs')) el.textContent = String(secsLeft(Number(el.dataset.until)));
   if (!view?.autopilot?.on) return;
   for (const el of document.querySelectorAll('.ap-count')) el.textContent = `🤖 ${DEADLINE_TEXT[el.dataset.what] || 'Autopilot moves on'} in ${secsLeft(Number(el.dataset.until))} s`;
 }, 1000);
