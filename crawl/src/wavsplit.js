@@ -60,15 +60,24 @@ export function silentSpans(data, rate, { threshold = 250, minSec = 0.35 } = {})
 }
 
 /**
- * Cut `data` into `n` pieces at the n-1 longest pauses (never the leading or trailing silence),
- * trimmed to `padSec` of quiet either side. Returns Buffers, or null when there aren't enough pauses.
+ * Cut `data` into `n` pieces at n-1 pauses (never the leading or trailing silence), trimmed to
+ * `padSec` of quiet either side. Returns Buffers, or null when there aren't enough pauses.
+ *
+ * Without `weights` the cuts are the n-1 longest pauses. With `weights` (each line's length in
+ * characters) a pause also has to sit about where that line should end: a long dramatic pause in
+ * the middle of a line no longer beats the real gap between two lines a few seconds away.
  */
-export function splitLines(data, rate, n, { padSec = 0.1, ...opts } = {}) {
+export function splitLines(data, rate, n, { padSec = 0.1, weights = null, ...opts } = {}) {
   const spans = silentSpans(data, rate, { ...opts, minSec: 0 }); // every quiet stretch, for the edges
   const min = Math.round(rate * (opts.minSec ?? 0.35)) * 2;
   const inner = spans.filter((s) => s.start > 0 && s.end < data.length && s.end - s.start >= min);
   if (inner.length < n - 1) return null;
-  const cuts = [...inner].sort((a, b) => (b.end - b.start) - (a.end - a.start)).slice(0, n - 1).sort((a, b) => a.start - b.start);
+  const leadAt = spans[0]?.start === 0 ? spans[0].end : 0;
+  const tailAt = spans.at(-1)?.end === data.length ? spans.at(-1).start : data.length;
+  const cuts = weights?.length === n && n > 1
+    ? pickCuts(inner, weights, leadAt, tailAt, rate * 2)
+    : [...inner].sort((a, b) => (b.end - b.start) - (a.end - a.start)).slice(0, n - 1).sort((a, b) => a.start - b.start);
+  if (!cuts) return null;
   const pad = Math.round(rate * padSec) * 2;
   const lead = spans[0]?.start === 0 ? spans[0].end : 0;
   const tail = spans.at(-1)?.end === data.length ? spans.at(-1).start : data.length;
@@ -82,6 +91,48 @@ export function splitLines(data, rate, n, { padSec = 0.1, ...opts } = {}) {
   return out;
 }
 
+/**
+ * The n-1 pauses (in order) that score best: each pause's length in seconds, less a quarter of a
+ * second for every second it sits from where its line should end (the lines' share of the talking
+ * time, by characters, with the pauses already chosen taken out). Dynamic programming, so the best
+ * set is found, not just the best pause at each step.
+ */
+function pickCuts(inner, weights, lead, tail, bytesPerSec) {
+  const k = weights.length - 1;
+  const m = inner.length;
+  const total = weights.reduce((a, b) => a + b, 0) || 1;
+  const pauses = inner.map((s) => (s.end - s.start) / bytesPerSec);
+  const starts = inner.map((s) => s.start / bytesPerSec);
+  // speaking time is the whole minus the n-1 boundary pauses; estimate those as the longest pauses
+  const gaps = [...pauses].sort((x, y) => y - x).slice(0, k).reduce((x, y) => x + y, 0);
+  const talk = Math.max(0.1, (tail - lead) / bytesPerSec - gaps);
+  // where boundary b's pause should start: the talking so far, plus the pauses before it
+  const expected = [];
+  let w = 0;
+  for (let b = 0; b < k; b += 1) { w += weights[b]; expected.push(lead / bytesPerSec + (w / total) * talk + b * (gaps / k)); }
+  const score = (b, j) => pauses[j] - 0.25 * Math.abs(starts[j] - expected[b]);
+  // best[b][j]: best total with boundary b at pause j
+  const best = Array.from({ length: k }, () => new Array(m).fill(-Infinity));
+  const from = Array.from({ length: k }, () => new Array(m).fill(-1));
+  for (let j = 0; j < m; j += 1) best[0][j] = score(0, j);
+  for (let b = 1; b < k; b += 1) {
+    let run = -Infinity;
+    let runAt = -1;
+    for (let j = 1; j < m; j += 1) {
+      if (best[b - 1][j - 1] > run) { run = best[b - 1][j - 1]; runAt = j - 1; }
+      if (runAt >= 0) { best[b][j] = run + score(b, j); from[b][j] = runAt; }
+    }
+  }
+  let j = -1;
+  let top = -Infinity;
+  for (let x = 0; x < m; x += 1) if (best[k - 1][x] > top) { top = best[k - 1][x]; j = x; }
+  if (j < 0 || top === -Infinity) return null;
+  const picked = [];
+  for (let b = k - 1; b >= 0; b -= 1) { picked.unshift(inner[j]); j = from[b][j]; }
+  return picked;
+}
+
 /** About how long a line takes to say (15 characters a second), for spotting a bad split. */
 export const expectedSec = (text) => Math.max(0.8, String(text).length / 15);
-export const plausible = (sec, text) => sec >= 0.4 * expectedSec(text) && sec <= 2.5 * expectedSec(text) + 1;
+// a clip faster than ~25 characters a second lost words to its neighbour; much slower, it gained some
+export const plausible = (sec, text) => sec >= 0.6 * expectedSec(text) && sec <= 2.2 * expectedSec(text) + 1;

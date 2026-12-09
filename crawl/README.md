@@ -101,20 +101,25 @@ Recorded clips make the game sound like more than one person. Each kind of line 
 | Role | Default voice | Reads |
 |---|---|---|
 | 📖 Narrator | Algenib | scene Read aloud paragraphs |
-| 📣 System host | Laomedeia | announcements, achievements, loot, 🧭 nudge cards, refused rests |
+| 📣 System host | Laomedeia | announcements, achievements, loot, autopilot's story cards (their question, and the story the rolls unlock), mid-fight messages, 🧭 nudges, answers to a rest |
 | ⚔️ Fight caller | Fenrir | short stingers: fight on, ambush, round over, fight over, crawler down |
 | 👑 Boss | Alnilam | the boss intro |
-| 💬 NPCs | one voice each from a pool | NPC lines (`npc-<id>-<n>`) |
+| 💬 NPCs | one voice each from a pool | NPC lines (`npc-<id>-<n>`), and an NPC's nudge or rest line |
 
 `node crawl/voices.mjs plan --content ../rpg-gamemaster` lists every clip and who reads it.
 `node crawl/voices.mjs record --content ../rpg-gamemaster` records the missing ones with Gemini
 text-to-speech (`--only narrator|system|fight|boss|npc|npc:<id>`, `--limit N`, `--force` to redo).
 It reads the API key from `~/.config/gemini-api/api-key.txt` or `GEMINI_API_KEY`; never put the key in
 either repo. The free tier allows only a few requests a day, so it records many lines in one request
-and splits the audio on the pauses, re-recording any clip whose length doesn't fit its text.
+and splits the audio on the pauses (up to 20 lines a request). A batch that doesn't split cleanly is
+read again in two halves, and only a clip whose length doesn't fit its text is re-recorded on its own.
 
-Clips are named `<scene>-<n>`, `npc-<id>-<n>`, `announce-<id>`, `ach-<id>`, `loot-<id>`, `boss-<id>`,
-`nudge-<scene>-<n>` and `sys-*`, and live in the private content repo's `audio/` folder. They hold
+Clips are named `<scene>-<n>`, `npc-<id>-<n>`, `announce-<id>`, `ach-<id>`, `loot-<id>`, `boss-<id>`
+and `sys-*`. Everything else a card or nudge says is `line-<who>-<hash>`: named from who says it
+(`system` or an NPC id) and its words, so the same words anywhere share one clip, the GM console
+finds the clip from the text on screen, and a line edited in the pack shows up as not recorded yet
+in `plan`. Lines with a `{placeholder}` (a name filled in at play time) can't be recorded. Clips
+live in the private content repo's `audio/` folder. They hold
 adventure text, so the script refuses to write them inside this public repo. Override the cast in the
 pack's `voices`. A clip plays only when nothing else is being read; lines without a clip show on
 screen silently (or in the Mac voice for Read aloud).

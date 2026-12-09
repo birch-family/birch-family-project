@@ -69,8 +69,9 @@ mkdirSync(audioDir, { recursive: true });
 const todo = plan.filter((c) => force || !have.has(c.stem)).slice(0, limit);
 console.log(`Recording ${todo.length} clip${todo.length === 1 ? '' : 's'} into ${audioDir}`);
 // The free tier allows only a few requests a day, so each voice reads its lines in batches with
-// long pauses between them, and the pauses are found locally (src/wavsplit.js). A line that
-// doesn't split cleanly is recorded on its own.
+// long pauses between them, and the pauses are found locally (src/wavsplit.js). A batch that
+// doesn't split cleanly is read again in two halves (not line by line, which would spend a request
+// per line); a single line that comes out the wrong length is recorded on its own.
 const groups = new Map();
 for (const c of todo) {
   const k = `${c.voice}|${c.style}`;
@@ -82,7 +83,7 @@ for (const list of groups.values()) {
   let cur = [];
   let chars = 0;
   for (const c of list) {
-    if (cur.length && (chars + c.text.length > 2600 || cur.length >= 12)) { batches.push(cur); cur = []; chars = 0; }
+    if (cur.length && (chars + c.text.length > 2600 || cur.length >= 20)) { batches.push(cur); cur = []; chars = 0; }
     cur.push(c);
     chars += c.text.length;
   }
@@ -96,18 +97,25 @@ const save = (c, data, rate) => {
   made += 1;
   console.log(`  ✓ ${c.stem} · ${c.voice} · ${(data.length / (rate * 2)).toFixed(1)} s`);
 };
-for (const batch of batches) {
+let out = false;
+while (batches.length) {
+  const batch = batches.shift();
   const text = batch.map((c) => c.text).join(PAUSE);
   const wav = await speak({ ...batch[0], text });
   calls += 1;
-  if (wav === 'quota') { console.log('Out of requests for today. Run it again tomorrow: recorded clips are kept.'); break; }
+  if (wav === 'quota') { out = true; console.log('Out of requests for today. Run it again tomorrow: recorded clips are kept.'); break; }
   if (!wav) { console.log(`  ✗ ${batch.map((c) => c.stem).join(', ')}: no audio`); continue; }
   const { rate, data } = readWav(wav);
-  const parts = batch.length === 1 ? [data] : splitLines(data, rate, batch.length);
-  if (!parts) { console.log(`  ↻ ${batch.length} lines didn't split cleanly: recording them one by one`); retry.push(...batch); continue; }
+  const parts = batch.length === 1 ? [data] : splitLines(data, rate, batch.length, { weights: batch.map((c) => c.text.length) });
+  if (!parts) {
+    const half = Math.ceil(batch.length / 2);
+    console.log(`  ↻ ${batch.length} lines didn't split cleanly: reading them again in two halves`);
+    batches.unshift(batch.slice(0, half), batch.slice(half));
+    continue;
+  }
   batch.forEach((c, i) => (plausible(parts[i].length / (rate * 2), c.text) ? save(c, parts[i], rate) : retry.push(c)));
 }
-for (const c of retry) {
+for (const c of out ? [] : retry) {
   const wav = await speak(c);
   calls += 1;
   if (wav === 'quota') { console.log('Out of requests for today. Run it again tomorrow: recorded clips are kept.'); break; }
