@@ -320,6 +320,8 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
 }
 ```
 
+- `rounds` on an effect: it lasts through the round after the one it was given in, then wears off at
+  clean up; any left when the fight ends go with it. (Dying has its own clock.)
 - `rest`: what happens when the players ask to rest in this scene. `safe` rests go through after
   the vote (and the GM's OK if there is a GM); `risky` ones roll `chance` for the `ambush` fight;
   `no` refuses with `say` (or the NPC's `line`). Leave it out and a rest is `risky` with a 25%
