@@ -119,6 +119,41 @@ export function nearestFree(g, start, taken) {
 }
 
 /**
+ * One step from `from` toward the nearest of `targets`: the free neighbouring cell that gets
+ * closest (ties: the first found). Null when no free neighbour is closer than where it stands.
+ */
+export function stepToward(g, from, targets, taken) {
+  if (!targets.length) return null;
+  const gap = (c) => Math.min(...targets.map((t) => distance(g, c, t)));
+  // among equally good cells, the one nearest the straight line to the target (no zig-zag into a wall)
+  const goal = targets.reduce((a, t) => (distance(g, from, t) < distance(g, from, a) ? t : a));
+  const gp = center(g, goal);
+  const off = (c) => { const p = center(g, c); return Math.hypot(p.x - gp.x, p.y - gp.y); };
+  let best = null;
+  let bestGap = gap(from);
+  for (const n of neighbors(g, from)) {
+    if (taken.has(cellKey(n))) continue;
+    const d = gap(n);
+    if (d < bestGap || (best && d === bestGap && off(n) < off(best))) { best = n; bestGap = d; }
+  }
+  return best;
+}
+
+/** The free cell nearest to `from` that's next to one of `targets` (or null): where a walker ends up. */
+export function besideNearest(g, from, targets, taken) {
+  let best = null;
+  let bestD = Infinity;
+  for (const t of targets) {
+    for (const n of neighbors(g, t)) {
+      if (taken.has(cellKey(n))) continue;
+      const d = distance(g, from, n);
+      if (d < bestD) { best = n; bestD = d; }
+    }
+  }
+  return best;
+}
+
+/**
  * Cells for `count` new tokens, filling `wanted` cells first (skipping taken ones) and then
  * spreading to the nearest free cells. Returns an array of cells (shorter only if the board is full).
  */

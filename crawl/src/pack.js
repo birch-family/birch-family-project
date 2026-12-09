@@ -201,6 +201,8 @@ export function validatePack(pack) {
     if (typeof d !== 'object') { errors.push(`${w}: "do" must be an object`); return; }
     const known = (list, key, what) => { if (d[key] !== undefined && !idx[list].has(d[key])) errors.push(`${w}: unknown ${what} "${d[key]}"`); };
     known('npcs', 'npc', 'npc');
+    known('npcs', 'approach', 'npc');
+    if (d.approach !== undefined && !scene.grid) warnings.push(`${w}: approach needs a map with a grid (without one the step just moves on)`);
     known('announcements', 'announce', 'announcement');
     known('achievements', 'achievement', 'achievement');
     known('lootBoxes', 'loot', 'loot box');
@@ -330,6 +332,13 @@ export function validatePack(pack) {
       else if (!g) errors.push(`${w}: grid needs type "hex" or "square" and a number of cols`);
       else {
         if (s.grid.board !== undefined && (typeof s.grid.board !== 'string' || !s.grid.board)) errors.push(`${w}: grid.board must be a name`);
+        if (s.grid.npcs !== undefined) {
+          if (!s.grid.npcs || typeof s.grid.npcs !== 'object' || Array.isArray(s.grid.npcs)) errors.push(`${w}: grid.npcs must be { "npc-id": [col, row] }`);
+          else for (const [id, p] of Object.entries(s.grid.npcs)) {
+            if (!idx.npcs.has(id)) errors.push(`${w}: grid.npcs names unknown npc "${id}"`);
+            if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${w}: grid.npcs.${id} cell ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);
+          }
+        }
         for (const key of ['party', 'foes']) {
           if (s.grid[key] !== undefined && !Array.isArray(s.grid[key])) errors.push(`${w}: grid.${key} must be a list of [col, row]`);
           for (const p of s.grid[key] || []) if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${w}: grid.${key} cell ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);

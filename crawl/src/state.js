@@ -10,7 +10,7 @@
 
 import { indexPack, STAT_KEYS } from './pack.js';
 import { parseDice, scoreFaces, withMod, withAdvantage, doubleDice, hasD20 } from './dice.js';
-import { gridOf, inBounds, cellKey, placeMany, tokenScale } from './board.js';
+import { gridOf, inBounds, cellKey, placeMany, tokenScale, nearestFree, stepToward, besideNearest, distance } from './board.js';
 import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER, encounterSize } from './rules.js';
 import { voters, readyState, restPace, clockWarnings, REST_VOTE_MS, REST_COOLDOWN_MS } from './group.js';
 import { STORY_KINDS } from './recap.js';
@@ -531,12 +531,16 @@ export function reduce(prev, idx, action, now = Date.now()) {
         s.sceneId = action.sceneId;
         s.proposals = {};
         s.wander = null;
+        // a scene with a battle map: the party walks onto it (the TV shows where everyone is)
+        if (s.tv.mode !== 'lobby') placeTokens(s.sceneId, partyTokens(), (g) => g.party);
         // the last scene's NPC doesn't follow the party onto the table
         if (s.table.mode === 'npc') s.table = { mode: 'idle', npcId: null, line: '' };
         log(`Scene: ${idx.scenes.get(action.sceneId).title}`);
         break;
       case 'tv':
         s.tv = { mode: action.mode };
+        // off the lobby: the game starts, and the party stands on the scene's map (if it has one)
+        if (action.mode !== 'lobby') placeTokens(s.sceneId, partyTokens(), (g) => g.party);
         break;
       case 'table':
         s.table = { mode: action.mode, npcId: action.npcId ?? null, line: action.line ?? '' };
@@ -857,6 +861,32 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const sceneId = action.sceneId || s.sceneId;
         if (!sceneGrid(sceneId)) return fail('this scene has no battle map');
         placeTokens(sceneId, partyTokens(), (g) => g.party);
+        break;
+      }
+      case 'npc-walk': {
+        // an NPC comes up to the party on the map: appears at its grid.npcs spot (or the far side),
+        // then one cell nearer each time; arrive: straight to the nearest cell beside the party
+        const sceneId = action.sceneId || s.sceneId;
+        const g = sceneGrid(sceneId);
+        if (!g) return fail('this scene has no battle map');
+        if (!idx.npcs.has(action.npcId)) return fail('no such NPC');
+        const board = boardOf(sceneId);
+        const key = `n:${action.npcId}`;
+        const party = Object.entries(board).filter(([t]) => t.startsWith('c:') && live(t.slice(2)) && !live(t.slice(2)).absent).map(([, c]) => c);
+        const taken = new Set(Object.entries(board).filter(([t]) => t !== key).map(([, c]) => cellKey(c)));
+        if (!board[key]) {
+          const spot = idx.scenes.get(sceneId)?.grid?.npcs?.[action.npcId];
+          const far = party.length ? { col: party[0].col < g.cols / 2 ? g.cols - 1 : 0, row: party[0].row } : { col: g.cols - 1, row: Math.floor(g.rows / 2) };
+          const at = nearestFree(g, spot ? { col: spot[0], row: spot[1] } : far, taken);
+          if (!at) return fail('the board is full');
+          board[key] = at;
+          taken.add(cellKey(at));
+          if (!action.arrive) break;
+        }
+        if (!party.length) break;
+        const here = board[key];
+        const next = action.arrive ? besideNearest(g, here, party, taken) : stepToward(g, here, party, taken) || besideNearest(g, here, party, taken);
+        if (next && Math.min(...party.map((c) => distance(g, next, c))) < Math.min(...party.map((c) => distance(g, here, c)))) board[key] = next;
         break;
       }
       case 'clear-board':

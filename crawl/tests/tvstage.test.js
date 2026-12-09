@@ -46,9 +46,13 @@ test('tvStage: a story card shows the art with the party and a minimap; a fight 
   const p = artPack();
   const { run, scene } = game(p);
   assert.ok(scene, 'the demo pack has a scene with a battle map');
+  // the game starts on a scene with a map: the party stands on it, and the TV shows it big
   let v = run({ type: 'set-scene', sceneId: scene.id }, { type: 'tv', mode: 'scene' });
   let st = tvStage(v);
-  assert.equal(st.mode, 'story', 'nobody stands on the map yet: it waits in the corner');
+  assert.equal(st.mode, 'map', 'the party walks onto the map when the game starts');
+  v = run({ type: 'clear-board', sceneId: scene.id });
+  st = tvStage(v);
+  assert.equal(st.mode, 'story', 'nobody stands on the map: it waits in the corner');
   assert.equal(st.minimap, true);
   v = run({ type: 'place-party', sceneId: scene.id });
   st = tvStage(v);

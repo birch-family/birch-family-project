@@ -22,7 +22,7 @@ import { createNarrator } from './narrator.js';
 import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor, matchAudioStem } from './narration.js';
 import { lineStem } from './voices.js';
 import { sceneGuide, fightGuide, readAloudPlan } from './guide.js';
-import { nextMove, handoffNote, rollRequest, WAIT_CHOICES } from './autopilot.js';
+import { nextMove, handoffNote, rollRequest, WAIT_CHOICES, approachGap } from './autopilot.js';
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
 
 startLog('gm');
@@ -580,6 +580,7 @@ function npcCard(npc) {
 function doLabel(d) {
   if (d.narrate) return '🎙️ Narrate';
   if (d.tv) return d.tv === 'lobby' ? '📺 Lobby on TV' : '📺 Off the lobby (the TV follows the game)';
+  if (d.approach) return `🚶 ${idx.npcs.get(d.approach)?.name ?? 'They'} walks up to the party`;
   if (d.npc) return `👤 Show ${idx.npcs.get(d.npc)?.name ?? 'them'}${d.line ? ' saying it' : ''}`;
   if (d.announce) return '📢 Send it';
   if (d.fight) return d.ambush ? '🗡️ Start it as an ambush' : '⚔️ Start the fight';
@@ -642,6 +643,16 @@ function doNow(d, scene) {
     return true;
   }
   if (d.tv) return dispatch({ type: 'tv', mode: d.tv });
+  if (d.approach) {
+    // on the map: they appear and walk up, a cell at a time (as autopilot does it)
+    if (!scene.grid) return true;
+    const walk = () => {
+      if (approachGap(state, idx, scene.id, d.approach) <= 1) return;
+      if (dispatch({ type: 'npc-walk', sceneId: scene.id, npcId: d.approach })) setTimeout(walk, 600);
+    };
+    walk();
+    return true;
+  }
   if (d.npc) {
     const npc = idx.npcs.get(d.npc);
     const line = typeof d.line === 'number' ? npc?.lines?.[d.line] ?? '' : d.line || '';

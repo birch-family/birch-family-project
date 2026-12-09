@@ -433,11 +433,11 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
   "npcs": [{ "id", "name", "portrait", "description", "lines": ["…"], "gmNotes": "…" }],
   "scenes": [{ "id", "title", "subtitle", "image", "map", "readAloud": ["…"], "gmNotes": ["…"], "npcs": ["npc-id"],
     "grid": { "type": "hex|square", "cols": 30, "width": 1920, "height": 1080, "feet": 5, "board": "shared-name",
-      "party": [[3, 15], [4, 15]], "foes": [[18, 4]] },
+      "party": [[3, 15], [4, 15]], "foes": [[18, 4]], "npcs": { "npc-id": [20, 9] } },
     "encounters": [{ "id", "label", "monsters": [{ "monsterId": "…", "count": 3 }, { "monsterId": "…", "perCrawler": 2 }],
       "guide": [{ "when": { "firstDown": true }, "text": "{killer} gets an achievement", "do": { "achievement": "id", "on": "killer" } }] }],
     "goal": "What this scene is for", "breakMinutes": 10, "next": "scene-id",   // next: null = the last scene
-    "beats": [{ "text": "Show the NPC", "tip": "…", "do": { "npc": "npc-id", "line": 0 }, "auto": { "text": "…" } }],
+    "beats": [{ "text": "Show the NPC", "tip": "…", "do": { "npc": "npc-id", "line": 0 }, "auto": { "text": "…" } }],   // do: { "approach": "npc-id" } walks them up on the map first
     "auto": { "skip": true },   // optional scene: autopilot passes over it
     "rest": { "allow": "safe|risky|no", "chance": 0.5, "ambush": "encounter-id", "say": "…", "npc": "npc-id", "line": "…" },
     "nudges": [{ "when": "quiet|wander|rest|any", "title": "🧭 It’s obvious that…", "text": "…", "npc": "npc-id", "line": "…" }],
@@ -541,6 +541,13 @@ and the TV shows them all where they stand, like a board game everyone is lookin
   "Party to the start" puts the crawlers on the scene's `party` cells. "Not on the map" lists the
   crawlers, the fight's mobs and the scene's NPCs that aren't placed yet: tap one, then tap the map.
   A selected crawler shows how far one Move reaches (its `move` in feet ÷ the grid's feet per cell).
+- **The game starting** (the TV leaving the lobby) and **every new scene** put the party on the
+  scene's map, on its `party` cells, so the TV shows where everyone stands from the first moment.
+- **An NPC walking up** (a step with `"do": { "approach": "npc-id" }`): they appear at the scene's
+  `grid.npcs` spot (`{ "npc-id": [col, row] }`; default: the far side of the map) and walk to the
+  party a cell at a time on the TV. Autopilot moves on once they're beside a crawler (or a player
+  walked over to them), so a conversation never starts out of nowhere. The GM's button does the
+  same walk.
 - **Starting a fight** puts the party (if they aren't on the map) on the `party` cells and the mobs on
   the `foes` cells (spreading to the nearest free cells), and the TV shows the board. Mob tokens
   leave when the fight ends; the crawlers stay. Monster `size` ("Huge (6)") sets how big a token is drawn.
