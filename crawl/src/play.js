@@ -3,7 +3,7 @@
 
 import { connect, deviceId } from './net.js';
 import { STAT_NAMES } from './pack.js';
-import { h, btn, fill, portrait, healthBar, manaPips, scheduler, modText } from './ui.js';
+import { h, btn, fill, portrait, healthBar, manaPips, scheduler, modText, keepAwake } from './ui.js';
 import { createRollPad, prettyDice, autoRoll, setAutoRoll } from './rollpad.js';
 import { unlock, play } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
@@ -17,6 +17,7 @@ import { attackLook, skillIcon, STAT_ICON } from './icons.js';
 import { healHint } from './advice.js';
 
 startLog('play');
+keepAwake(); // the screen stays on while the game is open (awake.js)
 
 const $ = (id) => document.getElementById(id);
 const mainEl = $('main');

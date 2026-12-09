@@ -107,7 +107,5 @@ export function countdown(endsAt, now = Date.now()) {
 
 export const modText = (n) => (n > 0 ? `+${n}` : n < 0 ? `${n}` : '+0');
 
-/** Ask the browser to keep the screen awake (TV, tablet) where supported. */
-export async function keepAwake() {
-  try { await navigator.wakeLock?.request('screen'); } catch { /* not supported or not allowed */ }
-}
+/** Keep the screen on while the page is open (awake.js). */
+export { stayAwake as keepAwake } from './awake.js';

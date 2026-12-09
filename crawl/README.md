@@ -9,6 +9,13 @@ A game-master companion for tabletop RPG nights. The GM runs the game; the app r
 | **Table tablet** | `table.html` | What the party is facing: monsters with health bars whenever a fight is on, the story card, or the NPC who's talking. |
 | **Phones** | `play.html` | Each player's crawler: their turn, their spot on the map, dice, character sheet, gear, loot boxes, achievements. |
 
+**Screens stay on.** Every page (phones, TV, table, GM console) keeps its screen from dimming
+and locking while it's open (`src/awake.js`): the browser's Screen Wake Lock where it has one
+(the website is https, so that's most phones and tablets), asked for again whenever the page
+comes back to the front; otherwise a tiny silent looping video, as video players do, which starts on
+the first tap (party mode on plain `http://`, older phones). Switching apps or pressing the side
+button still locks a phone as usual.
+
 ## Three ways to run
 
 **Not public on the website.** On GitHub Pages a page only opens with a key: the GM console with
@@ -562,6 +569,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/advice.js` | The phone's hints: is this attack worth an Evade (in words; the Difficulty stays hidden), and which heal to suggest when hurt. Pure; tested. |
 | `src/companions.js` | Companions: what a crawler nobody picked does on its turn (heal, attack, Evade) and following the players on the map. Pure; tested. |
 | `src/ui.js` | Small DOM helpers and the shared health bar. |
+| `src/awake.js` | Keeps every screen on while the game is open (Screen Wake Lock, or a silent looping video where there's none). |
 | `src/board.js` | Battle-map grid maths: hex/square cells, pixel ↔ cell, distance, free cells. Pure, tested. |
 | `src/boardview.js` | Draws a board with its tokens as one SVG (TV, GM, phones); drag and tap become cells. |
 | `src/dice.js` | Dice expressions, fair rolling, scoring real dice. |

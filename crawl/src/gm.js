@@ -10,7 +10,7 @@ import { gridOf, distance } from './board.js';
 import { parseDice, rollDice, hasD20 } from './dice.js';
 import { DEGREES, PHASES, degreeName, phaseName, difficultyFor, isSuccess, encounterSize } from './rules.js';
 import { createRollPad, prettyDice } from './rollpad.js';
-import { h, btn, fill, asset, portrait, healthBar, manaPips, scheduler, modText } from './ui.js';
+import { h, btn, fill, asset, portrait, healthBar, manaPips, scheduler, modText, keepAwake } from './ui.js';
 import { qrSvg } from './qr.js';
 import { SEALED, openGmList, openSealedJson, loadPictures, loadClips } from './vault.js';
 import { gmSealKey, forgetGmSealKey, relayConfig } from './cloud-config.js';
@@ -26,6 +26,7 @@ import { nextMove, handoffNote, rollRequest, WAIT_CHOICES } from './autopilot.js
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
 
 startLog('gm');
+keepAwake(); // the screen stays on while the game is open (awake.js)
 
 const $ = (id) => document.getElementById(id);
 const paneEl = $('pane');

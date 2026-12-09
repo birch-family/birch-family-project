@@ -17,6 +17,7 @@ import { roomStatus, toneOf } from './status.js';
 import { tvStage } from './tvstage.js';
 
 startLog('tv');
+keepAwake(); // the screen stays on while the game is open (awake.js)
 
 const $ = (id) => document.getElementById(id);
 const tvEl = $('tv');
@@ -364,7 +365,6 @@ $('startBtn').addEventListener('click', async () => {
   keepAwake();
   try { await document.documentElement.requestFullscreen?.(); } catch { /* not allowed: fine */ }
 });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && startEl.hidden) keepAwake(); });
 
 createGamepadMenuNav({
   getItems: () => (startEl.hidden ? [] : [$('startBtn')]),

@@ -10,6 +10,7 @@ import { startLog, log } from './log.js';
 import { roomStatus, toneOf } from './status.js';
 
 startLog('table');
+keepAwake(); // the screen stays on while the game is open (awake.js)
 
 const $ = (id) => document.getElementById(id);
 const wrapEl = $('wrap');
