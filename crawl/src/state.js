@@ -16,7 +16,7 @@ import { voters, readyState, restPace, clockWarnings, REST_VOTE_MS, REST_COOLDOW
 import { STORY_KINDS } from './recap.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
-export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move', 'continue', 'answer',
+export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'pass', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move', 'continue', 'answer',
   'rest-propose', 'rest-vote', 'rest-cancel', 'rest-wake', 'away', 'give', 'takeover-answer']);
 
 export const SAVE_VERSION = 2;
@@ -72,7 +72,7 @@ export function createGame(pack, { sheets = 'default' } = {}) {
     beats: {},
     // Autopilot (autopilot.js) runs the game when no GM is at the console. When it's switched off,
     // `handoff` says where it left off until the GM taps "Got it".
-    autopilot: { on: false, wait: 30000, handoff: null },
+    autopilot: { on: false, wait: 0, handoff: null }, // wait 0: no time limit on players' moves
     // A card on the TV and phones (autopilot's story steps): text, a "who did it?" question,
     // the rolls it asked for, and whether someone tapped Continue.
     prompt: null,
@@ -190,7 +190,9 @@ export function reduce(prev, idx, action, now = Date.now()) {
   s.board ??= {};
   s.proposals ??= {};
   s.moveApproval ??= 'auto';
-  s.autopilot ??= { on: false, wait: 30000, handoff: null };
+  s.autopilot ??= { on: false, wait: 0, handoff: null };
+  // games saved before the GM could choose had a 30 s limit nobody picked: now no limit
+  if (!s.autopilot.waitChosen && s.autopilot.wait === 30000) s.autopilot.wait = 0;
   s.prompt ??= null;
   s.cards ??= [];
   s.restVote ??= null;
@@ -1204,15 +1206,34 @@ export function reduce(prev, idx, action, now = Date.now()) {
       }
 
       // ------------------------------------------------------------------ autopilot and its cards
+      case 'autopilot-wait': {
+        // how long autopilot waits on a player's move: 0 = no limit
+        const w = Number(action.wait);
+        if (!(w >= 0) || w > 3600000) return fail('wait is 0 (no limit) up to an hour, in ms');
+        s.autopilot.wait = Math.round(w);
+        s.autopilot.waitChosen = true;
+        log(w ? `⏱ Autopilot waits ${Math.round(w / 60000) || 1} min for a player’s move` : '⏱ Autopilot waits as long as the players need');
+        break;
+      }
+      case 'pass': {
+        // a player is done for this round, with actions to spare
+        if (!owns(action.crawlerId)) return fail('not your crawler');
+        const c = live(action.crawlerId);
+        const e = enc();
+        if (!e || (e.phase !== 'act' && e.phase !== 'surprise')) return fail('nothing to pass on right now');
+        c.actions = 0;
+        log(`${crawlerDef(action.crawlerId).name} is done for the round`);
+        break;
+      }
       case 'autopilot': {
         const on = !!action.on;
-        const wait = Number(action.wait) > 0 ? Math.round(Number(action.wait)) : s.autopilot.wait ?? 30000;
+        const wait = action.wait !== undefined && Number(action.wait) >= 0 ? Math.round(Number(action.wait)) : s.autopilot.wait ?? 0;
         if (on) {
-          s.autopilot = { on: true, wait, since: now, handoff: null };
+          s.autopilot = { on: true, wait, waitChosen: s.autopilot.waitChosen || action.wait !== undefined, since: now, handoff: null };
           log('🤖 Autopilot is running the game');
         } else {
           if (!s.autopilot.on) return fail('autopilot is already off');
-          s.autopilot = { on: false, wait, since: null, handoff: { at: now, reason: String(action.reason || '').slice(0, 300), ...(action.handoff || {}) } };
+          s.autopilot = { on: false, wait, waitChosen: s.autopilot.waitChosen, since: null, handoff: { at: now, reason: String(action.reason || '').slice(0, 300), ...(action.handoff || {}) } };
           log(`🧑 Autopilot off${action.reason ? `: ${String(action.reason).replace(/[.\s]+$/, '')}` : ''}. The GM has the game.`);
         }
         emit({ kind: 'autopilot', on, reason: on ? '' : String(action.reason || '') });
@@ -1335,10 +1356,10 @@ export function reduce(prev, idx, action, now = Date.now()) {
 
   // -- helpers that need the working copy
   // crawlers in tonight's game: claimed and not marked absent (or, before anyone has joined, everyone not absent)
+  // fights are sized for everyone in the party: crawlers nobody picked fight too (as companions
+  // under autopilot, or played by the GM); only those marked sitting out don't count
   function playingCount() {
-    const all = Object.values(s.crawlers).filter((c) => !c.absent);
-    const claimed = all.filter((c) => c.claimedBy);
-    return (claimed.length || all.length);
+    return Object.values(s.crawlers).filter((c) => !c.absent).length;
   }
   // ---- group decisions
   function settleVote() {
@@ -1430,10 +1451,9 @@ export function reduce(prev, idx, action, now = Date.now()) {
     todo.forEach((t, i) => { if (spots[i]) board[t] = spots[i]; });
   }
   // The crawlers someone is playing tonight (claimed by a phone), or everyone present if no phone has joined.
+  // everyone in the party gets a token, companions too: they follow the players and fight
   function partyTokens() {
-    const here = Object.entries(s.crawlers).filter(([, c]) => !c.absent);
-    const played = here.filter(([, c]) => c.claimedBy);
-    return (played.length ? played : here).map(([cid]) => crawlerTarget(cid));
+    return Object.entries(s.crawlers).filter(([, c]) => !c.absent).map(([cid]) => crawlerTarget(cid));
   }
   function dropTokens(test) {
     for (const board of Object.values(s.board)) for (const t of Object.keys(board)) if (test(t)) delete board[t];

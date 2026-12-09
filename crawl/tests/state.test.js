@@ -384,10 +384,12 @@ test('the public view hides GM notes, read-aloud text and monster numbers', () =
   assert.equal(view.table.npc.name, 'Gary the Hot Dog');
 });
 
-test('a per-crawler fight scales with who is playing tonight', () => {
+test('a per-crawler fight scales with the party: everyone not sitting out, phone or not', () => {
   let { state } = run(createGame(pack), { type: 'claim', crawlerId: 'rosa', by: 'phone-a' }, { type: 'claim', crawlerId: 'lou', by: 'phone-b' });
   ({ state } = run(state, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'pigeons' }));
-  assert.equal(Object.keys(state.encounter.monsters).length, 3, 'two players: one pigeon each plus one');
+  assert.equal(Object.keys(state.encounter.monsters).length, 5, 'two players and two companions: one pigeon each plus one');
+  ({ state } = run(createGame(pack), { type: 'absent', crawlerId: 'theo', absent: true }, { type: 'absent', crawlerId: 'wren', absent: true }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'pigeons' }));
+  assert.equal(Object.keys(state.encounter.monsters).length, 3, 'two sitting out: sized for the other two');
   ({ state } = run(createGame(pack), { type: 'encounter-start', sceneId: 'food-court', encounterId: 'pigeons' }));
   assert.equal(Object.keys(state.encounter.monsters).length, 5, 'nobody joined yet: sized for all four');
 });
@@ -477,10 +479,10 @@ test('battle map: exploring, a phone asks to move and the GM accepts or declines
   assert.deepEqual(s.proposals, {}, 'a new scene drops old requests');
 });
 
-test('battle map: once phones have joined, only the crawlers being played get placed', () => {
+test('battle map: the whole party gets placed, companions too, but not anyone sitting out', () => {
   let s = createGame(pack);
-  ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'claim', crawlerId: 'theo', by: 'p1' }, { type: 'place-party' }));
-  assert.deepEqual(Object.keys(s.board['food-court']), ['c:theo']);
+  ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'claim', crawlerId: 'theo', by: 'p1' }, { type: 'absent', crawlerId: 'lou', absent: true }, { type: 'place-party' }));
+  assert.deepEqual(Object.keys(s.board['food-court']).sort(), ['c:rosa', 'c:theo', 'c:wren']);
   ({ state: s } = run(s, { type: 'move-token', tokenId: 'c:lou', col: 4, row: 4 }));
   assert.ok(s.board['food-court']['c:lou'], 'the GM can still put anyone on the map');
 });

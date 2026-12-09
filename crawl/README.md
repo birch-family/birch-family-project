@@ -112,7 +112,8 @@ the GM window open (it does the work), switch autopilot on, and the table takes 
   phone to jump to the right tab.
 - **Rewards** that go to "whoever did it" are worked out from the fight (the killing blow, who was hit
   by what) or from an earlier card (who got hurt, the best roll). When it can't tell, it asks the phones.
-- **Fights:** it declares the mobs' attacks (a Boss once per crawler), rolls their damage, announces
+- **Fights:** it declares the mobs' attacks (one each a round; a Boss swings once and also uses each
+  once-a-round special, like a barrel), at players and companions alike, rolls their damage, announces
   results (leaving a few seconds for AI Favor and Intervene), and plays the encounter's own moments
   (on a card, like the story). Every blow plays on the TV and table: the attacker, their weapon's
   icon flying or swinging, and the target taking the damage (or a MISS / DODGED). **Each round ends
@@ -122,9 +123,18 @@ the GM window open (it does the work), switch autopilot on, and the table takes 
 - **Icons:** every attack and skill gets one from its name (🗡️ swords, 🔨 clubs and fists, 🏹 bows,
   ✨⚡🔥 magic, 💣 explosives, 🥷 stealth, 🔍 searching…), on the phone's attack list, sheet and
   roll screen. An attack or skill with its own `"icon"` in the pack keeps it.
-- **Waiting:** a player has **30 seconds** to roll, Evade or act (cards never time out). Their phone counts down; then
-  autopilot rolls for them, takes the hit for them, or moves the round on. Crawlers with no phone are
-  handled at once.
+- **Waiting:** by default there's **no time limit**: autopilot waits while the table talks it over
+  and explores. A player taps **✓ I'm done this round** when they have actions left they don't want.
+  The GM can set a limit on the **Setup** tab (1, 2 or 5 minutes); then the phone counts down and
+  autopilot rolls for them, takes the hit for them, or moves the round on. Cards never time out.
+- **🤝 Companions:** every crawler nobody picked comes along and plays itself (`src/companions.js`).
+  On its turn it pours a potion into a friend who's dying, heals itself when it's down to 40%
+  (the Heal spell if it has the mana, else a potion), and otherwise attacks the weakest mob still up
+  with its best attack. It Evades when it can spare the action or the hit would hurt, and keeps one
+  action to attack with. Out of a fight its token follows the nearest player's on the battle map.
+  Fights are sized for the whole party (everyone not 💤 sitting out), as the adventure expects.
+  That's **solo mode**: open the GM console, turn on 🤖 Autopilot, pick one crawler on your phone,
+  and the rest of the party plays itself. A player who steps away is played the same way.
 - **What it doesn't do:** judgement calls. A step with no player version in the pack is skipped
   (the GM console log says so), anything a player does that isn't an attack or a usable item is
   noted for the table to play out, and nothing improvised happens. Optional scenes marked
@@ -410,6 +420,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/pack.js` | Content-pack validation, look-ups and crawler sheet sets. Tested. |
 | `src/guide.js` | The GM coach: a scene's next step and checklist, and what the current fight step needs. Pure, tested. |
 | `src/autopilot.js` | Autopilot: what a GM would do next (`nextMove`), who earned a reward, roll requests, the handoff note. Pure, tested. The GM console's loop does the moves. |
+| `src/companions.js` | Companions: what a crawler nobody picked does on its turn (heal, attack, Evade) and following the players on the map. Pure; tested. |
 | `src/ui.js` | Small DOM helpers and the shared health bar. |
 | `src/board.js` | Battle-map grid maths: hex/square cells, pixel ↔ cell, distance, free cells. Pure, tested. |
 | `src/boardview.js` | Draws a board with its tokens as one SVG (TV, GM, phones); drag and tap become cells. |

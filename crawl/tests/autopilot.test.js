@@ -5,6 +5,9 @@ import { indexPack, validatePack } from '../src/pack.js';
 import { createGame, reduce } from '../src/state.js';
 import { nextMove, whoEarned, rollRequest, playerDeadlines, handoffNote, chooseTargets, scoreOf, resolveBeat, autopilotNext, AUTOPILOT_WAIT } from '../src/autopilot.js';
 
+// most tests here play with a 30 s limit on players' moves, so the game moves on without them
+const TIMED = 30000;
+
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
 
@@ -31,7 +34,7 @@ function party(now = 1000) {
     { type: 'claim', crawlerId: 'theo', by: 'p2' },
     { type: 'absent', crawlerId: 'lou', absent: true },
     { type: 'absent', crawlerId: 'wren', absent: true },
-    { type: 'autopilot', on: true },
+    { type: 'autopilot', on: true, wait: TIMED },
   ], now);
 }
 const dev = { rosa: 'p1', theo: 'p2' };
@@ -119,14 +122,14 @@ test('a card with a roll asks each crawler at the table, then waits for Continue
   // nobody rolls: after the wait autopilot rolls for them
   const later = nextMove(s, idx, { now: 7000 });
   assert.match(later.why, /Waiting for (Rosa|Theo)/);
-  assert.equal(later.at, 6000 + AUTOPILOT_WAIT);
+  assert.equal(later.at, 6000 + TIMED);
 });
 
 test('crawlers with no phone get their rolls made at once', () => {
   let s = run(createGame(pack), [{ type: 'autopilot', on: true }, { type: 'request-roll', crawlerId: 'lou', label: 'Sneak', expr: '1d20+3', difficulty: 12 }], 1000);
   const m = nextMove(s, idx, { now: 1000, rng: seeded() });
   assert.equal(m.acts[0].type, 'roll-result');
-  assert.match(m.why, /no phone/);
+  assert.match(m.why, /companion/);
   s = run(s, m.acts);
   const next = nextMove(s, idx, { now: 5000 });
   assert.equal(next.acts[0].type, 'announce-roll');
@@ -194,10 +197,10 @@ test('in a fight autopilot declares for every mob, waits for Evades, then takes 
   now = m.at; s = run(s, m.acts, now);
   assert.equal(s.encounter.phase, 'react');
   m = nextMove(s, idx, { now });
-  assert.equal(m.at, now + AUTOPILOT_WAIT, 'players get the wait to Evade');
+  assert.equal(m.at, now + TIMED, 'players get the wait to Evade');
   assert.ok(m.acts.every((a) => a.type === 'take-hit'));
   const deadlines = playerDeadlines(s);
-  assert.ok(deadlines.length >= 1 && deadlines.every((d) => d.what === 'react' && d.until === now + AUTOPILOT_WAIT));
+  assert.ok(deadlines.length >= 1 && deadlines.every((d) => d.what === 'react' && d.until === now + TIMED));
   s = run(s, m.acts, m.at);
   m = nextMove(s, idx, { now: m.at });
   assert.deepEqual(m.acts, [{ type: 'phase-next' }]);
@@ -521,4 +524,24 @@ test('the handoff note says when autopilot was partway through a step, so the GM
   const note = handoffNote(s, idx);
   assert.ok(note.lines.some((l) => /partway through step 3 \(“Who are you\?”/.test(l)));
   assert.ok(!note.lines.some((l) => /^Next step:/.test(l)));
+});
+
+test('with no time limit (the default) autopilot waits as long as the players need', () => {
+  assert.equal(AUTOPILOT_WAIT, 0);
+  let s = run(party(), [{ type: 'autopilot-wait', wait: 0 }, { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }, { type: 'phase-set', phase: 'act' }]);
+  let m = nextMove(s, idx, { now: 10 ** 9, voice: false });
+  assert.equal(m.at, null, 'an hour later, still waiting');
+  assert.match(m.why, /Rosa Vega and Theo Park to act \(or tap ✓ Done this round\)/);
+  assert.deepEqual(playerDeadlines(s), [], 'no countdown on the phones');
+  s = run(s, [{ type: 'pass', crawlerId: 'rosa', by: 'p1' }, { type: 'pass', crawlerId: 'theo', by: 'p2' }]);
+  m = nextMove(s, idx, { now: 10 ** 9, voice: false });
+  assert.deepEqual(m.acts, [{ type: 'phase-next' }], 'everyone done: the round moves on');
+  assert.match(reduce(s, idx, { type: 'pass', crawlerId: 'rosa', by: 'p2' }).error, /not your crawler/);
+});
+
+test('a game saved with the old 30 s limit loads with no limit, unless the GM chose one', () => {
+  const old = { ...createGame(pack), autopilot: { on: false, wait: 30000, handoff: null } };
+  assert.equal(run(old, [{ type: 'tv', mode: 'lobby' }]).autopilot.wait, 0);
+  const chosen = run(createGame(pack), [{ type: 'autopilot-wait', wait: 30000 }, { type: 'tv', mode: 'lobby' }]);
+  assert.equal(chosen.autopilot.wait, 30000);
 });

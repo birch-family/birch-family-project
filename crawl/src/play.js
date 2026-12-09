@@ -390,6 +390,8 @@ function turnTab(c) {
     out.push(ta, h('label', { class: 'roll-pick' }, h('span', { class: 'small' }, '🎲 What would you roll for it? (optional)'), sel),
       sendBtn(true, () => ({ kind: 'other', text: ta.value, roll: rollChoice(builder.roll) })));
   }
+  // with no time limit the round waits for everyone: say when you're done
+  if (enc && attackPhase && c.actions > 0) out.push(btn(`✓ I’m done this round (skip ${c.actions} action${c.actions === 1 ? '' : 's'})`, () => { builder = { ...builder, kind: null }; send({ type: 'pass', crawlerId: c.id }).catch(() => {}); }, { class: 'ghost pass-btn' }));
   if (!enc) { const ask = restAsk(c); if (ask) out.push(ask); }
   return out;
 }

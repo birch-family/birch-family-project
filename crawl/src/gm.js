@@ -19,7 +19,7 @@ import { summarizeChange } from './logcore.js';
 import { createNarrator } from './narrator.js';
 import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor, matchAudioStem } from './narration.js';
 import { sceneGuide, fightGuide } from './guide.js';
-import { nextMove, handoffNote, rollRequest, AUTOPILOT_WAIT } from './autopilot.js';
+import { nextMove, handoffNote, rollRequest, WAIT_CHOICES } from './autopilot.js';
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
 
 startLog('gm');
@@ -41,7 +41,7 @@ let online = false;
 const ui = { restSay: null, nudgeText: '', tab: 'scene', achTargets: new Set(), giveItem: {}, lootTo: '', monsterTarget: {}, monsterAdv: {}, attackAdv: {}, amount: {}, customFight: { monsterId: '', count: 1, ambush: false }, announceTitle: '', announceText: '', npcLine: '' };
 const rollPads = new Map();
 // autopilot (see the autopilot section below)
-const AP_WAIT = (Number(new URLSearchParams(location.search).get('autopilotWait')) || 0) * 1000 || AUTOPILOT_WAIT; // ?autopilotWait=3 for testing
+const AP_WAIT = (Number(new URLSearchParams(location.search).get('autopilotWait')) || 0) * 1000 || undefined; // ?autopilotWait=3 for testing; otherwise the Setup tab's choice
 let apTimer = null;
 let apMove = null; // the last thing autopilot decided: shown on this screen
 let apSame = { sig: '', n: 0 };
@@ -824,7 +824,7 @@ function crawlersTab() {
       h('header', null,
         portrait(base, def.portrait, def.name),
         h('div', { style: { flex: '1', minWidth: '0' } }, h('b', null, def.name), h('div', { class: 'muted small' }, [def.race, def.class, `Lvl ${def.level ?? 1}`].filter(Boolean).join(' · '))),
-        c.claimedBy ? h('span', { class: 'pill ok' }, '📱 joined') : h('span', { class: 'pill' }, 'no phone'),
+        c.claimedBy ? h('span', { class: 'pill ok' }, '📱 joined') : h('span', { class: 'pill' }, '🤝 companion'),
       ),
       h('div', { class: 'row' }, healthBar({ hp: c.hp, max: def.health.max, label: `${def.name} health` }), hpCtl(t)),
       def.mana?.max ? h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Mana'), manaPips(c.mana, def.mana.max), btn('−', () => dispatch({ type: 'mana', crawlerId: def.id, delta: -1 }), { 'aria-label': 'Spend mana' }), btn('+', () => dispatch({ type: 'mana', crawlerId: def.id, delta: 1 }), { 'aria-label': 'Restore mana' })) : null,
@@ -1024,6 +1024,16 @@ function sheetsCard() {
   );
 }
 
+/** How long autopilot waits on a player's move. No limit by default: the table can talk. */
+function autopilotCard() {
+  const wait = state.autopilot?.wait ?? 0;
+  const label = (ms) => (ms ? `${ms / 60000} min` : 'No limit');
+  return h('section', { class: 'card' },
+    h('h3', null, '🤖 Autopilot: time to decide'),
+    h('p', { class: 'muted small' }, 'How long autopilot waits for a player to Evade, roll or take their turn before doing it for them. With no limit the game waits while you talk it over; players tap ✓ I’m done this round when they’ve finished. Crawlers nobody picked always play themselves.'),
+    h('div', { class: 'row' }, WAIT_CHOICES.map((ms) => btn(label(ms), () => { dispatch({ type: 'autopilot-wait', wait: ms }); }, { class: ms === wait ? 'primary' : 'ghost', 'aria-pressed': String(ms === wait) }))));
+}
+
 /** Where the night's debug log goes, and a button to send it now. */
 let logsSending = false;
 function logsCard() {
@@ -1094,7 +1104,8 @@ function setupTab() {
         toast('Game loaded');
       } catch (err) { toast(`Couldn't load: ${err.message}`); }
     } });
-    out.push(h('section', { class: 'card' },
+      out.push(autopilotCard());
+  out.push(h('section', { class: 'card' },
       h('h3', null, '💾 This game'),
       h('p', { class: 'muted small' }, 'The game saves itself in this browser after every change. Download a copy before the party ends if you want to continue another night.'),
       h('div', { class: 'row' },
