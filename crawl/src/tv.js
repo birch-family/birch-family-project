@@ -1,5 +1,8 @@
-// TV: the world. Scene art or map, the party's health along the bottom, turn order in a fight,
-// the join QR code in the lobby, and every big show moment.
+// TV: the world. It picks what to show by itself (tvstage.js): the join code in the lobby; the
+// story stage (the scene's art with the party standing in front of it, the card or the narrator's
+// words over it, the battle map as a minimap); the battle map, big, when there's nothing to read;
+// a fight on the map with the round, the attacks and the enemies' health in the rail. The party's
+// health runs along the bottom. Every big show moment plays over it (stagefx.js).
 
 import { connect, MODE } from './net.js';
 import { h, fill, asset, portrait, healthBar, manaPips, scheduler, countdown, keepAwake } from './ui.js';
@@ -11,12 +14,15 @@ import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { startLog, log } from './log.js';
 import { wordRanges, estimateChar } from './narration.js';
 import { roomStatus, toneOf } from './status.js';
+import { tvStage } from './tvstage.js';
 
 startLog('tv');
 
 const $ = (id) => document.getElementById(id);
-const bgEl = $('bg');
-const tvEl = bgEl.parentElement;
+const tvEl = $('tv');
+const artEl = $('art');
+const castEl = $('cast');
+const miniEl = $('mini');
 const titleEl = $('title');
 const subEl = $('subtitle');
 const timerEl = $('timer');
@@ -29,10 +35,12 @@ const partyEl = $('party');
 const startEl = $('start');
 const boardEl = $('board');
 const boardView = createBoardView(boardEl, { label: 'Battle map with everyone\'s position' });
+const miniView = createBoardView(miniEl, { label: 'Minimap: where everyone is' });
 
 let view = null;
 let lastQr = '';
-let lastBg = '';
+let lastArt = null;
+let stageMode = '';
 const cards = new Map();
 const stage = createStage($('fx'), { onShake: shake });
 
@@ -78,6 +86,7 @@ function hideNarration(delay) {
     narrTimer = null;
     narr = null;
     markVoiced();
+    render();
     narrEl.classList.remove('show');
     setTimeout(() => { if (!narr) narrEl.hidden = true; }, 600);
   }, delay);
@@ -99,6 +108,7 @@ function onNarration(m) {
     if (narrEl.hidden) { narrEl.hidden = false; requestAnimationFrame(() => narrEl.classList.add('show')); }
     else narrEl.classList.add('show');
     if (!narrTimer) narrTimer = setInterval(narrTick, 90);
+    if (stageMode !== 'story' && stageMode !== 'lobby') render();
     log('narration', { key: m.key, para: m.para, words: ranges.length });
   } else if (m.op === 'at' && narr) {
     const char = Number(m.char) || 0;
@@ -125,20 +135,24 @@ function noteShowing() {
 
 const render = scheduler(() => {
   if (!view) return;
-  const mode = view.tv.mode;
+  const st = tvStage(view, { narrating: !!narr });
+  const mode = st.mode;
+  if (mode !== stageMode) { stageMode = mode; tvEl.dataset.stage = mode; }
   const scene = view.scene;
-  // A gridded map is drawn as a board with tokens; a plain map is just the background.
-  const onBoard = mode === 'map' && !!view.board;
-  const img = onBoard ? '' : mode === 'map' ? scene?.map : mode === 'scene' ? scene?.image : '';
-  const bgKey = `${mode}|${img}`;
-  if (bgKey !== lastBg) {
-    lastBg = bgKey;
-    bgEl.style.backgroundImage = img ? `url("${asset(view.assetBase, img)}")` : '';
-    bgEl.classList.toggle('map', mode === 'map');
-    tvEl.classList.toggle('map-mode', mode === 'map');
+  // the picture behind the story and the lobby (it drifts slowly; CSS does that, not a frame loop)
+  const art = mode === 'story' || mode === 'lobby' ? st.art : '';
+  if (art !== lastArt) {
+    lastArt = art;
+    artEl.style.backgroundImage = art ? `url("${asset(view.assetBase, art)}")` : '';
+    artEl.classList.toggle('has', !!art);
   }
-  boardEl.hidden = !onBoard;
-  if (onBoard) boardView.update(view.board, scene.map, view.assetBase);
+  const big = mode === 'map' || mode === 'fight';
+  boardEl.hidden = !big;
+  if (big) boardView.update(view.board, scene.map, view.assetBase);
+  miniEl.hidden = !st.minimap;
+  if (st.minimap) miniView.update(view.board, scene.map, view.assetBase);
+  renderCast(st);
+  preloadArt();
   titleEl.textContent = mode === 'lobby' ? view.packTitle : scene?.title || view.packTitle;
   subEl.textContent = mode === 'lobby' ? '' : scene?.subtitle || '';
 
@@ -147,8 +161,18 @@ const render = scheduler(() => {
 
   const enc = view.encounter;
   fill(orderEl, enc ? [
-    h('div', { class: 'tv-steps' }, h('span', { class: 'tv-round' }, enc.round ? `Round ${enc.round}` : 'Ambush'), enc.phases.map((p) => h('span', { class: p.key === enc.phase ? 'now' : '' }, p.name))),
-    enc.attacks.length ? h('div', { class: 'tv-attacks' }, enc.attacks.map((a) => h('span', { class: `atk ${a.status}` }, `${a.attacker} → ${a.target}`, h('small', null, ATTACK_STATUS[a.status] ?? ''))) ) : null,
+    h('div', { class: 'tv-round' }, enc.round ? `Round ${enc.round}` : 'Ambush!'),
+    h('ol', { class: 'tv-steps' }, enc.phases.map((p) => h('li', { class: p.key === enc.phase ? 'now' : '' }, p.name))),
+    // one row per foe: its health, and who it's swinging at this round (and how that went)
+    enc.monsters.length ? h('div', { class: 'tv-foes' }, enc.monsters.map((m) => {
+      const atk = enc.attacks.filter((x) => x.attackerId === m.id);
+      return h('div', { class: `foe${m.down ? ' down' : ''}${m.boss ? ' boss' : ''}` },
+        h('span', { class: 'nm' }, m.name),
+        m.down ? h('span', { class: 'ko' }, '☠ down') : healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` }),
+        atk.length ? h('span', { class: 'tg' }, atk.map((x) => `→ ${x.target} ${ATTACK_STATUS[x.status] ?? ''}`).join(' · ')) : null);
+    })) : null,
+    // anything else swinging this round (a crawler turned, a trap)
+    ...enc.attacks.filter((x) => !enc.monsters.some((m) => m.id === x.attackerId)).map((a) => h('div', { class: `atk ${a.status}` }, h('span', null, `${a.attacker} → ${a.target}`), h('small', null, ATTACK_STATUS[a.status] ?? ''))),
   ] : null);
 
   cards.clear();
@@ -168,13 +192,49 @@ const render = scheduler(() => {
   renderClock();
   renderCard();
   renderGroup();
-  renderNow(mode);
+  renderNow();
 });
+
+// Crawler pictures are fetched once, early, so a fight's clash card never shows an empty frame.
+const preloaded = new Set();
+function preloadArt() {
+  for (const c of view.crawlers) {
+    if (!c.art || preloaded.has(c.art)) continue;
+    preloaded.add(c.art);
+    const img = new Image();
+    img.src = asset(view.assetBase, c.art);
+    img.decode().catch(() => {}); // decoded ahead, off the frame that first shows it
+  }
+}
+
+// The party standing on the story stage: each crawler's full-body picture, breathing gently (a
+// CSS animation). Whoever the moment is about steps forward; anyone down slumps.
+let castKey = '';
+function renderCast(st) {
+  const key = st.cast.join(',');
+  if (key !== castKey) {
+    castKey = key;
+    fill(castEl, st.cast.map((id, i) => {
+      const c = view.crawlers.find((x) => x.id === id);
+      const img = h('img', { src: asset(view.assetBase, c.art), alt: '', decoding: 'async' });
+      // a wide picture (a cat, say) stands lower than a person; measured once, when it loads
+      img.addEventListener('load', () => { if (img.naturalWidth > img.naturalHeight * 0.9) img.parentElement?.classList.add('wide'); }, { once: true });
+      return h('div', { class: 'fig', 'data-id': id, style: { '--i': String(i) } }, img);
+    }));
+  }
+  const focus = new Set(st.focus);
+  for (const el of castEl.children) {
+    const c = view.crawlers.find((x) => x.id === el.dataset.id);
+    el.classList.toggle('focus', focus.has(el.dataset.id));
+    el.classList.toggle('dim', focus.size > 0 && !focus.has(el.dataset.id));
+    el.classList.toggle('down', !!c?.down);
+  }
+}
 
 // One line over the party: what the game is waiting on right now (the same words as the phones).
 let lastNow = '';
-function renderNow(mode) {
-  const st = mode === 'lobby' ? null : roomStatus(view);
+function renderNow() {
+  const st = roomStatus(view);
   const key = st ? `${st.icon}${st.text}${st.hot}` : '';
   if (key === lastNow) return;
   lastNow = key;
@@ -192,7 +252,7 @@ function renderCard() {
   autoEl.hidden = !view.autopilot?.on;
   const p = view.prompt;
   // the lobby has the join code to scan: the card stays on the phones and the table there
-  const show = p && view.tv?.mode !== 'lobby';
+  const show = p && stageMode !== 'lobby';
   const key = show ? JSON.stringify(p) : '';
   if (key === lastCard) return;
   lastCard = key;
@@ -213,11 +273,10 @@ function renderCard() {
     p.rolling.length ? h('p', { class: 'hint' }, `🎲 Rolling: ${p.rolling.join(', ')}`) : p.continued ? h('p', { class: 'hint' }, '✓ On we go…') : h('p', { class: 'hint' }, p.question && !p.answer ? 'Answer on any phone.' : p.canContinue ? readyHint(p) : '⏳ One moment…'));
   markVoiced();
 }
-/** While the narrator reads the card's own words, the bubble has them: the card steps aside until it's done. */
+/** The narrator's bubble and the card share the top of the stage: while someone is being read
+ *  aloud the card steps aside (the rail still says who the table is waiting on). */
 function markVoiced() {
-  const text = view?.prompt?.text || '';
-  const said = narr?.text?.trim().slice(0, 60);
-  cardEl.classList.toggle('voiced', !!said && text.includes(said));
+  cardEl.classList.toggle('voiced', !!narr);
 }
 /** Who's ready on the card, and who it's waiting for. */
 function readyHint(p) {

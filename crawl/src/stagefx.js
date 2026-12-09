@@ -2,7 +2,7 @@
 // reveals, boss intros) play one at a time from a queue; small ones (roll cards, callouts, the
 // ticker) play right away. Timers only (setTimeout/setInterval): no per-frame work.
 
-import { h, portrait } from './ui.js';
+import { h, portrait, asset } from './ui.js';
 import { play } from './sound.js';
 import { attackLook } from './icons.js';
 
@@ -51,7 +51,7 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
   let clashing = false;
   function who(id) {
     if (!view || !id) return null;
-    if (id.startsWith('c:')) { const c = view.crawlers.find((x) => x.id === id.slice(2)); return c ? { name: c.name, portrait: c.portrait } : null; }
+    if (id.startsWith('c:')) { const c = view.crawlers.find((x) => x.id === id.slice(2)); return c ? { name: c.name, portrait: c.portrait, art: c.art || '' } : null; }
     const m = view.encounter?.monsters.find((x) => x.id === id);
     return m ? { name: m.name, portrait: m.portrait } : null;
   }
@@ -71,10 +71,12 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
     const look = attackLook(f.attack || {});
     const us = String(f.attackerId).startsWith('c:');
     const big = outcome === 'hit' && f.amount >= 8;
+    // a crawler with a full-body picture shows it from the waist up; everyone else, their portrait
+    const face = (x) => (x.art ? h('span', { class: 'bust' }, h('img', { src: asset(view?.assetBase || '', x.art), alt: '', decoding: 'sync' })) : portrait(view?.assetBase || '', x.portrait, x.name));
     const el = h('div', { class: `fx-clash k-${look.kind} ${outcome} ${us ? 'us' : 'them'}${big ? ' big' : ''}`, role: 'status' },
-      h('div', { class: 'side a' }, portrait(view?.assetBase || '', a.portrait, a.name), h('b', null, a.name)),
+      h('div', { class: 'side a' }, face(a), h('b', null, a.name)),
       h('div', { class: 'lane', 'aria-hidden': 'true' }, h('span', { class: 'weapon' }, h('i', null, look.icon)), outcome === 'hit' ? h('span', { class: 'burst' }, '💥') : null),
-      h('div', { class: 'side b' }, portrait(view?.assetBase || '', b.portrait, b.name), h('b', null, b.name), h('span', { class: 'num' }, outcome === 'hit' ? `−${f.amount}` : outcome === 'evaded' ? (f.half ? 'HALF' : 'DODGED') : 'MISS'),
+      h('div', { class: 'side b' }, face(b), h('b', null, b.name), h('span', { class: 'num' }, outcome === 'hit' ? `−${f.amount}` : outcome === 'evaded' ? (f.half ? 'HALF' : 'DODGED') : 'MISS'),
         outcome === 'hit' && f.rolled > f.amount ? h('small', { class: 'soak' }, `rolled ${f.rolled} · armor soaked ${f.rolled - f.amount}`) : null),
       h('div', { class: 'cap' }, `${a.name} · ${f.attack?.name || 'attack'} → ${b.name}`));
     layer.append(el);

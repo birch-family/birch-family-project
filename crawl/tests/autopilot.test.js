@@ -59,7 +59,7 @@ test('switching autopilot off leaves a handoff note for the GM until they acknow
   assert.equal(s.autopilot.on, false);
   assert.equal(s.autopilot.handoff.reason, 'the GM is back');
   assert.ok(s.autopilot.handoff.lines.some((l) => /Scene: Closing Time/.test(l)));
-  assert.ok(s.autopilot.handoff.lines.some((l) => /Next step: Put the scene on the TV/.test(l)));
+  assert.ok(s.autopilot.handoff.lines.some((l) => /Next step: Everyone’s in: start the game/.test(l)));
   s = run(s, [{ type: 'autopilot-ack' }]);
   assert.equal(s.autopilot.handoff, null);
   assert.equal(reduce(s, idx, { type: 'autopilot', on: false }).error, 'autopilot is already off');
@@ -75,8 +75,9 @@ test('a checklist step with a button: autopilot does it and ticks it, after a pa
 test('read-aloud: the narrator reads it when there is a voice, else it goes on a card', () => {
   let s = run(party(), [{ type: 'beat', sceneId: 'closing-time', index: 0 }]);
   const spoken = nextMove(s, idx, { now: 2000, voice: true });
-  assert.deepEqual(spoken.narrate, { sceneId: 'closing-time', paras: true });
+  assert.deepEqual(spoken.narrate, { sceneId: 'closing-time', paras: [0, 1] });
   assert.equal(spoken.acts[0].type, 'prompt', 'the read-aloud stays on a card while it plays');
+  assert.deepEqual(spoken.acts[1], { type: 'read-aloud', sceneId: 'closing-time', paras: [0, 1] }, 'and the paragraphs are noted as read');
   assert.equal(spoken.acts[0].tone, 'narrator');
   assert.match(nextMove(s, idx, { now: 2000, narrating: true }).why, /narrator is reading/);
   const silent = nextMove(s, idx, { now: 2000, voice: false });
@@ -544,4 +545,15 @@ test('a game saved with the old 30 s limit loads with no limit, unless the GM ch
   assert.equal(run(old, [{ type: 'tv', mode: 'lobby' }]).autopilot.wait, 0);
   const chosen = run(createGame(pack), [{ type: 'autopilot-wait', wait: 30000 }, { type: 'tv', mode: 'lobby' }]);
   assert.equal(chosen.autopilot.wait, 30000);
+});
+
+test('read-aloud: a step whose paragraphs the GM already narrated is ticked, not read twice', () => {
+  let s = run(party(), [{ type: 'beat', sceneId: 'closing-time', index: 0 }, { type: 'read-aloud', sceneId: 'closing-time', paras: [0, 1] }]);
+  const m = nextMove(s, idx, { now: 2000, voice: true });
+  assert.equal(m.narrate, undefined);
+  assert.deepEqual(m.acts, [{ type: 'beat', sceneId: 'closing-time', index: 1 }]);
+  assert.match(m.why, /already read aloud/);
+  // one paragraph still unread: the step reads (only) what it owns, as before
+  s = run(party(), [{ type: 'beat', sceneId: 'closing-time', index: 0 }, { type: 'read-aloud', sceneId: 'closing-time', paras: [0] }]);
+  assert.deepEqual(nextMove(s, idx, { now: 2000, voice: true }).narrate, { sceneId: 'closing-time', paras: [0, 1] });
 });

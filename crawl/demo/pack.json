@@ -685,7 +685,7 @@
       "goal": "Everyone knows who they play, and the party heads for the food court.",
       "beats": [
         {
-          "text": "Put the scene on the TV.",
+          "text": "Everyone’s in: start the game. The TV leaves the lobby and follows the story from here.",
           "do": {
             "tv": "scene"
           }

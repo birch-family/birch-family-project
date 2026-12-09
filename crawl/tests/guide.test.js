@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { validatePack, indexPack } from '../src/pack.js';
 import { createGame, reduce } from '../src/state.js';
-import { sceneGuide, fightGuide } from '../src/guide.js';
+import { sceneGuide, fightGuide, readAloudPlan } from '../src/guide.js';
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
@@ -210,4 +210,45 @@ test('an effect’s fightWarning names the crawlers who have it while the mobs d
   s = go(s, { type: 'effect-add', targetId: 'c:rosa', effectId: 'marked' });
   assert.equal(fightGuide(s, ix).phase, 'declare');
   assert.match(texts(fightGuide(s, ix)), /Every mob goes after Rosa Vega this round\./);
+});
+
+// A scene like the real prologue: paragraph 0 opens it, a later step reads paragraph 1.
+function splitPack() {
+  const p = structuredClone(pack);
+  const sc = p.scenes.find((x) => x.id === 'closing-time');
+  sc.readAloud = ['The opening.', 'A stranger walks up.', 'An aside nobody reads in a step.'];
+  sc.beats = [{ text: 'Open', do: { narrate: [0] } }, { text: 'Talk' }, { text: 'The stranger', do: { narrate: [1] } }];
+  return { p, i: indexPack(p) };
+}
+
+test('readAloudPlan: Narrate reads what is due now, never a later step’s paragraph', () => {
+  const { p, i } = splitPack();
+  let s = createGame(p);
+  const go = (st, a) => { const r = reduce(st, i, a, 1000); assert.equal(r.error, undefined, r.error); return r.state; };
+  let plan = readAloudPlan(s, i, 'closing-time');
+  assert.deepEqual(plan.now, [0], 'step 1 is up and it reads paragraph 0');
+  assert.deepEqual(plan.owner, [0, 2, null]);
+  s = go(s, { type: 'read-aloud', sceneId: 'closing-time', paras: [0] });
+  s = go(s, { type: 'beat', sceneId: 'closing-time', index: 0 });
+  plan = readAloudPlan(s, i, 'closing-time');
+  assert.deepEqual(plan.now, [2], 'between steps: only the paragraph no step reads');
+  assert.deepEqual(plan.read, [0]);
+  s = go(s, { type: 'beat', sceneId: 'closing-time', index: 1 });
+  plan = readAloudPlan(s, i, 'closing-time');
+  assert.deepEqual(plan.now, [1], 'the stranger’s step is up: their paragraph');
+  assert.equal(plan.stepRead(p.scenes.find((x) => x.id === 'closing-time').beats[2]), false);
+  s = go(s, { type: 'read-aloud', sceneId: 'closing-time', paras: [1, 2] });
+  plan = readAloudPlan(s, i, 'closing-time');
+  assert.equal(plan.stepRead(p.scenes.find((x) => x.id === 'closing-time').beats[2]), true, 'read already: the step can just be ticked');
+  assert.equal(plan.again, true, 'all read: the button offers to read it all again');
+  assert.deepEqual(plan.now, [0, 1, 2]);
+});
+
+test('read-aloud: only real paragraphs are noted, each once', () => {
+  const { p, i } = splitPack();
+  let s = createGame(p);
+  assert.equal(reduce(s, i, { type: 'read-aloud', sceneId: 'closing-time', paras: [7] }, 1).error, 'no such paragraph');
+  s = reduce(s, i, { type: 'read-aloud', sceneId: 'closing-time', paras: [1, 0] }, 1).state;
+  s = reduce(s, i, { type: 'read-aloud', sceneId: 'closing-time', paras: [1] }, 1).state;
+  assert.deepEqual(s.readAloud['closing-time'], [0, 1]);
 });
