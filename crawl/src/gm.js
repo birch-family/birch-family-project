@@ -16,6 +16,8 @@ import { unlock, play, setSound } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { startLog, log, logError, logBug } from './log.js';
 import { summarizeChange } from './logcore.js';
+import { createNarrator } from './narrator.js';
+import { NARRATION_DEFAULTS, isMaleVoice } from './narration.js';
 
 startLog('gm');
 
@@ -294,6 +296,57 @@ function boardTab() {
   ];
 }
 
+// ---------------- Narrator: reads the Read aloud boxes in a voice installed on this Mac
+// While it speaks, the words go to the TV (a chat bubble where they fade in as they're said).
+const narrator = createNarrator({ onChange: () => render(), onCue: (cue) => net.send({ type: 'narration', ...cue }).catch(() => {}) });
+const NARRATOR_SAMPLE = 'Welcome, crawlers. The stairwell is behind you, the dungeon is ahead, and the audience is watching. Try to make it entertaining.';
+
+/** A Read aloud box with 🎙️ Narrate (or ⏹ Stop) and ▶ on each paragraph to start from there. */
+function readAloudBlock(key, paras) {
+  const now = narrator.current?.key === key ? narrator.current : null;
+  const voice = narrator.voice();
+  return h('section', null,
+    h('div', { class: 'row read-head' },
+      h('h3', null, 'Read aloud'),
+      narrator.available ? (now
+        ? btn('⏹ Stop', () => narrator.stop(), { class: 'narrate-btn on' })
+        : btn('🎙️ Narrate', () => narrator.speak(key, paras, 0, { show: true }), { class: 'narrate-btn', title: 'Read it aloud in the narrator voice (Setup tab to change it)' })) : null,
+      narrator.available ? h('span', { class: 'muted small' }, voice ? voice.name : 'default voice') : null,
+    ),
+    h('div', { class: 'read-aloud' }, paras.map((p, i) => h('p', { class: now?.para === i ? 'speaking' : null },
+      narrator.available ? btn('▶', () => narrator.speak(key, paras, i, { show: true }), { class: 'para-play', 'aria-label': `Narrate from paragraph ${i + 1}`, title: 'Narrate from here' }) : null,
+      p))),
+  );
+}
+
+function narratorCard() {
+  if (!narrator.available) return h('section', { class: 'card' }, h('h3', null, '🎙️ Narrator'), h('p', { class: 'muted' }, 'This browser can’t speak. Try Safari or Chrome on the Mac.'));
+  const list = narrator.voices();
+  const voice = narrator.voice();
+  const s = narrator.settings;
+  const slider = (label, key, min, max, hint) => h('label', { class: 'narr-slider' },
+    h('span', null, label),
+    h('input', { type: 'range', min, max, step: '0.05', value: s[key], onchange: (e) => narrator.setSettings({ [key]: Number(e.target.value) }) }),
+    h('span', { class: 'muted small' }, `${s[key].toFixed(2)} ${hint}`));
+  const plain = !voice || !isMaleVoice(voice) || !/enhanced|premium|natural|neural/i.test(voice.name);
+  return h('section', { class: 'card' },
+    h('h3', null, '🎙️ Narrator'),
+    h('p', { class: 'muted small' }, 'Reads the Read aloud boxes (🎙️ Narrate on the Scene tab). The voice plays from this Mac: to hear it on the TV speakers, pick the TV as the Mac’s sound output (Control Center → Sound).'),
+    list.length
+      ? h('label', { class: 'narr-slider' }, h('span', null, 'Voice'), h('select', { 'aria-label': 'Narrator voice', onchange: (e) => narrator.setSettings({ voiceURI: e.target.value }) },
+        list.map((v, i) => h('option', { value: v.voiceURI, selected: v.voiceURI === voice?.voiceURI }, `${i === 0 ? '★ ' : ''}${v.name} (${v.lang})`))))
+      : h('p', { class: 'muted' }, 'No English voices found yet. They can take a moment to load; if none appear, see the tip below.'),
+    slider('Speed', 'rate', '0.6', '1.3', '(1 = normal)'),
+    slider('Pitch', 'pitch', '0.5', '1.2', '(lower = deeper)'),
+    h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.showOnTv, onchange: (e) => narrator.setSettings({ showOnTv: e.target.checked }) }), 'Show the words on the TV as they’re spoken'),
+    h('div', { class: 'row' },
+      narrator.current?.key === 'test' ? btn('⏹ Stop', () => narrator.stop()) : btn('▶ Test the voice', () => narrator.speak('test', [NARRATOR_SAMPLE]), { class: 'primary' }),
+      btn('Reset speed and pitch', () => narrator.setSettings({ rate: NARRATION_DEFAULTS.rate, pitch: NARRATION_DEFAULTS.pitch }), { class: 'ghost' })),
+    plain ? h('p', { class: 'small' }, '💡 For a richer, deeper voice, add one to the Mac: System Settings → Accessibility → Spoken Content → System voice → Manage Voices… → English, and download a male voice marked Enhanced or Premium (for example Evan or Nathan). Then reload this page and pick it here.') : null,
+    h('p', { class: 'muted small' }, '★ = the best narrator voice found. Only voices installed on this Mac are listed, so the adventure text never leaves the house.'),
+  );
+}
+
 // ---------------- Scene
 function sceneTab() {
   const scene = idx.scenes.get(state.sceneId) || pack.scenes?.[0];
@@ -309,7 +362,7 @@ function sceneTab() {
         scene.map ? btn('🗺️ Map on TV', () => { if (scene.id !== state.sceneId) dispatch({ type: 'set-scene', sceneId: scene.id }); dispatch({ type: 'tv', mode: 'map' }); }) : null,
       ),
     ),
-    scene.readAloud?.length ? h('section', null, h('h3', null, 'Read aloud'), h('div', { class: 'read-aloud' }, scene.readAloud.map((p) => h('p', null, p)))) : null,
+    scene.readAloud?.length ? readAloudBlock(`scene:${scene.id}`, scene.readAloud) : null,
     scene.gmNotes?.length ? h('section', null, h('h3', null, 'GM notes'), h('ul', { class: 'gm-notes' }, scene.gmNotes.map((n) => h('li', null, n)))) : null,
     scene.npcs?.length ? h('section', null, h('h3', null, 'People here'), scene.npcs.map((id) => npcCard(idx.npcs.get(id)))) : null,
     scene.encounters?.length ? h('section', null, h('h3', null, 'Fights'), h('div', { class: 'bank' }, scene.encounters.map((e) => h('div', { class: 'bank-item' },
@@ -737,6 +790,7 @@ function setupTab() {
     packProblems.warnings.length ? [h('p', null, h('b', null, 'To check:')), h('ul', { class: 'problems warn' }, packProblems.warnings.map((e) => h('li', null, e)))] : null,
     pack?.rules?.notes ? h('p', { class: 'muted small' }, `Rules notes: ${pack.rules.notes}`) : null,
   ));
+  out.push(narratorCard());
   if (state) {
     const file = h('input', { type: 'file', accept: 'application/json', 'aria-label': 'Load a saved game', onchange: async (e) => {
       try {
