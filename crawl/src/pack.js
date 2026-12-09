@@ -1,0 +1,185 @@
+// Content packs: the adventure, crawlers, monsters, items and show material, as one JSON file.
+// The demo pack lives in crawl/demo/. Real book content lives ONLY in the private crawl-content
+// folder on the GM's Mac and is never committed to this public repo (see crawl/README.md).
+// Pure: no DOM.
+
+import { parseDice } from './dice.js';
+import { DEFAULT_STAT_MODS, statModFor, REST_ORDER } from './rules.js';
+import { gridOf, inBounds } from './board.js';
+
+export const PACK_FORMAT = 'crawl-pack/1';
+export const STAT_KEYS = ['str', 'int', 'con', 'dex', 'cha'];
+export const STAT_NAMES = { str: 'Strength', int: 'Intelligence', con: 'Constitution', dex: 'Dexterity', cha: 'Charisma' };
+
+export const DEFAULT_TIERS = {
+  bronze: { label: 'Bronze', color: '#c98a4b' },
+  silver: { label: 'Silver', color: '#c9d1d9' },
+  gold: { label: 'Gold', color: '#f2c94c' },
+  platinum: { label: 'Platinum', color: '#9be7ff' },
+  legendary: { label: 'Legendary', color: '#ff7ad9' },
+};
+
+/** Rule numbers the engine uses. A pack's "rules" object overrides any of them. */
+export const DEFAULT_RULES = {
+  attackDie: '1d20',
+  subtractDR: true,
+  difficultyBase: 10,
+  bigMargin: 10, // succeed or fail by this much for an amazing success / major fail
+  nearMiss: 2, // fail by up to this much for a near miss
+  mobAdvantage: 5, // a mob with Advantage adds this to its Difficulty; Disadvantage takes it off
+  actionsPerRound: 2,
+  surpriseActions: 1,
+  slotDamage: true, // damage comes off the health bar in whole slots
+  healthSlotIsConMod: false, // warn when a crawler's slot size isn't their CON modifier
+  statMods: null, // [[min score, mod], …] to check sheets against; null = don't check
+  dayHours: 30,
+  floorHours: { 1: 150, 2: 180 },
+  rests: {
+    hour: { label: 'Hour of downtime', hours: 1, slots: 1, mana: 5 },
+    short: { label: 'Short rest', hours: 2, slots: 5, manaHalfInt: true },
+    long: { label: 'Long rest', hours: 8, full: true },
+    full: { label: 'Full day of rest', hours: 30, full: true },
+  },
+  intervene: '1d6',
+};
+
+/** Effects the engine itself hands out. A pack's "effects" list can restyle or replace them by id. */
+export const DEFAULT_EFFECTS = [
+  { id: 'dying', name: 'Dying', kind: 'debuff', text: 'At 0 health: no actions. Heal before the countdown runs out.' },
+  { id: 'minor-injury', name: 'Minor Injury', kind: 'debuff', penalty: -2, endsOn: 'short', worse: 'long-minor-injury', text: '−2 to all checks until a short rest.' },
+  { id: 'long-minor-injury', name: 'Long-Term Minor Injury', kind: 'debuff', penalty: -2, endsOn: 'long', text: '−2 to all checks until a long rest.' },
+  { id: 'major-injury', name: 'Major Injury', kind: 'debuff', penalty: -5, endsOn: 'long', worse: 'long-major-injury', text: '−5 to all checks until a long rest.' },
+  { id: 'long-major-injury', name: 'Long-Term Major Injury', kind: 'debuff', penalty: -5, endsOn: 'full', text: '−5 to all checks until a full day of rest.' },
+];
+
+const LISTS = ['crawlers', 'items', 'monsters', 'npcs', 'scenes', 'announcements', 'achievements', 'lootBoxes', 'effects', 'reference'];
+
+/** Look-up tables by id for every list in the pack, plus merged rules and loot tiers. */
+export function indexPack(pack) {
+  const byId = (list) => new Map((list || []).map((x) => [x.id, x]));
+  const idx = {};
+  for (const key of LISTS) idx[key] = byId(pack[key]);
+  idx.rules = { ...DEFAULT_RULES, ...(pack.rules || {}) };
+  idx.rules.rests = { ...DEFAULT_RULES.rests, ...(pack.rules?.rests || {}) };
+  idx.effects = new Map([...DEFAULT_EFFECTS.map((e) => [e.id, e]), ...idx.effects]);
+  idx.tiers = { ...DEFAULT_TIERS, ...(pack.tiers || {}) };
+  return idx;
+}
+
+/**
+ * Check a pack before the game uses it. Errors stop the pack loading; warnings are shown to the
+ * GM (mostly "this transcription looks unfinished") but the game still runs.
+ */
+export function validatePack(pack) {
+  const errors = [];
+  const warnings = [];
+  if (!pack || typeof pack !== 'object') return { ok: false, errors: ['pack is not a JSON object'], warnings };
+  if (pack.format !== PACK_FORMAT) errors.push(`format must be "${PACK_FORMAT}" (got ${JSON.stringify(pack.format)})`);
+  if (!pack.id) errors.push('pack needs an id');
+  if (!pack.title) errors.push('pack needs a title');
+  for (const key of LISTS) {
+    if (pack[key] === undefined) continue;
+    if (!Array.isArray(pack[key])) { errors.push(`${key} must be a list`); continue; }
+    const seen = new Set();
+    pack[key].forEach((x, i) => {
+      if (!x || !x.id) errors.push(`${key}[${i}] has no id`);
+      else if (seen.has(x.id)) errors.push(`${key}: id "${x.id}" is used twice`);
+      else seen.add(x.id);
+    });
+  }
+  if (!pack.crawlers?.length) errors.push('pack needs at least one crawler');
+  if (errors.length) return { ok: false, errors, warnings };
+
+  const idx = indexPack(pack);
+  const dice = (where, expr) => {
+    try { parseDice(expr); } catch (e) { errors.push(`${where}: ${e.message}`); }
+  };
+  const item = (where, id) => { if (!idx.items.has(id)) errors.push(`${where}: unknown item "${id}"`); };
+  dice('rules.attackDie', idx.rules.attackDie);
+  dice('rules.intervene', idx.rules.intervene);
+  const slots = (w, health) => {
+    if (!(health?.max > 0)) { errors.push(`${w}: health.max must be a positive number`); return; }
+    const n = health.boxes ?? 10;
+    if (!Number.isInteger(n) || n < 1) errors.push(`${w}: health.boxes must be a whole number of slots`);
+    else if (health.max % n) warnings.push(`${w}: health ${health.max} doesn't split evenly into ${n} slots`);
+  };
+  const statTable = Array.isArray(idx.rules.statMods) ? idx.rules.statMods : idx.rules.statMods === true ? DEFAULT_STAT_MODS : null;
+
+  for (const c of pack.crawlers) {
+    const w = `crawler "${c.id}"`;
+    if (!c.name) errors.push(`${w} has no name`);
+    slots(w, c.health);
+    for (const k of STAT_KEYS) {
+      const st = c.stats?.[k];
+      if (!st) { warnings.push(`${w}: missing ${STAT_NAMES[k]}`); continue; }
+      if (statTable && Number.isFinite(st.enhanced) && statModFor(st.enhanced, statTable) !== st.mod) warnings.push(`${w}: ${STAT_NAMES[k]} ${st.enhanced} should have mod ${statModFor(st.enhanced, statTable)}, not ${st.mod}`);
+    }
+    if (idx.rules.healthSlotIsConMod && c.health?.max && c.stats?.con?.mod && c.health.max / (c.health.boxes ?? 10) !== c.stats.con.mod) warnings.push(`${w}: health slots are usually the CON mod (${c.stats.con.mod}), this sheet has ${c.health.max / (c.health.boxes ?? 10)}`);
+    (c.attacks || []).forEach((a, i) => {
+      if (!a.name) errors.push(`${w} attack ${i + 1} has no name`);
+      dice(`${w} attack "${a.name}" damage`, a.damage);
+    });
+    (c.inventory || []).forEach((s) => item(`${w} inventory`, s.itemId));
+    (c.skills || []).forEach((k, i) => {
+      if (!k.name) errors.push(`${w} skill ${i + 1} has no name`);
+      if (!Number.isFinite(k.rank) || k.rank < 0) errors.push(`${w} skill "${k.name}": rank must be a number, 0 or more`);
+      if (k.stat && !STAT_KEYS.includes(k.stat)) errors.push(`${w} skill "${k.name}": stat must be one of ${STAT_KEYS.join(', ')} (or left out for a passive skill)`);
+    });
+    (c.notes || []).forEach((n, i) => { if (!n.title || typeof n.text !== 'string') errors.push(`${w} note ${i + 1} needs a title and text`); });
+  }
+  for (const m of pack.monsters || []) {
+    const w = `monster "${m.id}"`;
+    if (!m.name) errors.push(`${w} has no name`);
+    slots(w, m.health);
+    if (!Number.isFinite(m.evade)) errors.push(`${w}: evade (the Difficulty to hit it) must be a number`);
+    (m.attacks || []).forEach((a) => {
+      dice(`${w} attack "${a.name}" damage`, a.damage);
+      if (!Number.isFinite(a.difficulty)) errors.push(`${w} attack "${a.name}": difficulty (what a crawler's Evade must beat) must be a number`);
+    });
+  }
+  for (const e of pack.effects || []) {
+    const w = `effect "${e.id}"`;
+    if (!e.name) errors.push(`${w} has no name`);
+    if (e.kind !== 'buff' && e.kind !== 'debuff') errors.push(`${w}: kind must be "buff" or "debuff"`);
+    if (e.roundDamage) dice(`${w} roundDamage`, String(e.roundDamage).replace(/F/g, '1'));
+    if (e.penalty !== undefined && !Number.isFinite(e.penalty)) errors.push(`${w}: penalty must be a number`);
+    if (e.endsOn && !REST_ORDER.includes(e.endsOn) && e.endsOn !== 'combat') warnings.push(`${w}: endsOn "${e.endsOn}" isn't one the app clears by itself (short, long, full, combat)`);
+    if (e.worse && !idx.effects.has(e.worse)) errors.push(`${w}: worse names unknown effect "${e.worse}"`);
+  }
+  for (const r of pack.reference || []) {
+    if (!r.title) errors.push(`reference "${r.id}" has no title`);
+    if (!Array.isArray(r.body)) errors.push(`reference "${r.id}": body must be a list of paragraphs`);
+  }
+  for (const s of pack.scenes || []) {
+    const w = `scene "${s.id}"`;
+    if (!s.title) errors.push(`${w} has no title`);
+    for (const e of s.encounters || []) {
+      if (!e.id) errors.push(`${w}: an encounter has no id`);
+      for (const g of e.monsters || []) {
+        if (!idx.monsters.has(g.monsterId)) errors.push(`${w} encounter "${e.id}": unknown monster "${g.monsterId}"`);
+        if (g.perCrawler !== undefined && !(g.perCrawler > 0)) errors.push(`${w} encounter "${e.id}": perCrawler must be a positive number`);
+      }
+    }
+    for (const id of s.npcs || []) if (!idx.npcs.has(id)) errors.push(`${w}: unknown npc "${id}"`);
+    if (s.grid) {
+      const g = gridOf(s);
+      if (!s.map) errors.push(`${w}: grid needs a map image`);
+      else if (!g) errors.push(`${w}: grid needs type "hex" or "square" and a number of cols`);
+      else {
+        if (s.grid.board !== undefined && (typeof s.grid.board !== 'string' || !s.grid.board)) errors.push(`${w}: grid.board must be a name`);
+        for (const key of ['party', 'foes']) {
+          if (s.grid[key] !== undefined && !Array.isArray(s.grid[key])) errors.push(`${w}: grid.${key} must be a list of [col, row]`);
+          for (const p of s.grid[key] || []) if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${w}: grid.${key} cell ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);
+        }
+      }
+    }
+  }
+  for (const b of pack.lootBoxes || []) {
+    if (!idx.tiers[b.tier]) warnings.push(`loot box "${b.id}": tier "${b.tier}" has no color (add it under "tiers")`);
+    for (const s of b.items || []) item(`loot box "${b.id}"`, s.itemId);
+  }
+  // Transcription helper: "[?]" marks text that couldn't be read from a photo.
+  const unsure = JSON.stringify(pack).match(/\[\?\]/g);
+  if (unsure) warnings.push(`${unsure.length} spot(s) marked [?] still need checking against the book`);
+  return { ok: errors.length === 0, errors, warnings };
+}

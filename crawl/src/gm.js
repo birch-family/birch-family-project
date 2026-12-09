@@ -1,0 +1,914 @@
+// GM console: owns the game. Loads the content pack, runs every change through reduce(),
+// saves to this browser, and broadcasts the public view + show effects to the other screens.
+
+import { connect, serverInfo, MODE } from './net.js';
+import { validatePack, indexPack, STAT_KEYS, STAT_NAMES } from './pack.js';
+import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION } from './state.js';
+import { publicView } from './view.js';
+import { createBoardView } from './boardview.js';
+import { gridOf, distance } from './board.js';
+import { parseDice, rollDice, hasD20 } from './dice.js';
+import { DEGREES, PHASES, degreeName, phaseName, difficultyFor, isSuccess, encounterSize } from './rules.js';
+import { createRollPad, prettyDice } from './rollpad.js';
+import { h, btn, fill, asset, portrait, healthBar, manaPips, scheduler, modText } from './ui.js';
+import { qrSvg } from './qr.js';
+import { unlock, play, setSound } from './sound.js';
+import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { startLog, log, logError, logBug } from './log.js';
+import { summarizeChange } from './logcore.js';
+
+startLog('gm');
+
+const $ = (id) => document.getElementById(id);
+const paneEl = $('pane');
+const liveEl = $('live');
+const dialogEl = $('dialog');
+
+let pack = null;
+let idx = null;
+let base = 'demo/';
+let state = null;
+let info = null;
+let packProblems = { errors: [], warnings: [] };
+let packSource = 'demo';
+let online = false;
+const ui = { tab: 'scene', achTargets: new Set(), giveItem: {}, lootTo: '', monsterTarget: {}, monsterAdv: {}, attackAdv: {}, amount: {}, customFight: { monsterId: '', count: 1, ambush: false }, announceTitle: '', announceText: '', npcLine: '' };
+const rollPads = new Map();
+
+const net = connect({ role: 'gm', onMessage, onStatus: (s) => { online = s === 'online'; renderTop(); } });
+
+// ------------------------------------------------------------------ loading
+async function loadPack() {
+  info = await serverInfo();
+  if (MODE === 'party' && info && !info.gm) {
+    // A phone opened gm.html: the server won't take GM messages from it, so don't pretend.
+    $('packTitle').textContent = 'GM only';
+    fill(paneEl, h('div', { class: 'card' }, h('h2', null, 'This is the Game Master’s screen'), h('p', null, 'It runs on the GM’s Mac. Players: '), h('p', null, h('a', { href: 'play.html' }, 'Go to the player screen →'))));
+    return;
+  }
+  if (MODE === 'party' && info?.content?.found) {
+    try {
+      const r = await fetch('/content/pack.json', { cache: 'no-store' });
+      if (!r.ok) throw new Error(`the server said ${r.status}`);
+      pack = await r.json();
+      base = '/content/';
+      packSource = 'private';
+    } catch (e) {
+      packProblems.errors.push(`Couldn't read your private pack.json (${e.message}). Using the demo.`);
+    }
+  }
+  if (!pack) {
+    pack = await (await fetch('demo/pack.json', { cache: 'no-cache' })).json();
+    base = 'demo/';
+    packSource = 'demo';
+  }
+  const v = validatePack(pack);
+  packProblems = { errors: [...packProblems.errors, ...v.errors], warnings: v.warnings };
+  log('pack', { id: pack.id, title: pack.title, source: packSource, ok: v.ok, errors: packProblems.errors, warnings: v.warnings.length, scenes: (pack.scenes || []).length, crawlers: (pack.crawlers || []).length }, v.ok ? 'info' : 'error');
+  if (!v.ok) {
+    ui.tab = 'setup';
+    $('packTitle').textContent = `${pack.title || 'Pack'}: has problems, see Setup`;
+    renderPane();
+    return;
+  }
+  idx = indexPack(pack);
+  const saved = loadSave();
+  state = saved || createGame(pack);
+  snapshot(saved ? 'loaded the saved game' : 'new game');
+  $('packTitle').textContent = pack.title;
+  broadcastView();
+  renderAll();
+}
+
+const saveKey = () => `crawl-game:${pack.id}`;
+function loadSave() {
+  try {
+    const s = JSON.parse(localStorage.getItem(saveKey()) || 'null');
+    if (s?.v === SAVE_VERSION && s.packId === pack.id && pack.crawlers.every((c) => s.crawlers[c.id])) return s;
+  } catch { /* corrupt save: start fresh */ }
+  return null;
+}
+let saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { try { localStorage.setItem(saveKey(), JSON.stringify(state)); } catch { /* storage full */ } }, 250);
+}
+
+// ------------------------------------------------------------------ changes
+// Every action goes in the debug log with what it changed; the whole game state goes in as a
+// snapshot at the big moments (and every SNAPSHOT_EVERY actions), so a bug can be replayed.
+const SNAPSHOT_ON = new Set(['set-scene', 'encounter-start', 'encounter-end', 'rest']);
+const SNAPSHOT_EVERY = 40;
+let actionCount = 0;
+
+function snapshot(why) {
+  if (state) log('snapshot', { why, actions: actionCount, state }, 'info', { raw: true });
+}
+
+function dispatch(action) {
+  if (!state) return false;
+  let r;
+  try {
+    r = reduce(state, idx, action);
+  } catch (err) {
+    // a bug in the rules code: keep the game as it was, and say so
+    logError('action-crashed', { action, error: err });
+    snapshot('an action crashed');
+    toast(`That broke something (${err.message}). Nothing changed; it's in the log.`);
+    return false;
+  }
+  if (r.error) {
+    log('action', { type: action.type, action, refused: r.error }, 'warn');
+    if (action.by && action.by !== 'gm') net.send({ type: 'refused', to: action.by, error: r.error }).catch(() => {});
+    else toast(r.error);
+    return false;
+  }
+  const before = state;
+  state = r.state;
+  actionCount += 1;
+  log('action', { type: action.type, action, fx: r.fx.map((f) => f.kind), changed: summarizeChange(before, state) });
+  if (SNAPSHOT_ON.has(action.type) || actionCount % SNAPSHOT_EVERY === 0) snapshot(action.type);
+  save();
+  broadcastView();
+  if (r.fx.length) {
+    net.send({ type: 'fx', fx: r.fx }).catch(() => {});
+    for (const f of r.fx) gmFx(f);
+  }
+  render();
+  return true;
+}
+
+function broadcastView() {
+  if (!state) return;
+  const view = publicView(state, idx, pack);
+  view.assetBase = base;
+  view.mode = MODE;
+  view.joinUrl = info?.joinUrl || '';
+  net.send({ type: 'view', view }).catch(() => {});
+}
+
+function onMessage(msg) {
+  if (!msg || !state) return;
+  if (msg.type === 'hello') broadcastView();
+  else if (msg.type === 'bug') {
+    // a phone marked a problem: put the whole game next to it in the log
+    snapshot(`🐞 from a phone: ${String(msg.note || '').slice(0, 200)}`);
+    toast('🐞 A phone marked a problem. It’s in the log.');
+  }
+  else if (msg.type === 'intent' && msg.by && msg.action) dispatch({ ...msg.action, by: msg.by });
+}
+
+function gmFx(f) {
+  if (f.kind === 'submitted' || f.kind === 'joined') { play('ping'); toast(f.kind === 'joined' ? `${f.name} joined` : `${f.name}: ${f.summary}`); }
+  if (f.kind === 'roll' && f.crawlerId) play('ping');
+  if (f.kind === 'move-proposed') { play('ping'); toast(`${f.name} wants to move. Accept it on the board.`); }
+  if (f.kind === 'favor') toast(`${f.name} spends AI Favor to reroll`);
+  if (f.kind === 'intervening') toast(`${f.name} intervenes for ${f.for}`);
+}
+
+let toastTimer = null;
+function toast(text) {
+  document.querySelector('.toast')?.remove();
+  const t = h('div', { class: 'toast', role: 'status' }, text);
+  document.body.append(t);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.remove(), 3200);
+}
+
+// ------------------------------------------------------------------ rendering
+const render = scheduler(renderAll);
+let panePending = false;
+
+function renderAll() {
+  renderTop();
+  renderPane();
+  renderLive();
+}
+
+function renderTop() {
+  $('netDot').classList.toggle('online', online);
+  const joined = state ? Object.values(state.crawlers).filter((c) => c.claimedBy).length : 0;
+  $('netText').textContent = `${MODE === 'party' ? 'Party' : 'Sample'} · ${online ? `${joined} phone${joined === 1 ? '' : 's'}` : 'offline'}`;
+  document.querySelectorAll('[data-tv]').forEach((b) => b.setAttribute('aria-pressed', String(state?.tv.mode === b.dataset.tv)));
+  document.querySelectorAll('[data-table]').forEach((b) => b.setAttribute('aria-pressed', String(state?.table.mode === b.dataset.table)));
+  document.querySelectorAll('[data-tab]').forEach((b) => (b.dataset.tab === ui.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+}
+
+function typing() {
+  const a = document.activeElement;
+  return a && paneEl.contains(a) && a.matches('input:not([type=checkbox]), textarea');
+}
+paneEl.addEventListener('focusout', () => setTimeout(() => { if (panePending && !typing()) { panePending = false; renderPane(); } }, 0));
+
+function renderPane() {
+  if (typing()) { panePending = true; return; }
+  const scroll = window.scrollY;
+  if (!state) { fill(paneEl, ui.tab === 'setup' ? setupTab() : h('p', { class: 'empty' }, 'Loading…')); return; }
+  const tabs = { scene: sceneTab, board: boardTab, fight: fightTab, crawlers: crawlersTab, show: showTab, rules: rulesTab, setup: setupTab };
+  fill(paneEl, tabs[ui.tab]());
+  window.scrollTo(0, scroll);
+}
+
+const crawlerName = (cid) => idx.crawlers.get(cid)?.name ?? cid;
+const presentCrawlers = () => pack.crawlers.filter((c) => !state.crawlers[c.id].absent);
+
+// ---------------- Board (battle map with tokens)
+// One board element for the whole session, moved between the Board and Fight tabs, so tokens
+// keep their elements and slide when they move.
+const boardWrap = h('div', { class: 'gm-board' });
+const gmBoard = createBoardView(boardWrap, {
+  label: 'Battle map: drag a token to move it',
+  onDrop: (tokenId, cell) => { ui.boardSel = null; dispatch({ type: 'move-token', tokenId, col: cell.col, row: cell.row }); },
+  onToken: (tokenId) => { ui.boardSel = ui.boardSel === tokenId ? null : tokenId; render(); },
+  onCell: (cell) => {
+    if (!ui.boardSel) return;
+    const tokenId = ui.boardSel;
+    ui.boardSel = null;
+    dispatch({ type: 'move-token', tokenId, col: cell.col, row: cell.row });
+  },
+  onGhost: (crawlerId) => dispatch({ type: 'accept-move', crawlerId }),
+});
+
+function boardPanel() {
+  const scene = idx.scenes.get(state.sceneId);
+  const view = publicView(state, idx, pack);
+  const board = view.board;
+  if (!board) return h('p', { class: 'empty' }, 'This scene has no battle map with a grid.');
+  if (ui.boardSel && !board.tokens.some((t) => t.id === ui.boardSel) && !trayPieces(board).some((p) => p.id === ui.boardSel)) ui.boardSel = null;
+  const sel = board.tokens.find((t) => t.id === ui.boardSel);
+  gmBoard.update(board, scene.map, base, sel ? { reach: reachOf(sel, board), target: null } : {});
+  gmBoard.select(ui.boardSel);
+  const tray = trayPieces(board);
+  return [
+    boardWrap,
+    h('div', { class: 'row board-help' },
+      sel
+        ? [h('b', null, `${sel.name}:`), ` tap a ${board.grid.type === 'hex' ? 'hex' : 'square'} to move. ${sel.kind === 'crawler' ? 'Shaded = one Move.' : ''}`, btn('Take off the map', () => { ui.boardSel = null; dispatch({ type: 'remove-token', tokenId: sel.id }); }), btn('Cancel', () => { ui.boardSel = null; render(); })]
+        : ui.boardSel ? [h('b', null, `${tray.find((p) => p.id === ui.boardSel)?.name ?? 'Piece'}:`), ' tap where it goes.', btn('Cancel', () => { ui.boardSel = null; render(); })]
+          : h('span', { class: 'muted small' }, `Drag a token, or tap it and then a ${board.grid.type === 'hex' ? 'hex' : 'square'}. 1 ${board.grid.type === 'hex' ? 'hex' : 'square'} = ${board.grid.feet} ft. Players can move their own token from their phone.`),
+    ),
+    board.proposals.length ? h('div', { class: 'board-asks' },
+      board.proposals.map((p) => {
+        const from = board.tokens.find((t) => t.id === p.tokenId);
+        const steps = from ? distance(board.grid, from, p) : null;
+        return h('div', { class: 'bank-item' }, h('b', null, `${p.name} wants to move`), h('span', { class: 'muted small' }, steps === null ? 'onto the map' : `${steps} ${board.grid.type === 'hex' ? (steps === 1 ? 'hex' : 'hexes') : (steps === 1 ? 'square' : 'squares')} (${steps * board.grid.feet} ft)`), h('span', { class: 'spacer' }),
+          btn('✓ OK', () => dispatch({ type: 'accept-move', crawlerId: p.crawlerId }), { class: 'primary' }),
+          btn('✗ No', () => dispatch({ type: 'decline-move', crawlerId: p.crawlerId })));
+      }),
+      board.proposals.length > 1 ? btn(`✓ OK all ${board.proposals.length}`, () => dispatch({ type: 'accept-move' }), { class: 'primary' }) : null,
+    ) : null,
+    tray.length ? h('div', { class: 'row board-tray' }, h('span', { class: 'muted small' }, 'Not on the map:'), tray.map((p) => btn(p.name, () => { ui.boardSel = ui.boardSel === p.id ? null : p.id; render(); }, { class: ui.boardSel === p.id ? 'on' : '', title: 'Tap, then tap the map' }))) : null,
+  ];
+}
+
+/** Pieces that could go on the board but aren't there: the party, the fight's mobs, the scene's people. */
+function trayPieces(board) {
+  const on = new Set(board.tokens.map((t) => t.id));
+  const scene = idx.scenes.get(state.sceneId);
+  const out = [];
+  for (const c of presentCrawlers()) if (!on.has(`c:${c.id}`)) out.push({ id: `c:${c.id}`, name: c.name });
+  for (const m of Object.values(state.encounter?.monsters || {})) if (!m.hidden && !on.has(m.id)) out.push({ id: m.id, name: m.name });
+  for (const nid of scene?.npcs || []) if (!on.has(`n:${nid}`) && idx.npcs.has(nid)) out.push({ id: `n:${nid}`, name: idx.npcs.get(nid).name });
+  return out;
+}
+
+function reachOf(t, board) {
+  if (t.kind !== 'crawler') return null;
+  const move = Number.parseInt(idx.crawlers.get(t.crawlerId)?.move, 10);
+  return move > 0 ? { from: { col: t.col, row: t.row }, steps: Math.floor(move / board.grid.feet) } : null;
+}
+
+function boardTab() {
+  const scene = idx.scenes.get(state.sceneId);
+  const g = gridOf(scene);
+  return [
+    h('div', { class: 'card row' },
+      h('div', null, h('h2', null, scene?.title ?? 'No scene'), h('span', { class: 'muted' }, g ? `${g.cols}×${g.rows} ${g.type === 'hex' ? 'hexes' : 'squares'}, ${g.feet} ft each` : 'No battle map')),
+      h('span', { class: 'spacer' }),
+      g ? btn('📺 Board on TV', () => dispatch({ type: 'tv', mode: 'map' }), { class: state.tv.mode === 'map' ? 'on' : '' }) : null,
+      g ? btn('🧑‍🤝‍🧑 Party to the start', () => dispatch({ type: 'place-party' })) : null,
+      g ? h('label', { class: 'row small', title: 'Exploring, phones always ask first. In a fight they move straight away unless this is on.' }, h('input', { type: 'checkbox', checked: state.moveApproval === 'always', onchange: (e) => dispatch({ type: 'move-approval', value: e.target.checked ? 'always' : 'auto' }) }), 'Approve every move (fights too)') : null,
+      g ? btn('Clear the board', () => { if (confirm('Take every token off this map?')) dispatch({ type: 'clear-board' }); }, { class: 'danger' }) : null,
+    ),
+    g ? boardPanel() : h('p', { class: 'empty' }, scene?.map ? 'This scene has a map but no grid, so there are no tokens. Add "grid" to the scene in the pack (see the README).' : 'This scene has no map. Pick another scene on the Scene tab.'),
+  ];
+}
+
+// ---------------- Scene
+function sceneTab() {
+  const scene = idx.scenes.get(state.sceneId) || pack.scenes?.[0];
+  const list = h('div', { class: 'scene-list' }, (pack.scenes || []).map((s) => btn(s.title, () => dispatch({ type: 'set-scene', sceneId: s.id }), { class: s.id === state.sceneId ? 'on' : '' })));
+  if (!scene) return [list, h('p', { class: 'empty' }, 'This pack has no scenes yet.')];
+  return [
+    list,
+    h('div', { class: 'card' },
+      h('div', { class: 'row' },
+        h('div', null, h('h2', null, scene.title), scene.subtitle ? h('p', { class: 'muted' }, scene.subtitle) : null),
+        h('span', { class: 'spacer' }),
+        btn('📺 Scene on TV', () => { if (scene.id !== state.sceneId) dispatch({ type: 'set-scene', sceneId: scene.id }); dispatch({ type: 'tv', mode: 'scene' }); }),
+        scene.map ? btn('🗺️ Map on TV', () => { if (scene.id !== state.sceneId) dispatch({ type: 'set-scene', sceneId: scene.id }); dispatch({ type: 'tv', mode: 'map' }); }) : null,
+      ),
+    ),
+    scene.readAloud?.length ? h('section', null, h('h3', null, 'Read aloud'), h('div', { class: 'read-aloud' }, scene.readAloud.map((p) => h('p', null, p)))) : null,
+    scene.gmNotes?.length ? h('section', null, h('h3', null, 'GM notes'), h('ul', { class: 'gm-notes' }, scene.gmNotes.map((n) => h('li', null, n)))) : null,
+    scene.npcs?.length ? h('section', null, h('h3', null, 'People here'), scene.npcs.map((id) => npcCard(idx.npcs.get(id)))) : null,
+    scene.encounters?.length ? h('section', null, h('h3', null, 'Fights'), h('div', { class: 'bank' }, scene.encounters.map((e) => h('div', { class: 'bank-item' },
+      h('div', null, h('div', { class: 't' }, e.label || e.id), h('div', { class: 'x' }, e.monsters.map((g) => `${g.perCrawler ? `${encounterSize(g, playingNow())} (${g.perCrawler} per crawler${g.count ? ` + ${g.count}` : ''})` : `${g.count ?? 1}×`} ${idx.monsters.get(g.monsterId)?.name}`).join(', '))),
+      h('div', { class: 'row' },
+        btn('⚔️ Start fight', () => { if (dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: e.id })) { ui.tab = 'fight'; render(); } }, { class: 'primary', title: 'The mobs act first' }),
+        btn('🗡️ Ambush', () => { if (dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: e.id, surprise: 'crawlers' })) { ui.tab = 'fight'; render(); } }, { title: 'The crawlers got the drop on them: one free action each first' })),
+    )))) : null,
+  ];
+}
+
+function npcCard(npc) {
+  if (!npc) return null;
+  const onTable = state.table.mode === 'npc' && state.table.npcId === npc.id;
+  const lineInput = h('input', { type: 'text', placeholder: 'Type a line for the table…', value: '', 'aria-label': `Line for ${npc.name}` });
+  return h('div', { class: 'card', style: { marginBottom: '8px' } },
+    h('div', { class: 'row' },
+      portrait(base, npc.portrait, npc.name),
+      h('div', { style: { flex: '1', minWidth: '0' } }, h('b', null, npc.name), h('div', { class: 'muted small' }, npc.description || '')),
+      btn(onTable ? '✓ On table' : '👤 Show on table', () => dispatch({ type: 'table', mode: 'npc', npcId: npc.id, line: '' }), { class: onTable ? 'on' : '' }),
+    ),
+    npc.gmNotes ? h('p', { class: 'gm-notes small' }, npc.gmNotes) : null,
+    npc.lines?.length ? h('div', { class: 'bank' }, npc.lines.map((line) => h('div', { class: 'bank-item' }, h('span', null, `“${line}”`), btn('💬 Say', () => dispatch({ type: 'table', mode: 'npc', npcId: npc.id, line }))))) : null,
+    h('div', { class: 'row', style: { marginTop: '6px' } }, lineInput, btn('💬 Say', () => { if (lineInput.value.trim()) { dispatch({ type: 'table', mode: 'npc', npcId: npc.id, line: lineInput.value.trim() }); lineInput.value = ''; } })),
+  );
+}
+
+// ---------------- shared bits
+const PHASE_HINTS = {
+  surprise: 'The crawlers got the drop on them: everyone has one free action. Then press Next step.',
+  declare: 'Say what each mob does. Pick a target and tap its attack. Phones see what’s coming at them.',
+  react: 'Players tap Evade on their phones (it costs an action) or take the hit. You can tap for them here.',
+  resolve: 'Roll damage for every attack that wasn’t evaded. Armor and slots are worked out for you.',
+  act: 'Players send their actions (two each). Resolve them in the Live panel on the right.',
+  cleanup: 'End-of-round effects (burning, bleeding…) and dying countdowns. Then the next round.',
+};
+
+/** Three-way Disadvantage / normal / Advantage switch. */
+function advSeg(value, onChange, label = 'Advantage') {
+  const opt = (v, text, title) => btn(text, () => onChange(v), { 'aria-pressed': String((value || null) === v), title });
+  return h('div', { class: 'seg adv-seg', role: 'group', 'aria-label': label }, opt('dis', '▼ Dis', 'Disadvantage'), opt(null, '—', 'Normal'), opt('adv', '▲ Adv', 'Advantage'));
+}
+
+/** Health − / amount / + by whole slots. */
+function hpCtl(t) {
+  const amount = h('input', { type: 'number', min: '0', value: String(ui.amount[t.id] ?? ''), placeholder: String(t.slot), 'aria-label': `Amount for ${t.name}`, onchange: (e) => { ui.amount[t.id] = e.target.value; } });
+  const adj = (sign) => { const n = Math.abs(Number(amount.value) || t.slot); ui.amount[t.id] = ''; dispatch({ type: 'hp', targetId: t.id, delta: sign * n }); };
+  return h('div', { class: 'hp-ctl' }, btn('−', () => adj(-1), { 'aria-label': `Hurt ${t.name}`, title: `− one slot (${t.slot}) or the amount typed` }), amount, btn('+', () => adj(1), { 'aria-label': `Heal ${t.name}`, title: `+ one slot (${t.slot}) or the amount typed` }), h('span', { class: 'hp-num' }, `${t.hp}/${t.maxHp}`));
+}
+
+function pips(n, max, label) {
+  const el = h('span', { class: 'pips', 'aria-label': `${label}: ${n}` });
+  for (let i = 0; i < Math.max(n, max); i += 1) el.append(h('span', { class: `pip${i < n ? ' on' : ''}` }));
+  return el;
+}
+
+const floorNow = () => state.clock.floor;
+
+// ---------------- Fight
+function fightTab() {
+  const enc = state.encounter;
+  if (!enc) {
+    const sel = h('select', { 'aria-label': 'Monster', onchange: (e) => { ui.customFight.monsterId = e.target.value; } }, (pack.monsters || []).map((m) => h('option', { value: m.id, selected: ui.customFight.monsterId === m.id }, m.name)));
+    const count = h('input', { type: 'number', min: '1', max: '12', value: String(ui.customFight.count), style: { width: '64px' }, 'aria-label': 'How many', onchange: (e) => { ui.customFight.count = Math.max(1, Number(e.target.value) || 1); } });
+    const start = (surprise) => dispatch({ type: 'encounter-start', label: 'Fight!', monsters: [{ monsterId: sel.value, count: Number(count.value) || 1 }], surprise });
+    return [
+      h('p', { class: 'empty' }, 'No fight running. Start one from the Scene tab, or build one here.'),
+      pack.monsters?.length ? h('div', { class: 'card row' }, h('b', null, 'Quick fight:'), sel, count, btn('⚔️ Start', () => start(null), { class: 'primary' }), btn('🗡️ Ambush', () => start('crawlers'))) : null,
+    ];
+  }
+  const addSel = h('select', { 'aria-label': 'Add a monster' }, (pack.monsters || []).map((m) => h('option', { value: m.id }, m.name)));
+  const steps = enc.phase === 'surprise' ? ['surprise', ...PHASES] : PHASES;
+  const monsters = Object.values(enc.monsters);
+  return [
+    h('div', { class: 'card' },
+      h('div', { class: 'row' },
+        h('div', null, h('h2', null, enc.label), h('span', { class: 'muted' }, enc.round ? `Round ${enc.round} · Floor ${floorNow()}` : `Surprise round · Floor ${floorNow()}`)),
+        h('span', { class: 'spacer' }),
+        btn('Next step ▶', () => dispatch({ type: 'phase-next' }), { class: 'primary' }),
+        btn('End fight', () => { if (confirm('End this fight? Injuries from it land now.')) dispatch({ type: 'encounter-end' }); }, { class: 'danger' }),
+      ),
+      h('div', { class: 'steps', role: 'group', 'aria-label': 'Round steps' }, steps.map((p, i) => btn(`${p === 'surprise' ? '★' : i + (enc.phase === 'surprise' ? 0 : 1)}. ${phaseName(p, idx.rules)}`, () => dispatch({ type: 'phase-set', phase: p }), { 'aria-current': enc.phase === p ? 'step' : null, class: enc.phase === p ? 'on' : '' }))),
+      h('p', { class: 'muted small', style: { margin: '6px 0 0' } }, PHASE_HINTS[enc.phase] || ''),
+    ),
+    enc.attacks.length ? h('section', null, h('h3', null, `Mob attacks this round (${enc.attacks.length})`), h('div', { class: 'gm-section' }, enc.attacks.map(incomingRow))) : null,
+    gridOf(idx.scenes.get(state.sceneId)) ? h('details', { class: 'card gm-board-fold', open: ui.boardInFight !== false, ontoggle: (e) => { ui.boardInFight = e.target.open; } }, h('summary', null, '🗺️ Board'), boardPanel()) : null,
+    h('section', null, h('h3', null, 'Mobs'), h('div', { class: 'gm-section' }, monsters.map(monsterRow))),
+    h('div', { class: 'card row' }, h('b', null, 'Reinforcements:'), addSel, btn('+ Add', () => dispatch({ type: 'encounter-add', monsterId: addSel.value }))),
+    h('section', null, h('h3', null, 'Crawlers'), h('div', { class: 'gm-section' }, presentCrawlers().map((c) => crawlerFightRow(c)))),
+  ];
+}
+
+const STATUS_TEXT = { declared: 'coming', evading: 'evading…', evaded: '✓ evaded', hit: 'hits', rolling: 'rolling damage…', done: '✓ done' };
+function incomingRow(a) {
+  const target = describeTarget(state, idx, a.targetId);
+  const attacker = describeTarget(state, idx, a.attackerId);
+  const cid = a.targetId.slice(2);
+  const retry = a.status === 'hit' && a.freeFailed && a.tries === 1;
+  const buttons = [];
+  if (a.status === 'declared' || retry) {
+    buttons.push(btn(a.free && a.tries === 0 ? '🛡️ Free Evade' : '🛡️ Evade', () => dispatch({ type: 'evade', incomingId: a.id }), { title: `Roll ${target?.name}'s Evade for them` }));
+    if (a.status === 'declared') buttons.push(btn('Takes it', () => dispatch({ type: 'take-hit', incomingId: a.id }), { class: 'ghost' }));
+  }
+  if (a.status === 'hit' || (a.status === 'declared' && state.encounter.phase === 'resolve')) buttons.push(btn('🎲 Roll damage', () => dispatch({ type: 'mob-damage', incomingId: a.id }), { class: 'primary' }));
+  buttons.push(btn('✕', () => dispatch({ type: 'undeclare', incomingId: a.id }), { class: 'ghost', 'aria-label': 'Cancel this attack' }));
+  const extras = [a.adv === 'adv' ? 'Adv' : a.adv === 'dis' ? 'Dis' : '', a.area ? 'area' : '', a.result === 'evaded' && a.area ? 'half damage' : '', a.extra ? `+${a.extra} dmg` : '', a.double ? '×2 dmg' : '', a.injury ? (idx.effects.get(a.injury)?.name ?? a.injury) : ''].filter(Boolean);
+  return h('div', { class: `incoming status-${a.status}` },
+    h('div', null, h('b', null, `${attacker?.name ?? '?'} → ${target?.name ?? '?'}`), ` · ${a.attackName}`,
+      h('div', { class: 'muted small' }, `Evade Difficulty ${a.difficulty}${extras.length ? ` · ${extras.join(' · ')}` : ''}${state.crawlers[cid]?.claimedBy ? '' : ' · no phone'}`)),
+    h('span', { class: `pill ${a.status === 'evaded' || a.status === 'done' ? 'ok' : a.status === 'hit' ? 'hot' : ''}` }, STATUS_TEXT[a.status] || a.status),
+    h('div', { class: 'row' }, buttons),
+  );
+}
+
+function monsterRow(m) {
+  const t = describeTarget(state, idx, m.id);
+  const def = idx.monsters.get(m.monsterId) || {};
+  const targets = presentCrawlers();
+  if (!ui.monsterTarget[m.id] || !targets.some((c) => crawlerTarget(c.id) === ui.monsterTarget[m.id])) ui.monsterTarget[m.id] = targets[0] ? crawlerTarget(targets[0].id) : '';
+  const sel = h('select', { 'aria-label': `${t.name} targets`, onchange: (e) => { ui.monsterTarget[m.id] = e.target.value; } },
+    targets.map((c) => h('option', { value: crawlerTarget(c.id), selected: ui.monsterTarget[m.id] === crawlerTarget(c.id) }, c.name)),
+    h('option', { value: '*', selected: ui.monsterTarget[m.id] === '*' }, 'Everyone (area)'));
+  const declared = state.encounter.attacks.filter((a) => a.attackerId === m.id).length;
+  const declare = (ai) => {
+    const v = sel.value;
+    const targetIds = v === '*' ? targets.map((c) => crawlerTarget(c.id)) : [v];
+    dispatch({ type: 'declare', attackerId: m.id, attack: ai, targetIds, adv: ui.monsterAdv[m.id] || null });
+  };
+  return h('div', { class: `combatant${t.down ? ' down' : ''}` },
+    portrait(base, def.portrait, t.name),
+    h('div', { style: { minWidth: '0' } },
+      h('div', { class: 'row' }, h('span', { class: 'name' }, t.name), healthBar(t.hp / t.maxHp, def.health?.boxes ?? 10, `${t.name} health`), t.down ? h('span', { class: 'pill hot' }, 'DOWN') : null, declared ? h('span', { class: 'pill' }, `${declared} declared`) : null),
+      h('div', { class: 'stats' }, `Evade ${t.evade} · DR ${t.dr} · slots of ${t.slot}${def.rank ? ` · ${def.rank}` : ''}`),
+      def.gmNotes ? h('div', { class: 'stats' }, `📝 ${def.gmNotes}`) : null,
+      effectsRow(m.id, m),
+      !t.down && def.attacks?.length ? h('div', { class: 'row small declare' },
+        h('span', { class: 'muted' }, 'Attack'), sel,
+        advSeg(ui.monsterAdv[m.id], (v) => { ui.monsterAdv[m.id] = v; renderPane(); }, `${t.name} Advantage`),
+        def.attacks.map((a, ai) => btn(`⚔️ ${a.name}`, () => declare(ai), { title: `Evade Difficulty ${a.difficulty}, damage ${a.damage}${a.area ? ', area' : ''}${a.effects ? ` · ${a.effects}` : ''}` }))) : null,
+    ),
+    h('div', { class: 'row', style: { justifyContent: 'flex-end' } },
+      hpCtl(t),
+      def.boss ? btn('👑 Intro', () => dispatch({ type: 'boss-intro', monsterId: def.id })) : null,
+      btn('✕', () => dispatch({ type: 'encounter-remove', targetId: m.id }), { 'aria-label': `Remove ${t.name}`, class: 'ghost' }),
+    ),
+  );
+}
+
+function crawlerFightRow(def) {
+  const tid = crawlerTarget(def.id);
+  const t = describeTarget(state, idx, tid);
+  const c = state.crawlers[def.id];
+  return h('div', { class: `combatant${t.down ? ' down' : ''}` },
+    portrait(base, def.portrait, def.name),
+    h('div', { style: { minWidth: '0' } },
+      h('div', { class: 'row' }, h('span', { class: 'name' }, def.name), healthBar(t.hp / t.maxHp, def.health.boxes ?? 10, `${def.name} health`), t.down ? h('span', { class: 'pill hot' }, 'DOWN') : null),
+      h('div', { class: 'stats' }, `Evade ${modText(t.evade)} · DR ${t.dr} · slots of ${t.slot} · ${c.claimedBy ? '📱' : 'no phone'}`),
+      effectsRow(tid, c),
+    ),
+    h('div', { class: 'row', style: { justifyContent: 'flex-end' } },
+      h('span', { class: 'small muted' }, 'Actions'), pips(c.actions, idx.rules.actionsPerRound, 'Actions left'),
+      btn('−', () => dispatch({ type: 'actions', crawlerId: def.id, delta: -1 }), { 'aria-label': `${def.name}: one action fewer` }),
+      btn('+', () => dispatch({ type: 'actions', crawlerId: def.id, delta: 1 }), { 'aria-label': `${def.name}: one more action` }),
+      hpCtl(t),
+    ),
+  );
+}
+
+function effectsRow(tid, live) {
+  const pills = (live.effects || []).map((e) => h('span', { class: `pill tag-${e.kind}`, title: e.text || '' },
+    `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}${e.rounds !== undefined && e.rounds !== null ? ` (${e.rounds})` : ''}`,
+    e.roundDamage ? btn('🎲', () => dispatch({ type: 'effect-damage', targetId: tid, effectId: e.id }), { 'aria-label': `Roll ${e.name} damage`, title: `Roll ${e.roundDamage}` }) : null,
+    btn('×', () => dispatch({ type: 'effect-remove', targetId: tid, effectId: e.id }), { 'aria-label': `Remove ${e.name}` })));
+  return h('div', { class: 'effects' }, pills, btn('+ effect', () => askEffect(tid), { class: 'ghost small' }));
+}
+
+function askEffect(tid) {
+  const catalog = [...idx.effects.values()].filter((e) => e.id !== 'dying');
+  const pick = h('select', { 'aria-label': 'Effect from the list' }, h('option', { value: '' }, '— custom —'), catalog.map((e) => h('option', { value: e.id }, `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}`)));
+  const info = h('p', { class: 'muted small' }, '');
+  pick.addEventListener('change', () => { info.textContent = idx.effects.get(pick.value)?.text || ''; });
+  const name = h('input', { type: 'text', placeholder: 'e.g. Blinded', 'aria-label': 'Custom effect name' });
+  const text = h('input', { type: 'text', placeholder: 'What it does (optional)', 'aria-label': 'What it does' });
+  const pen = h('input', { type: 'number', placeholder: '0', style: { width: '70px' }, 'aria-label': 'Penalty to checks' });
+  let adv = null;
+  const advHolder = h('span');
+  const paintAdv = () => fill(advHolder, advSeg(adv, (v) => { adv = v; paintAdv(); }, 'Advantage on rolls'));
+  paintAdv();
+  const add = (kind) => {
+    const payload = pick.value ? { effectId: pick.value } : { name: name.value, text: text.value, kind, penalty: pen.value ? Number(pen.value) : undefined, adv };
+    if (dispatch({ type: 'effect-add', targetId: tid, ...payload })) dialogEl.close();
+  };
+  openDialog(`Effect on ${describeTarget(state, idx, tid)?.name ?? ''}`, [
+    h('div', { class: 'form-grid' }, h('label', null, 'From the list', pick), info),
+    h('details', null, h('summary', null, 'Or make one up'),
+      h('div', { class: 'form-grid' }, name, text, h('div', { class: 'row small' }, h('span', null, 'Checks'), pen, advHolder))),
+    h('div', { class: 'row', style: { marginTop: '10px' } },
+      btn('▲ Add as buff', () => add('buff')),
+      btn('▼ Add as debuff', () => add('debuff'), { class: 'primary' }),
+      btn('Cancel', () => dialogEl.close(), { class: 'ghost' }),
+    ),
+  ]);
+}
+
+function openDialog(title, body) {
+  fill(dialogEl, h('h2', { class: 'display', style: { marginBottom: '10px' } }, title), body);
+  dialogEl.showModal();
+}
+
+// ---------------- Crawlers
+function crawlersTab() {
+  return h('div', { class: 'crawler-cards' }, pack.crawlers.map((def) => {
+    const c = state.crawlers[def.id];
+    const tid = crawlerTarget(def.id);
+    const t = describeTarget(state, idx, tid);
+    const itemSel = h('select', { 'aria-label': `Give ${def.name} an item`, onchange: (e) => { ui.giveItem[def.id] = e.target.value; } }, (pack.items || []).map((it) => h('option', { value: it.id, selected: ui.giveItem[def.id] === it.id }, it.name)));
+    const pen = effectPenalty(c.effects);
+    return h('div', { class: `card crawler-card${c.absent ? ' absent' : ''}` },
+      h('header', null,
+        portrait(base, def.portrait, def.name),
+        h('div', { style: { flex: '1', minWidth: '0' } }, h('b', null, def.name), h('div', { class: 'muted small' }, [def.race, def.class, `Lvl ${def.level ?? 1}`].filter(Boolean).join(' · '))),
+        c.claimedBy ? h('span', { class: 'pill ok' }, '📱 joined') : h('span', { class: 'pill' }, 'no phone'),
+      ),
+      h('div', { class: 'row' }, healthBar(c.hp / def.health.max, def.health.boxes ?? 10, `${def.name} health`), hpCtl(t)),
+      def.mana?.max ? h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Mana'), manaPips(c.mana, def.mana.max), btn('−', () => dispatch({ type: 'mana', crawlerId: def.id, delta: -1 }), { 'aria-label': 'Spend mana' }), btn('+', () => dispatch({ type: 'mana', crawlerId: def.id, delta: 1 }), { 'aria-label': 'Restore mana' })) : null,
+      h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'AI Favor'), pips(c.favor, Number(def.aiFavor) || 0, 'AI Favor left'), btn('−', () => dispatch({ type: 'favor', crawlerId: def.id, delta: -1 }), { 'aria-label': 'Use AI Favor' }), btn('+', () => dispatch({ type: 'favor', crawlerId: def.id, delta: 1 }), { 'aria-label': 'Give AI Favor' })),
+      h('div', { class: 'small muted' }, STAT_KEYS.map((k) => `${k.toUpperCase()} ${def.stats?.[k]?.enhanced ?? '?'} (${modText(def.stats?.[k]?.mod ?? 0)})`).join(' · '), ` · Evade ${modText(def.evade ?? 0)} · DR ${def.armor ?? 0}${pen ? ` · ${pen} to checks` : ''}`),
+      effectsRow(tid, c),
+      c.pendingInjuries.length ? h('p', { class: 'small', style: { color: 'var(--warn)' } }, `After this fight: ${c.pendingInjuries.map((x) => idx.effects.get(x)?.name ?? x).join(', ')}`) : null,
+      h('details', null, h('summary', null, `Inventory (${c.inventory.length})${c.pendingLoot.length ? ` · ${c.pendingLoot.length} unopened box` : ''}`),
+        c.inventory.map((s) => {
+          const it = idx.items.get(s.itemId);
+          return h('div', { class: 'row small' }, h('span', null, `${it?.icon || '•'} ${it?.name || s.itemId} ×${s.qty}${s.equipped ? ' (equipped)' : ''}`), h('span', { class: 'spacer' }), btn('−1', () => dispatch({ type: 'remove-item', crawlerId: def.id, itemId: s.itemId }), { class: 'ghost', 'aria-label': `Take one ${it?.name}` }));
+        }),
+        c.pendingLoot.map((p) => h('div', { class: 'row small' }, `🎁 ${idx.lootBoxes.get(p.lootBoxId)?.name} (unopened)`, btn('Open for them', () => dispatch({ type: 'open-loot', crawlerId: def.id, pendingId: p.id }), { class: 'ghost' }))),
+        h('div', { class: 'row', style: { marginTop: '6px' } }, itemSel, btn('Give', () => dispatch({ type: 'give-item', crawlerId: def.id, itemId: itemSel.value }))),
+      ),
+      h('div', { class: 'row' },
+        btn('🎲 Ask for a roll', () => askRollFor(def.id, '')),
+        btn(c.absent ? '🙋 Back in' : '💤 Sitting out', () => dispatch({ type: 'absent', crawlerId: def.id, absent: !c.absent }), { title: 'Hide from the TV and leave out of fights' }),
+        c.claimedBy ? btn('Release phone', () => dispatch({ type: 'release', crawlerId: def.id }), { class: 'ghost' }) : null,
+        h('span', { class: 'muted small' }, `🏆 ${c.achievements.length}`),
+      ),
+    );
+  }));
+}
+
+/** Ask a crawler for a check: pick the stat, the Difficulty (with the standard formulas) and Advantage. */
+// crawlers in tonight's game, the same count the reducer uses to size a fight
+function playingNow() {
+  const all = Object.values(state.crawlers).filter((c) => !c.absent);
+  return all.filter((c) => c.claimedBy).length || all.length;
+}
+
+function askRollFor(crawlerId, label) {
+  const def = idx.crawlers.get(crawlerId);
+  const f = floorNow();
+  const base = idx.rules.difficultyBase;
+  let adv = null;
+  const lbl = h('input', { type: 'text', value: label, placeholder: 'e.g. Climb the shelf', 'aria-label': 'What the roll is for' });
+  const expr = h('input', { type: 'text', value: '1d20', 'aria-label': 'Dice' });
+  const diff = h('input', { type: 'number', placeholder: 'none', style: { width: '80px' }, 'aria-label': 'Difficulty' });
+  const opposedMod = h('input', { type: 'number', value: '0', style: { width: '60px' }, 'aria-label': 'Their modifier' });
+  const statCheck = h('input', { type: 'checkbox', 'aria-label': 'Plain stat check' });
+  const advHolder = h('span');
+  const paintAdv = () => fill(advHolder, advSeg(adv, (v) => { adv = v; paintAdv(); }));
+  paintAdv();
+  const pen = effectPenalty(state.crawlers[crawlerId].effects);
+  openDialog(`Ask ${def.name} to roll`, [
+    h('div', { class: 'form-grid' },
+      h('label', null, 'For', lbl),
+      h('div', null, h('div', { class: 'muted small' }, 'Stat (d20 + mod)'), h('div', { class: 'row small' }, STAT_KEYS.map((k) => btn(`${k.toUpperCase()} ${modText(def.stats?.[k]?.mod ?? 0)}`, () => { expr.value = `1d20${modText(def.stats?.[k]?.mod ?? 0)}`; if (!lbl.value) lbl.value = `${STAT_NAMES[k]} check`; })))),
+      def.skills?.length ? h('label', null, 'Skill', h('select', { 'aria-label': 'Skill', onchange: (e) => {
+        const k = def.skills[Number(e.target.value)];
+        if (!k) return;
+        if (!k.stat) { toast(`${k.name} is passive: no roll, it just applies`); return; }
+        expr.value = `1d20+${k.rank}${modText(def.stats?.[k.stat]?.mod ?? 0)}`;
+        lbl.value = `${k.name} check`;
+        statCheck.checked = false;
+        if (/unopposed/i.test(k.type || '')) diff.value = String(difficultyFor('unopposed', f, 0, base));
+      } }, h('option', { value: '' }, 'Pick a skill…'), def.skills.map((k, i) => h('option', { value: String(i) }, `${k.name} (rank ${k.rank}${k.stat ? ` ${k.stat.toUpperCase()}` : ', passive'})`)))) : null,
+      h('div', null, h('div', { class: 'muted small' }, def.skills?.length ? 'No rank in the skill? Use the stat button and set Disadvantage.' : 'Skill checks: type the rank in, e.g. 1d20+2+3'), h('label', null, 'Dice', expr)),
+      h('div', null, h('div', { class: 'muted small' }, `Difficulty (Floor ${f})`), h('div', { class: 'row small' },
+        btn(`Stat ${difficultyFor('stat', f, 0, base)}`, () => { diff.value = String(difficultyFor('stat', f, 0, base)); statCheck.checked = true; }, { title: `${base} + Floor` }),
+        btn(`Skill ${difficultyFor('unopposed', f, 0, base)}`, () => { diff.value = String(difficultyFor('unopposed', f, 0, base)); statCheck.checked = false; }, { title: `Unopposed: ${base} + 2 × Floor` }),
+        btn('Opposed', () => { diff.value = String(difficultyFor('opposed', f, Number(opposedMod.value) || 0, base)); statCheck.checked = false; }, { title: `${base} + their modifier + Floor` }), h('span', null, 'their mod'), opposedMod,
+        diff)),
+      h('div', { class: 'row small' }, h('span', null, 'Roll with'), advHolder),
+      h('label', { class: 'row small' }, statCheck, 'Plain stat check (no Intervene)'),
+      pen ? h('p', { class: 'muted small' }, `Their effects add ${pen} automatically.`) : null,
+    ),
+    h('div', { class: 'row', style: { marginTop: '10px' } }, btn('Ask', () => { if (dispatch({ type: 'request-roll', crawlerId, label: lbl.value || 'Roll', expr: expr.value, difficulty: diff.value, adv, statCheck: statCheck.checked })) dialogEl.close(); }, { class: 'primary' }), btn('Cancel', () => dialogEl.close(), { class: 'ghost' })),
+  ]);
+}
+
+// ---------------- Show
+function showTab() {
+  const title = h('input', { type: 'text', value: ui.announceTitle, placeholder: 'Attention, crawlers', 'aria-label': 'Announcement title', oninput: (e) => { ui.announceTitle = e.target.value; } });
+  const text = h('textarea', { placeholder: 'What the System says…', 'aria-label': 'Announcement text', oninput: (e) => { ui.announceText = e.target.value; } }, ui.announceText);
+  const targets = h('div', { class: 'check-row' }, pack.crawlers.map((c) => h('label', null,
+    h('input', { type: 'checkbox', checked: ui.achTargets.has(c.id), onchange: (e) => { e.target.checked ? ui.achTargets.add(c.id) : ui.achTargets.delete(c.id); } }), c.name)));
+  const award = (payload) => {
+    if (!ui.achTargets.size) { toast('Tick who gets it first'); return; }
+    dispatch({ type: 'award-achievement', crawlerIds: [...ui.achTargets], ...payload });
+  };
+  const cTitle = h('input', { type: 'text', placeholder: 'Achievement title', 'aria-label': 'Custom achievement title' });
+  const cText = h('input', { type: 'text', placeholder: 'Snarky description', 'aria-label': 'Custom achievement text' });
+  const cReward = h('input', { type: 'text', placeholder: 'Reward (optional)', 'aria-label': 'Custom achievement reward' });
+  const lootSel = h('select', { 'aria-label': 'Who gets the box', onchange: (e) => { ui.lootTo = e.target.value; } }, pack.crawlers.map((c) => h('option', { value: c.id, selected: ui.lootTo === c.id }, c.name)));
+  const minutes = h('input', { type: 'number', min: '1', value: '30', style: { width: '70px' }, 'aria-label': 'Minutes' });
+  const tLabel = h('input', { type: 'text', value: 'Floor collapses in', 'aria-label': 'Timer label' });
+  const bosses = (pack.monsters || []).filter((m) => m.boss);
+  const clock = state.clock;
+  const hours = h('input', { type: 'number', min: '0', value: clock.hoursLeft ?? '', style: { width: '80px' }, 'aria-label': 'Hours left on this floor' });
+  return [
+    h('section', { class: 'card' },
+      h('h3', null, '🕰️ Floor clock'),
+      h('div', { class: 'row' },
+        h('span', null, 'Floor'), btn('−', () => dispatch({ type: 'clock', floor: clock.floor - 1 }), { 'aria-label': 'Floor down' }), h('b', { class: 'big' }, String(clock.floor)), btn('+', () => dispatch({ type: 'clock', floor: clock.floor + 1 }), { 'aria-label': 'Floor up' }),
+        h('span', { class: 'spacer' }),
+        h('span', null, 'Hours left'), hours, btn('Set', () => dispatch({ type: 'clock', hoursLeft: hours.value === '' ? null : Number(hours.value) })),
+        btn('−1 h', () => dispatch({ type: 'clock', advance: 1 })),
+      ),
+      h('p', { class: 'muted small' }, clock.hoursLeft === null ? 'No clock on this floor.' : `${clockText(clock.hoursLeft)} until the floor collapses. Floor ${clock.floor} sets every Difficulty and damage bonus.`),
+      h('div', { class: 'row' }, Object.entries(idx.rules.rests || {}).map(([k, r]) => btn(`😴 ${r.label || k} (${r.hours} h)`, () => { if (confirm(`${r.label || k}: everyone present rests ${r.hours} hour(s)?`)) dispatch({ type: 'rest', kind: k }); }, { title: r.full ? 'Full health and mana' : `+${r.slots || 0} health slots` }))),
+    ),
+    h('section', { class: 'card' },
+      h('h3', null, '📢 System announcement (TV)'),
+      h('div', { class: 'form-grid' }, title, text, h('div', { class: 'row' }, btn('📢 Announce', () => { if (dispatch({ type: 'announce', title: title.value.trim(), text: text.value.trim() })) { ui.announceTitle = ''; ui.announceText = ''; render(); } }, { class: 'primary' }))),
+      pack.announcements?.length ? h('div', { class: 'bank', style: { marginTop: '10px' } }, pack.announcements.map((a) => h('div', { class: 'bank-item' },
+        h('div', null, h('div', { class: 't' }, a.title), h('div', { class: 'x' }, a.text)),
+        h('div', { class: 'row' }, btn('Edit', () => { ui.announceTitle = a.title; ui.announceText = a.text; renderPane(); }, { class: 'ghost' }), btn('📢 Now', () => dispatch({ type: 'announce', title: a.title, text: a.text }))),
+      ))) : null,
+    ),
+    h('section', { class: 'card' },
+      h('h3', null, '🏆 Achievements'),
+      h('p', { class: 'muted small' }, 'Tick who earned it, then award. It pops on the TV and on their phones.'),
+      targets,
+      h('div', { class: 'bank', style: { marginTop: '8px' } }, (pack.achievements || []).map((a) => h('div', { class: 'bank-item' },
+        h('div', null, h('div', { class: 't' }, a.title), h('div', { class: 'x' }, a.text, a.reward ? ` · Reward: ${a.reward}` : '')),
+        btn('🏆 Award', () => award({ achievementId: a.id })),
+      ))),
+      h('div', { class: 'form-grid', style: { marginTop: '8px' } }, cTitle, cText, cReward, h('div', null, btn('🏆 Award custom', () => award({ title: cTitle.value.trim(), text: cText.value.trim(), reward: cReward.value.trim() })))),
+    ),
+    h('section', { class: 'card' },
+      h('h3', null, '🎁 Loot boxes'),
+      h('p', { class: 'muted small' }, 'The box waits on their phone until they tap to open it, then the reveal plays on the TV.'),
+      h('div', { class: 'row' }, h('span', null, 'Give to'), lootSel),
+      h('div', { class: 'bank', style: { marginTop: '8px' } }, (pack.lootBoxes || []).map((b) => h('div', { class: 'bank-item' },
+        h('div', null, h('div', { class: 't', style: { color: idx.tiers[b.tier]?.color } }, b.name), h('div', { class: 'x' }, (b.items || []).map((x) => `${x.qty ?? 1}× ${idx.items.get(x.itemId)?.name}`).join(', '))),
+        btn('🎁 Give', () => dispatch({ type: 'give-loot', crawlerId: lootSel.value, lootBoxId: b.id })),
+      ))),
+    ),
+    bosses.length ? h('section', { class: 'card' }, h('h3', null, '👑 Boss intros'), h('div', { class: 'row' }, bosses.map((m) => btn(`👑 ${m.name}`, () => dispatch({ type: 'boss-intro', monsterId: m.id }))))) : null,
+    h('section', { class: 'card' },
+      h('h3', null, '⏱️ Countdown on the TV'),
+      h('div', { class: 'row' }, tLabel, minutes, h('span', null, 'min'), btn('Start', () => dispatch({ type: 'timer', minutes: Number(minutes.value) || 1, label: tLabel.value })), state.timer ? btn('Clear', () => dispatch({ type: 'timer', clear: true }), { class: 'danger' }) : null),
+    ),
+  ];
+}
+
+function clockText(hoursLeft) {
+  const day = idx.rules.dayHours || 24;
+  const d = Math.floor(hoursLeft / day);
+  const hrs = hoursLeft % day;
+  return `${d ? `${d} day${d === 1 ? '' : 's'} ` : ''}${hrs} h`;
+}
+
+// ---------------- Rules
+function rulesTab() {
+  const f = floorNow();
+  const r = idx.rules;
+  const base = r.difficultyBase;
+  return [
+    h('section', { class: 'card' },
+      h('h3', null, `Quick numbers · Floor ${f}`),
+      h('div', { class: 'kv' },
+        h('div', null, h('small', null, 'Stat check'), h('b', null, String(difficultyFor('stat', f, 0, base)))),
+        h('div', null, h('small', null, 'Skill check (unopposed)'), h('b', null, String(difficultyFor('unopposed', f, 0, base)))),
+        h('div', null, h('small', null, 'Opposed'), h('b', null, `${base} + mod + ${f}`)),
+        h('div', null, h('small', null, 'Mob Adv / Dis'), h('b', null, `±${r.mobAdvantage}`)),
+        h('div', null, h('small', null, 'Actions a round'), h('b', null, String(r.actionsPerRound))),
+        h('div', null, h('small', null, 'Intervene'), h('b', null, r.intervene)),
+      ),
+      h('table', { class: 'degree-table' }, h('tbody', null, DEGREES.map((d) => h('tr', null,
+        h('th', null, degreeName(d, r)),
+        h('td', null, { crit: 'Natural 20', amazing: `Beat it by ${r.bigMargin}+`, success: 'Meet or beat it', near: `Miss by 1–${r.nearMiss}`, fail: `Miss by ${r.nearMiss + 1}–${r.bigMargin - 1}`, major: `Miss by ${r.bigMargin}+`, fumble: 'Natural 1' }[d]),
+        h('td', { class: 'muted' }, { crit: 'Attack: double damage dice. Evade: Advantage on your next attack vs them.', amazing: `Attack: +${f} damage. Evade: Advantage on your next attack vs them.`, success: 'It works.', near: 'Others may Intervene.', fail: 'Attack misses; Evade gets hit.', major: `Evade: hit for +${f} and an injury after the fight.`, fumble: 'Evade: double damage and a worse injury after the fight.' }[d]),
+      )))),
+    ),
+    (pack.reference || []).length ? (pack.reference || []).map((sec) => h('section', { class: 'card' }, h('h3', null, sec.title, sec.audience === 'gm' ? h('span', { class: 'pill', style: { marginLeft: '6px' } }, 'GM only') : null), (sec.body || []).map((p) => h('p', null, p)))) : h('p', { class: 'empty' }, 'This pack has no rules reference yet.'),
+  ];
+}
+
+// ---------------- Setup
+function setupTab() {
+  const out = [];
+  if (MODE === 'party' && info) {
+    out.push(h('section', { class: 'card' },
+      h('h3', null, '📶 Party mode'),
+      h('div', { class: 'row', style: { alignItems: 'flex-start' } },
+        h('div', { class: 'qr-small' }, qrSvg(info.joinUrl)),
+        h('div', null,
+          h('p', null, 'Phones and the table tablet join at:'),
+          h('p', null, h('b', null, info.joinUrl)),
+          h('p', { class: 'muted small' }, 'Everyone must be on the same Wi-Fi as this Mac. The TV shows this QR code in Lobby mode.'),
+          h('p', null, h('a', { href: 'tv.html', target: '_blank' }, 'Open the TV screen ↗'), ' · ', h('a', { href: 'table.html', target: '_blank' }, 'Table ↗')),
+        ),
+      ),
+    ));
+  } else {
+    out.push(h('section', { class: 'card' },
+      h('h3', null, '🧪 Sample mode'),
+      h('p', null, 'Everything runs inside this browser. Open the other screens as tabs or windows:'),
+      h('p', { class: 'row' }, h('a', { href: 'tv.html', target: '_blank' }, '📺 TV ↗'), h('a', { href: 'table.html', target: '_blank' }, '👹 Table ↗'), h('a', { href: 'play.html', target: '_blank' }, '📱 Player ↗ (open one per crawler)')),
+      h('p', { class: 'muted small' }, 'For a real game night, run "node crawl/server.mjs" on the Mac (see crawl/README.md).'),
+    ));
+  }
+  out.push(h('section', { class: 'card' },
+    h('h3', null, '📦 Content'),
+    h('p', null, h('b', null, pack?.title || 'No pack'), ' ', h('span', { class: `pill ${packSource === 'private' ? 'ok' : ''}` }, packSource === 'private' ? 'private folder' : 'sample')),
+    pack ? h('p', { class: 'muted small' }, ['crawlers', 'scenes', 'monsters', 'npcs', 'items', 'achievements', 'lootBoxes'].map((k) => `${(pack[k] || []).length} ${k}`).join(' · ')) : null,
+    MODE === 'party' && info && !info.content?.found ? h('p', { class: 'muted small' }, `No pack.json found in ${info.content?.folder || 'the content folder'}.`) : null,
+    packProblems.errors.length ? [h('p', null, h('b', null, 'Problems (fix these):')), h('ul', { class: 'problems' }, packProblems.errors.map((e) => h('li', null, e)))] : null,
+    packProblems.warnings.length ? [h('p', null, h('b', null, 'To check:')), h('ul', { class: 'problems warn' }, packProblems.warnings.map((e) => h('li', null, e)))] : null,
+    pack?.rules?.notes ? h('p', { class: 'muted small' }, `Rules notes: ${pack.rules.notes}`) : null,
+  ));
+  if (state) {
+    const file = h('input', { type: 'file', accept: 'application/json', 'aria-label': 'Load a saved game', onchange: async (e) => {
+      try {
+        const s = JSON.parse(await e.target.files[0].text());
+        if (s?.v !== SAVE_VERSION || s.packId !== pack.id) throw new Error('that save is for a different adventure');
+        state = s;
+        save();
+        broadcastView();
+        renderAll();
+        toast('Game loaded');
+      } catch (err) { toast(`Couldn't load: ${err.message}`); }
+    } });
+    out.push(h('section', { class: 'card' },
+      h('h3', null, '💾 This game'),
+      h('p', { class: 'muted small' }, 'The game saves itself in this browser after every change. Download a copy before the party ends if you want to continue another night.'),
+      h('div', { class: 'row' },
+        btn('⬇️ Download save', () => {
+          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(state, null, 1)], { type: 'application/json' })), download: `crawl-save-${pack.id}-${new Date().toISOString().slice(0, 10)}.json` });
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        }),
+        file,
+        btn('🔄 Reset game', () => { if (confirm('Start over? Health, loot, achievements and phones all reset.')) { snapshot('before a reset'); state = createGame(pack); log('reset'); save(); broadcastView(); renderAll(); } }, { class: 'danger' }),
+      ),
+    ));
+  }
+  return out;
+}
+
+// ---------------- Live panel (right)
+function renderLive() {
+  if (!state) { fill(liveEl); return; }
+  const enc = state.encounter;
+  const gmRolls = state.rolls.filter((r) => r.status === 'waiting' && !r.crawlerId);
+  const playerRolls = state.rolls.filter((r) => r.status === 'waiting' && r.crawlerId);
+  const decisions = state.rolls.filter((r) => r.status === 'done' && !r.decided);
+
+  for (const id of rollPads.keys()) if (!gmRolls.some((r) => r.id === id)) { rollPads.get(id).destroy(); rollPads.delete(id); }
+
+  fill(liveEl,
+    enc ? h('div', { class: 'live-item attn' },
+      h('div', { class: 'row' }, h('span', { class: 'muted' }, enc.round ? `Round ${enc.round}` : 'Surprise round'), h('span', { class: 'spacer' }), btn('Next step ▶', () => dispatch({ type: 'phase-next' }), { class: 'primary' })),
+      h('div', { class: 'big' }, phaseName(enc.phase, idx.rules)),
+      enc.phase === 'act' || enc.phase === 'surprise' ? h('div', { class: 'muted small' }, presentCrawlers().map((c) => `${c.name} ${'●'.repeat(state.crawlers[c.id].actions)}`).join(' · ')) : null,
+    ) : null,
+
+    decisions.length ? h('section', { class: 'live-section' }, h('h3', null, '🎯 Decide'), decisions.map(decisionCard)) : null,
+
+    gmRolls.length ? h('section', { class: 'live-section' }, h('h3', null, '🎲 Your rolls'), gmRolls.map((r) => {
+      if (!rollPads.has(r.id)) {
+        rollPads.set(r.id, createRollPad({ label: r.label, expr: r.expr, who: r.rollerName || 'GM', compact: true, onSend: (values, physical) => (dispatch({ type: 'roll-result', rollId: r.id, values, physical }) ? Promise.resolve() : Promise.reject(new Error('refused'))) }));
+      }
+      return h('div', { class: 'live-item' }, rollPads.get(r.id).el, btn('Cancel roll', () => dispatch({ type: 'cancel-roll', rollId: r.id }), { class: 'ghost small' }));
+    })) : null,
+
+    playerRolls.length ? h('section', { class: 'live-section' }, h('h3', null, '⏳ Waiting on players'), playerRolls.map((r) => h('div', { class: 'live-item' },
+      h('div', null, h('b', null, crawlerName(r.crawlerId)), ` · ${r.label}`, r.rerolled ? ' (AI Favor reroll)' : ''),
+      h('div', { class: 'row' }, h('span', { class: 'pill' }, prettyDice(r.expr)), r.difficulty !== null ? h('span', { class: 'pill' }, `vs ${r.difficulty}`) : null, h('span', { class: 'spacer' }),
+        btn('🎲 Roll for them', () => dispatch({ type: 'roll-result', rollId: r.id, values: rollDice(parseDice(r.expr)).faces.map((f) => f.value), physical: false }), { class: 'ghost' }),
+        btn('Cancel', () => dispatch({ type: 'cancel-roll', rollId: r.id }), { class: 'ghost' })),
+    ))) : null,
+
+    h('section', { class: 'live-section' }, h('h3', null, '📥 Player actions'),
+      state.queue.length ? state.queue.map(queueCard) : h('p', { class: 'muted small' }, 'When players send an action from their phones, it shows up here.')),
+
+    h('section', { class: 'live-section' }, h('h3', null, '📜 Log'), h('div', { class: 'log' }, [...state.log].reverse().slice(0, 30).map((l) => h('div', null, l.text)))),
+  );
+}
+
+function rollMath(r) {
+  const res = r.result;
+  const faces = res.faces.map((f, i) => (res.kept !== null && res.kept !== i ? `(${f.value})` : String(f.value)));
+  const bonus = r.bonuses.map((b) => ` ${modText(b.value)} ${b.label}`).join('');
+  return `${faces.join(res.kept !== null ? ' ' : '+')}${res.mod ? ` ${modText(res.mod)}` : ''}${bonus}`;
+}
+
+function decisionCard(r) {
+  const res = r.result;
+  const who = r.crawlerId ? crawlerName(r.crawlerId) : r.rollerName || 'GM';
+  const target = describeTarget(state, idx, r.targetId);
+  const head = h('div', null, h('b', null, who), ` · ${r.label}`, res.physical ? ' ✋' : ' 🎲', r.rerolled ? ' · AI Favor' : '');
+  const total = h('div', { class: 'row' },
+    h('span', { class: 'big' }, String(r.total)),
+    h('span', { class: 'muted' }, rollMath(r)),
+    r.adv ? h('span', { class: 'pill' }, r.adv === 'adv' ? '▲ Adv' : '▼ Dis') : null,
+    res.natural === 'max' ? h('span', { class: 'pill hot' }, 'NAT 20') : res.natural === 'min' ? h('span', { class: 'pill' }, 'NAT 1') : null);
+
+  if (r.purpose === 'damage') {
+    const p = damagePreview(state, idx, r);
+    const amt = h('input', { type: 'number', min: '0', value: String(p?.loss ?? res.total), style: { width: '70px' }, 'aria-label': 'Health to take off' });
+    return h('div', { class: 'live-item attn' }, head, total,
+      p ? h('div', { class: 'muted small' }, `${target?.name}: ${p.lines.join(' → ')}`) : null,
+      h('div', { class: 'row' }, amt, btn(`Apply to ${target?.name ?? 'target'}`, () => dispatch({ type: 'apply-damage', rollId: r.id, amount: amt.value }), { class: 'primary' }), btn('Skip', () => dispatch({ type: 'dismiss-roll', rollId: r.id }), { class: 'ghost' })));
+  }
+
+  if (D20_KINDS.has(r.purpose) && hasD20(r.expr)) {
+    const diffText = r.difficulty !== null ? `vs Difficulty ${r.difficulty}` : 'No Difficulty set';
+    const targetText = target && r.purpose === 'to-hit' ? ` (${target.name}: ${target.hp}/${target.maxHp}, DR ${target.dr})` : '';
+    const adjust = h('input', { type: 'number', placeholder: '±', style: { width: '56px' }, 'aria-label': 'Adjust the total by' });
+    const adjustRow = h('div', { class: 'row small' }, h('span', { class: 'muted' }, 'Help / Call a Play'), adjust, btn('Add', () => dispatch({ type: 'roll-adjust', rollId: r.id, value: adjust.value, label: 'bonus' }), { class: 'ghost' }));
+    if (r.window) {
+      return h('div', { class: 'live-item attn' }, head, total,
+        h('div', null, h('span', { class: 'pill hot' }, degreeName(r.degree, idx.rules)), ' announced. ', r.intervening ? h('b', null, 'Someone is intervening…') : h('span', { class: 'muted' }, 'Anyone can Intervene from their phone.')),
+        h('div', { class: 'row' }, btn(r.purpose === 'to-hit' ? 'No help: it misses ▶' : r.purpose === 'evade' ? 'No help: it hits ▶' : 'No help: it fails ▶', () => dispatch({ type: 'close-roll', rollId: r.id }), { class: 'primary' })), adjustRow);
+    }
+    const pickSel = h('select', { 'aria-label': 'Change the result' }, DEGREES.map((d) => h('option', { value: d, selected: d === r.degree }, degreeName(d, idx.rules))));
+    const announce = (degree) => dispatch({ type: 'announce-roll', rollId: r.id, degree });
+    return h('div', { class: 'live-item attn' }, head, total,
+      h('div', { class: 'muted small' }, diffText + targetText),
+      r.degree
+        ? h('div', { class: 'row' }, btn(`📣 ${degreeName(r.degree, idx.rules)}`, () => announce(r.degree), { class: `primary degree-btn ${isSuccess(r.degree) ? 'good' : 'bad'}` }), h('span', { class: 'muted small' }, 'or'), pickSel, btn('Announce that', () => announce(pickSel.value), { class: 'ghost' }))
+        : h('div', { class: 'row' }, btn('📣 Success', () => announce('success'), { class: 'primary' }), btn('📣 Fail', () => announce('fail')), pickSel, btn('Announce', () => announce(pickSel.value), { class: 'ghost' })),
+      r.crawlerId && !r.rerolled && res.natural !== 'min' && state.crawlers[r.crawlerId]?.favor > 0 ? h('div', { class: 'muted small' }, `${who} can still spend AI Favor to reroll.`) : null,
+      adjustRow);
+  }
+  return h('div', { class: 'live-item attn' }, head, total, h('div', { class: 'row' }, btn('OK', () => dispatch({ type: 'dismiss-roll', rollId: r.id }))));
+}
+const D20_KINDS = new Set(['check', 'to-hit', 'evade']);
+
+function queueCard(q) {
+  const a = q.action;
+  let buttons;
+  if (q.status === 'rolling') buttons = [h('span', { class: 'muted small' }, 'rolling…'), btn('Cancel', () => dispatch({ type: 'finish-queue', queueId: q.id, note: 'cancelled', refund: true }), { class: 'ghost' })];
+  else if (a.kind === 'attack') {
+    buttons = [
+      advSeg(ui.attackAdv[q.id], (v) => { ui.attackAdv[q.id] = v; renderLive(); }, 'Advantage for this attack'),
+      btn('🎲 Roll to hit', () => dispatch({ type: 'resolve-queue', queueId: q.id, adv: ui.attackAdv[q.id] || null }), { class: 'primary', title: 'Cover, size, high ground… set Advantage first if it applies' }),
+      btn('Skip', () => dispatch({ type: 'finish-queue', queueId: q.id, note: 'skipped', refund: true }), { class: 'ghost', title: 'Drop it and give the action back' }),
+    ];
+  } else if (a.kind === 'item') buttons = [btn('Used (−1)', () => dispatch({ type: 'finish-queue', queueId: q.id, consume: true }), { class: 'primary' }), btn('Done', () => dispatch({ type: 'finish-queue', queueId: q.id })), btn('Ask a roll', () => askRollFor(q.crawlerId, q.summary), { class: 'ghost' })];
+  else buttons = [btn('Done', () => dispatch({ type: 'finish-queue', queueId: q.id }), { class: 'primary' }), btn('Ask a roll', () => askRollFor(q.crawlerId, q.summary), { class: 'ghost' }), btn('Refund', () => dispatch({ type: 'finish-queue', queueId: q.id, note: 'not allowed', refund: true }), { class: 'ghost', title: 'Drop it and give the action back' })];
+  return h('div', { class: `live-item${q.status === 'pending' ? ' attn' : ''}` }, h('div', null, h('b', null, crawlerName(q.crawlerId)), ` · ${a.kind === 'attack' ? '⚔️' : a.kind === 'item' ? '🧪' : '💬'} ${q.summary}`), h('div', { class: 'row' }, buttons));
+}
+
+// ------------------------------------------------------------------ wiring
+document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { ui.tab = b.dataset.tab; renderTop(); renderPane(); }));
+document.querySelectorAll('[data-tv]').forEach((b) => b.addEventListener('click', () => dispatch({ type: 'tv', mode: b.dataset.tv })));
+document.querySelectorAll('[data-table]').forEach((b) => b.addEventListener('click', () => {
+  const mode = b.dataset.table;
+  if (mode === 'npc') {
+    const npcId = state.table.npcId || idx.scenes.get(state.sceneId)?.npcs?.[0] || pack.npcs?.[0]?.id;
+    if (!npcId) { toast('No NPC to show. Pick one from the Scene tab'); return; }
+    dispatch({ type: 'table', mode, npcId, line: state.table.line });
+  } else dispatch({ type: 'table', mode });
+}));
+// 🐞: the GM marks "something went wrong just now" in the debug log, with a note and the whole game.
+$('bugBtn').addEventListener('click', () => {
+  const note = prompt('What went wrong? (A few words is plenty. It goes in the game log with everything that just happened.)');
+  if (note === null) return;
+  logBug(note, { tab: ui.tab, online });
+  snapshot(`🐞 ${note.slice(0, 200)}`);
+  toast(`🐞 Marked at ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. It’s in the log.`);
+});
+
+const soundBtn = $('soundBtn');
+soundBtn.addEventListener('click', () => {
+  const on = soundBtn.getAttribute('aria-pressed') !== 'true';
+  soundBtn.setAttribute('aria-pressed', String(on));
+  soundBtn.textContent = on ? '🔊 Sound' : '🔇 Sound';
+  setSound(on);
+});
+window.addEventListener('pointerdown', unlock, { once: true });
+window.addEventListener('keydown', unlock, { once: true });
+
+createGamepadMenuNav({
+  getItems: () => Array.from(document.querySelectorAll('.gm-top button, .gm-nav button, #pane button, #live button')),
+  getInitialItem: (items) => items.find((el) => el.closest('.gm-nav')) || items[0] || null,
+  isActive: () => !dialogEl.open,
+});
+
+loadPack().catch((e) => {
+  packProblems.errors.push(`Couldn't start: ${e.message}`);
+  ui.tab = 'setup';
+  renderPane();
+});

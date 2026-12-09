@@ -1,0 +1,154 @@
+// Show effects for the TV and the table tablet. Big moments (announcements, achievements, loot
+// reveals, boss intros) play one at a time from a queue; small ones (roll cards, callouts, the
+// ticker) play right away. Timers only (setTimeout/setInterval): no per-frame work.
+
+import { h, portrait } from './ui.js';
+import { play } from './sound.js';
+
+const BIG = new Set(['announce', 'achievement', 'loot-open', 'boss']);
+
+export function createStage(layer, { big = true, small = true, onShake = () => {} } = {}) {
+  const queue = [];
+  let busy = false;
+  const seen = new Set();
+  const rolls = h('div', { class: 'fx-rolls', 'aria-live': 'polite' });
+  const ticker = h('div', { class: 'fx-ticker', 'aria-live': 'polite' });
+  layer.append(rolls, ticker);
+  let view = null;
+
+  const later = (ms, fn) => setTimeout(fn, ms);
+
+  function next() {
+    if (busy || !queue.length) return;
+    busy = true;
+    const f = queue.shift();
+    const done = () => { busy = false; next(); };
+    try { BIG_FX[f.kind](f, done); } catch { done(); }
+  }
+
+  function tick(text) {
+    const el = h('div', null, text);
+    ticker.append(el);
+    while (ticker.children.length > 4) ticker.firstChild.remove();
+    later(6000, () => el.remove());
+  }
+
+  let lastCallout = null;
+  function callout(text, cls = '', sub = '') {
+    lastCallout?.remove(); // one at a time, so two quick callouts never pile up
+    const el = h('div', { class: `fx-callout ${cls}` }, text, sub ? h('small', null, sub) : null);
+    lastCallout = el;
+    layer.append(el);
+    later(1700, () => el.remove());
+  }
+
+  const BIG_FX = {
+    announce(f, done) {
+      play('announce');
+      const textEl = h('p', null);
+      const cursor = h('span', { class: 'cursor' }, ' ');
+      const el = h('div', { class: 'fx-announce', role: 'alert' }, h('div', { class: 'box' }, h('div', { class: 'kicker' }, '◆ System message ◆'), h('h2', null, f.title), h('div', null, textEl, cursor)));
+      layer.append(el);
+      const text = f.text || '';
+      let i = 0;
+      const iv = setInterval(() => {
+        i = Math.min(text.length, i + 2);
+        textEl.textContent = text.slice(0, i);
+        if (i % 6 === 0) play('tick');
+        if (i >= text.length) {
+          clearInterval(iv);
+          later(Math.max(4500, text.length * 25), () => { el.remove(); done(); });
+        }
+      }, 32);
+    },
+    achievement(f, done) {
+      play('achievement');
+      const el = h('div', { class: 'fx-achievement', role: 'alert' },
+        h('div', { class: 'kicker' }, '★ New achievement! ★'),
+        h('h2', null, f.title),
+        h('p', { class: 'names' }, f.names.join(' · ')),
+        f.text ? h('p', null, f.text) : null,
+        f.reward ? h('p', { class: 'reward' }, `Reward: ${f.reward}`) : null);
+      layer.append(el);
+      later(8500, () => { el.remove(); done(); });
+    },
+    'loot-open'(f, done) {
+      const color = view?.tiers?.[f.tier]?.color || '#f2c94c';
+      play('loot');
+      const items = h('div', { class: 'items' });
+      const boxEl = h('div', { class: 'box', 'aria-hidden': 'true' }, '🎁');
+      const el = h('div', { class: 'fx-loot', style: { '--tier': color }, role: 'alert' }, boxEl, h('h2', null, f.box), h('div', { class: 'who' }, `${f.name} opens it…`), items);
+      layer.append(el);
+      later(1700, () => {
+        el.classList.add('opened');
+        play('reveal');
+        later(350, () => boxEl.remove());
+        if (!f.items.length) items.append(h('div', { class: 'item' }, h('b', null, 'Nothing!'), 'The box was empty. The audience loved that.'));
+        f.items.forEach((it, i) => items.append(h('div', { class: 'item', style: { animationDelay: `${0.2 + i * 0.25}s` } }, h('b', null, it.name), it.qty > 1 ? `×${it.qty}` : '')));
+      });
+      later(7500, () => { el.remove(); done(); });
+    },
+    boss(f, done) {
+      play('boss');
+      const el = h('div', { class: 'fx-boss', role: 'alert' }, h('div', null,
+        portrait(view?.assetBase || '', f.portrait, f.name),
+        h('div', { class: 'kicker' }, f.title || 'Boss'),
+        h('h2', null, f.name),
+        f.intro ? h('p', null, f.intro) : null));
+      layer.append(el);
+      later(7000, () => { el.remove(); done(); });
+    },
+  };
+
+  const SMALL_FX = {
+    roll(f) {
+      const el = h('div', { class: `fx-roll${f.natural ? ` ${f.natural}` : ''}` },
+        h('div', { class: 'lbl' }, `${f.name} · ${f.label}`),
+        h('div', { class: 'tot' }, String(f.total), h('small', null, `${f.kept !== null && f.kept !== undefined ? `${f.faces.map((x) => x.value).join('/')} → ${f.faces[f.kept].value}` : f.faces.map((x) => x.value).join('+')}${f.mod ? (f.mod > 0 ? `+${f.mod}` : f.mod) : ''} ${f.physical ? '✋ real dice' : '🎲'}${f.rerolled ? ' · AI Favor' : ''}`)));
+      rolls.prepend(el);
+      while (rolls.children.length > 3) rolls.lastChild.remove();
+      play(f.natural === 'max' ? 'nat20' : f.natural === 'min' ? 'nat1' : 'dice');
+      if (f.natural === 'max') callout('Natural 20!', '', f.name);
+      later(7000, () => el.remove());
+    },
+    hit(f) { play(f.degree === 'crit' ? 'nat20' : 'hit'); callout(f.degree === 'crit' ? 'Critical hit!' : f.degree === 'amazing' ? 'Amazing hit!' : 'Hit!', '', `${f.attacker} → ${f.target}`); onShake(f.targetId); },
+    miss(f) { play(f.degree === 'fumble' ? 'nat1' : 'miss'); callout(f.degree === 'fumble' ? 'Critical fail!' : f.degree === 'major' ? 'Missed badly!' : 'Miss!', 'miss', `${f.attacker} → ${f.target}`); },
+    evaded(f) { play('miss'); callout(f.half ? 'Half damage!' : 'Evaded!', 'miss', `${f.name} vs ${f.attacker}`); },
+    evading(f) { tick(`🛡️ ${f.name} tries to evade ${f.attacker || 'the attack'}`); },
+    declare(f) { play('tick'); tick(`⚔️ ${f.attacker} → ${f.target}: ${f.attack}`); },
+    degree(f) {
+      // hits and evades get their own callout right after; everything else shows the degree
+      if (f.success && (f.purpose === 'to-hit' || f.purpose === 'evade')) return;
+      if (f.degree === 'crit') play('nat20');
+      else if (f.degree === 'fumble') play('nat1');
+      else play(f.success ? 'achievement' : 'miss');
+      const intervene = !f.success && f.degree !== 'fumble' && f.crawlerId;
+      callout(f.name, f.success ? `degree ${f.degree}` : `miss degree ${f.degree}`, intervene ? `${f.who} · anyone want to Intervene?` : `${f.who} · ${f.label}`);
+    },
+    phase(f) { if (f.quiet) return; play('turn'); callout(f.name, 'phase', f.round ? `Round ${f.round}` : 'Before the fight'); },
+    favor(f) { play('reveal'); callout('AI Favor!', '', `${f.name} rerolls`); },
+    intervening(f) { tick(`🤝 ${f.name} jumps in to help ${f.for}`); },
+    intervened(f) { play('achievement'); callout(`+${f.value}`, '', `${f.name} intervenes for ${f.for}`); },
+    damage(f) { onShake(f.targetId); tick(`💥 ${f.name} takes ${f.amount}`); },
+    heal(f) { tick(`💚 ${f.name} heals ${f.amount}`); },
+    down(f) { play('down'); callout(`${f.name}`, 'down', f.monster ? 'is down!' : `is dying! ${f.rounds} round${f.rounds === 1 ? '' : 's'} to save them`); onShake(f.targetId); },
+    dead(f) { play('down'); callout(`${f.name}`, 'down', 'has died.'); },
+    effect(f) { tick(`${f.effectKind === 'buff' ? '▲' : '▼'} ${f.name}: ${f.effect}`); },
+    rest(f) { tick(`😴 ${f.label}: ${f.hours} hour${f.hours === 1 ? '' : 's'} pass`); },
+    encounter(f) { play('boss'); callout(f.surprise ? 'Ambush!' : 'Fight!', '', f.label); },
+    'encounter-end'() { tick('🏁 The fight is over'); },
+    joined(f) { play('ping'); tick(`📱 ${f.name} has entered the dungeon`); },
+    'loot-given'(f) { play('ping'); tick(`🎁 ${f.name} received a ${f.box}!`); },
+  };
+
+  return {
+    setView(v) { view = v; },
+    handle(f) {
+      if (!f || seen.has(f.id)) return;
+      seen.add(f.id);
+      if (seen.size > 500) seen.clear();
+      if (BIG.has(f.kind)) { if (big) { queue.push(f); next(); } }
+      else if (small && SMALL_FX[f.kind]) SMALL_FX[f.kind](f);
+    },
+  };
+}

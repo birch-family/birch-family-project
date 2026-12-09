@@ -28,6 +28,11 @@ const PAGES = [
   { name: 'nerf-gun-fight', path: '/nerf-gun-fight/' },
   { name: 'wizard-mutations', path: '/wizard-mutations/' },
   { name: 'open-roadster', path: '/open-roadster/' },
+  { name: 'crawl', path: '/crawl/' },
+  { name: 'crawl-gm', path: '/crawl/gm.html' },
+  { name: 'crawl-play', path: '/crawl/play.html' },
+  { name: 'crawl-tv', path: '/crawl/tv.html' },
+  { name: 'crawl-table', path: '/crawl/table.html' },
 ];
 const VIEWPORTS = [
   { name: 'phone', width: 390, height: 844, isMobile: true, hasTouch: true },
