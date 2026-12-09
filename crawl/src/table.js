@@ -70,7 +70,8 @@ const render = scheduler(() => {
   cards.clear();
   const mode = view.table.mode;
   const enc = view.encounter;
-  if (mode === 'encounter' && enc) {
+  // a fight is on: the table shows it, whatever else was up
+  if (enc) {
     fill(wrapEl,
       nowLine(),
       view.prompt ? promptBox(true) : null,

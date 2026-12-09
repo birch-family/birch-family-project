@@ -70,6 +70,9 @@ export function createGame(pack, { sheets = 'default' } = {}) {
     moveApproval: 'auto',
     // The GM's checklist for each scene (guide.js): beats[sceneId] = indexes of the steps ticked off.
     beats: {},
+    // Read-aloud paragraphs already narrated: readAloud[sceneId] = paragraph indexes. A step that
+    // would read one again skips it (guide.js readAloudPlan).
+    readAloud: {},
     // Autopilot (autopilot.js) runs the game when no GM is at the console. When it's switched off,
     // `handoff` says where it left off until the GM taps "Got it".
     autopilot: { on: false, wait: 0, handoff: null }, // wait 0: no time limit on players' moves
@@ -505,6 +508,16 @@ export function reduce(prev, idx, action, now = Date.now()) {
         s.beats[action.sceneId] = [...done].sort((a, b) => a - b);
         break;
       }
+      case 'read-aloud': {
+        // the narrator read these paragraphs of a scene's Read aloud box
+        const scene = idx.scenes.get(action.sceneId);
+        const n = scene?.readAloud?.length || 0;
+        const paras = (Array.isArray(action.paras) ? action.paras : []).map(Number).filter((i) => Number.isInteger(i) && i >= 0 && i < n);
+        if (!paras.length) return fail('no such paragraph');
+        s.readAloud = { ...(s.readAloud || {}) };
+        s.readAloud[action.sceneId] = [...new Set([...(s.readAloud[action.sceneId] || []), ...paras])].sort((a, b) => a - b);
+        break;
+      }
       case 'fight-tick': {
         // the GM has dealt with one of the fight prompts (guide.js), so it stops showing
         const e = enc();
@@ -518,6 +531,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
         s.sceneId = action.sceneId;
         s.proposals = {};
         s.wander = null;
+        // the last scene's NPC doesn't follow the party onto the table
+        if (s.table.mode === 'npc') s.table = { mode: 'idle', npcId: null, line: '' };
         log(`Scene: ${idx.scenes.get(action.sceneId).title}`);
         break;
       case 'tv':

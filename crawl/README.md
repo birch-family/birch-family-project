@@ -5,8 +5,8 @@ A game-master companion for tabletop RPG nights. The GM runs the game; the app r
 | Screen | Page | Who |
 | --- | --- | --- |
 | **GM console** | `gm.html` | The GM's MacBook. Owns the game: scenes, read-aloud text, the battle-map board, fights, rolls, loot, achievements. |
-| **TV** | `tv.html` | The world: scene art, or the battle map with everyone's token on it like a board game, party health, the round steps and floor clock, the join QR code, and every big moment (System announcements, achievements, loot reveals, boss intros). |
-| **Table tablet** | `table.html` | What the party is facing: monsters with health bars in a fight, or the NPC who's talking. |
+| **TV** | `tv.html` | The world, picked by itself from the game (see [The TV](#the-tv)): the scene's art with the party standing in it, or the battle map with everyone's token on it like a board game; party health, the round, the foes and the floor clock; the join QR code; and every big moment (System announcements, achievements, loot reveals, boss intros). |
+| **Table tablet** | `table.html` | What the party is facing: monsters with health bars whenever a fight is on, the story card, or the NPC who's talking. |
 | **Phones** | `play.html` | Each player's crawler: their turn, their spot on the map, dice, character sheet, gear, loot boxes, achievements. |
 
 ## Two modes
@@ -40,10 +40,34 @@ may accept incoming connections: choose **Allow**.
 Options: `--content <folder>` (default `../rpg-gamemaster`), `--port <n>` (default 8080),
 `--logs <folder>` (where the debug log goes), `--no-logs`.
 
+## The TV
+
+Nobody picks what the TV shows. After the lobby it follows the game (`src/tvstage.js`):
+
+| The game | The TV |
+| --- | --- |
+| The lobby (the GM's **📺 Lobby** button, or a scene step that asks for it) | The join QR code over the pack's `cover`, and who has joined. |
+| A story card, the narrator, an NPC talking, a rest | **The story stage:** the scene's `image` (or the `cover`) drifting slowly, the party standing in front of it (each crawler's `art`, breathing; whoever is rolling steps forward, anyone down slumps), the card or the narrator's bubble on top, and the battle map as a **minimap** in the rail. |
+| Nothing to read, and the party is on the battle map | **The map,** big, with every token. A map nobody is on yet stays a minimap. |
+| A fight | **The map,** big, with the round, its five steps and every foe's health (and who it's swinging at) in the rail. Each blow shows both sides' pictures. |
+
+The rail on the right always has the scene's title, the floor clock, and one line on what the table
+is waiting for. The party's health runs along the bottom. Without `art`, `image` or `cover` the TV
+still works: the story stage is a dark backdrop with the cards.
+
+The GM's one TV control is **📺 Lobby** at the top of the console: on, the TV shows the join code;
+tap it again and the TV follows the game. The table tablet follows the game too: a fight while one
+is on, else the story card, else the NPC the GM put there (**👤 Show on table**, tap again to clear;
+moving to another scene clears it).
+
 ## The narrator
 
-The GM console can read the **Read aloud** boxes out loud: **🎙️ Narrate** above a box reads all of
-it, **▶** beside a paragraph starts from there, and **⏹ Stop** stops. The paragraph being read is
+The GM console can read the **Read aloud** boxes out loud: **🎙️ Narrate** above a box reads what's
+due now (the paragraphs the current step is about, or the ones no step covers), **▶** beside a
+paragraph reads just that one, and **⏹ Stop** stops. A paragraph is **read once**: it's marked
+"✓ read", the step that would read it again just shows **✓ Already read aloud**, and autopilot ticks
+it off instead of reading it twice. When everything has been read, the button says **🎙️ Read it all
+again**. The paragraph being read is
 highlighted. Pick the voice, speed and pitch on the **Setup** tab (**▶ Test the voice** to hear it);
 the choice is saved in that browser.
 
@@ -51,8 +75,8 @@ While it reads, the **TV shows the words in a Game Master chat bubble**, fading 
 them; the bubble fades away a few seconds after the paragraph ends (at once on Stop). Turn this off
 with **Show the words on the TV** on the Narrator card. The TV keeps pace from where the voice
 says it is (each sentence, and each word where the voice reports it), so it never runs ahead.
-While the bubble reads a card's own words, that card steps aside on the TV (no two copies on top
-of each other) and comes back when the voice is done. Under autopilot, **once every phone has
+While the bubble is up, the card steps aside on the TV (they share the top of the stage) and comes
+back when the voice is done. Under autopilot, **once every phone has
 tapped ✓ I'm ready the voice stops** and the game moves on: a table that reads faster than the
 voice doesn't sit through it (tap Ready after the voice if you want to hear it all).
 
@@ -110,7 +134,7 @@ the GM window open (it does the work), switch autopilot on, and the table takes 
 - **Story steps** that need rolls send them to the phones with the card; the card shows everyone's
   results. Some cards ask a question ("Who crosses the bridge?"), answered on any phone (and fixable
   until the System acts on it).
-- **What's happening now** is one line on every screen: on the TV over the party, on the table
+- **What's happening now** is one line on every screen: on the TV in the rail on the right, on the table
   tablet at the top, and under each phone's header (in red when it's on you: "Your move: 2
   actions", "You're being attacked! Evade or take it.", "Read the card, then tap Ready"). Tap it on a
   phone to jump to the right tab.
@@ -288,7 +312,7 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
 
 ```jsonc
 {
-  "format": "crawl-pack/1", "id": "unique-id", "title": "Shown on the TV",
+  "format": "crawl-pack/1", "id": "unique-id", "title": "Shown on the TV", "cover": "img/cover.jpg",
   "sheetsLabel": "Name of the default crawler sheets", "sheetsNote": "…", "startFloor": 2,
   "sheetSets": [{ "id": "level-1", "label": "Level 1 sheets", "note": "…", "crawlers": [ /* same shape as crawlers, same ids */ ] }],
   "rules": { "statMods": true, "healthSlotIsConMod": true, "degreeNames": { "crit": "…", "amazing": "…" },
@@ -297,7 +321,7 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
              "rests": { "short": { "hours": 2, "slots": 5 } }, "notes": "…" },   // all optional; defaults in DEFAULT_RULES
   "tiers": { "bronze": { "label": "Bronze", "color": "#c98a4b" } },
   "crawlers": [{
-    "id", "name", "race", "pronouns", "level", "crawlerNumber", "class", "floor", "portrait", "blurb",
+    "id", "name", "race", "pronouns", "level", "crawlerNumber", "class", "floor", "portrait", "art", "blurb",
     "stats": { "str": { "enhanced": 6, "unenhanced": 6, "mod": 3 }, "int": …, "con": …, "dex": …, "cha": … },
     "health": { "max": 20, "boxes": 10 }, "evade": 2, "armor": 0,
     "move": 20, "step": 10, "aiFavor": 1, "size": "Medium (4)", "mana": { "max": 2 },
@@ -400,9 +424,17 @@ System message) when the prompt comes up. A monster attack with `perRound: 1` is
 round by autopilot. An item with `use` is applied when a phone uses it: `{ healSlots, mana,
 manaFull, manaCost, damage, type, selfOnly }`.
 
-A scene's `map` shows on the TV when the GM presses "Map on TV". In map mode the title shrinks and the
-map is fitted into the band between it and the party, so no square or hex at the map's edge is hidden
-behind the health cards. A 16:9 image (for example 1920×1080) fills that band best.
+Pictures for the TV (all optional; paths are relative to the pack, like `portrait`):
+
+- `cover`: behind the lobby, and behind any scene without its own `image`.
+- `scene.image`: the scene's backdrop on the story stage. 16:9 (1920×1080) fits best; it is cropped
+  to fill and drifts a little, so keep faces away from the very edges.
+- `crawler.art`: the crawler's full-body picture with a transparent background (PNG or WebP, about
+  1000px tall). It stands on the story stage, and its top part is the crawler's face in a fight's
+  clash card. Wider-than-tall pictures (a cat) stand smaller. Without `art` the crawler is only in
+  the party strip.
+- `scene.map`: the battle map (see below). It fills the TV's stage in a fight, letterboxed to fit;
+  16:9 fills it best.
 
 ## The battle map (tokens)
 
@@ -414,7 +446,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
   crawlers, the fight's mobs and the scene's NPCs that aren't placed yet: tap one, then tap the map.
   A selected crawler shows how far one Move reaches (its `move` in feet ÷ the grid's feet per cell).
 - **Starting a fight** puts the party (if they aren't on the map) on the `party` cells and the mobs on
-  the `foes` cells (spreading to the nearest free cells), and switches the TV to the board. Mob tokens
+  the `foes` cells (spreading to the nearest free cells), and the TV shows the board. Mob tokens
   leave when the fight ends; the crawlers stay. Monster `size` ("Huge (6)") sets how big a token is drawn.
 - **Phones (Map tab):** the map zoomed around your own token. Tap a cell (or drag your token) to move.
   - **Exploring** (no fight running), a move is a *request*: the TV and the GM's board show a faded
@@ -446,6 +478,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/dice.js` | Dice expressions, fair rolling, scoring real dice. |
 | `src/net.js` | Party mode (SSE + POST to `server.mjs`) or sample mode (`BroadcastChannel`). `src/mode.js` says `demo` (and stops the app on GitHub Pages); `server.mjs` serves `party` in its place. |
 | `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll, or auto-roll. |
+| `src/tvstage.js` | What the TV shows (lobby, story stage, map, fight), worked out from the game. Pure, tested. |
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
 | `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log and sends it. |
 | `src/narrator.js`, `src/narration.js` | The narrator: speaking (browser) and the pure parts (sentence pieces, choosing a voice; tested). |

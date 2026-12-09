@@ -18,7 +18,7 @@ import { startLog, log, logError, logBug } from './log.js';
 import { summarizeChange } from './logcore.js';
 import { createNarrator } from './narrator.js';
 import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor, matchAudioStem } from './narration.js';
-import { sceneGuide, fightGuide } from './guide.js';
+import { sceneGuide, fightGuide, readAloudPlan } from './guide.js';
 import { nextMove, handoffNote, rollRequest, WAIT_CHOICES } from './autopilot.js';
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
 
@@ -220,8 +220,8 @@ function renderTop() {
   $('netDot').classList.toggle('online', online);
   const joined = state ? Object.values(state.crawlers).filter((c) => c.claimedBy).length : 0;
   $('netText').textContent = `${MODE === 'party' ? 'Party' : 'Sample'} · ${online ? `${joined} phone${joined === 1 ? '' : 's'}` : 'offline'}`;
-  document.querySelectorAll('[data-tv]').forEach((b) => b.setAttribute('aria-pressed', String(state?.tv.mode === b.dataset.tv)));
-  document.querySelectorAll('[data-table]').forEach((b) => b.setAttribute('aria-pressed', String(state?.table.mode === b.dataset.table)));
+  // The TV and the table follow the game by themselves; the one thing the GM picks is the lobby.
+  $('lobbyBtn').setAttribute('aria-pressed', String(state?.tv.mode === 'lobby'));
   document.querySelectorAll('[data-tab]').forEach((b) => (b.dataset.tab === ui.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   const ap = !!state?.autopilot?.on;
   autoBtn.setAttribute('aria-pressed', String(ap));
@@ -322,7 +322,6 @@ function boardTab() {
     h('div', { class: 'card row' },
       h('div', null, h('h2', null, scene?.title ?? 'No scene'), h('span', { class: 'muted' }, g ? `${g.cols}×${g.rows} ${g.type === 'hex' ? 'hexes' : 'squares'}, ${g.feet} ft each` : 'No battle map')),
       h('span', { class: 'spacer' }),
-      g ? btn('📺 Board on TV', () => dispatch({ type: 'tv', mode: 'map' }), { class: state.tv.mode === 'map' ? 'on' : '' }) : null,
       g ? btn('🧑‍🤝‍🧑 Party to the start', () => dispatch({ type: 'place-party' })) : null,
       g ? h('label', { class: 'row small', title: 'Exploring, phones always ask first. In a fight they move straight away unless this is on.' }, h('input', { type: 'checkbox', checked: state.moveApproval === 'always', onchange: (e) => dispatch({ type: 'move-approval', value: e.target.checked ? 'always' : 'auto' }) }), 'Approve every move (fights too)') : null,
       g ? btn('Clear the board', () => { if (confirm('Take every token off this map?')) dispatch({ type: 'clear-board' }); }, { class: 'danger' }) : null,
@@ -348,9 +347,16 @@ function sceneAudioUrls(scene) {
   return urls.some(Boolean) ? urls : null;
 }
 
-/** A Read aloud box with 🎙️ Narrate (or ⏹ Stop) and ▶ on each paragraph to start from there. */
-function readAloudBlock(key, paras, scene = null) {
-  const now = narrator.current?.key === key ? narrator.current : null;
+/**
+ * A Read aloud box with 🎙️ Narrate (or ⏹ Stop) and ▶ on each paragraph. Narrate reads only what's
+ * due (guide.js readAloudPlan): the current step's paragraphs, or the ones no step reads later, so
+ * no paragraph is read twice or ahead of its moment. Each paragraph says which step reads it.
+ */
+function readAloudBlock(scene) {
+  const paras = scene.readAloud;
+  const plan = scene.id === state.sceneId ? readAloudPlan(state, idx, scene.id) : { now: paras.map((_, i) => i), read: [], owner: paras.map(() => null), again: false };
+  const playing = (narrator.current?.key === `scene:${scene.id}` || narrator.current?.key?.startsWith(`scene:${scene.id}:`)) ? narrator.current : null;
+  const read = new Set(plan.read);
   const voice = narrator.voice();
   const audio = sceneAudioUrls(scene);
   const clipCount = audio ? audio.filter(Boolean).length : 0;
@@ -362,15 +368,31 @@ function readAloudBlock(key, paras, scene = null) {
   return h('section', null,
     h('div', { class: 'row read-head' },
       h('h3', null, 'Read aloud'),
-      narrator.available ? (now
+      narrator.available ? (playing
         ? btn('⏹ Stop', () => narrator.stop(), { class: 'narrate-btn on' })
-        : btn('🎙️ Narrate', () => narrator.speak(key, paras, 0, { show: true, audio }), { class: 'narrate-btn', title: 'Read it aloud in the narrator voice (Setup tab to change it)' })) : null,
+        : btn(plan.again ? '🎙️ Read it all again' : `🎙️ Narrate${plan.now.length < paras.length ? ` (${plan.now.length === 1 ? `paragraph ${plan.now[0] + 1}` : `${plan.now.length} paragraphs`})` : ''}`,
+          () => narrateParas(scene, plan.now), { class: 'narrate-btn', title: 'Read aloud what’s due now, in the narrator voice (Setup tab to change it)' })) : null,
       narrator.available ? h('span', { class: 'muted small' }, label) : null,
     ),
-    h('div', { class: 'read-aloud' }, paras.map((p, i) => h('p', { class: now?.para === i ? 'speaking' : null },
-      narrator.available ? btn('▶', () => narrator.speak(key, paras, i, { show: true, audio }), { class: 'para-play', 'aria-label': `Narrate from paragraph ${i + 1}`, title: 'Narrate from here' }) : null,
-      p))),
+    h('div', { class: 'read-aloud' }, paras.map((p, i) => h('p', { class: playing && speakingIds?.[playing.para] === i ? 'speaking' : read.has(i) ? 'was-read' : null },
+      narrator.available ? btn('▶', () => narrateParas(scene, [i]), { class: 'para-play', 'aria-label': `Narrate paragraph ${i + 1}`, title: 'Read just this paragraph' }) : null,
+      p,
+      read.has(i) || plan.owner[i] !== null ? h('span', { class: 'muted small para-tag' }, read.has(i) ? ' ✓ read' : ` · step ${plan.owner[i] + 1} reads this`) : null))),
   );
+}
+
+let speakingIds = null; // which Read aloud paragraphs the narrator is reading, in order
+/** Narrate some paragraphs of a scene's Read aloud box (with its recorded clips) and note them as read. */
+function narrateParas(scene, list) {
+  const n = scene.readAloud?.length || 0;
+  const ids = list.filter((i) => i >= 0 && i < n);
+  if (!ids.length) return false;
+  const all = sceneAudioUrls(scene);
+  const key = ids.length === n ? `scene:${scene.id}` : `scene:${scene.id}:${ids.join(',')}`;
+  speakingIds = ids;
+  narrator.speak(key, ids.map((i) => scene.readAloud[i]), 0, { show: true, audio: all && ids.map((i) => all[i] ?? null) });
+  if (scene.id === state.sceneId) dispatch({ type: 'read-aloud', sceneId: scene.id, paras: ids });
+  return true;
 }
 
 function narratorCard() {
@@ -413,14 +435,13 @@ function sceneTab() {
       h('div', { class: 'row' },
         h('div', null, h('h2', null, scene.title), scene.subtitle ? h('p', { class: 'muted' }, scene.subtitle) : null),
         h('span', { class: 'spacer' }),
-        btn('📺 Scene on TV', () => { if (scene.id !== state.sceneId) dispatch({ type: 'set-scene', sceneId: scene.id }); dispatch({ type: 'tv', mode: 'scene' }); }),
-        scene.map ? btn('🗺️ Map on TV', () => { if (scene.id !== state.sceneId) dispatch({ type: 'set-scene', sceneId: scene.id }); dispatch({ type: 'tv', mode: 'map' }); }) : null,
+        scene.id !== state.sceneId ? btn('▶ Play this scene', () => { if (dispatch({ type: 'set-scene', sceneId: scene.id }) && state.tv.mode === 'lobby') dispatch({ type: 'tv', mode: 'scene' }); }) : h('span', { class: 'pill' }, '▶ Now playing'),
       ),
     ),
-    scene.id === state.sceneId ? nextUpCard(scene) : h('p', { class: 'muted small' }, 'You’re looking at another scene. Press 📺 Scene on TV to make it the current one.'),
+    scene.id === state.sceneId ? nextUpCard(scene) : h('p', { class: 'muted small' }, 'You’re looking at another scene. Press ▶ Play this scene to make it the current one.'),
     tipBoxes(scene),
     scene.id === state.sceneId ? movingCard(scene) : null,
-    scene.readAloud?.length ? readAloudBlock(`scene:${scene.id}`, scene.readAloud, scene) : null,
+    scene.readAloud?.length ? readAloudBlock(scene) : null,
     scene.gmNotes?.length ? h('section', null, h('h3', null, 'GM notes'), h('ul', { class: 'gm-notes' }, scene.gmNotes.map((n) => h('li', null, n)))) : null,
     scene.npcs?.length ? h('section', null, h('h3', null, 'People here'), scene.npcs.map((id) => npcCard(idx.npcs.get(id)))) : null,
     scene.encounters?.length ? h('section', null, h('h3', null, 'Fights'), h('div', { class: 'bank' }, scene.encounters.map((e) => h('div', { class: 'bank-item' },
@@ -468,7 +489,7 @@ function npcCard(npc) {
     h('div', { class: 'row' },
       portrait(base, npc.portrait, npc.name),
       h('div', { style: { flex: '1', minWidth: '0' } }, h('b', null, npc.name), h('div', { class: 'muted small' }, npc.description || '')),
-      btn(onTable ? '✓ On table' : '👤 Show on table', () => dispatch({ type: 'table', mode: 'npc', npcId: npc.id, line: '' }), { class: onTable ? 'on' : '' }),
+      btn(onTable ? '✓ On table (tap to clear)' : '👤 Show on table', () => dispatch(onTable ? { type: 'table', mode: 'idle' } : { type: 'table', mode: 'npc', npcId: npc.id, line: '' }), { class: onTable ? 'on' : '' }),
     ),
     npc.gmNotes ? h('p', { class: 'gm-notes small' }, npc.gmNotes) : null,
     npc.lines?.length ? h('div', { class: 'bank' }, npc.lines.map((line, i) => {
@@ -493,7 +514,7 @@ function npcCard(npc) {
 /** The words on a checklist step's or prompt's button. */
 function doLabel(d) {
   if (d.narrate) return '🎙️ Narrate';
-  if (d.tv) return `📺 ${d.tv === 'map' ? 'Map' : d.tv === 'lobby' ? 'Lobby' : 'Scene'} on TV`;
+  if (d.tv) return d.tv === 'lobby' ? '📺 Lobby on TV' : '📺 Off the lobby (the TV follows the game)';
   if (d.npc) return `👤 Show ${idx.npcs.get(d.npc)?.name ?? 'them'}${d.line ? ' saying it' : ''}`;
   if (d.announce) return '📢 Send it';
   if (d.fight) return d.ambush ? '🗡️ Start it as an ambush' : '⚔️ Start the fight';
@@ -546,12 +567,13 @@ function doNow(d, scene) {
   const everyone = () => presentCrawlers().map((c) => c.id);
   const who = () => (d.ids ? d.ids : d.targetId?.startsWith('c:') ? [d.targetId.slice(2)] : everyone());
   if (d.narrate) {
-    const paras = Array.isArray(d.narrate) ? d.narrate.map((i) => scene.readAloud[i]) : scene.readAloud || [];
-    if (!paras.length || !narrator.available) { toast('Read it aloud yourself (no narrator voice here).'); return true; }
-    // the recorded clips for these paragraphs, when the content folder has them
-    const all = sceneAudioUrls(scene);
-    const audio = all && (Array.isArray(d.narrate) ? d.narrate.map((i) => all[i] ?? null) : all);
-    narrator.speak(Array.isArray(d.narrate) ? `scene:${scene.id}:${d.narrate.join(',')}` : `scene:${scene.id}`, paras, 0, { show: true, audio });
+    const ids = Array.isArray(d.narrate) ? d.narrate : (scene.readAloud || []).map((_, i) => i);
+    if (!ids.length || !narrator.available) {
+      if (ids.length && scene.id === state.sceneId) dispatch({ type: 'read-aloud', sceneId: scene.id, paras: ids });
+      toast('Read it aloud yourself (no narrator voice here).');
+      return true;
+    }
+    narrateParas(scene, ids);
     return true;
   }
   if (d.tv) return dispatch({ type: 'tv', mode: d.tv });
@@ -587,9 +609,12 @@ function nextUpCard(scene) {
   const g = sceneGuide(state, idx, scene.id);
   if (!g || (!g.count && !g.goal)) return null;
   const tick = (b, done = true) => dispatch({ type: 'beat', sceneId: scene.id, index: b.index, done });
+  const plan = scene.readAloud?.length ? readAloudPlan(state, idx, scene.id) : null;
+  const wasRead = (b) => !!(b.do?.narrate && plan?.stepRead(b));
   const stepButtons = (b) => [
-    b.do ? btn(doLabel(b.do), () => doIt(b.do, scene, () => tick(b)), { class: 'primary' }) : null,
-    btn(b.do ? '✓ Done' : '✓ Done, next', () => tick(b), { class: b.do ? 'ghost' : 'primary', title: 'Tick it off' }),
+    b.do && !wasRead(b) ? btn(doLabel(b.do), () => doIt(b.do, scene, () => tick(b)), { class: 'primary' }) : null,
+    wasRead(b) ? h('span', { class: 'muted small' }, '✓ Already read aloud.') : null,
+    btn(b.do && !wasRead(b) ? '✓ Done' : '✓ Done, next', () => tick(b), { class: b.do && !wasRead(b) ? 'ghost' : 'primary', title: 'Tick it off' }),
   ];
   let now;
   if (g.current) {
@@ -1459,15 +1484,7 @@ autoBtn.addEventListener('click', () => {
 
 // ------------------------------------------------------------------ wiring
 document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { ui.tab = b.dataset.tab; renderTop(); renderPane(); }));
-document.querySelectorAll('[data-tv]').forEach((b) => b.addEventListener('click', () => dispatch({ type: 'tv', mode: b.dataset.tv })));
-document.querySelectorAll('[data-table]').forEach((b) => b.addEventListener('click', () => {
-  const mode = b.dataset.table;
-  if (mode === 'npc') {
-    const npcId = state.table.npcId || idx.scenes.get(state.sceneId)?.npcs?.[0] || pack.npcs?.[0]?.id;
-    if (!npcId) { toast('No NPC to show. Pick one from the Scene tab'); return; }
-    dispatch({ type: 'table', mode, npcId, line: state.table.line });
-  } else dispatch({ type: 'table', mode });
-}));
+$('lobbyBtn').addEventListener('click', () => dispatch({ type: 'tv', mode: state?.tv.mode === 'lobby' ? 'scene' : 'lobby' }));
 // 🐞: the GM marks "something went wrong just now" in the debug log, with a note and the whole game.
 $('bugBtn').addEventListener('click', () => {
   const note = prompt('What went wrong? (A few words is plenty. It goes in the game log with everything that just happened.)');

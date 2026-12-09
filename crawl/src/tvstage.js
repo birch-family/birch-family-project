@@ -1,0 +1,37 @@
+// What the TV shows, worked out from the game (pure, no DOM). Nobody has to pick it: after the
+// lobby the TV follows the game.
+//
+//   lobby  the join code (until the GM or autopilot moves on from the lobby)
+//   fight  a fight is on: the battle map, big, with the round and the attacks beside it
+//   story  a story card, the narrator or someone talking: the scene's art, the party standing in
+//          front of it, the words over it; the battle map shrinks to a minimap at the side
+//   map    nothing to read right now and the party is on the battle map: the map, big (where
+//          everyone is, who can move). A map nobody stands on yet stays a minimap.
+//
+// A scene with no battle map stays on its art (with a fight, the art and the enemy list).
+
+/**
+ * @param {object} view publicView()
+ * @param {{ narrating?: boolean }} [opts] narrating: the narrator's words are on the TV now
+ * @returns {{ mode: 'lobby'|'fight'|'story'|'map', art: string, minimap: boolean, cast: string[], focus: string[] }}
+ *   art: the picture behind the story (scene art, else the adventure's cover); minimap: show the
+ *   battle map small beside it; cast: crawler ids standing on the story stage; focus: the ones
+ *   the moment is about (rolling, answering), who step forward.
+ */
+export function tvStage(view, { narrating = false } = {}) {
+  const art = view?.scene?.image || view?.cover || '';
+  const board = !!view?.board;
+  const onMap = board && view.board.tokens.length > 0;
+  const present = (view?.crawlers || []).filter((c) => !c.absent);
+  const cast = present.filter((c) => c.art).map((c) => c.id);
+  const rolling = new Set((view?.rolls || []).map((r) => r.crawlerId));
+  const named = new Set(view?.prompt?.rolling || []);
+  const focus = present.filter((c) => rolling.has(c.id) || named.has(c.name)).map((c) => c.id);
+  const out = (mode) => ({ mode, art, minimap: board && mode === 'story', cast: mode === 'story' ? cast : [], focus: mode === 'story' ? focus : [] });
+
+  if (!view || view.tv?.mode === 'lobby') return out('lobby');
+  if (view.encounter) return out(board ? 'fight' : 'story');
+  const talking = view.table?.mode === 'npc' && !!view.table?.npc && !!view.table?.line;
+  if (view.prompt || narrating || talking || view.rest?.vote || view.rest?.resting) return out('story');
+  return out(onMap ? 'map' : 'story');
+}

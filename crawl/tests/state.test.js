@@ -567,3 +567,14 @@ test('numbered mobs use the short name when the pack gives one', () => {
   const s = reduce(createGame(p2), idx2, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }, 1).state;
   assert.deepEqual(Object.values(s.encounter.monsters).map((m) => m.name), ['Goblin 1', 'Goblin 2', 'Goblin 3']);
 });
+
+test('moving to another scene takes the last scene’s NPC off the table (a fight or idle stays)', () => {
+  const [a, b] = pack.scenes;
+  const npc = pack.npcs[0];
+  let { state: s } = run(createGame(pack), { type: 'set-scene', sceneId: a.id }, { type: 'table', mode: 'npc', npcId: npc.id, line: 'Hi' });
+  assert.equal(s.table.mode, 'npc');
+  ({ state: s } = run(s, { type: 'set-scene', sceneId: b.id }));
+  assert.deepEqual(s.table, { mode: 'idle', npcId: null, line: '' });
+  ({ state: s } = run(s, { type: 'table', mode: 'encounter' }, { type: 'set-scene', sceneId: a.id }));
+  assert.equal(s.table.mode, 'encounter');
+});

@@ -9,24 +9,28 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="page-tv stage">
-  <div class="tv">
-    <div class="tv-bg" id="bg"></div>
-    <div class="tv-board" id="board" hidden></div>
-    <div class="tv-top">
+  <!-- The TV picks what to show by itself (src/tvstage.js): the lobby, the story stage (scene art,
+       the party, the card), the battle map, or a fight. The rail on the right and the party along
+       the bottom are always there. -->
+  <div class="tv" id="tv" data-stage="lobby">
+    <div class="tv-stage" id="stage">
+      <div class="tv-art" id="art"></div>
+      <div class="tv-board" id="board" hidden></div>
+      <div class="tv-cast" id="cast" aria-hidden="true"></div>
+      <div class="tv-mid" id="mid"></div>
+      <div class="tv-card" id="card" hidden></div>
+      <div class="tv-narration" id="narration" hidden><div class="who" id="narrationWho">🎙️ Game Master</div><p class="words" id="narrationWords"></p></div>
+    </div>
+    <aside class="tv-rail" aria-label="What’s going on">
       <div class="tv-title"><h1 id="title">Crawl Night</h1><p id="subtitle"></p></div>
-      <div class="tv-timer" id="timer" hidden></div>
-      <div class="tv-timer tv-clock" id="clock" hidden></div>
-    </div>
-    <div class="tv-mid" id="mid"></div>
-    <div class="tv-card" id="card" hidden></div>
-    <div class="tv-auto" id="auto" hidden>🤖 Autopilot GM</div>
-    <div class="tv-group" id="group" hidden></div>
-    <div class="tv-narration" id="narration" hidden><div class="who" id="narrationWho">🎙️ Game Master</div><p class="words" id="narrationWords"></p></div>
-    <div>
+      <div class="tv-clocks"><div class="tv-timer" id="timer" hidden></div><div class="tv-timer tv-clock" id="clock" hidden></div></div>
+      <div class="tv-mini" id="mini" hidden></div>
       <div class="tv-now" id="now" hidden aria-live="polite"></div>
-      <div class="tv-order" id="order"></div>
-      <div class="tv-party" id="party"></div>
-    </div>
+      <div class="tv-group" id="group" hidden></div>
+      <div class="tv-fight" id="order"></div>
+      <div class="tv-auto" id="auto" hidden>🤖 Autopilot GM</div>
+    </aside>
+    <div class="tv-party" id="party"></div>
   </div>
   <div class="fx-layer" id="fx"></div>
   <div class="start-overlay" id="start">

@@ -51,6 +51,35 @@ export function sceneGuide(state, idx, sceneId) {
   };
 }
 
+/**
+ * Which Read aloud paragraphs to narrate now, so nothing is read twice or before its step.
+ * A step with do.narrate [i, j] owns those paragraphs. The Read aloud box's 🎙️ Narrate reads the
+ * current step's paragraphs if that step narrates; otherwise the unread paragraphs no step owns.
+ * `step(i)` tells whether step i's own paragraphs were all read already (it can just be ticked).
+ * @returns {{ now: number[], read: number[], owner: (number|null)[], again: boolean, stepRead: (beat) => boolean }}
+ */
+export function readAloudPlan(state, idx, sceneId) {
+  const scene = idx.scenes.get(sceneId);
+  const n = scene?.readAloud?.length || 0;
+  const read = (state.readAloud?.[sceneId] || []).filter((i) => i < n);
+  const done = new Set(read);
+  const owner = Array.from({ length: n }, () => null);
+  const beats = scene?.beats || [];
+  beats.forEach((b, bi) => {
+    const d = b.do?.narrate;
+    for (const i of Array.isArray(d) ? d : d ? [...owner.keys()] : []) if (i < n && owner[i] === null) owner[i] = bi;
+  });
+  const paras = (d) => (Array.isArray(d) ? d.filter((i) => i < n) : d ? [...owner.keys()] : []);
+  const stepRead = (beat) => { const p = paras(beat?.do?.narrate); return p.length > 0 && p.every((i) => done.has(i)); };
+  const g = sceneGuide(state, idx, sceneId);
+  const cur = g?.current?.do?.narrate ? paras(g.current.do.narrate).filter((i) => !done.has(i)) : [];
+  let now = cur.length ? cur : owner.map((o, i) => (o === null && !done.has(i) ? i : -1)).filter((i) => i >= 0);
+  // everything that's due has been read: the button reads it all again, on purpose
+  const again = !now.length;
+  if (again) now = [...owner.keys()];
+  return { now, read, owner, again, stepRead };
+}
+
 /** The scene after this one: scene.next, or the next in the list (null at the end). */
 export function nextSceneId(idx, sceneId) {
   const scene = idx.scenes.get(sceneId);

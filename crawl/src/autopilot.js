@@ -17,7 +17,7 @@
 // Pacing: moves are timed from the last change (state.changedAt) so the table can follow along.
 
 import { damagePreview, crawlerTarget, boardKey } from './state.js';
-import { sceneGuide, fightGuide, nextSceneId } from './guide.js';
+import { sceneGuide, fightGuide, nextSceneId, readAloudPlan } from './guide.js';
 import { degreeOf, isSuccess, difficultyFor, phaseName } from './rules.js';
 import { parseDice, rollDice, hasD20, withMod, secureRandomInt } from './dice.js';
 import { gridOf, distance, neighbors } from './board.js';
@@ -448,11 +448,15 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
 
   if (auto.skip) return act(tick, PACE.quick, `${step}: GM housekeeping, skipped`);
   if (d?.narrate) {
-    const paras = Array.isArray(d.narrate) ? d.narrate.map((n) => scene.readAloud?.[n]).filter(Boolean) : scene.readAloud || [];
+    const ids = (Array.isArray(d.narrate) ? d.narrate : (scene.readAloud || []).map((_, n) => n)).filter((n) => scene.readAloud?.[n]);
+    const paras = ids.map((n) => scene.readAloud[n]);
+    // already read (the GM narrated it earlier from the Read aloud box): nothing to read twice
+    if (!mine && readAloudPlan(state, idx, scene.id).stepRead(beat)) return act(tick, PACE.quick, `${step}: already read aloud`);
     // the read-aloud goes on the card (with the narrator's voice, if there is one) for everyone to take in
     const readCard = card({ title: scene.title, text: paras.join('\n\n') || auto.text || '', question: null, awaitRolls: false, awaitAfter: false, tone: 'narrator' });
-    if (!mine && voice && paras.length) return { narrate: { sceneId: scene.id, paras: d.narrate }, acts: [readCard], at, why: `${step}: reading aloud` };
-    if (!mine) return timed([readCard], `${step}: read-aloud card`);
+    const noted = ids.length ? [{ type: 'read-aloud', sceneId: scene.id, paras: ids }] : [];
+    if (!mine && voice && paras.length) return { narrate: { sceneId: scene.id, paras: ids }, acts: [readCard, ...noted], at, why: `${step}: reading aloud` };
+    if (!mine) return timed([readCard, ...noted], `${step}: read-aloud card`);
     return p.continued ? done() : hold('Waiting for the table to be ready', notReady);
   }
   if (d && (d.pick && (d.achievement || d.loot))) {

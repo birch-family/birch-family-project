@@ -45,6 +45,7 @@ export function publicView(state, idx, pack) {
       class: def.class || '',
       floor: def.floor ?? 1,
       portrait: def.portrait || '',
+      art: def.art || '', // full-body picture for the TV's story stage
       blurb: def.blurb || '',
       stats: STAT_KEYS.map((k) => ({ key: k, ...(def.stats?.[k] || {}) })),
       evade: def.evade ?? 0,
@@ -161,6 +162,7 @@ export function publicView(state, idx, pack) {
   return {
     rev: state.rev,
     packTitle: pack.title,
+    cover: pack.cover || '',
     tiers: idx.tiers,
     clock: { floor: state.clock.floor, hoursLeft: state.clock.hoursLeft, dayHours: rules.dayHours },
     scene: scene ? { id: scene.id, title: scene.title, subtitle: scene.subtitle || '', image: scene.image || '', map: scene.map || '' } : null,
