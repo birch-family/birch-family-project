@@ -56,8 +56,14 @@ for (const f of ofType('.css')) {
 }
 
 // 3. JS syntax
+// A plain `node --check file.js` parses as CommonJS, where a stray top-level `return` is legal, so
+// files with import/export are checked as ES modules (as the browser loads them).
+const ESM = /^\s*(import|export)\s/m;
 for (const f of ofType('.js', '.mjs')) {
-  const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8' });
+  const src = readFileSync(f, 'utf8');
+  const r = ESM.test(src) || f.endsWith('.mjs')
+    ? spawnSync(process.execPath, ['--check', '--input-type=module'], { input: src, encoding: 'utf8' })
+    : spawnSync(process.execPath, ['--check', f], { encoding: 'utf8' });
   if (r.status !== 0) fail(f, `syntax error\n${(r.stderr || '').split('\n').slice(0, 5).join('\n')}`);
 }
 
