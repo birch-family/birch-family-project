@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { validatePack, indexPack } from '../src/pack.js';
 import { createGame, reduce, damagePreview } from '../src/state.js';
 import { publicView } from '../src/view.js';
+import { center } from '../src/board.js';
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
@@ -417,11 +418,10 @@ test('battle map: a fight puts the party and the mobs on the board, and the TV s
   assert.equal(new Set(cells).size, cells.length, 'no two tokens share a cell');
   assert.equal(s.tv.mode, 'map');
   const v = publicView(s, idx, pack);
-  assert.equal(v.board.grid.type, 'square');
+  assert.equal(v.board.grid.type, 'hex');
   assert.equal(v.board.tokens.filter((t) => t.kind === 'monster').length, monsters.length);
   const rosa = v.board.tokens.find((t) => t.id === 'c:rosa');
-  assert.equal(rosa.x, 150);
-  assert.equal(rosa.y, 750);
+  assert.deepEqual({ x: rosa.x, y: rosa.y }, center(v.board.grid, { col: 1, row: 7 }), 'the first party cell');
   ({ state: s } = run(s, { type: 'encounter-remove', targetId: monsters[0] }));
   assert.equal(s.board['food-court'][monsters[0]], undefined);
   ({ state: s } = run(s, { type: 'encounter-end' }));
@@ -462,7 +462,7 @@ test('battle map: exploring, a phone asks to move and the GM accepts or declines
   assert.deepEqual(s.board['food-court']['c:rosa'], start, 'nothing moves yet');
   assert.ok(fx.some((f) => f.kind === 'move-proposed' && f.crawlerId === 'rosa'));
   const v = publicView(s, idx, pack);
-  assert.deepEqual(v.board.proposals.map((p) => [p.crawlerId, p.col, p.row, p.x, p.y]), [['rosa', 6, 5, 650, 550]]);
+  assert.deepEqual(v.board.proposals.map((p) => [p.crawlerId, p.col, p.row, p.x, p.y]), [['rosa', 6, 5, 700, center(v.board.grid, { col: 6, row: 5 }).y]]);
   ({ state: s } = run(s, { type: 'move-token', tokenId: 'c:theo', col: 7, row: 6, by: 'p2' }, { type: 'decline-move', crawlerId: 'theo' }));
   assert.equal(s.proposals.theo, undefined);
   ({ state: s } = run(s, { type: 'move-token', tokenId: 'c:theo', col: 7, row: 6, by: 'p2' }, { type: 'accept-move' }));
@@ -513,5 +513,5 @@ test('battle map: scenes that name the same board share token positions', () => 
   assert.deepEqual(s.board.court['c:rosa'], { col: 9, row: 4 });
   assert.equal(publicView(s, i2, p2).board.tokens.find((t) => t.id === 'c:rosa').col, 9);
   p2.scenes.at(-1).grid.party = [[99, 0]];
-  assert.match(validatePack(p2).errors.join(' '), /off the 16×9 board/);
+  assert.match(validatePack(p2).errors.join(' '), /off the 16×10 board/);
 });
