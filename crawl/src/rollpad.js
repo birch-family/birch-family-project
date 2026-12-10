@@ -9,6 +9,17 @@
 import { h, btn, fill } from './ui.js';
 import { parseDice, dieList, rollDice, scoreFaces } from './dice.js';
 import { play } from './sound.js';
+import { tallySteps, DICE_MS, DIE_MS, STEP_MS } from './showtime.js';
+
+// The 3D dice (dice3d.js, with three.js) are fetched once, when a screen first expects a roll;
+// until they arrive (or without WebGL) "Roll for me" shows the flat tumbling numbers.
+let dice3d = null;
+export function preloadDice() {
+  if (dice3d !== null) return;
+  dice3d = import('./dice3d.js').then((m) => { dice3d = m.canDraw3d() ? m : false; }).catch(() => { dice3d = false; });
+}
+/** How fast the phone's dice and tally go (the TV's slow-mo is 1). */
+const PAD_SPEED = 1.4;
 
 const PREF_KEY = 'crawl-roll-pref';
 const pref = () => { try { return localStorage.getItem(PREF_KEY) || ''; } catch { return ''; } };
@@ -33,7 +44,7 @@ export function prettyDice(expr) {
  * Build a roll pad. onSend(values, physical) → Promise; resolve to finish, reject to show the error.
  * Returns { el, destroy }.
  */
-export function createRollPad({ label, expr, who = '', onSend, compact = false, autoOption = false, onAutoChange = () => {} }) {
+export function createRollPad({ label, expr, who = '', onSend, compact = false, autoOption = false, onAutoChange = () => {}, purpose = 'check', color = '' }) {
   const spec = parseDice(expr);
   const dice = dieList(spec);
   const el = h('div', { class: `rollpad${compact ? ' compact' : ''}` });
@@ -41,6 +52,9 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false, 
   let timer = null;
   let autoTimer = null;
   let sent = false;
+  let tray = null;
+  let showUntil = 0; // when the 3D dice and their tally will have finished
+  const steps = [];
   const turnOff = () => { setAutoRoll(false); onAutoChange(false); };
 
   const header = () => [
@@ -90,6 +104,7 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false, 
     savePref('digital');
     const result = rollDice(spec);
     play('dice');
+    if (dice3d && dice3d.createDiceTray && dice.length) { rolled3d(result, auto); return; }
     const faces = dice.map((d) => h('span', { class: `die d${d.sides} tumbling` }, h('span', { class: 'die-num' }, '?'), h('span', { class: 'die-sides' }, `d${d.sides}`)));
     fill(el, header(), h('div', { class: 'rp-dice' }, faces), h('p', { class: 'rp-total' }, ' '));
     let n = 0;
@@ -105,6 +120,34 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false, 
         send(result.faces.map((f) => f.value), false);
       }
     }, 70);
+  }
+
+  /** "Roll for me" with 3D dice: they tumble and land on the roll, then it counts up a line at a time.
+   *  The roll is sent straight away, so the TV throws its dice at the same moment. */
+  function rolled3d(result, auto) {
+    const box = h('div', { class: 'rp-tray', 'aria-hidden': 'true' });
+    const lines = h('div', { class: 'rp-lines', 'aria-live': 'polite' });
+    const total = h('p', { class: 'rp-total' }, h('b', null, ' '));
+    fill(el, header(), box, lines, total);
+    tray = dice3d.createDiceTray(box, { speed: PAD_SPEED });
+    if (!tray) { dice3d = false; digital(auto); return; }
+    const faces = result.faces.map((f, i) => ({ sides: f.sides, value: f.value, color: color || undefined, dropped: result.kept !== null && result.kept !== i, glow: f.sides === 20 && result.natural && (result.kept === null || result.kept === i) ? result.natural : null }));
+    tray.roll(faces);
+    const list = tallySteps({ faces: result.faces, kept: result.kept, mod: result.mod, total: result.total, natural: result.natural, purpose });
+    const start = (DICE_MS + (faces.length - 1) * DIE_MS) / PAD_SPEED;
+    list.forEach((st, i) => {
+      steps.push(setTimeout(() => {
+        lines.append(h('div', { class: `rp-line${st.big ? ' big' : ''}` }, h('span', null, st.label), h('b', null, st.text)));
+        fill(total, h('b', null, String(st.value)));
+        if (st.key === 'natural' && result.natural) play(result.natural === 'max' ? 'nat20' : 'nat1'); else play('step');
+      }, start + (i * STEP_MS) / PAD_SPEED));
+    });
+    showUntil = Date.now() + start + (list.length * STEP_MS) / PAD_SPEED;
+    steps.push(setTimeout(() => {
+      el.append(h('p', { class: 'rp-note' }, '🎲 Rolled on screen'));
+      if (auto) el.append(autoBar());
+    }, showUntil - Date.now()));
+    send(result.faces.map((f) => f.value), false);
   }
 
   function physical() {
@@ -171,5 +214,11 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false, 
   }
 
   if (autoOption && dice.length && autoRoll()) autoStart(); else choose();
-  return { el, auto: () => autoOption && autoRoll(), destroy: () => { if (timer) clearInterval(timer); if (autoTimer) clearTimeout(autoTimer); } };
+  return {
+    el,
+    auto: () => autoOption && autoRoll(),
+    /** ms until the dice and the tally have finished showing (0 when done). */
+    showing: () => Math.max(0, showUntil - Date.now()),
+    destroy: () => { if (timer) clearInterval(timer); if (autoTimer) clearTimeout(autoTimer); for (const t of steps) clearTimeout(t); tray?.destroy(); },
+  };
 }

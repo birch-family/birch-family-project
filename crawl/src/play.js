@@ -4,10 +4,11 @@
 import { connect, deviceId } from './net.js';
 import { STAT_NAMES } from './pack.js';
 import { h, btn, fill, portrait, healthBar, manaPips, scheduler, modText, keepAwake } from './ui.js';
-import { createRollPad, prettyDice, autoRoll, setAutoRoll } from './rollpad.js';
+import { createRollPad, prettyDice, autoRoll, setAutoRoll, preloadDice } from './rollpad.js';
 import { unlock, play } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
-import { createBoardView } from './boardview.js';
+import { createBoardView, CRAWLER_COLORS } from './boardview.js';
+import { showMs, showsInFight, paceSpeed } from './showtime.js';
 import { attackRange, rangeText, howToReach } from './range.js';
 import { distance, center } from './board.js';
 import { startLog, logBug } from './log.js';
@@ -52,11 +53,12 @@ const net = connect({
   onMessage(msg) {
     if (msg.type === 'view') {
       view = msg.view;
+      if (view.encounter || view.rolls.length) preloadDice(); // the 3D dice, fetched before the first roll
       const more = mergeHeard(heard, view.said);
       if (more !== heard) { heard = more; try { sessionStorage.setItem('crawl-heard', JSON.stringify(heard.slice(-150))); } catch { /* full: keep it in memory */ } }
       render();
     }
-    else if (msg.type === 'fx') msg.fx.forEach(onFx);
+    else if (msg.type === 'fx') msg.fx.forEach(fxInStep);
     else if (msg.type === 'refused' && msg.to === me) toast(msg.error);
   },
   onStatus(s) { online = s === 'online'; render(); },
@@ -81,6 +83,22 @@ const mine = () => view?.crawlers.find((c) => c.claimedBy === me) || null;
 /** "Rolled 9: armor soaked 3", when less got through than was rolled. */
 const myKills = new Set(); // mobs my hit just put down (the 'down' arrives before its 'damage')
 const soaked = (f) => (f.rolled > f.amount ? `Rolled ${f.rolled}: armor and health slots soaked ${f.rolled - f.amount}.` : '');
+
+// In a fight the TV plays every moment one after another (fightshow.js). The phone keeps the same
+// clock (showtime.js), so "Hit!", "−6" or "Your move!" pops up when the TV shows it, not before
+// the dice there have landed.
+let showCursor = 0;
+function fxInStep(f) {
+  if (!showsInFight(f) || !(view?.encounter || f.kind === 'encounter')) { onFx(f); return; }
+  const now = Date.now();
+  const start = Math.max(now, showCursor);
+  const pace = view?.fight?.pace;
+  showCursor = start + showMs([f], pace);
+  // a blow lands a moment into its swing
+  const inside = f.kind === 'hit' || f.kind === 'miss' || f.kind === 'evaded' ? 700 / paceSpeed(pace) : 0;
+  const delay = start - now + inside;
+  if (delay < 50) onFx(f); else setTimeout(() => onFx(f), delay);
+}
 
 function onFx(f) {
   if (f.kind === 'takeover-refused' && f.to === me) { toast(`📱 ${f.name}'s player wants to keep playing them.`); return; }
@@ -708,7 +726,8 @@ function renderRollSheet(c) {
     if (rollSheet.sent) {
       const done = rollSheet;
       // an auto roll stays up longer, so its "Auto-roll is on · Turn off" bar can be read and tapped
-      if (!done.closing) { done.closing = true; setTimeout(() => closeRollSheet(done), done.pad.auto() ? 4000 : 2200); }
+      // (and the 3D dice finish counting up first)
+      if (!done.closing) { done.closing = true; setTimeout(() => closeRollSheet(done), Math.max(done.pad.auto() ? 4000 : 2200, done.pad.showing() + 1800)); }
       return;
     }
     closeRollSheet(rollSheet);
@@ -722,6 +741,8 @@ function renderRollSheet(c) {
     onSend: (values, physical) => send({ type: 'roll-result', rollId: want.id, values, physical }).then(() => { entry.sent = true; }),
     autoOption: true,
     onAutoChange: () => render(),
+    purpose: want.purpose,
+    color: CRAWLER_COLORS[Math.max(0, view.crawlers.findIndex((x) => x.id === c.id)) % CRAWLER_COLORS.length],
   });
   const due = view.autopilot?.deadlines.find((d) => d.crawlerId === c.id && d.what === 'roll');
   entry.el = h('div', { class: 'roll-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Roll the dice' }, h('div', { class: 'inner' }, h('h2', null, `${want.purpose === 'to-hit' || want.purpose === 'damage' ? attackLook({ name: want.label }).icon : want.purpose === 'evade' ? '🛡️' : skillIcon({ name: want.label })} ${want.purpose === 'damage' && want.crawlerId ? 'It hits! Roll damage' : 'Roll!'}`), due ? h('p', { class: 'ap-line' }, countdownEl(due)) : null, entry.pad.el));
