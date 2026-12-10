@@ -159,7 +159,7 @@ voice doesn't sit through it (tap Ready after the voice if you want to hear it a
 
 - **Pre-recorded clips (optional):** Drop `.wav`, `.mp3`, `.ogg`, or `.m4a` files named
   `<sceneId>-<paragraphIndex>.wav` (e.g. `prologue-0.wav`) for scene Read aloud paragraphs, or
-  `npc-<npcId>-<lineIndex>.wav` (e.g. `npc-rosie-0.wav`) for NPC lines, into the private content
+  `npc-<npcId>-<lineIndex>.wav` (e.g. `npc-gary-0.wav`) for NPC lines, into the private content
   folder's `audio/` directory (or list explicit paths in `scene.readAloudAudio` / `npc.lineAudio`).
   Matching lines play automatically (with the TV caption bubble synced to playback and **Speed**
   adjusting playback rate); any paragraph without a clip falls back to the browser voice.

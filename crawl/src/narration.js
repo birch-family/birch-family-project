@@ -118,7 +118,7 @@ export const isMaleVoice = (v) => !!v && MALE.some((m) => words(v.name).includes
 const AUDIO_ORDER = ['.mp3', '.ogg', '.m4a', '.wav'];
 
 /**
- * Relative path (`audio/…`) for a stem (e.g. `prologue-0` or `npc-rosie-0`) if a pre-recorded
+ * Relative path (`audio/…`) for a stem (e.g. `closing-time-0` or `npc-gary-0`) if a pre-recorded
  * clip exists in `availableAudio`, else null.
  */
 export function matchAudioStem(stem, availableAudio = []) {
