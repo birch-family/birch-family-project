@@ -733,6 +733,19 @@ function rigFor(L, portrait) {
   return parts;
 }
 
+const painted = new Map();
+function paintPart(w, h, draw, L) {
+  // painted with a margin all round, so fur and glows can spill past the part's box
+  const { cv, ctx } = canvasFor(w + 2 * PAD, h + 2 * PAD);
+  const W = Math.round(w * PPU);
+  const H = Math.round(h * PPU);
+  ctx.translate((cv.width - W) / 2, (cv.height - H) / 2);
+  ctx.partW = W;
+  ctx.partH = H;
+  draw(ctx, W, H, L);
+  return { cv };
+}
+
 /**
  * Build a monster's puppet. Its feet are at the group's origin; it stands L.height units tall.
  * @param {ReturnType<import('./look.js').monsterLook>} L
@@ -740,20 +753,21 @@ function rigFor(L, portrait) {
  * @returns {{ group: THREE.Group, parts: Map<string, THREE.Object3D>, materials: THREE.MeshBasicMaterial[], dispose: () => void }}
  */
 export function buildPuppet(L, portrait = null) {
+  // a fight's identical monsters share their paintings (the canvas; each gets its own texture)
+  const lookKey = `${JSON.stringify(L)}|${portrait ? portrait.src || portrait.width : ''}`;
   const group = new THREE.Group();
   const parts = new Map();
   const materials = [];
   const geos = [];
   const pending = [];
   for (const [name, parent, x, y, z, w, h, px, py, draw] of rigFor(L, portrait)) {
-    // painted with a margin all round, so fur and glows can spill past the part's box
-    const { cv, ctx } = canvasFor(w + 2 * PAD, h + 2 * PAD);
-    const W = Math.round(w * PPU);
-    const H = Math.round(h * PPU);
-    ctx.translate((cv.width - W) / 2, (cv.height - H) / 2);
-    ctx.partW = W;
-    ctx.partH = H;
-    draw(ctx, W, H, L);
+    const key = `${lookKey}|${name}|${w}|${h}`;
+    let cv = painted.get(key);
+    if (!cv) {
+      ({ cv } = paintPart(w, h, draw, L));
+      if (painted.size > 120) painted.clear();
+      painted.set(key, cv);
+    }
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
     const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide });
