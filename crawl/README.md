@@ -98,10 +98,11 @@ that only ever carries sealed messages.
 - **Start game night** (GM console → Setup) opens a room for **one hour**. Its QR code carries a
   new random secret after the `#`: the secret names the room and seals every message, so the relay
   only sees noise, and the rules (`firebase-rules.json`) lock the room for everyone when the hour is
-  up. **➕ One more hour** extends it (up to six hours ahead); **⏹ End game night** deletes it, and
+  up. **➕ One more hour** extends it (up to six hours ahead); **⏹ End game night** deletes it (and saves the night’s log), and
   every screen says the night is over. After that, the old QR code opens nothing.
 - Phones get the players' key inside the sealed game state and decrypt the pictures in memory.
-  Clips are decrypted only on the GM's Mac. On the website the debug log stays in each browser.
+  Clips are decrypted only on the GM's Mac. On the website the debug log collects on the GM console
+  and is left on the relay, sealed (see **Logs and bug reports**).
 
 **Setting up the relay (once).** In the Firebase console of a Spark (free) project: turn on
 Authentication → Anonymous; create a Realtime Database (locked mode) and paste
@@ -316,6 +317,24 @@ console's **Setup** tab shows when it last sent, with **📤 Send the log now**.
 built without touching the content repo's checkout, so it never commits to `main`, never stages your
 own edits and never conflicts. If a push fails (no internet, GitHub wants a login), the server says
 so and tries again later. `--no-send` (or `CRAWL_SEND_LOGS=0`) keeps the logs on the Mac only.
+
+**On the website** there's no server, so the GM console keeps the night's log instead. The phones,
+TV and table send their entries up through the room (sealed like every other message). The console
+gathers them with its own and leaves them on the relay at `logs/<box>`, every 5 minutes, when
+you press **📤 Save the log now** (Setup tab), and when you press **⏹ End game night**. Each piece is
+sealed with a key made from the GM key, under a box name made from it too, so Firebase only ever
+holds noise, and nobody without the GM key can find it. To bring them home:
+
+```sh
+node crawl/logs.mjs fetch    # open them with the GM key in <content>/crawl-keys.json, write them to
+                             # <content>/logs/crawl-<date>_<time>-web.jsonl, clear them off the relay,
+                             # and push them to crawl-logs like `send` (--no-send: just fetch)
+```
+
+A Claude session that has the private content repo can run the same command, so "check the logs"
+works right after you end the night. The relay's rules (`firebase-rules.json`) let only a listed GM
+leave a piece, and anyone holding the box name read or clear one. Paste the rules into the Firebase
+console again after updating, or every save says the relay said no.
 
 What's logged, on purpose:
 
@@ -622,6 +641,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
 | `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log and sends it. With `--tunnel`, the join-link door, the tunnel and the polled message log. |
 | `src/narrator.js`, `src/narration.js` | The narrator: speaking (browser) and the pure parts (sentence pieces, choosing a voice; tested). |
+| `src/relaylog.js`, `src/nightlog.js`, `src/logfetch.js` | The website's debug log: sealed pieces and their keys (pure, tested), the GM console's collector, and `logs.mjs fetch`. |
 | `src/log.js`, `src/logcore.js`, `src/logship.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), sending to the private repo's `crawl-logs` branch (tested), and the reader. |
 | `gm.js`, `tv.js`, `table.js`, `play.js`, `home.js` | One per screen. |
 | `vendor/qrcode.mjs` | QR encoder (Kazuhiko Arase, MIT). |
