@@ -66,7 +66,9 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
   const timed = wait > 0;
   const t0 = state.changedAt || now;
   const name = (cid) => idx.crawlers.get(cid)?.name ?? cid;
-  const act = (acts, ms, why) => ({ acts: Array.isArray(acts) ? acts : [acts], at: t0 + ms, why });
+  // in a fight the TV plays every roll and blow in slow motion: nothing new until it's shown
+  const shown = state.encounter ? state.showUntil || 0 : 0;
+  const act = (acts, ms, why) => ({ acts: Array.isArray(acts) ? acts : [acts], at: Math.max(t0 + ms, shown), why });
   const hold = (why, waitingOn = []) => ({ at: null, why, waitingOn });
   const present = presentOf(state);
   const enc = state.encounter;

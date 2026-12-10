@@ -106,7 +106,7 @@ export function publicView(state, idx, pack) {
         .map((m) => {
           const def = idx.monsters.get(m.monsterId) || {};
           // Players see a health bar, not the monster's exact numbers.
-          return { id: m.id, name: m.name, portrait: def.portrait || '', description: def.description || '', boss: !!def.boss, hpPct: m.maxHp ? m.hp / m.maxHp : 0, boxes: def.health?.boxes ?? 10, down: m.down, effects: m.effects.map(publicEffect) };
+          return { id: m.id, name: m.name, portrait: def.portrait || '', description: def.description || '', look: def.look || null, size: def.size ?? null, boss: !!def.boss, hpPct: m.maxHp ? m.hp / m.maxHp : 0, boxes: def.health?.boxes ?? 10, down: m.down, effects: m.effects.map(publicEffect) };
         }),
       // Mob attacks this round. The Difficulty stays with the GM.
       attacks: enc.attacks.map((a) => ({
@@ -212,6 +212,8 @@ export function publicView(state, idx, pack) {
     }),
     // Autopilot (never its handoff notes: those are for the GM) and the card it puts up.
     autopilot: { on: !!state.autopilot?.on, deadlines: playerDeadlines(state) },
+    // how slowly the TV plays a fight (showtime.js), and when it'll be done with what's happened so far
+    fight: { pace: state.fightPace || 'slow', showUntil: state.encounter ? state.showUntil || 0 : 0 },
     prompt: publicPrompt(state, idx),
     rest: publicRest(state, idx),
     // phones asking to take over a crawler someone else holds (the holder's phone answers)

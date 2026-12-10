@@ -16,6 +16,7 @@ import { voters, readyState, restPace, clockWarnings, REST_VOTE_MS, REST_COOLDOW
 import { STORY_KINDS } from './recap.js';
 import { attackRange, rangeText, feetBetween, inRange, moveActionFt, stepFt, mobReachFt, sidesFor, reachable, approach } from './range.js';
 import { newLines, appendSaid } from './transcript.js';
+import { showMs, DEFAULT_PACE, FIGHT_PACES } from './showtime.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
 export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'pass', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move', 'continue', 'answer',
@@ -99,6 +100,10 @@ export function createGame(pack, { sheets = 'default' } = {}) {
     veteran: null, // { crawlerId, lead: { id, sceneId, key, at, stage: 'open'|'hint', by, text, button, act, line, title } | null, done: [] }
     // Party chat: the veteran's lines and what the crawlers did about them (newest last).
     chat: [], // { id, t, from: crawlerId | null, text, tone: 'vet'|'act'|'find' }
+    // How slowly the TV plays a fight (showtime.js), and when it will have shown everything so
+    // far: autopilot waits until then before its next fight move.
+    fightPace: DEFAULT_PACE,
+    showUntil: 0,
     lastPlayerAt: 0,
     changedAt: 0,
   };
@@ -223,6 +228,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
   s.veteran ??= null;
   s.chat ??= [];
   s.said ??= [];
+  s.fightPace ??= DEFAULT_PACE;
+  s.showUntil ??= 0;
   if (by !== 'gm') {
     s.lastPlayerAt = now;
     // doing anything from a phone means you're back
@@ -458,7 +465,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (r.degree === 'major') { inc.extra = floor(); inc.injury = 'minor-injury'; }
         if (r.degree === 'fumble') { inc.double = true; inc.injury = 'major-injury'; }
         inc.freeFailed = inc.free && inc.tries === 1;
-        emit({ kind: 'hit', attacker: attacker?.name ?? 'Someone', target: rollerName(r), targetId: inc.targetId });
+        emit({ kind: 'hit', attacker: attacker?.name ?? 'Someone', target: rollerName(r), targetId: inc.targetId, attackerId: inc.attackerId, attack: { name: inc.attackName } });
       }
       return;
     }
@@ -466,7 +473,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
       const attacker = describeTarget(s, idx, r.attackerId);
       const target = describeTarget(s, idx, r.targetId);
       if (ok) {
-        emit({ kind: 'hit', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId, degree: r.degree });
+        emit({ kind: 'hit', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId, degree: r.degree, attackerId: r.attackerId ?? null, attack: r.attack ? { name: r.attack.name, type: r.attack.type || null } : null });
         // big hits on a monster are remembered for the GM's prompts (a boss reacting to the first one)
         const m = s.encounter?.monsters[r.targetId];
         if (m && (r.degree === 'crit' || r.degree === 'amazing')) s.encounter.bigHits = [...(s.encounter.bigHits || []), { id: r.targetId, monsterId: m.monsterId, by: r.attackerId, round: s.encounter.round }];
@@ -1330,7 +1337,11 @@ export function reduce(prev, idx, action, now = Date.now()) {
         r.result = { ...result, physical: !!action.physical };
         r.status = 'done';
         scoreRoll(r);
-        emit({ kind: 'roll', rollId: r.id, crawlerId: r.crawlerId, name: rollerName(r), label: r.label, purpose: r.purpose, expr: r.expr, faces: result.faces, kept: result.kept, mod: result.mod, total: r.total, natural: result.natural, physical: !!action.physical, rerolled: r.rerolled });
+        // a fight roll says what it's up against, so the TV can count it up to the verdict
+        const fightRoll = r.purpose === 'to-hit' || r.purpose === 'evade';
+        emit({ kind: 'roll', rollId: r.id, crawlerId: r.crawlerId, name: rollerName(r), label: r.label, purpose: r.purpose, expr: r.expr, faces: result.faces, kept: result.kept, mod: result.mod, total: r.total, natural: result.natural, physical: !!action.physical, rerolled: r.rerolled,
+          bonuses: r.bonuses.map((b) => ({ label: b.label, value: b.value })), difficulty: fightRoll && Number.isFinite(r.difficulty) ? r.difficulty : null,
+          vs: fightRoll ? describeTarget(s, idx, r.purpose === 'evade' ? r.attackerId : r.targetId)?.name ?? null : null, attackerId: r.attackerId ?? null, targetId: r.targetId ?? null });
         log(`${rollerName(r)} rolled ${r.total} (${r.label})${action.physical ? ' with real dice' : ''}`);
         if (r.purpose === 'intervene') {
           r.decided = true;
@@ -1486,6 +1497,12 @@ export function reduce(prev, idx, action, now = Date.now()) {
         log(`${crawlerDef(action.crawlerId).name} is done for the round`);
         break;
       }
+      case 'fight-pace': {
+        if (!FIGHT_PACES.some((p) => p.id === action.pace)) return fail('pick Slow-mo, Normal or Quick');
+        s.fightPace = action.pace;
+        log(`Fight pace: ${FIGHT_PACES.find((p) => p.id === action.pace).label}`);
+        break;
+      }
       case 'autopilot': {
         const on = !!action.on;
         const wait = action.wait !== undefined && Number(action.wait) >= 0 ? Math.round(Number(action.wait)) : s.autopilot.wait ?? 0;
@@ -1611,6 +1628,11 @@ export function reduce(prev, idx, action, now = Date.now()) {
   }
 
   pruneRolls();
+  // the TV plays a fight's moments one after another (fightshow.js): note when it'll be done
+  if (s.encounter || prev.encounter) {
+    const ms = showMs(fx, s.fightPace);
+    if (ms) s.showUntil = Math.max(s.showUntil || 0, now) + ms;
+  }
   s.rev += 1;
   s.changedAt = now;
   s.said = appendSaid(s.said, newLines(prev, s), s.rev, now);
