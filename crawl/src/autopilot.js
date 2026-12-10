@@ -327,6 +327,24 @@ function fightMove(state, idx, { t0, wait, timed, rng, busy, act, hold, waits, p
   }
 }
 
+/**
+ * Where a mob moves first so attack `ai` reaches `targetId` this round (the GM console's attack
+ * buttons close in on their own), or null when it's already in reach, has moved, or isn't on a map.
+ */
+export function closeIn(state, idx, mobId, targetId, ai) {
+  const enc = state.encounter;
+  const m = enc?.monsters[mobId];
+  const map = m && fightMap(state, idx);
+  if (!map || !map.board[mobId] || !map.board[targetId] || enc.moved?.[mobId] === enc.round) return null;
+  const def = idx.monsters.get(m.monsterId);
+  const atk = def?.attacks?.[ai];
+  if (!atk || (atk.area && !atk.blast)) return null;
+  const reach = attackRange(atk);
+  if (inRange(map.g, map.board[mobId], map.board[targetId], reach)) return null;
+  const go = approach(map.g, map.board[mobId], map.board[targetId], reach, mobReachFt(def), sidesFor(map.board, mobId, map.gone));
+  return go?.ft ? go.cell : null;
+}
+
 /** The fight's battle map, for distances: { g, board, gone } or null. */
 function fightMap(state, idx) {
   const enc = state.encounter;

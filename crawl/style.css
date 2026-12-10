@@ -345,7 +345,9 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .tv-foes { display: grid; gap: 0.7vh; }
 .tv-foes .foe { display: grid; grid-template-columns: minmax(0, 42%) 1fr; align-items: center; gap: 0.2vh 0.6vw; }
 .tv-foes .tg { grid-column: 1 / -1; font-size: clamp(0.7rem, 0.85vw, 1.05rem); color: #e7c9c4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tv-foes .nm { font-weight: 700; font-size: clamp(0.85rem, 1.1vw, 1.4rem); color: #f1f6fa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tv-foes .nm { font-weight: 700; font-size: clamp(0.85rem, 1.1vw, 1.4rem); color: #f1f6fa; white-space: nowrap; display: flex; min-width: 0; }
+.tv-foes .nm .b { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tv-foes .nm .n { flex: none; white-space: pre; }
 .tv-foes .foe.boss .nm { color: #d58bff; }
 .tv-foes .foe.down { opacity: 0.5; }
 .tv-foes .ko { color: #ff8a70; font-size: clamp(0.75rem, 0.95vw, 1.2rem); }

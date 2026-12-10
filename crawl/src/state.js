@@ -16,7 +16,7 @@ import { voters, readyState, restPace, clockWarnings, REST_VOTE_MS, REST_COOLDOW
 import { STORY_KINDS } from './recap.js';
 import { attackRange, rangeText, feetBetween, inRange, moveActionFt, stepFt, mobReachFt, sidesFor, reachable, approach } from './range.js';
 import { newLines, appendSaid } from './transcript.js';
-import { showMs, DEFAULT_PACE, FIGHT_PACES } from './showtime.js';
+import { showMs, DEFAULT_PACE, FIGHT_PACES, showCapMs } from './showtime.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
 export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'pass', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move', 'continue', 'answer',
@@ -1079,6 +1079,14 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (s.resting) interruptRest(action.restReason || 'Ambush!');
         s.restVote = null;
         const fightScene = action.sceneId && idx.scenes.has(action.sceneId) ? action.sceneId : s.sceneId;
+        // a fight started from the Scene tab's list is the scene's "fight" step done, so autopilot
+        // (or the coach) doesn't start it again afterwards
+        if (def) {
+          const beats = idx.scenes.get(fightScene)?.beats || [];
+          const done = new Set(s.beats?.[fightScene] || []);
+          const step = beats.findIndex((b, i) => b?.do?.fight === def.id && !done.has(i));
+          if (step >= 0) s.beats = { ...(s.beats || {}), [fightScene]: [...done, step].sort((a, b) => a - b) };
+        }
         // downs / bigHits / ticked feed the GM's prompts (guide.js)
         s.encounter = { label: def?.label || action.label || 'Fight!', encounterId: def?.id ?? null, round: surprise ? 0 : 1, phase: surprise ? 'surprise' : 'declare', phaseAt: now, monsters: {}, attacks: [], sceneId: fightScene, downs: [], bigHits: [], hurt: [], ticked: [] };
         placeTokens(fightScene, partyTokens(), (g) => g.party);
@@ -1163,7 +1171,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (from && !(atk.area && !atk.blast)) {
           const reach = attackRange(atk);
           const first = fb.board[targets[0]];
-          if (first && !inRange(fb.g, from, first, reach)) return fail(`${m.name} is ${feetBetween(fb.g, from, first)} ft from ${targetName(targets[0])}: ${atk.name} reaches ${rangeText(reach)}. It has to move closer first.`);
+          if (first && !inRange(fb.g, from, first, reach)) return fail(`${m.name} is ${feetBetween(fb.g, from, first)} ft from ${targetName(targets[0])}: ${atk.name} reaches ${rangeText(reach)}. ${e.moved?.[m.id] === e.round ? 'It has already used its Move this round.' : 'It has to move closer first.'}`);
           for (const tid of targets.slice(1)) {
             const at = fb.board[tid];
             if (first && at && !inRange(fb.g, first, at, Number(atk.blast) || 0)) return fail(`${targetName(tid)} is outside the ${atk.blast} ft blast`);
@@ -1294,6 +1302,14 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const atk = crawlerDef(q.crawlerId).attacks[q.action.attack];
         const target = describeTarget(s, idx, q.action.targetId);
         if (!target) return fail('the target is gone');
+        if (target.down) {
+          // someone got there first: the swing never happens and the action comes back
+          s.queue = s.queue.filter((x) => x !== q);
+          if (q.inFight) refundAction(q.crawlerId);
+          log(`${crawlerDef(q.crawlerId).name}: ${target.name} was already down, action back`);
+          emit({ kind: 'target-gone', crawlerId: q.crawlerId, name: crawlerDef(q.crawlerId).name, target: target.name });
+          break;
+        }
         q.status = 'rolling';
         requestRoll({
           crawlerId: q.crawlerId,
@@ -1339,7 +1355,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         scoreRoll(r);
         // a fight roll says whether it was enough (never the number it needed), so the TV can count it up to the verdict
         const fightRoll = r.purpose === 'to-hit' || r.purpose === 'evade';
-        emit({ kind: 'roll', rollId: r.id, crawlerId: r.crawlerId, name: rollerName(r), label: r.label, purpose: r.purpose, expr: r.expr, faces: result.faces, kept: result.kept, mod: result.mod, total: r.total, natural: result.natural, physical: !!action.physical, rerolled: r.rerolled,
+        emit({ kind: 'roll', rollId: r.id, crawlerId: r.crawlerId, name: rollerName(r), label: r.label, purpose: r.purpose, expr: r.expr, faces: result.faces, kept: result.kept, mod: result.mod, total: r.total, natural: result.natural, physical: !!action.physical, rerolled: r.rerolled, byPlayer: by !== 'gm',
           bonuses: r.bonuses.map((b) => ({ label: b.label, value: b.value })), made: fightRoll && Number.isFinite(r.difficulty) && Number.isFinite(r.total) ? r.total >= r.difficulty : null,
           vs: fightRoll ? describeTarget(s, idx, r.purpose === 'evade' ? r.attackerId : r.targetId)?.name ?? null : null, attackerId: r.attackerId ?? null, targetId: r.targetId ?? null });
         log(`${rollerName(r)} rolled ${r.total} (${r.label})${action.physical ? ' with real dice' : ''}`);
@@ -1628,10 +1644,12 @@ export function reduce(prev, idx, action, now = Date.now()) {
   }
 
   pruneRolls();
-  // the TV plays a fight's moments one after another (fightshow.js): note when it'll be done
-  if (s.encounter || prev.encounter) {
+  // the TV plays a fight's moments one after another (fightshow.js): note when it'll be done. Only
+  // a fight on a battle map has the arena; a long backlog plays faster there, so it's capped.
+  const shown = s.encounter || prev.encounter;
+  if (shown && gridOf(idx.scenes.get(shown.sceneId))) {
     const ms = showMs(fx, s.fightPace);
-    if (ms) s.showUntil = Math.max(s.showUntil || 0, now) + ms;
+    if (ms) s.showUntil = Math.min(Math.max(s.showUntil || 0, now) + ms, now + showCapMs(s.fightPace));
   }
   s.rev += 1;
   s.changedAt = now;

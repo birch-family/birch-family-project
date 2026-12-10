@@ -88,6 +88,7 @@ const soaked = (f) => (f.rolled > f.amount ? `Rolled ${f.rolled}: armor and heal
 // clock (showtime.js), so "Hit!", "−6" or "Your move!" pops up when the TV shows it, not before
 // the dice there have landed.
 let showCursor = 0;
+const LATE_MS = 12000;
 function fxInStep(f) {
   if (!showsInFight(f) || !(view?.encounter || f.kind === 'encounter')) { onFx(f); return; }
   const now = Date.now();
@@ -97,7 +98,8 @@ function fxInStep(f) {
   // a blow lands a moment into its swing
   const inside = f.kind === 'hit' || f.kind === 'miss' || f.kind === 'evaded' ? 700 / paceSpeed(pace) : 0;
   const delay = start - now + inside;
-  if (delay < 50) onFx(f); else setTimeout(() => onFx(f), delay);
+  // far behind the TV (a burst of moments): show it now rather than as a stale pop-up later
+  if (delay < 50 || delay > LATE_MS) { if (delay > LATE_MS) showCursor = now; onFx(f); } else setTimeout(() => onFx(f), delay);
 }
 
 function onFx(f) {
@@ -122,6 +124,7 @@ function onFx(f) {
   else if (f.kind === 'phase' && (f.phase === 'act' || f.phase === 'surprise') && !c.absent && !c.down) { pop(f.phase === 'surprise' ? 'Ambush!' : 'Your move!', `${c.actions} action${c.actions === 1 ? '' : 's'}`, 'Attack, use an item, or try something.'); play('turn'); buzz([100, 50, 100]); }
   else if (f.kind === 'degree' && f.crawlerId === c.id) { pop(f.success ? '✓' : '✗', f.name, f.label, !f.success); play(f.degree === 'crit' ? 'nat20' : f.degree === 'fumble' ? 'nat1' : f.success ? 'achievement' : 'miss'); }
   else if (f.kind === 'evaded' && f.targetId === meT) { pop('🛡️', f.half ? 'Half damage!' : 'Evaded!', `${f.attacker} misses you.`); }
+  else if (f.kind === 'target-gone' && f.crawlerId === c.id) { toast(`${f.target} was already down. You get that action back.`); }
   else if (f.kind === 'move-accepted' && f.crawlerId === c.id) { toast('✓ The GM moved you.'); buzz([40]); }
   else if (f.kind === 'move-declined' && f.crawlerId === c.id) { toast('✗ The GM said no to that move.'); }
   else if (f.kind === 'roll-request' && f.crawlerId === c.id) { play('ping'); buzz([60]); }
@@ -366,17 +369,21 @@ function turnTab(c) {
     let [title, sub] = PHASE_TEXT[enc.phase] || [enc.phaseName, ''];
     const moving = enc.phase === 'act' || enc.phase === 'surprise';
     // used your actions: say so, and who the round is waiting on, instead of a red "Your move!"
-    if (moving && c.actions < 1) {
+    if (c.down) {
+      // a dying crawler can't act; the hurt card below says how long they have
+      title = enc.phaseName;
+      sub = 'You’re out of it until someone heals you.';
+    } else if (moving && c.actions < 1) {
       const left = stillToAct(view).filter((x) => x.id !== c.id).map((x) => x.name);
       title = '✓ Done this round';
       sub = left.length ? `Waiting on ${names(left)}.` : 'The round is wrapping up.';
     }
-    const hot = (moving && c.actions > 0) || (enc.phase === 'react' && myAttacks(c).some(canReact));
+    const hot = !c.down && ((moving && c.actions > 0) || (enc.phase === 'react' && myAttacks(c).some(canReact)));
     out.push(h('div', { class: hot ? 'turn-banner' : 'card' },
       h(hot ? 'h2' : 'b', null, enc.phase === 'react' && !myAttacks(c).some(canReact) ? enc.phaseName : title),
       h('div', { class: hot ? '' : 'muted' }, `${enc.label} · ${enc.round ? `Round ${enc.round}` : 'Surprise'} · ${hot || enc.phase !== 'react' ? sub : 'Nothing is aimed at you.'}`),
       h('div', { class: 'phase-dots', 'aria-hidden': 'true' }, enc.phases.map((p) => h('span', { class: p.key === enc.phase ? 'on' : '' }, p.name))),
-      h('div', { class: 'row', style: { justifyContent: 'center', marginTop: '6px' } }, h('span', { class: 'small' }, 'Actions'), actionPips(c.actions)),
+      c.down ? null : h('div', { class: 'row', style: { justifyContent: 'center', marginTop: '6px' } }, h('span', { class: 'small' }, 'Actions'), actionPips(c.actions)),
     ));
   }
   if (c.down) out.push(h('div', { class: 'card hurt-card' }, h('b', null, c.dying === 0 ? '☠ You died.' : '☠ You are dying.'), h('p', { class: 'muted' }, c.dying ? `${c.dying} round${c.dying === 1 ? '' : 's'} left for someone to heal you. No actions until then.` : 'Talk to the GM.')));

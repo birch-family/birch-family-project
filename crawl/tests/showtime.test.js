@@ -65,11 +65,15 @@ test('the verdicts', () => {
 
 test('the show takes longer for more dice and steps, and less at a quicker pace', () => {
   assert.ok(rollMs(d20(12, { made: true })) > rollMs({ kind: 'roll', purpose: 'damage', faces: [{ sides: 4, value: 3 }], mod: 0, total: 3 }));
-  const fx = [d20(12, { made: true }), { kind: 'hit' }, { kind: 'chat' }, { kind: 'damage', amount: 0 }];
+  const fx = [d20(12, { made: true, byPlayer: true }), { kind: 'hit' }, { kind: 'chat' }, { kind: 'damage', amount: 0 }];
   const slow = showMs(fx, 'slow');
   assert.equal(slow, rollMs(fx[0]) + MOMENT_MS.hit);
   assert.equal(showMs(fx, 'quick'), Math.round(slow / paceSpeed('quick')));
   assert.equal(showMs([{ kind: 'phase', quiet: true }]), 0);
+  // in Slow-mo a roll nobody at the table made (a companion's, a monster's) plays at Normal speed
+  const theirs = d20(12, { made: true });
+  assert.equal(showMs([theirs], 'slow'), Math.round(rollMs(theirs) / paceSpeed('normal')));
+  assert.equal(showMs([theirs], 'quick'), Math.round(rollMs(theirs) / paceSpeed('quick')), 'never slower than the pace');
 });
 
 test('the GM picks the fight pace; a fight notes when the TV will be done showing it', () => {

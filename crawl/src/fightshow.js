@@ -13,7 +13,7 @@
 import { h, fill } from './ui.js';
 import { play } from './sound.js';
 import { attackLook } from './icons.js';
-import { tallySteps, verdictOf, showsInFight, rollMs, MOMENT_MS, DICE_MS, DIE_MS, STEP_MS, paceSpeed } from './showtime.js';
+import { tallySteps, verdictOf, showsInFight, rollMs, MOMENT_MS, DICE_MS, DIE_MS, STEP_MS, momentSpeed } from './showtime.js';
 import { CRAWLER_COLORS } from './boardview.js';
 
 const SHOW_KINDS = new Set(['encounter', 'boss', 'declare', 'moved', 'roll', 'degree', 'hit', 'miss', 'evaded', 'damage', 'heal', 'down', 'intervened', 'phase', 'encounter-end']);
@@ -39,7 +39,8 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
   const fps = h('div', { class: 'ah-fps', 'aria-hidden': 'true' });
   hud.append(caption, title, tally, verdict, fps);
 
-  const speed = () => paceSpeed(getView()?.fight?.pace);
+  let current = null; // the moment playing: a roll nobody at the table made plays quicker
+  const speed = () => momentSpeed(current, getView()?.fight?.pace);
   const name = (id) => {
     const v = getView();
     if (!id) return '';
@@ -129,6 +130,16 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
       return rollMs(f);
     },
     degree(f) {
+      // a fight roll's verdict is its hit, miss or dodge (next in the queue); a crawler who came
+      // up short can still be helped, so say so in its place
+      if (f.purpose === 'to-hit' || f.purpose === 'evade' || f.purpose === 'damage') {
+        if (!f.success && f.crawlerId && f.degree !== 'fumble') {
+          const text = `${f.who} came up short · anyone want to 🤝 Intervene?`;
+          setCaption(text, 'intervene');
+          later(4000, () => { if (caption.textContent === text) hide(caption); });
+        }
+        return 0;
+      }
       stamp(verdictOf(f));
       return MOMENT_MS.degree;
     },
@@ -137,6 +148,12 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
     evaded(f) { return blow(f, 'evaded'); },
     damage(f) {
       arena.focus([f.targetId].filter((x) => arena.has(x)));
+      if (!(f.amount > 0)) {
+        play('miss');
+        setCaption(`🛡️ ${f.name}'s armor soaked it all${f.rolled ? ` (${f.rolled})` : ''}!`, 'damage');
+        later(1800 / speed(), () => arena.focus(null));
+        return MOMENT_MS.damage;
+      }
       arena.hurtNumber(f.targetId, f.amount, { ms: 1100 / speed() });
       play('hit');
       const soak = f.rolled > f.amount ? f.rolled - f.amount : 0;
@@ -203,6 +220,7 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
       return;
     }
     busy = true;
+    current = f;
     arena.hold(true);
     let ms = 0;
     try { ms = MOMENTS[f.kind](f) || 0; } catch (e) { console.warn('fight show', f.kind, e); }
@@ -213,7 +231,8 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
 
   return {
     /** Should the show play this one? */
-    wants: (f) => SHOW_KINDS.has(f.kind) && showsInFight(f),
+    // a fight roll's degree comes here too (it plays nothing big), so it never jumps the queue
+    wants: (f) => SHOW_KINDS.has(f.kind) && (showsInFight(f) || f.kind === 'degree'),
     push(f) {
       if (!f || seen.has(f.id)) return;
       seen.add(f.id);

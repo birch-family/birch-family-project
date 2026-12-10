@@ -15,12 +15,12 @@ export const DEFAULT_PACE = 'slow';
 export const paceSpeed = (id) => (FIGHT_PACES.find((p) => p.id === id) || FIGHT_PACES[0]).speed;
 
 /** One step of a roll's tally, at speed 1 (slow-mo). */
-export const STEP_MS = 750;
+export const STEP_MS = 650;
 /** The dice in the air before the first step, at speed 1 (one die; each extra adds DIE_MS). */
-export const DICE_MS = 2300;
+export const DICE_MS = 2100;
 export const DIE_MS = 260;
 /** How long the finished tally stays up before the next moment. */
-export const HOLD_MS = 1100;
+export const HOLD_MS = 1000;
 
 /** How long each kind of moment takes, at speed 1. A roll is worked out from its tally. */
 export const MOMENT_MS = {
@@ -29,10 +29,10 @@ export const MOMENT_MS = {
   declare: 1700,
   moved: 1400,
   degree: 1500,
-  hit: 2300,
-  miss: 2300,
-  evaded: 2300,
-  damage: 2600,
+  hit: 2100,
+  miss: 2100,
+  evaded: 2100,
+  damage: 2300,
   heal: 1700,
   down: 2600,
   intervened: 1500,
@@ -107,20 +107,35 @@ export function showsInFight(f) {
   if (f.kind === 'phase') return !f.quiet;
   // a fight roll's hit, miss or dodge has its own moment; a check's degree is the verdict
   if (f.kind === 'degree') return f.purpose !== 'to-hit' && f.purpose !== 'evade' && f.purpose !== 'damage';
-  if (f.kind === 'damage') return f.amount > 0;
+  // a blow armor soaked completely still gets its moment ("armor soaked it all")
+  if (f.kind === 'damage') return f.amount > 0 || f.rolled > 0;
   return f.kind in MOMENT_MS;
 }
+
+/** The most the game waits on the TV at once (ms): past this the TV's show is behind and hurries. */
+export function showCapMs(pace = DEFAULT_PACE) { return Math.round(SHOW_CAP_MS / paceSpeed(pace)); }
+const SHOW_CAP_MS = 18000;
 
 /**
  * How long the TV takes to show these moments at this pace (ms). Moments it doesn't play add
  * nothing.
  */
 export function showMs(fx, pace = DEFAULT_PACE) {
-  const speed = paceSpeed(pace);
   let ms = 0;
   for (const f of fx || []) {
     if (!showsInFight(f)) continue;
-    ms += f.kind === 'roll' ? rollMs(f) : MOMENT_MS[f.kind] || 0;
+    ms += (f.kind === 'roll' ? rollMs(f) : MOMENT_MS[f.kind] || 0) / momentSpeed(f, pace);
   }
-  return Math.round(ms / speed);
+  return Math.round(ms);
 }
+
+/**
+ * How fast one moment plays: the pace, except that in Slow-mo a roll nobody at the table made (a
+ * companion's or a monster's, rolled by the GM or autopilot) plays at Normal speed. The players'
+ * own rolls keep the full slow motion; everyone else's don't keep them waiting.
+ */
+export function momentSpeed(f, pace = DEFAULT_PACE) {
+  const sp = paceSpeed(pace);
+  return f?.kind === 'roll' && !f.byPlayer ? Math.max(sp, OTHERS_SPEED) : sp;
+}
+const OTHERS_SPEED = 1.6;

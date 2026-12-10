@@ -24,7 +24,7 @@ import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor, matchAu
 import { lineStem } from './voices.js';
 import { sceneGuide, fightGuide, readAloudPlan } from './guide.js';
 import { FIGHT_PACES } from './showtime.js';
-import { nextMove, handoffNote, rollRequest, WAIT_CHOICES, approachGap, repeatCount, REPEAT_LIMIT } from './autopilot.js';
+import { nextMove, handoffNote, rollRequest, WAIT_CHOICES, approachGap, repeatCount, REPEAT_LIMIT, closeIn } from './autopilot.js';
 import { vetLine, VET_HELLO } from './veteran.js';
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
 
@@ -841,6 +841,9 @@ function monsterRow(m) {
   const declare = (ai) => {
     const v = sel.value;
     const targetIds = v === '*' ? targets.map((c) => crawlerTarget(c.id)) : [v];
+    // out of reach: it uses its Move to close in first (as autopilot does), then swings if it can
+    const first = v === '*' ? null : closeIn(state, idx, m.id, v, ai);
+    if (first) dispatch({ type: 'mob-move', attackerId: m.id, col: first.col, row: first.row, toward: v });
     dispatch({ type: 'declare', attackerId: m.id, attack: ai, targetIds, adv: ui.monsterAdv[m.id] || null });
   };
   return h('div', { class: `combatant${t.down ? ' down' : ''}` },

@@ -103,7 +103,9 @@ export function fightRecap(state, idx) {
   const { party } = standing(state, idx);
   lines.push(`❤️ ${party.join(' · ')}`);
   lines.push('\nCatch your breath. Check your Gear tab for anything new, then tap Ready.');
-  return { title: `Fight over: ${f.label || 'you won'}`, text: lines.join('\n'), tone: 'recap', clip: 'sys-fight-over' };
+  // a fight started without a name is just labelled "Fight!": don't print "Fight over: Fight!"
+  const named = f.label && !/^fight!?$/i.test(f.label.trim());
+  return { title: named ? `Fight over: ${f.label}` : 'Fight over', text: lines.join('\n'), tone: 'recap', clip: 'sys-fight-over' };
 }
 
 const names = (ids, idx) => {

@@ -152,8 +152,13 @@ intro) stamps across the screen, then it frames whoever is acting.
   (the number it needed stays hidden, as everywhere else). Then the verdict (HIT!, DODGED!, MISSED), the damage number flying off the target and
   its health draining. A natural 1 or 20 glows.
 - **Fight pace** (Setup tab, **🎬 Fight pace on the TV**): Slow-mo (the default), Normal or Quick.
-  The game waits for each moment to finish before autopilot takes its next step, and the phones
-  show results at the same time as the TV.
+  In Slow-mo the players' own rolls get the full slow motion; rolls nobody at the table made (a
+  companion's, a monster's damage) play at Normal speed. The game waits for each moment to finish
+  before autopilot takes its next step (never more than about 18 seconds behind; a backlog plays
+  faster), and the phones show results at the same time as the TV. A fight on a scene without a
+  battle map has no arena, so nothing waits for it.
+- A crawler who comes up short on a to-hit or Evade roll gets "anyone want to 🤝 Intervene?" on
+  the TV, in its turn. A blow armor soaks completely says so ("armor soaked it all").
 - **Fight graphics** (the TV's start screen, or `tv.html?gfx=`): **Auto**, Low, Medium, High, or
   **Flat** (the old 2D map). Auto starts at Medium, drops a level when the TV can't hold 48 fps
   for two seconds, and only climbs back after holding 57 fps. The fps shows in the arena's
@@ -408,7 +413,9 @@ table and every phone show the current step.
 
 1. **Mobs declare.** The GM picks what each monster does and who it targets (one crawler, or
    **Everyone** for an area attack), with Advantage or Disadvantage if the situation calls for it.
-   The table tablet shows each monster's aim; the targeted phone jumps to its Turn tab.
+   The table tablet shows each monster's aim; the targeted phone jumps to its Turn tab. On a
+   battle map a mob out of reach uses its Move to close in first when the GM taps its attack
+   (once a round); if it still can't reach, the console says so.
 2. **Crawlers react.** A targeted player chooses **Evade (1 action)** or **Take it**. An Evade is a
    d20 check against the attack's Difficulty, which players never see. A Disadvantaged attack
    gives a free Evade. The card says in words whether this one is worth an Evade ("a big hit,
@@ -447,6 +454,8 @@ battle map (5 ft a cell):
 - On the phone, each attack says how far it reaches, and each target says how far away it is: "in
   reach", "you'll step in to swing", or "too far" with a **🏃 Move toward it (1 action)** button.
   The Map tab shades how far one Move goes. AI companions walk up to a mob before they swing.
+- An attack queued at a mob that's already down when it comes up doesn't happen: the player
+  gets the action back and their phone says why.
 - Not modelled yet: the range of thrown items and potions on allies, and reach being blocked by
   someone standing in between.
 

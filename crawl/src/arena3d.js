@@ -598,8 +598,38 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
   const SIDE = new THREE.Vector3();
   let framedAt = 0;
   function aimCamera(now, dt) {
-    if (now - framedAt > 250) { framedAt = now; frameAll(now); }
+    if (now - framedAt > 250) { framedAt = now; frameAll(now); declutter(); }
     moveCamera(now, dt);
+  }
+  // Name tags and health bars that would overlap on screen stack up instead: the nearer one keeps
+  // its place, the one behind lifts a row. Worked out with the camera framing (4 times a second),
+  // with scratch vectors, never per frame.
+  const LP = new THREE.Vector3();
+  const LQ = new THREE.Vector3();
+  const RIGHT = new THREE.Vector3();
+  const placed = [];
+  function declutter() {
+    RIGHT.setFromMatrixColumn(camera.matrixWorld, 0);
+    placed.length = 0;
+    const items = [];
+    for (const u of units.values()) {
+      if (!u.tag) continue;
+      u.obj.getWorldPosition(LP);
+      LP.y += u.height + 0.6;
+      const halfW = 0.12 * u.tag.userData.aspect;
+      LQ.copy(LP).addScaledVector(RIGHT, halfW).project(camera);
+      LP.project(camera);
+      const w = Math.abs(LQ.x - LP.x) * 2;
+      items.push({ u, x: LP.x, y: LP.y, z: LP.z, w, h: (w / u.tag.userData.aspect) * camera.aspect * 2.3, lift: 0 });
+    }
+    items.sort((a, b) => a.z - b.z);
+    for (const it of items) {
+      const hits = (o) => Math.abs(o.x - it.x) < (o.w + it.w) / 2 && Math.abs(o.y + o.lift * o.h - (it.y + it.lift * it.h)) < (o.h + it.h) / 2;
+      while (it.lift < 3 && placed.some(hits)) it.lift += 1;
+      placed.push(it);
+      it.u.tag.position.y = it.u.height + 0.6 + it.lift * 0.56;
+      it.u.bar.g.position.y = it.u.height + 0.32 + it.lift * 0.56;
+    }
   }
   function frameAll(now) {
     const list = [...units.values()].filter((u) => (focusIds ? focusIds.includes(u.id) : !u.down || u.kind !== 'monster'));

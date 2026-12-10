@@ -249,7 +249,8 @@ const render = scheduler(() => {
     enc.monsters.length ? h('div', { class: 'tv-foes' }, enc.monsters.map((m) => {
       const atk = enc.attacks.filter((x) => x.attackerId === m.id);
       return h('div', { class: `foe${m.down ? ' down' : ''}${m.boss ? ' boss' : ''}` },
-        h('span', { class: 'nm' }, m.name),
+        // a long name shortens but keeps its number ("Feral Mall P… 3"), so five of them stay apart
+        h('span', { class: 'nm', title: m.name }, ...(([, base, num]) => [h('span', { class: 'b' }, base), num ? h('span', { class: 'n' }, num) : null])(m.name.match(/^(.*?)(\s+\d+)?$/))),
         m.down ? h('span', { class: 'ko' }, '☠ down') : healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` }),
         atk.length ? h('span', { class: 'tg' }, atk.map((x) => `→ ${x.target} ${ATTACK_STATUS[x.status] ?? ''}`).join(' · ')) : null);
     })) : null,
