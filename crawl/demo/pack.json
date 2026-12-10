@@ -597,7 +597,12 @@
           "type": "bludgeoning",
           "effects": "Knocks the target down"
         }
-      ]
+      ],
+      "look": {
+        "body": "beast",
+        "fur": "#9aa3ad",
+        "eyes": "#ff3b2f"
+      }
     },
     {
       "id": "pigeon",
@@ -618,7 +623,11 @@
           "damage": "1d2",
           "type": "piercing"
         }
-      ]
+      ],
+      "look": {
+        "body": "flyer",
+        "fur": "#7d7f86"
+      }
     },
     {
       "id": "escalator-king",

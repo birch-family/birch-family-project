@@ -59,6 +59,10 @@ const SOUNDS = {
   turn() { tone(880, 0, 0.12, { type: 'triangle', gain: 0.07 }); tone(1175, 0.1, 0.16, { type: 'triangle', gain: 0.07 }); },
   ping() { tone(988, 0, 0.12, { type: 'sine', gain: 0.08 }); },
   nat20() { [523, 659, 784, 1047, 1319, 1568, 2093].forEach((f, i) => tone(f, i * 0.05, 0.4, { type: 'square', gain: 0.05 })); },
+  // the fight show (fightshow.js): a die landing, a tally step counting up, a blow swinging in
+  land() { noise(0, 0.07, 0.22); tone(95, 0, 0.14, { type: 'sine', gain: 0.14, slide: -40 }); },
+  step() { tone(660, 0, 0.07, { type: 'triangle', gain: 0.06 }); tone(990, 0.04, 0.09, { type: 'triangle', gain: 0.045 }); },
+  swoosh() { noise(0, 0.22, 0.07); tone(260, 0, 0.22, { type: 'sine', gain: 0.04, slide: 420 }); },
   nat1() { [392, 370, 349, 330].forEach((f, i) => tone(f, i * 0.22, 0.3, { type: 'sawtooth', gain: 0.06 })); },
 };
 

@@ -6,6 +6,7 @@
 import { parseDice } from './dice.js';
 import { DEFAULT_STAT_MODS, statModFor, REST_ORDER, PHASES } from './rules.js';
 import { gridOf, inBounds } from './board.js';
+import { BODIES, EXTRAS } from './look.js';
 
 export const PACK_FORMAT = 'crawl-pack/1';
 export const STAT_KEYS = ['str', 'int', 'con', 'dex', 'cha'];
@@ -198,6 +199,16 @@ export function validatePack(pack) {
       reach(`${w} attack "${a.name}"`, a);
     });
     moves(w, m);
+    // how it looks in the TV's fight arena (look.js): optional, guessed from its description
+    if (m.look !== undefined) {
+      const L = m.look;
+      if (!L || typeof L !== 'object') errors.push(`${w}: look must be an object like { "body": "ape", "fur": "#5b4a3a" }`);
+      else {
+        if (L.body !== undefined && !BODIES.includes(L.body)) warnings.push(`${w}: look.body "${L.body}" isn't one of ${BODIES.join(', ')} (it's guessed from the description instead)`);
+        for (const k of ['skin', 'fur', 'cloth', 'eyes']) if (L[k] !== undefined && !/^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(String(L[k]))) warnings.push(`${w}: look.${k} should be a colour like "#5b4a3a"`);
+        for (const x of L.extras || []) if (!EXTRAS.includes(x)) warnings.push(`${w}: look extra "${x}" isn't one of ${EXTRAS.join(', ')}`);
+      }
+    }
   }
   for (const e of pack.effects || []) {
     const w = `effect "${e.id}"`;

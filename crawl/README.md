@@ -126,11 +126,43 @@ Nobody picks what the TV shows. After the lobby it follows the game (`src/tvstag
 | The lobby (the GM's **📺 Lobby** button, or a scene step that asks for it) | The join QR code over the pack's `cover`, and who has joined. |
 | A story card, the narrator, an NPC talking, a rest | **The story stage:** the scene's `image` (or the `cover`) drifting slowly, the party standing in front of it (each crawler's `art`, breathing; whoever is rolling steps forward, anyone down slumps), the card or the narrator's bubble on top, and the battle map as a **minimap** in the rail. |
 | Nothing to read, and the party is on the battle map | **The map,** big, with every token. A map nobody is on yet stays a minimap. |
-| A fight | **The map,** big, with the round, its five steps and every foe's health (and who it's swinging at) in the rail. Each blow shows both sides' pictures. |
+| A fight | **The fight arena** (below): the map tilted into a 3D stage, monsters standing on it, the crawlers as coins, every move played out in slow motion. The rail keeps the round, its five steps and every foe's health (and who it's swinging at). |
 
 The rail on the right always has the scene's title, the floor clock, and one line on what the table
 is waiting for. The party's health runs along the bottom. Without `art`, `image` or `cover` the TV
 still works: the story stage is a dark backdrop with the cards.
+
+### The fight arena
+
+When a fight starts, the TV swaps the flat map for a **3D arena** (`src/arena3d.js`, three.js in
+`vendor/`): the scene's battle map becomes the floor, with the same hex or square grid, and the
+scene's art becomes a blurred backdrop. The camera swoops in, "FIGHT!" (or the boss's title and
+intro) stamps across the screen, then it frames whoever is acting.
+
+- **Monsters** are cartoon puppets built from the pack (`src/look.js`, `src/puppet.js`): a body
+  (humanoid, goblin, ape, beast, blob or flyer), colours and props come from the monster's `look`,
+  or are guessed from its name and description. They breathe, lunge, flinch and fall. A boss is
+  bigger and glows.
+- **Crawlers and NPCs** are 3D coins with their portrait on the face and their colour on the rim,
+  standing on the same cells as on the phones' Map tab. Moving a token on a phone (or the GM's
+  console) slides the coin there.
+- **Every step is a moment** (`src/fightshow.js`): who's attacking whom (an aim line), each roll as
+  real 3D dice (d4, d6, d8, d10, d12 or d20, as many as were thrown) tumbling and settling, then
+  the sum written out line by line: the die, each bonus, the total, and what it needed ("Needs 13
+  to hit"). Then the verdict (HIT!, DODGED!, MISSED), the damage number flying off the target and
+  its health draining. A natural 1 or 20 glows.
+- **Fight pace** (Setup tab, **🎬 Fight pace on the TV**): Slow-mo (the default), Normal or Quick.
+  The game waits for each moment to finish before autopilot takes its next step, and the phones
+  show results at the same time as the TV.
+- **Fight graphics** (the TV's start screen, or `tv.html?gfx=`): **Auto**, Low, Medium, High, or
+  **Flat** (the old 2D map). Auto starts at Medium, drops a level when the TV can't hold 48 fps
+  for two seconds, and only climbs back after holding 57 fps. The fps shows in the arena's
+  corner. The choice is saved on the TV.
+- The arena only draws while a fight is on; the rest of the night costs nothing. If the browser
+  can't do WebGL, the TV keeps the flat map.
+
+The phones' roll screen throws the same 3D dice: tap **🎲 Roll for me** and the dice tumble on the
+phone, then the sum is written out the same way.
 
 The GM's one TV control is **📺 Lobby** at the top of the console: on, the TV shows the join code;
 tap it again and the TV follows the game. The table tablet follows the game too: a fight while one
@@ -488,7 +520,11 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
     "move": 20, "step": 10,   // feet; default 20 and 10
     "attacks": [{ "name": "Ram", "difficulty": 12, "damage": "1d6+2", "type": "blunt", "area": false, "effects": "" },
                 { "name": "Barrel", "difficulty": 14, "damage": "2d8", "range": 60, "blast": 20, "area": true }],   // blast: feet around the first target
-    "boss": { "title": "Floor Boss", "intro": "…" } }],
+    "boss": { "title": "Floor Boss", "intro": "…" },
+    // how the TV's fight arena draws it (all optional; guessed from name and description if missing):
+    "size": "medium",   // small|medium|large|huge
+    "look": { "body": "humanoid|goblin|ape|beast|blob|flyer", "skin": "#c9a27a", "fur": "#6b4a2b", "cloth": "#3a5fbf", "eyes": "#ff3b2f",
+              "extras": ["hat", "visor", "horns", "club", "sword", "staff", "bow", "tail", "crown", "shirt", "medals"] } }],
   "npcs": [{ "id", "name", "portrait", "description", "lines": ["…"], "gmNotes": "…" }],
   "scenes": [{ "id", "title", "subtitle", "image", "map", "readAloud": ["…"], "gmNotes": ["…"], "npcs": ["npc-id"],
     "grid": { "type": "hex|square", "cols": 30, "width": 1920, "height": 1080, "feet": 5, "board": "shared-name",
@@ -662,6 +698,12 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll, or auto-roll. |
 | `src/tvstage.js` | What the TV shows (lobby, story stage, map, fight), worked out from the game. Pure, tested. |
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
+| `src/arena3d.js` | The TV's 3D fight arena: floor, backdrop, monster puppets, crawler coins, health bars, camera, and the per-frame loop (only while a fight is on). |
+| `src/fightshow.js` | Plays each fight moment on the arena in order: intro, aims, moves, dice with the sum written out, verdicts, damage, falls. |
+| `src/showtime.js` | How long each fight moment takes at each Fight pace, and the roll sum's lines. Shared by the game state (so autopilot waits), the TV and the phones. Pure, tested. |
+| `src/dice3d.js`, `src/dicegeo.js` | 3D dice: the shapes, which face shows which number and how a die lands on it (pure, tested), and the tumbling dice for the TV and the phone. |
+| `src/look.js`, `src/puppet.js` | A monster's look from the pack or its description (pure, tested), and the cartoon puppet drawn from it. |
+| `src/arenalayout.js`, `src/gfxauto.js` | Arena maths (cells to floor, camera framing) and the Graphics Auto governor. Pure, tested. |
 | `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log and sends it. With `--tunnel`, the join-link door, the tunnel and the polled message log. |
 | `src/narrator.js`, `src/narration.js` | The narrator: speaking (browser) and the pure parts (sentence pieces, choosing a voice; tested). |
 | `src/range.js` | Distances in a fight by the book: reach, Step, Move, who blocks whom, and what it takes to hit a target (pure, tested). |
@@ -669,5 +711,6 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/log.js`, `src/logcore.js`, `src/logship.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), sending to the private repo's `crawl-logs` branch (tested), and the reader. |
 | `gm.js`, `tv.js`, `table.js`, `play.js`, `home.js` | One per screen. |
 | `vendor/qrcode.mjs` | QR encoder (Kazuhiko Arase, MIT). |
+| `vendor/three.module.min.js` | three.js r170 (MIT), the same copy as `pinball/vendor/`. |
 
 Tests: `node --test crawl/tests/` (also run by `node scripts/check.mjs`).
