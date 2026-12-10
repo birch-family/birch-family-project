@@ -77,10 +77,11 @@ export function tallySteps(f) {
   const total = Number.isFinite(f.total) ? f.total : value;
   if (steps.length > 1 || total !== value) steps.push({ key: 'total', label: f.purpose === 'damage' ? 'Damage' : 'Total', text: String(total), value: total, big: true });
   else if (f.purpose === 'damage') steps[steps.length - 1] = { ...steps[steps.length - 1], label: 'Damage', big: true };
-  if (Number.isFinite(f.difficulty) && (f.purpose === 'to-hit' || f.purpose === 'evade')) {
-    const ok = total >= f.difficulty;
-    const label = f.purpose === 'to-hit' ? `Needs ${f.difficulty} to hit${f.vs ? ` ${f.vs}` : ''}` : `Needs ${f.difficulty} to dodge${f.vs ? ` ${f.vs}` : ''}`;
-    steps.push({ key: 'target', label, text: `${total} ${ok ? '≥' : '<'} ${f.difficulty}`, value: total, ok });
+  if (typeof f.made === 'boolean' && (f.purpose === 'to-hit' || f.purpose === 'evade')) {
+    const ok = f.made;
+    // the number it needed stays hidden (players never see a Difficulty or a monster's Evade)
+    const label = f.purpose === 'to-hit' ? `To hit${f.vs ? ` ${f.vs}` : ''}` : `To dodge${f.vs ? ` ${f.vs}` : ''}`;
+    steps.push({ key: 'target', label, text: ok ? 'Enough!' : 'Not enough', value: total, ok });
   }
   return steps;
 }

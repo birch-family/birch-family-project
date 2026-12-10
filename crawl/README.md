@@ -148,8 +148,8 @@ intro) stamps across the screen, then it frames whoever is acting.
   console) slides the coin there.
 - **Every step is a moment** (`src/fightshow.js`): who's attacking whom (an aim line), each roll as
   real 3D dice (d4, d6, d8, d10, d12 or d20, as many as were thrown) tumbling and settling, then
-  the sum written out line by line: the die, each bonus, the total, and what it needed ("Needs 13
-  to hit"). Then the verdict (HIT!, DODGED!, MISSED), the damage number flying off the target and
+  the sum written out line by line: the die, each bonus, the total, and whether it was enough
+  (the number it needed stays hidden, as everywhere else). Then the verdict (HIT!, DODGED!, MISSED), the damage number flying off the target and
   its health draining. A natural 1 or 20 glows.
 - **Fight pace** (Setup tab, **🎬 Fight pace on the TV**): Slow-mo (the default), Normal or Quick.
   The game waits for each moment to finish before autopilot takes its next step, and the phones

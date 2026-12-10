@@ -1337,10 +1337,10 @@ export function reduce(prev, idx, action, now = Date.now()) {
         r.result = { ...result, physical: !!action.physical };
         r.status = 'done';
         scoreRoll(r);
-        // a fight roll says what it's up against, so the TV can count it up to the verdict
+        // a fight roll says whether it was enough (never the number it needed), so the TV can count it up to the verdict
         const fightRoll = r.purpose === 'to-hit' || r.purpose === 'evade';
         emit({ kind: 'roll', rollId: r.id, crawlerId: r.crawlerId, name: rollerName(r), label: r.label, purpose: r.purpose, expr: r.expr, faces: result.faces, kept: result.kept, mod: result.mod, total: r.total, natural: result.natural, physical: !!action.physical, rerolled: r.rerolled,
-          bonuses: r.bonuses.map((b) => ({ label: b.label, value: b.value })), difficulty: fightRoll && Number.isFinite(r.difficulty) ? r.difficulty : null,
+          bonuses: r.bonuses.map((b) => ({ label: b.label, value: b.value })), made: fightRoll && Number.isFinite(r.difficulty) && Number.isFinite(r.total) ? r.total >= r.difficulty : null,
           vs: fightRoll ? describeTarget(s, idx, r.purpose === 'evade' ? r.attackerId : r.targetId)?.name ?? null : null, attackerId: r.attackerId ?? null, targetId: r.targetId ?? null });
         log(`${rollerName(r)} rolled ${r.total} (${r.label})${action.physical ? ' with real dice' : ''}`);
         if (r.purpose === 'intervene') {

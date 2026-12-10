@@ -146,6 +146,11 @@ test('the reducer keeps those dice: a failed Evade then the mob’s damage, a cr
   s = run(s, [{ type: 'submit', crawlerId: 'rosa', action: { kind: 'attack', attack: 0, targetId: mob.id }, by: 'p1' }]);
   s = run(s, [{ type: 'resolve-queue', queueId: s.queue.at(-1).id }]);
   const toHit = s.rolls.find((r) => r.purpose === 'to-hit' && r.status === 'waiting');
+  // the roll event says whether it was enough, never the monster's Evade (it goes to every screen)
+  const sent = reduce(s, idx, { type: 'roll-result', rollId: toHit.id, values: facesFor(toHit.expr, () => 19), by: 'p1' }, 1000).fx.find((f) => f.kind === 'roll');
+  assert.equal(sent.made, true);
+  assert.equal(sent.difficulty, undefined);
+  assert.ok(!JSON.stringify(sent).includes('"evade"'));
   s = run(s, [{ type: 'roll-result', rollId: toHit.id, values: facesFor(toHit.expr, () => 19), by: 'p1' }, { type: 'announce-roll', rollId: toHit.id, final: true }]);
   const dmg2 = s.rolls.find((r) => r.purpose === 'damage' && r.status === 'waiting');
   s = run(s, [{ type: 'roll-result', rollId: dmg2.id, values: facesFor(dmg2.expr, () => 1), by: 'p1' }, { type: 'apply-damage', rollId: dmg2.id, amount: 1 }]);

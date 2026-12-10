@@ -11,23 +11,25 @@ const idx = indexPack(pack);
 
 const d20 = (value, extra = {}) => ({ kind: 'roll', purpose: 'to-hit', faces: [{ sides: 20, value }], kept: null, mod: 3, total: value + 3, natural: value === 20 ? 'max' : value === 1 ? 'min' : null, bonuses: [], ...extra });
 
-test('a to-hit roll counts up one step at a time: the die, the bonus, the total, what it needed', () => {
-  const steps = tallySteps(d20(12, { difficulty: 14, vs: 'Pretzel Goblin 1' }));
+test('a to-hit roll counts up one step at a time: the die, the bonus, the total, whether it was enough', () => {
+  const steps = tallySteps(d20(12, { made: true, vs: 'Pretzel Goblin 1' }));
   assert.deepEqual(steps.map((s) => s.key), ['natural', 'mod', 'total', 'target']);
   assert.deepEqual(steps.map((s) => s.value), [12, 15, 15, 15]);
   assert.equal(steps[1].text, '+3');
   assert.equal(steps[1].label, 'Attack bonus');
-  assert.equal(steps[3].label, 'Needs 14 to hit Pretzel Goblin 1');
+  assert.equal(steps[3].label, 'To hit Pretzel Goblin 1');
   assert.equal(steps[3].ok, true);
-  assert.equal(steps[3].text, '15 ≥ 14');
+  assert.equal(steps[3].text, 'Enough!');
+  // the monster's Evade never reaches the screen
 });
 
 test('a miss says so, and a penalty shows as a minus', () => {
-  const steps = tallySteps(d20(5, { mod: -2, total: 3, difficulty: 11, purpose: 'evade', vs: 'Pretzel Goblin 2' }));
+  const steps = tallySteps(d20(5, { mod: -2, total: 3, made: false, purpose: 'evade', vs: 'Pretzel Goblin 2' }));
   assert.equal(steps[1].label, 'Penalty');
   assert.equal(steps[1].text, '−2');
-  assert.equal(steps.at(-1).label, 'Needs 11 to dodge Pretzel Goblin 2');
+  assert.equal(steps.at(-1).label, 'To dodge Pretzel Goblin 2');
   assert.equal(steps.at(-1).ok, false);
+  assert.equal(steps.at(-1).text, 'Not enough');
 });
 
 test('advantage shows both dice and the one that counts; help from others is its own step', () => {
@@ -62,8 +64,8 @@ test('the verdicts', () => {
 });
 
 test('the show takes longer for more dice and steps, and less at a quicker pace', () => {
-  assert.ok(rollMs(d20(12, { difficulty: 14 })) > rollMs({ kind: 'roll', purpose: 'damage', faces: [{ sides: 4, value: 3 }], mod: 0, total: 3 }));
-  const fx = [d20(12, { difficulty: 14 }), { kind: 'hit' }, { kind: 'chat' }, { kind: 'damage', amount: 0 }];
+  assert.ok(rollMs(d20(12, { made: true })) > rollMs({ kind: 'roll', purpose: 'damage', faces: [{ sides: 4, value: 3 }], mod: 0, total: 3 }));
+  const fx = [d20(12, { made: true }), { kind: 'hit' }, { kind: 'chat' }, { kind: 'damage', amount: 0 }];
   const slow = showMs(fx, 'slow');
   assert.equal(slow, rollMs(fx[0]) + MOMENT_MS.hit);
   assert.equal(showMs(fx, 'quick'), Math.round(slow / paceSpeed('quick')));
