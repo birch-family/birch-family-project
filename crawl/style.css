@@ -239,6 +239,13 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .opt-list { display: grid; gap: 8px; }
 .opt { text-align: left; padding: 12px; min-height: 56px; border-radius: 12px; display: flex; gap: 10px; align-items: center; }
 .opt .portrait { width: 40px; height: 40px; }
+.dist { font-weight: 600; }
+.dist-reach { color: var(--ok, #2e7d32); }
+.dist-step { color: var(--accent); }
+.dist-move { color: var(--muted, #777); }
+.opt.out-of-reach { opacity: .6; }
+.far-target { display: flex; flex-direction: column; gap: 4px; }
+.far-target .move-toward { align-self: flex-start; min-height: 36px; }
 .opt.chosen, .opt[aria-pressed='true'] { outline: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--ink); border-color: transparent; }
 .turn-banner { text-align: center; padding: 16px; border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); }
 .turn-banner h2 { font-size: 2rem; text-transform: uppercase; }
@@ -449,6 +456,9 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 @keyframes callout { 0% { transform: translate(-50%, -50%) scale(2.4); opacity: 0; } 15% { transform: translate(-50%, -50%) scale(1); opacity: 1; } 80% { opacity: 1; } 100% { transform: translate(-50%, -60%) scale(1); opacity: 0; } }
 .fx-rolls { position: fixed; right: 2vw; top: 12vh; display: flex; flex-direction: column; gap: 1vh; align-items: flex-end; }
 .fx-roll { background: rgba(10, 9, 16, 0.92); border: 2px solid var(--hud); border-radius: 1vw; padding: 1vh 1.4vw; min-width: 22vw; animation: slide-left 0.35s ease-out; }
+.fx-roll .why { font-family: var(--display); font-weight: 800; font-synthesis: none; text-transform: uppercase; letter-spacing: 0.06em; font-size: clamp(1rem, 1.5vw, 1.9rem); color: var(--hud); }
+.fx-roll.p-damage .why { color: #ff8a70; }
+.fx-roll.p-evade .why { color: #7fe0a0; }
 .fx-roll .lbl { font-size: clamp(0.9rem, 1.2vw, 1.5rem); color: var(--muted); }
 .fx-roll .tot { font-family: var(--display); font-size: clamp(2rem, 4vw, 5rem); color: #fff; line-height: 1; }
 .fx-roll .tot small { font-family: system-ui, sans-serif; font-size: 0.3em; color: var(--muted); margin-left: 0.6em; }
@@ -815,6 +825,15 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .tv-card.tone-reward, .table-card.tone-reward { border-color: #ffd84a; }
 .tv-card.tone-reward .kicker, .table-card.tone-reward .kicker { color: #ffd84a; }
 .tv-card.tone-recap, .table-card.tone-recap { border-color: #ff6a4d; }
+/* a round's recap on the TV: wider and taller than other cards on the map (the fight waits on it) */
+[data-stage=map] .tv-card.tone-recap, [data-stage=fight] .tv-card.tone-recap { width: min(94%, 1500px); max-height: 74%; }
+.tv-card .recap { font-size: clamp(0.85rem, 1.3vw, 1.7rem); line-height: 1.35; }
+.tv-card .recap-line .dice { color: #b8c7d2; font-size: 0.85em; }
+.tv-card .recap-after { margin-top: 0.4em; }
+.tv-card.fit1 .text, .tv-card.fit1 .recap { font-size: clamp(0.8rem, 1.1vw, 1.45rem); }
+.tv-card.fit2 .text, .tv-card.fit2 .recap { font-size: clamp(0.75rem, 0.95vw, 1.25rem); }
+.tv-card.fit3 .text, .tv-card.fit3 .recap { font-size: clamp(0.7rem, 0.82vw, 1.1rem); }
+.tv-card.fit2 h2, .tv-card.fit3 h2 { font-size: clamp(1rem, 1.5vw, 2rem); margin-bottom: 0.1em; }
 .tv-card.tone-recap .kicker, .table-card.tone-recap .kicker { color: #ff8a70; }
 .tv-card.tone-boss, .table-card.tone-boss { border-color: #c45bff; box-shadow: 0 1vw 3vw rgba(0, 0, 0, 0.7), 0 0 3vw rgba(196, 91, 255, 0.4); }
 .tv-card.tone-boss .kicker, .table-card.tone-boss .kicker { color: #d58bff; }

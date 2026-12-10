@@ -11,6 +11,7 @@ import { playerDeadlines } from './autopilot.js';
 import { voters, readyState, describeRest, TAKEOVER_MS } from './group.js';
 import { evadeAdvice } from './advice.js';
 import { publicVeteran } from './veteran.js';
+import { moveActionFt, stepFt } from './range.js';
 
 const publicEffect = (e) => ({ id: e.id, name: e.name, kind: e.kind, text: e.text || '', rounds: e.rounds ?? null });
 
@@ -65,7 +66,9 @@ export function publicView(state, idx, pack) {
       penalty: pen,
       effects: live.effects.map(publicEffect),
       actions: live.actions,
-      attacks: (def.attacks || []).map((a, i) => ({ index: i, name: a.name, toHit: toHitExpr(idx, a, pen), damage: a.damage, effects: a.effects || '', type: a.type || null, icon: a.icon || null })),
+      attacks: (def.attacks || []).map((a, i) => ({ index: i, name: a.name, toHit: toHitExpr(idx, a, pen), damage: a.damage, effects: a.effects || '', type: a.type || null, icon: a.icon || null, range: a.range ?? null })),
+      moveFt: moveActionFt(def),
+      stepFt: stepFt(def),
       skills: (def.skills || []).map((k) => {
         const mod = k.stat ? def.stats?.[k.stat]?.mod ?? 0 : 0;
         return { name: k.name, rank: k.rank, stat: k.stat || '', mod, check: k.stat ? k.rank + mod + pen : null, type: k.type || (k.stat ? '' : 'Passive'), notes: k.notes || '' };

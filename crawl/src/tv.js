@@ -286,11 +286,29 @@ function renderCard() {
     npc ? portrait(view.assetBase, npc.portrait, npc.name, 'portrait card-face') : null,
     h('div', { class: 'kicker' }, `${tone.icon} ${tone.label}`),
     h('h2', null, p.title),
-    p.text ? h('p', { class: 'text' }, p.text) : null,
+    p.text && p.tone === 'recap' ? recapText(p.text) : p.text ? h('p', { class: 'text' }, p.text) : null,
     p.question ? h('p', { class: 'q' }, p.question, p.answer ? h('b', null, ` ${p.answer.map((x) => x.name).join(', ') || 'Nobody'}`) : null) : null,
     p.results.length ? h('div', { class: 'results' }, p.results.map((x) => h('span', { class: x.success ? 'ok' : 'no' }, `${x.name} ${x.total} · ${x.degreeName}`))) : null,
     p.rolling.length ? h('p', { class: 'hint' }, `🎲 Rolling: ${p.rolling.join(', ')}`) : p.continued ? h('p', { class: 'hint' }, '✓ On we go…') : h('p', { class: 'hint' }, p.question && !p.answer ? 'Answer on any phone.' : p.canContinue ? readyHint(p) : '⏳ One moment…'));
   markVoiced();
+  fitCard();
+}
+window.addEventListener('resize', () => { if (!cardEl.hidden) fitCard(); });
+/** A round's recap: one line per blow, the dice behind it in a softer colour after the dash. */
+function recapText(text) {
+  return h('div', { class: 'recap' }, text.split('\n').filter((l) => l.trim()).map((l) => {
+    const [what, dice] = l.split(' — ');
+    return h('div', { class: `recap-line${/^(❤️|👾|Next:)/u.test(l) ? ' recap-after' : ''}` }, what, dice ? h('span', { class: 'dice' }, ` — ${dice}`) : null);
+  }));
+}
+/** A card too tall for its box steps its text down a size or two rather than being cut off.
+ *  Measured once when the card changes (never per frame). */
+function fitCard() {
+  cardEl.classList.remove('fit1', 'fit2', 'fit3');
+  for (const step of ['fit1', 'fit2', 'fit3']) {
+    if (cardEl.hidden || cardEl.scrollHeight <= cardEl.clientHeight + 2) return;
+    cardEl.classList.add(step);
+  }
 }
 /** The narrator's bubble and the card share the top of the stage: while someone is being read
  *  aloud the card steps aside (the rail still says who the table is waiting on). */

@@ -54,6 +54,8 @@ test('the public view carries the advice for a declared attack, but not the Diff
   const idx = indexPack(pack);
   let s = createGame(pack);
   s = reduce(s, idx, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }, 1).state;
+  const { closeQuarters } = await import('./close-quarters.js');
+  s = closeQuarters(s, idx);
   const gob = Object.keys(s.encounter.monsters)[0];
   const r = reduce(s, idx, { type: 'declare', attackerId: gob, attack: 0, targetId: 'c:rosa' }, 2);
   assert.ok(!r.error, r.error);

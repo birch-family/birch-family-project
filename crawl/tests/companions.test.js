@@ -6,6 +6,7 @@ import { createGame, reduce } from '../src/state.js';
 import { nextMove } from '../src/autopilot.js';
 import { companionAction, companionEvades, followMoves, avgDice } from '../src/companions.js';
 import { gridOf, distance, neighbors } from '../src/board.js';
+import { closeQuarters } from './close-quarters.js';
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
@@ -29,7 +30,7 @@ function fight() {
     { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' },
     { type: 'phase-set', phase: 'act' },
   ]);
-  return s;
+  return closeQuarters(s, idx);
 }
 
 test('avgDice', () => {
@@ -148,7 +149,7 @@ test('companion tokens catch up with the players on the map', () => {
 });
 
 test('mobs spread out: one on each crawler before any doubles up', () => {
-  let s = run(createGame(pack), [{ type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'autopilot', on: true }, { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }]);
+  let s = closeQuarters(run(createGame(pack), [{ type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'autopilot', on: true }, { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }]), idx);
   const targets = [];
   for (let k = 0; k < 10 && s.encounter.phase === 'declare'; k += 1) {
     const m = nextMove(s, idx, { now: 5000 + k, voice: false, rng: seeded(k + 1) });

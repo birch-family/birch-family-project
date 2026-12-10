@@ -8,6 +8,7 @@ import { createRollPad, prettyDice, autoRoll, setAutoRoll } from './rollpad.js';
 import { unlock, play } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { createBoardView } from './boardview.js';
+import { attackRange, rangeText, howToReach } from './range.js';
 import { distance, center } from './board.js';
 import { startLog, logBug } from './log.js';
 import { createTour } from './tour.js';
@@ -249,7 +250,8 @@ const phoneBoard = createBoardView(boardWrap, {
 function mapTab(c) {
   const b = view.board;
   const meTok = b.tokens.find((t) => t.id === `c:${c.id}`);
-  const move = Number.parseInt(c.move, 10);
+  // in a fight a Move Action covers Move + Step (range.js); exploring, the sheet's Move
+  const move = view.encounter ? c.moveFt : Number.parseInt(c.move, 10);
   const steps = move > 0 ? Math.floor(move / b.grid.feet) : 0;
   const t = mapUi.target;
   // Stay centred on your own token (or, before you're placed, on the spot you picked).
@@ -276,10 +278,12 @@ function mapTab(c) {
         ? [h('b', null, meTok ? `Move here? ${units(far)} (${far * b.grid.feet} ft)` : 'Start here?'),
           far !== null && steps && far > steps ? h('p', { class: 'small muted' }, `That's more than one Move (${units(steps)}).`) : null,
           h('div', { class: 'row' },
-            btn(asks ? '✓ Ask the GM' : '✓ Move', () => { const cell = mapUi.target; mapUi.target = null; send({ type: 'move-token', tokenId: `c:${c.id}`, col: cell.col, row: cell.row }).catch(() => {}); render(); }, { class: 'primary' }),
+            btn(asks ? '✓ Ask the GM' : view.encounter ? '🏃 Move (1 action)' : '✓ Move', () => { const cell = mapUi.target; mapUi.target = null; send({ type: 'move-token', tokenId: `c:${c.id}`, col: cell.col, row: cell.row }).catch(() => {}); render(); }, { class: 'primary' }),
             btn('Cancel', () => { mapUi.target = null; render(); }))]
         : h('p', { class: 'small' }, meTok
-          ? `Tap a ${unit} to ${asks ? 'ask to move' : 'move'} there${asks ? '' : ', or drag your token'}. Shaded = one Move (${c.move || '?'} ft).${asks ? ' The GM OKs moves while you explore.' : ''}`
+          ? view.encounter && !asks
+            ? `Tap a ${unit} to move there, or drag your token. A Move is 1 action and goes up to ${c.moveFt} ft (shaded), around enemies, not through them.`
+            : `Tap a ${unit} to ${asks ? 'ask to move' : 'move'} there${asks ? '' : ', or drag your token'}. Shaded = one Move (${c.move || '?'} ft).${asks ? ' The GM OKs moves while you explore.' : ''}`
           : `You're not on the map yet. Tap where you are.`),
       h('div', { class: 'row' }, btn(mapUi.whole ? '🔍 Zoom in' : '🗺️ Whole map', () => { mapUi.whole = !mapUi.whole; render(); })),
     ),
@@ -433,9 +437,10 @@ function turnTab(c) {
   if ((!foes.length || !attackPhase) && builder.kind === 'attack') builder.kind = null;
 
   if (builder.kind === 'attack') {
-    out.push(h('div', { class: 'opt-list' }, h('b', null, '1. With what?'), c.attacks.map((a) => btn([h('span', { class: 'opt-ico', 'aria-hidden': 'true' }, attackLook(a).icon), h('span', { style: { flex: '1' } }, h('b', null, a.name), h('div', { class: 'muted small' }, `To hit ${prettyDice(a.toHit)} · Damage ${prettyDice(a.damage)}`))], () => { builder.attack = a.index; scrollNext = builder.targetId ? '.send-btn' : '.opt-list.targets'; render(); }, { class: `opt${builder.attack === a.index ? ' chosen' : ''}`, 'aria-pressed': String(builder.attack === a.index) }))));
+    out.push(h('div', { class: 'opt-list' }, h('b', null, '1. With what?'), c.attacks.map((a) => btn([h('span', { class: 'opt-ico', 'aria-hidden': 'true' }, attackLook(a).icon), h('span', { style: { flex: '1' } }, h('b', null, a.name), h('div', { class: 'muted small' }, `To hit ${prettyDice(a.toHit)} · Damage ${prettyDice(a.damage)} · Reach ${rangeText(attackRange(a))}`))], () => { builder.attack = a.index; scrollNext = builder.targetId ? '.send-btn' : '.opt-list.targets'; render(); }, { class: `opt${builder.attack === a.index ? ' chosen' : ''}`, 'aria-pressed': String(builder.attack === a.index) }))));
     if (builder.attack !== null) {
-      out.push(h('div', { class: 'opt-list targets' }, h('b', null, '2. At who?'), foes.map((m) => btn([portrait(view.assetBase, m.portrait, m.name), h('span', { style: { flex: '1' } }, h('b', null, m.name), aimText(m, c) ? h('div', { class: 'small aim' }, aimText(m, c)) : null, h('div', null, healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` })))], () => { builder.targetId = m.id; scrollNext = '.send-btn'; render(); }, { class: `opt${builder.targetId === m.id ? ' chosen' : ''}`, 'aria-pressed': String(builder.targetId === m.id) }))));
+      const atk = c.attacks.find((a) => a.index === builder.attack);
+      out.push(h('div', { class: 'opt-list targets' }, h('b', null, '2. At who?'), foes.map((m) => targetRow(c, atk, m))));
     }
     out.push(sendBtn(builder.attack !== null && builder.targetId, () => ({ kind: 'attack', attack: builder.attack, targetId: builder.targetId })));
   } else if (builder.kind === 'item') {
@@ -544,13 +549,45 @@ function restAsk(c) {
 }
 
 /** Who a mob went after this round, for the target list: "⚔️ went for you" / "went for Rosa". */
+/** How far a foe is and what it takes to hit it with attack `a` (range.js); null off the map. */
+function reachFor(c, a, foeId) {
+  const b = view.board;
+  if (!b || !view.encounter || !a) return null;
+  const board = Object.fromEntries(b.tokens.map((t) => [t.id, { col: t.col, row: t.row }]));
+  const gone = new Set(b.tokens.filter((t) => t.kind === 'monster' && t.down).map((t) => t.id));
+  return howToReach(b.grid, board, `c:${c.id}`, foeId, { reachFt: attackRange(a), stepFeet: c.stepFt, moveFeet: c.moveFt, gone });
+}
+
+const REACH_TEXT = { reach: 'in reach', step: 'you’ll step in to swing', move: 'too far: move closer first' };
+
+/** One foe in the "At who?" list: its distance, and a Move toward it when it's out of reach. */
+function targetRow(c, a, m) {
+  const r = reachFor(c, a, m.id);
+  const far = r?.how === 'move';
+  const pick = btn([portrait(view.assetBase, m.portrait, m.name), h('span', { style: { flex: '1' } },
+    h('b', null, m.name),
+    r ? h('div', { class: `small dist dist-${r.how}` }, `📏 ${r.ft} ft · ${REACH_TEXT[r.how]}`) : null,
+    aimText(m, c) ? h('div', { class: 'small aim' }, aimText(m, c)) : null,
+    h('div', null, healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` })))],
+  () => { builder.targetId = m.id; scrollNext = '.send-btn'; render(); },
+  { class: `opt${builder.targetId === m.id ? ' chosen' : ''}${far ? ' out-of-reach' : ''}`, 'aria-pressed': String(builder.targetId === m.id), disabled: far });
+  if (!far) return pick;
+  if (builder.targetId === m.id) builder.targetId = null;
+  return h('div', { class: 'far-target' }, pick,
+    btn(`🏃 Move toward ${m.name} (1 action)${r.then ? '' : ', still not close enough after'}`, () => {
+      send({ type: 'fight-move', crawlerId: c.id, col: r.moveTo.col, row: r.moveTo.row }).then(() => play('ping'), () => {});
+    }, { class: 'small move-toward', disabled: c.actions < 1 }));
+}
+
 function aimText(m, c) {
   const at = (view.encounter?.attacks || []).filter((a) => a.attackerId === m.id).map((a) => (a.targetId === `c:${c.id}` ? 'you' : a.target));
   return at.length ? `⚔️ went for ${[...new Set(at)].join(', ')}` : '';
 }
 
 function sendBtn(ready, make) {
-  return btn(view.encounter ? 'Send to GM ➜ (1 action)' : 'Send to GM ➜', () => {
+  const atk = builder.kind === 'attack' && builder.targetId ? mine().attacks.find((a) => a.index === builder.attack) : null;
+  const stepIn = atk && reachFor(mine(), atk, builder.targetId)?.how === 'step';
+  return btn(view.encounter ? `${stepIn ? 'Step in and attack' : 'Send to GM'} ➜ (1 action)` : 'Send to GM ➜', () => {
     const action = make();
     send({ type: 'submit', crawlerId: mine().id, action }).then(() => { builder = { kind: null, attack: null, itemId: null, targetId: null, text: '', roll: '' }; play('ping'); }, () => {});
   }, { class: 'primary send-btn', disabled: !ready, style: { minHeight: '56px', fontSize: '1.2rem' } });

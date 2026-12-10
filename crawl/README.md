@@ -400,6 +400,24 @@ table and every phone show the current step.
 5. **Clean up.** Dying crawlers tick down, damage-over-time effects are flagged for the GM, and
    actions reset.
 
+**Distances** follow the book (Rules for Survival, and each attack's own entry), measured on the
+battle map (5 ft a cell):
+
+- An attack reaches as far as its `range`: melee is the next space (5 ft) unless it says more (a
+  spear's 10 ft reach, a bow's 100 ft, a spell's line of sight). A punch can't land from 45 ft.
+- Every action comes with a 10 ft **Step**, so a crawler 10 ft from a mob steps in and swings for
+  one action. Farther than that, they **🏃 Move** first: a Move Action (1 action) covers their Move
+  plus a Step (20 + 10 ft).
+- Nobody walks through enemies. Allies can be passed but not stood on.
+- A mob gets one Move and one other action a round, so it closes up to 40 ft (its Move, the Move's
+  Step and the Step with its attack) and only swings at someone in reach. Autopilot walks mobs in
+  this way; the GM's declare is refused when the target is too far ("Move it first").
+- On the phone, each attack says how far it reaches, and each target says how far away it is: "in
+  reach", "you'll step in to swing", or "too far" with a **🏃 Move toward it (1 action)** button.
+  The Map tab shades how far one Move goes. AI companions walk up to a mob before they swing.
+- Not modelled yet: the range of thrown items and potions on allies, and reach being blocked by
+  someone standing in between.
+
 **Ambush** (Scene tab, 🗡️) starts with a surprise step: each crawler gets one action before the
 mobs declare.
 
@@ -458,7 +476,8 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
     "stats": { "str": { "enhanced": 6, "unenhanced": 6, "mod": 3 }, "int": …, "con": …, "dex": …, "cha": … },
     "health": { "max": 20, "boxes": 10 }, "evade": 2, "armor": 0,
     "move": 20, "step": 10, "aiFavor": 1, "size": "Medium (4)", "mana": { "max": 2 },
-    "attacks": [{ "name": "Maul", "rank": 3, "statMod": 3, "damage": "1d10+3", "effects": "Two-handed" }],
+    "attacks": [{ "name": "Maul", "rank": 3, "statMod": 3, "damage": "1d10+3", "effects": "Two-handed" },
+                { "name": "Bow", "range": 100, "rank": 2, "statMod": 2, "damage": "1d8+2" }],   // range: feet, or "sight"; melee (5 ft) if left out
     "inventory": [{ "itemId": "maul", "qty": 1, "equipped": true }],
     "skills": [{ "name": "Climbing", "rank": 2, "stat": "str", "type": "Unopposed", "notes": "" }],   // no stat = passive
     "notes": [{ "title": "Loose end", "text": "…" }]
@@ -466,7 +485,10 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
   "items": [{ "id", "name", "kind": "weapon|armor|consumable|misc", "icon": "🔨", "equippable": true, "usable": false, "rarity": "", "text", "use": { "healSlots": 2 } }],
   "monsters": [{ "id", "name", "short", "portrait", "description", "gmNotes", "level", "health": { "max": 16, "boxes": 4 }, "evade": 12, "dr": 1,
     "resist": ["fire"], "immune": [], "vulnerable": [],
-    "attacks": [{ "name": "Ram", "difficulty": 12, "damage": "1d6+2", "type": "blunt", "area": false, "effects": "" }], "boss": { "title": "Floor Boss", "intro": "…" } }],
+    "move": 20, "step": 10,   // feet; default 20 and 10
+    "attacks": [{ "name": "Ram", "difficulty": 12, "damage": "1d6+2", "type": "blunt", "area": false, "effects": "" },
+                { "name": "Barrel", "difficulty": 14, "damage": "2d8", "range": 60, "blast": 20, "area": true }],   // blast: feet around the first target
+    "boss": { "title": "Floor Boss", "intro": "…" } }],
   "npcs": [{ "id", "name", "portrait", "description", "lines": ["…"], "gmNotes": "…" }],
   "scenes": [{ "id", "title", "subtitle", "image", "map", "readAloud": ["…"], "gmNotes": ["…"], "npcs": ["npc-id"],
     "grid": { "type": "hex|square", "cols": 30, "width": 1920, "height": 1080, "feet": 5, "board": "shared-name",
@@ -605,7 +627,8 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 - **Phones (Map tab):** the map zoomed around your own token. Tap a cell (or drag your token) to move.
   - **Exploring** (no fight running), a move is a *request*: the TV and the GM's board show a faded
     token with a dotted line to where you want to go, and the GM taps ✓ OK (or "OK all") or ✗ No.
-  - **In a fight**, you move straight away; the GM can still move anyone back.
+  - **In a fight**, a move is a Move Action: it happens straight away in the crawlers' step, costs 1
+    action, and goes as far as Move + Step (shaded), around enemies. The GM can still move anyone.
   - The GM's "Approve every move" switch makes phones ask in fights too.
 - Moves are straight-line steps; walls and difficult terrain are the GM's call.
 - Scenes whose grids share a `board` name share token positions (e.g. Scene 5's field becomes Scene
@@ -641,6 +664,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
 | `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log and sends it. With `--tunnel`, the join-link door, the tunnel and the polled message log. |
 | `src/narrator.js`, `src/narration.js` | The narrator: speaking (browser) and the pure parts (sentence pieces, choosing a voice; tested). |
+| `src/range.js` | Distances in a fight by the book: reach, Step, Move, who blocks whom, and what it takes to hit a target (pure, tested). |
 | `src/relaylog.js`, `src/nightlog.js`, `src/logfetch.js` | The website's debug log: sealed pieces and their keys (pure, tested), the GM console's collector, and `logs.mjs fetch`. |
 | `src/log.js`, `src/logcore.js`, `src/logship.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), sending to the private repo's `crawl-logs` branch (tested), and the reader. |
 | `gm.js`, `tv.js`, `table.js`, `play.js`, `home.js` | One per screen. |

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { validatePack, indexPack } from '../src/pack.js';
 import { createGame, reduce } from '../src/state.js';
 import { sceneGuide, fightGuide, readAloudPlan } from '../src/guide.js';
+import { closeQuarters, beside } from './close-quarters.js';
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
@@ -74,13 +75,14 @@ test('outside a fight there is no fight guide', () => {
 });
 
 test('declare step: names the mobs still to declare, then says go on', () => {
-  let s = run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' });
+  let s = closeQuarters(run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }), idx);
   let g = fightGuide(s, idx);
   assert.equal(g.phase, 'declare');
   assert.equal(g.ready, false);
   assert.match(texts(g), /Pretzel Goblin 1, Pretzel Goblin 2 and Pretzel Goblin 3/);
   assert.match(texts(g), /one Move and one attack/);
   const ids = Object.keys(s.encounter.monsters);
+  for (const id of ids) s = beside(s, idx, id, 'rosa'); // all three crowd Rosa
   s = run(s, ...ids.map((id) => ({ type: 'declare', attackerId: id, attack: 0, targetIds: ['c:rosa'] })));
   g = fightGuide(s, idx);
   assert.equal(g.ready, true);
@@ -88,9 +90,10 @@ test('declare step: names the mobs still to declare, then says go on', () => {
 });
 
 test('react and resolve steps wait for Evades and damage', () => {
-  let s = run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' });
-  const [m1] = Object.keys(s.encounter.monsters);
-  s = run(s, { type: 'declare', attackerId: m1, attack: 0, targetIds: ['c:rosa', 'c:theo'] }, { type: 'phase-next' });
+  let s = closeQuarters(run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }), idx);
+  const [m1, m2] = Object.keys(s.encounter.monsters);
+  s = beside(beside(s, idx, m1, 'rosa'), idx, m2, 'theo');
+  s = run(s, { type: 'declare', attackerId: m1, attack: 0, targetIds: ['c:rosa'] }, { type: 'declare', attackerId: m2, attack: 0, targetIds: ['c:theo'] }, { type: 'phase-next' });
   let g = fightGuide(s, idx);
   assert.equal(g.phase, 'react');
   assert.equal(g.ready, false);
@@ -136,7 +139,7 @@ test('a Boss is reminded it acts once per crawler', () => {
 });
 
 test('the adventure’s prompts fire on the first kill (naming the killer) and from a round on', () => {
-  let s = run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' });
+  let s = closeQuarters(run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }), idx);
   assert.ok(!/First goblin down/.test(texts(fightGuide(s, idx))));
   const [m1] = Object.keys(s.encounter.monsters);
   // Rosa hits and kills goblin 1: to-hit roll → damage roll → apply
@@ -191,7 +194,7 @@ test('crawlers with no phone are in the fight: the GM is told, and autopilot pla
 });
 
 test('a prompt that needs the killer says "whoever did it" when the damage was typed in by hand', () => {
-  let s = run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' });
+  let s = closeQuarters(run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }), idx);
   const [m1] = Object.keys(s.encounter.monsters);
   s = run(s, { type: 'hp', targetId: m1, delta: -999 });
   const first = fightGuide(s, idx).items.find((x) => /First goblin down/.test(x.text));

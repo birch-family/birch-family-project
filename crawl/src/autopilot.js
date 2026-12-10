@@ -21,6 +21,7 @@ import { sceneGuide, fightGuide, nextSceneId, readAloudPlan } from './guide.js';
 import { degreeOf, isSuccess, difficultyFor, phaseName } from './rules.js';
 import { parseDice, rollDice, hasD20, withMod, secureRandomInt } from './dice.js';
 import { gridOf, distance, neighbors } from './board.js';
+import { attackRange, inRange, feetBetween, mobReachFt, sidesFor, reachable, approach } from './range.js';
 import { STAT_NAMES } from './pack.js';
 import { readyState, restDecision, nudgeDue, ANSWER_GRACE_MS } from './group.js';
 import { roundRecap, fightRecap, momentCard } from './recap.js';
@@ -252,12 +253,29 @@ function fightMove(state, idx, { t0, wait, timed, rng, busy, act, hold, waits, p
         // an attack with perRound is used at most that often; a boss's plain attacks once in all
         const usable = def.attacks.map((a, i) => i).filter((i) => (def.attacks[i].perRound ? used(i) < def.attacks[i].perRound : !def.boss || regularUsed < 1));
         if (!usable.length) continue;
-        const ai = usable[rng(usable.length) - 1];
-        const atk = def.attacks[ai];
-        const targets = chooseTargets(state, idx, m, mine.map((a) => a.targetId), rng);
-        if (!targets.length) continue;
-        const targetIds = atk.area ? targets.all : [targets[0]];
-        return act({ type: 'declare', attackerId: m.id, attack: ai, targetIds, adv: null }, PACE.land, `${m.name}: ${atk.name} → ${targetIds.map((t) => name(t.slice(2))).join(', ')}`);
+        const map = fightMap(state, idx);
+        if (!map || !map.board[m.id]) {
+          // no battle map: no distances, every mob can swing
+          const ai = usable[rng(usable.length) - 1];
+          const atk = def.attacks[ai];
+          const targets = chooseTargets(state, idx, m, mine.map((a) => a.targetId), rng);
+          if (!targets.length) continue;
+          const targetIds = atk.area ? targets.all : [targets[0]];
+          return act({ type: 'declare', attackerId: m.id, attack: ai, targetIds, adv: null }, PACE.land, `${m.name}: ${atk.name} → ${targetIds.map((t) => name(t.slice(2))).join(', ')}`);
+        }
+        // On the map (the book's distances, range.js): it moves up (once a round) and swings only
+        // if it ends up in range. An attack that can reach someone this round first.
+        const plan = mobPlan(state, idx, map, m, def, usable, mine.map((a) => a.targetId), rng);
+        if (!plan) continue;
+        const acts = [];
+        if (plan.move) acts.push({ type: 'mob-move', attackerId: m.id, col: plan.move.col, row: plan.move.row, toward: plan.targetId });
+        if (plan.inRange) {
+          const atk = def.attacks[plan.attack];
+          const targetIds = atk.area ? plan.area : [plan.targetId];
+          acts.push({ type: 'declare', attackerId: m.id, attack: plan.attack, targetIds, adv: null });
+          return act(acts, PACE.land, `${m.name}: ${plan.move ? 'closes in, ' : ''}${atk.name} → ${targetIds.map((t) => name(t.slice(2))).join(', ')}`);
+        }
+        if (acts.length) return act(acts, PACE.land, `${m.name} closes in on ${name(plan.targetId.slice(2))} (${plan.left} ft to go)`);
       }
       return act({ type: 'phase-next' }, PACE.step, 'Every mob has its attack');
     }
@@ -307,16 +325,72 @@ function fightMove(state, idx, { t0, wait, timed, rng, busy, act, hold, waits, p
   }
 }
 
+/** The fight's battle map, for distances: { g, board, gone } or null. */
+function fightMap(state, idx) {
+  const enc = state.encounter;
+  const g = gridOf(idx.scenes.get(enc?.sceneId));
+  if (!g) return null;
+  const board = state.board?.[boardKey(idx, enc.sceneId)];
+  if (!board) return null;
+  return { g, board, gone: new Set(Object.values(enc.monsters).filter((m) => m.down).map((m) => m.id)) };
+}
+
+/**
+ * A mob's turn on the map: which attack, at whom, and where it moves first. Prefers an attack that
+ * reaches someone this round (after its move, if it hasn't moved yet); otherwise it closes in on
+ * its target with its longest-reaching attack. Null when it has moved and still can't reach anyone.
+ * Returns { attack, targetId, move: cell|null, inRange, left (ft still to go), area: [targetIds] }.
+ */
+export function mobPlan(state, idx, map, m, def, usable, already = [], rng = secureRandomInt) {
+  const enc = state.encounter;
+  const { g, board } = map;
+  const from = board[m.id];
+  const canMove = enc.moved?.[m.id] !== enc.round;
+  const budget = canMove ? mobReachFt(def) : 0;
+  const sides = sidesFor(board, m.id, map.gone);
+  const spots = [...reachable(g, from, budget, sides).values()];
+  const live = Object.entries(state.crawlers).filter(([, c]) => !c.absent && c.hp > 0).map(([cid]) => crawlerTarget(cid)).filter((t) => board[t]);
+  // a target this attack reaches this round, and the least movement to do it
+  const reachWith = (ai, tid) => {
+    const atk = def.attacks[ai];
+    if (atk.area && !atk.blast) return { cell: from, ft: 0 };
+    const reach = attackRange(atk);
+    let best = null;
+    for (const x of spots) if (inRange(g, x.cell, board[tid], reach) && (!best || x.ft < best.ft)) best = x;
+    return best;
+  };
+  const options = [];
+  for (const ai of usable) for (const tid of live) { const at = reachWith(ai, tid); if (at) options.push({ ai, tid, at }); }
+  if (options.length) {
+    // who: chooseTargets' order (marked, spread out, closest) among those it can reach
+    const picked = chooseTargets(state, idx, m, already, rng, new Set(options.map((o) => o.tid)));
+    const tid = picked[0] || options[0].tid;
+    const mineOpts = options.filter((o) => o.tid === tid);
+    const o = mineOpts[rng(mineOpts.length) - 1] || mineOpts[0];
+    const atk = def.attacks[o.ai];
+    const area = atk.area ? (atk.blast ? live.filter((t) => inRange(g, board[tid], board[t], Number(atk.blast))) : live) : [tid];
+    return { attack: o.ai, targetId: tid, move: o.at.ft ? o.at.cell : null, inRange: true, left: 0, area };
+  }
+  if (!canMove || !live.length) return null;
+  // nobody in reach this round: close in on its target with its longest reach
+  const ai = usable.reduce((a, b) => (attackRange(def.attacks[b]) > attackRange(def.attacks[a]) ? b : a));
+  const tid = chooseTargets(state, idx, m, already, rng)[0];
+  if (!tid || !board[tid]) return null;
+  const go = approach(g, from, board[tid], attackRange(def.attacks[ai]), budget, sides);
+  if (!go.ft) return null;
+  return { attack: ai, targetId: tid, move: go.cell, inRange: false, left: Math.max(0, feetBetween(g, go.cell, board[tid]) - attackRange(def.attacks[ai])), area: [] };
+}
+
 /**
  * Who a mob goes after (players and companions alike): anyone carrying an effect with a
  * fightWarning first (the "every mob goes after them" kind), then someone no mob has picked yet
  * this round, then the closest crawler on the board, someone it hasn't targeted yet this
  * round if it acts more than once, at random among equals. `.all` is every crawler it could hit.
  */
-export function chooseTargets(state, idx, m, already = [], rng = secureRandomInt) {
+export function chooseTargets(state, idx, m, already = [], rng = secureRandomInt, only = null) {
   const enc = state.encounter;
-  // anyone in the fight, companions included: they're in it too
-  let pool = presentOf(state).filter(([, c]) => c.hp > 0);
+  // anyone in the fight, companions included: they're in it too (`only`: those it can reach)
+  let pool = presentOf(state).filter(([cid, c]) => c.hp > 0 && (!only || only.has(crawlerTarget(cid))));
   const all = pool.map(([cid]) => crawlerTarget(cid));
   const marked = pool.filter(([, c]) => c.effects.some((e) => idx.effects.get(e.effectId)?.fightWarning));
   if (marked.length) pool = marked;
