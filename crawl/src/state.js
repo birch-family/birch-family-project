@@ -14,6 +14,7 @@ import { gridOf, inBounds, cellKey, placeMany, tokenScale, nearestFree, stepTowa
 import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER, encounterSize } from './rules.js';
 import { voters, readyState, restPace, clockWarnings, REST_VOTE_MS, REST_COOLDOWN_MS } from './group.js';
 import { STORY_KINDS } from './recap.js';
+import { newLines, appendSaid } from './transcript.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
 export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'pass', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move', 'continue', 'answer',
@@ -59,6 +60,8 @@ export function createGame(pack, { sheets = 'default' } = {}) {
     queue: [],
     rolls: [],
     feed: [],
+    // what's been said, in order, for the phones' Chat tab (transcript.js)
+    said: [],
     timer: null,
     log: [],
     // Battle-map tokens per scene: board[sceneId][tokenId] = { col, row }. Token ids: "c:<crawler>",
@@ -101,6 +104,16 @@ export function createGame(pack, { sheets = 'default' } = {}) {
 }
 
 /** The key a scene's tokens are kept under: its grid's "board" name, or the scene id. */
+/**
+ * Can a loot box be opened in this scene? Only in a saferoom (a scene marked `saferoom: true`).
+ * A pack that marks no saferoom at all doesn't use the rule: boxes open anywhere.
+ */
+export function lootOpensHere(idx, sceneId) {
+  const scenes = [...idx.scenes.values()];
+  if (!scenes.some((x) => x.saferoom === true)) return true;
+  return idx.scenes.get(sceneId)?.saferoom === true;
+}
+
 export function boardKey(idx, sceneId) {
   return idx.scenes.get(sceneId)?.grid?.board || sceneId;
 }
@@ -208,6 +221,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
   s.takeovers ??= {};
   s.veteran ??= null;
   s.chat ??= [];
+  s.said ??= [];
   if (by !== 'gm') {
     s.lastPlayerAt = now;
     // doing anything from a phone means you're back
@@ -807,6 +821,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const c = live(action.crawlerId);
         const i = c.pendingLoot.findIndex((x) => x.id === action.pendingId);
         if (i < 0) return fail('that box is already open');
+        // the rules: a loot box only opens in a saferoom. The GM can still open one anywhere.
+        if (by !== 'gm' && !lootOpensHere(idx, s.sceneId)) return fail('Loot boxes only open in a saferoom. Hang on to it until you reach one.');
         const box = idx.lootBoxes.get(c.pendingLoot[i].lootBoxId);
         c.pendingLoot.splice(i, 1);
         const items = (box?.items || []).map((x) => ({ itemId: x.itemId, qty: x.qty ?? 1, name: itemName(x.itemId), rarity: idx.items.get(x.itemId)?.rarity || '' }));
@@ -1496,6 +1512,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
   pruneRolls();
   s.rev += 1;
   s.changedAt = now;
+  s.said = appendSaid(s.said, newLines(prev, s), s.rev, now);
   return { state: s, fx };
 
   // -- helpers that need the working copy

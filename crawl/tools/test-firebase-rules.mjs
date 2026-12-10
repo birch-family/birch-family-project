@@ -61,5 +61,22 @@ await expect('after the hour a player can’t read the game', 'no', call(null, '
 await expect('after the hour a player can’t send a move', 'no', call(null, 'POST', `rooms/${room}/up`, { c: 'sealed' }));
 await expect('after the hour the room can’t carry new state', 'no', call('gm2', 'PUT', `rooms/${room}/pub/view`, { c: 'x' }));
 await expect('the GM deletes the room', 'ok', call('gm1', 'DELETE', `rooms/${room}`));
+// the night's debug log: sealed pieces under a box named from the GM key (relaylog.js)
+const box = 'b'.repeat(24);
+await expect('nobody lists the log boxes', 'no', call(null, 'GET', 'logs'));
+await expect('a stranger can’t leave a log', 'no', call('stranger', 'POST', `logs/${box}`, { c: 'sealed' }));
+await expect('nobody without an account can leave a log', 'no', call(null, 'POST', `logs/${box}`, { c: 'sealed' }));
+await expect('a short box name is refused', 'no', call('gm1', 'POST', 'logs/short', { c: 'sealed' }));
+await expect('the GM leaves a piece of the log', 'ok', call('gm1', 'PUT', `logs/${box}/p1`, { c: 'sealed' }));
+await expect('the GM leaves another (the app’s way)', 'ok', call('gm1', 'POST', `logs/${box}`, { c: 'sealed' }));
+await expect('a log piece needs its text', 'no', call('gm1', 'PUT', `logs/${box}/p2`, { other: 1 }));
+await expect('a log piece can’t be overwritten', 'no', call('gm1', 'PUT', `logs/${box}/p1`, { c: 'forged' }));
+await expect('a stranger can’t overwrite a piece', 'no', call('stranger', 'PUT', `logs/${box}/p1`, { c: 'forged' }));
+await expect('whoever knows the box reads it (it’s sealed)', 'ok', call(null, 'GET', `logs/${box}`));
+await expect('nobody replaces the whole box', 'no', call(null, 'PUT', `logs/${box}`, { x: { c: 'junk' } }));
+await expect('whoever knows the box clears a piece', 'ok', call(null, 'DELETE', `logs/${box}/p1`));
+await expect('the GM leaves a third', 'ok', call('gm1', 'PUT', `logs/${box}/p3`, { c: 'sealed' }));
+await expect('fetch clears what it took (the app’s way, even one already gone)', 'ok', call(null, 'PATCH', `logs/${box}`, { p3: null, p1: null }));
+await expect('clearing can’t sneak a piece in', 'no', call(null, 'PATCH', `logs/${box}`, { p9: { c: 'junk' } }));
 console.log(fails ? `\n${fails} rule check(s) failed` : '\nAll rule checks passed');
 process.exit(fails ? 1 : 0);

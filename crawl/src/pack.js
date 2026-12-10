@@ -291,6 +291,7 @@ export function validatePack(pack) {
     if (s.tips !== undefined && (!Array.isArray(s.tips) || s.tips.some((t) => !t?.text))) errors.push(`${w}: tips must be a list of { title, text }`);
     if (s.next && !idx.scenes.has(s.next)) errors.push(`${w}: next names unknown scene "${s.next}"`);
     if (s.auto !== undefined && (!s.auto || typeof s.auto !== 'object' || Object.keys(s.auto).some((k) => k !== 'skip'))) errors.push(`${w}: scene auto can only be { skip: true } (autopilot passes over the scene)`);
+    if (s.saferoom !== undefined && typeof s.saferoom !== 'boolean') errors.push(`${w}: saferoom is true or false`);
     if (s.rest !== undefined) {
       // { allow: 'safe'|'risky'|'no', chance, ambush: encounter id, say, npc, line }
       const r = s.rest;

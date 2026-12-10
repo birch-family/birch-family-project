@@ -6,15 +6,19 @@
 // Playwright). Start the emulators first (see test-firebase-rules.mjs), then:
 //
 //   node crawl/tools/test-cloud.mjs [--shots <dir>]
+//
+// It also checks the night's debug log: every screen's entries reach the GM console, are left on the
+// relay sealed when the night ends, and come home with the fetch that `node crawl/logs.mjs fetch` runs.
 
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { join, extname, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { sealContent } from '../seal.mjs';
+import { fetchRelayLogs } from '../src/logfetch.js';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
@@ -117,8 +121,12 @@ try {
   const words = [pack.title, ...pack.crawlers.map((c) => c.name), ...pack.scenes.map((s) => s.title)].filter((w) => w && w.length > 3);
   check('nothing on the relay is readable', words.every((w) => !dump.includes(w)), `${dump.length} bytes, ${words.length} words looked for`);
 
-  // 6. the GM ends the night: every screen says so, and the link opens nothing
+  // 6. the GM ends the night: every screen says so, the link opens nothing, and the log is saved
+  await phone1.evaluate(() => import('./src/log.js').then((m) => m.logBug('e2e: something looked off')));
+  await gm.waitForTimeout(4000); // the screens' log batches go up every couple of seconds
   await gm.click('text=End game night');
+  await gm.waitForSelector('text=log is saved', { timeout: 20000 });
+  check('ending the night saves the log', true);
   await phone2.waitForSelector('text=Game night is over', { timeout: 15000 });
   check('a phone says the night is over', true);
   await tv.waitForSelector('text=Game night is over', { timeout: 15000 });
@@ -127,6 +135,19 @@ try {
   await late.waitForSelector('text=Game night is over', { timeout: 15000 });
   check('the old QR link opens nothing', !/pick/.test(await late.innerHTML('body')));
   check('the room is gone from the relay', (await admin('GET', 'rooms')) === null);
+  // 7. the log on the relay is sealed; fetch brings it home with the GM key, then clears it
+  const logDump = JSON.stringify(await admin('GET', 'logs'));
+  check('the log is on the relay', logDump.length > 100, `${logDump.length} bytes`);
+  check('nothing in it is readable', !/something looked off|page-load|phone1/.test(logDump) && words.every((w) => !logDump.includes(w)));
+  const logDir = join(tmp, 'logs');
+  const got = await fetchRelayLogs({ gmKey, logDir, db: DB, ns: NS });
+  const lines = got.files.flatMap((f) => readFileSync(join(logDir, f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)));
+  const pages = new Set(lines.map((e) => e.page));
+  check('fetch opens the night’s log', got.lines > 10 && got.files.every((f) => /-web\.jsonl$/.test(f)), got.message);
+  check('it has every screen’s entries', ['gm', 'play', 'tv'].every((p) => pages.has(p)), [...pages].join(','));
+  check('a phone’s 🐞 is in it', lines.some((e) => e.lvl === 'bug' && /looked off/.test(e.note)));
+  check('the GM’s game snapshots are whole', lines.some((e) => e.ev === 'snapshot' && e.state?.crawlers));
+  check('fetch clears the relay', (await admin('GET', 'logs')) === null);
   check('no page errors', !errors.length, errors.slice(0, 5).join(' | '));
 } catch (e) {
   console.log('errors so far:', errors);

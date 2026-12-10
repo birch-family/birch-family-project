@@ -98,10 +98,11 @@ that only ever carries sealed messages.
 - **Start game night** (GM console → Setup) opens a room for **one hour**. Its QR code carries a
   new random secret after the `#`: the secret names the room and seals every message, so the relay
   only sees noise, and the rules (`firebase-rules.json`) lock the room for everyone when the hour is
-  up. **➕ One more hour** extends it (up to six hours ahead); **⏹ End game night** deletes it, and
+  up. **➕ One more hour** extends it (up to six hours ahead); **⏹ End game night** deletes it (and saves the night’s log), and
   every screen says the night is over. After that, the old QR code opens nothing.
 - Phones get the players' key inside the sealed game state and decrypt the pictures in memory.
-  Clips are decrypted only on the GM's Mac. On the website the debug log stays in each browser.
+  Clips are decrypted only on the GM's Mac. On the website the debug log collects on the GM console
+  and is left on the relay, sealed (see **Logs and bug reports**).
 
 **Setting up the relay (once).** In the Firebase console of a Spark (free) project: turn on
 Authentication → Anonymous; create a Realtime Database (locked mode) and paste
@@ -230,6 +231,13 @@ the GM window open (it does the work), switch autopilot on, and the table takes 
   tablet at the top, and under each phone's header (in red when it's on you: "Your move: 2
   actions", "You're being attacked! Evade or take it.", "Read the card, then tap Ready"). Tap it on a
   phone to jump to the right tab.
+- **💬 Chat** (a phone tab, with or without autopilot) keeps everything said tonight, newest at the bottom like a messaging
+  app: what the NPCs say, the veteran and the players following it, the story cards (and the
+  story a roll unlocks), System and GM messages. Two people talking at once, or a card that went by
+  while you rolled: scroll back up and read it. It follows new lines while you're at the bottom;
+  scrolled up, it stays put and offers **↓ New messages**. A dot on the tab means something new was
+  said. The phone keeps its own copy (300 lines; a reload keeps it), and your 🏆 achievements are
+  at the top of the tab (`src/transcript.js`).
 - **Rewards** that go to "whoever did it" are worked out from the fight (the killing blow, who was hit
   by what) or from an earlier card (who got hurt, the best roll). When it can't tell, it asks the phones.
 - **Fights:** it declares the mobs' attacks (one each a round; a Boss swings once and also uses each
@@ -309,6 +317,24 @@ console's **Setup** tab shows when it last sent, with **📤 Send the log now**.
 built without touching the content repo's checkout, so it never commits to `main`, never stages your
 own edits and never conflicts. If a push fails (no internet, GitHub wants a login), the server says
 so and tries again later. `--no-send` (or `CRAWL_SEND_LOGS=0`) keeps the logs on the Mac only.
+
+**On the website** there's no server, so the GM console keeps the night's log instead. The phones,
+TV and table send their entries up through the room (sealed like every other message). The console
+gathers them with its own and leaves them on the relay at `logs/<box>`, every 5 minutes, when
+you press **📤 Save the log now** (Setup tab), and when you press **⏹ End game night**. Each piece is
+sealed with a key made from the GM key, under a box name made from it too, so Firebase only ever
+holds noise, and nobody without the GM key can find it. To bring them home:
+
+```sh
+node crawl/logs.mjs fetch    # open them with the GM key in <content>/crawl-keys.json, write them to
+                             # <content>/logs/crawl-<date>_<time>-web.jsonl, clear them off the relay,
+                             # and push them to crawl-logs like `send` (--no-send: just fetch)
+```
+
+A Claude session that has the private content repo can run the same command, so "check the logs"
+works right after you end the night. The relay's rules (`firebase-rules.json`) let only a listed GM
+leave a piece, and anyone holding the box name read or clear one. Paste the rules into the Firebase
+console again after updating, or every save says the relay said no.
 
 What's logged, on purpose:
 
@@ -458,6 +484,7 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
       "roll": { "skill": "Perception", "stat": "int", "difficulty": 12 }, "find": "what they found", "miss": "…",
       "give": [{ "itemId": "…", "qty": "2d6" }], "loot": "loot-box-id", "refill": "mana" }],
     // any veteran line can be { "crawler-id": "…", "*": "…" } to suit whoever the veteran is; "{name}" is its name
+    "saferoom": true,
     "rest": { "allow": "safe|risky|no", "chance": 0.5, "ambush": "encounter-id", "say": "…", "npc": "npc-id", "line": "…" },
     "nudges": [{ "when": "quiet|wander|rest|any", "title": "🧭 It’s obvious that…", "text": "…", "npc": "npc-id", "line": "…" }],
     "tips": [{ "title": "GM Tip: …", "text": "…" }] }],
@@ -478,6 +505,10 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
   clean up; any left when the fight ends go with it. (Dying has its own clock.)
 - `short` on a monster: the name its numbered copies get in a fight ("Goblin 3" instead of a long
   name repeated six times).
+- `saferoom`: `true` marks a scene that takes place in a saferoom. Loot boxes only open there: on
+  a phone, a box waits locked (🔒) everywhere else, and the GM console's button becomes "Open
+  anyway" (with a confirm). A pack that marks no scene as a saferoom doesn't use the rule, so its
+  boxes open anywhere.
 - `rest`: what happens when the players ask to rest in this scene. `safe` rests go through after
   the vote (and the GM's OK if there is a GM); `risky` ones roll `chance` for the `ambush` fight;
   `no` refuses with `say` (or the NPC's `line`). Leave it out and a rest is `risky` with a 25%
@@ -596,6 +627,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/advice.js` | The phone's hints: is this attack worth an Evade (in words; the Difficulty stays hidden), and which heal to suggest when hurt. Pure; tested. |
 | `src/companions.js` | Companions: what a crawler nobody picked does on its turn (heal, attack, Evade) and following the players on the map. Pure; tested. |
 | `src/veteran.js` | The 🎓 veteran companion: the lines it says and the leads it beckons the party to before a scene's steps, and the secrets it finds if nobody does. Pure; tested. |
+| `src/transcript.js` | What's been said at the table, for the phones' 💬 Chat tab: worked out after every change by comparing the game before and after, plus the phone's own longer copy. Pure; tested. |
 | `src/ui.js` | Small DOM helpers and the shared health bar. |
 | `src/awake.js` | Keeps every screen on while the game is open (Screen Wake Lock, or a silent looping video where there's none). |
 | `src/board.js` | Battle-map grid maths: hex/square cells, pixel ↔ cell, distance, free cells. Pure, tested. |
@@ -609,6 +641,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
 | `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log and sends it. With `--tunnel`, the join-link door, the tunnel and the polled message log. |
 | `src/narrator.js`, `src/narration.js` | The narrator: speaking (browser) and the pure parts (sentence pieces, choosing a voice; tested). |
+| `src/relaylog.js`, `src/nightlog.js`, `src/logfetch.js` | The website's debug log: sealed pieces and their keys (pure, tested), the GM console's collector, and `logs.mjs fetch`. |
 | `src/log.js`, `src/logcore.js`, `src/logship.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), sending to the private repo's `crawl-logs` branch (tested), and the reader. |
 | `gm.js`, `tv.js`, `table.js`, `play.js`, `home.js` | One per screen. |
 | `vendor/qrcode.mjs` | QR encoder (Kazuhiko Arase, MIT). |

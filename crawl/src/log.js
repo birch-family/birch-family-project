@@ -1,6 +1,8 @@
 // The debug log for this screen. Every page (GM, TV, table, phones) writes short entries here;
 // in party mode they're sent in small batches to crawl/server.mjs, which appends them to one log
 // file per game night on the GM's Mac (in the private content folder, never this public repo).
+// On the website (MODE 'cloud') they go to a sink instead (setLogSink): the other screens send
+// them up through the room to the GM console, which keeps the night's log (nightlog.js).
 // `node crawl/logs.mjs` reads them back; see crawl/README.md "Logs and bug reports".
 //
 // What gets logged, on purpose:
@@ -22,6 +24,7 @@ let dev = '';
 const ring = [];
 let queue = [];
 let timer = null;
+let sink = null; // website: (entries) => Promise, set once the screen is connected
 const cap = createRateCap({ max: 150, windowMs: 10_000 });
 
 function deviceTag() {
@@ -31,8 +34,16 @@ function deviceTag() {
   } catch { return ''; }
 }
 
+const keepForLater = (entries) => { queue = [...entries, ...queue].slice(-RING); };
+
 function post(entries, beacon = false) {
-  if (MODE !== 'party' || !entries.length) return;
+  if (!entries.length) return;
+  if (MODE === 'cloud') {
+    // not connected yet, or the send failed: keep them for the next try, oldest dropped first
+    if (!sink) { keepForLater(entries); return Promise.resolve(); }
+    return Promise.resolve().then(() => sink(entries)).catch(() => keepForLater(entries));
+  }
+  if (MODE !== 'party') return;
   const body = JSON.stringify({ entries });
   if (beacon && navigator.sendBeacon) {
     navigator.sendBeacon('/api/log', new Blob([body], { type: 'application/json' }));
@@ -52,7 +63,7 @@ function flush(beacon = false) {
   if (dropped) queue.push(makeEntry({ page, dev, lvl: 'warn', ev: 'log-flood', data: { dropped }, now: new Date() }));
   const batch = queue;
   queue = [];
-  post(batch, beacon);
+  return post(batch, beacon);
 }
 
 /**
@@ -65,7 +76,7 @@ export function log(ev, data = {}, lvl = 'info', { raw = false } = {}) {
   const entry = makeEntry({ page, dev, lvl, ev, data, now: new Date(), raw });
   ring.push(raw ? { ...entry, state: '(snapshot: see the log file)' } : entry);
   if (ring.length > RING) ring.shift();
-  if (MODE !== 'party') return;
+  if (MODE !== 'party' && MODE !== 'cloud') return;
   queue.push(entry);
   if (lvl === 'error' || lvl === 'bug' || queue.length >= BATCH_MAX) flush();
   else if (!timer) timer = setTimeout(flush, BATCH_MS);
@@ -78,6 +89,15 @@ export const logError = (ev, data) => log(ev, data, 'error');
 export function logBug(note, data = {}) {
   log('bug', { note: String(note || '').slice(0, 1000), url: location.pathname + location.hash.replace(/key=[\w-]+/, 'key=…'), ...data }, 'bug');
 }
+
+/** Website: where this screen's entries go from now on (and those that waited for it). */
+export function setLogSink(fn) {
+  sink = fn;
+  if (sink && queue.length && !timer) timer = setTimeout(flush, BATCH_MS);
+}
+
+/** Send what's waiting now (before game night ends). Resolves once it's handed over. */
+export const flushLog = () => Promise.resolve(flush());
 
 /** The last few hundred entries from this screen (also on window.crawlLog). */
 export const recentLog = () => ring.slice();

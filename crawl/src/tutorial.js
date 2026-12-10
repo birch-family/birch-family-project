@@ -75,7 +75,7 @@ export function tourSteps(ctx = {}) {
     {
       id: 'tabs', title: '📑 Your five tabs', spot: '#tabs', look: 'phone',
       body: [
-        'Along the bottom: ⚔️ Turn, 📋 Sheet, 🎒 Gear and 🏆 Feed' + (ctx.hasMap ? ', plus 🗺️ Map when there’s a battle map.' : '.'),
+        'Along the bottom: ⚔️ Turn, 📋 Sheet, 🎒 Gear and 💬 Chat' + (ctx.hasMap ? ', plus 🗺️ Map when there’s a battle map.' : '.'),
         'A red dot on a tab means something there needs you. On most phones it buzzes too.',
       ],
     },
@@ -174,8 +174,8 @@ export function tourSteps(ctx = {}) {
       ],
     },
     {
-      id: 'feed', title: '🏆 Feed', tab: 'feed', look: 'phone',
-      body: ['Your achievements, and the System’s messages, in case you missed one on the TV.'],
+      id: 'feed', title: '💬 Chat', tab: 'feed', look: 'phone',
+      body: ['Everything said tonight, newest at the bottom: the characters, the System, the story cards and your party. Missed something? Scroll back up.', 'Your 🏆 achievements are at the top.'],
     },
     {
       id: 'cheat', title: '🧭 Where to look, when',

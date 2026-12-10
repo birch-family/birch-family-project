@@ -8,6 +8,10 @@
 //   node crawl/logs.mjs send            push the logs to the PRIVATE content repo's crawl-logs branch,
 //                                        so they can be read to fix what went wrong (the server also
 //                                        does this by itself; see src/logship.js)
+//   node crawl/logs.mjs fetch           a game night on the WEBSITE: bring its log home from the relay
+//                                        (sealed there by the GM console; opened with the GM key in
+//                                        <content>/crawl-keys.json), then send it like `send`.
+//                                        --no-send just fetches. --db/--ns: Firebase's emulator, for tests.
 //
 // Options: --content <folder> (default ../rpg-gamemaster), --logs <folder> (if the server used one).
 // Logs hold names and details from the private adventure, so they only ever go to the private repo:
@@ -16,7 +20,9 @@
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { logDirFor } from './src/server-core.js';
+import { logDirFor, isInside } from './src/server-core.js';
+import { fetchRelayLogs } from './src/logfetch.js';
+import { FIREBASE } from './src/cloud-config.js';
 import { shipLogs, LOG_BRANCH } from './src/logship.js';
 
 const appDir = dirname(fileURLToPath(import.meta.url));
@@ -117,8 +123,25 @@ async function send() {
   if (r.failed) process.exitCode = 1;
 }
 
+async function fetchLogs() {
+  if (isInside(LOG_DIR, repoRoot)) { console.log(`The log folder ${LOG_DIR} is inside the public app repo. Use --content with the private content folder.`); process.exitCode = 1; return; }
+  let gm = '';
+  try { gm = JSON.parse(readFileSync(join(CONTENT, 'crawl-keys.json'), 'utf8')).gm || ''; } catch { /* below */ }
+  if (!gm) { console.log(`No GM key in ${join(CONTENT, 'crawl-keys.json')} (crawl/seal.mjs makes it).`); process.exitCode = 1; return; }
+  try {
+    const r = await fetchRelayLogs({ gmKey: gm, logDir: LOG_DIR, db: arg('db', FIREBASE.databaseURL), ns: arg('ns', '') });
+    console.log(r.message);
+  } catch (e) {
+    console.log(`Couldn't fetch the logs: ${e.message}`);
+    process.exitCode = 1;
+    return;
+  }
+  if (!args.includes('--no-send')) await send();
+}
+
 if (command === 'list') list();
 else if (command === 'show') show(words[1]);
 else if (command === 'bugs') bugs(words[1]);
 else if (command === 'send') send();
-else { console.log('Usage: node crawl/logs.mjs [list | show [file] | bugs [file] | send]'); process.exitCode = 1; }
+else if (command === 'fetch') fetchLogs();
+else { console.log('Usage: node crawl/logs.mjs [list | show [file] | bugs [file] | send | fetch]'); process.exitCode = 1; }

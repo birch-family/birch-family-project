@@ -8,6 +8,15 @@
         ".write": false
       }
     },
+    "logs": {
+      "$box": {
+        ".read": "$box.length >= 20 && $box.length <= 64",
+        "$id": {
+          ".write": "$box.length >= 20 && $box.length <= 64 && ((!data.exists() && auth != null && root.child('gms').child(auth.uid).val() === true) || !newData.exists())",
+          ".validate": "newData.hasChildren(['c']) && newData.child('c').isString() && newData.child('c').val().length < 5000000"
+        }
+      }
+    },
     "rooms": {
       "$room": {
         ".write": "auth != null && data.exists() && data.child('meta/gm').val() === auth.uid",

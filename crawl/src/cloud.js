@@ -5,6 +5,8 @@
 //                                    rooms/<id>/pub/view  the game state, sealed (GM writes, all read)
 //                                    rooms/<id>/pub/ev/…  short messages: effects, narration (GM → all)
 //                                    rooms/<id>/up/…      players' moves (anyone in → GM only)
+//                                    logs/<box>/…          the night's debug log, sealed with a
+//                                                          key from the GM key (relaylog.js)
 // The room's id and the key that seals its messages both come from the night's secret, which only
 // travels in the QR code. When the hour is up the rules lock the room; "End" deletes it.
 
@@ -12,7 +14,8 @@ import { createRelay, relayChanges } from './relay.js';
 import { nightKeys, sealMessage, openMessage, newKey } from './seal.js';
 import { relayConfig, nightSecret, forgetNight } from './cloud-config.js';
 import { loadPictures, SEALED } from './vault.js';
-import { log } from './log.js';
+import { log, setLogSink } from './log.js';
+import { chunkEntries } from './relaylog.js';
 
 const HOUR = 3600e3;
 const MAX = 6 * HOUR; // the rules' limit
@@ -53,6 +56,12 @@ function joinNight({ role, me, receive, setStatus, noteSend }) {
     }
   };
   ready.then((k) => {
+    // this screen's debug log goes up to the GM console, which keeps the night's log. Never logged
+    // itself (that would loop); a failed send keeps the entries for the next try.
+    setLogSink(async (entries) => {
+      if (over) return;
+      for (const part of chunkEntries(entries)) await relay.post(`rooms/${k.room}/up`, { c: await sealMessage(k.msgKey, { type: 'log', entries: part }) });
+    });
     relay.listen(`rooms/${k.room}/pub`, {
       onEvent: (kind, { path, data }) => {
         for (const ch of relayChanges(kind, path, data)) {
@@ -178,6 +187,11 @@ function hostNight({ receive, setStatus }) {
   }
 
   const api = {
+    /** Leave a sealed piece of the night's log on the relay, at logs/<box> (nightlog.js). */
+    async keepLog(box, c) {
+      await relay.signIn();
+      return relay.post(`logs/${box}`, { c });
+    },
     /** Tell the relay the GM's Firebase web key (from the sealed GM list). */
     setApiKey: (k) => relay.setApiKey(k),
     onChange: (f) => { listeners.add(f); return () => listeners.delete(f); },

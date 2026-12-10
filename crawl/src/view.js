@@ -2,7 +2,7 @@
 // publicView(state) after every change; it never contains GM notes, read-aloud text, monster
 // stats, Difficulties or anything the players haven't been shown yet. Pure: no DOM.
 
-import { describeTarget, toHitExpr, evadeExpr, effectPenalty, boardKey } from './state.js';
+import { describeTarget, toHitExpr, evadeExpr, effectPenalty, boardKey, lootOpensHere } from './state.js';
 import { STAT_KEYS } from './pack.js';
 import { PHASES, phaseName, degreeName, isSuccess } from './rules.js';
 import { hasD20 } from './dice.js';
@@ -167,6 +167,7 @@ export function publicView(state, idx, pack) {
     tiers: idx.tiers,
     clock: { floor: state.clock.floor, hoursLeft: state.clock.hoursLeft, dayHours: rules.dayHours },
     scene: scene ? { id: scene.id, title: scene.title, subtitle: scene.subtitle || '', image: scene.image || '', map: scene.map || '' } : null,
+    lootOpens: lootOpensHere(idx, state.sceneId),
     tv: state.tv,
     board,
     table: {
@@ -199,10 +200,13 @@ export function publicView(state, idx, pack) {
         window: r.window,
         intervening: !!r.intervening,
       })),
-    feed: state.feed.slice(-10),
-    // the veteran companion (veteran.js) and the party chat it talks in
+    // the veteran companion (veteran.js)
     veteran: publicVeteran(state, idx),
-    chat: (state.chat || []).slice(-12).map((m) => ({ id: m.id, t: m.t, from: m.from, name: m.from ? idx.crawlers.get(m.from)?.name ?? '' : '', portrait: m.from ? idx.crawlers.get(m.from)?.portrait ?? '' : '', text: m.text, tone: m.tone })),
+    // what's been said, for the phones' Chat tab (transcript.js): who said it, with their picture
+    said: (state.said || []).slice(-40).map((e) => {
+      const def = e.kind === 'npc' ? idx.npcs.get(e.who) : e.who ? idx.crawlers.get(e.who) : null;
+      return { ...e, name: def?.name ?? '', portrait: def?.portrait ?? '' };
+    }),
     // Autopilot (never its handoff notes: those are for the GM) and the card it puts up.
     autopilot: { on: !!state.autopilot?.on, deadlines: playerDeadlines(state) },
     prompt: publicPrompt(state, idx),

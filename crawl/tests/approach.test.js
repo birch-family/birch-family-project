@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { indexPack, validatePack } from '../src/pack.js';
 import { createGame, reduce, boardKey } from '../src/state.js';
-import { nextMove, approachGap } from '../src/autopilot.js';
-import { gridOf, distance, stepToward, besideNearest, cellKey } from '../src/board.js';
+import { nextMove, approachGap, repeatCount, REPEAT_LIMIT } from '../src/autopilot.js';
+import { gridOf, distance, stepToward, besideNearest, cellKey, neighbors as neighborsOf } from '../src/board.js';
 
 const demo = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 
@@ -101,6 +101,44 @@ test('autopilot: the NPC walks all the way up before the conversation starts', (
   assert.ok(appears >= 0 && walks >= 5 && talks > appears, seen.join(' | '));
   assert.ok(seen.slice(appears, talks).some((w) => /is with the party/.test(w)), 'arrives before talking');
   assert.equal(approachGap(t.s, t.idx, 'food-court', 'gary'), 1);
+});
+
+test('autopilot: a long walk up is progress, not a loop (the GM console’s repeat guard lets it finish)', () => {
+  // the bug: every step was the same move, so a walk of more than a few cells read as "Autopilot got stuck"
+  const t = setup();
+  t.run([{ type: 'set-scene', sceneId: 'food-court' }, { type: 'tv', mode: 'scene' }, { type: 'autopilot', on: true }]);
+  let now = 2000;
+  let guard = null;
+  let walks = 0;
+  for (let i = 0; i < 40 && t.s.table.mode !== 'npc'; i += 1) {
+    const m = nextMove(t.s, t.idx, { now, voice: false });
+    if (!m?.acts) break;
+    now = Math.max(now, m.at);
+    guard = repeatCount(guard, m);
+    assert.ok(guard.n <= REPEAT_LIMIT, `stuck on: ${m.why}`);
+    if (/walks up/.test(m.why)) walks += 1;
+    t.run(m.acts, now);
+  }
+  assert.ok(walks > REPEAT_LIMIT, `a walk longer than the guard's limit (${walks} steps)`);
+  assert.equal(t.s.table.mode, 'npc', 'Gary got there and is talking');
+  // a walk that can't get any closer is still caught: wall the party in so there's no cell beside them
+  const u = setup();
+  u.run([{ type: 'set-scene', sceneId: 'food-court' }, { type: 'tv', mode: 'scene' }, { type: 'npc-walk', npcId: 'gary' }, { type: 'autopilot', on: true }]);
+  while (approachGap(u.s, u.idx, 'food-court', 'gary') > 2) u.run({ type: 'npc-walk', npcId: 'gary' });
+  // two cells off: fill every free cell beside the party with props, so Gary can't get any nearer
+  const g = gridOf(u.idx.scenes.get('food-court'));
+  const board = u.s.board[boardKey(u.idx, 'food-court')];
+  const busy = new Set(Object.values(board).map(cellKey));
+  const party = Object.entries(board).filter(([k]) => k.startsWith('c:')).map(([, c]) => c);
+  for (const c of party) for (const n of neighborsOf(g, c)) if (!busy.has(cellKey(n))) { board[`x:${cellKey(n)}`] = n; busy.add(cellKey(n)); }
+  let blocked = null;
+  for (let i = 0; i < REPEAT_LIMIT + 1; i += 1) {
+    const m = nextMove(u.s, u.idx, { now: 5000 + i * 1000, voice: false });
+    assert.match(m.why, /walks up/);
+    blocked = repeatCount(blocked, m);
+    u.run(m.acts, 5000 + i * 1000);
+  }
+  assert.ok(blocked.n > REPEAT_LIMIT, 'no progress: the same move, so the guard hands over');
 });
 
 test('autopilot: if a player walks over first, the conversation starts there', () => {

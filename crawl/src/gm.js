@@ -3,7 +3,7 @@
 
 import { connect, serverInfo, gmKey, sendLogsNow, MODE } from './net.js';
 import { validatePack, indexPack, applySheetSet, sheetSetsOf, DEFAULT_SHEETS, STAT_KEYS, STAT_NAMES } from './pack.js';
-import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION } from './state.js';
+import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION, lootOpensHere } from './state.js';
 import { publicView } from './view.js';
 import { createBoardView } from './boardview.js';
 import { gridOf, distance } from './board.js';
@@ -16,13 +16,14 @@ import { SEALED, openGmList, openSealedJson, loadPictures, loadClips } from './v
 import { gmSealKey, forgetGmSealKey, relayConfig } from './cloud-config.js';
 import { unlock, play, setSound } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
-import { startLog, log, logError, logBug } from './log.js';
+import { startLog, log, logError, logBug, setLogSink, flushLog } from './log.js';
+import { createNightLog } from './nightlog.js';
 import { summarizeChange } from './logcore.js';
 import { createNarrator } from './narrator.js';
 import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor, matchAudioStem } from './narration.js';
 import { lineStem } from './voices.js';
 import { sceneGuide, fightGuide, readAloudPlan } from './guide.js';
-import { nextMove, handoffNote, rollRequest, WAIT_CHOICES, approachGap } from './autopilot.js';
+import { nextMove, handoffNote, rollRequest, WAIT_CHOICES, approachGap, repeatCount, REPEAT_LIMIT } from './autopilot.js';
 import { vetLine, VET_HELLO } from './veteran.js';
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
 
@@ -61,6 +62,13 @@ const night = net.night || null;
 let nightProblem = null; // { text, uid? } from the last Start
 let nightBusy = false;
 night?.onChange(() => { broadcastView(); renderAll(); });
+// website: the night's debug log (this console's and every screen's) is kept here and left on the
+// relay, sealed with a key from the GM key, every few minutes and when game night ends (nightlog.js)
+const nightLog = night ? createNightLog({ night, gmKey: gmSealKey(), onChange: () => { if (ui.tab === 'setup') renderPane(); } }) : null;
+if (nightLog) {
+  setLogSink((entries) => nightLog.add(entries));
+  window.addEventListener('pagehide', () => { flushLog().then(() => nightLog.save()); });
+}
 if (night) setInterval(() => { renderTop(); if (ui.tab === 'setup') renderPane(); }, 30000);
 
 // ------------------------------------------------------------------ loading
@@ -211,6 +219,7 @@ function broadcastView() {
 }
 
 function onMessage(msg) {
+  if (msg?.type === 'log') { if (Array.isArray(msg.entries)) nightLog?.add(msg.entries, { fromScreen: true }); return; }
   if (!msg || !state) return;
   if (msg.type === 'hello') broadcastView();
   else if (msg.type === 'bug') {
@@ -939,7 +948,10 @@ function crawlersTab() {
           const it = idx.items.get(s.itemId);
           return h('div', { class: 'row small' }, h('span', null, `${it?.icon || '•'} ${it?.name || s.itemId} ×${s.qty}${s.equipped ? ' (equipped)' : ''}`), h('span', { class: 'spacer' }), btn('−1', () => dispatch({ type: 'remove-item', crawlerId: def.id, itemId: s.itemId }), { class: 'ghost', 'aria-label': `Take one ${it?.name}` }));
         }),
-        c.pendingLoot.map((p) => h('div', { class: 'row small' }, `🎁 ${idx.lootBoxes.get(p.lootBoxId)?.name} (unopened)`, btn('Open for them', () => dispatch({ type: 'open-loot', crawlerId: def.id, pendingId: p.id }), { class: 'ghost' }))),
+        c.pendingLoot.map((p) => h('div', { class: 'row small' }, `🎁 ${idx.lootBoxes.get(p.lootBoxId)?.name} (unopened)`, lootOpensHere(idx, state.sceneId)
+          ? btn('Open for them', () => dispatch({ type: 'open-loot', crawlerId: def.id, pendingId: p.id }), { class: 'ghost' })
+          // the rules keep boxes shut outside a saferoom; the GM may still bend them
+          : btn('Open anyway', () => confirm('Loot boxes only open in a saferoom, and this scene isn’t one. Open it anyway?') && dispatch({ type: 'open-loot', crawlerId: def.id, pendingId: p.id }), { class: 'ghost', title: 'Not a saferoom' }))),
         h('div', { class: 'row', style: { marginTop: '6px' } }, itemSel, btn('Give', () => dispatch({ type: 'give-item', crawlerId: def.id, itemId: itemSel.value }))),
       ),
       h('div', { class: 'row' },
@@ -1180,6 +1192,33 @@ function minutesLeft(at) {
   return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
 }
 
+/** End tonight's room, then leave the night's log on the relay so it can be fetched right away. */
+async function endNight() {
+  try { await night.end(); } finally {
+    await flushLog();
+    const r = await nightLog.save();
+    toast(r.sent ? '📤 Game night is over. Its log is saved, sealed, ready to fetch.' : `Game night is over. The log didn’t save: ${r.message}`);
+  }
+}
+
+/** Website: where the night's log is, and a button to leave it on the relay now. */
+function nightLogCard() {
+  const st = nightLog.status();
+  const l = st.last;
+  const when = l ? new Date(l.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  const status = !l ? 'It’s saved every 5 minutes and when you end game night.'
+    : l.failed ? `Last try at ${when} didn’t save: ${l.message}`
+    : `Last saved at ${when}. ${l.message}`;
+  return h('section', { class: 'card' },
+    h('h3', null, '📤 Game log'),
+    h('p', { class: 'muted small' }, 'Every screen’s log comes to this console. It’s left on the relay sealed with the GM key, so only the private adventure’s keys open it (node crawl/logs.mjs fetch). ', status),
+    btn(st.saving ? 'Saving…' : '📤 Save the log now', async () => {
+      await flushLog();
+      const r = await nightLog.save();
+      toast(r.sent ? '📤 Log saved, sealed.' : r.message);
+    }, { disabled: st.saving }));
+}
+
 /** Website mode: start tonight's room (an hour), add time, end it. The QR code is the way in. */
 function nightCard() {
   const n = night.status();
@@ -1216,13 +1255,13 @@ function nightCard() {
     problem,
     h('div', { class: 'row' },
       btn('➕ One more hour', doing(() => night.extend()), { disabled: nightBusy || n.expires - Date.now() > 5 * 3600e3 }),
-      btn('⏹ End game night', doing(() => night.end()), { class: 'ghost', disabled: nightBusy })),
+      btn('⏹ End game night', doing(endNight), { class: 'ghost', disabled: nightBusy })),
   );
 }
 
 function setupTab() {
   const out = [];
-  if (night) out.push(nightCard());
+  if (night) out.push(nightCard(), nightLogCard());
   if (MODE === 'party' && info) {
     out.push(h('section', { class: 'card' },
       h('h3', null, '📶 Party mode'),
@@ -1547,9 +1586,8 @@ function autopilotTick() {
   const due = m.at === null ? null : m.at - Date.now();
   if (due === null || due > 0) { paintAutopilot(); if (due !== null) autopilotSoon(Math.min(due, 1000)); return; }
   // the same move again and again means it isn't getting anywhere: hand over rather than loop
-  const sig = JSON.stringify([m.acts, m.narrate]);
-  apSame = sig === apSame.sig ? { sig, n: apSame.n + 1 } : { sig, n: 1 };
-  if (apSame.n > 4) { autopilotOff(`Autopilot got stuck (${m.why}).`); return; }
+  apSame = repeatCount(apSame, m);
+  if (apSame.n > REPEAT_LIMIT) { autopilotOff(`Autopilot got stuck (${m.why}).`); return; }
   log('autopilot', { why: m.why, acts: (m.acts || []).map((a) => a.type), narrate: !!m.narrate });
   if (m.narrate) doNow({ narrate: m.narrate.paras }, idx.scenes.get(m.narrate.sceneId));
   for (const a of m.acts || []) {
