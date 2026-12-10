@@ -2,7 +2,7 @@
 // publicView(state) after every change; it never contains GM notes, read-aloud text, monster
 // stats, Difficulties or anything the players haven't been shown yet. Pure: no DOM.
 
-import { describeTarget, toHitExpr, evadeExpr, effectPenalty, boardKey } from './state.js';
+import { describeTarget, toHitExpr, evadeExpr, effectPenalty, boardKey, lootOpensHere } from './state.js';
 import { STAT_KEYS } from './pack.js';
 import { PHASES, phaseName, degreeName, isSuccess } from './rules.js';
 import { hasD20 } from './dice.js';
@@ -167,6 +167,7 @@ export function publicView(state, idx, pack) {
     tiers: idx.tiers,
     clock: { floor: state.clock.floor, hoursLeft: state.clock.hoursLeft, dayHours: rules.dayHours },
     scene: scene ? { id: scene.id, title: scene.title, subtitle: scene.subtitle || '', image: scene.image || '', map: scene.map || '' } : null,
+    lootOpens: lootOpensHere(idx, state.sceneId),
     tv: state.tv,
     board,
     table: {

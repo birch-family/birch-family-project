@@ -614,7 +614,8 @@ const kv = (k, v) => h('div', null, h('small', null, k), h('b', null, String(v ?
 // ---------------- gear
 function gearTab(c) {
   return [
-    c.pendingLoot.map((p) => btn([h('span', { class: 'box-ico', 'aria-hidden': 'true' }, '🎁'), h('span', null, h('b', null, p.name), h('div', { class: 'small' }, 'Tap to open! Everyone will see.'))], () => { unlock(); send({ type: 'open-loot', crawlerId: c.id, pendingId: p.id }).catch(() => {}); }, { class: 'loot-pending', style: { '--tier': view.tiers?.[p.tier]?.color } })),
+    // the rules: a loot box only opens in a saferoom (view.lootOpens), so elsewhere it waits, locked
+    c.pendingLoot.map((p) => btn([h('span', { class: 'box-ico', 'aria-hidden': 'true' }, view.lootOpens ? '🎁' : '🔒'), h('span', null, h('b', null, p.name), h('div', { class: 'small' }, view.lootOpens ? 'Tap to open! Everyone will see.' : 'Loot boxes only open in a saferoom. It’ll keep until then.'))], () => { unlock(); send({ type: 'open-loot', crawlerId: c.id, pendingId: p.id }).catch(() => {}); }, { class: 'loot-pending', disabled: !view.lootOpens, style: { '--tier': view.tiers?.[p.tier]?.color } })),
     h('div', { class: 'card' }, h('h3', { class: 'display' }, `Inventory (${c.inventory.length})`),
       c.inventory.length ? c.inventory.map((it) => h('div', { class: 'inv-item' },
         h('span', { class: 'ico', 'aria-hidden': 'true' }, it.icon || '•'),

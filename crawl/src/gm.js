@@ -3,7 +3,7 @@
 
 import { connect, serverInfo, gmKey, sendLogsNow, MODE } from './net.js';
 import { validatePack, indexPack, applySheetSet, sheetSetsOf, DEFAULT_SHEETS, STAT_KEYS, STAT_NAMES } from './pack.js';
-import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION } from './state.js';
+import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION, lootOpensHere } from './state.js';
 import { publicView } from './view.js';
 import { createBoardView } from './boardview.js';
 import { gridOf, distance } from './board.js';
@@ -939,7 +939,10 @@ function crawlersTab() {
           const it = idx.items.get(s.itemId);
           return h('div', { class: 'row small' }, h('span', null, `${it?.icon || '•'} ${it?.name || s.itemId} ×${s.qty}${s.equipped ? ' (equipped)' : ''}`), h('span', { class: 'spacer' }), btn('−1', () => dispatch({ type: 'remove-item', crawlerId: def.id, itemId: s.itemId }), { class: 'ghost', 'aria-label': `Take one ${it?.name}` }));
         }),
-        c.pendingLoot.map((p) => h('div', { class: 'row small' }, `🎁 ${idx.lootBoxes.get(p.lootBoxId)?.name} (unopened)`, btn('Open for them', () => dispatch({ type: 'open-loot', crawlerId: def.id, pendingId: p.id }), { class: 'ghost' }))),
+        c.pendingLoot.map((p) => h('div', { class: 'row small' }, `🎁 ${idx.lootBoxes.get(p.lootBoxId)?.name} (unopened)`, lootOpensHere(idx, state.sceneId)
+          ? btn('Open for them', () => dispatch({ type: 'open-loot', crawlerId: def.id, pendingId: p.id }), { class: 'ghost' })
+          // the rules keep boxes shut outside a saferoom; the GM may still bend them
+          : btn('Open anyway', () => confirm('Loot boxes only open in a saferoom, and this scene isn’t one. Open it anyway?') && dispatch({ type: 'open-loot', crawlerId: def.id, pendingId: p.id }), { class: 'ghost', title: 'Not a saferoom' }))),
         h('div', { class: 'row', style: { marginTop: '6px' } }, itemSel, btn('Give', () => dispatch({ type: 'give-item', crawlerId: def.id, itemId: itemSel.value }))),
       ),
       h('div', { class: 'row' },

@@ -465,6 +465,7 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
       "roll": { "skill": "Perception", "stat": "int", "difficulty": 12 }, "find": "what they found", "miss": "…",
       "give": [{ "itemId": "…", "qty": "2d6" }], "loot": "loot-box-id", "refill": "mana" }],
     // any veteran line can be { "crawler-id": "…", "*": "…" } to suit whoever the veteran is; "{name}" is its name
+    "saferoom": true,
     "rest": { "allow": "safe|risky|no", "chance": 0.5, "ambush": "encounter-id", "say": "…", "npc": "npc-id", "line": "…" },
     "nudges": [{ "when": "quiet|wander|rest|any", "title": "🧭 It’s obvious that…", "text": "…", "npc": "npc-id", "line": "…" }],
     "tips": [{ "title": "GM Tip: …", "text": "…" }] }],
@@ -485,6 +486,10 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
   clean up; any left when the fight ends go with it. (Dying has its own clock.)
 - `short` on a monster: the name its numbered copies get in a fight ("Goblin 3" instead of a long
   name repeated six times).
+- `saferoom`: `true` marks a scene that takes place in a saferoom. Loot boxes only open there: on
+  a phone, a box waits locked (🔒) everywhere else, and the GM console's button becomes "Open
+  anyway" (with a confirm). A pack that marks no scene as a saferoom doesn't use the rule, so its
+  boxes open anywhere.
 - `rest`: what happens when the players ask to rest in this scene. `safe` rests go through after
   the vote (and the GM's OK if there is a GM); `risky` ones roll `chance` for the `ambush` fight;
   `no` refuses with `say` (or the NPC's `line`). Leave it out and a rest is `risky` with a 25%

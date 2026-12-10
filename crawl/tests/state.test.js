@@ -342,6 +342,34 @@ test('loot boxes wait on the phone until the player opens them', () => {
   assert.ok(reduce(s, idx, { type: 'open-loot', crawlerId: 'theo', pendingId: box.id, by: 'p1' }).error, 'can’t open twice');
 });
 
+test('loot boxes only open in a saferoom, when the pack marks one', () => {
+  // a pack with a saferoom: the second scene. The game starts in the first, out in the open.
+  const p2 = structuredClone(pack);
+  p2.scenes[1].saferoom = true;
+  assert.deepEqual(validatePack(p2).errors, []);
+  const idx2 = indexPack(p2);
+  const go = (st, a) => reduce(st, idx2, a, 1000);
+  let s = createGame(p2);
+  s = go(s, { type: 'claim', crawlerId: 'theo', by: 'p1' }).state;
+  s = go(s, { type: 'give-loot', crawlerId: 'theo', lootBoxId: 'gold-boss' }).state;
+  const box = s.crawlers.theo.pendingLoot[0];
+  assert.equal(publicView(s, idx2, p2).lootOpens, false, 'the phone shows it locked');
+  const no = go(s, { type: 'open-loot', crawlerId: 'theo', pendingId: box.id, by: 'p1' });
+  assert.match(no.error, /saferoom/);
+  // the GM can still bend the rule
+  assert.equal(go(s, { type: 'open-loot', crawlerId: 'theo', pendingId: box.id, by: 'gm' }).error, undefined);
+  // in the saferoom it opens
+  s = go(s, { type: 'set-scene', sceneId: p2.scenes[1].id }).state;
+  assert.equal(s.sceneId, p2.scenes[1].id);
+  assert.equal(publicView(s, idx2, p2).lootOpens, true);
+  const yes = go(s, { type: 'open-loot', crawlerId: 'theo', pendingId: box.id, by: 'p1' });
+  assert.equal(yes.error, undefined);
+  assert.equal(yes.state.crawlers.theo.pendingLoot.length, 0);
+  // a pack that marks no saferoom opens boxes anywhere (the demo above), and the flag must be true/false
+  p2.scenes[0].saferoom = 'yes';
+  assert.ok(validatePack(p2).errors.some((e) => /saferoom is true or false/.test(e)));
+});
+
 test('using an item can consume it', () => {
   let s = createGame(pack);
   ({ state: s } = run(s, { type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'submit', crawlerId: 'rosa', action: { kind: 'item', itemId: 'smoothie' }, by: 'p1' }));
