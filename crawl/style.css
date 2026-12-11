@@ -384,9 +384,10 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .board-asks .bank-item { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .board-reach { fill: rgba(59, 232, 255, 0.16); stroke: rgba(59, 232, 255, 0.55); stroke-width: 2; pointer-events: none; }
 .board-target { fill: rgba(255, 210, 63, 0.35); stroke: #ffd23f; stroke-width: 4; pointer-events: none; }
+.board-exit { fill: rgba(125, 255, 150, 0.3); stroke: #8dffa8; stroke-width: 6; pointer-events: none; animation: hint-pulse 1.6s ease-in-out infinite; }
 .board-hint { fill: rgba(120, 220, 255, 0.32); stroke: #9fe6ff; stroke-width: 7; stroke-dasharray: 14 10; pointer-events: none; animation: hint-pulse 1.6s ease-in-out infinite; }
 @keyframes hint-pulse { 50% { stroke-opacity: 0.35; fill-opacity: 0.5; } }
-@media (prefers-reduced-motion: reduce) { .board-hint { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .board-hint, .board-exit { animation: none; } }
 .tv-title { min-width: 0; }
 .tv-title h1 { font-size: clamp(1.3rem, 2.1vw, 2.7rem); line-height: 1.05; text-transform: uppercase; color: #fff; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.6); }
 .tv-title p { font-size: clamp(0.85rem, 1.05vw, 1.35rem); color: var(--muted); margin: 0.3em 0 0; }

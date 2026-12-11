@@ -230,9 +230,10 @@ const render = scheduler(() => {
   arenaEl.hidden = !fight3d;
   if (fight3d) { arena.sync(view); arena.start(); } else if (arena?.running) { arena.stop(); show.reset(); arena.clear(); }
   const hint = view.veteran?.lead?.spot || null; // where the veteran is beckoning (it pulses)
-  if (big && view.board) boardView.update(view.board, scene.map, view.assetBase, { hint });
+  const exits = view.explore?.exits.flatMap((e) => e.cells) || null; // the way on glows
+  if (big && view.board) boardView.update(view.board, scene.map, view.assetBase, { hint, exits });
   miniEl.hidden = !st.minimap;
-  if (st.minimap) miniView.update(view.board, scene.map, view.assetBase, { hint });
+  if (st.minimap) miniView.update(view.board, scene.map, view.assetBase, { hint, exits });
   renderCast(st);
   preloadArt();
   titleEl.textContent = mode === 'lobby' ? view.packTitle : scene?.title || view.packTitle;

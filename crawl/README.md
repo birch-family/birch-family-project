@@ -293,6 +293,19 @@ the GM window open (it does the work), switch autopilot on, and the table takes 
 - **Icons:** every attack and skill gets one from its name (🗡️ swords, 🔨 clubs and fists, 🏹 bows,
   ✨⚡🔥 magic, 💣 explosives, 🥷 stealth, 🔍 searching…), on the phone's attack list, sheet and
   roll screen. An attack or skill with its own `"icon"` in the pack keeps it.
+- **Players pick first.** A fight's crawler step goes in passes of one action each: every player
+  picks (or taps ✓ I'm done this round) and their phone says "🔒 Your pick is locked in" until the
+  rest have picked; then the companions pick, and everything plays out quickest first (highest
+  DEX). The book lets the party act in any order, so DEX is the tiebreak. Then the next pass, for
+  whoever has an action left.
+- **Rewards come once.** Loot boxes given at the same moment (the killer's box and everyone else's)
+  go on one "🎁 Loot boxes for everyone" card that lists who got which, and an achievement shows on
+  its card only (the TV's pop-up just plays the sound).
+- **Exploring between scenes:** when a scene's map marks a way out (`grid.exits`), the end of the
+  scene (or its break) doesn't jump to the next one. An "Explore" card says where the door is, it
+  glows green on the TV and the Map tab, and the party is free to look around, heal, open loot and
+  propose a rest. The next scene starts when a player walks their token onto the door. This needs
+  someone on a phone; with nobody on one, autopilot goes straight on.
 - **Waiting:** by default there's **no time limit**: autopilot waits while the table talks it over
   and explores. A player taps **✓ I'm done this round** when they have actions left they don't want.
   The GM can set a limit on the **Setup** tab (1, 2 or 5 minutes); then the phone counts down and
@@ -539,7 +552,8 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
   "scenes": [{ "id", "title", "subtitle", "image", "map", "readAloud": ["…"], "gmNotes": ["…"], "npcs": ["npc-id"],
     "grid": { "type": "hex|square", "cols": 30, "width": 1920, "height": 1080, "feet": 5, "board": "shared-name",
       "party": [[3, 15], [4, 15]], "foes": [[18, 4]], "npcs": { "npc-id": [20, 9] },
-      "mask": ["##....##", "#......#"] },   // optional: the floor, one string per row, '#' = rock/wall/drop-off
+      "mask": ["##....##", "#......#"],   // optional: the floor, one string per row, '#' = rock/wall/drop-off
+      "exits": [{ "to": "scene-id", "label": "the saferoom door", "cells": [[23, 7], [23, 8]] }] },   // optional: walk out to move on (autopilot)
     "encounters": [{ "id", "label", "monsters": [{ "monsterId": "…", "count": 3 }, { "monsterId": "…", "perCrawler": 2 }],
       "guide": [{ "when": { "firstDown": true }, "text": "{killer} gets an achievement", "do": { "achievement": "id", "on": "killer" } }] }],
     "goal": "What this scene is for", "breakMinutes": 10, "next": "scene-id",   // next: null = the last scene
@@ -681,6 +695,9 @@ and the TV shows them all where they stand, like a board game everyone is lookin
   a cell nobody can stand on or cross) keeps every move on the floor: phones' Moves and their
   shaded reach, the GM's drags, mobs closing in, companions, NPC walks, start cells, and the TV
   arena's walks. Without a mask every cell is floor. Difficult terrain is still the GM's call.
+- **Ways out:** a grid's optional `exits` (`{ to, label, cells }`) mark doors. Under autopilot, once
+  the scene is over the party explores until a player's token stands on one of the `cells`, then
+  scene `to` starts. The cells glow green on the TV and the Map tab while exploring.
 - Scenes whose grids share a `board` name share token positions (e.g. Scene 5's field becomes Scene
   6's boss arena with everyone where they were). Positions are saved with the game.
 - `grid` must match how the map image was drawn: `cols` cells across `width` pixels (default

@@ -36,6 +36,7 @@ export function createBoardView(container, opts = {}) {
   const marks = el('path', { class: 'board-reach' }, svg);
   const target = el('path', { class: 'board-target' }, svg);
   const hint = el('path', { class: 'board-hint' }, svg); // where the veteran is beckoning
+  const exits = el('path', { class: 'board-exit' }, svg); // the way on, once the party is free to explore
   const ghosts = el('g', { class: 'board-ghosts' }, svg);
   const layer = el('g', { class: 'board-tokens' }, svg);
   container.append(svg);
@@ -139,6 +140,7 @@ export function createBoardView(container, opts = {}) {
     marks.setAttribute('d', reach);
     target.setAttribute('d', extra.target ? hexPath(grid, extra.target, 0.96) : '');
     hint.setAttribute('d', extra.hint ? hexPath(grid, extra.hint, 0.9) : '');
+    exits.setAttribute('d', (extra.exits || []).map((c) => hexPath(grid, c, 0.94)).join(''));
 
     const seen = new Set();
     for (const t of b.tokens) {

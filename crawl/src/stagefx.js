@@ -106,6 +106,8 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
     },
     achievement(f, done) {
       play('achievement');
+      // it has its own card on screen already (autopilot): the fanfare, not a second copy on top
+      if (f.carded) { done(); return; }
       const el = h('div', { class: 'fx-achievement', role: 'alert' },
         h('div', { class: 'kicker' }, '★ New achievement! ★'),
         h('h2', null, f.title),

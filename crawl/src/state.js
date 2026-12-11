@@ -71,6 +71,8 @@ export function createGame(pack, { sheets = 'default' } = {}) {
     board: {},
     // Moves a phone has asked for and the GM hasn't settled: proposals[crawlerId] = { col, row, sceneId }.
     proposals: {},
+    // the scene the party is free to explore (its story done) until someone walks out a door
+    exploring: null,
     // 'auto': phones ask the GM outside a fight and move straight away in one; 'always': phones always ask.
     moveApproval: 'auto',
     // The GM's checklist for each scene (guide.js): beats[sceneId] = indexes of the steps ticked off.
@@ -602,6 +604,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         s.sceneId = action.sceneId;
         s.proposals = {};
         s.wander = null;
+        s.exploring = null;
         // a scene with a battle map: the party walks onto it (the TV shows where everyone is)
         if (s.tv.mode !== 'lobby') placeTokens(s.sceneId, partyTokens(), (g) => g.party);
         // the last scene's NPC doesn't follow the party onto the table
@@ -610,6 +613,14 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (s.veteran) s.veteran.lead = null;
         log(`Scene: ${idx.scenes.get(action.sceneId).title}`);
         break;
+      case 'explore': {
+        // the scene's story is done: the party looks around until they walk out one of its doors
+        const g = sceneGrid(action.sceneId || s.sceneId);
+        if (!g?.exits?.length) return fail('this scene’s map has no way out marked');
+        s.exploring = action.sceneId || s.sceneId;
+        emit({ kind: 'explore', sceneId: s.exploring, exits: g.exits.map((e) => e.label) });
+        break;
+      }
       case 'tv':
         s.tv = { mode: action.mode };
         // off the lobby: the game starts, and the party stands on the scene's map (if it has one)
@@ -841,7 +852,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
           if (box) live(cid).pendingLoot.push({ id: id('l'), lootBoxId: box.id });
         }
         if (!names.length) return fail('pick at least one crawler');
-        emit({ kind: 'achievement', crawlerIds: action.crawlerIds, names, title: base.title, text: base.text || '', reward: base.reward || '' });
+        emit({ kind: 'achievement', crawlerIds: action.crawlerIds, names, title: base.title, text: base.text || '', reward: base.reward || '', ...(action.carded ? { carded: true } : {}) });
         log(`Achievement "${base.title}" → ${names.join(', ')}${Number(base.favor) > 0 ? ` (+${base.favor} AI Favor)` : ''}${base.lootBoxId ? ` (+ ${idx.lootBoxes.get(base.lootBoxId)?.name ?? 'a box'})` : ''}`);
         break;
       }
@@ -1284,6 +1295,9 @@ export function reduce(prev, idx, action, now = Date.now()) {
           if (!e) s.wander = { sceneId: s.sceneId, n: (s.wander?.sceneId === s.sceneId ? s.wander.n : 0) + 1 };
         } else return fail('unknown action');
         spendAction(cid, 'that');
+        // in a fight, this is their pick for the current pass (autopilot waits for every pick,
+        // then plays them out quickest first)
+        if (e) { e.picked ??= {}; e.picked[cid] = e.pass ?? 0; }
         s.queue.push({ id: id('q'), crawlerId: cid, action: a, summary, status: 'pending', at: now, inFight: !!e });
         emit({ kind: 'submitted', crawlerId: cid, name: def.name, summary });
         break;
@@ -1503,6 +1517,13 @@ export function reduce(prev, idx, action, now = Date.now()) {
         s.autopilot.wait = Math.round(w);
         s.autopilot.waitChosen = true;
         log(w ? `⏱ Autopilot waits ${Math.round(w / 60000) || 1} min for a player’s move` : '⏱ Autopilot waits as long as the players need');
+        break;
+      }
+      case 'next-pass': {
+        // autopilot: every pick of this pass has played out; whoever has an action left picks again
+        const e = enc();
+        if (!e) return fail('no fight running');
+        e.pass = (e.pass ?? 0) + 1;
         break;
       }
       case 'pass': {

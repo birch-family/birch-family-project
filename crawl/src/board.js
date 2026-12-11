@@ -9,6 +9,9 @@
 // A map can say where its floor is: `grid.mask` is one string per row, one character per cell,
 // '#' for a cell nobody can stand on or cross (rock, a wall, a drop-off), anything else for floor.
 // No mask: every cell is floor.
+//
+// `grid.exits` are its doors and ways out: [{ "to": "scene-id", "label": "the saferoom door",
+// "cells": [[col, row], …] }].
 
 const SQRT3 = Math.sqrt(3);
 
@@ -25,17 +28,21 @@ export function gridOf(scene) {
     const cell = width / cols;
     const r = cell / SQRT3;
     const rows = Math.max(1, Math.floor((height - r) / (1.5 * r)) + 1);
-    return withMask({ type: 'hex', cols, rows, width, height, cell, r, feet, party: cells(g.party), foes: cells(g.foes) }, g.mask);
+    return withMask({ type: 'hex', cols, rows, width, height, cell, r, feet, party: cells(g.party), foes: cells(g.foes), exits: exitsOf(g.exits) }, g.mask);
   }
   const cell = width / cols;
   const rows = Math.max(1, Math.floor(height / cell));
-  return withMask({ type: 'square', cols, rows, width, height, cell, r: cell / 2, feet, party: cells(g.party), foes: cells(g.foes) }, g.mask);
+  return withMask({ type: 'square', cols, rows, width, height, cell, r: cell / 2, feet, party: cells(g.party), foes: cells(g.foes), exits: exitsOf(g.exits) }, g.mask);
 }
 
 function withMask(g, mask) {
   if (Array.isArray(mask) && mask.length && mask.every((row) => typeof row === 'string') && mask.some((row) => row.includes('#'))) g.mask = mask;
   return g;
 }
+
+/** A map's ways out (`grid.exits`): [{ to: scene id, label, cells }]. Walking through one, once the
+ *  scene's story is done, takes the party on (autopilot). */
+const exitsOf = (list) => (Array.isArray(list) ? list.filter((e) => e && typeof e.to === 'string').map((e) => ({ to: e.to, label: String(e.label || 'the way out'), cells: cells(e.cells) })) : []);
 
 const cells = (list) => (Array.isArray(list) ? list.filter((p) => Array.isArray(p) && p.length === 2).map(([col, row]) => ({ col, row })) : []);
 

@@ -407,6 +407,17 @@ export function validatePack(pack) {
         if (s.grid.mask !== undefined && (!Array.isArray(s.grid.mask) || s.grid.mask.length !== g.rows || s.grid.mask.some((row) => typeof row !== 'string' || row.length !== g.cols))) {
           errors.push(`${w}: grid.mask must be ${g.rows} strings of ${g.cols} characters ('#' for rock)`);
         }
+        if (s.grid.exits !== undefined) {
+          if (!Array.isArray(s.grid.exits)) errors.push(`${w}: grid.exits must be a list of { to, label, cells }`);
+          else s.grid.exits.forEach((e, n) => {
+            const ew = `${w}: grid.exits[${n}]`;
+            if (!e || typeof e !== 'object') { errors.push(`${ew} must be { to, label, cells }`); return; }
+            if (!idx.scenes.has(e.to)) errors.push(`${ew}: unknown scene "${e.to}"`);
+            if (e.label !== undefined && typeof e.label !== 'string') errors.push(`${ew}: label must be text`);
+            if (!Array.isArray(e.cells) || !e.cells.length) errors.push(`${ew}: needs cells [[col, row], …]`);
+            else for (const c of e.cells) if (!Array.isArray(c) || !isOpen(g, { col: c[0], row: c[1] })) errors.push(`${ew}: cell ${JSON.stringify(c)} is off the board or rock`);
+          });
+        }
         const onRock = (p) => Array.isArray(p) && inBounds(g, { col: p[0], row: p[1] }) && !isOpen(g, { col: p[0], row: p[1] });
         if (s.grid.npcs !== undefined) {
           if (!s.grid.npcs || typeof s.grid.npcs !== 'object' || Array.isArray(s.grid.npcs)) errors.push(`${w}: grid.npcs must be { "npc-id": [col, row] }`);

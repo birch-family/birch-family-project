@@ -23,6 +23,14 @@ function nameOf(view, cid) {
 }
 
 /** Crawlers who still have actions this round (on the field and able). */
+/** Free to look around: where the way on is. */
+export function exploreText(ex) {
+  const e = ex.exits;
+  return e.length === 1
+    ? `Explore. When you’re ready, walk through ${e[0].label}${e[0].title ? ` (on to ${e[0].title})` : ''}`
+    : `Explore. When you’re ready, walk through ${names(e.map((x) => x.label))}`;
+}
+
 export function stillToAct(view) {
   return view.crawlers.filter((c) => !c.absent && !c.down && c.actions > 0);
 }
@@ -62,6 +70,7 @@ export function roomStatus(view) {
   if (vl) return vl.by ? { icon: '🔍', text: `${vl.by} is on it…`, hot: false } : { icon: '🎓', text: `${view.veteran.name} has spotted something: follow their lead (${vl.button})`, hot: false };
   const queued = (view.queue || []).filter((q) => q.status !== 'done');
   if (queued.length) return { icon: '⏳', text: `The GM is working out what ${names([...new Set(queued.map((q) => nameOf(view, q.crawlerId)))])} did`, hot: false };
+  if (view.explore) return { icon: '🚪', text: exploreText(view.explore), hot: false };
   return { icon: '🧭', text: 'Your call: talk it over, then say what you do on a phone (💬 Other)', hot: false };
 }
 
@@ -83,6 +92,9 @@ export function myStatus(view, c) {
     return { icon: '⏳', text: 'The System is working it out…', hot: false, tab: 'turn' };
   }
   if (enc && (enc.phase === 'act' || enc.phase === 'surprise')) {
+    // autopilot plays the picks once everyone's is in (quickest first)
+    const locked = view.autopilot?.on && (view.queue || []).some((q) => q.crawlerId === c.id && q.inFight && q.status === 'pending');
+    if (locked) return { icon: '🔒', text: 'Your pick is locked in. Once everyone has picked, the picks play out, quickest (DEX) first.', hot: false, tab: 'turn' };
     if (c.actions > 0) return { icon: '⚔️', text: `Your move: ${c.actions} action${c.actions === 1 ? '' : 's'}. Pick one below.`, hot: true, tab: 'turn' };
     const left = stillToAct(view).filter((x) => x.id !== c.id);
     return { icon: '⏳', text: left.length ? `Done for this round. Waiting on ${names(left.map((x) => x.name))}` : 'Done for this round', hot: false, tab: 'turn' };
@@ -92,5 +104,6 @@ export function myStatus(view, c) {
   const vl = view.veteran?.lead;
   if (vl && !vl.by) return { icon: '🎓', text: `${view.veteran.name} is beckoning: ${vl.button}?`, hot: false, tab: 'turn' };
   if (vl?.by) return { icon: '🔍', text: vl.byId === c.id ? 'You’re on it…' : `${vl.by} is on it…`, hot: false, tab: 'turn' };
+  if (view.explore) return { icon: '🚪', text: exploreText(view.explore), hot: false, tab: 'map' };
   return { icon: '🧭', text: 'Your call. Talk it over, then tell the GM what you do below.', hot: false, tab: 'turn' };
 }

@@ -27,6 +27,7 @@ import { readyState, restDecision, nudgeDue, ANSWER_GRACE_MS } from './group.js'
 import { roundRecap, fightRecap, momentCard } from './recap.js';
 import { companionAction, companionEvades, followMoves } from './companions.js';
 import { veteranMove } from './veteran.js';
+import { exploreText } from './voices.js';
 
 // How long autopilot waits on a player's move (Evade, a roll, their turn) before doing it for them.
 // 0 = no limit, the default: the game waits while the table talks it over and explores. The GM can
@@ -116,7 +117,13 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
 
   // ---- moves and actions from the phones
   if (Object.keys(state.proposals || {}).length) return act({ type: 'accept-move' }, PACE.quick, 'Accepting moves');
-  for (const q of state.queue.filter((x) => x.status === 'pending')) {
+  // In a fight's act step everyone picks first (the players, then the companions), and only then
+  // do the picks play out, quickest (DEX) first: a companion never goes before a player has chosen.
+  const pass = enc && (enc.phase === 'act' || enc.phase === 'surprise') ? actPass(state, idx, present) : null;
+  const held = (q) => !!pass && !pass.ready && q.inFight;
+  const pending = state.queue.filter((x) => x.status === 'pending' && !held(x));
+  if (pass) pending.sort((a, b) => quickness(idx, b.crawlerId) - quickness(idx, a.crawlerId));
+  for (const q of pending) {
     const a = q.action;
     if (a.kind === 'attack') {
       if (!enc || enc.phase === 'act' || enc.phase === 'surprise') return act({ type: 'resolve-queue', queueId: q.id }, PACE.quick, `${name(q.crawlerId)}: ${q.summary}`);
@@ -132,7 +139,7 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
     if (item?.use) return act({ type: 'use-item', queueId: q.id }, PACE.quick, `${name(q.crawlerId)}: ${q.summary}`);
     return act({ type: 'finish-queue', queueId: q.id, consume: item?.kind === 'consumable', note: 'autopilot: the table plays it out' }, PACE.step, `${name(q.crawlerId)}: ${q.summary} (the table plays it out)`);
   }
-  const busy = state.rolls.some((r) => r.status === 'waiting' || (r.status === 'done' && !r.decided)) || state.queue.some((q) => q.status === 'pending' || q.status === 'rolling');
+  const busy = state.rolls.some((r) => r.status === 'waiting' || (r.status === 'done' && !r.decided)) || state.queue.some((q) => q.status === 'rolling' || (q.status === 'pending' && !held(q)));
   const earliest = () => (waits.length ? waits.reduce((a, b) => (b.at < a.at ? b : a)) : null);
 
   // ---- the fight (and story steps marked to happen during it)
@@ -141,7 +148,7 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
       const mid = duringFight(state, idx, { t0, now, act, hold, present, voice, rng });
       if (mid) return mid;
     }
-    const move = fightMove(state, idx, { t0, now, wait, timed, rng, busy, act, hold, waits, present });
+    const move = fightMove(state, idx, { t0, now, wait, timed, rng, busy, act, hold, waits, present, pass });
     if (move) return move;
     return earliest() || hold('Waiting on the players');
   }
@@ -189,7 +196,32 @@ function duringFight(state, idx, ctx) {
 }
 
 // ------------------------------------------------------------------ fights
-function fightMove(state, idx, { t0, wait, timed, rng, busy, act, hold, waits, present }) {
+/**
+ * Where the crawlers' step stands: `choosing` (players yet to pick this pass), `bots` (companions
+ * yet to pick), `ready` (every pick is in: play them out) and `spent` (nobody has an action left).
+ * A pick is a queued action (attack, item, anything else); a Move happens on the spot and doesn't
+ * end a player's pick.
+ */
+export function actPass(state, idx, present = presentOf(state)) {
+  const enc = state.encounter;
+  const n = enc?.pass ?? 0;
+  const can = present.filter(([, c]) => c.hp > 0 && c.actions > 0);
+  const fresh = can.filter(([cid]) => (enc?.picked?.[cid] ?? -1) !== n);
+  return {
+    choosing: fresh.filter(([, c]) => onPhone(c)).map(([cid]) => cid),
+    bots: fresh.filter(([, c]) => !onPhone(c)).map(([cid]) => cid),
+    ready: !fresh.length,
+    spent: !can.length,
+  };
+}
+
+/** How quick a crawler is: their Dexterity (the party acts in any order, the book says; quickest first keeps it fair). */
+export function quickness(idx, cid) {
+  const d = idx.crawlers.get(cid)?.stats?.dex;
+  return Number(d?.enhanced ?? d?.unenhanced ?? d) || 0;
+}
+
+function fightMove(state, idx, { t0, wait, timed, rng, busy, act, hold, waits, present, pass }) {
   const enc = state.encounter;
   const name = (cid) => idx.crawlers.get(cid)?.name ?? cid;
   const standing = present.filter(([, c]) => c.hp > 0);
@@ -227,17 +259,18 @@ function fightMove(state, idx, { t0, wait, timed, rng, busy, act, hold, waits, p
     case 'surprise':
     case 'act': {
       if (busy) return null;
-      // companions (no phone, or the player stepped away) take their turns one at a time, so the
-      // table can watch each one land
-      const bot = standing.find(([, c]) => !onPhone(c) && c.actions > 0);
-      if (bot) {
-        const { action, why } = companionAction(state, idx, bot[0], rng);
+      if (pass.spent) return act({ type: 'phase-next' }, PACE.step, 'Everyone has acted');
+      // every pick has played out: whoever still has an action picks again
+      if (pass.ready) return act({ type: 'next-pass' }, PACE.quick, 'Next pick for whoever has an action left');
+      // the players pick first; a companion (no phone, or the player stepped away) picks once they all have
+      const left = pass.choosing;
+      if (!left.length) {
+        const { action, why } = companionAction(state, idx, pass.bots[0], rng);
         return act(action, PACE.quick, `🤝 ${why}`);
       }
-      const left = standing.filter(([, c]) => onPhone(c) && c.actions > 0).map(([cid]) => cid);
-      if (!left.length) return act({ type: 'phase-next' }, PACE.step, 'Everyone has acted');
-      if (!timed) return hold(`Waiting for ${list(left.map(name))} to act (or tap ✓ Done this round)`, left);
-      waits.push({ acts: [{ type: 'phase-next' }], at: t0 + wait, why: `Waiting for ${list(left.map(name))} to act (or the round moves on)`, waitingOn: left });
+      if (!timed) return hold(`Waiting for ${list(left.map(name))} to pick (or tap ✓ Done this round)`, left);
+      // out of time: they're done for the round, and the others go on
+      waits.push({ acts: left.map((cid) => ({ type: 'pass', crawlerId: cid })), at: t0 + wait, why: `Waiting for ${list(left.map(name))} to pick (or the round moves on)`, waitingOn: left });
       return null;
     }
     case 'declare': {
@@ -445,6 +478,56 @@ export function autopilotNext(idx, sceneId) {
  * A step's autopilot version: beat.auto, with auto.do in place of the GM's `do` if it has one, and
  * the matching auto.cases entry merged in (cases are picked by auto.score, e.g. the chase's Ground).
  */
+/**
+ * Has a player walked through one of the scene's exits? The first crawler on a phone standing on
+ * an exit cell: { to, label, name }. Companions follow the players about, so they don't count.
+ */
+export function exitReached(state, idx, scene, exits) {
+  const board = state.board?.[boardKey(idx, scene.id)] || {};
+  for (const [cid, c] of presentOf(state)) {
+    if (!onPhone(c) || c.hp <= 0) continue;
+    const at = board[crawlerTarget(cid)];
+    if (!at) continue;
+    const e = exits.find((x) => x.cells.some((k) => k.col === at.col && k.row === at.row));
+    if (e) return { to: e.to, label: e.label, name: idx.crawlers.get(cid)?.name ?? cid };
+  }
+  return null;
+}
+
+/** An achievement that goes out with its own card: the TV and table play the fanfare but skip the
+ *  big pop-up, which drew the same achievement twice, one on top of the other. */
+const carded = (acts) => acts.map((a) => (a.type === 'award-achievement' ? { ...a, carded: true } : a));
+
+/**
+ * The box-giving steps straight after step `i` (each picks its own crawlers), to go out with it:
+ * [{ index, d, ids }]. Stops at the first step that's anything else.
+ */
+export function lootRun(state, idx, scene, i) {
+  const out = [];
+  for (let j = i + 1; j < scene.beats.length; j += 1) {
+    if (state.beats?.[scene.id]?.includes?.(j)) continue;
+    const { auto, d } = resolveBeat(state, idx, scene.id, scene.beats[j]);
+    if (!d?.loot || !d.pick || auto.skip || auto.text || auto.ask || auto.roll) break;
+    const ids = whoEarned(auto.who, state, idx);
+    if (!ids) break;
+    out.push({ index: j, d, ids });
+  }
+  return out;
+}
+
+/** One card for several boxes: who gets which, and the voice line of the box most of them got. */
+export function lootCard(all, state, idx, present) {
+  const names = (ids) => list(ids.map((cid) => idx.crawlers.get(cid)?.name ?? cid));
+  const given = all.filter((x) => x.ids.length && idx.lootBoxes.get(x.d.loot));
+  const most = given.reduce((a, b) => (b.ids.length > a.ids.length ? b : a), given[0] || all[0]);
+  const everyone = present.every(([cid]) => given.some((x) => x.ids.includes(cid)));
+  return {
+    title: everyone ? '🎁 Loot boxes for everyone' : '🎁 Loot boxes',
+    text: [...given.map((x) => `${names(x.ids)}: ${idx.lootBoxes.get(x.d.loot).name}`), 'Open yours on your Gear tab: see what’s inside together before you move on.'].join('\n'),
+    clip: most ? `loot-${most.d.loot}` : undefined,
+  };
+}
+
 export function resolveBeat(state, idx, sceneId, beat) {
   let auto = beat.auto || {};
   let d = auto.do !== undefined ? auto.do : beat.do || null;
@@ -525,10 +608,20 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   // after a phone answers a question, a few seconds for someone to fix a wrong answer
   const grace = p?.answeredBy && p.answeredBy !== 'gm' && phones.length > 1 ? ANSWER_GRACE_MS : PACE.quick;
 
+  // A scene whose map has a way out (a door, a passage): once its story is done the party is free
+  // to look around, rest or open their boxes, and walks out when they're ready. The game doesn't
+  // move them on by itself. (Not with nobody on a phone: then there's nobody to walk.)
+  const exits = anyPhone(present) ? gridOf(scene)?.exits || [] : [];
+  const explore = () => [
+    { type: 'explore', sceneId: scene.id },
+    { type: 'tv', mode: 'map' },
+    { type: 'prompt', sceneId: scene.id, index: 'explore', title: 'Explore', tone: 'system', text: exploreText(scene, (id) => idx.scenes.get(id)?.title) },
+  ];
+
   // the brain break between scenes
   if (p && p.sceneId === scene.id && p.index === 'break') {
-    const go = [{ type: 'prompt-clear' }, { type: 'timer', clear: true }, ...(next ? [{ type: 'set-scene', sceneId: next.id }, { type: 'tv', mode: 'scene' }] : [])];
-    if (p.continued) return act(go, PACE.quick, next ? `On to ${next.title}` : 'Break over');
+    const go = [{ type: 'prompt-clear' }, { type: 'timer', clear: true }, ...(exits.length ? explore() : next ? [{ type: 'set-scene', sceneId: next.id }, { type: 'tv', mode: 'scene' }] : [])];
+    if (p.continued) return act(go, PACE.quick, exits.length ? `Break over: explore ${scene.title}` : next ? `On to ${next.title}` : 'Break over');
     // the timer is a guide: the break ends when everyone's back and taps Ready, not when it runs out
     return hold(state.timer?.endsAt > t0 ? 'Brain break (it ends when everyone taps Ready)' : 'Brain break is over: waiting for everyone to tap Ready', notReady);
   }
@@ -536,11 +629,17 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   const vet = !p && veteranMove(state, idx, g?.current ? g.current.index : g?.count ?? 0, { now: t0, t0, onPhone, rollRequest, rng });
   if (vet) return vet.acts ? { acts: vet.acts, at: vet.at, why: vet.why, ...(vet.waitingOn ? { waitingOn: vet.waitingOn } : {}) } : hold(vet.why, vet.waitingOn || []);
   if (!g?.current) {
-    if (!next) return hold('The end of the adventure 🎉');
+    if (exits.length && state.exploring === scene.id) {
+      const out = exitReached(state, idx, scene, exits);
+      if (out) return act([{ type: 'set-scene', sceneId: out.to }, { type: 'tv', mode: 'scene' }], PACE.step, `${out.name} goes through ${out.label}: on to ${idx.scenes.get(out.to)?.title ?? out.to}`);
+      return hold(`Exploring ${scene.title}: walk through ${list(exits.map((e) => e.label))} to go on`);
+    }
+    if (exits.length && !g.breakMinutes) return act(explore(), PACE.step, `${scene.title} is done: explore, then walk out when ready`);
+    if (!next && !exits.length) return hold('The end of the adventure 🎉');
     if (g.breakMinutes) {
       return act([
         { type: 'timer', minutes: g.breakMinutes, label: 'Brain break' },
-        { type: 'prompt', sceneId: scene.id, index: 'break', title: 'Brain break', text: `${g.breakMinutes} minutes. Stretch, grab a snack, heal up and check your gear. Next: ${next.title}. Everyone taps ✓ I’m ready when they’re back.` },
+        { type: 'prompt', sceneId: scene.id, index: 'break', title: 'Brain break', text: `${g.breakMinutes} minutes. Stretch, grab a snack, heal up and check your gear. ${exits.length ? 'Then you’re free to look around before you move on.' : `Next: ${next.title}.`} Everyone taps ✓ I’m ready when they’re back.` },
       ], PACE.step, `${scene.title} is done: ${g.breakMinutes}-minute break`);
     }
     return act([{ type: 'set-scene', sceneId: next.id }, { type: 'tv', mode: 'scene' }], PACE.step, `On to ${next.title}`);
@@ -584,16 +683,26 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
     const reward = d.achievement ? idx.achievements.get(d.achievement)?.title : idx.lootBoxes.get(d.loot)?.name;
     if (known) {
       if (mine) return p.continued ? done() : hold('Waiting for everyone to tap Ready', notReady);
+      // boxes handed out in steps back to back (the killers' box, then everyone else's) go out
+      // together on one card with one voice line: two cards sounded like getting a box twice
+      const more = d.loot ? lootRun(state, idx, scene, i) : [];
+      if (more.length) {
+        const all = [{ d, ids: known }, ...more];
+        const acts = all.flatMap((x) => doActions({ ...x.d, pick: false }, state, idx, { sceneId: scene.id, ids: x.ids }));
+        const ticks = more.map((x) => ({ type: 'beat', sceneId: scene.id, index: x.index }));
+        const m = lootCard(all, state, idx, present);
+        return timed(anyPhone(present) ? [...acts, ...ticks, card({ title: m.title, text: m.text, question: null, awaitRolls: false, awaitAfter: false, tone: 'reward', clip: m.clip })] : [...acts, ...ticks, tick], `${step}: ${all.map((x) => `${idx.lootBoxes.get(x.d.loot)?.name} → ${x.ids.map(name).join(', ') || 'nobody'}`).join('; ')}`);
+      }
       const m = momentCard(d, state, idx, known);
       const acts = doActions({ ...d, pick: false }, state, idx, { sceneId: scene.id, ids: known });
-      return timed(m && anyPhone(present) ? [...acts, card({ title: m.title, text: m.text, question: null, awaitRolls: false, awaitAfter: false, tone: m.tone, clip: m.clip })] : [...acts, tick], `${step}: ${reward} → ${known.map(name).join(', ') || 'nobody'}`);
+      return timed(m && anyPhone(present) ? [...carded(acts), card({ title: m.title, text: m.text, question: null, awaitRolls: false, awaitAfter: false, tone: m.tone, clip: m.clip })] : [...acts, tick], `${step}: ${reward} → ${known.map(name).join(', ') || 'nobody'}`);
     }
     if (!mine) return timed([card({ title: reward || scene.title, question: auto.ask || `Who earned ${reward}?`, awaitRolls: false, awaitAfter: false })], `${step}: asking who earned ${reward}`);
     if (!p.answer) return hold(`Waiting for a phone to say who earned ${reward}`, phones);
     if (!p.after) {
       // the reward goes out, and the card says who got it; then everyone taps Ready
       const m = momentCard(d, state, idx, p.answer);
-      return act([...doActions({ ...d, pick: false }, state, idx, { sceneId: scene.id, ids: p.answer }), { type: 'prompt-set', after: true, reveal: m ? `${m.title}\n${m.text}` : '' }], grace, `${step}: ${reward}`);
+      return act([...carded(doActions({ ...d, pick: false }, state, idx, { sceneId: scene.id, ids: p.answer })), { type: 'prompt-set', after: true, reveal: m ? `${m.title}\n${m.text}` : '' }], grace, `${step}: ${reward}`);
     }
     return p.continued ? done() : hold('Waiting for everyone to tap Ready', notReady);
   }
@@ -603,7 +712,7 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
     // on a card until everyone's ready, so nobody misses it
     if (mine) return p.continued ? done() : hold('Waiting for everyone to tap Ready', notReady);
     const m = d && anyPhone(present) ? momentCard(d, state, idx, d.achievement || d.loot ? present.map(([cid]) => cid) : null) : null;
-    if (m) return timed([...pre, card({ title: m.title, text: m.text, question: null, awaitRolls: false, awaitAfter: false, tone: m.tone, clip: m.clip })], `${step}: ${shortDo(d, idx)}`);
+    if (m) return timed([...carded(pre), card({ title: m.title, text: m.text, question: null, awaitRolls: false, awaitAfter: false, tone: m.tone, clip: m.clip })], `${step}: ${shortDo(d, idx)}`);
     if (d) return timed([...pre, tick], `${step}: ${shortDo(d, idx)}`);
     return act(tick, PACE.quick, `${step}: a GM-only step with no autopilot version, skipped`);
   }

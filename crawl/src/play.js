@@ -284,6 +284,7 @@ function mapTab(c) {
     focus: mapUi.whole || !focus ? null : focus,
     span: 11,
     hint: view.veteran?.lead?.spot || null,
+    exits: view.explore?.exits.flatMap((e) => e.cells) || null,
   });
   const unit = b.grid.type === 'hex' ? 'hex' : 'square';
   const units = (n) => `${n} ${unit}${n === 1 ? '' : unit === 'hex' ? 'es' : 's'}`;
@@ -426,7 +427,7 @@ function turnTab(c) {
   const queued = view.queue.filter((q) => q.crawlerId === c.id);
   for (const q of queued) {
     out.push(h('div', { class: 'card waiting' },
-      h('div', { class: 'muted small' }, q.status === 'rolling' ? 'The GM is resolving it…' : 'Sent to the GM'),
+      h('div', { class: 'muted small' }, q.status === 'rolling' ? 'The GM is resolving it…' : q.inFight && view.autopilot?.on ? 'Locked in. Once everyone has picked, the picks play out, quickest (DEX) first.' : 'Sent to the GM'),
       h('h3', { class: 'display', style: { fontSize: '1.4rem' } }, q.summary),
       q.status === 'pending' ? btn('Take it back', () => send({ type: 'cancel-submit', crawlerId: c.id, queueId: q.id }).catch(() => {}), { class: 'ghost' }) : null));
   }

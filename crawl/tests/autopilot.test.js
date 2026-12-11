@@ -164,7 +164,7 @@ test('a "who earned it" step asks the phones, and the first answer settles it', 
   assert.deepEqual(s.prompt.answer, ['theo'], 'only crawlers at the table');
   assert.match(reduce(s, idx, { type: 'answer', crawlerIds: ['rosa'], by: 'p2' }).error, /already answered/);
   m = nextMove(s, idx, { now: 9000 });
-  assert.deepEqual(m.acts[0], { type: 'award-achievement', achievementId: 'snack-attack', crawlerIds: ['theo'] });
+  assert.deepEqual(m.acts[0], { type: 'award-achievement', achievementId: 'snack-attack', crawlerIds: ['theo'], carded: true }, 'the card says who got it, so the TV skips the pop-up');
   assert.equal(m.acts[1].type, 'prompt-set', 'the card now says who earned it');
   assert.match(m.acts[1].reveal, /Earned by Theo/);
   s = run(s, m.acts);
@@ -535,7 +535,7 @@ test('with no time limit (the default) autopilot waits as long as the players ne
   let s = run(party(), [{ type: 'autopilot-wait', wait: 0 }, { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }, { type: 'phase-set', phase: 'act' }]);
   let m = nextMove(s, idx, { now: 10 ** 9, voice: false });
   assert.equal(m.at, null, 'an hour later, still waiting');
-  assert.match(m.why, /Rosa Vega and Theo Park to act \(or tap ✓ Done this round\)/);
+  assert.match(m.why, /Rosa Vega and Theo Park to pick \(or tap ✓ Done this round\)/);
   assert.deepEqual(playerDeadlines(s), [], 'no countdown on the phones');
   s = run(s, [{ type: 'pass', crawlerId: 'rosa', by: 'p1' }, { type: 'pass', crawlerId: 'theo', by: 'p2' }]);
   m = nextMove(s, idx, { now: 10 ** 9, voice: false });

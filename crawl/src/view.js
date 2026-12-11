@@ -173,6 +173,10 @@ export function publicView(state, idx, pack) {
     lootOpens: lootOpensHere(idx, state.sceneId),
     tv: state.tv,
     board,
+    // free to look around until someone walks out a door (autopilot moves the party on then)
+    explore: state.exploring && scene && state.exploring === scene.id && grid?.exits?.length
+      ? { exits: grid.exits.map((e) => ({ to: e.to, title: idx.scenes.get(e.to)?.title || '', label: e.label, cells: e.cells })) }
+      : null,
     table: {
       mode: state.table.mode,
       npc: npc ? { id: npc.id, name: npc.name, portrait: npc.portrait || '', description: npc.description || '' } : null,
@@ -181,7 +185,7 @@ export function publicView(state, idx, pack) {
     timer: state.timer,
     crawlers,
     encounter,
-    queue: state.queue.map((q) => ({ id: q.id, crawlerId: q.crawlerId, summary: q.summary, status: q.status })),
+    queue: state.queue.map((q) => ({ id: q.id, crawlerId: q.crawlerId, summary: q.summary, status: q.status, inFight: !!q.inFight })),
     rolls: crawlerRolls
       .filter((r) => r.status === 'waiting')
       .map((r) => ({ id: r.id, crawlerId: r.crawlerId, label: r.label, expr: r.expr, purpose: r.purpose, rerolled: r.rerolled })),
