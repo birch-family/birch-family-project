@@ -13,7 +13,7 @@
 import { h, fill } from './ui.js';
 import { play } from './sound.js';
 import { attackLook } from './icons.js';
-import { tallySteps, verdictOf, showsInFight, rollMs, MOMENT_MS, DICE_MS, DIE_MS, STEP_MS, momentSpeed } from './showtime.js';
+import { tallySteps, verdictOf, showsInFight, rollMs, stakesOf, MOMENT_MS, DICE_MS, DIE_MS, STEP_MS, momentSpeed } from './showtime.js';
 import { CRAWLER_COLORS } from './boardview.js';
 
 const SHOW_KINDS = new Set(['encounter', 'boss', 'declare', 'moved', 'roll', 'degree', 'hit', 'miss', 'evaded', 'damage', 'heal', 'down', 'intervened', 'phase', 'encounter-end']);
@@ -91,9 +91,12 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
       return MOMENT_MS.phase;
     },
     declare(f) {
+      // the spotlight on who picked whom: everyone else fades back for a moment
       arena.aim(f.attackerId, f.targetId);
+      arena.focus([f.attackerId, f.targetId].filter((x) => x && arena.has(x)));
       play('tick');
-      setCaption(`${f.attacker} → ${f.target} · ${f.attack}`, 'declare');
+      setCaption(`${f.attacker}  ➜  ${f.target} · ${f.attack}`, 'declare');
+      later((MOMENT_MS.declare - 300) / speed(), () => arena.focus(null));
       return MOMENT_MS.declare;
     },
     moved(f) {
@@ -105,7 +108,12 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
       const sp = speed();
       const steps = tallySteps(f);
       const who = f.crawlerId ? `c:${f.crawlerId}` : f.attackerId;
-      arena.focus([who, f.targetId].filter((x) => x && arena.has(x)));
+      // the one acting first (gold ring), then the one it's aimed at (red); an Evade is the
+      // attacker's swing being dodged, so the attacker leads
+      const pair = f.purpose === 'evade' ? [f.attackerId, who] : [who, f.targetId];
+      arena.focus(pair.filter((x) => x && arena.has(x)));
+      const st = stakesOf(f, name);
+      if (st.to) setCaption(`${st.from}  ➜  ${st.to}`, 'declare');
       const dice = f.faces.map((x, i) => ({ sides: x.sides, value: x.value, color: colorOf(f), dropped: f.kept !== null && f.kept !== undefined && f.kept !== i, glow: f.natural && (f.kept === null || f.kept === undefined || f.kept === i) && x.sides === 20 ? f.natural : null }));
       arena.dice.setSpeed(sp);
       arena.dice.roll(dice);
@@ -114,7 +122,7 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
       const why = { 'to-hit': '🎯 To hit', evade: '🛡️ Evade', damage: '💥 Damage', check: '🎲 Check', intervene: '🤝 Intervene' }[f.purpose] || '🎲';
       const lines = h('div', { class: 'ah-lines' });
       const running = h('div', { class: 'ah-running' }, '…');
-      show(tally, `p-${f.purpose}`, h('div', { class: 'ah-who' }, h('span', { class: 'ah-why' }, why), ' ', f.name, h('small', null, ` · ${f.label}`)), lines, running);
+      show(tally, `p-${f.purpose}`, h('div', { class: 'ah-who' }, h('span', { class: 'ah-why' }, why), ' ', f.name, h('small', null, ` · ${f.label}`)), st.text ? h('div', { class: 'ah-for' }, st.text) : null, lines, running);
       const start = DICE_MS + (f.faces.length - 1) * DIE_MS;
       steps.forEach((s, i) => {
         later((start + i * STEP_MS) / sp, () => {
@@ -133,7 +141,7 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
       // a fight roll's verdict is its hit, miss or dodge (next in the queue); a crawler who came
       // up short can still be helped, so say so in its place
       if (f.purpose === 'to-hit' || f.purpose === 'evade' || f.purpose === 'damage') {
-        if (!f.success && f.crawlerId && f.degree !== 'fumble') {
+        if (!f.success && f.crawlerId && f.degree !== 'fumble' && f.help !== false) {
           const text = `${f.who} came up short · anyone want to 🤝 Intervene?`;
           setCaption(text, 'intervene');
           later(4000, () => { if (caption.textContent === text) hide(caption); });
@@ -209,6 +217,17 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
     later(1400 / speed(), () => hide(verdict));
   }
 
+  const GATHER_MS = 300;
+  let gathering = 0;
+  // a mob's move up the map (not a crawler's, not a Step that comes with a swing)
+  const isMobStep = (f) => !!f && f.kind === 'moved' && !f.step && !String(f.targetId || '').startsWith('c:');
+  function closeIn(list) {
+    for (const x of list) arena.moveNow(x.targetId);
+    const names = list.map((x) => x.name);
+    setCaption(names.length > 3 ? `${names[0]}, ${names[1]} and ${names.length - 2} more close in` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} close in`, 'moved');
+    return MOMENT_MS.moved + 400;
+  }
+
   // ------------------------------------------------------------------ the queue
   function next() {
     if (busy) return;
@@ -223,7 +242,10 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
     current = f;
     arena.hold(true);
     let ms = 0;
-    try { ms = MOMENTS[f.kind](f) || 0; } catch (e) { console.warn('fight show', f.kind, e); }
+    // mobs closing in together (autopilot moves them in one beat): one moment for the lot
+    const pack = [f];
+    while (isMobStep(f) && isMobStep(queue[0])) pack.push(queue.shift());
+    try { ms = pack.length > 1 ? closeIn(pack) : MOMENTS[f.kind](f) || 0; } catch (e) { console.warn('fight show', f.kind, e); }
     // a queue that has fallen far behind (a reconnect, a burst of moves) plays quicker
     const hurry = queue.length > 8 ? 3 : queue.length > 4 ? 1.6 : 1;
     timer = later(ms / speed() / hurry, () => { busy = false; next(); });
@@ -239,7 +261,11 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
       if (seen.size > 500) seen.clear();
       if (!busy && !queue.length) onBusy();
       queue.push(f);
-      next();
+      if (gathering) return;
+      // the mobs' moves in one beat come in as separate updates a few ms apart: wait a moment for
+      // the rest so they play as one
+      if (!busy && isMobStep(f)) { gathering = later(GATHER_MS, () => { gathering = 0; next(); }); return; }
+      later(0, next);
     },
     get busy() { return busy || queue.length > 0; },
     fps(text) { fps.textContent = text; },
@@ -247,6 +273,8 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
       for (const t of timers) clearTimeout(t);
       timers.clear();
       clearTimeout(timer);
+      clearTimeout(gathering);
+      gathering = 0;
       queue.length = 0;
       busy = false;
       for (const el of [caption, title, tally, verdict]) hide(el);

@@ -71,6 +71,8 @@ export function roomStatus(view) {
   const queued = (view.queue || []).filter((q) => q.status !== 'done');
   if (queued.length) return { icon: '⏳', text: `The GM is working out what ${names([...new Set(queued.map((q) => nameOf(view, q.crawlerId)))])} did`, hot: false };
   if (view.explore) return { icon: '🚪', text: exploreText(view.explore), hot: false };
+  // autopilot runs the story: between its steps nothing waits on the players
+  if (view.autopilot?.on) return { icon: '⏭️', text: 'On to what happens next…', hot: false };
   return { icon: '🧭', text: 'Your call: talk it over, then say what you do on a phone (💬 Other)', hot: false };
 }
 
@@ -105,5 +107,6 @@ export function myStatus(view, c) {
   if (vl && !vl.by) return { icon: '🎓', text: `${view.veteran.name} is beckoning: ${vl.button}?`, hot: false, tab: 'turn' };
   if (vl?.by) return { icon: '🔍', text: vl.byId === c.id ? 'You’re on it…' : `${vl.by} is on it…`, hot: false, tab: 'turn' };
   if (view.explore) return { icon: '🚪', text: exploreText(view.explore), hot: false, tab: 'map' };
+  if (view.autopilot?.on) return { icon: '⏭️', text: 'On to what happens next: your next card is on its way', hot: false, tab: 'turn' };
   return { icon: '🧭', text: 'Your call. Talk it over, then tell the GM what you do below.', hot: false, tab: 'turn' };
 }

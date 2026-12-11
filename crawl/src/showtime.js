@@ -15,26 +15,26 @@ export const DEFAULT_PACE = 'slow';
 export const paceSpeed = (id) => (FIGHT_PACES.find((p) => p.id === id) || FIGHT_PACES[0]).speed;
 
 /** One step of a roll's tally, at speed 1 (slow-mo). */
-export const STEP_MS = 650;
+export const STEP_MS = 750;
 /** The dice in the air before the first step, at speed 1 (one die; each extra adds DIE_MS). */
-export const DICE_MS = 2100;
+export const DICE_MS = 2400;
 export const DIE_MS = 260;
 /** How long the finished tally stays up before the next moment. */
-export const HOLD_MS = 1000;
+export const HOLD_MS = 1300;
 
 /** How long each kind of moment takes, at speed 1. A roll is worked out from its tally. */
 export const MOMENT_MS = {
   encounter: 5200,
   boss: 6500,
-  declare: 1700,
-  moved: 1400,
+  declare: 2300,
+  moved: 1600,
   degree: 1500,
-  hit: 2100,
-  miss: 2100,
-  evaded: 2100,
-  damage: 2300,
+  hit: 2400,
+  miss: 2400,
+  evaded: 2400,
+  damage: 2600,
   heal: 1700,
-  down: 2600,
+  down: 2800,
   intervened: 1500,
   phase: 1300,
   'encounter-end': 3200,
@@ -84,6 +84,20 @@ export function tallySteps(f) {
     steps.push({ key: 'target', label, text: ok ? 'Enough!' : 'Not enough', value: total, ok });
   }
   return steps;
+}
+
+/**
+ * What a roll is about, in one line the whole table can follow: who's acting on whom, and what
+ * the roll decides. `name(id)` turns a token id into a name.
+ */
+export function stakesOf(f, name = () => '') {
+  const target = f.vs || name(f.targetId) || '';
+  const attacker = name(f.attackerId) || '';
+  if (f.purpose === 'to-hit') return { from: f.name, to: target, text: `${f.name} attacks ${target || 'the target'}: enough and it's a hit, then damage` };
+  if (f.purpose === 'evade') return { from: attacker || target, to: f.name, text: `${f.name} tries to dodge ${attacker || target || 'the attack'}: enough and it misses` };
+  if (f.purpose === 'damage') return { from: attacker || f.name, to: name(f.targetId), text: `How hard it hits ${name(f.targetId) || 'them'}: armor soaks some` };
+  if (f.purpose === 'intervene') return { from: f.name, to: '', text: `${f.name} jumps in: this adds to their roll` };
+  return { from: f.name, to: '', text: '' };
 }
 
 /** The big word a fight moment ends on: HIT!, MISS, DODGED… or a check's degree. */

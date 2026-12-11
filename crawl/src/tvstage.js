@@ -6,7 +6,9 @@
 //   story  a story card, the narrator or someone talking: the scene's art, the party standing in
 //          front of it, the words over it; the battle map shrinks to a minimap at the side
 //   map    nothing to read right now and the party is on the battle map: the map, big (where
-//          everyone is, who can move). A map nobody stands on yet stays a minimap.
+//          everyone is, who can move). A map nobody stands on yet stays a minimap. A chase stays
+//          on the map through its cards, so everyone sees the race, and so does a story step whose
+//          stage directions just moved people (the riggers cross the bridge, a blast at the doors).
 //
 // A scene with no battle map stays on its art (with a fight, the art and the enemy list).
 
@@ -31,6 +33,8 @@ export function tvStage(view, { narrating = false } = {}) {
 
   if (!view || view.tv?.mode === 'lobby') return out('lobby');
   if (view.encounter) return out(board ? 'fight' : 'story');
+  // a chase is the board: everyone running the route, with its cards on top
+  if ((view.chase || view.staging) && onMap) return out('map');
   const talking = view.table?.mode === 'npc' && !!view.table?.npc && !!view.table?.line;
   if (view.prompt || narrating || talking || view.rest?.vote || view.rest?.resting) return out('story');
   return out(onMap ? 'map' : 'story');

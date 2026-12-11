@@ -174,7 +174,7 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
       if (f.degree === 'crit') play('nat20');
       else if (f.degree === 'fumble') play('nat1');
       else play(f.success ? 'achievement' : 'miss');
-      const intervene = !f.success && f.degree !== 'fumble' && f.crawlerId;
+      const intervene = !f.success && f.degree !== 'fumble' && f.crawlerId && f.help !== false;
       callout(f.name, f.success ? `degree ${f.degree}` : `miss degree ${f.degree}`, intervene ? `${f.who} · anyone want to Intervene?` : `${f.who} · ${f.label}`);
     },
     phase(f) { if (f.quiet) return; play('turn'); callout(f.name, 'phase', f.round ? `Round ${f.round}` : 'Before the fight'); },

@@ -39,6 +39,7 @@ export function createBoardView(container, opts = {}) {
   const exits = el('path', { class: 'board-exit' }, svg); // the way on, once the party is free to explore
   const ghosts = el('g', { class: 'board-ghosts' }, svg);
   const layer = el('g', { class: 'board-tokens' }, svg);
+  const fxLayer = el('g', { class: 'board-fx', 'aria-hidden': 'true' }, svg); // a chase's hazards and call-outs
   container.append(svg);
 
   const tokens = new Map(); // id -> { g, key, data }
@@ -242,5 +243,26 @@ export function createBoardView(container, opts = {}) {
     });
   }
 
-  return { svg, update, select };
+  // A moment on the map (a chase's hazard, a runner's Ground): a few emoji at map points that play a
+  // CSS animation and are gone in a couple of seconds. Called on an fx, never per frame.
+  const LOOKS = { junk: ['🔩', '🥫', '🗑️', '⚙️'], blast: ['💥'], fire: ['🔥'], torch: ['🔥'], dust: ['💨'] };
+  function burst(points, kind, text = null, tone = '') {
+    if (!board) return;
+    const r = board.grid.r;
+    for (const [n, p] of points.entries()) {
+      const g = el('g', { transform: `translate(${p.x.toFixed(1)},${p.y.toFixed(1)})` }, fxLayer);
+      const looks = LOOKS[kind] || [''];
+      const bits = text !== null ? [text] : kind === 'junk' ? looks : [looks[n % looks.length]];
+      bits.forEach((b, k) => {
+        const e = el('text', { class: `fx-${text !== null ? 'mark' : kind} ${tone}`, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': (r * (text !== null ? 0.9 : kind === 'blast' ? 2.2 : 1.1)).toFixed(1) }, g);
+        e.style.setProperty('--dx', `${(Math.cos((k / bits.length) * 6.283 + n) * r * 1.6).toFixed(0)}px`);
+        e.style.setProperty('--dy', `${(Math.sin((k / bits.length) * 6.283 + n) * r * 1.6).toFixed(0)}px`);
+        e.style.animationDelay = `${(n * 90) % 600}ms`;
+        e.textContent = b;
+      });
+      setTimeout(() => g.remove(), 2600);
+    }
+  }
+
+  return { svg, update, select, burst };
 }

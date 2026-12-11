@@ -145,6 +145,11 @@ export function publicView(state, idx, pack) {
         const npc = idx.npcs.get(tokenId.slice(2));
         if (!npc) continue;
         t = { kind: 'npc', name: npc.name, portrait: npc.portrait || '', scale: tokenScale(npc.size), down: false };
+      } else if (tokenId.startsWith('q:')) {
+        // a chase's quarry or pursuer (chase.js): a monster running on the map, not in a fight
+        const def = idx.monsters.get(tokenId.slice(2).split(':')[0]);
+        if (!def) continue;
+        t = { kind: 'monster', name: def.name, portrait: def.portrait || '', scale: tokenScale(def.size), down: false, boss: false };
       } else {
         const m = state.encounter?.monsters[tokenId];
         if (!m || m.hidden) continue;
@@ -173,6 +178,11 @@ export function publicView(state, idx, pack) {
     lootOpens: lootOpensHere(idx, state.sceneId),
     tv: state.tv,
     board,
+    // a chase is running on the map: the TV keeps the board up through its cards
+    chase: !!(state.chase && scene && state.chase.sceneId === scene.id && grid),
+    // a story step's stage directions played (tokens walked, something went off): the TV keeps the
+    // map up while that step's card is on
+    staging: !!(state.staging && scene && grid && state.staging.sceneId === scene.id && (!state.prompt || (state.prompt.sceneId === scene.id && state.prompt.index === state.staging.index))),
     // free to look around until someone walks out a door (autopilot moves the party on then)
     explore: state.exploring && scene && state.exploring === scene.id && grid?.exits?.length
       ? { exits: grid.exits.map((e) => ({ to: e.to, title: idx.scenes.get(e.to)?.title || '', label: e.label, cells: e.cells })) }

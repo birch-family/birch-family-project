@@ -28,6 +28,7 @@ import { roundRecap, fightRecap, momentCard } from './recap.js';
 import { companionAction, companionEvades, followMoves } from './companions.js';
 import { veteranMove } from './veteran.js';
 import { exploreText } from './voices.js';
+import { scoreOf, chaseMove, walkMoves, walkNeedsAnswer } from './chase.js';
 
 // How long autopilot waits on a player's move (Evade, a roll, their turn) before doing it for them.
 // 0 = no limit, the default: the game waits while the table talks it over and explores. The GM can
@@ -155,8 +156,17 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
   if (waits.length) return earliest();
   if (busy) return hold('Waiting on the rolls');
 
-  // ---- companions keep up with the party on the battle map
-  const follow = followMove(state, idx);
+  // ---- a chase: everyone runs its route on the map, leg by leg (chase.js)
+  const g = gridOf(idx.scenes.get(state.sceneId));
+  // a step that's about to start a fight ends the chase: whoever fell behind catches up first
+  const guide = g && idx.scenes.get(state.sceneId)?.grid?.chase ? sceneGuide(state, idx, state.sceneId) : null;
+  const beatNow = guide?.current ? idx.scenes.get(state.sceneId).beats[guide.current.index] : null;
+  const fightNext = !!(beatNow && resolveBeat(state, idx, state.sceneId, beatNow).d?.fight);
+  const run = g ? chaseMove(state, idx, g, { fightNext }) : null;
+  if (run) return act(run.action, PACE.walk, run.why);
+
+  // ---- companions keep up with the party on the battle map (not mid-chase: they run it too)
+  const follow = state.chase ? null : followMove(state, idx);
   if (follow) return act(follow, PACE.quick, '🤝 The companions catch up');
 
   // ---- resting, and keeping the action moving
@@ -178,6 +188,10 @@ function followMove(state, idx) {
   if (!g) return null;
   const board = state.board?.[boardKey(idx, state.sceneId)];
   if (!board) return null;
+  // the story put a player somewhere (the rigger across the bridge): the companions stay where
+  // they are until that player walks off on their own
+  const staged = state.staging?.sceneId === state.sceneId ? state.staging.cells || {} : {};
+  if (Object.entries(staged).some(([id, c]) => id.startsWith('c:') && onPhone(state.crawlers[id.slice(2)] || {}) && board[id]?.col === c.col && board[id]?.row === c.row)) return null;
   const moves = followMoves(state, board, { neighbors: (c) => neighbors(g, c), distance: (a, b) => distance(g, a, b) });
   return moves.length ? moves.map((m) => ({ type: 'move-token', sceneId: state.sceneId, tokenId: crawlerTarget(m.crawlerId), col: m.cell.col, row: m.cell.row })) : null;
 }
@@ -232,13 +246,15 @@ function fightMove(state, idx, { t0, wait, timed, rng, busy, act, hold, waits, p
   // the adventure's own prompts that do something, and Regeneration
   const played = new Set((enc.ticked || []).map((k) => k.replace(/:r\d+$/, '')));
   for (const it of g.items) {
-    if (!it.key || (!it.do && !it.say)) continue;
+    if (!it.key || (!it.do && !it.say && !it.walk)) continue;
     // a "from round N" moment comes round every round for the GM; the players hear it once
     if (/:r\d+$/.test(it.key) && played.has(it.key.replace(/:r\d+$/, ''))) continue;
     // tick first: the prompt's own action may end the fight
     const acts = [{ type: 'fight-tick', key: it.key }];
     // what the adventure says mid-fight stays on a card until everyone has read it
     if (it.say) acts.push(anyPhone(present) ? { type: 'prompt', sceneId: enc.sceneId, index: `say:${it.key}`, title: it.sayTitle || 'The System', text: it.say, tone: 'system' } : { type: 'announce', title: it.sayTitle || '', text: it.say });
+    // stage directions first (everyone falls back over the bridge), then what the moment does
+    if (it.walk) acts.push(...walkActs(state, idx, enc.sceneId, it.walk));
     if (it.do) acts.push(...doActions(it.do, state, idx, { sceneId: enc.sceneId, ids: it.do.targetId?.startsWith('c:') ? [it.do.targetId.slice(2)] : null }));
     return act(acts, PACE.step, it.do?.endFight ? 'The fight is over' : 'Playing the adventure’s fight moment');
   }
@@ -274,6 +290,11 @@ function fightMove(state, idx, { t0, wait, timed, rng, busy, act, hold, waits, p
       return null;
     }
     case 'declare': {
+      // mobs that only close in this round (nobody in reach yet) all step up together, in one beat:
+      // a dozen of them one at a time kept the table waiting a minute before anything happened.
+      // A mob that swings still gets its own beat (who ➜ whom), after the movers.
+      const movers = [];
+      let plan0 = state;
       for (const m of mobs) {
         const def = idx.monsters.get(m.monsterId) || {};
         // a mob swings once a round; a boss swings once and also uses each once-a-round special
@@ -288,8 +309,9 @@ function fightMove(state, idx, { t0, wait, timed, rng, busy, act, hold, waits, p
         // an attack with perRound is used at most that often; a boss's plain attacks once in all
         const usable = def.attacks.map((a, i) => i).filter((i) => (def.attacks[i].perRound ? used(i) < def.attacks[i].perRound : !def.boss || regularUsed < 1));
         if (!usable.length) continue;
-        const map = fightMap(state, idx);
+        const map = fightMap(plan0, idx);
         if (!map || !map.board[m.id]) {
+          if (movers.length) break;
           // no battle map: no distances, every mob can swing
           const ai = usable[rng(usable.length) - 1];
           const atk = def.attacks[ai];
@@ -300,18 +322,29 @@ function fightMove(state, idx, { t0, wait, timed, rng, busy, act, hold, waits, p
         }
         // On the map (the book's distances, range.js): it moves up (once a round) and swings only
         // if it ends up in range. An attack that can reach someone this round first.
-        const plan = mobPlan(state, idx, map, m, def, usable, mine.map((a) => a.targetId), rng);
+        const plan = mobPlan(plan0, idx, map, m, def, usable, mine.map((a) => a.targetId), rng);
         if (!plan) continue;
         const acts = [];
         if (plan.move) acts.push({ type: 'mob-move', attackerId: m.id, col: plan.move.col, row: plan.move.row, toward: plan.targetId });
         if (plan.inRange) {
+          if (movers.length) break; // the movers first, then this one's swing on its own
           const atk = def.attacks[plan.attack];
           const targetIds = atk.area ? plan.area : [plan.targetId];
           acts.push({ type: 'declare', attackerId: m.id, attack: plan.attack, targetIds, adv: null });
           return act(acts, PACE.land, `${m.name}: ${plan.move ? 'closes in, ' : ''}${atk.name} → ${targetIds.map((t) => name(t.slice(2))).join(', ')}`);
         }
-        if (acts.length) return act(acts, PACE.land, `${m.name} closes in on ${name(plan.targetId.slice(2))} (${plan.left} ft to go)`);
+        if (acts.length) {
+          movers.push({ m, acts, plan });
+          // the next mob plans around where this one ends up (no two on one cell)
+          const key = boardKey(idx, enc.sceneId);
+          plan0 = { ...plan0, board: { ...plan0.board, [key]: { ...plan0.board[key], [m.id]: plan.move } } };
+        }
       }
+      if (movers.length === 1) {
+        const { m, acts, plan } = movers[0];
+        return act(acts, PACE.land, `${m.name} closes in on ${name(plan.targetId.slice(2))} (${plan.left} ft to go)`);
+      }
+      if (movers.length) return act(movers.flatMap((x) => x.acts), PACE.land, `${list(movers.map((x) => x.m.name))} close in`);
       return act({ type: 'phase-next' }, PACE.step, 'Every mob has its attack');
     }
     case 'react': {
@@ -541,31 +574,7 @@ export function resolveBeat(state, idx, sceneId, beat) {
   return { auto, d };
 }
 
-const GROUND = { crit: 2, amazing: 2, success: 1, near: 0, fail: -1, major: -2 };
-/**
- * A chase's Ground from the cards of its legs (score: { ground: [beat indexes] }): per crawler a
- * running total, +2 / +1 / 0 / −1 / −2 by degree; reaching 4 catches the quarry (it stays 4+);
- * a Critical Fail is out of the chase. { by: { crawlerId: n }, out: [ids], best }
- */
-export function scoreOf(state, sceneId, score) {
-  const by = {};
-  const out = new Set();
-  const caught = new Set();
-  for (const index of score?.ground || []) {
-    const p = state.prompt;
-    const card = p && p.sceneId === sceneId && p.index === index ? p : (state.cards || []).find((c) => c.sceneId === sceneId && c.index === index);
-    for (const r of card?.results || []) {
-      if (!r.crawlerId || out.has(r.crawlerId)) continue;
-      if (r.degree === 'fumble') { out.add(r.crawlerId); continue; }
-      by[r.crawlerId] = (by[r.crawlerId] || 0) + (GROUND[r.degree] ?? 0);
-      if (by[r.crawlerId] >= 4) caught.add(r.crawlerId);
-    }
-  }
-  for (const cid of caught) by[cid] = Math.max(4, by[cid]);
-  for (const cid of out) delete by[cid];
-  const vals = Object.values(by);
-  return { by, out: [...out], best: vals.length ? Math.max(...vals) : -Infinity };
-}
+export { scoreOf };
 
 /** The party asked to rest (autopilot decides), or is resting (and may be ambushed). */
 function restMove(state, idx, { act, hold, rng }) {
@@ -634,13 +643,15 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
       if (out) return act([{ type: 'set-scene', sceneId: out.to }, { type: 'tv', mode: 'scene' }], PACE.step, `${out.name} goes through ${out.label}: on to ${idx.scenes.get(out.to)?.title ?? out.to}`);
       return hold(`Exploring ${scene.title}: walk through ${list(exits.map((e) => e.label))} to go on`);
     }
-    if (exits.length && !g.breakMinutes) return act(explore(), PACE.step, `${scene.title} is done: explore, then walk out when ready`);
+    // no brain break when the next scene opens with a break of its own (the intermission): one is enough
+    const breakMinutes = next && idx.scenes.get(next.id)?.beats?.[0]?.do?.timer ? 0 : g.breakMinutes;
+    if (exits.length && !breakMinutes) return act(explore(), PACE.step, `${scene.title} is done: explore, then walk out when ready`);
     if (!next && !exits.length) return hold('The end of the adventure 🎉');
-    if (g.breakMinutes) {
+    if (breakMinutes) {
       return act([
-        { type: 'timer', minutes: g.breakMinutes, label: 'Brain break' },
-        { type: 'prompt', sceneId: scene.id, index: 'break', title: 'Brain break', text: `${g.breakMinutes} minutes. Stretch, grab a snack, heal up and check your gear. ${exits.length ? 'Then you’re free to look around before you move on.' : `Next: ${next.title}.`} Everyone taps ✓ I’m ready when they’re back.` },
-      ], PACE.step, `${scene.title} is done: ${g.breakMinutes}-minute break`);
+        { type: 'timer', minutes: breakMinutes, label: 'Brain break' },
+        { type: 'prompt', sceneId: scene.id, index: 'break', title: 'Brain break', text: `${breakMinutes} minutes. Stretch, grab a snack, heal up and check your gear. ${exits.length ? 'Then you’re free to look around before you move on.' : `Next: ${next.title}.`} Everyone taps ✓ I’m ready when they’re back.` },
+      ], PACE.step, `${scene.title} is done: ${breakMinutes}-minute break`);
     }
     return act([{ type: 'set-scene', sceneId: next.id }, { type: 'tv', mode: 'scene' }], PACE.step, `On to ${next.title}`);
   }
@@ -650,6 +661,9 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   const { auto, d } = resolveBeat(state, idx, scene.id, beat);
   const tick = { type: 'beat', sceneId: scene.id, index: i };
   const at = lingerAfter(state, idx, scene, i, t0, anyPhone(present));
+  // everyone tapped Ready on the break's card: they're back, so its timer goes off the TV
+  const prevDo = i > 0 ? scene.beats[i - 1].do : null;
+  if (prevDo?.timer && state.timer && anyPhone(present) && !(p && p.sceneId === scene.id && p.index === i)) return act({ type: 'timer', clear: true }, PACE.quick, 'Everyone’s back: the break is over');
   const mine = p && p.sceneId === scene.id && p.index === i;
   const step = `Step ${i + 1} of ${g.count}`;
   const card = (extra = {}) => ({ type: 'prompt', sceneId: scene.id, index: i, title: auto.title || scene.title, text: auto.text || '', question: auto.ask || null, awaitRolls: !!auto.roll, awaitAfter: !!(auto.damage || auto.reveal || auto.showScore), ...extra });
@@ -657,6 +671,10 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   const done = () => act([{ type: 'prompt-clear' }, tick], PACE.quick, `${step}: done`);
 
   if (auto.skip) return act(tick, PACE.quick, `${step}: GM housekeeping, skipped`);
+  // stage directions (auto.walk): tokens go where the story puts them as the step comes up, or
+  // once its question has picked who goes (the riggers cross the bridge)
+  const walkLater = walkNeedsAnswer(auto.walk);
+  const walkNow = auto.walk && !walkLater && !mine ? walkActs(state, idx, scene.id, auto.walk, null, i) : [];
   if (d?.approach) {
     // an NPC walks up to the party on the map, a cell at a time (the TV shows it); the step is done
     // once they're side by side, whoever closed the gap (players can walk over to them too)
@@ -674,8 +692,8 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
     // the read-aloud goes on the card (with the narrator's voice, if there is one) for everyone to take in
     const readCard = card({ title: scene.title, text: paras.join('\n\n') || auto.text || '', question: null, awaitRolls: false, awaitAfter: false, tone: 'narrator' });
     const noted = ids.length ? [{ type: 'read-aloud', sceneId: scene.id, paras: ids }] : [];
-    if (!mine && voice && paras.length) return { narrate: { sceneId: scene.id, paras: ids }, acts: [readCard, ...noted], at, why: `${step}: reading aloud` };
-    if (!mine) return timed([readCard, ...noted], `${step}: read-aloud card`);
+    if (!mine && voice && paras.length) return { narrate: { sceneId: scene.id, paras: ids }, acts: [...walkNow, readCard, ...noted], at, why: `${step}: reading aloud` };
+    if (!mine) return timed([...walkNow, readCard, ...noted], `${step}: read-aloud card`);
     return p.continued ? done() : hold('Waiting for the table to be ready', notReady);
   }
   if (d && (d.pick && (d.achievement || d.loot))) {
@@ -706,7 +724,12 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
     }
     return p.continued ? done() : hold('Waiting for everyone to tap Ready', notReady);
   }
-  const pre = d ? doActions(d, state, idx, { sceneId: scene.id, ids: null }) : [];
+  // a card that leads into a fight ("…and the horde is on you!"): the card first, read and Ready'd
+  // by everyone, then the fight, with the step ticked so it never comes round again. (Starting both
+  // at once left the card over the fight, and a fight picked by a case didn't tick the step, so it
+  // ran again: the same card, the same fight.)
+  const fightAfter = !!d?.fight && !!(auto.text || auto.roll || auto.ask);
+  const pre = [...walkNow, ...(d && !fightAfter ? doActions(d, state, idx, { sceneId: scene.id, ids: null }) : [])];
   if (!auto.text && !auto.roll && !auto.ask) {
     // something the table sees or hears (an NPC, a System message, a reward, the boss): it stays
     // on a card until everyone's ready, so nobody misses it
@@ -714,6 +737,7 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
     const m = d && anyPhone(present) ? momentCard(d, state, idx, d.achievement || d.loot ? present.map(([cid]) => cid) : null) : null;
     if (m) return timed([...carded(pre), card({ title: m.title, text: m.text, question: null, awaitRolls: false, awaitAfter: false, tone: m.tone, clip: m.clip })], `${step}: ${shortDo(d, idx)}`);
     if (d) return timed([...pre, tick], `${step}: ${shortDo(d, idx)}`);
+    if (walkNow.length) return timed([...walkNow, tick], `${step}: on the move`);
     return act(tick, PACE.quick, `${step}: a GM-only step with no autopilot version, skipped`);
   }
 
@@ -723,7 +747,9 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
     const here = new Set(everyone);
     if (auto.roll.who === 'ask') return (answer || []).filter((cid) => here.has(cid));
     if (Array.isArray(auto.roll.who)) return auto.roll.who.filter((cid) => here.has(cid));
-    const up = everyone.filter((cid) => state.crawlers[cid].hp > 0);
+    // a chase leg: whoever's already out of the chase (a Critical Fail) doesn't roll again
+    const out = auto.score ? new Set(scoreOf(state, scene.id, { ground: auto.score.ground.filter((n) => n !== i) }).out) : new Set();
+    const up = everyone.filter((cid) => state.crawlers[cid].hp > 0 && !out.has(cid));
     const onPhones = up.filter((cid) => state.crawlers[cid].claimedBy);
     return onPhones.length ? onPhones : up;
   };
@@ -731,10 +757,21 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   const asksFor = (answer, promptId) => [...rollers(answer).map((cid) => rollRequest(state, idx, cid, auto.roll, promptId, rng)).filter(Boolean), { type: 'prompt-set', rolled: true }];
   if (!mine) return timed([...pre, card(), ...(auto.roll && auto.roll.who !== 'ask' ? asksFor(null, 'current') : [])], `${step}: card on the TV and phones`);
   if (auto.ask && !p.answer) return hold('Waiting for a phone to answer the question', phones);
+  if (walkLater && p.answer && !p.walked) return act([...walkActs(state, idx, scene.id, auto.walk, p.answer, i), { type: 'prompt-set', walked: true }], PACE.walk, `${step}: on the move`);
   if (auto.roll && !p.rolled) return act(asksFor(p.answer, p.id), grace, `${step}: asking for ${auto.roll.label || auto.roll.skill || 'rolls'}`);
   if (p.awaitAfter && !p.after) return act(afterRolls(state, idx, scene.id, auto, p), PACE.decide, `${step}: how it went`);
+  if (p.continued && fightAfter) return act([{ type: 'prompt-clear' }, tick, ...doActions(d, state, idx, { sceneId: scene.id, ids: null })], PACE.quick, `${step}: ${shortDo(d, idx)}`);
   if (p.continued) return done();
   return hold('Waiting for the table to be ready', notReady);
+}
+
+/** A `walk`'s moves as one reducer action (none when everyone's already there). */
+function walkActs(state, idx, sceneId, walk, answer = null, index = null) {
+  const g = gridOf(idx.scenes.get(sceneId));
+  if (!g) return [];
+  const w = walkMoves(state, idx, sceneId, g, walk, answer);
+  // index: the step it's for (the TV keeps the map up while that step's card is on)
+  return w.moves.length || w.fx ? [{ type: 'walk', sceneId, moves: w.moves, ...(w.fx ? { fx: w.fx } : {}), ...(index !== null ? { index } : {}) }] : [];
 }
 
 /**
@@ -785,7 +822,9 @@ function lingerAfter(state, idx, scene, i, t0, carded = false) {
   const prev = i > 0 ? scene.beats[i - 1] : null;
   const d = prev?.do;
   if (!d) return t0 + PACE.step;
-  if (d.timer && state.timer?.endsAt) return Math.max(t0 + PACE.step, state.timer.endsAt);
+  // a break's timer is a guide: with phones, the card's Ready ("when you're back") ends it, like the
+  // brain break; with nobody on a phone, the timer does
+  if (d.timer && state.timer?.endsAt && !carded) return Math.max(t0 + PACE.step, state.timer.endsAt);
   // with phones at the table, the last step sat on a card until everyone was ready: a breath, then on
   if (carded && !d.bossIntro) return t0 + PACE.step;
   if (d.npc) {
