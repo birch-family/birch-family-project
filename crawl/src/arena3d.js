@@ -11,7 +11,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { asset } from './ui.js';
-import { center } from './board.js';
+import { center, isOpen, pathBetween } from './board.js';
 import { worldOf, floorSize, frameFight, facing } from './arenalayout.js';
 import { monsterLook } from './look.js';
 import { buildPuppet, pose } from './puppet.js';
@@ -20,6 +20,7 @@ import { GFX_LEVELS, createGovernor } from './gfxauto.js';
 import { CRAWLER_COLORS } from './boardview.js';
 
 const PITCH = 0.62; // radians the camera looks down
+const COIN_HOVER = 0.38; // how high a crawler's coin floats over its space
 const FOV = 38;
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const easeOut = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - (1 - t) ** 3);
@@ -209,6 +210,10 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     const w = worldOf(grid, t.x, t.y);
     return new THREE.Vector3(w.x, 0, w.z);
   }
+  /** A cell as something unitSpot takes. */
+  function worldCell(c) {
+    return { ...center(grid, c), col: c.col, row: c.row };
+  }
 
   function hpBar(width) {
     const g = new THREE.Group();
@@ -234,7 +239,7 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     const u = {
       id: t.id, kind: t.kind, name: t.name, boss: !!t.boss, crawlerId: t.crawlerId || null,
       obj: new THREE.Group(), body: new THREE.Group(), puppet: null, coin: null, look: null,
-      spot: unitSpot(t), from: null, moveT0: 0, moveMs: 0,
+      spot: unitSpot(t), cell: { col: t.col, row: t.row }, path: null, pathLen: 0, from: null, moveT0: 0, moveMs: 0,
       hpShown: info.hpPct ?? 1, hpFrom: 0, hpTo: 0, hpT0: 0, hpMs: 0,
       down: !!t.down, downT0: t.down ? -1e9 : 0, acts: [], seed: Math.random() * 10, face: 1, height: 1,
       appear: 0, ringOn: false,
@@ -273,19 +278,20 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
         u.aura = aura;
       }
     } else {
-      // a coin standing on its edge, their face towards the camera
+      // a coin lying flat, floating a little above its space, face up (the top of the picture away
+      // from the camera, so it reads the right way up)
       const r = 0.36 * (t.scale || 1);
-      const geo = new THREE.CylinderGeometry(r, r, 0.11, 56);
-      geo.rotateX(Math.PI / 2);
+      const geo = new THREE.CylinderGeometry(r, r, 0.08, 56);
+      geo.rotateY(Math.PI / 2);
       const color = t.kind === 'crawler' ? CRAWLER_COLORS[(t.color ?? 0) % CRAWLER_COLORS.length] : '#9fe870';
       const rim = new THREE.MeshStandardMaterial({ color: new THREE.Color(color).lerp(new THREE.Color('#d4a017'), 0.45), metalness: 0.75, roughness: 0.3 });
       const faceMat = new THREE.MeshStandardMaterial({ map: coinFace(null, color, t.label), metalness: 0.2, roughness: 0.5 });
       const backMat = new THREE.MeshStandardMaterial({ map: coinFace(null, color, t.label), metalness: 0.4, roughness: 0.4 });
       u.coin = new THREE.Mesh(geo, [rim, faceMat, backMat]);
-      u.coin.position.y = r + 0.08;
+      u.coin.position.y = COIN_HOVER;
       u.body.add(u.coin);
       u.coinR = r;
-      u.height = r * 2 + 0.1;
+      u.height = COIN_HOVER + 0.25;
       u.mats = [rim, faceMat, backMat];
       shadow.scale.set(r * 2.2, r * 1.1, 1);
       if (t.portrait) loadImage(asset(base, t.portrait)).then((img) => {
@@ -373,6 +379,7 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     if (grid.type === 'hex') {
       for (let row = 0; row < grid.rows; row += 1) {
         for (let col = 0; col < grid.cols; col += 1) {
+          if (!isOpen(grid, { col, row })) continue; // rock and walls get no hexes, as on the map
           const c = center(grid, { col, row });
           for (let k = 0; k < 6; k += 1) {
             const a1 = (Math.PI / 180) * (60 * k - 30);
@@ -381,6 +388,16 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
             const p2 = worldOf(grid, c.x + grid.r * Math.cos(a2), c.y + grid.r * Math.sin(a2));
             pts.push(p1.x, 0, p1.z, p2.x, 0, p2.z);
           }
+        }
+      }
+    } else if (grid.mask) {
+      const { w, d } = floorSize(grid);
+      for (let row = 0; row < grid.rows; row += 1) {
+        for (let col = 0; col < grid.cols; col += 1) {
+          if (!isOpen(grid, { col, row })) continue;
+          const x0 = col - w / 2;
+          const z0 = row - d / 2;
+          pts.push(x0, 0, z0, x0 + 1, 0, z0, x0 + 1, 0, z0, x0 + 1, 0, z0 + 1, x0 + 1, 0, z0 + 1, x0, 0, z0 + 1, x0, 0, z0 + 1, x0, 0, z0);
         }
       }
     } else {
@@ -435,11 +452,17 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     const { t, hp } = u.latest;
     const to = unitSpot(t);
     if (to.distanceTo(u.spot) > 0.01) {
-      u.from = u.obj.position.clone();
+      // walk the way the rules let it go: over floor, round walls and rock, not over them
+      const cells = u.cell ? pathBetween(grid, u.cell, t) : [];
+      u.path = [u.obj.position.clone(), ...cells.slice(1, -1).map((c) => unitSpot(worldCell(c))), to];
+      u.pathLen = 0;
+      for (let i = 1; i < u.path.length; i += 1) u.pathLen += u.path[i].distanceTo(u.path[i - 1]);
+      u.from = u.path[0];
       u.spot = to;
       u.moveT0 = now;
-      u.moveMs = Math.min(1400, 350 + u.from.distanceTo(to) * 180);
+      u.moveMs = Math.min(2200, 350 + u.pathLen * 180);
     }
+    u.cell = { col: t.col, row: t.row };
     if (Math.abs(hp - u.hpShown) > 0.001 && !u.hpMs) setHp(u, hp, 600);
     if (!!t.down !== u.down) { u.down = !!t.down; u.downT0 = u.down ? now : 0; }
   }
@@ -678,13 +701,24 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
   const GREY = new THREE.Color(0.42, 0.42, 0.48);
   const WHITE = new THREE.Color(1, 1, 1);
   const RED = new THREE.Color(2.4, 0.7, 0.6);
+  /** The point `k` (0…1) of the way along a unit's walk. */
+  function alongPath(u, k, out) {
+    const p = u.path;
+    if (!p || p.length < 2 || !u.pathLen) { out.lerpVectors(u.from, u.spot, k); return; }
+    let left = k * u.pathLen;
+    for (let i = 1; i < p.length; i += 1) {
+      const seg = p[i].distanceTo(p[i - 1]);
+      if (left <= seg || i === p.length - 1) { out.lerpVectors(p[i - 1], p[i], seg ? Math.min(1, left / seg) : 1); return; }
+      left -= seg;
+    }
+  }
   function animateUnit(u, now, t) {
     // walking to a new cell
     let walk = 0;
     if (u.from) {
       const k = (now - u.moveT0) / u.moveMs;
-      if (k >= 1) { u.obj.position.copy(u.spot); u.from = null; } else {
-        u.obj.position.lerpVectors(u.from, u.spot, ease(k));
+      if (k >= 1) { u.obj.position.copy(u.spot); u.from = null; u.path = null; } else {
+        alongPath(u, ease(k), u.obj.position);
         walk = 1;
       }
     }
@@ -735,11 +769,12 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
       for (const m of u.puppet.materials) m.color.copy(tint);
       if (u.look.body === 'flyer' && !u.down) u.body.position.y += 0.6 + Math.sin(t * 2 + u.seed) * 0.12;
     } else if (u.coin) {
-      const bob = u.down ? 0 : Math.sin(t * 1.6 + u.seed) * 0.05;
-      u.coin.position.y = (u.coinR + 0.08 + bob) * (1 - downK) + 0.06 * downK;
-      u.coin.rotation.x = -downK * (Math.PI / 2);
-      u.coin.rotation.y = Math.sin(t * 0.9 + u.seed) * 0.25 + (attackK ? Math.sin(attackK * Math.PI) * Math.PI * 2 * 0.5 : 0);
-      u.coin.rotation.z = hurt * 0.4;
+      // floats flat over its space; down, it settles onto the floor. An attack spins it where it
+      // lies (no tipping), a hit gives it a short wobble.
+      const bob = u.down ? 0 : Math.sin(t * 1.6 + u.seed) * 0.04;
+      u.coin.position.y = (COIN_HOVER + bob) * (1 - downK) + 0.05 * downK;
+      u.coin.rotation.y = attackK ? Math.sin(attackK * Math.PI) * Math.PI : 0;
+      u.coin.rotation.x = hurt * 0.3 * Math.sin(t * 30);
       u.body.scale.setScalar(rise < 1 ? s : 1);
       if (rise < 1) u.body.position.y += (1 - easeOut(rise)) * 4;
       const tint = hurt > 0.3 ? RED : downK > 0 ? GREY : WHITE;

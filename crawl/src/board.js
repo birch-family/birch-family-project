@@ -5,6 +5,10 @@
 // Hex grids are "pointy-top, odd rows shifted right" (the layout tools/maps draws): cell (0, 0)
 // is centred half a hex in from the top-left corner, and each odd row sits half a hex further right.
 // Square grids count diagonals the same as straight moves (Rules p. 32).
+//
+// A map can say where its floor is: `grid.mask` is one string per row, one character per cell,
+// '#' for a cell nobody can stand on or cross (rock, a wall, a drop-off), anything else for floor.
+// No mask: every cell is floor.
 
 const SQRT3 = Math.sqrt(3);
 
@@ -21,11 +25,16 @@ export function gridOf(scene) {
     const cell = width / cols;
     const r = cell / SQRT3;
     const rows = Math.max(1, Math.floor((height - r) / (1.5 * r)) + 1);
-    return { type: 'hex', cols, rows, width, height, cell, r, feet, party: cells(g.party), foes: cells(g.foes) };
+    return withMask({ type: 'hex', cols, rows, width, height, cell, r, feet, party: cells(g.party), foes: cells(g.foes) }, g.mask);
   }
   const cell = width / cols;
   const rows = Math.max(1, Math.floor(height / cell));
-  return { type: 'square', cols, rows, width, height, cell, r: cell / 2, feet, party: cells(g.party), foes: cells(g.foes) };
+  return withMask({ type: 'square', cols, rows, width, height, cell, r: cell / 2, feet, party: cells(g.party), foes: cells(g.foes) }, g.mask);
+}
+
+function withMask(g, mask) {
+  if (Array.isArray(mask) && mask.length && mask.every((row) => typeof row === 'string') && mask.some((row) => row.includes('#'))) g.mask = mask;
+  return g;
 }
 
 const cells = (list) => (Array.isArray(list) ? list.filter((p) => Array.isArray(p) && p.length === 2).map(([col, row]) => ({ col, row })) : []);
@@ -34,6 +43,11 @@ export const cellKey = (c) => `${c.col},${c.row}`;
 
 export function inBounds(g, c) {
   return Number.isInteger(c?.col) && Number.isInteger(c?.row) && c.col >= 0 && c.row >= 0 && c.col < g.cols && c.row < g.rows;
+}
+
+/** A cell on the board that's floor (not rock, wall or drop-off): somewhere a token can stand or pass. */
+export function isOpen(g, c) {
+  return inBounds(g, c) && g.mask?.[c.row]?.[c.col] !== '#';
 }
 
 /** Centre of a cell, in map pixels. */
@@ -89,8 +103,13 @@ export function distance(g, a, b) {
   return Math.max(Math.abs(a.col - b.col), Math.abs(a.row - b.row));
 }
 
-/** Cells next to a cell that are on the board. */
+/** Cells next to a cell that are floor (on the board, and not rock). */
 export function neighbors(g, c) {
+  return around(g, c).filter((n) => isOpen(g, n));
+}
+
+/** Cells next to a cell that are on the board, floor or not. */
+function around(g, c) {
   let deltas;
   if (g.type === 'hex') {
     deltas = c.row & 1
@@ -102,15 +121,16 @@ export function neighbors(g, c) {
   return deltas.map(([dc, dr]) => ({ col: c.col + dc, row: c.row + dr })).filter((n) => inBounds(g, n));
 }
 
-/** The nearest cell to `start` (itself included) that isn't in `taken` (a Set of cellKey). */
+/** The nearest floor cell to `start` (itself included) that isn't in `taken` (a Set of cellKey). */
 export function nearestFree(g, start, taken) {
   const first = { col: clamp(Math.round(start?.col ?? 0), 0, g.cols - 1), row: clamp(Math.round(start?.row ?? 0), 0, g.rows - 1) };
   const seen = new Set([cellKey(first)]);
   const queue = [first];
   while (queue.length) {
     const c = queue.shift();
-    if (!taken.has(cellKey(c))) return c;
-    for (const n of neighbors(g, c)) {
+    if (!taken.has(cellKey(c)) && isOpen(g, c)) return c;
+    // searches across rock too, so a start cell inside the rock still finds the floor nearest it
+    for (const n of around(g, c)) {
       const k = cellKey(n);
       if (!seen.has(k)) { seen.add(k); queue.push(n); }
     }
@@ -139,6 +159,42 @@ export function stepToward(g, from, targets, taken) {
   return best;
 }
 
+/**
+ * The way from `from` to `to` over floor, as the cells walked through (both ends included): the
+ * fewest steps, and among those the one that keeps nearest the straight line. Tokens don't block it
+ * (it's for drawing a move the rules already allowed). Just the two ends when there's no way round.
+ */
+export function pathBetween(g, from, to) {
+  const start = cellKey(from);
+  const goal = cellKey(to);
+  if (start === goal) return [from];
+  const prev = new Map([[start, null]]);
+  const queue = [from];
+  const a = center(g, from);
+  const b = center(g, to);
+  const off = (c) => {
+    const p = center(g, c);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    return Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / (Math.hypot(dx, dy) || 1);
+  };
+  while (queue.length) {
+    const c = queue.shift();
+    if (cellKey(c) === goal) break;
+    // nearest the line first, so ties in steps go the straight way
+    for (const n of neighbors(g, c).sort((p, q) => off(p) - off(q))) {
+      const k = cellKey(n);
+      if (prev.has(k)) continue;
+      prev.set(k, c);
+      queue.push(n);
+    }
+  }
+  if (!prev.has(goal)) return [from, to];
+  const out = [];
+  for (let c = to; c; c = prev.get(cellKey(c))) out.push(c);
+  return out.reverse();
+}
+
 /** The free cell nearest to `from` that's next to one of `targets` (or null): where a walker ends up. */
 export function besideNearest(g, from, targets, taken) {
   let best = null;
@@ -161,7 +217,7 @@ export function placeMany(g, wanted, count, taken) {
   const busy = new Set(taken);
   const out = [];
   const seeds = wanted.length ? wanted : [{ col: Math.floor(g.cols / 2), row: Math.floor(g.rows / 2) }];
-  const open = wanted.filter((c) => inBounds(g, c) && !busy.has(cellKey(c)));
+  const open = wanted.filter((c) => isOpen(g, c) && !busy.has(cellKey(c)));
   for (let i = 0; i < count; i += 1) {
     // free start cells first, in order; then the nearest free cell around the start cells
     const c = open.length ? open.shift() : nearestFree(g, seeds[i % seeds.length], busy);

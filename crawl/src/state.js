@@ -10,7 +10,7 @@
 
 import { indexPack, STAT_KEYS } from './pack.js';
 import { parseDice, scoreFaces, withMod, withAdvantage, doubleDice, hasD20 } from './dice.js';
-import { gridOf, inBounds, cellKey, placeMany, tokenScale, nearestFree, stepToward, besideNearest, distance } from './board.js';
+import { gridOf, inBounds, isOpen, cellKey, placeMany, tokenScale, nearestFree, stepToward, besideNearest, distance } from './board.js';
 import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER, encounterSize } from './rules.js';
 import { voters, readyState, restPace, clockWarnings, REST_VOTE_MS, REST_COOLDOWN_MS } from './group.js';
 import { STORY_KINDS } from './recap.js';
@@ -954,6 +954,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (!tokenExists(tokenId)) return fail('no such token');
         const cell = { col: action.col, row: action.row };
         if (!inBounds(g, cell)) return fail('that spot is off the map');
+        if (!isOpen(g, cell)) return fail('nobody can stand there: it’s not floor on this map');
         const cid = tokenId.startsWith('c:') ? tokenId.slice(2) : null;
         // Exploring, a phone's move is a request the GM accepts; in a fight it happens on the spot,
         // as a Move Action (it costs an action and goes as far as the crawler's Move + Step).
@@ -981,6 +982,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const g = sceneGrid(s.encounter.sceneId);
         const cell = { col: action.col, row: action.row };
         if (!g || !inBounds(g, cell)) return fail('that spot is off the map');
+        if (!isOpen(g, cell)) return fail('nobody can stand there: it’s not floor on this map');
         const err = fightMoveTo(cid, cell);
         if (err) return fail(err);
         break;
@@ -1016,7 +1018,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
           const p = s.proposals[cid];
           if (!p) continue;
           delete s.proposals[cid];
-          if (!live(cid) || !inBounds(sceneGrid(p.sceneId) || { cols: 0, rows: 0 }, p)) continue;
+          if (!live(cid) || !isOpen(sceneGrid(p.sceneId) || { cols: 0, rows: 0 }, p)) continue;
           boardOf(p.sceneId)[crawlerTarget(cid)] = { col: p.col, row: p.row };
           emit({ kind: 'move-accepted', crawlerId: cid });
         }

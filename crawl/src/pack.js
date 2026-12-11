@@ -5,7 +5,7 @@
 
 import { parseDice } from './dice.js';
 import { DEFAULT_STAT_MODS, statModFor, REST_ORDER, PHASES } from './rules.js';
-import { gridOf, inBounds } from './board.js';
+import { gridOf, inBounds, isOpen } from './board.js';
 import { BODIES, EXTRAS } from './look.js';
 
 export const PACK_FORMAT = 'crawl-pack/1';
@@ -404,16 +404,24 @@ export function validatePack(pack) {
       else if (!g) errors.push(`${w}: grid needs type "hex" or "square" and a number of cols`);
       else {
         if (s.grid.board !== undefined && (typeof s.grid.board !== 'string' || !s.grid.board)) errors.push(`${w}: grid.board must be a name`);
+        if (s.grid.mask !== undefined && (!Array.isArray(s.grid.mask) || s.grid.mask.length !== g.rows || s.grid.mask.some((row) => typeof row !== 'string' || row.length !== g.cols))) {
+          errors.push(`${w}: grid.mask must be ${g.rows} strings of ${g.cols} characters ('#' for rock)`);
+        }
+        const onRock = (p) => Array.isArray(p) && inBounds(g, { col: p[0], row: p[1] }) && !isOpen(g, { col: p[0], row: p[1] });
         if (s.grid.npcs !== undefined) {
           if (!s.grid.npcs || typeof s.grid.npcs !== 'object' || Array.isArray(s.grid.npcs)) errors.push(`${w}: grid.npcs must be { "npc-id": [col, row] }`);
           else for (const [id, p] of Object.entries(s.grid.npcs)) {
             if (!idx.npcs.has(id)) errors.push(`${w}: grid.npcs names unknown npc "${id}"`);
             if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${w}: grid.npcs.${id} cell ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);
+            else if (onRock(p)) errors.push(`${w}: grid.npcs.${id} cell ${JSON.stringify(p)} is rock in grid.mask`);
           }
         }
         for (const key of ['party', 'foes']) {
           if (s.grid[key] !== undefined && !Array.isArray(s.grid[key])) errors.push(`${w}: grid.${key} must be a list of [col, row]`);
-          for (const p of s.grid[key] || []) if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${w}: grid.${key} cell ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);
+          for (const p of s.grid[key] || []) {
+            if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${w}: grid.${key} cell ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);
+            else if (onRock(p)) errors.push(`${w}: grid.${key} cell ${JSON.stringify(p)} is rock in grid.mask`);
+          }
         }
       }
     }

@@ -144,8 +144,9 @@ intro) stamps across the screen, then it frames whoever is acting.
   or are guessed from its name and description. They breathe, lunge, flinch and fall. A boss is
   bigger and glows.
 - **Crawlers and NPCs** are 3D coins with their portrait on the face and their colour on the rim,
-  standing on the same cells as on the phones' Map tab. Moving a token on a phone (or the GM's
-  console) slides the coin there.
+  lying flat and floating just above the same cells as on the phones' Map tab. Moving a token on a
+  phone (or the GM's console) glides the coin there. Hexes are drawn only on the map's floor, and
+  everyone walks the way the rules let them go: along the floor, round walls and rock.
 - **Every step is a moment** (`src/fightshow.js`): who's attacking whom (an aim line), each roll as
   real 3D dice (d4, d6, d8, d10, d12 or d20, as many as were thrown) tumbling and settling, then
   the sum written out line by line: the die, each bonus, the total, and whether it was enough
@@ -537,7 +538,8 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
   "npcs": [{ "id", "name", "portrait", "description", "lines": ["…"], "gmNotes": "…" }],
   "scenes": [{ "id", "title", "subtitle", "image", "map", "readAloud": ["…"], "gmNotes": ["…"], "npcs": ["npc-id"],
     "grid": { "type": "hex|square", "cols": 30, "width": 1920, "height": 1080, "feet": 5, "board": "shared-name",
-      "party": [[3, 15], [4, 15]], "foes": [[18, 4]], "npcs": { "npc-id": [20, 9] } },
+      "party": [[3, 15], [4, 15]], "foes": [[18, 4]], "npcs": { "npc-id": [20, 9] },
+      "mask": ["##....##", "#......#"] },   // optional: the floor, one string per row, '#' = rock/wall/drop-off
     "encounters": [{ "id", "label", "monsters": [{ "monsterId": "…", "count": 3 }, { "monsterId": "…", "perCrawler": 2 }],
       "guide": [{ "when": { "firstDown": true }, "text": "{killer} gets an achievement", "do": { "achievement": "id", "on": "killer" } }] }],
     "goal": "What this scene is for", "breakMinutes": 10, "next": "scene-id",   // next: null = the last scene
@@ -675,7 +677,10 @@ and the TV shows them all where they stand, like a board game everyone is lookin
   - **In a fight**, a move is a Move Action: it happens straight away in the crawlers' step, costs 1
     action, and goes as far as Move + Step (shaded), around enemies. The GM can still move anyone.
   - The GM's "Approve every move" switch makes phones ask in fights too.
-- Moves are straight-line steps; walls and difficult terrain are the GM's call.
+- **Walls and rock:** a grid's optional `mask` (one string per row, one character per cell, `#` for
+  a cell nobody can stand on or cross) keeps every move on the floor: phones' Moves and their
+  shaded reach, the GM's drags, mobs closing in, companions, NPC walks, start cells, and the TV
+  arena's walks. Without a mask every cell is floor. Difficult terrain is still the GM's call.
 - Scenes whose grids share a `board` name share token positions (e.g. Scene 5's field becomes Scene
   6's boss arena with everyone where they were). Positions are saved with the game.
 - `grid` must match how the map image was drawn: `cols` cells across `width` pixels (default

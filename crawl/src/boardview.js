@@ -7,7 +7,7 @@
 // or click, never while idle.
 
 import { asset } from './ui.js';
-import { cellAt, center, distance } from './board.js';
+import { cellAt, center, cellKey, neighbors } from './board.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 let uid = 0;
@@ -120,14 +120,20 @@ export function createBoardView(container, opts = {}) {
     }
     if (svg.getAttribute('viewBox') !== vb) svg.setAttribute('viewBox', vb);
 
-    // cells a crawler can reach with one Move (straight-line steps; the GM rules on walls)
+    // cells a crawler can reach with one Move: steps over floor, around the map's rock and walls
     let reach = '';
     if (extra.reach) {
-      for (let row = 0; row < grid.rows; row += 1) {
-        for (let col = 0; col < grid.cols; col += 1) {
-          const dd = distance(grid, extra.reach.from, { col, row });
-          if (dd > 0 && dd <= extra.reach.steps) reach += hexPath(grid, { col, row });
+      const seen = new Set([cellKey(extra.reach.from)]);
+      let ring = [extra.reach.from];
+      for (let n = 0; n < extra.reach.steps && ring.length; n += 1) {
+        const next = [];
+        for (const c of ring) for (const nb of neighbors(grid, c)) {
+          if (seen.has(cellKey(nb))) continue;
+          seen.add(cellKey(nb));
+          next.push(nb);
+          reach += hexPath(grid, nb);
         }
+        ring = next;
       }
     }
     marks.setAttribute('d', reach);

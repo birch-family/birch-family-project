@@ -159,7 +159,7 @@ export function publicView(state, idx, pack) {
       if (!def || p.sceneId !== scene.id || state.crawlers[cid]?.absent) continue;
       proposals.push({ crawlerId: cid, tokenId: `c:${cid}`, name: def.name, col: p.col, row: p.row, ...center(grid, p), color: crawlerIndex.get(cid) });
     }
-    board = { proposals, approval: state.moveApproval || 'auto', grid: { type: grid.type, cols: grid.cols, rows: grid.rows, width: grid.width, height: grid.height, cell: grid.cell, r: grid.r, feet: grid.feet }, tokens };
+    board = { proposals, approval: state.moveApproval || 'auto', grid: { type: grid.type, cols: grid.cols, rows: grid.rows, width: grid.width, height: grid.height, cell: grid.cell, r: grid.r, feet: grid.feet, ...(grid.mask ? { mask: grid.mask } : {}) }, tokens };
   }
 
   const crawlerRolls = state.rolls.filter((r) => r.crawlerId);
