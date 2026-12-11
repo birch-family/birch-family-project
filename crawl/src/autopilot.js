@@ -454,7 +454,8 @@ export function mobPlan(state, idx, map, m, def, usable, already = [], rng = sec
     const mineOpts = options.filter((o) => o.tid === tid);
     const o = mineOpts[rng(mineOpts.length) - 1] || mineOpts[0];
     const atk = def.attacks[o.ai];
-    const area = atk.area ? (atk.blast ? live.filter((t) => inRange(g, board[tid], board[t], Number(atk.blast))) : live) : [tid];
+    // a blast: the one it's aimed at first (the throw is measured to them), then whoever is near them
+    const area = atk.area ? (atk.blast ? [tid, ...live.filter((t) => t !== tid && inRange(g, board[tid], board[t], Number(atk.blast)))] : live) : [tid];
     return { attack: o.ai, targetId: tid, move: o.at.ft ? o.at.cell : null, inRange: true, left: 0, area };
   }
   if (!canMove || !live.length) return null;
