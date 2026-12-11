@@ -393,7 +393,7 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .tv-timer { font-family: var(--display); font-weight: 800; font-synthesis: none; font-size: clamp(1.2rem, 2vw, 2.6rem); color: var(--accent); background: rgba(0, 0, 0, 0.6); padding: 0.1em 0.5em; border-radius: 10px; border: 2px solid var(--accent); text-align: center; }
 .tv-timer small { display: block; font-family: system-ui, sans-serif; font-size: 0.32em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
 .tv-round { font-family: var(--display); color: var(--gold); font-size: clamp(1.2rem, 1.9vw, 2.4rem); }
-.tv-party { grid-area: party; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 1vw; padding: 1.1vh 1.4vw 1.4vh; background: rgba(9, 8, 15, 0.96); border-top: 1px solid rgba(255, 255, 255, 0.09); }
+.tv-party { grid-area: party; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 1vw; padding: 1.1vh 1.4vw 1.4vh; background: rgba(9, 8, 15, 0.96); border-top: 1px solid rgba(255, 255, 255, 0.09); }
 .tv-crawler { display: flex; gap: 1vw; align-items: center; background: rgba(12, 10, 18, 0.82); border: 2px solid var(--line); border-radius: 1vw; padding: 1vh 1vw; min-width: 0; transition: transform 0.2s, border-color 0.2s; }
 .tv-crawler.now { border-color: var(--accent); transform: translateY(-0.5vh); box-shadow: 0 0 2vw rgba(255, 77, 61, 0.45); }
 .tv-crawler.down { filter: grayscale(1) brightness(0.6); }
@@ -771,11 +771,12 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .tour-remember input { width: 22px; height: 22px; }
 .tour-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
 .tour-list li { display: flex; gap: 8px; }
-.tour-demo { margin: 8px 0; padding: 10px; border: 1px dashed var(--line); border-radius: 12px; background: var(--panel-2); display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; }
-.tour-ex { grid-column: 1 / -1; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-.tour-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; font-size: 0.85rem; }
+/* flex, not an auto-fit grid: iPhone Safari squeezed `repeat(auto-fit, minmax(0, 1fr))` into one column and the tiles piled up */
+.tour-demo { margin: 8px 0; padding: 10px; border: 1px dashed var(--line); border-radius: 12px; background: var(--panel-2); display: flex; flex-wrap: wrap; gap: 8px; }
+.tour-ex { flex: 1 0 100%; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.tour-tile { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; font-size: 0.85rem; }
 .tour-tile b { font-size: 1.6rem; }
-.tour-mini { display: flex; flex-direction: column; gap: 4px; grid-column: 1 / -1; }
+.tour-mini { display: flex; flex-direction: column; gap: 4px; flex: 1 0 100%; }
 .tour-mini.center { align-items: center; text-align: center; }
 .tour-mini small { color: var(--muted); }
 .tour-roll { font-size: 1.6rem; color: var(--accent); }
