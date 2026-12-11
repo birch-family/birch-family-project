@@ -23,7 +23,8 @@ import { createNarrator } from './narrator.js';
 import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor, matchAudioStem } from './narration.js';
 import { lineStem } from './voices.js';
 import { sceneGuide, fightGuide, readAloudPlan } from './guide.js';
-import { nextMove, handoffNote, rollRequest, WAIT_CHOICES, approachGap, repeatCount, REPEAT_LIMIT } from './autopilot.js';
+import { FIGHT_PACES } from './showtime.js';
+import { nextMove, handoffNote, rollRequest, WAIT_CHOICES, approachGap, repeatCount, REPEAT_LIMIT, closeIn } from './autopilot.js';
 import { vetLine, VET_HELLO } from './veteran.js';
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
 
@@ -840,6 +841,9 @@ function monsterRow(m) {
   const declare = (ai) => {
     const v = sel.value;
     const targetIds = v === '*' ? targets.map((c) => crawlerTarget(c.id)) : [v];
+    // out of reach: it uses its Move to close in first (as autopilot does), then swings if it can
+    const first = v === '*' ? null : closeIn(state, idx, m.id, v, ai);
+    if (first) dispatch({ type: 'mob-move', attackerId: m.id, col: first.col, row: first.row, toward: v });
     dispatch({ type: 'declare', attackerId: m.id, attack: ai, targetIds, adv: ui.monsterAdv[m.id] || null });
   };
   return h('div', { class: `combatant${t.down ? ' down' : ''}` },
@@ -1148,6 +1152,17 @@ function autopilotCard() {
     h('div', { class: 'row' }, WAIT_CHOICES.map((ms) => btn(label(ms), () => { dispatch({ type: 'autopilot-wait', wait: ms }); }, { class: ms === wait ? 'primary' : 'ghost', 'aria-pressed': String(ms === wait) }))));
 }
 
+/** How slowly the TV plays a fight: every die and bonus one at a time, or quicker (showtime.js). */
+function fightPaceCard() {
+  const pace = state.fightPace || 'slow';
+  const now = FIGHT_PACES.find((p) => p.id === pace) || FIGHT_PACES[0];
+  return h('section', { class: 'card' },
+    h('h3', null, '🎬 Fight pace on the TV'),
+    h('p', { class: 'muted small' }, 'In a fight the TV turns into a battle arena: the dice tumble in 3D and each bonus, total and result lands one at a time. Autopilot waits for the TV to finish each moment.'),
+    h('div', { class: 'row' }, FIGHT_PACES.map((p) => btn(p.label, () => dispatch({ type: 'fight-pace', pace: p.id }), { class: p.id === pace ? 'primary' : 'ghost', 'aria-pressed': String(p.id === pace) }))),
+    h('p', { class: 'muted small' }, now.text));
+}
+
 /** The veteran: one companion who plays like an old hand and leads the party by example (veteran.js). */
 function veteranCard() {
   const vet = state.veteran?.crawlerId || null;
@@ -1311,6 +1326,7 @@ function setupTab() {
       } catch (err) { toast(`Couldn't load: ${err.message}`); }
     } });
       out.push(autopilotCard());
+      out.push(fightPaceCard());
       out.push(veteranCard());
   out.push(h('section', { class: 'card' },
       h('h3', null, '💾 This game'),

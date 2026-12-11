@@ -6,7 +6,7 @@
 // Each returns { title, text, tone } or null; tone picks the card's look and voice (see narration plan).
 
 /** Story kinds the reducer keeps on the encounter (state.js emit). */
-export const STORY_KINDS = new Set(['miss', 'evaded', 'damage', 'down', 'dead', 'heal']);
+export const STORY_KINDS = new Set(['miss', 'evaded', 'damage', 'down', 'dead', 'heal', 'moved']);
 
 const isCrawler = (tid) => String(tid || '').startsWith('c:');
 
@@ -19,16 +19,37 @@ export function mobShape(pct) {
   return 'untouched';
 }
 
-/** One line per thing that happened, in order. */
+/** A d20 roll as the table saw it: "🎲 17 ✓", "🎲 21 ✓ (natural 20!)". No Difficulty: that stays hidden. */
+export function d20Text(roll, ok) {
+  if (!roll) return '';
+  const nat = roll.natural === 'max' ? ' (natural 20!)' : roll.natural === 'min' ? ' (natural 1)' : '';
+  return `🎲 ${roll.total}${ok === undefined ? '' : ok ? ' ✓' : ' ✗'}${nat}`;
+}
+
+/** The dice behind a hit: the to-hit roll or the target's Evade (or "took it"), then the damage roll. */
+function diceText(e) {
+  const d = e.dice;
+  if (!d) return '';
+  const parts = [];
+  if (d.hit) parts.push(`to hit ${d20Text(d.hit, true)}`);
+  else if (d.evade) parts.push(`${e.name}’s Evade ${d20Text(d.evade, d.evade.ok)}`);
+  else if (d.tookIt) parts.push(`${e.name} took it`);
+  const soaked = (e.rolled ?? e.amount) - e.amount;
+  parts.push(`${e.attack?.name || 'damage'} 🎲 ${e.rolled ?? e.amount}${soaked > 0 ? `, ${soaked} soaked` : ''}`);
+  return ` — ${parts.join(' · ')}`;
+}
+
+/** One line per thing that happened, in order, with the dice that decided it. */
 export function storyLines(story) {
   const out = [];
   for (const e of story) {
-    if (e.kind === 'damage') out.push(e.attacker ? `💥 ${e.attacker} hit ${e.name}: −${e.amount}` : `💥 ${e.name} took ${e.amount}`);
-    else if (e.kind === 'miss') out.push(`💨 ${e.attacker} missed ${e.target}`);
-    else if (e.kind === 'evaded') out.push(e.half ? `🛡️ ${e.name} dove clear of ${e.attacker}: half damage` : `🛡️ ${e.name} dodged ${e.attacker}`);
+    if (e.kind === 'damage') out.push(e.attacker ? `💥 ${e.attacker} hit ${e.name}: −${e.amount}${diceText(e)}` : `💥 ${e.name} took ${e.amount}`);
+    else if (e.kind === 'miss') out.push(`💨 ${e.attacker} missed ${e.target}${e.roll ? ` — to hit ${d20Text(e.roll, false)}` : ''}`);
+    else if (e.kind === 'evaded') out.push(`${e.half ? `🛡️ ${e.name} dove clear of ${e.attacker}: half damage` : `🛡️ ${e.name} dodged ${e.attacker}`}${e.roll ? ` — Evade ${d20Text(e.roll, true)}` : ''}`);
     else if (e.kind === 'down') out.push(isCrawler(e.targetId) ? `🩸 ${e.name} is down and dying!` : `☠️ ${e.name} is down!`);
     else if (e.kind === 'dead') out.push(`⚰️ ${e.name} died.`);
     else if (e.kind === 'heal') out.push(`💚 ${e.name} +${e.amount}`);
+    else if (e.kind === 'moved' && e.ft) out.push(`🏃 ${e.name} ${e.step ? 'stepped in' : 'moved'} ${e.ft} ft${e.toward ? ` toward ${e.toward}` : ''}`);
   }
   return out;
 }
@@ -82,7 +103,9 @@ export function fightRecap(state, idx) {
   const { party } = standing(state, idx);
   lines.push(`❤️ ${party.join(' · ')}`);
   lines.push('\nCatch your breath. Check your Gear tab for anything new, then tap Ready.');
-  return { title: `Fight over: ${f.label || 'you won'}`, text: lines.join('\n'), tone: 'recap', clip: 'sys-fight-over' };
+  // a fight started without a name is just labelled "Fight!": don't print "Fight over: Fight!"
+  const named = f.label && !/^fight!?$/i.test(f.label.trim());
+  return { title: named ? `Fight over: ${f.label}` : 'Fight over', text: lines.join('\n'), tone: 'recap', clip: 'sys-fight-over' };
 }
 
 const names = (ids, idx) => {

@@ -126,11 +126,48 @@ Nobody picks what the TV shows. After the lobby it follows the game (`src/tvstag
 | The lobby (the GM's **📺 Lobby** button, or a scene step that asks for it) | The join QR code over the pack's `cover`, and who has joined. |
 | A story card, the narrator, an NPC talking, a rest | **The story stage:** the scene's `image` (or the `cover`) drifting slowly, the party standing in front of it (each crawler's `art`, breathing; whoever is rolling steps forward, anyone down slumps), the card or the narrator's bubble on top, and the battle map as a **minimap** in the rail. |
 | Nothing to read, and the party is on the battle map | **The map,** big, with every token. A map nobody is on yet stays a minimap. |
-| A fight | **The map,** big, with the round, its five steps and every foe's health (and who it's swinging at) in the rail. Each blow shows both sides' pictures. |
+| A fight | **The fight arena** (below): the map tilted into a 3D stage, monsters standing on it, the crawlers as coins, every move played out in slow motion. The rail keeps the round, its five steps and every foe's health (and who it's swinging at). |
 
 The rail on the right always has the scene's title, the floor clock, and one line on what the table
 is waiting for. The party's health runs along the bottom. Without `art`, `image` or `cover` the TV
 still works: the story stage is a dark backdrop with the cards.
+
+### The fight arena
+
+When a fight starts, the TV swaps the flat map for a **3D arena** (`src/arena3d.js`, three.js in
+`vendor/`): the scene's battle map becomes the floor, with the same hex or square grid, and the
+scene's art becomes a blurred backdrop. The camera swoops in, "FIGHT!" (or the boss's title and
+intro) stamps across the screen, then it frames whoever is acting.
+
+- **Monsters** are cartoon puppets built from the pack (`src/look.js`, `src/puppet.js`): a body
+  (humanoid, goblin, ape, beast, blob or flyer), colours and props come from the monster's `look`,
+  or are guessed from its name and description. They breathe, lunge, flinch and fall. A boss is
+  bigger and glows.
+- **Crawlers and NPCs** are 3D coins with their portrait on the face and their colour on the rim,
+  standing on the same cells as on the phones' Map tab. Moving a token on a phone (or the GM's
+  console) slides the coin there.
+- **Every step is a moment** (`src/fightshow.js`): who's attacking whom (an aim line), each roll as
+  real 3D dice (d4, d6, d8, d10, d12 or d20, as many as were thrown) tumbling and settling, then
+  the sum written out line by line: the die, each bonus, the total, and whether it was enough
+  (the number it needed stays hidden, as everywhere else). Then the verdict (HIT!, DODGED!, MISSED), the damage number flying off the target and
+  its health draining. A natural 1 or 20 glows.
+- **Fight pace** (Setup tab, **🎬 Fight pace on the TV**): Slow-mo (the default), Normal or Quick.
+  In Slow-mo the players' own rolls get the full slow motion; rolls nobody at the table made (a
+  companion's, a monster's damage) play at Normal speed. The game waits for each moment to finish
+  before autopilot takes its next step (never more than about 18 seconds behind; a backlog plays
+  faster), and the phones show results at the same time as the TV. A fight on a scene without a
+  battle map has no arena, so nothing waits for it.
+- A crawler who comes up short on a to-hit or Evade roll gets "anyone want to 🤝 Intervene?" on
+  the TV, in its turn. A blow armor soaks completely says so ("armor soaked it all").
+- **Fight graphics** (the TV's start screen, or `tv.html?gfx=`): **Auto**, Low, Medium, High, or
+  **Flat** (the old 2D map). Auto starts at Medium, drops a level when the TV can't hold 48 fps
+  for two seconds, and only climbs back after holding 57 fps. The fps shows in the arena's
+  corner. The choice is saved on the TV.
+- The arena only draws while a fight is on; the rest of the night costs nothing. If the browser
+  can't do WebGL, the TV keeps the flat map.
+
+The phones' roll screen throws the same 3D dice: tap **🎲 Roll for me** and the dice tumble on the
+phone, then the sum is written out the same way.
 
 The GM's one TV control is **📺 Lobby** at the top of the console: on, the TV shows the join code;
 tap it again and the TV follows the game. The table tablet follows the game too: a fight while one
@@ -159,7 +196,7 @@ voice doesn't sit through it (tap Ready after the voice if you want to hear it a
 
 - **Pre-recorded clips (optional):** Drop `.wav`, `.mp3`, `.ogg`, or `.m4a` files named
   `<sceneId>-<paragraphIndex>.wav` (e.g. `prologue-0.wav`) for scene Read aloud paragraphs, or
-  `npc-<npcId>-<lineIndex>.wav` (e.g. `npc-rosie-0.wav`) for NPC lines, into the private content
+  `npc-<npcId>-<lineIndex>.wav` (e.g. `npc-gary-0.wav`) for NPC lines, into the private content
   folder's `audio/` directory (or list explicit paths in `scene.readAloudAudio` / `npc.lineAudio`).
   Matching lines play automatically (with the TV caption bubble synced to playback and **Speed**
   adjusting playback rate); any paragraph without a clip falls back to the browser voice.
@@ -376,7 +413,9 @@ table and every phone show the current step.
 
 1. **Mobs declare.** The GM picks what each monster does and who it targets (one crawler, or
    **Everyone** for an area attack), with Advantage or Disadvantage if the situation calls for it.
-   The table tablet shows each monster's aim; the targeted phone jumps to its Turn tab.
+   The table tablet shows each monster's aim; the targeted phone jumps to its Turn tab. On a
+   battle map a mob out of reach uses its Move to close in first when the GM taps its attack
+   (once a round); if it still can't reach, the console says so.
 2. **Crawlers react.** A targeted player chooses **Evade (1 action)** or **Take it**. An Evade is a
    d20 check against the attack's Difficulty, which players never see. A Disadvantaged attack
    gives a free Evade. The card says in words whether this one is worth an Evade ("a big hit,
@@ -399,6 +438,26 @@ table and every phone show the current step.
    Critical Fail.
 5. **Clean up.** Dying crawlers tick down, damage-over-time effects are flagged for the GM, and
    actions reset.
+
+**Distances** follow the book (Rules for Survival, and each attack's own entry), measured on the
+battle map (5 ft a cell):
+
+- An attack reaches as far as its `range`: melee is the next space (5 ft) unless it says more (a
+  spear's 10 ft reach, a bow's 100 ft, a spell's line of sight). A punch can't land from 45 ft.
+- Every action comes with a 10 ft **Step**, so a crawler 10 ft from a mob steps in and swings for
+  one action. Farther than that, they **🏃 Move** first: a Move Action (1 action) covers their Move
+  plus a Step (20 + 10 ft).
+- Nobody walks through enemies. Allies can be passed but not stood on.
+- A mob gets one Move and one other action a round, so it closes up to 40 ft (its Move, the Move's
+  Step and the Step with its attack) and only swings at someone in reach. Autopilot walks mobs in
+  this way; the GM's declare is refused when the target is too far ("Move it first").
+- On the phone, each attack says how far it reaches, and each target says how far away it is: "in
+  reach", "you'll step in to swing", or "too far" with a **🏃 Move toward it (1 action)** button.
+  The Map tab shades how far one Move goes. AI companions walk up to a mob before they swing.
+- An attack queued at a mob that's already down when it comes up doesn't happen: the player
+  gets the action back and their phone says why.
+- Not modelled yet: the range of thrown items and potions on allies, and reach being blocked by
+  someone standing in between.
 
 **Ambush** (Scene tab, 🗡️) starts with a surprise step: each crawler gets one action before the
 mobs declare.
@@ -458,7 +517,8 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
     "stats": { "str": { "enhanced": 6, "unenhanced": 6, "mod": 3 }, "int": …, "con": …, "dex": …, "cha": … },
     "health": { "max": 20, "boxes": 10 }, "evade": 2, "armor": 0,
     "move": 20, "step": 10, "aiFavor": 1, "size": "Medium (4)", "mana": { "max": 2 },
-    "attacks": [{ "name": "Maul", "rank": 3, "statMod": 3, "damage": "1d10+3", "effects": "Two-handed" }],
+    "attacks": [{ "name": "Maul", "rank": 3, "statMod": 3, "damage": "1d10+3", "effects": "Two-handed" },
+                { "name": "Bow", "range": 100, "rank": 2, "statMod": 2, "damage": "1d8+2" }],   // range: feet, or "sight"; melee (5 ft) if left out
     "inventory": [{ "itemId": "maul", "qty": 1, "equipped": true }],
     "skills": [{ "name": "Climbing", "rank": 2, "stat": "str", "type": "Unopposed", "notes": "" }],   // no stat = passive
     "notes": [{ "title": "Loose end", "text": "…" }]
@@ -466,7 +526,14 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
   "items": [{ "id", "name", "kind": "weapon|armor|consumable|misc", "icon": "🔨", "equippable": true, "usable": false, "rarity": "", "text", "use": { "healSlots": 2 } }],
   "monsters": [{ "id", "name", "short", "portrait", "description", "gmNotes", "level", "health": { "max": 16, "boxes": 4 }, "evade": 12, "dr": 1,
     "resist": ["fire"], "immune": [], "vulnerable": [],
-    "attacks": [{ "name": "Ram", "difficulty": 12, "damage": "1d6+2", "type": "blunt", "area": false, "effects": "" }], "boss": { "title": "Floor Boss", "intro": "…" } }],
+    "move": 20, "step": 10,   // feet; default 20 and 10
+    "attacks": [{ "name": "Ram", "difficulty": 12, "damage": "1d6+2", "type": "blunt", "area": false, "effects": "" },
+                { "name": "Barrel", "difficulty": 14, "damage": "2d8", "range": 60, "blast": 20, "area": true }],   // blast: feet around the first target
+    "boss": { "title": "Floor Boss", "intro": "…" },
+    // how the TV's fight arena draws it (all optional; guessed from name and description if missing):
+    "size": "medium",   // small|medium|large|huge
+    "look": { "body": "humanoid|goblin|ape|beast|blob|flyer", "skin": "#c9a27a", "fur": "#6b4a2b", "cloth": "#3a5fbf", "eyes": "#ff3b2f",
+              "extras": ["hat", "visor", "horns", "club", "sword", "staff", "bow", "tail", "crown", "shirt", "medals"] } }],
   "npcs": [{ "id", "name", "portrait", "description", "lines": ["…"], "gmNotes": "…" }],
   "scenes": [{ "id", "title", "subtitle", "image", "map", "readAloud": ["…"], "gmNotes": ["…"], "npcs": ["npc-id"],
     "grid": { "type": "hex|square", "cols": 30, "width": 1920, "height": 1080, "feet": 5, "board": "shared-name",
@@ -605,7 +672,8 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 - **Phones (Map tab):** the map zoomed around your own token. Tap a cell (or drag your token) to move.
   - **Exploring** (no fight running), a move is a *request*: the TV and the GM's board show a faded
     token with a dotted line to where you want to go, and the GM taps ✓ OK (or "OK all") or ✗ No.
-  - **In a fight**, you move straight away; the GM can still move anyone back.
+  - **In a fight**, a move is a Move Action: it happens straight away in the crawlers' step, costs 1
+    action, and goes as far as Move + Step (shaded), around enemies. The GM can still move anyone.
   - The GM's "Approve every move" switch makes phones ask in fights too.
 - Moves are straight-line steps; walls and difficult terrain are the GM's call.
 - Scenes whose grids share a `board` name share token positions (e.g. Scene 5's field becomes Scene
@@ -639,11 +707,19 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/rollpad.js` | The roll screen: on screen or real dice, chosen every roll, or auto-roll. |
 | `src/tvstage.js` | What the TV shows (lobby, story stage, map, fight), worked out from the game. Pure, tested. |
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
+| `src/arena3d.js` | The TV's 3D fight arena: floor, backdrop, monster puppets, crawler coins, health bars, camera, and the per-frame loop (only while a fight is on). |
+| `src/fightshow.js` | Plays each fight moment on the arena in order: intro, aims, moves, dice with the sum written out, verdicts, damage, falls. |
+| `src/showtime.js` | How long each fight moment takes at each Fight pace, and the roll sum's lines. Shared by the game state (so autopilot waits), the TV and the phones. Pure, tested. |
+| `src/dice3d.js`, `src/dicegeo.js` | 3D dice: the shapes, which face shows which number and how a die lands on it (pure, tested), and the tumbling dice for the TV and the phone. |
+| `src/look.js`, `src/puppet.js` | A monster's look from the pack or its description (pure, tested), and the cartoon puppet drawn from it. |
+| `src/arenalayout.js`, `src/gfxauto.js` | Arena maths (cells to floor, camera framing) and the Graphics Auto governor. Pure, tested. |
 | `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log and sends it. With `--tunnel`, the join-link door, the tunnel and the polled message log. |
 | `src/narrator.js`, `src/narration.js` | The narrator: speaking (browser) and the pure parts (sentence pieces, choosing a voice; tested). |
+| `src/range.js` | Distances in a fight by the book: reach, Step, Move, who blocks whom, and what it takes to hit a target (pure, tested). |
 | `src/relaylog.js`, `src/nightlog.js`, `src/logfetch.js` | The website's debug log: sealed pieces and their keys (pure, tested), the GM console's collector, and `logs.mjs fetch`. |
 | `src/log.js`, `src/logcore.js`, `src/logship.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), sending to the private repo's `crawl-logs` branch (tested), and the reader. |
 | `gm.js`, `tv.js`, `table.js`, `play.js`, `home.js` | One per screen. |
 | `vendor/qrcode.mjs` | QR encoder (Kazuhiko Arase, MIT). |
+| `vendor/three.module.min.js` | three.js r170 (MIT), the same copy as `pinball/vendor/`. |
 
 Tests: `node --test crawl/tests/` (also run by `node scripts/check.mjs`).

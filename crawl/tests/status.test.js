@@ -5,6 +5,7 @@ import { indexPack } from '../src/pack.js';
 import { createGame, reduce } from '../src/state.js';
 import { publicView } from '../src/view.js';
 import { roomStatus, myStatus, toneOf } from '../src/status.js';
+import { closeQuarters } from './close-quarters.js';
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
@@ -49,7 +50,7 @@ test('a card: each phone knows whether it still needs to tap Ready', () => {
 });
 
 test('a fight: whose move it is, and who is under attack', () => {
-  let s = party([{ type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }]);
+  let s = closeQuarters(party([{ type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }]), idx);
   const mob = Object.keys(s.encounter.monsters)[0];
   s = run(s, [{ type: 'declare', attackerId: mob, attack: 0, targetIds: ['c:rosa'] }, { type: 'phase-next' }]);
   let st = views(s);

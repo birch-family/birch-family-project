@@ -6,6 +6,7 @@
 import { parseDice } from './dice.js';
 import { DEFAULT_STAT_MODS, statModFor, REST_ORDER, PHASES } from './rules.js';
 import { gridOf, inBounds } from './board.js';
+import { BODIES, EXTRAS } from './look.js';
 
 export const PACK_FORMAT = 'crawl-pack/1';
 export const STAT_KEYS = ['str', 'int', 'con', 'dex', 'cha'];
@@ -152,6 +153,18 @@ export function validatePack(pack) {
       else everyCrawler.push([c, `${w} crawler "${c.id}"`]);
     }
   }
+  // distances (range.js): an attack's reach in feet or "sight" (melee 5 ft when left out), an area's
+  // blast radius, and how far someone moves (Move, and the Step every action allows)
+  const feet = (v) => Number.isFinite(v) && v > 0;
+  const reach = (w, a) => {
+    if (a.range !== undefined && a.range !== 'sight' && !feet(a.range)) errors.push(`${w}: range must be feet (a number) or "sight"`);
+    if (a.blast !== undefined && !feet(a.blast)) errors.push(`${w}: blast must be feet (a number)`);
+    if (a.range === undefined && /\b\d+\s*(ft|feet)\b/i.test(a.effects || '')) warnings.push(`${w}: its effects mention feet but it has no range, so it only reaches 5 ft`);
+  };
+  const moves = (w, x) => {
+    if (x.move !== undefined && !feet(x.move)) errors.push(`${w}: move must be feet (a number)`);
+    if (x.step !== undefined && !(Number.isFinite(x.step) && x.step >= 0)) errors.push(`${w}: step must be feet (a number, 0 for none)`);
+  };
   for (const [c, w] of everyCrawler) {
     if (!c.name) errors.push(`${w} has no name`);
     slots(w, c.health);
@@ -164,7 +177,9 @@ export function validatePack(pack) {
     (c.attacks || []).forEach((a, i) => {
       if (!a.name) errors.push(`${w} attack ${i + 1} has no name`);
       dice(`${w} attack "${a.name}" damage`, a.damage);
+      reach(`${w} attack "${a.name}"`, a);
     });
+    moves(w, c);
     (c.inventory || []).forEach((s) => item(`${w} inventory`, s.itemId));
     (c.skills || []).forEach((k, i) => {
       if (!k.name) errors.push(`${w} skill ${i + 1} has no name`);
@@ -181,7 +196,19 @@ export function validatePack(pack) {
     (m.attacks || []).forEach((a) => {
       dice(`${w} attack "${a.name}" damage`, a.damage);
       if (!Number.isFinite(a.difficulty)) errors.push(`${w} attack "${a.name}": difficulty (what a crawler's Evade must beat) must be a number`);
+      reach(`${w} attack "${a.name}"`, a);
     });
+    moves(w, m);
+    // how it looks in the TV's fight arena (look.js): optional, guessed from its description
+    if (m.look !== undefined) {
+      const L = m.look;
+      if (!L || typeof L !== 'object') errors.push(`${w}: look must be an object like { "body": "ape", "fur": "#5b4a3a" }`);
+      else {
+        if (L.body !== undefined && !BODIES.includes(L.body)) warnings.push(`${w}: look.body "${L.body}" isn't one of ${BODIES.join(', ')} (it's guessed from the description instead)`);
+        for (const k of ['skin', 'fur', 'cloth', 'eyes']) if (L[k] !== undefined && !/^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(String(L[k]))) warnings.push(`${w}: look.${k} should be a colour like "#5b4a3a"`);
+        for (const x of L.extras || []) if (!EXTRAS.includes(x)) warnings.push(`${w}: look extra "${x}" isn't one of ${EXTRAS.join(', ')}`);
+      }
+    }
   }
   for (const e of pack.effects || []) {
     const w = `effect "${e.id}"`;

@@ -10,12 +10,13 @@
 </head>
 <body class="page-tv stage">
   <!-- The TV picks what to show by itself (src/tvstage.js): the lobby, the story stage (scene art,
-       the party, the card), the battle map, or a fight. The rail on the right and the party along
+       the party, the card), the battle map, or a fight (the 3D arena, src/arena3d.js). The rail on the right and the party along
        the bottom are always there. -->
   <div class="tv" id="tv" data-stage="lobby">
     <div class="tv-stage" id="stage">
       <div class="tv-art" id="art"></div>
       <div class="tv-board" id="board" hidden></div>
+      <div class="tv-arena" id="arena" hidden><div class="arena-hud" id="arenaHud"></div></div>
       <div class="tv-cast" id="cast" aria-hidden="true"></div>
       <div class="tv-mid" id="mid"></div>
       <div class="tv-card" id="card" hidden></div>
@@ -40,6 +41,7 @@
       <p class="muted" id="startNote">TV screen</p>
       <button type="button" class="primary" id="startBtn">▶ Start the show</button>
       <p class="muted small">Turns on sound and full screen.</p>
+      <label class="gfx-pick small">Fight graphics <select id="gfx" aria-label="Fight graphics"></select></label>
     </div>
   </div>
   <script type="module" src="src/tv.js"></script>

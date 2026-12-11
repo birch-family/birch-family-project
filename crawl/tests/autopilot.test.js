@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { indexPack, validatePack } from '../src/pack.js';
 import { createGame, reduce } from '../src/state.js';
 import { nextMove, whoEarned, rollRequest, playerDeadlines, handoffNote, chooseTargets, scoreOf, resolveBeat, autopilotNext, AUTOPILOT_WAIT } from '../src/autopilot.js';
+import { companionAction } from '../src/companions.js';
+import { closeQuarters } from './close-quarters.js';
 
 // most tests here play with a 30 s limit on players' moves, so the game moves on without them
 const TIMED = 30000;
@@ -185,7 +187,7 @@ test('roll requests: skill, untrained stat at Disadvantage, plain stat check', (
 });
 
 test('in a fight autopilot declares for every mob, waits for Evades, then takes the hit for them', () => {
-  let s = run(party(1000), [{ type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }], 1000);
+  let s = closeQuarters(run(party(1000), [{ type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }], 1000), idx);
   let now = 1000;
   for (let i = 0; i < 3; i += 1) {
     const m = nextMove(s, idx, { now, rng: seeded(i + 1) });
@@ -263,10 +265,11 @@ function phones(s) {
   if (p?.question && !p.answer) return { type: 'answer', promptId: p.id, crawlerIds: ['rosa'], by: 'p1' };
   if (p && !p.continued && (!p.awaitRolls || p.rolled) && (!p.awaitAfter || p.after) && !s.rolls.some((r) => r.promptId === p.id && (r.status === 'waiting' || !r.decided))) return readyTap(s, p);
   if (enc && (enc.phase === 'act' || enc.phase === 'surprise')) {
-    const target = Object.values(enc.monsters).find((m) => !m.down);
+    // players play by the map's distances too: attack what's in reach, else move up (or pass)
     for (const cid of Object.keys(dev)) {
-      if (mine(cid).hp > 0 && mine(cid).actions > 0 && target && !s.queue.some((q) => q.crawlerId === cid)) {
-        return { type: 'submit', crawlerId: cid, action: { kind: 'attack', attack: 0, targetId: target.id }, by: dev[cid] };
+      if (mine(cid).hp > 0 && mine(cid).actions > 0 && !s.queue.some((q) => q.crawlerId === cid)) {
+        const { action } = companionAction(s, idx, cid, () => 1);
+        return action.type === 'actions' ? { type: 'pass', crawlerId: cid, by: dev[cid] } : { ...action, by: dev[cid] };
       }
     }
   }

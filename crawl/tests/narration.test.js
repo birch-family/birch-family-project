@@ -72,16 +72,16 @@ test('the TV reveals words at the voice pace, never ahead of the piece being spo
 });
 
 test('recorded audio lookup matches convention files, NPC clips, and explicit overrides', () => {
-  const avail = ['prologue-0.wav', 'jar-job-0.mp3', 'jar-job-0.wav', 'jar-job-1.ogg', 'npc-rosie-0.wav'];
-  assert.equal(audioFileFor('prologue', 0, avail), 'audio/prologue-0.wav');
-  assert.equal(audioFileFor('prologue', 1, avail), null);
-  assert.equal(audioFileFor('jar-job', 0, avail), 'audio/jar-job-0.mp3', 'prefers compressed mp3 over wav');
-  assert.equal(audioFileFor('jar-job', 1, avail), 'audio/jar-job-1.ogg');
+  const avail = ['closing-time-0.wav', 'food-court-0.mp3', 'food-court-0.wav', 'food-court-1.ogg', 'npc-gary-0.wav'];
+  assert.equal(audioFileFor('closing-time', 0, avail), 'audio/closing-time-0.wav');
+  assert.equal(audioFileFor('closing-time', 1, avail), null);
+  assert.equal(audioFileFor('food-court', 0, avail), 'audio/food-court-0.mp3', 'prefers compressed mp3 over wav');
+  assert.equal(audioFileFor('food-court', 1, avail), 'audio/food-court-1.ogg');
   assert.equal(audioFileFor('prologue', 0, avail, ['audio/custom-intro.wav']), 'audio/custom-intro.wav');
   assert.equal(audioFileFor('prologue', 0, []), null);
-  assert.equal(npcAudioFileFor('rosie', 0, avail), 'audio/npc-rosie-0.wav');
-  assert.equal(npcAudioFileFor('rosie', 1, avail), null);
-  assert.equal(npcAudioFileFor('rosie', 0, avail, ['audio/custom-rosie.wav']), 'audio/custom-rosie.wav');
+  assert.equal(npcAudioFileFor('gary', 0, avail), 'audio/npc-gary-0.wav');
+  assert.equal(npcAudioFileFor('gary', 1, avail), null);
+  assert.equal(npcAudioFileFor('gary', 0, avail, ['audio/custom-gary.wav']), 'audio/custom-gary.wav');
 });
 
 test('audio progress maps smoothly to caption character position and sync rate (including Infinity duration)', () => {

@@ -1,0 +1,141 @@
+// How long the TV takes to show a fight's moments, and what a roll's slow tally says, step by
+// step (pure: no DOM). The TV's fight show (fightshow.js) plays from these numbers, and the game
+// (state.js) uses the same numbers to note when the TV will be done (`showUntil`), so autopilot
+// waits for the show instead of racing ahead of it.
+//
+// The GM picks the pace on the Setup tab: 🐢 Slow-mo (every die and bonus one at a time, the
+// default), ▶ Normal, ⏩ Quick.
+
+export const FIGHT_PACES = [
+  { id: 'slow', label: '🐢 Slow-mo', speed: 1, text: 'Every die, bonus and result lands one at a time.' },
+  { id: 'normal', label: '▶ Normal', speed: 1.6, text: 'The same show, a bit quicker.' },
+  { id: 'quick', label: '⏩ Quick', speed: 2.6, text: 'Short and snappy, for a long fight.' },
+];
+export const DEFAULT_PACE = 'slow';
+export const paceSpeed = (id) => (FIGHT_PACES.find((p) => p.id === id) || FIGHT_PACES[0]).speed;
+
+/** One step of a roll's tally, at speed 1 (slow-mo). */
+export const STEP_MS = 650;
+/** The dice in the air before the first step, at speed 1 (one die; each extra adds DIE_MS). */
+export const DICE_MS = 2100;
+export const DIE_MS = 260;
+/** How long the finished tally stays up before the next moment. */
+export const HOLD_MS = 1000;
+
+/** How long each kind of moment takes, at speed 1. A roll is worked out from its tally. */
+export const MOMENT_MS = {
+  encounter: 5200,
+  boss: 6500,
+  declare: 1700,
+  moved: 1400,
+  degree: 1500,
+  hit: 2100,
+  miss: 2100,
+  evaded: 2100,
+  damage: 2300,
+  heal: 1700,
+  down: 2600,
+  intervened: 1500,
+  phase: 1300,
+  'encounter-end': 3200,
+};
+
+const FIGHT_ROLLS = new Set(['to-hit', 'evade', 'damage', 'intervene']);
+const sign = (n) => (n >= 0 ? `+${n}` : `−${Math.abs(n)}`);
+
+/**
+ * A roll's tally, one line at a time: the dice, then each bonus, then the total, then (in a
+ * fight) what it needed. `value` is the running total after the step.
+ * @param {object} f a 'roll' fx
+ * @returns {{ key: string, label: string, text: string, value: number, ok?: boolean, big?: boolean }[]}
+ */
+export function tallySteps(f) {
+  const faces = f.faces || [];
+  const steps = [];
+  let value;
+  if (f.kept !== null && f.kept !== undefined && faces.length > 1) {
+    value = faces[f.kept].value;
+    const high = faces[f.kept].value >= Math.max(...faces.map((x) => x.value));
+    steps.push({ key: 'keep', label: high ? 'Advantage: the higher die counts' : 'Disadvantage: the lower die counts', text: `${faces.map((x) => x.value).join(' & ')} → ${value}`, value });
+  } else if (faces.length === 1) {
+    value = faces[0].value;
+    steps.push({ key: 'natural', label: f.natural === 'max' ? `Natural ${value}!` : f.natural === 'min' ? 'Natural 1…' : `The d${faces[0].sides}`, text: String(value), value, big: !!f.natural });
+  } else if (faces.length > 1) {
+    value = faces.reduce((n, x) => n + x.value, 0);
+    steps.push({ key: 'dice', label: 'The dice', text: `${faces.map((x) => x.value).join(' + ')} = ${value}`, value });
+  } else value = 0;
+  if (f.mod) {
+    value += f.mod;
+    const what = { 'to-hit': 'attack', evade: 'Evade', damage: 'damage', intervene: 'help' }[f.purpose];
+    steps.push({ key: 'mod', label: f.mod > 0 ? `${what ? `${what[0].toUpperCase()}${what.slice(1)} bonus` : 'Bonus'}` : 'Penalty', text: sign(f.mod), value });
+  }
+  for (const b of f.bonuses || []) {
+    if (!b.value) continue;
+    value += b.value;
+    steps.push({ key: 'bonus', label: b.label || 'Bonus', text: sign(b.value), value });
+  }
+  const total = Number.isFinite(f.total) ? f.total : value;
+  if (steps.length > 1 || total !== value) steps.push({ key: 'total', label: f.purpose === 'damage' ? 'Damage' : 'Total', text: String(total), value: total, big: true });
+  else if (f.purpose === 'damage') steps[steps.length - 1] = { ...steps[steps.length - 1], label: 'Damage', big: true };
+  if (typeof f.made === 'boolean' && (f.purpose === 'to-hit' || f.purpose === 'evade')) {
+    const ok = f.made;
+    // the number it needed stays hidden (players never see a Difficulty or a monster's Evade)
+    const label = f.purpose === 'to-hit' ? `To hit${f.vs ? ` ${f.vs}` : ''}` : `To dodge${f.vs ? ` ${f.vs}` : ''}`;
+    steps.push({ key: 'target', label, text: ok ? 'Enough!' : 'Not enough', value: total, ok });
+  }
+  return steps;
+}
+
+/** The big word a fight moment ends on: HIT!, MISS, DODGED… or a check's degree. */
+export function verdictOf(f) {
+  if (f.kind === 'hit') return { text: f.degree === 'crit' ? 'CRITICAL HIT!' : f.degree === 'amazing' ? 'AMAZING HIT!' : 'HIT!', tone: 'good' };
+  if (f.kind === 'miss') return { text: f.degree === 'fumble' ? 'CRITICAL FAIL' : f.degree === 'major' ? 'MISSED BADLY' : 'MISS', tone: 'bad' };
+  if (f.kind === 'evaded') return { text: f.half ? 'HALF DAMAGE' : 'DODGED!', tone: 'good' };
+  if (f.kind === 'degree') return { text: String(f.name || '').toUpperCase(), tone: f.success ? 'good' : 'bad' };
+  return null;
+}
+
+/** How long the dice and tally of one roll take, at speed 1. */
+export function rollMs(f) {
+  const dice = Math.max(1, (f.faces || []).length);
+  return DICE_MS + (dice - 1) * DIE_MS + tallySteps(f).length * STEP_MS + HOLD_MS;
+}
+
+/** Which moments the TV plays as part of the fight show. */
+export function showsInFight(f) {
+  if (f.kind === 'roll') return FIGHT_ROLLS.has(f.purpose) || f.purpose === 'check';
+  if (f.kind === 'phase') return !f.quiet;
+  // a fight roll's hit, miss or dodge has its own moment; a check's degree is the verdict
+  if (f.kind === 'degree') return f.purpose !== 'to-hit' && f.purpose !== 'evade' && f.purpose !== 'damage';
+  // a blow armor soaked completely still gets its moment ("armor soaked it all")
+  if (f.kind === 'damage') return f.amount > 0 || f.rolled > 0;
+  return f.kind in MOMENT_MS;
+}
+
+/** The most the game waits on the TV at once (ms): past this the TV's show is behind and hurries. */
+export function showCapMs(pace = DEFAULT_PACE) { return Math.round(SHOW_CAP_MS / paceSpeed(pace)); }
+const SHOW_CAP_MS = 18000;
+
+/**
+ * How long the TV takes to show these moments at this pace (ms). Moments it doesn't play add
+ * nothing.
+ */
+export function showMs(fx, pace = DEFAULT_PACE) {
+  let ms = 0;
+  for (const f of fx || []) {
+    if (!showsInFight(f)) continue;
+    ms += (f.kind === 'roll' ? rollMs(f) : MOMENT_MS[f.kind] || 0) / momentSpeed(f, pace);
+  }
+  return Math.round(ms);
+}
+
+/**
+ * How fast one moment plays: the pace, except that in Slow-mo a roll nobody at the table made (a
+ * companion's or a monster's, rolled by the GM or autopilot) plays at Normal speed. The players'
+ * own rolls keep the full slow motion; everyone else's don't keep them waiting.
+ */
+export function momentSpeed(f, pace = DEFAULT_PACE) {
+  const sp = paceSpeed(pace);
+  return f?.kind === 'roll' && !f.byPlayer ? Math.max(sp, OTHERS_SPEED) : sp;
+}
+const OTHERS_SPEED = 1.6;

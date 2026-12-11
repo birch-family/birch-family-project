@@ -227,6 +227,7 @@ export function fightGuide(state, idx) {
       const deciding = (state.rolls || []).filter((r) => r.status === 'waiting' || (r.status === 'done' && !r.decided)).length;
       if (queued) { ready = false; push({ tone: 'do', text: `${queued} action${queued === 1 ? '' : 's'} waiting under Player actions (right). Attacks: 🎲 Roll to hit.` }); }
       if (deciding) { ready = false; push({ tone: 'do', text: `${deciding} roll${deciding === 1 ? '' : 's'} to settle on the right.` }); }
+      if (left.length) ready = false;
       if (left.length) push({ tone: queued ? 'rule' : 'do', text: `Actions left: ${list(left)}. Ask each player what they do (attack, cast, move, drink a potion, Look for Clues…).` });
       else if (!queued && !deciding) push({ tone: 'do', text: '✓ Everyone has acted. Press Next step: clean up.' });
       push({ tone: 'rule', text: 'Advantage on an attack: the target is 2+ sizes bigger, the attacker is unseen, or has high ground. Disadvantage: cover, darkness, 2+ sizes smaller, ranged inside a foe’s reach.', key: `adv-rule:${enc.round}` });

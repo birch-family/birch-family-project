@@ -143,9 +143,13 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
     },
   };
 
+  const ROLL_WHY = { 'to-hit': '🎯 To hit', evade: '🛡️ Evade', damage: '💥 Damage', check: '🎲 Check', intervene: '🤝 Intervene' };
   const SMALL_FX = {
     roll(f) {
-      const el = h('div', { class: `fx-roll${f.natural ? ` ${f.natural}` : ''}` },
+      // what the roll is for, in big letters: a table watching dice fly wants to know why
+      const why = ROLL_WHY[f.purpose];
+      const el = h('div', { class: `fx-roll${f.natural ? ` ${f.natural}` : ''}${why ? ` p-${f.purpose}` : ''}` },
+        why ? h('div', { class: 'why' }, why) : null,
         h('div', { class: 'lbl' }, String(f.label || '').startsWith(f.name) ? f.label : `${f.name} · ${f.label}`),
         h('div', { class: 'tot' }, String(f.total), h('small', null, `${f.kept !== null && f.kept !== undefined ? `${f.faces.map((x) => x.value).join('/')} → ${f.faces[f.kept].value}` : f.faces.map((x) => x.value).join('+')}${f.mod ? (f.mod > 0 ? `+${f.mod}` : f.mod) : ''} ${f.physical ? '✋ real dice' : '🎲'}${f.rerolled ? ' · AI Favor' : ''}`)));
       rolls.prepend(el);

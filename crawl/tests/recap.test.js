@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { indexPack } from '../src/pack.js';
 import { createGame, reduce } from '../src/state.js';
-import { nextMove } from '../src/autopilot.js';
+import { nextMove, facesFor } from '../src/autopilot.js';
 import { roundRecap, fightRecap, momentCard, storyLines, mobShape } from '../src/recap.js';
+import { closeQuarters } from './close-quarters.js';
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
@@ -25,7 +26,7 @@ const party = () => run(createGame(pack), [
   { type: 'absent', crawlerId: 'wren', absent: true },
   { type: 'set-scene', sceneId: 'food-court' },
 ]);
-const fight = () => run(party(), [{ type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }]);
+const fight = () => closeQuarters(run(party(), [{ type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }]), idx);
 
 test('the fight keeps a story of what happened, round by round', () => {
   let s = fight();
@@ -105,4 +106,55 @@ test('story moments become cards: an NPC line, a System message, a reward, the b
   const boss = pack.monsters.find((x) => x.boss);
   if (boss) assert.equal(momentCard({ bossIntro: boss.id }, s, idx).tone, 'boss');
   assert.equal(momentCard({ tv: 'scene' }, s, idx), null);
+});
+
+test('each line of the recap shows the dice behind it: your roll and theirs', () => {
+  assert.deepEqual(storyLines([
+    { kind: 'damage', attacker: 'Goblin', name: 'Rosa', amount: 4, rolled: 6, targetId: 'c:rosa', attack: { name: 'Shiv' }, dice: { hit: null, evade: { total: 9, natural: null, ok: false }, tookIt: false, damage: 6 } },
+    { kind: 'damage', attacker: 'Goblin', name: 'Theo', amount: 5, rolled: 5, targetId: 'c:theo', attack: { name: 'Shiv' }, dice: { hit: null, evade: null, tookIt: true, damage: 5 } },
+    { kind: 'damage', attacker: 'Rosa', name: 'Goblin', amount: 7, rolled: 8, targetId: 'm1', attack: { name: 'Bat' }, dice: { hit: { total: 21, natural: 'max' }, evade: null, tookIt: false, damage: 8 } },
+    { kind: 'miss', attacker: 'Theo', target: 'Goblin', roll: { total: 6, natural: null } },
+    { kind: 'evaded', name: 'Theo', attacker: 'Goblin', roll: { total: 17, natural: null, ok: true } },
+  ]), [
+    '💥 Goblin hit Rosa: −4 — Rosa’s Evade 🎲 9 ✗ · Shiv 🎲 6, 2 soaked',
+    '💥 Goblin hit Theo: −5 — Theo took it · Shiv 🎲 5',
+    '💥 Rosa hit Goblin: −7 — to hit 🎲 21 ✓ (natural 20!) · Bat 🎲 8, 1 soaked',
+    '💨 Theo missed Goblin — to hit 🎲 6 ✗',
+    '🛡️ Theo dodged Goblin — Evade 🎲 17 ✓',
+  ]);
+});
+
+test('the reducer keeps those dice: a failed Evade then the mob’s damage, a crawler’s hit then theirs', () => {
+  let s = fight();
+  const mob = Object.values(s.encounter.monsters)[0];
+  while (s.encounter.phase !== 'declare') s = run(s, [{ type: 'phase-next' }]);
+  s = run(s, [{ type: 'declare', attackerId: mob.id, attack: 0, targetIds: ['c:rosa'] }, { type: 'phase-next' }]);
+  const inc = s.encounter.attacks[0];
+  s = run(s, [{ type: 'evade', incomingId: inc.id, by: 'p1' }]);
+  const ev = s.rolls.find((r) => r.purpose === 'evade');
+  s = run(s, [{ type: 'roll-result', rollId: ev.id, values: [2], by: 'p1' }, { type: 'announce-roll', rollId: ev.id, final: true }]);
+  s = run(s, [{ type: 'phase-next' }, { type: 'mob-damage', incomingId: inc.id }]);
+  const dmg = s.rolls.find((r) => r.purpose === 'damage' && r.status === 'waiting');
+  s = run(s, [{ type: 'roll-result', rollId: dmg.id, values: facesFor(dmg.expr, () => 1) }, { type: 'apply-damage', rollId: dmg.id, amount: 2 }]);
+  const hit = s.encounter.story.find((e) => e.kind === 'damage');
+  assert.equal(hit.dice.evade.ok, false);
+  assert.equal(hit.dice.evade.total, s.rolls.find((r) => r.id === ev.id).total, 'the Evade roll the phone made');
+  assert.equal(hit.rolled, s.rolls.find((r) => r.id === dmg.id).total, 'the damage roll');
+  assert.match(storyLines([hit])[0], /Rosa Vega’s Evade 🎲 \d+ ✗ · .+ 🎲 \d+/);
+  // Rosa swings back: her to-hit roll, then her damage roll
+  while (s.encounter.phase !== 'act') s = run(s, [{ type: 'phase-next' }]);
+  s = run(s, [{ type: 'submit', crawlerId: 'rosa', action: { kind: 'attack', attack: 0, targetId: mob.id }, by: 'p1' }]);
+  s = run(s, [{ type: 'resolve-queue', queueId: s.queue.at(-1).id }]);
+  const toHit = s.rolls.find((r) => r.purpose === 'to-hit' && r.status === 'waiting');
+  // the roll event says whether it was enough, never the monster's Evade (it goes to every screen)
+  const sent = reduce(s, idx, { type: 'roll-result', rollId: toHit.id, values: facesFor(toHit.expr, () => 19), by: 'p1' }, 1000).fx.find((f) => f.kind === 'roll');
+  assert.equal(sent.made, true);
+  assert.equal(sent.difficulty, undefined);
+  assert.ok(!JSON.stringify(sent).includes('"evade"'));
+  s = run(s, [{ type: 'roll-result', rollId: toHit.id, values: facesFor(toHit.expr, () => 19), by: 'p1' }, { type: 'announce-roll', rollId: toHit.id, final: true }]);
+  const dmg2 = s.rolls.find((r) => r.purpose === 'damage' && r.status === 'waiting');
+  s = run(s, [{ type: 'roll-result', rollId: dmg2.id, values: facesFor(dmg2.expr, () => 1), by: 'p1' }, { type: 'apply-damage', rollId: dmg2.id, amount: 1 }]);
+  const mine = s.encounter.story.filter((e) => e.kind === 'damage').at(-1);
+  assert.equal(mine.dice.hit.total, s.rolls.find((r) => r.id === toHit.id).total);
+  assert.match(storyLines([mine])[0], /^💥 Rosa Vega hit .+ — to hit 🎲 \d+ ✓/);
 });

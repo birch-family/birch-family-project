@@ -4,10 +4,12 @@
 import { connect, deviceId } from './net.js';
 import { STAT_NAMES } from './pack.js';
 import { h, btn, fill, portrait, healthBar, manaPips, scheduler, modText, keepAwake } from './ui.js';
-import { createRollPad, prettyDice, autoRoll, setAutoRoll } from './rollpad.js';
+import { createRollPad, prettyDice, autoRoll, setAutoRoll, preloadDice } from './rollpad.js';
 import { unlock, play } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
-import { createBoardView } from './boardview.js';
+import { createBoardView, CRAWLER_COLORS } from './boardview.js';
+import { showMs, showsInFight, paceSpeed } from './showtime.js';
+import { attackRange, rangeText, howToReach } from './range.js';
 import { distance, center } from './board.js';
 import { startLog, logBug } from './log.js';
 import { createTour } from './tour.js';
@@ -51,11 +53,12 @@ const net = connect({
   onMessage(msg) {
     if (msg.type === 'view') {
       view = msg.view;
+      if (view.encounter || view.rolls.length) preloadDice(); // the 3D dice, fetched before the first roll
       const more = mergeHeard(heard, view.said);
       if (more !== heard) { heard = more; try { sessionStorage.setItem('crawl-heard', JSON.stringify(heard.slice(-150))); } catch { /* full: keep it in memory */ } }
       render();
     }
-    else if (msg.type === 'fx') msg.fx.forEach(onFx);
+    else if (msg.type === 'fx') msg.fx.forEach(fxInStep);
     else if (msg.type === 'refused' && msg.to === me) toast(msg.error);
   },
   onStatus(s) { online = s === 'online'; render(); },
@@ -81,6 +84,24 @@ const mine = () => view?.crawlers.find((c) => c.claimedBy === me) || null;
 const myKills = new Set(); // mobs my hit just put down (the 'down' arrives before its 'damage')
 const soaked = (f) => (f.rolled > f.amount ? `Rolled ${f.rolled}: armor and health slots soaked ${f.rolled - f.amount}.` : '');
 
+// In a fight the TV plays every moment one after another (fightshow.js). The phone keeps the same
+// clock (showtime.js), so "Hit!", "−6" or "Your move!" pops up when the TV shows it, not before
+// the dice there have landed.
+let showCursor = 0;
+const LATE_MS = 12000;
+function fxInStep(f) {
+  if (!showsInFight(f) || !(view?.encounter || f.kind === 'encounter')) { onFx(f); return; }
+  const now = Date.now();
+  const start = Math.max(now, showCursor);
+  const pace = view?.fight?.pace;
+  showCursor = start + showMs([f], pace);
+  // a blow lands a moment into its swing
+  const inside = f.kind === 'hit' || f.kind === 'miss' || f.kind === 'evaded' ? 700 / paceSpeed(pace) : 0;
+  const delay = start - now + inside;
+  // far behind the TV (a burst of moments): show it now rather than as a stale pop-up later
+  if (delay < 50 || delay > LATE_MS) { if (delay > LATE_MS) showCursor = now; onFx(f); } else setTimeout(() => onFx(f), delay);
+}
+
 function onFx(f) {
   if (f.kind === 'takeover-refused' && f.to === me) { toast(`📱 ${f.name}'s player wants to keep playing them.`); return; }
   if (f.kind === 'takeover-done' && f.to === me) { toast(`📱 You're playing ${f.name} now.`); return; }
@@ -103,6 +124,7 @@ function onFx(f) {
   else if (f.kind === 'phase' && (f.phase === 'act' || f.phase === 'surprise') && !c.absent && !c.down) { pop(f.phase === 'surprise' ? 'Ambush!' : 'Your move!', `${c.actions} action${c.actions === 1 ? '' : 's'}`, 'Attack, use an item, or try something.'); play('turn'); buzz([100, 50, 100]); }
   else if (f.kind === 'degree' && f.crawlerId === c.id) { pop(f.success ? '✓' : '✗', f.name, f.label, !f.success); play(f.degree === 'crit' ? 'nat20' : f.degree === 'fumble' ? 'nat1' : f.success ? 'achievement' : 'miss'); }
   else if (f.kind === 'evaded' && f.targetId === meT) { pop('🛡️', f.half ? 'Half damage!' : 'Evaded!', `${f.attacker} misses you.`); }
+  else if (f.kind === 'target-gone' && f.crawlerId === c.id) { toast(`${f.target} was already down. You get that action back.`); }
   else if (f.kind === 'move-accepted' && f.crawlerId === c.id) { toast('✓ The GM moved you.'); buzz([40]); }
   else if (f.kind === 'move-declined' && f.crawlerId === c.id) { toast('✗ The GM said no to that move.'); }
   else if (f.kind === 'roll-request' && f.crawlerId === c.id) { play('ping'); buzz([60]); }
@@ -249,7 +271,8 @@ const phoneBoard = createBoardView(boardWrap, {
 function mapTab(c) {
   const b = view.board;
   const meTok = b.tokens.find((t) => t.id === `c:${c.id}`);
-  const move = Number.parseInt(c.move, 10);
+  // in a fight a Move Action covers Move + Step (range.js); exploring, the sheet's Move
+  const move = view.encounter ? c.moveFt : Number.parseInt(c.move, 10);
   const steps = move > 0 ? Math.floor(move / b.grid.feet) : 0;
   const t = mapUi.target;
   // Stay centred on your own token (or, before you're placed, on the spot you picked).
@@ -276,10 +299,12 @@ function mapTab(c) {
         ? [h('b', null, meTok ? `Move here? ${units(far)} (${far * b.grid.feet} ft)` : 'Start here?'),
           far !== null && steps && far > steps ? h('p', { class: 'small muted' }, `That's more than one Move (${units(steps)}).`) : null,
           h('div', { class: 'row' },
-            btn(asks ? '✓ Ask the GM' : '✓ Move', () => { const cell = mapUi.target; mapUi.target = null; send({ type: 'move-token', tokenId: `c:${c.id}`, col: cell.col, row: cell.row }).catch(() => {}); render(); }, { class: 'primary' }),
+            btn(asks ? '✓ Ask the GM' : view.encounter ? '🏃 Move (1 action)' : '✓ Move', () => { const cell = mapUi.target; mapUi.target = null; send({ type: 'move-token', tokenId: `c:${c.id}`, col: cell.col, row: cell.row }).catch(() => {}); render(); }, { class: 'primary' }),
             btn('Cancel', () => { mapUi.target = null; render(); }))]
         : h('p', { class: 'small' }, meTok
-          ? `Tap a ${unit} to ${asks ? 'ask to move' : 'move'} there${asks ? '' : ', or drag your token'}. Shaded = one Move (${c.move || '?'} ft).${asks ? ' The GM OKs moves while you explore.' : ''}`
+          ? view.encounter && !asks
+            ? `Tap a ${unit} to move there, or drag your token. A Move is 1 action and goes up to ${c.moveFt} ft (shaded), around enemies, not through them.`
+            : `Tap a ${unit} to ${asks ? 'ask to move' : 'move'} there${asks ? '' : ', or drag your token'}. Shaded = one Move (${c.move || '?'} ft).${asks ? ' The GM OKs moves while you explore.' : ''}`
           : `You're not on the map yet. Tap where you are.`),
       h('div', { class: 'row' }, btn(mapUi.whole ? '🔍 Zoom in' : '🗺️ Whole map', () => { mapUi.whole = !mapUi.whole; render(); })),
     ),
@@ -344,17 +369,21 @@ function turnTab(c) {
     let [title, sub] = PHASE_TEXT[enc.phase] || [enc.phaseName, ''];
     const moving = enc.phase === 'act' || enc.phase === 'surprise';
     // used your actions: say so, and who the round is waiting on, instead of a red "Your move!"
-    if (moving && c.actions < 1) {
+    if (c.down) {
+      // a dying crawler can't act; the hurt card below says how long they have
+      title = enc.phaseName;
+      sub = 'You’re out of it until someone heals you.';
+    } else if (moving && c.actions < 1) {
       const left = stillToAct(view).filter((x) => x.id !== c.id).map((x) => x.name);
       title = '✓ Done this round';
       sub = left.length ? `Waiting on ${names(left)}.` : 'The round is wrapping up.';
     }
-    const hot = (moving && c.actions > 0) || (enc.phase === 'react' && myAttacks(c).some(canReact));
+    const hot = !c.down && ((moving && c.actions > 0) || (enc.phase === 'react' && myAttacks(c).some(canReact)));
     out.push(h('div', { class: hot ? 'turn-banner' : 'card' },
       h(hot ? 'h2' : 'b', null, enc.phase === 'react' && !myAttacks(c).some(canReact) ? enc.phaseName : title),
       h('div', { class: hot ? '' : 'muted' }, `${enc.label} · ${enc.round ? `Round ${enc.round}` : 'Surprise'} · ${hot || enc.phase !== 'react' ? sub : 'Nothing is aimed at you.'}`),
       h('div', { class: 'phase-dots', 'aria-hidden': 'true' }, enc.phases.map((p) => h('span', { class: p.key === enc.phase ? 'on' : '' }, p.name))),
-      h('div', { class: 'row', style: { justifyContent: 'center', marginTop: '6px' } }, h('span', { class: 'small' }, 'Actions'), actionPips(c.actions)),
+      c.down ? null : h('div', { class: 'row', style: { justifyContent: 'center', marginTop: '6px' } }, h('span', { class: 'small' }, 'Actions'), actionPips(c.actions)),
     ));
   }
   if (c.down) out.push(h('div', { class: 'card hurt-card' }, h('b', null, c.dying === 0 ? '☠ You died.' : '☠ You are dying.'), h('p', { class: 'muted' }, c.dying ? `${c.dying} round${c.dying === 1 ? '' : 's'} left for someone to heal you. No actions until then.` : 'Talk to the GM.')));
@@ -433,9 +462,10 @@ function turnTab(c) {
   if ((!foes.length || !attackPhase) && builder.kind === 'attack') builder.kind = null;
 
   if (builder.kind === 'attack') {
-    out.push(h('div', { class: 'opt-list' }, h('b', null, '1. With what?'), c.attacks.map((a) => btn([h('span', { class: 'opt-ico', 'aria-hidden': 'true' }, attackLook(a).icon), h('span', { style: { flex: '1' } }, h('b', null, a.name), h('div', { class: 'muted small' }, `To hit ${prettyDice(a.toHit)} · Damage ${prettyDice(a.damage)}`))], () => { builder.attack = a.index; scrollNext = builder.targetId ? '.send-btn' : '.opt-list.targets'; render(); }, { class: `opt${builder.attack === a.index ? ' chosen' : ''}`, 'aria-pressed': String(builder.attack === a.index) }))));
+    out.push(h('div', { class: 'opt-list' }, h('b', null, '1. With what?'), c.attacks.map((a) => btn([h('span', { class: 'opt-ico', 'aria-hidden': 'true' }, attackLook(a).icon), h('span', { style: { flex: '1' } }, h('b', null, a.name), h('div', { class: 'muted small' }, `To hit ${prettyDice(a.toHit)} · Damage ${prettyDice(a.damage)} · Reach ${rangeText(attackRange(a))}`))], () => { builder.attack = a.index; scrollNext = builder.targetId ? '.send-btn' : '.opt-list.targets'; render(); }, { class: `opt${builder.attack === a.index ? ' chosen' : ''}`, 'aria-pressed': String(builder.attack === a.index) }))));
     if (builder.attack !== null) {
-      out.push(h('div', { class: 'opt-list targets' }, h('b', null, '2. At who?'), foes.map((m) => btn([portrait(view.assetBase, m.portrait, m.name), h('span', { style: { flex: '1' } }, h('b', null, m.name), aimText(m, c) ? h('div', { class: 'small aim' }, aimText(m, c)) : null, h('div', null, healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` })))], () => { builder.targetId = m.id; scrollNext = '.send-btn'; render(); }, { class: `opt${builder.targetId === m.id ? ' chosen' : ''}`, 'aria-pressed': String(builder.targetId === m.id) }))));
+      const atk = c.attacks.find((a) => a.index === builder.attack);
+      out.push(h('div', { class: 'opt-list targets' }, h('b', null, '2. At who?'), foes.map((m) => targetRow(c, atk, m))));
     }
     out.push(sendBtn(builder.attack !== null && builder.targetId, () => ({ kind: 'attack', attack: builder.attack, targetId: builder.targetId })));
   } else if (builder.kind === 'item') {
@@ -544,13 +574,45 @@ function restAsk(c) {
 }
 
 /** Who a mob went after this round, for the target list: "⚔️ went for you" / "went for Rosa". */
+/** How far a foe is and what it takes to hit it with attack `a` (range.js); null off the map. */
+function reachFor(c, a, foeId) {
+  const b = view.board;
+  if (!b || !view.encounter || !a) return null;
+  const board = Object.fromEntries(b.tokens.map((t) => [t.id, { col: t.col, row: t.row }]));
+  const gone = new Set(b.tokens.filter((t) => t.kind === 'monster' && t.down).map((t) => t.id));
+  return howToReach(b.grid, board, `c:${c.id}`, foeId, { reachFt: attackRange(a), stepFeet: c.stepFt, moveFeet: c.moveFt, gone });
+}
+
+const REACH_TEXT = { reach: 'in reach', step: 'you’ll step in to swing', move: 'too far: move closer first' };
+
+/** One foe in the "At who?" list: its distance, and a Move toward it when it's out of reach. */
+function targetRow(c, a, m) {
+  const r = reachFor(c, a, m.id);
+  const far = r?.how === 'move';
+  const pick = btn([portrait(view.assetBase, m.portrait, m.name), h('span', { style: { flex: '1' } },
+    h('b', null, m.name),
+    r ? h('div', { class: `small dist dist-${r.how}` }, `📏 ${r.ft} ft · ${REACH_TEXT[r.how]}`) : null,
+    aimText(m, c) ? h('div', { class: 'small aim' }, aimText(m, c)) : null,
+    h('div', null, healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` })))],
+  () => { builder.targetId = m.id; scrollNext = '.send-btn'; render(); },
+  { class: `opt${builder.targetId === m.id ? ' chosen' : ''}${far ? ' out-of-reach' : ''}`, 'aria-pressed': String(builder.targetId === m.id), disabled: far });
+  if (!far) return pick;
+  if (builder.targetId === m.id) builder.targetId = null;
+  return h('div', { class: 'far-target' }, pick,
+    btn(`🏃 Move toward ${m.name} (1 action)${r.then ? '' : ', still not close enough after'}`, () => {
+      send({ type: 'fight-move', crawlerId: c.id, col: r.moveTo.col, row: r.moveTo.row }).then(() => play('ping'), () => {});
+    }, { class: 'small move-toward', disabled: c.actions < 1 }));
+}
+
 function aimText(m, c) {
   const at = (view.encounter?.attacks || []).filter((a) => a.attackerId === m.id).map((a) => (a.targetId === `c:${c.id}` ? 'you' : a.target));
   return at.length ? `⚔️ went for ${[...new Set(at)].join(', ')}` : '';
 }
 
 function sendBtn(ready, make) {
-  return btn(view.encounter ? 'Send to GM ➜ (1 action)' : 'Send to GM ➜', () => {
+  const atk = builder.kind === 'attack' && builder.targetId ? mine().attacks.find((a) => a.index === builder.attack) : null;
+  const stepIn = atk && reachFor(mine(), atk, builder.targetId)?.how === 'step';
+  return btn(view.encounter ? `${stepIn ? 'Step in and attack' : 'Send to GM'} ➜ (1 action)` : 'Send to GM ➜', () => {
     const action = make();
     send({ type: 'submit', crawlerId: mine().id, action }).then(() => { builder = { kind: null, attack: null, itemId: null, targetId: null, text: '', roll: '' }; play('ping'); }, () => {});
   }, { class: 'primary send-btn', disabled: !ready, style: { minHeight: '56px', fontSize: '1.2rem' } });
@@ -671,7 +733,8 @@ function renderRollSheet(c) {
     if (rollSheet.sent) {
       const done = rollSheet;
       // an auto roll stays up longer, so its "Auto-roll is on · Turn off" bar can be read and tapped
-      if (!done.closing) { done.closing = true; setTimeout(() => closeRollSheet(done), done.pad.auto() ? 4000 : 2200); }
+      // (and the 3D dice finish counting up first)
+      if (!done.closing) { done.closing = true; setTimeout(() => closeRollSheet(done), Math.max(done.pad.auto() ? 4000 : 2200, done.pad.showing() + 1800)); }
       return;
     }
     closeRollSheet(rollSheet);
@@ -685,6 +748,8 @@ function renderRollSheet(c) {
     onSend: (values, physical) => send({ type: 'roll-result', rollId: want.id, values, physical }).then(() => { entry.sent = true; }),
     autoOption: true,
     onAutoChange: () => render(),
+    purpose: want.purpose,
+    color: CRAWLER_COLORS[Math.max(0, view.crawlers.findIndex((x) => x.id === c.id)) % CRAWLER_COLORS.length],
   });
   const due = view.autopilot?.deadlines.find((d) => d.crawlerId === c.id && d.what === 'roll');
   entry.el = h('div', { class: 'roll-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Roll the dice' }, h('div', { class: 'inner' }, h('h2', null, `${want.purpose === 'to-hit' || want.purpose === 'damage' ? attackLook({ name: want.label }).icon : want.purpose === 'evade' ? '🛡️' : skillIcon({ name: want.label })} ${want.purpose === 'damage' && want.crawlerId ? 'It hits! Roll damage' : 'Roll!'}`), due ? h('p', { class: 'ap-line' }, countdownEl(due)) : null, entry.pad.el));

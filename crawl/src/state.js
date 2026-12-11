@@ -14,11 +14,13 @@ import { gridOf, inBounds, cellKey, placeMany, tokenScale, nearestFree, stepTowa
 import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER, encounterSize } from './rules.js';
 import { voters, readyState, restPace, clockWarnings, REST_VOTE_MS, REST_COOLDOWN_MS } from './group.js';
 import { STORY_KINDS } from './recap.js';
+import { attackRange, rangeText, feetBetween, inRange, moveActionFt, stepFt, mobReachFt, sidesFor, reachable, approach } from './range.js';
 import { newLines, appendSaid } from './transcript.js';
+import { showMs, DEFAULT_PACE, FIGHT_PACES, showCapMs } from './showtime.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
 export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'pass', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move', 'continue', 'answer',
-  'rest-propose', 'rest-vote', 'rest-cancel', 'rest-wake', 'away', 'give', 'takeover-answer', 'vet-follow']);
+  'rest-propose', 'rest-vote', 'rest-cancel', 'rest-wake', 'away', 'give', 'takeover-answer', 'vet-follow', 'fight-move']);
 
 export const SAVE_VERSION = 2;
 const MAX_LOG = 60;
@@ -98,6 +100,10 @@ export function createGame(pack, { sheets = 'default' } = {}) {
     veteran: null, // { crawlerId, lead: { id, sceneId, key, at, stage: 'open'|'hint', by, text, button, act, line, title } | null, done: [] }
     // Party chat: the veteran's lines and what the crawlers did about them (newest last).
     chat: [], // { id, t, from: crawlerId | null, text, tone: 'vet'|'act'|'find' }
+    // How slowly the TV plays a fight (showtime.js), and when it will have shown everything so
+    // far: autopilot waits until then before its next fight move.
+    fightPace: DEFAULT_PACE,
+    showUntil: 0,
     lastPlayerAt: 0,
     changedAt: 0,
   };
@@ -222,6 +228,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
   s.veteran ??= null;
   s.chat ??= [];
   s.said ??= [];
+  s.fightPace ??= DEFAULT_PACE;
+  s.showUntil ??= 0;
   if (by !== 'gm') {
     s.lastPlayerAt = now;
     // doing anything from a phone means you're back
@@ -314,6 +322,33 @@ export function reduce(prev, idx, action, now = Date.now()) {
   }
   function refundAction(cid) {
     if (s.encounter) live(cid).actions = Math.min(rules.actionsPerRound, live(cid).actions + 1);
+  }
+  // The fight's battle map, for distances (range.js): null when the fight's scene has no map.
+  function fightBoard() {
+    const e = s.encounter;
+    const g = e && sceneGrid(e.sceneId);
+    if (!g) return null;
+    const gone = new Set(Object.values(e.monsters).filter((m) => m.down).map((m) => m.id));
+    return { g, board: boardOf(e.sceneId), gone };
+  }
+  /** A crawler's Move Action in a fight (Move + Step, through allies, not enemies): an error, or null. */
+  function fightMoveTo(cid, cell) {
+    const e = s.encounter;
+    const fb = fightBoard();
+    const tok = crawlerTarget(cid);
+    if (!fb || !fb.board[tok]) { if (fb) fb.board[tok] = cell; return null; } // not on the map yet: put them there
+    if (e.phase !== 'act' && e.phase !== 'surprise') return `Moving happens in “${phaseName('act', rules)}”`;
+    if (live(cid).hp <= 0) return 'You’re at 0 health: no actions until someone heals you';
+    if (live(cid).actions < 1) return 'No actions left this round for a Move';
+    const budget = moveActionFt(crawlerDef(cid));
+    const spot = reachable(fb.g, fb.board[tok], budget, sidesFor(fb.board, tok, fb.gone)).get(cellKey(cell));
+    if (!spot) return `Too far for one Move (${budget} ft), or the way is blocked (you can pass allies, not enemies)`;
+    if (!spot.ft) return null;
+    spendAction(cid, 'a Move');
+    fb.board[tok] = spot.cell;
+    emit({ kind: 'moved', targetId: tok, name: crawlerDef(cid).name, ft: spot.ft });
+    log(`${crawlerDef(cid).name} moves ${spot.ft} ft`);
+    return null;
   }
   function setHp(tid, hp, by = null) {
     const t = describeTarget(s, idx, tid);
@@ -415,20 +450,22 @@ export function reduce(prev, idx, action, now = Date.now()) {
       if (!inc) return;
       inc.rollId = null;
       const attacker = describeTarget(s, idx, inc.attackerId);
+      // the Evade roll, for the round's recap ("Rosa's Evade 9 ✗ · Shiv 6")
+      inc.evade = { total: r.total, natural: r.result?.natural ?? null, ok };
       if (ok) {
         inc.result = 'evaded';
         inc.status = inc.area ? 'hit' : 'evaded';
         if (r.degree === 'crit' || r.degree === 'amazing') {
           giveEffect(inc.targetId, { name: `Advantage vs ${attacker?.name ?? 'that foe'}`, kind: 'buff', text: 'On your next attack against them.' }, { adv: 'adv', on: 'attack', vsId: inc.attackerId, once: true, endsOn: 'combat' });
         }
-        emit({ kind: 'evaded', targetId: inc.targetId, name: rollerName(r), attacker: attacker?.name ?? 'the attack', half: inc.area, attackerId: inc.attackerId, attack: { name: inc.attackName } });
+        emit({ kind: 'evaded', targetId: inc.targetId, name: rollerName(r), attacker: attacker?.name ?? 'the attack', half: inc.area, attackerId: inc.attackerId, attack: { name: inc.attackName }, roll: inc.evade });
       } else {
         inc.result = 'hit';
         inc.status = 'hit';
         if (r.degree === 'major') { inc.extra = floor(); inc.injury = 'minor-injury'; }
         if (r.degree === 'fumble') { inc.double = true; inc.injury = 'major-injury'; }
         inc.freeFailed = inc.free && inc.tries === 1;
-        emit({ kind: 'hit', attacker: attacker?.name ?? 'Someone', target: rollerName(r), targetId: inc.targetId });
+        emit({ kind: 'hit', attacker: attacker?.name ?? 'Someone', target: rollerName(r), targetId: inc.targetId, attackerId: inc.attackerId, attack: { name: inc.attackName } });
       }
       return;
     }
@@ -436,7 +473,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
       const attacker = describeTarget(s, idx, r.attackerId);
       const target = describeTarget(s, idx, r.targetId);
       if (ok) {
-        emit({ kind: 'hit', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId, degree: r.degree });
+        emit({ kind: 'hit', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId, degree: r.degree, attackerId: r.attackerId ?? null, attack: r.attack ? { name: r.attack.name, type: r.attack.type || null } : null });
         // big hits on a monster are remembered for the GM's prompts (a boss reacting to the first one)
         const m = s.encounter?.monsters[r.targetId];
         if (m && (r.degree === 'crit' || r.degree === 'amazing')) s.encounter.bigHits = [...(s.encounter.bigHits || []), { id: r.targetId, monsterId: m.monsterId, by: r.attackerId, round: s.encounter.round }];
@@ -444,9 +481,9 @@ export function reduce(prev, idx, action, now = Date.now()) {
         let note = '';
         if (r.degree === 'crit') { expr = doubleDice(expr); note = ' (double dice!)'; }
         if (r.degree === 'amazing') { expr = withMod(expr, floor()); note = ` (+${floor()})`; }
-        requestRoll({ crawlerId: r.crawlerId, rollerName: r.rollerName, label: `${r.attack.name}: damage to ${target?.name ?? 'target'}${note}`, expr, purpose: 'damage', queueId: r.queueId, attackerId: r.attackerId, targetId: r.targetId, attack: r.attack });
+        requestRoll({ crawlerId: r.crawlerId, rollerName: r.rollerName, label: `${r.attack.name}: damage to ${target?.name ?? 'target'}${note}`, expr, purpose: 'damage', queueId: r.queueId, attackerId: r.attackerId, targetId: r.targetId, attack: r.attack, hitRoll: { total: r.total, natural: r.result?.natural ?? null } });
       } else {
-        emit({ kind: 'miss', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId, degree: r.degree, attackerId: r.attackerId ?? null, attack: r.attack ? { name: r.attack.name, type: r.attack.type || null, effects: r.attack.effects || '' } : null });
+        emit({ kind: 'miss', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId, degree: r.degree, attackerId: r.attackerId ?? null, attack: r.attack ? { name: r.attack.name, type: r.attack.type || null, effects: r.attack.effects || '' } : null, roll: { total: r.total, natural: r.result?.natural ?? null } });
         log(`${attacker?.name} missed ${target?.name} (${degreeName(r.degree, rules)})`);
         if (r.queueId) s.queue = s.queue.filter((x) => x.id !== r.queueId);
       }
@@ -918,14 +955,54 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const cell = { col: action.col, row: action.row };
         if (!inBounds(g, cell)) return fail('that spot is off the map');
         const cid = tokenId.startsWith('c:') ? tokenId.slice(2) : null;
-        // Exploring, a phone's move is a request the GM accepts; in a fight it happens on the spot.
+        // Exploring, a phone's move is a request the GM accepts; in a fight it happens on the spot,
+        // as a Move Action (it costs an action and goes as far as the crawler's Move + Step).
         if (by !== 'gm' && (s.moveApproval === 'always' || !s.encounter)) {
           s.proposals[cid] = { ...cell, sceneId };
           emit({ kind: 'move-proposed', crawlerId: cid, name: crawlerDef(cid).name });
           break;
         }
+        if (by !== 'gm' && cid && s.encounter?.sceneId === sceneId) {
+          const err = fightMoveTo(cid, cell);
+          if (err) return fail(err);
+          delete s.proposals[cid];
+          break;
+        }
         boardOf(sceneId)[tokenId] = cell;
         if (cid) delete s.proposals[cid];
+        break;
+      }
+      case 'fight-move': {
+        // a Move Action in a fight: a phone's, or a companion's under autopilot
+        const cid = action.crawlerId;
+        if (!live(cid)) return fail('no such crawler');
+        if (!owns(cid)) return fail('not your crawler');
+        if (!s.encounter) return fail('no fight running');
+        const g = sceneGrid(s.encounter.sceneId);
+        const cell = { col: action.col, row: action.row };
+        if (!g || !inBounds(g, cell)) return fail('that spot is off the map');
+        const err = fightMoveTo(cid, cell);
+        if (err) return fail(err);
+        break;
+      }
+      case 'mob-move': {
+        // a mob's Move (its Move, the Move's Step and the Step that comes with its attack), once a round
+        const e = enc();
+        if (!e) return fail('no fight running');
+        const m = e.monsters[action.attackerId];
+        if (!m || m.down) return fail('no such mob standing');
+        const fb = fightBoard();
+        if (!fb || !fb.board[m.id]) return fail('that mob isn’t on the map');
+        e.moved ??= {};
+        if (e.moved[m.id] === e.round) return fail(`${m.name} has already moved this round`);
+        const def = idx.monsters.get(m.monsterId);
+        const spot = reachable(fb.g, fb.board[m.id], mobReachFt(def), sidesFor(fb.board, m.id, fb.gone)).get(cellKey({ col: action.col, row: action.row }));
+        if (!spot) return fail(`${m.name} can’t get there this round (${mobReachFt(def)} ft, and not through crawlers)`);
+        e.moved[m.id] = e.round;
+        fb.board[m.id] = spot.cell;
+        const toward = action.toward ? targetName(action.toward) : '';
+        emit({ kind: 'moved', targetId: m.id, name: m.name, ft: spot.ft, toward });
+        log(`${m.name} moves ${spot.ft} ft${toward ? ` toward ${toward}` : ''}`);
         break;
       }
       case 'cancel-move': {
@@ -1002,6 +1079,14 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (s.resting) interruptRest(action.restReason || 'Ambush!');
         s.restVote = null;
         const fightScene = action.sceneId && idx.scenes.has(action.sceneId) ? action.sceneId : s.sceneId;
+        // a fight started from the Scene tab's list is the scene's "fight" step done, so autopilot
+        // (or the coach) doesn't start it again afterwards
+        if (def) {
+          const beats = idx.scenes.get(fightScene)?.beats || [];
+          const done = new Set(s.beats?.[fightScene] || []);
+          const step = beats.findIndex((b, i) => b?.do?.fight === def.id && !done.has(i));
+          if (step >= 0) s.beats = { ...(s.beats || {}), [fightScene]: [...done, step].sort((a, b) => a - b) };
+        }
         // downs / bigHits / ticked feed the GM's prompts (guide.js)
         s.encounter = { label: def?.label || action.label || 'Fight!', encounterId: def?.id ?? null, round: surprise ? 0 : 1, phase: surprise ? 'surprise' : 'declare', phaseAt: now, monsters: {}, attacks: [], sceneId: fightScene, downs: [], bigHits: [], hurt: [], ticked: [] };
         placeTokens(fightScene, partyTokens(), (g) => g.party);
@@ -1079,6 +1164,19 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (m.down) return fail(`${m.name} is down`);
         const targets = Array.isArray(action.targetIds) ? action.targetIds : [action.targetId];
         if (!targets.length || targets.some((tid) => !tid?.startsWith('c:') || !describeTarget(s, idx, tid))) return fail('pick a crawler to attack');
+        // in range (by the map): the first target within the attack's reach; an area's others
+        // within its blast of them. An area attack with no blast size covers everyone.
+        const fb = fightBoard();
+        const from = fb?.board[m.id];
+        if (from && !(atk.area && !atk.blast)) {
+          const reach = attackRange(atk);
+          const first = fb.board[targets[0]];
+          if (first && !inRange(fb.g, from, first, reach)) return fail(`${m.name} is ${feetBetween(fb.g, from, first)} ft from ${targetName(targets[0])}: ${atk.name} reaches ${rangeText(reach)}. ${e.moved?.[m.id] === e.round ? 'It has already used its Move this round.' : 'It has to move closer first.'}`);
+          for (const tid of targets.slice(1)) {
+            const at = fb.board[tid];
+            if (first && at && !inRange(fb.g, first, at, Number(atk.blast) || 0)) return fail(`${targetName(tid)} is outside the ${atk.blast} ft blast`);
+          }
+        }
         const adv = action.adv === 'adv' || action.adv === 'dis' ? action.adv : null;
         const difficulty = atk.difficulty + (adv === 'adv' ? rules.mobAdvantage : adv === 'dis' ? -rules.mobAdvantage : 0);
         const group = id('g'); // one declaration, maybe several targets (an area attack): one action
@@ -1152,6 +1250,20 @@ export function reduce(prev, idx, action, now = Date.now()) {
           if (!atk) return fail('no such attack');
           if (!describeTarget(s, idx, a.targetId)) return fail('pick a target');
           if (e && e.phase !== 'act' && e.phase !== 'surprise') return fail(`Attacks happen in “${phaseName('act', rules)}”`);
+          // in range by the map: within the attack's reach, or a Step (part of the attack) away from it
+          const fb = e && fightBoard();
+          const tok = crawlerTarget(cid);
+          const me = fb?.board[tok];
+          const them = fb?.board[a.targetId];
+          if (me && them && live(cid).actions >= 1) {
+            const reach = attackRange(atk);
+            if (!inRange(fb.g, me, them, reach)) {
+              const step = approach(fb.g, me, them, reach, stepFt(def), sidesFor(fb.board, tok, fb.gone));
+              if (!step.inRange) return fail(`${targetName(a.targetId)} is ${feetBetween(fb.g, me, them)} ft away; ${atk.name} reaches ${rangeText(reach)}. Move closer first (🏃 Move, 1 action).`);
+              fb.board[tok] = step.cell;
+              emit({ kind: 'moved', targetId: tok, name: def.name, ft: step.ft, step: true, toward: targetName(a.targetId) });
+            }
+          }
           summary = `${atk.name} → ${targetName(a.targetId)}`;
         } else if (a.kind === 'item') {
           if (!live(cid).inventory.some((x) => x.itemId === a.itemId)) return fail('item not in inventory');
@@ -1190,6 +1302,14 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const atk = crawlerDef(q.crawlerId).attacks[q.action.attack];
         const target = describeTarget(s, idx, q.action.targetId);
         if (!target) return fail('the target is gone');
+        if (target.down) {
+          // someone got there first: the swing never happens and the action comes back
+          s.queue = s.queue.filter((x) => x !== q);
+          if (q.inFight) refundAction(q.crawlerId);
+          log(`${crawlerDef(q.crawlerId).name}: ${target.name} was already down, action back`);
+          emit({ kind: 'target-gone', crawlerId: q.crawlerId, name: crawlerDef(q.crawlerId).name, target: target.name });
+          break;
+        }
         q.status = 'rolling';
         requestRoll({
           crawlerId: q.crawlerId,
@@ -1233,7 +1353,11 @@ export function reduce(prev, idx, action, now = Date.now()) {
         r.result = { ...result, physical: !!action.physical };
         r.status = 'done';
         scoreRoll(r);
-        emit({ kind: 'roll', rollId: r.id, crawlerId: r.crawlerId, name: rollerName(r), label: r.label, expr: r.expr, faces: result.faces, kept: result.kept, mod: result.mod, total: r.total, natural: result.natural, physical: !!action.physical, rerolled: r.rerolled });
+        // a fight roll says whether it was enough (never the number it needed), so the TV can count it up to the verdict
+        const fightRoll = r.purpose === 'to-hit' || r.purpose === 'evade';
+        emit({ kind: 'roll', rollId: r.id, crawlerId: r.crawlerId, name: rollerName(r), label: r.label, purpose: r.purpose, expr: r.expr, faces: result.faces, kept: result.kept, mod: result.mod, total: r.total, natural: result.natural, physical: !!action.physical, rerolled: r.rerolled, byPlayer: by !== 'gm',
+          bonuses: r.bonuses.map((b) => ({ label: b.label, value: b.value })), made: fightRoll && Number.isFinite(r.difficulty) && Number.isFinite(r.total) ? r.total >= r.difficulty : null,
+          vs: fightRoll ? describeTarget(s, idx, r.purpose === 'evade' ? r.attackerId : r.targetId)?.name ?? null : null, attackerId: r.attackerId ?? null, targetId: r.targetId ?? null });
         log(`${rollerName(r)} rolled ${r.total} (${r.label})${action.physical ? ' with real dice' : ''}`);
         if (r.purpose === 'intervene') {
           r.decided = true;
@@ -1340,7 +1464,11 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const t = describeTarget(s, idx, targetId);
         if (!t) return fail('no such target');
         const res = setHp(targetId, t.hp - amount, r?.attackerId ?? null);
-        emit({ kind: 'damage', targetId, name: t.name, amount, rolled: r?.result?.total ?? amount, attacker: r ? describeTarget(s, idx, r.attackerId)?.name : undefined, attackerId: r?.attackerId ?? null, attack: r?.attack ? { name: r.attack.name, type: r.attack.type || null, effects: r.attack.effects || '' } : null });
+        // the dice behind it, for the round's recap: the attacker's to-hit roll, or the target's
+        // Evade (or that they took it), and the damage roll
+        const inc = r?.incomingId ? findAttack(r.incomingId) : null;
+        const dice = r ? { hit: r.hitRoll ?? null, evade: inc ? inc.evade ?? null : null, tookIt: !!inc && !inc.evade && !inc.area, damage: r.result?.total ?? amount } : null;
+        emit({ kind: 'damage', targetId, name: t.name, amount, rolled: r?.result?.total ?? amount, attacker: r ? describeTarget(s, idx, r.attackerId)?.name : undefined, attackerId: r?.attackerId ?? null, attack: r?.attack ? { name: r.attack.name, type: r.attack.type || null, effects: r.attack.effects || '' } : null, dice });
         log(`${t.name} took ${amount} damage (${res.hp}/${t.maxHp})`);
         if (r) {
           r.decided = true;
@@ -1383,6 +1511,12 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (!e || (e.phase !== 'act' && e.phase !== 'surprise')) return fail('nothing to pass on right now');
         c.actions = 0;
         log(`${crawlerDef(action.crawlerId).name} is done for the round`);
+        break;
+      }
+      case 'fight-pace': {
+        if (!FIGHT_PACES.some((p) => p.id === action.pace)) return fail('pick Slow-mo, Normal or Quick');
+        s.fightPace = action.pace;
+        log(`Fight pace: ${FIGHT_PACES.find((p) => p.id === action.pace).label}`);
         break;
       }
       case 'autopilot': {
@@ -1510,6 +1644,13 @@ export function reduce(prev, idx, action, now = Date.now()) {
   }
 
   pruneRolls();
+  // the TV plays a fight's moments one after another (fightshow.js): note when it'll be done. Only
+  // a fight on a battle map has the arena; a long backlog plays faster there, so it's capped.
+  const shown = s.encounter || prev.encounter;
+  if (shown && gridOf(idx.scenes.get(shown.sceneId))) {
+    const ms = showMs(fx, s.fightPace);
+    if (ms) s.showUntil = Math.min(Math.max(s.showUntil || 0, now) + ms, now + showCapMs(s.fightPace));
+  }
   s.rev += 1;
   s.changedAt = now;
   s.said = appendSaid(s.said, newLines(prev, s), s.rev, now);
