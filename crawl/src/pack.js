@@ -5,7 +5,7 @@
 
 import { parseDice } from './dice.js';
 import { DEFAULT_STAT_MODS, statModFor, REST_ORDER, PHASES } from './rules.js';
-import { gridOf, inBounds } from './board.js';
+import { gridOf, inBounds, isOpen } from './board.js';
 import { BODIES, EXTRAS } from './look.js';
 
 export const PACK_FORMAT = 'crawl-pack/1';
@@ -404,17 +404,92 @@ export function validatePack(pack) {
       else if (!g) errors.push(`${w}: grid needs type "hex" or "square" and a number of cols`);
       else {
         if (s.grid.board !== undefined && (typeof s.grid.board !== 'string' || !s.grid.board)) errors.push(`${w}: grid.board must be a name`);
+        if (s.grid.mask !== undefined && (!Array.isArray(s.grid.mask) || s.grid.mask.length !== g.rows || s.grid.mask.some((row) => typeof row !== 'string' || row.length !== g.cols))) {
+          errors.push(`${w}: grid.mask must be ${g.rows} strings of ${g.cols} characters ('#' for rock)`);
+        }
+        if (s.grid.exits !== undefined) {
+          if (!Array.isArray(s.grid.exits)) errors.push(`${w}: grid.exits must be a list of { to, label, cells }`);
+          else s.grid.exits.forEach((e, n) => {
+            const ew = `${w}: grid.exits[${n}]`;
+            if (!e || typeof e !== 'object') { errors.push(`${ew} must be { to, label, cells }`); return; }
+            if (!idx.scenes.has(e.to)) errors.push(`${ew}: unknown scene "${e.to}"`);
+            if (e.label !== undefined && typeof e.label !== 'string') errors.push(`${ew}: label must be text`);
+            if (!Array.isArray(e.cells) || !e.cells.length) errors.push(`${ew}: needs cells [[col, row], …]`);
+            else for (const c of e.cells) if (!Array.isArray(c) || !isOpen(g, { col: c[0], row: c[1] })) errors.push(`${ew}: cell ${JSON.stringify(c)} is off the board or rock`);
+          });
+        }
+        const onRock = (p) => Array.isArray(p) && inBounds(g, { col: p[0], row: p[1] }) && !isOpen(g, { col: p[0], row: p[1] });
         if (s.grid.npcs !== undefined) {
           if (!s.grid.npcs || typeof s.grid.npcs !== 'object' || Array.isArray(s.grid.npcs)) errors.push(`${w}: grid.npcs must be { "npc-id": [col, row] }`);
           else for (const [id, p] of Object.entries(s.grid.npcs)) {
             if (!idx.npcs.has(id)) errors.push(`${w}: grid.npcs names unknown npc "${id}"`);
             if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${w}: grid.npcs.${id} cell ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);
+            else if (onRock(p)) errors.push(`${w}: grid.npcs.${id} cell ${JSON.stringify(p)} is rock in grid.mask`);
           }
         }
         for (const key of ['party', 'foes']) {
           if (s.grid[key] !== undefined && !Array.isArray(s.grid[key])) errors.push(`${w}: grid.${key} must be a list of [col, row]`);
-          for (const p of s.grid[key] || []) if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${w}: grid.${key} cell ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);
+          for (const p of s.grid[key] || []) {
+            if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${w}: grid.${key} cell ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);
+            else if (onRock(p)) errors.push(`${w}: grid.${key} cell ${JSON.stringify(p)} is rock in grid.mask`);
+          }
         }
+        const ch = s.grid.chase;
+        if (ch !== undefined) {
+          // a chase run on the map (chase.js): its route, its legs' steps, and who's in it
+          const cellOk = (p, what) => {
+            if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${w}: grid.chase ${what} ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);
+            else if (onRock(p)) errors.push(`${w}: grid.chase ${what} ${JSON.stringify(p)} is rock in grid.mask`);
+          };
+          const steps = (s.beats || []).length;
+          const isStep = (n) => Number.isInteger(n) && n >= 0 && n < steps;
+          if (!ch || typeof ch !== 'object') errors.push(`${w}: grid.chase must be { route, legs, quarry }`);
+          else {
+            if (!Array.isArray(ch.route) || ch.route.length < 2) errors.push(`${w}: grid.chase.route needs at least two [col, row] waypoints`);
+            for (const p of ch.route || []) cellOk(p, 'route point');
+            if (!Array.isArray(ch.legs) || !ch.legs.length) errors.push(`${w}: grid.chase.legs needs at least one leg`);
+            for (const [i, l] of (ch.legs || []).entries()) {
+              if (!isStep(l?.step)) errors.push(`${w}: grid.chase leg ${i + 1}: step must be a step number in this scene`);
+              if (l?.to !== undefined) cellOk(l.to, `leg ${i + 1} "to"`);
+              if (l?.hazard) {
+                if (!['junk', 'blast', 'fire', 'torch', 'dust'].includes(l.hazard.fx)) errors.push(`${w}: grid.chase leg ${i + 1}: hazard.fx must be junk, blast, fire, torch or dust`);
+                for (const p of l.hazard.cells || []) cellOk(p, `leg ${i + 1} hazard cell`);
+              }
+            }
+            for (const q of ch.quarry || []) {
+              if (!isStep(q?.from)) errors.push(`${w}: grid.chase.quarry "from" must be a step number in this scene`);
+              if (q?.npc && !idx.npcs.has(q.npc)) errors.push(`${w}: grid.chase.quarry names unknown npc "${q.npc}"`);
+              if (q?.monster && !idx.monsters.has(q.monster)) errors.push(`${w}: grid.chase.quarry names unknown monster "${q.monster}"`);
+              if (!q?.npc === !q?.monster) errors.push(`${w}: each grid.chase.quarry entry names one npc or one monster`);
+            }
+            if (ch.pursuers && !idx.monsters.has(ch.pursuers.monster)) errors.push(`${w}: grid.chase.pursuers names unknown monster "${ch.pursuers?.monster}"`);
+            if (ch.until !== undefined && !isStep(ch.until)) errors.push(`${w}: grid.chase.until must be a step number in this scene`);
+          }
+        }
+        // stage directions (chase.js walkMoves): a step's auto.walk (or a case's), a fight prompt's walk
+        const checkWalk = (ww, walk) => {
+          if (walk === undefined) return;
+          if (!Array.isArray(walk)) { errors.push(`${ww}: walk must be a list of { who, to, fx? }`); return; }
+          walk.forEach((x, i) => {
+            const at = `${ww}: walk ${i + 1}`;
+            const who = x?.who;
+            if (!['answer', 'others', 'party'].includes(who) && !(typeof who === 'string' && ((who.startsWith('npc:') && idx.npcs.has(who.slice(4))) || (who.startsWith('c:') && idx.crawlers.has(who.slice(2)))))) errors.push(`${at}: who must be answer, others, party, npc:<id> or c:<crawler id>`);
+            if (!Array.isArray(x?.to) || !x.to.length) errors.push(`${at}: to must be a list of [col, row]`);
+            for (const p of x?.to || []) {
+              if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${at}: cell ${JSON.stringify(p)} is off the ${g.cols}×${g.rows} board`);
+              else if (onRock(p)) errors.push(`${at}: cell ${JSON.stringify(p)} is rock in grid.mask`);
+            }
+            if (x?.fx !== undefined) {
+              if (!['junk', 'blast', 'fire', 'torch', 'dust'].includes(x.fx?.fx)) errors.push(`${at}: fx.fx must be junk, blast, fire, torch or dust`);
+              for (const p of x.fx?.cells || []) if (!Array.isArray(p) || !inBounds(g, { col: p[0], row: p[1] })) errors.push(`${at}: fx cell ${JSON.stringify(p)} is off the board`);
+            }
+          });
+        };
+        (s.beats || []).forEach((b, i) => {
+          checkWalk(`${w} step ${i + 1}`, b.auto?.walk);
+          (b.auto?.cases || []).forEach((c, k) => checkWalk(`${w} step ${i + 1} case ${k + 1}`, c?.walk));
+        });
+        for (const e of s.encounters || []) (e.guide || []).forEach((x, i) => checkWalk(`${w} encounter "${e.id}" prompt ${i + 1}`, x?.walk));
       }
     }
   }

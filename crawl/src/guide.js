@@ -149,7 +149,7 @@ export function fightGuide(state, idx) {
       .replace(/\{round\}/g, String(enc.round));
     const target = g.do?.on === 'killer' ? facts.killer : g.do?.on === 'by' ? facts.by : null;
     const fill = (t) => String(t || '').replace(/\{killer\}/g, name(state, idx, facts.killer)).replace(/\{by\}/g, name(state, idx, facts.by)).replace(/\{round\}/g, String(enc.round));
-    push({ key: `pack:${i}${g.when?.round === undefined && g.when?.fromRound !== undefined ? `:r${enc.round}` : ''}`, tone: 'story', text, do: g.do ? { ...g.do, targetId: target } : null, say: g.say ? fill(g.say) : '', sayTitle: g.sayTitle || '' });
+    push({ key: `pack:${i}${g.when?.round === undefined && g.when?.fromRound !== undefined ? `:r${enc.round}` : ''}`, tone: 'story', text, do: g.do ? { ...g.do, targetId: target } : null, say: g.say ? fill(g.say) : '', sayTitle: g.sayTitle || '', walk: g.walk || null });
   });
 
   // A fight is sized for everyone who isn't sitting out. Crawlers with no phone are companions:

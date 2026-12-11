@@ -126,7 +126,16 @@ Nobody picks what the TV shows. After the lobby it follows the game (`src/tvstag
 | The lobby (the GM's **📺 Lobby** button, or a scene step that asks for it) | The join QR code over the pack's `cover`, and who has joined. |
 | A story card, the narrator, an NPC talking, a rest | **The story stage:** the scene's `image` (or the `cover`) drifting slowly, the party standing in front of it (each crawler's `art`, breathing; whoever is rolling steps forward, anyone down slumps), the card or the narrator's bubble on top, and the battle map as a **minimap** in the rail. |
 | Nothing to read, and the party is on the battle map | **The map,** big, with every token. A map nobody is on yet stays a minimap. |
+| A chase (a scene whose `grid.chase` is running) | **The map,** big, even with the leg's card up: the tokens run the route leg by leg, with the leg's hazard and each runner's Ground over their token. The card moves to the bottom when the party is in the top half. |
 | A fight | **The fight arena** (below): the map tilted into a 3D stage, monsters standing on it, the crawlers as coins, every move played out in slow motion. The rail keeps the round, its five steps and every foe's health (and who it's swinging at). |
+
+**Every roll looks the same on the TV.** A fight's rolls play in the arena (below). Every other
+roll, like a story card's check, a chase leg, a save or a trap's damage, gets the same 3D dice and
+slow tally over whatever the TV is showing (`src/rollshow.js`). The rest of the screen dims, the
+dice tumble and land, then the sum is written out line by line with what the roll is for
+(for "Leg 2: …"), and the verdict follows (STANDARD SUCCESS, came up short…). One roll at a time;
+a backlog plays faster. The story card steps out of the way while the dice roll and comes back
+with the result on it, so the tally never lands on top of the card's words.
 
 The rail on the right always has the scene's title, the floor clock, and one line on what the table
 is waiting for. The party's health runs along the bottom. Without `art`, `image` or `cover` the TV
@@ -144,11 +153,24 @@ intro) stamps across the screen, then it frames whoever is acting.
   or are guessed from its name and description. They breathe, lunge, flinch and fall. A boss is
   bigger and glows.
 - **Crawlers and NPCs** are 3D coins with their portrait on the face and their colour on the rim,
-  standing on the same cells as on the phones' Map tab. Moving a token on a phone (or the GM's
-  console) slides the coin there.
+  lying flat and floating just above the same cells as on the phones' Map tab. Moving a token on a
+  phone (or the GM's console) glides the coin there. Hexes are drawn only on the map's floor, and
+  everyone walks the way the rules let them go: along the floor, round walls and rock.
+- **The spotlight:** each moment is about one pair, and the TV makes that pair unmistakable even
+  when everyone is bunched together. The camera closes in (not so close that a crowd fills the
+  screen). Everyone else dims and turns see-through, and their names and health hide. A bright arc
+  runs from the one acting to the one it's aimed at. A gold marker and ring mark the actor, and a
+  red marker and ring mark the target. The caption at the top reads "Pretzel Goblin 3 ➜ Theo", and the
+  tally says what's at stake ("How hard it hits Theo: armor soaks some").
+- **"Anyone want to 🤝 Intervene?"** shows on a miss only when someone can: another player is on a
+  phone, and (with autopilot) it's a player's own roll. Autopilot closes a companion's miss at once.
+- **Mobs that only close in move together.** On the mobs' turn, every mob that can't reach anyone
+  yet steps up in one beat ("Pretzel Goblin 1, Pretzel Goblin 2 and 3 more close in"). A mob that
+  can swing gets its own beat afterwards, spotlit. A dozen mobs walking up one by one used to keep
+  the table waiting a minute before the first die.
 - **Every step is a moment** (`src/fightshow.js`): who's attacking whom (an aim line), each roll as
   real 3D dice (d4, d6, d8, d10, d12 or d20, as many as were thrown) tumbling and settling, then
-  the sum written out line by line: the die, each bonus, the total, and whether it was enough
+  the sum written out line by line (the tally bottom left, the dice bottom right): the die, each bonus, the total, and whether it was enough
   (the number it needed stays hidden, as everywhere else). Then the verdict (HIT!, DODGED!, MISSED), the damage number flying off the target and
   its health draining. A natural 1 or 20 glows.
 - **Fight pace** (Setup tab, **🎬 Fight pace on the TV**): Slow-mo (the default), Normal or Quick.
@@ -292,6 +314,19 @@ the GM window open (it does the work), switch autopilot on, and the table takes 
 - **Icons:** every attack and skill gets one from its name (🗡️ swords, 🔨 clubs and fists, 🏹 bows,
   ✨⚡🔥 magic, 💣 explosives, 🥷 stealth, 🔍 searching…), on the phone's attack list, sheet and
   roll screen. An attack or skill with its own `"icon"` in the pack keeps it.
+- **Players pick first.** A fight's crawler step goes in passes of one action each: every player
+  picks (or taps ✓ I'm done this round) and their phone says "🔒 Your pick is locked in" until the
+  rest have picked; then the companions pick, and everything plays out quickest first (highest
+  DEX). The book lets the party act in any order, so DEX is the tiebreak. Then the next pass, for
+  whoever has an action left.
+- **Rewards come once.** Loot boxes given at the same moment (the killer's box and everyone else's)
+  go on one "🎁 Loot boxes for everyone" card that lists who got which, and an achievement shows on
+  its card only (the TV's pop-up just plays the sound).
+- **Exploring between scenes:** when a scene's map marks a way out (`grid.exits`), the end of the
+  scene (or its break) doesn't jump to the next one. An "Explore" card says where the door is, it
+  glows green on the TV and the Map tab, and the party is free to look around, heal, open loot and
+  propose a rest. The next scene starts when a player walks their token onto the door. This needs
+  someone on a phone; with nobody on one, autopilot goes straight on.
 - **Waiting:** by default there's **no time limit**: autopilot waits while the table talks it over
   and explores. A player taps **✓ I'm done this round** when they have actions left they don't want.
   The GM can set a limit on the **Setup** tab (1, 2 or 5 minutes); then the phone counts down and
@@ -537,7 +572,9 @@ Setup tab. Write `[?]` in any text that couldn't be read from a photo; the Setup
   "npcs": [{ "id", "name", "portrait", "description", "lines": ["…"], "gmNotes": "…" }],
   "scenes": [{ "id", "title", "subtitle", "image", "map", "readAloud": ["…"], "gmNotes": ["…"], "npcs": ["npc-id"],
     "grid": { "type": "hex|square", "cols": 30, "width": 1920, "height": 1080, "feet": 5, "board": "shared-name",
-      "party": [[3, 15], [4, 15]], "foes": [[18, 4]], "npcs": { "npc-id": [20, 9] } },
+      "party": [[3, 15], [4, 15]], "foes": [[18, 4]], "npcs": { "npc-id": [20, 9] },
+      "mask": ["##....##", "#......#"],   // optional: the floor, one string per row, '#' = rock/wall/drop-off
+      "exits": [{ "to": "scene-id", "label": "the saferoom door", "cells": [[23, 7], [23, 8]] }] },   // optional: walk out to move on (autopilot)
     "encounters": [{ "id", "label", "monsters": [{ "monsterId": "…", "count": 3 }, { "monsterId": "…", "perCrawler": 2 }],
       "guide": [{ "when": { "firstDown": true }, "text": "{killer} gets an achievement", "do": { "achievement": "id", "on": "killer" } }] }],
     "goal": "What this scene is for", "breakMinutes": 10, "next": "scene-id",   // next: null = the last scene
@@ -626,15 +663,43 @@ just does it; a step without either is skipped. `auto` can have:
   (Amazing or better +2, Success +1, Near Miss 0, Fail −1, Major Fail −2, Critical Fail out; 4 at any
   point catches the quarry). `cases: [{ ground: 4, …auto fields, do? }, …, { … }]`: the first case
   whose `ground` the best crawler reached (the last case catches the rest) replaces the step's fields.
+  A step whose fields (or picked case) have a card **and** a `do.fight` shows the card first, and the
+  fight starts once everyone taps Ready, exactly once.
+- A chase's map: the grid's `chase` (`src/chase.js`) runs the tokens along a route while the chase's
+  cards play. `route` is a list of waypoints, start to finish, and the run keeps to the floor
+  between them. `spacing` is cells between runners per point of Ground (default 2). `legs` are
+  `[{ step, to, hazard? }]`: the leg's card (a step index), where the quarry finishes the leg, and a
+  hazard on the map, `{ fx: junk|blast|fire|torch|dust, cells, at: start|run, on?: major|fail }`.
+  `quarry` is `[{ from, npc | monster }]`, who's being chased from which step. `pursuers` is
+  `{ from, monster, count }`, something chasing the party. `until` is the step where the chase
+  ends (default: after the last leg). Each runner ends a leg (4 − Ground) × spacing cells behind
+  the quarry. A Critical Fail stops where they are, and falls out of the chase. Phones can't move
+  their token during a chase: it runs with them. A fight that starts at the end puts its mobs where
+  the pursuers stand.
 - `who`: who earned a `pick` reward: `"everyone"`, `{ killed: monsterId|"any", first? }`,
   `{ notKilled }`, `{ hitBy: "attack name", min?, first? }`, `{ downedBy }`, `{ hurtOnCard: step }`,
   `{ bestOnCard: step }`. Worked out from the last fight or that step's card; if it can't tell, it asks.
 - `do`: an action for autopilot in place of the step's own (`null` for none).
 - `duringFight: { round, phase }`: play this step while the scene's fight runs, from that round
   (step `act` by default). `skip: true`: GM housekeeping autopilot passes over.
+- `walk: [{ who, to, fx? }]`: stage directions on the battle map (`src/chase.js`). The tokens go where
+  the story puts them, and the TV (or the fight arena) walks them there along the floor. `who` is
+  `"answer"` (whoever the step's question picked), `"others"` (the rest of the party), `"party"`,
+  `"npc:<id>"` or `"c:<crawler id>"`. `to` is a list of `[col, row]` cells to share out. `fx`
+  (`{ fx: blast|junk|fire|torch|dust, cells }`) goes off on the map as they get there. A walk that
+  needs the answer waits for it, and every walk happens once, with its step's card. While that
+  step's card is up, the TV stays on the map (not the scene art), so everyone sees who went where.
+- A step with `do.timer` and a card is a break: with phones at the table, everyone's ✓ Ready ends
+  it (the card says "when you're back") and the timer leaves the TV. With nobody on a phone, the
+  timer runs out first.
+- A scene's `breakMinutes` brain break is skipped when the next scene opens with a break step of its
+  own (the intermission): one break, not two in a row.
+- Between autopilot's steps the TV's "what now" line says the next thing is coming, not "Your
+  call": nothing waits on the players then.
 
 Encounter `guide` prompts can carry `say` and `sayTitle`: what autopilot tells the players (a
-System message) when the prompt comes up. A monster attack with `perRound: 1` is used at most once a
+System message) when the prompt comes up, and a `walk` (above) for that moment of the fight
+("fall back over the bridge"). A monster attack with `perRound: 1` is used at most once a
 round by autopilot. An item with `use` is applied when a phone uses it: `{ healSlots, mana,
 manaFull, manaCost, damage, type, selfOnly }`.
 
@@ -675,13 +740,35 @@ and the TV shows them all where they stand, like a board game everyone is lookin
   - **In a fight**, a move is a Move Action: it happens straight away in the crawlers' step, costs 1
     action, and goes as far as Move + Step (shaded), around enemies. The GM can still move anyone.
   - The GM's "Approve every move" switch makes phones ask in fights too.
-- Moves are straight-line steps; walls and difficult terrain are the GM's call.
+- **Walls and rock:** a grid's optional `mask` (one string per row, one character per cell, `#` for
+  a cell nobody can stand on or cross) keeps every move on the floor: phones' Moves and their
+  shaded reach, the GM's drags, mobs closing in, companions, NPC walks, start cells, and the TV
+  arena's walks. Without a mask every cell is floor. Difficult terrain is still the GM's call.
+- **Ways out:** a grid's optional `exits` (`{ to, label, cells }`) mark doors. Under autopilot, once
+  the scene is over the party explores until a player's token stands on one of the `cells`, then
+  scene `to` starts. The cells glow green on the TV and the Map tab while exploring.
 - Scenes whose grids share a `board` name share token positions (e.g. Scene 5's field becomes Scene
   6's boss arena with everyone where they were). Positions are saved with the game.
 - `grid` must match how the map image was drawn: `cols` cells across `width` pixels (default
   1920×1080, 5 ft a cell). Hex grids are pointy-top with odd rows shifted half a hex right; cell
   `[0, 0]` is the top-left one. The number of rows follows from the height. `party` and `foes` are
   `[col, row]` start cells; validation rejects any off the board.
+
+## Play-testing
+
+Before you call a change done, play it the way the family will: read **`TESTING.md`** (who to be,
+and the checklist for every scene), then run the watchdog. It plays under autopilot with bot
+phones, screenshots the TV on every change, and flags what a family spots at once: a roll shown
+as the old corner card, a card or Ready coming back, a card over the party, a fight roll with no
+"A ➜ B", a stall, and console errors.
+
+```
+node crawl/server.mjs --port 8768 --no-logs            # add --content <dir> for the real adventure
+NODE_PATH=$(npm root -g) node crawl/tools/playtest.mjs --port 8768 --out /tmp/pt --minutes 30
+```
+
+No flags doesn't mean it passed. Look at the screenshots. Keep `--out` outside the repository:
+with the real adventure loaded, the screenshots show it.
 
 ## Code map
 
@@ -691,6 +778,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/view.js` | `publicView()`: the only thing non-GM screens receive. |
 | `src/pack.js` | Content-pack validation, look-ups and crawler sheet sets. Tested. |
 | `src/guide.js` | The GM coach: a scene's next step and checklist, and what the current fight step needs. Pure, tested. |
+| `src/chase.js` | A chase on the map (`grid.chase`): the route, each runner's place from their Ground, and the next token moves, hazards and Ground marks for autopilot. Pure, tested. |
 | `src/autopilot.js` | Autopilot: what a GM would do next (`nextMove`), who earned a reward, roll requests, the handoff note. Pure, tested. The GM console's loop does the moves. |
 | `src/advice.js` | The phone's hints: is this attack worth an Evade (in words; the Difficulty stays hidden), and which heal to suggest when hurt. Pure; tested. |
 | `src/companions.js` | Companions: what a crawler nobody picked does on its turn (heal, attack, Evade) and following the players on the map. Pure; tested. |
@@ -708,7 +796,8 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 | `src/tvstage.js` | What the TV shows (lobby, story stage, map, fight), worked out from the game. Pure, tested. |
 | `src/stagefx.js` | TV/table show effects (timers only, no per-frame work). |
 | `src/arena3d.js` | The TV's 3D fight arena: floor, backdrop, monster puppets, crawler coins, health bars, camera, and the per-frame loop (only while a fight is on). |
-| `src/fightshow.js` | Plays each fight moment on the arena in order: intro, aims, moves, dice with the sum written out, verdicts, damage, falls. |
+| `src/fightshow.js` | Plays each fight moment on the arena in order: intro, aims, moves, dice with the sum written out, verdicts, damage, falls. Each moment spotlights its pair (the one acting, the one it's aimed at). |
+| `src/rollshow.js` | Every roll outside a fight on the TV: the same 3D dice, tally and verdict as the arena, and what the roll is for. |
 | `src/showtime.js` | How long each fight moment takes at each Fight pace, and the roll sum's lines. Shared by the game state (so autopilot waits), the TV and the phones. Pure, tested. |
 | `src/dice3d.js`, `src/dicegeo.js` | 3D dice: the shapes, which face shows which number and how a die lands on it (pure, tested), and the tumbling dice for the TV and the phone. |
 | `src/look.js`, `src/puppet.js` | A monster's look from the pack or its description (pure, tested), and the cartoon puppet drawn from it. |

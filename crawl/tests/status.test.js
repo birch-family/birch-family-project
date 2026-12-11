@@ -37,6 +37,13 @@ test('exploring: it is the players’ call', () => {
   assert.match(rosa.text, /Your call/);
 });
 
+test('autopilot between steps: the game moves on by itself, so nobody is told it is their call', () => {
+  const { room, rosa } = views(party([{ type: 'autopilot', on: true }]));
+  assert.doesNotMatch(room.text, /Your call/);
+  assert.doesNotMatch(rosa.text, /Your call/);
+  assert.match(room.text, /next/i);
+});
+
 test('a card: each phone knows whether it still needs to tap Ready', () => {
   let s = party([{ type: 'prompt', title: 'A door', text: 'It creaks.', tone: 'npc' }]);
   assert.match(views(s).rosa.text, /tap Ready/);

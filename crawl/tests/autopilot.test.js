@@ -164,7 +164,7 @@ test('a "who earned it" step asks the phones, and the first answer settles it', 
   assert.deepEqual(s.prompt.answer, ['theo'], 'only crawlers at the table');
   assert.match(reduce(s, idx, { type: 'answer', crawlerIds: ['rosa'], by: 'p2' }).error, /already answered/);
   m = nextMove(s, idx, { now: 9000 });
-  assert.deepEqual(m.acts[0], { type: 'award-achievement', achievementId: 'snack-attack', crawlerIds: ['theo'] });
+  assert.deepEqual(m.acts[0], { type: 'award-achievement', achievementId: 'snack-attack', crawlerIds: ['theo'], carded: true }, 'the card says who got it, so the TV skips the pop-up');
   assert.equal(m.acts[1].type, 'prompt-set', 'the card now says who earned it');
   assert.match(m.acts[1].reveal, /Earned by Theo/);
   s = run(s, m.acts);
@@ -435,11 +435,53 @@ test('chase outcomes: 4+ Ground (even early) catches the quarry; a Critical Fail
   r = resolveBeat(s, ix, 'food-court', beat);
   assert.equal(r.auto.title, 'So close');
   assert.deepEqual(r.d, { announce: 'welcome' });
-  // and the fight case starts its fight alongside the card
+  // and the fight case: the card first (it used to start the fight under it), the fight once
+  // everyone's Ready, and the step ticked
   s.cards[1].results = [{ crawlerId: 'rosa', degree: 'amazing' }];
   s = apply(ix, s, [0, 1, 2].map((index) => ({ type: 'beat', sceneId: 'food-court', index })));
-  const m = nextMove(s, ix, { now: 9000, voice: false });
-  assert.deepEqual(m.acts.map((a) => a.type), ['encounter-start', 'prompt']);
+  let m = nextMove(s, ix, { now: 9000, voice: false });
+  assert.deepEqual(m.acts.map((a) => a.type), ['prompt'], 'the card goes up on its own');
+  s = apply(ix, s, m.acts);
+  assert.equal(s.encounter, null);
+  s = apply(ix, s, { type: 'continue', by: 'p1' });
+  s = apply(ix, s, { type: 'continue', by: 'p2' });
+  m = nextMove(s, ix, { now: 20000, voice: false });
+  assert.deepEqual(m.acts.map((a) => a.type), ['prompt-clear', 'beat', 'encounter-start']);
+  s = apply(ix, s, m.acts);
+  assert.ok(s.encounter && !s.prompt, 'the fight, with no card over it');
+  assert.ok(s.beats['food-court'].includes(3), 'the step is done');
+});
+
+test('a fight picked by an outcome runs once: after it, the scene goes on (it used to replay the card and the fight)', () => {
+  const { p, ix } = withScene((q) => {
+    chase(q);
+    // the outcome's fight differs from the step's own (the book's "horde" when the carrier gets away)
+    q.scenes[1].beats[3].auto.cases[1].do = { fight: 'goblins' };
+    q.scenes[1].beats[3].do = { fight: 'nobody-here' };
+    q.scenes[1].encounters = [...(q.scenes[1].encounters || []), { id: 'nobody-here', label: 'Unused', monsters: [] }];
+  });
+  let s = apply(ix, partyOf(ix, p), [{ type: 'set-scene', sceneId: 'food-court' }]);
+  s = { ...s, cards: [{ sceneId: 'food-court', index: 0, results: [{ crawlerId: 'rosa', degree: 'amazing' }] }, { sceneId: 'food-court', index: 1, results: [{ crawlerId: 'rosa', degree: 'fail' }] }] };
+  s = apply(ix, s, [0, 1, 2].map((index) => ({ type: 'beat', sceneId: 'food-court', index })));
+  let m = nextMove(s, ix, { now: 9000, voice: false });
+  s = apply(ix, s, m.acts);
+  assert.equal(s.prompt.title, 'So close');
+  s = apply(ix, s, [{ type: 'continue', by: 'p1' }, { type: 'continue', by: 'p2' }]);
+  s = apply(ix, s, nextMove(s, ix, { now: 20000, voice: false }).acts);
+  assert.equal(s.encounter?.encounterId, 'goblins');
+  // the mobs go down; autopilot ends the fight with its "Fight over" card, as in a real game
+  s = structuredClone(s);
+  for (const mob of Object.values(s.encounter.monsters)) { mob.hp = 0; mob.down = true; }
+  const starts = [];
+  for (let k = 0; k < 8; k += 1) {
+    const n = nextMove(s, ix, { now: 30000 + k * 10000, voice: false });
+    if (!n?.acts) break;
+    if (n.acts.some((a) => a.type === 'encounter-start')) starts.push(k);
+    if (n.acts.some((a) => a.type === 'prompt' && a.title === 'So close')) starts.push('card');
+    s = apply(ix, s, n.acts);
+    if (s.prompt) s = apply(ix, s, [{ type: 'continue', by: 'p1' }, { type: 'continue', by: 'p2' }]);
+  }
+  assert.deepEqual(starts, [], 'neither the card nor the fight comes round again');
 });
 
 test('a card can reveal more story by the best roll, and a Helper’s die adds to the total', () => {
@@ -535,7 +577,7 @@ test('with no time limit (the default) autopilot waits as long as the players ne
   let s = run(party(), [{ type: 'autopilot-wait', wait: 0 }, { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }, { type: 'phase-set', phase: 'act' }]);
   let m = nextMove(s, idx, { now: 10 ** 9, voice: false });
   assert.equal(m.at, null, 'an hour later, still waiting');
-  assert.match(m.why, /Rosa Vega and Theo Park to act \(or tap ✓ Done this round\)/);
+  assert.match(m.why, /Rosa Vega and Theo Park to pick \(or tap ✓ Done this round\)/);
   assert.deepEqual(playerDeadlines(s), [], 'no countdown on the phones');
   s = run(s, [{ type: 'pass', crawlerId: 'rosa', by: 'p1' }, { type: 'pass', crawlerId: 'theo', by: 'p2' }]);
   m = nextMove(s, idx, { now: 10 ** 9, voice: false });

@@ -7,7 +7,7 @@
 // or click, never while idle.
 
 import { asset } from './ui.js';
-import { cellAt, center, distance } from './board.js';
+import { cellAt, center, cellKey, neighbors } from './board.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 let uid = 0;
@@ -36,8 +36,10 @@ export function createBoardView(container, opts = {}) {
   const marks = el('path', { class: 'board-reach' }, svg);
   const target = el('path', { class: 'board-target' }, svg);
   const hint = el('path', { class: 'board-hint' }, svg); // where the veteran is beckoning
+  const exits = el('path', { class: 'board-exit' }, svg); // the way on, once the party is free to explore
   const ghosts = el('g', { class: 'board-ghosts' }, svg);
   const layer = el('g', { class: 'board-tokens' }, svg);
+  const fxLayer = el('g', { class: 'board-fx', 'aria-hidden': 'true' }, svg); // a chase's hazards and call-outs
   container.append(svg);
 
   const tokens = new Map(); // id -> { g, key, data }
@@ -120,19 +122,26 @@ export function createBoardView(container, opts = {}) {
     }
     if (svg.getAttribute('viewBox') !== vb) svg.setAttribute('viewBox', vb);
 
-    // cells a crawler can reach with one Move (straight-line steps; the GM rules on walls)
+    // cells a crawler can reach with one Move: steps over floor, around the map's rock and walls
     let reach = '';
     if (extra.reach) {
-      for (let row = 0; row < grid.rows; row += 1) {
-        for (let col = 0; col < grid.cols; col += 1) {
-          const dd = distance(grid, extra.reach.from, { col, row });
-          if (dd > 0 && dd <= extra.reach.steps) reach += hexPath(grid, { col, row });
+      const seen = new Set([cellKey(extra.reach.from)]);
+      let ring = [extra.reach.from];
+      for (let n = 0; n < extra.reach.steps && ring.length; n += 1) {
+        const next = [];
+        for (const c of ring) for (const nb of neighbors(grid, c)) {
+          if (seen.has(cellKey(nb))) continue;
+          seen.add(cellKey(nb));
+          next.push(nb);
+          reach += hexPath(grid, nb);
         }
+        ring = next;
       }
     }
     marks.setAttribute('d', reach);
     target.setAttribute('d', extra.target ? hexPath(grid, extra.target, 0.96) : '');
     hint.setAttribute('d', extra.hint ? hexPath(grid, extra.hint, 0.9) : '');
+    exits.setAttribute('d', (extra.exits || []).map((c) => hexPath(grid, c, 0.94)).join(''));
 
     const seen = new Set();
     for (const t of b.tokens) {
@@ -234,5 +243,26 @@ export function createBoardView(container, opts = {}) {
     });
   }
 
-  return { svg, update, select };
+  // A moment on the map (a chase's hazard, a runner's Ground): a few emoji at map points that play a
+  // CSS animation and are gone in a couple of seconds. Called on an fx, never per frame.
+  const LOOKS = { junk: ['🔩', '🥫', '🗑️', '⚙️'], blast: ['💥'], fire: ['🔥'], torch: ['🔥'], dust: ['💨'] };
+  function burst(points, kind, text = null, tone = '') {
+    if (!board) return;
+    const r = board.grid.r;
+    for (const [n, p] of points.entries()) {
+      const g = el('g', { transform: `translate(${p.x.toFixed(1)},${p.y.toFixed(1)})` }, fxLayer);
+      const looks = LOOKS[kind] || [''];
+      const bits = text !== null ? [text] : kind === 'junk' ? looks : [looks[n % looks.length]];
+      bits.forEach((b, k) => {
+        const e = el('text', { class: `fx-${text !== null ? 'mark' : kind} ${tone}`, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': (r * (text !== null ? 0.9 : kind === 'blast' ? 2.2 : 1.1)).toFixed(1) }, g);
+        e.style.setProperty('--dx', `${(Math.cos((k / bits.length) * 6.283 + n) * r * 1.6).toFixed(0)}px`);
+        e.style.setProperty('--dy', `${(Math.sin((k / bits.length) * 6.283 + n) * r * 1.6).toFixed(0)}px`);
+        e.style.animationDelay = `${(n * 90) % 600}ms`;
+        e.textContent = b;
+      });
+      setTimeout(() => g.remove(), 2600);
+    }
+  }
+
+  return { svg, update, select, burst };
 }

@@ -125,7 +125,7 @@ const easeOut = (t) => 1 - (1 - t) ** 3;
  * A set of dice with its own scene and camera.
  * @param {{ speed?: number }} opts speed: 1 = the slow, weighty roll; 2 = twice as quick
  */
-export function createDiceSet({ speed = 1, near = 1, lift = 1.6 } = {}) {
+export function createDiceSet({ speed = 1, near = 1, lift = 1.6, x = 0 } = {}) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.1, 100);
   camera.position.set(0, 7.5 * near, 11 * near);
@@ -157,10 +157,12 @@ export function createDiceSet({ speed = 1, near = 1, lift = 1.6 } = {}) {
   }
 
   /** Where the dice end up: a row across the middle, wider apart when there are fewer. */
+  // `x` slides the row sideways, as a share of the half-width (0.42: the right side of the screen)
   function slots(n) {
     const halfW = Math.min(5.2, 2.6 * aspect);
-    const gap = Math.min(n <= 2 ? 3.4 : 2.6, (2 * halfW) / Math.max(1, n));
-    return Array.from({ length: n }, (_, i) => new THREE.Vector3((i - (n - 1) / 2) * gap, 0, 0));
+    const room = halfW * (1 - Math.abs(x));
+    const gap = Math.min(n <= 2 ? 3.4 : 2.6, (2 * room) / Math.max(1, n));
+    return Array.from({ length: n }, (_, i) => new THREE.Vector3(halfW * x + (i - (n - 1) / 2) * gap, 0, 0));
   }
 
   /**

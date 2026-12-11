@@ -11,7 +11,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { asset } from './ui.js';
-import { center } from './board.js';
+import { center, isOpen, pathBetween } from './board.js';
 import { worldOf, floorSize, frameFight, facing } from './arenalayout.js';
 import { monsterLook } from './look.js';
 import { buildPuppet, pose } from './puppet.js';
@@ -20,6 +20,7 @@ import { GFX_LEVELS, createGovernor } from './gfxauto.js';
 import { CRAWLER_COLORS } from './boardview.js';
 
 const PITCH = 0.62; // radians the camera looks down
+const COIN_HOVER = 0.38; // how high a crawler's coin floats over its space
 const FOV = 38;
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const easeOut = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - (1 - t) ** 3);
@@ -194,7 +195,8 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
   const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ map: blob(), color: 0xffe2b0, size: 0.09, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
   scene.add(dust);
 
-  const dice = createDiceSet();
+  // the dice land bottom right: the tally has the bottom left and the fighters the top half
+  const dice = createDiceSet({ lift: 2.1, x: 0.5 });
 
   // ------------------------------------------------------------------ units
   /** id → unit */
@@ -208,6 +210,10 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
   function unitSpot(t) {
     const w = worldOf(grid, t.x, t.y);
     return new THREE.Vector3(w.x, 0, w.z);
+  }
+  /** A cell as something unitSpot takes. */
+  function worldCell(c) {
+    return { ...center(grid, c), col: c.col, row: c.row };
   }
 
   function hpBar(width) {
@@ -234,7 +240,7 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     const u = {
       id: t.id, kind: t.kind, name: t.name, boss: !!t.boss, crawlerId: t.crawlerId || null,
       obj: new THREE.Group(), body: new THREE.Group(), puppet: null, coin: null, look: null,
-      spot: unitSpot(t), from: null, moveT0: 0, moveMs: 0,
+      spot: unitSpot(t), cell: { col: t.col, row: t.row }, path: null, pathLen: 0, from: null, moveT0: 0, moveMs: 0,
       hpShown: info.hpPct ?? 1, hpFrom: 0, hpTo: 0, hpT0: 0, hpMs: 0,
       down: !!t.down, downT0: t.down ? -1e9 : 0, acts: [], seed: Math.random() * 10, face: 1, height: 1,
       appear: 0, ringOn: false,
@@ -273,19 +279,20 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
         u.aura = aura;
       }
     } else {
-      // a coin standing on its edge, their face towards the camera
+      // a coin lying flat, floating a little above its space, face up (the top of the picture away
+      // from the camera, so it reads the right way up)
       const r = 0.36 * (t.scale || 1);
-      const geo = new THREE.CylinderGeometry(r, r, 0.11, 56);
-      geo.rotateX(Math.PI / 2);
+      const geo = new THREE.CylinderGeometry(r, r, 0.08, 56);
+      geo.rotateY(Math.PI / 2);
       const color = t.kind === 'crawler' ? CRAWLER_COLORS[(t.color ?? 0) % CRAWLER_COLORS.length] : '#9fe870';
-      const rim = new THREE.MeshStandardMaterial({ color: new THREE.Color(color).lerp(new THREE.Color('#d4a017'), 0.45), metalness: 0.75, roughness: 0.3 });
-      const faceMat = new THREE.MeshStandardMaterial({ map: coinFace(null, color, t.label), metalness: 0.2, roughness: 0.5 });
-      const backMat = new THREE.MeshStandardMaterial({ map: coinFace(null, color, t.label), metalness: 0.4, roughness: 0.4 });
+      const rim = new THREE.MeshStandardMaterial({ color: new THREE.Color(color).lerp(new THREE.Color('#d4a017'), 0.45), metalness: 0.75, roughness: 0.3, transparent: true });
+      const faceMat = new THREE.MeshStandardMaterial({ map: coinFace(null, color, t.label), metalness: 0.2, roughness: 0.5, transparent: true });
+      const backMat = new THREE.MeshStandardMaterial({ map: coinFace(null, color, t.label), metalness: 0.4, roughness: 0.4, transparent: true });
       u.coin = new THREE.Mesh(geo, [rim, faceMat, backMat]);
-      u.coin.position.y = r + 0.08;
+      u.coin.position.y = COIN_HOVER;
       u.body.add(u.coin);
       u.coinR = r;
-      u.height = r * 2 + 0.1;
+      u.height = COIN_HOVER + 0.25;
       u.mats = [rim, faceMat, backMat];
       shadow.scale.set(r * 2.2, r * 1.1, 1);
       if (t.portrait) loadImage(asset(base, t.portrait)).then((img) => {
@@ -373,6 +380,7 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     if (grid.type === 'hex') {
       for (let row = 0; row < grid.rows; row += 1) {
         for (let col = 0; col < grid.cols; col += 1) {
+          if (!isOpen(grid, { col, row })) continue; // rock and walls get no hexes, as on the map
           const c = center(grid, { col, row });
           for (let k = 0; k < 6; k += 1) {
             const a1 = (Math.PI / 180) * (60 * k - 30);
@@ -381,6 +389,16 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
             const p2 = worldOf(grid, c.x + grid.r * Math.cos(a2), c.y + grid.r * Math.sin(a2));
             pts.push(p1.x, 0, p1.z, p2.x, 0, p2.z);
           }
+        }
+      }
+    } else if (grid.mask) {
+      const { w, d } = floorSize(grid);
+      for (let row = 0; row < grid.rows; row += 1) {
+        for (let col = 0; col < grid.cols; col += 1) {
+          if (!isOpen(grid, { col, row })) continue;
+          const x0 = col - w / 2;
+          const z0 = row - d / 2;
+          pts.push(x0, 0, z0, x0 + 1, 0, z0, x0 + 1, 0, z0, x0 + 1, 0, z0 + 1, x0 + 1, 0, z0 + 1, x0, 0, z0 + 1, x0, 0, z0 + 1, x0, 0, z0);
         }
       }
     } else {
@@ -435,11 +453,17 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     const { t, hp } = u.latest;
     const to = unitSpot(t);
     if (to.distanceTo(u.spot) > 0.01) {
-      u.from = u.obj.position.clone();
+      // walk the way the rules let it go: over floor, round walls and rock, not over them
+      const cells = u.cell ? pathBetween(grid, u.cell, t) : [];
+      u.path = [u.obj.position.clone(), ...cells.slice(1, -1).map((c) => unitSpot(worldCell(c))), to];
+      u.pathLen = 0;
+      for (let i = 1; i < u.path.length; i += 1) u.pathLen += u.path[i].distanceTo(u.path[i - 1]);
+      u.from = u.path[0];
       u.spot = to;
       u.moveT0 = now;
-      u.moveMs = Math.min(1400, 350 + u.from.distanceTo(to) * 180);
+      u.moveMs = Math.min(2200, 350 + u.pathLen * 180);
     }
+    u.cell = { col: t.col, row: t.row };
     if (Math.abs(hp - u.hpShown) > 0.001 && !u.hpMs) setHp(u, hp, 600);
     if (!!t.down !== u.down) { u.down = !!t.down; u.downT0 = u.down ? now : 0; }
   }
@@ -484,6 +508,16 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     sp.position.copy(at);
     world.add(sp);
     effect(450, (k) => { const s = size * (0.4 + k); sp.scale.set(s, s, 1); sp.material.opacity = 1 - k; }, () => { world.remove(sp); sp.material.dispose(); });
+  }
+
+  /** Something going off on the floor (a barrel bursting, torches flaring): light on those cells. */
+  const BURST = { blast: 0xff7a2f, fire: 0xff4d1f, torch: 0xffc04a, junk: 0xd8d0c0, dust: 0xc8b48a };
+  function burst(cells, fx = 'blast') {
+    cells.forEach((c, i) => {
+      const at = unitSpot(worldCell(c)).setY(0.6);
+      effect(1, () => {}, () => flash(at, BURST[fx] || 0xffd23f, fx === 'blast' ? 4.2 : 2.4), i * 90);
+    });
+    if (fx === 'blast') shake(0.25);
   }
 
   /** Something flying from one unit to another (an arrow, a spell, a bottle). */
@@ -583,8 +617,63 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
   const want = { x: 0, z: 0, dist: 14, pitch: PITCH, yaw: 0 };
   let focusIds = null;
   let introT0 = 0;
+  // The spotlight's beam, from the one acting to the one it's aimed at, with a marker over each
+  // (gold over the actor, red over the target), so a crowd reads as "this one, at that one" even
+  // from across the room. Built when the spotlight moves (a few times a fight), never per frame.
+  const pin = (color) => {
+    const m = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.42, 14), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false }));
+    m.rotation.x = Math.PI; // pointing down at the unit
+    m.visible = false;
+    world.add(m);
+    return m;
+  };
+  const pins = { actor: pin(0xffd23f), target: pin(0xff3b2f) };
+  let beam = null;
+  function dropBeam() {
+    if (!beam) return;
+    world.remove(beam);
+    beam.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    beam = null;
+  }
+  function makeBeam(a, b) {
+    const p0 = a.spot.clone().setY(0.35);
+    const p1 = b.spot.clone().setY(0.35);
+    const len = p0.distanceTo(p1);
+    if (len < 0.05) return;
+    // a low arc over everyone in between, ending in an arrowhead just short of the target
+    const end = p1.clone().lerp(p0, Math.min(0.45, 0.6 / len));
+    const mid = p0.clone().lerp(end, 0.5).setY(0.35 + Math.min(2.2, 0.35 + len * 0.18));
+    const curve = new THREE.QuadraticBezierCurve3(p0, mid, end);
+    const geo = new THREE.TubeGeometry(curve, 40, 0.075, 8, false);
+    const mat = new THREE.MeshBasicMaterial({ color: 0xff8a3d, transparent: true, opacity: 0.95, depthWrite: false });
+    const tube = new THREE.Mesh(geo, mat);
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.5, 14), mat.clone());
+    head.position.copy(end);
+    head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), curve.getTangent(1).normalize());
+    head.visible = false;
+    beam = new THREE.Group();
+    beam.add(tube, head);
+    world.add(beam);
+    const total = geo.index ? geo.index.count : geo.attributes.position.count;
+    geo.setDrawRange(0, 0);
+    const mine = beam;
+    effect(500, (k) => { if (beam === mine) { geo.setDrawRange(0, Math.floor(total * easeOut(k))); head.visible = k >= 1; } });
+  }
+
   /** Look at these units for a while (null: everyone). */
-  function focus(ids) { focusIds = ids && ids.length ? ids : null; framedAt = 0; }
+  function focus(ids) {
+    focusIds = ids && ids.length ? ids : null;
+    framedAt = 0;
+    dropBeam();
+    pins.actor.visible = false;
+    pins.target.visible = false;
+    if (focusIds && focusIds.length > 1 && units.has(focusIds[0]) && units.has(focusIds[1])) makeBeam(units.get(focusIds[0]), units.get(focusIds[1]));
+    // the declared attacks' lines: only the one between the pair in the spotlight stays bright
+    for (const [key, m] of aims) {
+      const [a, b] = key.split('>');
+      m.material.opacity = !focusIds || (focusIds.includes(a) && focusIds.includes(b)) ? 0.85 : 0.08;
+    }
+  }
 
   /** The fight's opening: the camera sweeps down from high above and everyone rises up. */
   function intro() {
@@ -635,7 +724,8 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     const list = [...units.values()].filter((u) => (focusIds ? focusIds.includes(u.id) : !u.down || u.kind !== 'monster'));
     const spots = (list.length ? list : [...units.values()]).map((u) => ({ x: u.spot.x, z: u.spot.z }));
     const tall = Math.max(1.5, ...list.map((u) => u.height));
-    const f = frameFight(spots, { aspect: camera.aspect, fov: FOV, tall, min: focusIds ? 5.5 : 7 });
+    // in the spotlight the camera comes in, but not so close that a crowd fills the screen
+    const f = frameFight(spots, { aspect: camera.aspect, fov: FOV, tall, min: focusIds ? 8.5 : 7 });
     want.x = f.x;
     want.z = f.z + tall * 0.15;
     want.dist = Math.min(f.dist, 34);
@@ -678,13 +768,28 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
   const GREY = new THREE.Color(0.42, 0.42, 0.48);
   const WHITE = new THREE.Color(1, 1, 1);
   const RED = new THREE.Color(2.4, 0.7, 0.6);
+  // a moment's spotlight: everyone it isn't about fades back, so a crowd reads as "these two"
+  const DIM = new THREE.Color(0.16, 0.16, 0.2);
+  const DIM_ALPHA = 0.35; // and see-through, so the pair in front of a crowd stands out
+  /** The point `k` (0…1) of the way along a unit's walk. */
+  function alongPath(u, k, out) {
+    const p = u.path;
+    if (!p || p.length < 2 || !u.pathLen) { out.lerpVectors(u.from, u.spot, k); return; }
+    let left = k * u.pathLen;
+    for (let i = 1; i < p.length; i += 1) {
+      const seg = p[i].distanceTo(p[i - 1]);
+      if (left <= seg || i === p.length - 1) { out.lerpVectors(p[i - 1], p[i], seg ? Math.min(1, left / seg) : 1); return; }
+      left -= seg;
+    }
+  }
   function animateUnit(u, now, t) {
+    const dim = !!focusIds && !focusIds.includes(u.id);
     // walking to a new cell
     let walk = 0;
     if (u.from) {
       const k = (now - u.moveT0) / u.moveMs;
-      if (k >= 1) { u.obj.position.copy(u.spot); u.from = null; } else {
-        u.obj.position.lerpVectors(u.from, u.spot, ease(k));
+      if (k >= 1) { u.obj.position.copy(u.spot); u.from = null; u.path = null; } else {
+        alongPath(u, ease(k), u.obj.position);
         walk = 1;
       }
     }
@@ -731,23 +836,24 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
       u.body.scale.set(s, s, s);
       u.body.rotation.z = -u.face * downK * 1.35;
       u.body.position.y -= downK * 0.15;
-      const tint = hurt > 0.3 ? RED : downK > 0 ? GREY : WHITE;
-      for (const m of u.puppet.materials) m.color.copy(tint);
+      const tint = hurt > 0.3 ? RED : downK > 0 ? GREY : dim ? DIM : WHITE;
+      for (const m of u.puppet.materials) { m.color.copy(tint); m.opacity = dim ? DIM_ALPHA : 1; }
       if (u.look.body === 'flyer' && !u.down) u.body.position.y += 0.6 + Math.sin(t * 2 + u.seed) * 0.12;
     } else if (u.coin) {
-      const bob = u.down ? 0 : Math.sin(t * 1.6 + u.seed) * 0.05;
-      u.coin.position.y = (u.coinR + 0.08 + bob) * (1 - downK) + 0.06 * downK;
-      u.coin.rotation.x = -downK * (Math.PI / 2);
-      u.coin.rotation.y = Math.sin(t * 0.9 + u.seed) * 0.25 + (attackK ? Math.sin(attackK * Math.PI) * Math.PI * 2 * 0.5 : 0);
-      u.coin.rotation.z = hurt * 0.4;
+      // floats flat over its space; down, it settles onto the floor. An attack spins it where it
+      // lies (no tipping), a hit gives it a short wobble.
+      const bob = u.down ? 0 : Math.sin(t * 1.6 + u.seed) * 0.04;
+      u.coin.position.y = (COIN_HOVER + bob) * (1 - downK) + 0.05 * downK;
+      u.coin.rotation.y = attackK ? Math.sin(attackK * Math.PI) * Math.PI : 0;
+      u.coin.rotation.x = hurt * 0.3 * Math.sin(t * 30);
       u.body.scale.setScalar(rise < 1 ? s : 1);
       if (rise < 1) u.body.position.y += (1 - easeOut(rise)) * 4;
-      const tint = hurt > 0.3 ? RED : downK > 0 ? GREY : WHITE;
-      for (const m of u.mats) m.color.copy(tint);
+      const tint = hurt > 0.3 ? RED : downK > 0 ? GREY : dim ? DIM : WHITE;
+      for (const m of u.mats) { m.color.copy(tint); m.opacity = dim ? DIM_ALPHA : 1; }
     }
     u.shadow.material.opacity = 0.55 * rise;
-    u.bar.g.visible = !u.down && rise >= 1;
-    u.tag.visible = rise >= 1;
+    u.bar.g.visible = !u.down && rise >= 1 && !dim;
+    u.tag.visible = rise >= 1 && !dim;
     u.bar.g.quaternion.copy(camera.quaternion);
     if (u.hpMs) {
       const k = (now - u.hpT0) / u.hpMs;
@@ -755,7 +861,21 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
       if (k >= 1) u.hpMs = 0;
       paintHp(u);
     }
-    u.turn.material.opacity = u.ringOn ? 0.55 + 0.35 * Math.sin(t * 4) : 0;
+    // in the spotlight: the one acting gets a gold ring, the one it's aimed at a red one
+    const lit = focusIds && !dim ? (focusIds.length > 1 && focusIds[0] === u.id ? 'actor' : 'target') : null;
+    if (lit) {
+      // its marker floats over the name tag
+      const p = pins[lit];
+      p.visible = rise >= 1;
+      p.position.set(u.obj.position.x, u.tag.position.y + 0.55 + 0.1 * Math.sin(t * 5), u.obj.position.z);
+      u.turn.material.color.set(lit === 'actor' ? 0xffd23f : 0xff3b2f);
+      u.turn.material.opacity = 0.75 + 0.25 * Math.sin(t * 6);
+      u.turn.scale.setScalar(lit === 'target' ? 1.25 + 0.08 * Math.sin(t * 6) : 1.1);
+    } else {
+      u.turn.material.color.set(0xffd23f);
+      u.turn.scale.setScalar(1);
+      u.turn.material.opacity = u.ringOn && !dim ? 0.55 + 0.35 * Math.sin(t * 4) : 0;
+    }
     if (u.aura) u.aura.material.opacity = u.down ? 0 : 0.28 + 0.12 * Math.sin(t * 2.2);
   }
 
@@ -850,6 +970,7 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     fall,
     focus,
     shake,
+    burst,
     floatText: (id, text, color, o) => { const u = units.get(id); if (u) floatText(u, text, color, o); },
     start() {
       if (running) return;
@@ -871,6 +992,7 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
       for (const u of units.values()) dropUnit(u);
       units.clear();
       clearAims();
+      focus(null);
       dice.clear();
     },
   };

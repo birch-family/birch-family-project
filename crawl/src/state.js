@@ -10,7 +10,7 @@
 
 import { indexPack, STAT_KEYS } from './pack.js';
 import { parseDice, scoreFaces, withMod, withAdvantage, doubleDice, hasD20 } from './dice.js';
-import { gridOf, inBounds, cellKey, placeMany, tokenScale, nearestFree, stepToward, besideNearest, distance } from './board.js';
+import { gridOf, inBounds, isOpen, cellKey, placeMany, tokenScale, nearestFree, stepToward, besideNearest, distance, center } from './board.js';
 import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER, encounterSize } from './rules.js';
 import { voters, readyState, restPace, clockWarnings, REST_VOTE_MS, REST_COOLDOWN_MS } from './group.js';
 import { STORY_KINDS } from './recap.js';
@@ -71,6 +71,14 @@ export function createGame(pack, { sheets = 'default' } = {}) {
     board: {},
     // Moves a phone has asked for and the GM hasn't settled: proposals[crawlerId] = { col, row, sceneId }.
     proposals: {},
+    // the scene the party is free to explore (its story done) until someone walks out a door
+    exploring: null,
+    // a chase running on the map (chase.js): { sceneId, at: { tokenId: route index }, played: [hazard keys] }
+    chase: null,
+    // the story step whose stage directions just played (autopilot's auto.walk): { sceneId, index,
+    // cells: { tokenId: cell } }. The TV keeps the map up while that step's card is on, so everyone
+    // sees who went where, and companions don't trail after someone the story put somewhere.
+    staging: null,
     // 'auto': phones ask the GM outside a fight and move straight away in one; 'always': phones always ask.
     moveApproval: 'auto',
     // The GM's checklist for each scene (guide.js): beats[sceneId] = indexes of the steps ticked off.
@@ -602,6 +610,9 @@ export function reduce(prev, idx, action, now = Date.now()) {
         s.sceneId = action.sceneId;
         s.proposals = {};
         s.wander = null;
+        s.exploring = null;
+        s.chase = null;
+        s.staging = null;
         // a scene with a battle map: the party walks onto it (the TV shows where everyone is)
         if (s.tv.mode !== 'lobby') placeTokens(s.sceneId, partyTokens(), (g) => g.party);
         // the last scene's NPC doesn't follow the party onto the table
@@ -610,6 +621,62 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (s.veteran) s.veteran.lead = null;
         log(`Scene: ${idx.scenes.get(action.sceneId).title}`);
         break;
+      case 'chase-move': {
+        // the chase's runners move along its route (autopilot works out where: chase.js), and the TV
+        // plays the leg's hazard and how each runner did
+        const sceneId = action.sceneId || s.sceneId;
+        const g = sceneGrid(sceneId);
+        if (!g) return fail('this scene has no battle map');
+        const board = boardOf(sceneId);
+        const run = s.chase?.sceneId === sceneId ? s.chase : { sceneId, at: {}, played: [] };
+        for (const m of action.moves || []) {
+          const id = String(m.tokenId || '');
+          const ok = id.startsWith('q:') ? idx.monsters.has(id.slice(2).split(':')[0]) : tokenExists(id);
+          if (!ok) return fail(`no such token: ${id}`);
+          const cell = { col: m.col, row: m.row };
+          if (!isOpen(g, cell)) return fail('nobody can stand there: it’s not floor on this map');
+          board[id] = cell;
+          run.at[id] = Number(m.at) || 0;
+        }
+        for (const id of action.remove || []) { delete board[id]; delete run.at[id]; }
+        if (action.played && !run.played.includes(action.played)) run.played.push(action.played);
+        s.chase = action.end ? null : run;
+        if (action.end) for (const id of Object.keys(board)) if (id.startsWith('q:')) delete board[id];
+        const at = (c) => ({ col: c.col, row: c.row, ...center(g, c) });
+        if (action.hazard || action.marks?.length) {
+          emit({ kind: 'chase', sceneId,
+            hazard: action.hazard ? { fx: action.hazard.fx, cells: (action.hazard.cells || []).filter((c) => inBounds(g, c)).map(at) } : null,
+            marks: (action.marks || []).filter((k) => board[k.tokenId]).map((k) => ({ tokenId: k.tokenId, text: String(k.text), tone: k.tone || 'even', ...at(board[k.tokenId]) })) });
+        }
+        break;
+      }
+      case 'walk': {
+        // stage directions: tokens walk to where the story puts them (the riggers cross the bridge,
+        // an NPC charges the doors), maybe with something going off on the map (chase.js works out
+        // the cells). The TV and the arena walk them there along the floor.
+        const sceneId = action.sceneId || s.sceneId;
+        const g = sceneGrid(sceneId);
+        if (!g) return fail('this scene has no battle map');
+        const board = boardOf(sceneId);
+        for (const m of action.moves || []) {
+          const id = String(m.tokenId || '');
+          if (!tokenExists(id)) return fail(`no such token: ${id}`);
+          const cell = { col: m.col, row: m.row };
+          if (!isOpen(g, cell)) return fail('nobody can stand there: it’s not floor on this map');
+          board[id] = cell;
+        }
+        if (Number.isInteger(action.index)) s.staging = { sceneId, index: action.index, cells: Object.fromEntries((action.moves || []).map((m) => [String(m.tokenId), { col: m.col, row: m.row }])) };
+        if (action.fx?.fx) emit({ kind: 'stage', sceneId, hazard: { fx: action.fx.fx, cells: (action.fx.cells || []).filter((c) => inBounds(g, c)).map((c) => ({ col: c.col, row: c.row, ...center(g, c) })) }, marks: [] });
+        break;
+      }
+      case 'explore': {
+        // the scene's story is done: the party looks around until they walk out one of its doors
+        const g = sceneGrid(action.sceneId || s.sceneId);
+        if (!g?.exits?.length) return fail('this scene’s map has no way out marked');
+        s.exploring = action.sceneId || s.sceneId;
+        emit({ kind: 'explore', sceneId: s.exploring, exits: g.exits.map((e) => e.label) });
+        break;
+      }
       case 'tv':
         s.tv = { mode: action.mode };
         // off the lobby: the game starts, and the party stands on the scene's map (if it has one)
@@ -841,7 +908,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
           if (box) live(cid).pendingLoot.push({ id: id('l'), lootBoxId: box.id });
         }
         if (!names.length) return fail('pick at least one crawler');
-        emit({ kind: 'achievement', crawlerIds: action.crawlerIds, names, title: base.title, text: base.text || '', reward: base.reward || '' });
+        emit({ kind: 'achievement', crawlerIds: action.crawlerIds, names, title: base.title, text: base.text || '', reward: base.reward || '', ...(action.carded ? { carded: true } : {}) });
         log(`Achievement "${base.title}" → ${names.join(', ')}${Number(base.favor) > 0 ? ` (+${base.favor} AI Favor)` : ''}${base.lootBoxId ? ` (+ ${idx.lootBoxes.get(base.lootBoxId)?.name ?? 'a box'})` : ''}`);
         break;
       }
@@ -951,9 +1018,11 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (!g) return fail('this scene has no battle map');
         const tokenId = String(action.tokenId || '');
         if (by !== 'gm' && !(tokenId.startsWith('c:') && owns(tokenId.slice(2)))) return fail('you can only move your own crawler');
+        if (by !== 'gm' && s.chase?.sceneId === sceneId) return fail('You’re in a chase: roll to keep up, and your token runs with you');
         if (!tokenExists(tokenId)) return fail('no such token');
         const cell = { col: action.col, row: action.row };
         if (!inBounds(g, cell)) return fail('that spot is off the map');
+        if (!isOpen(g, cell)) return fail('nobody can stand there: it’s not floor on this map');
         const cid = tokenId.startsWith('c:') ? tokenId.slice(2) : null;
         // Exploring, a phone's move is a request the GM accepts; in a fight it happens on the spot,
         // as a Move Action (it costs an action and goes as far as the crawler's Move + Step).
@@ -981,6 +1050,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const g = sceneGrid(s.encounter.sceneId);
         const cell = { col: action.col, row: action.row };
         if (!g || !inBounds(g, cell)) return fail('that spot is off the map');
+        if (!isOpen(g, cell)) return fail('nobody can stand there: it’s not floor on this map');
         const err = fightMoveTo(cid, cell);
         if (err) return fail(err);
         break;
@@ -1016,7 +1086,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
           const p = s.proposals[cid];
           if (!p) continue;
           delete s.proposals[cid];
-          if (!live(cid) || !inBounds(sceneGrid(p.sceneId) || { cols: 0, rows: 0 }, p)) continue;
+          if (!live(cid) || !isOpen(sceneGrid(p.sceneId) || { cols: 0, rows: 0 }, p)) continue;
           boardOf(p.sceneId)[crawlerTarget(cid)] = { col: p.col, row: p.row };
           emit({ kind: 'move-accepted', crawlerId: cid });
         }
@@ -1096,6 +1166,17 @@ export function reduce(prev, idx, action, now = Date.now()) {
         // biggest first, so a boss gets the first start cell and its minions spread around it
         const mobs = Object.values(s.encounter.monsters).map((m) => ({ id: m.id, size: tokenScale(idx.monsters.get(m.monsterId)?.size), boss: idx.monsters.get(m.monsterId)?.boss ? 1 : 0 }));
         mobs.sort((a, b) => b.boss - a.boss || b.size - a.size);
+        // a chase ending in a fight: each mob starts where the chase left one of its kind (the jar
+        // carrier at the bridge, the horde on the party's heels); the chase's own tokens go
+        const fb = boardOf(fightScene);
+        const left = Object.keys(fb).filter((t) => t.startsWith('q:'));
+        for (const m of mobs) {
+          const kind = s.encounter.monsters[m.id].monsterId;
+          const was = left.find((t) => t.slice(2).split(':')[0] === kind && fb[t]);
+          if (was) { fb[m.id] = fb[was]; delete fb[was]; }
+        }
+        for (const t of left) delete fb[t];
+        if (s.chase?.sceneId === fightScene) s.chase = null;
         placeTokens(fightScene, mobs.map((m) => m.id), (gr) => gr.foes);
         s.table = { mode: 'encounter', npcId: null, line: '' };
         // On a scene with a battle map the TV shows the board, so everyone sees where they stand.
@@ -1282,6 +1363,9 @@ export function reduce(prev, idx, action, now = Date.now()) {
           if (!e) s.wander = { sceneId: s.sceneId, n: (s.wander?.sceneId === s.sceneId ? s.wander.n : 0) + 1 };
         } else return fail('unknown action');
         spendAction(cid, 'that');
+        // in a fight, this is their pick for the current pass (autopilot waits for every pick,
+        // then plays them out quickest first)
+        if (e) { e.picked ??= {}; e.picked[cid] = e.pass ?? 0; }
         s.queue.push({ id: id('q'), crawlerId: cid, action: a, summary, status: 'pending', at: now, inFight: !!e });
         emit({ kind: 'submitted', crawlerId: cid, name: def.name, summary });
         break;
@@ -1396,7 +1480,13 @@ export function reduce(prev, idx, action, now = Date.now()) {
         r.degree = degree;
         r.announced = true;
         const ok = isSuccess(degree);
-        emit({ kind: 'degree', rollId: r.id, degree, name: degreeName(degree, rules), success: ok, who: rollerName(r), crawlerId: r.crawlerId, label: r.label, purpose: r.purpose });
+        // can anyone step in? (the TV asks "anyone want to Intervene?" only then): it stays open,
+        // another player is on a phone, and with autopilot it's a player's own roll (autopilot
+        // closes a companion's miss straight away)
+        const opens = !ok && degree !== 'fumble' && !!r.crawlerId && !r.statCheck && !action.final;
+        const onPhone = (c) => !!c?.claimedBy && !c.away && !c.absent;
+        const help = opens && Object.entries(s.crawlers).some(([cid, c]) => cid !== r.crawlerId && onPhone(c) && c.hp > 0) && (!s.autopilot?.on || onPhone(s.crawlers[r.crawlerId]));
+        emit({ kind: 'degree', rollId: r.id, degree, name: degreeName(degree, rules), success: ok, who: rollerName(r), crawlerId: r.crawlerId, label: r.label, purpose: r.purpose, help });
         log(`${rollerName(r)}: ${degreeName(degree, rules)} (${r.label})`);
         if (r.promptId && s.prompt?.id === r.promptId) {
           s.prompt.results = [...(s.prompt.results || []).filter((x) => x.rollId !== r.id), { rollId: r.id, crawlerId: r.crawlerId, total: r.total, degree, success: ok }];
@@ -1503,6 +1593,13 @@ export function reduce(prev, idx, action, now = Date.now()) {
         log(w ? `⏱ Autopilot waits ${Math.round(w / 60000) || 1} min for a player’s move` : '⏱ Autopilot waits as long as the players need');
         break;
       }
+      case 'next-pass': {
+        // autopilot: every pick of this pass has played out; whoever has an action left picks again
+        const e = enc();
+        if (!e) return fail('no fight running');
+        e.pass = (e.pass ?? 0) + 1;
+        break;
+      }
       case 'pass': {
         // a player is done for this round, with actions to spare
         if (!owns(action.crawlerId)) return fail('not your crawler');
@@ -1552,6 +1649,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (!s.prompt) return fail('no card showing');
         if (action.rolled !== undefined) s.prompt.rolled = !!action.rolled;
         if (action.after !== undefined) s.prompt.after = !!action.after;
+        if (action.walked !== undefined) s.prompt.walked = !!action.walked;
         // more of the story, unlocked by how well the card's rolls went
         if (action.reveal && String(action.reveal).trim()) s.prompt.text = `${s.prompt.text}${s.prompt.text ? '\n\n' : ''}${String(action.reveal).trim()}`.slice(0, 2000);
         break;

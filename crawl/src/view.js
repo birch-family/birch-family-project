@@ -145,6 +145,11 @@ export function publicView(state, idx, pack) {
         const npc = idx.npcs.get(tokenId.slice(2));
         if (!npc) continue;
         t = { kind: 'npc', name: npc.name, portrait: npc.portrait || '', scale: tokenScale(npc.size), down: false };
+      } else if (tokenId.startsWith('q:')) {
+        // a chase's quarry or pursuer (chase.js): a monster running on the map, not in a fight
+        const def = idx.monsters.get(tokenId.slice(2).split(':')[0]);
+        if (!def) continue;
+        t = { kind: 'monster', name: def.name, portrait: def.portrait || '', scale: tokenScale(def.size), down: false, boss: false };
       } else {
         const m = state.encounter?.monsters[tokenId];
         if (!m || m.hidden) continue;
@@ -159,7 +164,7 @@ export function publicView(state, idx, pack) {
       if (!def || p.sceneId !== scene.id || state.crawlers[cid]?.absent) continue;
       proposals.push({ crawlerId: cid, tokenId: `c:${cid}`, name: def.name, col: p.col, row: p.row, ...center(grid, p), color: crawlerIndex.get(cid) });
     }
-    board = { proposals, approval: state.moveApproval || 'auto', grid: { type: grid.type, cols: grid.cols, rows: grid.rows, width: grid.width, height: grid.height, cell: grid.cell, r: grid.r, feet: grid.feet }, tokens };
+    board = { proposals, approval: state.moveApproval || 'auto', grid: { type: grid.type, cols: grid.cols, rows: grid.rows, width: grid.width, height: grid.height, cell: grid.cell, r: grid.r, feet: grid.feet, ...(grid.mask ? { mask: grid.mask } : {}) }, tokens };
   }
 
   const crawlerRolls = state.rolls.filter((r) => r.crawlerId);
@@ -173,6 +178,15 @@ export function publicView(state, idx, pack) {
     lootOpens: lootOpensHere(idx, state.sceneId),
     tv: state.tv,
     board,
+    // a chase is running on the map: the TV keeps the board up through its cards
+    chase: !!(state.chase && scene && state.chase.sceneId === scene.id && grid),
+    // a story step's stage directions played (tokens walked, something went off): the TV keeps the
+    // map up while that step's card is on
+    staging: !!(state.staging && scene && grid && state.staging.sceneId === scene.id && (!state.prompt || (state.prompt.sceneId === scene.id && state.prompt.index === state.staging.index))),
+    // free to look around until someone walks out a door (autopilot moves the party on then)
+    explore: state.exploring && scene && state.exploring === scene.id && grid?.exits?.length
+      ? { exits: grid.exits.map((e) => ({ to: e.to, title: idx.scenes.get(e.to)?.title || '', label: e.label, cells: e.cells })) }
+      : null,
     table: {
       mode: state.table.mode,
       npc: npc ? { id: npc.id, name: npc.name, portrait: npc.portrait || '', description: npc.description || '' } : null,
@@ -181,7 +195,7 @@ export function publicView(state, idx, pack) {
     timer: state.timer,
     crawlers,
     encounter,
-    queue: state.queue.map((q) => ({ id: q.id, crawlerId: q.crawlerId, summary: q.summary, status: q.status })),
+    queue: state.queue.map((q) => ({ id: q.id, crawlerId: q.crawlerId, summary: q.summary, status: q.status, inFight: !!q.inFight })),
     rolls: crawlerRolls
       .filter((r) => r.status === 'waiting')
       .map((r) => ({ id: r.id, crawlerId: r.crawlerId, label: r.label, expr: r.expr, purpose: r.purpose, rerolled: r.rerolled })),

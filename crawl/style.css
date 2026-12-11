@@ -384,16 +384,32 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .board-asks .bank-item { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .board-reach { fill: rgba(59, 232, 255, 0.16); stroke: rgba(59, 232, 255, 0.55); stroke-width: 2; pointer-events: none; }
 .board-target { fill: rgba(255, 210, 63, 0.35); stroke: #ffd23f; stroke-width: 4; pointer-events: none; }
+.board-exit { fill: rgba(125, 255, 150, 0.3); stroke: #8dffa8; stroke-width: 6; pointer-events: none; animation: hint-pulse 1.6s ease-in-out infinite; }
 .board-hint { fill: rgba(120, 220, 255, 0.32); stroke: #9fe6ff; stroke-width: 7; stroke-dasharray: 14 10; pointer-events: none; animation: hint-pulse 1.6s ease-in-out infinite; }
 @keyframes hint-pulse { 50% { stroke-opacity: 0.35; fill-opacity: 0.5; } }
-@media (prefers-reduced-motion: reduce) { .board-hint { animation: none; } }
+/* a chase's moments on the map (boardview burst): junk flying, a thrown bomb, torches flaring, and each runner's Ground */
+.board-fx { pointer-events: none; }
+.board-fx text { transform-box: fill-box; transform-origin: center; opacity: 0; }
+.board-fx .fx-junk { animation: fx-junk 1.6s ease-out forwards; }
+.board-fx .fx-blast { animation: fx-blast 1.1s ease-out forwards; }
+.board-fx .fx-fire, .board-fx .fx-torch { animation: fx-flare 2.2s ease-in-out forwards; }
+.board-fx .fx-dust { animation: fx-junk 1.2s ease-out forwards; }
+.board-fx .fx-mark { font-weight: 900; fill: #fff; stroke: #000; stroke-width: 6px; paint-order: stroke; animation: fx-rise 2.4s ease-out forwards; }
+.board-fx .fx-mark.good { fill: #8dffa8; }
+.board-fx .fx-mark.bad { fill: #ff6b5b; }
+@keyframes fx-junk { 0% { opacity: 1; transform: translate(0, 0) rotate(0) scale(0.6); } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(540deg) scale(1); } }
+@keyframes fx-blast { 0% { opacity: 1; transform: scale(0.2); } 40% { opacity: 1; transform: scale(1.4); } 100% { opacity: 0; transform: scale(1.8); } }
+@keyframes fx-flare { 0%, 100% { opacity: 0; transform: scale(0.8); } 20%, 60% { opacity: 1; transform: scale(1.3); } 40%, 80% { opacity: 0.6; transform: scale(1); } }
+@keyframes fx-rise { 0% { opacity: 0; transform: translateY(0) scale(0.6); } 15% { opacity: 1; transform: translateY(-40%) scale(1.2); } 80% { opacity: 1; transform: translateY(-160%) scale(1); } 100% { opacity: 0; transform: translateY(-200%); } }
+.tv.shake .tv-stage { animation: shake 0.45s; }
+@media (prefers-reduced-motion: reduce) { .board-hint, .board-exit, .board-fx text, .tv.shake .tv-stage { animation: none; } .board-fx text { opacity: 1; } }
 .tv-title { min-width: 0; }
 .tv-title h1 { font-size: clamp(1.3rem, 2.1vw, 2.7rem); line-height: 1.05; text-transform: uppercase; color: #fff; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.6); }
 .tv-title p { font-size: clamp(0.85rem, 1.05vw, 1.35rem); color: var(--muted); margin: 0.3em 0 0; }
 .tv-timer { font-family: var(--display); font-weight: 800; font-synthesis: none; font-size: clamp(1.2rem, 2vw, 2.6rem); color: var(--accent); background: rgba(0, 0, 0, 0.6); padding: 0.1em 0.5em; border-radius: 10px; border: 2px solid var(--accent); text-align: center; }
 .tv-timer small { display: block; font-family: system-ui, sans-serif; font-size: 0.32em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
 .tv-round { font-family: var(--display); color: var(--gold); font-size: clamp(1.2rem, 1.9vw, 2.4rem); }
-.tv-party { grid-area: party; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 1vw; padding: 1.1vh 1.4vw 1.4vh; background: rgba(9, 8, 15, 0.96); border-top: 1px solid rgba(255, 255, 255, 0.09); }
+.tv-party { grid-area: party; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 1vw; padding: 1.1vh 1.4vw 1.4vh; background: rgba(9, 8, 15, 0.96); border-top: 1px solid rgba(255, 255, 255, 0.09); }
 .tv-crawler { display: flex; gap: 1vw; align-items: center; background: rgba(12, 10, 18, 0.82); border: 2px solid var(--line); border-radius: 1vw; padding: 1vh 1vw; min-width: 0; transition: transform 0.2s, border-color 0.2s; }
 .tv-crawler.now { border-color: var(--accent); transform: translateY(-0.5vh); box-shadow: 0 0 2vw rgba(255, 77, 61, 0.45); }
 .tv-crawler.down { filter: grayscale(1) brightness(0.6); }
@@ -725,6 +741,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .tv-card { align-self: start; justify-self: center; position: relative; z-index: 3; width: min(90%, 1300px); max-height: 56%; margin-top: 3vh; overflow: hidden; padding: 1.6vw 2.4vw; border-radius: 1.4vw; border: 3px solid #3be8ff; background: rgba(6, 12, 20, 0.93); box-shadow: 0 1vw 3vw rgba(0, 0, 0, 0.7), 0 0 2.5vw rgba(59, 232, 255, 0.25); color: #f1f6fa; }
 /* Over the battle map the card is smaller and sits at the top, so the hexes still show. */
 [data-stage=map] .tv-card, [data-stage=fight] .tv-card { width: min(70%, 980px); max-height: 38%; margin-top: 1.5vh; padding: 1vw 1.6vw; background: rgba(6, 12, 20, 0.88); }
+[data-stage=map] .tv-card.dock-low { align-self: end; margin: 0 0 1.5vh; }
 [data-stage=map] .tv-card h2, [data-stage=fight] .tv-card h2 { font-size: clamp(1.1rem, 1.9vw, 2.4rem); }
 [data-stage=map] .tv-card .text, [data-stage=fight] .tv-card .text { font-size: clamp(0.85rem, 1.25vw, 1.6rem); }
 [data-stage=map] .tv-card .q, [data-stage=fight] .tv-card .q { font-size: clamp(0.9rem, 1.35vw, 1.7rem); }
@@ -771,11 +788,12 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .tour-remember input { width: 22px; height: 22px; }
 .tour-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
 .tour-list li { display: flex; gap: 8px; }
-.tour-demo { margin: 8px 0; padding: 10px; border: 1px dashed var(--line); border-radius: 12px; background: var(--panel-2); display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; }
-.tour-ex { grid-column: 1 / -1; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-.tour-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; font-size: 0.85rem; }
+/* flex, not an auto-fit grid: iPhone Safari squeezed `repeat(auto-fit, minmax(0, 1fr))` into one column and the tiles piled up */
+.tour-demo { margin: 8px 0; padding: 10px; border: 1px dashed var(--line); border-radius: 12px; background: var(--panel-2); display: flex; flex-wrap: wrap; gap: 8px; }
+.tour-ex { flex: 1 0 100%; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.tour-tile { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; font-size: 0.85rem; }
 .tour-tile b { font-size: 1.6rem; }
-.tour-mini { display: flex; flex-direction: column; gap: 4px; grid-column: 1 / -1; }
+.tour-mini { display: flex; flex-direction: column; gap: 4px; flex: 1 0 100%; }
 .tour-mini.center { align-items: center; text-align: center; }
 .tour-mini small { color: var(--muted); }
 .tour-roll { font-size: 1.6rem; color: var(--accent); }
@@ -836,6 +854,12 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .tv-card.fit2 .text, .tv-card.fit2 .recap { font-size: clamp(0.75rem, 0.95vw, 1.25rem); }
 .tv-card.fit3 .text, .tv-card.fit3 .recap { font-size: clamp(0.7rem, 0.82vw, 1.1rem); }
 .tv-card.fit2 h2, .tv-card.fit3 h2 { font-size: clamp(1rem, 1.5vw, 2rem); margin-bottom: 0.1em; }
+/* a check everyone rolled: six results wrap to rows; they shrink with the text rather than drop off */
+.tv-card.fit1 .results span { font-size: clamp(0.8rem, 1.15vw, 1.5rem); }
+.tv-card.fit2 .results, .tv-card.fit3 .results { gap: 0.4vw; margin-top: 0.4em; }
+.tv-card.fit2 .results span { font-size: clamp(0.72rem, 0.95vw, 1.25rem); padding: 0.15em 0.55em; }
+.tv-card.fit3 .results span, .tv-card.fit3 .hint { font-size: clamp(0.68rem, 0.82vw, 1.1rem); padding-block: 0.1em; }
+.tv-card.fit3 .hint { margin-top: 0.4em; }
 .tv-card.tone-recap .kicker, .table-card.tone-recap .kicker { color: #ff8a70; }
 .tv-card.tone-boss, .table-card.tone-boss { border-color: #c45bff; box-shadow: 0 1vw 3vw rgba(0, 0, 0, 0.7), 0 0 3vw rgba(196, 91, 255, 0.4); }
 .tv-card.tone-boss .kicker, .table-card.tone-boss .kicker { color: #d58bff; }
@@ -968,6 +992,20 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .ah-verdict b { display: block; font-family: var(--display); font-weight: 800; font-synthesis: none; font-size: clamp(2.8rem, 8.5vw, 10rem); line-height: 1; letter-spacing: 0.02em; padding: 0.05em 0.35em; border: 0.08em solid currentColor; border-radius: 0.15em; background: rgba(0, 0, 0, 0.55); }
 .ah-verdict.long b { font-size: clamp(2rem, 5.5vw, 7rem); }
 .ah-verdict small { display: block; margin-top: 0.6vh; font-size: clamp(0.9rem, 1.5vw, 2rem); font-weight: 700; color: #f1f6fa; text-shadow: 0 2px 6px #000; }
+/* the roll show outside a fight (rollshow.js): the stage dims, the dice land big in the middle, the tally counts up under them */
+.tv-rolls { z-index: 6; }
+.roll-hud .rh-shade { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 60%, rgba(4, 3, 8, 0.55), rgba(4, 3, 8, 0.85)); }
+.roll-hud .rh-tray { position: absolute; left: 50%; top: 18%; width: min(60vw, 1000px); height: 42%; transform: translateX(-50%); }
+.roll-hud .rh-tray .dice-canvas { width: 100%; height: 100%; display: block; }
+.roll-hud .ah-tally { bottom: 4vh; }
+/* the story card steps back while its roll plays (rollshow.js onBusy), then comes back with the result on it */
+.tv-card { transition: opacity 0.3s ease; }
+.tv-card.under-roll { opacity: 0; }
+/* in the arena the tally keeps to the bottom left and the dice land bottom right (arena3d.js), so
+   neither hides the other or the fighters in the top half */
+#arenaHud .ah-tally { left: 2vw; width: min(40vw, 720px); transform: translate(0, 2vh); }
+#arenaHud .ah-tally.on { transform: none; }
+.ah-for { grid-column: 1 / -1; margin-top: -0.4vh; font-size: clamp(0.8rem, 1.1vw, 1.4rem); color: #9fd8e6; font-style: italic; }
 .ah-verdict.tone-good { color: #7dff6a; text-shadow: 0 0 0.3em rgba(125, 255, 106, 0.7); }
 .ah-verdict.tone-bad { color: #ff4d3d; text-shadow: 0 0 0.3em rgba(255, 77, 61, 0.7); }
 .gfx-pick { display: flex; gap: 0.6em; align-items: center; justify-content: center; margin-top: 1em; color: var(--muted); }

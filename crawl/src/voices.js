@@ -86,6 +86,20 @@ export function castFor(pack) {
  * Every clip the pack could use: [{ stem, role, voice, style, text }]. `role` is narrator, system,
  * fight, boss or npc:<id>. Recording skips stems that already have a file.
  */
+/**
+ * The card when a scene's story is done and its map has a way out (autopilot): look around, then
+ * walk out. One wording per scene, so it can be recorded like the pack's own lines.
+ * @param {object} scene the pack's scene (with grid.exits)
+ * @param {(id: string) => string | undefined} titleOf a scene's title
+ */
+export function exploreText(scene, titleOf) {
+  const exits = (scene?.grid?.exits || []).filter((e) => e && typeof e.to === 'string');
+  const labels = exits.map((e) => String(e.label || 'the way out'));
+  const where = labels.length <= 1 ? labels.join('') : `${labels.slice(0, -1).join(', ')} or ${labels.at(-1)}`;
+  const on = exits.length === 1 && titleOf(exits[0].to) ? ` to ${titleOf(exits[0].to)}` : '';
+  return `Take a look around, heal up and sort your gear${scene?.saferoom ? ', and rest if you like' : ''}. When you’re ready, walk through ${where} (move your token there on your Map tab) and everyone goes on${on}.`;
+}
+
 export function clipPlan(pack) {
   const cast = castFor(pack);
   const out = [];
@@ -118,6 +132,7 @@ export function clipPlan(pack) {
     for (const e of s.encounters || []) for (const g of e.guide || []) line('system', g.say);
     for (const x of s.nudges || []) x.npc ? line(x.npc, x.line) : line('system', x.text);
     if (s.rest) { line('system', s.rest.say); if (s.rest.npc) line(s.rest.npc, s.rest.line); }
+    if (s.grid?.exits?.length) line('system', exploreText(s, (id) => pack.scenes.find((x) => x.id === id)?.title));
   }
   for (const t of STOCK_LINES) line('system', t);
   return out;

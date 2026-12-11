@@ -8,8 +8,9 @@ import { connect, MODE } from './net.js';
 import { h, fill, asset, portrait, healthBar, manaPips, scheduler, countdown, keepAwake } from './ui.js';
 import { qrSvg } from './qr.js';
 import { createStage } from './stagefx.js';
+import { createRollShow } from './rollshow.js';
 import { createBoardView } from './boardview.js';
-import { unlock } from './sound.js';
+import { unlock, play } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { startLog, log } from './log.js';
 import { wordRanges, estimateChar } from './narration.js';
@@ -47,6 +48,17 @@ let lastArt = null;
 let stageMode = '';
 const cards = new Map();
 const stage = createStage($('fx'), { onShake: shake });
+// every roll outside a fight gets the fight's 3D dice and slow tally too (rollshow.js); the dice
+// module is fetched while the TV is idle, before the first roll needs it
+let dice3d = null;
+const warmDice = () => { if (dice3d === null && gfx !== 'flat') dice3d = import('./dice3d.js').then((m) => { dice3d = m.canDraw3d() ? m : false; }).catch(() => { dice3d = false; }); };
+(window.requestIdleCallback || setTimeout)(warmDice);
+const rollShow = createRollShow($('rollShow'), {
+  getView: () => view,
+  makeTray: (el) => (dice3d && dice3d.createDiceTray && gfx !== 'flat' ? dice3d.createDiceTray(el, { speed: 1 }) : null),
+  // the card steps back while the dice roll, so the tally never lands on its text
+  onBusy: (on) => cardEl.classList.toggle('under-roll', on),
+});
 
 connect({
   role: 'tv',
@@ -101,12 +113,30 @@ function arenaReady() {
 const usingArena = () => !!arena && gfx !== 'flat';
 /** A fight's moments go to the arena's show; everything else to the usual effects. */
 function route(f) {
+  if (f.kind === 'chase' || f.kind === 'stage') {
+    // in a fight the arena plays it on its floor; otherwise the map does
+    if (usingArena() && stageMode === 'fight' && f.hazard?.cells.length) { arena.burst(f.hazard.cells, f.hazard.fx); play(f.hazard.fx === 'blast' ? 'hit' : 'swoosh'); } else chaseFx(f);
+    return;
+  }
   if ((f.kind === 'encounter' || stageMode === 'fight') && gfx !== 'flat' && view?.board && arenaReady() && show.wants(f)) {
     if (f.kind === 'encounter') arena.sync(view, { apply: true });
     show.push(f);
     return;
   }
+  if (rollShow.wants(f)) { rollShow.push(f); return; }
   stage.handle(f);
+}
+
+/** A chase's moment on the big map: the leg's hazard (junk flying, a thrown bomb, torches flaring)
+ *  and each runner's Ground over their token. */
+function chaseFx(f) {
+  if (f.hazard?.cells.length) {
+    boardView.burst(f.hazard.cells, f.hazard.fx);
+    play(f.hazard.fx === 'blast' ? 'hit' : f.hazard.fx === 'junk' ? 'dice' : 'swoosh');
+    if (f.hazard.fx === 'blast') { tvEl.classList.add('shake'); setTimeout(() => tvEl.classList.remove('shake'), 500); }
+  }
+  for (const m of f.marks || []) boardView.burst([m], 'mark', m.text, m.tone);
+  if (f.marks?.length) play('step');
 }
 
 // ------------------------------------------------------------------ the veteran's chat bubble
@@ -156,11 +186,16 @@ function hideNarration(delay) {
   narrHide = setTimeout(() => {
     clearInterval(narrTimer);
     narrTimer = null;
-    narr = null;
-    markVoiced();
-    render();
+    // the bubble fades out first, then the card comes up in its place: never both at once
+    const done = narr;
     narrEl.classList.remove('show');
-    setTimeout(() => { if (!narr) narrEl.hidden = true; }, 600);
+    narrHide = setTimeout(() => {
+      if (narr !== done) return; // the next paragraph started meanwhile: it keeps the bubble
+      narr = null;
+      narrEl.hidden = true;
+      markVoiced();
+      render();
+    }, 520);
   }, delay);
 }
 
@@ -230,9 +265,15 @@ const render = scheduler(() => {
   arenaEl.hidden = !fight3d;
   if (fight3d) { arena.sync(view); arena.start(); } else if (arena?.running) { arena.stop(); show.reset(); arena.clear(); }
   const hint = view.veteran?.lead?.spot || null; // where the veteran is beckoning (it pulses)
-  if (big && view.board) boardView.update(view.board, scene.map, view.assetBase, { hint });
+  const exits = view.explore?.exits.flatMap((e) => e.cells) || null; // the way on glows
+  if (big && view.board) boardView.update(view.board, scene.map, view.assetBase, { hint, exits });
+  // on the big map the card keeps off the party: when they're in the top half (a chase's last
+  // leg up there), it docks at the bottom instead
+  const party = big && view.board ? view.board.tokens.filter((t) => t.kind === 'crawler') : [];
+  const low = party.length > 0 && party.reduce((n, t) => n + t.row, 0) / party.length < view.board.grid.rows / 2;
+  if (low !== cardLow) { cardLow = low; cardEl.classList.toggle('dock-low', low); }
   miniEl.hidden = !st.minimap;
-  if (st.minimap) miniView.update(view.board, scene.map, view.assetBase, { hint });
+  if (st.minimap) miniView.update(view.board, scene.map, view.assetBase, { hint, exits });
   renderCast(st);
   preloadArt();
   titleEl.textContent = mode === 'lobby' ? view.packTitle : scene?.title || view.packTitle;
@@ -331,6 +372,7 @@ function renderNow() {
 const cardEl = $('card');
 const autoEl = $('auto');
 let lastCard = '';
+let cardLow = false;
 function renderCard() {
   autoEl.hidden = !view.autopilot?.on;
   const p = view.prompt;

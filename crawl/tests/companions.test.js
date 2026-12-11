@@ -159,3 +159,39 @@ test('mobs spread out: one on each crawler before any doubles up', () => {
   assert.ok(targets.length >= 3);
   assert.equal(new Set(targets.slice(0, 4)).size, Math.min(4, targets.length), `no doubling up while someone is free: ${targets}`);
 });
+
+test('in the crawlers’ step the players pick first, then the companions; the picks play out quickest (DEX) first', () => {
+  let s = run(fight(), [{ type: 'autopilot', on: true }]);
+  const mob = Object.values(s.encounter.monsters).find((m) => !m.down).id;
+  let now = 5000;
+  // nobody moves before Rosa's player has picked
+  let m = nextMove(s, idx, { now, voice: false });
+  assert.equal(m.acts, undefined, 'the companions wait');
+  assert.match(m.why, /Waiting for Rosa Vega to pick/);
+  assert.deepEqual(m.waitingOn, ['rosa']);
+  s = run(s, [{ type: 'submit', crawlerId: 'rosa', by: 'p1', action: { kind: 'attack', attack: 0, targetId: mob } }], now);
+  // her pick waits too, while the three companions pick
+  const order = [];
+  const picked = [];
+  for (let k = 0; k < 200; k += 1) {
+    m = nextMove(s, idx, { now, voice: false, rng: seeded(k + 1) });
+    if (!m?.acts) {
+      const p = s.prompt;
+      if (p && !p.continued) { s = run(s, [{ type: 'continue', promptId: p.id, by: 'p1' }], now); continue; }
+      break;
+    }
+    if (m.acts.some((a) => a.type === 'next-pass' || a.type === 'phase-next')) break;
+    for (const a of m.acts) {
+      if (a.type === 'submit') { assert.equal(order.length, 0, 'every pick is in before any plays out'); picked.push(a.crawlerId); }
+      if (a.type === 'resolve-queue') order.push(s.queue.find((q) => q.id === a.queueId).crawlerId);
+    }
+    now = Math.max(now, m.at ?? now) + 1;
+    s = run(s, m.acts, now);
+  }
+  assert.deepEqual(picked.sort(), ['lou', 'theo', 'wren']);
+  // Theo (DEX 6), Wren (4), then Rosa and Lou (3 each: in the order they picked)
+  const live = order.filter((cid, i) => order.indexOf(cid) === i);
+  assert.deepEqual(live, ['theo', 'wren', 'rosa', 'lou'].filter((cid) => live.includes(cid)));
+  assert.equal(live[0], 'theo');
+  assert.ok(live.includes('rosa'), `Rosa’s pick played out (${live})`);
+});
