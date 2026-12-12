@@ -798,6 +798,65 @@ export function buildPuppet(L, portrait = null) {
 }
 
 /**
+ * A still picture of a monster's puppet on one flat canvas: the same painted parts as the arena,
+ * laid out at rest. For a boss intro when the pack has no portrait. Painted once per call.
+ * @param {ReturnType<import('./look.js').monsterLook>} L
+ * @param {number} size the square canvas's width and height in pixels
+ * @returns {HTMLCanvasElement}
+ */
+export function puppetPicture(L, size = 512) {
+  const rig = rigFor(L, null);
+  const byName = new Map(rig.map((p) => [p[0], p]));
+  // where each joint sits, adding up its parents' offsets (only the prop turns, about its own joint)
+  const at = (p) => {
+    const parent = p[1] && byName.get(p[1]);
+    const up = parent ? at(parent) : { x: 0, y: 0, z: 0 };
+    return { x: up.x + p[2], y: up.y + p[3], z: up.z + p[4] };
+  };
+  const parts = rig.map((p) => {
+    const [name, , , , , w, h, px, py, draw] = p;
+    const j = at(p);
+    const turn = name === 'prop' ? -0.95 : 0;
+    // the part's middle, relative to its joint, before the joint turns
+    const mx = (0.5 - px) * w;
+    const my = (0.5 - py) * h;
+    const cx = j.x + mx * Math.cos(turn) - my * Math.sin(turn);
+    const cy = j.y + mx * Math.sin(turn) + my * Math.cos(turn);
+    return { name, w, h, draw, z: j.z, cx, cy, turn };
+  });
+  let x0 = Infinity; let x1 = -Infinity; let y0 = Infinity; let y1 = -Infinity;
+  for (const p of parts) {
+    const r = Math.hypot(p.w, p.h) / 2;
+    const rx = p.turn ? r : p.w / 2;
+    const ry = p.turn ? r : p.h / 2;
+    x0 = Math.min(x0, p.cx - rx); x1 = Math.max(x1, p.cx + rx);
+    y0 = Math.min(y0, p.cy - ry); y1 = Math.max(y1, p.cy + ry);
+  }
+  const span = Math.max(x1 - x0, y1 - y0) * 1.12;
+  const k = size / (span * PPU); // part canvases are PPU pixels a unit; this fits the figure
+  const cv = document.createElement('canvas');
+  cv.width = size;
+  cv.height = size;
+  const ctx = cv.getContext('2d');
+  const bg = ctx.createRadialGradient(size / 2, size * 0.45, size * 0.05, size / 2, size / 2, size * 0.7);
+  bg.addColorStop(0, '#3a2430');
+  bg.addColorStop(1, '#0c0709');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, size, size);
+  const ox = size / 2 - ((x0 + x1) / 2) * PPU * k;
+  const oy = size / 2 + ((y0 + y1) / 2) * PPU * k;
+  for (const p of parts.slice().sort((a, b) => a.z - b.z)) {
+    const { cv: part } = paintPart(p.w, p.h, p.draw, L);
+    ctx.save();
+    ctx.translate(ox + p.cx * PPU * k, oy - p.cy * PPU * k);
+    ctx.rotate(-p.turn);
+    ctx.drawImage(part, (-part.width / 2) * k, (-part.height / 2) * k, part.width * k, part.height * k);
+    ctx.restore();
+  }
+  return cv;
+}
+
+/**
  * Move a puppet's joints for this moment.
  * @param {ReturnType<typeof buildPuppet>} p
  * @param {number} t seconds

@@ -15,7 +15,7 @@ import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { startLog, log } from './log.js';
 import { wordRanges, estimateChar } from './narration.js';
 import { roomStatus, toneOf } from './status.js';
-import { tvStage } from './tvstage.js';
+import { tvStage, cardDock } from './tvstage.js';
 import { GFX_CHOICES } from './gfxauto.js';
 
 startLog('tv');
@@ -267,10 +267,8 @@ const render = scheduler(() => {
   const hint = view.veteran?.lead?.spot || null; // where the veteran is beckoning (it pulses)
   const exits = view.explore?.exits.flatMap((e) => e.cells) || null; // the way on glows
   if (big && view.board) boardView.update(view.board, scene.map, view.assetBase, { hint, exits });
-  // on the big map the card keeps off the party: when they're in the top half (a chase's last
-  // leg up there), it docks at the bottom instead
-  const party = big && view.board ? view.board.tokens.filter((t) => t.kind === 'crawler') : [];
-  const low = party.length > 0 && party.reduce((n, t) => n + t.row, 0) / party.length < view.board.grid.rows / 2;
+  // on the big map the card keeps off the party: it docks at whichever edge covers fewer of them
+  const low = big && view.board ? cardDock(view.board) === 'low' : false;
   if (low !== cardLow) { cardLow = low; cardEl.classList.toggle('dock-low', low); }
   miniEl.hidden = !st.minimap;
   if (st.minimap) miniView.update(view.board, scene.map, view.assetBase, { hint, exits });
@@ -453,7 +451,8 @@ const ATTACK_STATUS = { declared: '…', evading: '🎲', evaded: '🛡️', hit
 
 function renderClock() {
   const c = view?.clock;
-  if (!c || c.hoursLeft === null || c.hoursLeft === undefined) { clockEl.hidden = true; return; }
+  // a race against the floor's collapse has its own countdown on screen: one clock, not two
+  if (!c || c.hoursLeft === null || c.hoursLeft === undefined || view.timer?.race) { clockEl.hidden = true; return; }
   clockEl.hidden = false;
   const day = c.dayHours || 24;
   const d = Math.floor(c.hoursLeft / day);
@@ -488,9 +487,16 @@ function renderTimer() {
   const t = view?.timer;
   timerEl.hidden = !t;
   if (!t) { clearInterval(timerIv); timerIv = null; return; }
-  const paint = () => fill(timerEl, h('small', null, t.label), countdown(t.endsAt));
-  paint();
-  if (!timerIv) timerIv = setInterval(() => (view?.timer ? fill(timerEl, h('small', null, view.timer.label), countdown(view.timer.endsAt)) : renderTimer()), 1000);
+  timerEl.classList.toggle('race', !!t.race);
+  paintTimer();
+  if (!timerIv) timerIv = setInterval(() => (view?.timer ? paintTimer() : renderTimer()), 1000);
+}
+// once a race has run out, the TV says what that means ("The floor is collapsing!") instead of 0:00
+function paintTimer() {
+  const t = view.timer;
+  const out = t.race && t.endsAt <= Date.now();
+  timerEl.classList.toggle('out', out);
+  fill(timerEl, h('small', null, out ? '' : t.label), out ? t.done : countdown(t.endsAt));
 }
 
 function shake(targetId) {

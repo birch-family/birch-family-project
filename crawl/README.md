@@ -151,7 +151,8 @@ intro) stamps across the screen, then it frames whoever is acting.
 - **Monsters** are cartoon puppets built from the pack (`src/look.js`, `src/puppet.js`): a body
   (humanoid, goblin, ape, beast, blob or flyer), colours and props come from the monster's `look`,
   or are guessed from its name and description. They breathe, lunge, flinch and fall. A boss is
-  bigger and glows.
+  bigger and glows. A boss intro with no `portrait` in the pack shows the same puppet, standing
+  still, in the intro's circle.
 - **Crawlers and NPCs** are 3D coins with their portrait on the face and their colour on the rim,
   lying flat and floating just above the same cells as on the phones' Map tab. Moving a token on a
   phone (or the GM's console) glides the coin there. Hexes are drawn only on the map's floor, and
@@ -639,10 +640,15 @@ as fold-out cards on the sheet. A mana pool bigger than 10 shows as a number, no
 
 A beat's or guide prompt's `do` is one of: `narrate` (`true` or read-aloud indexes), `npc` + `line`, `announce`,
 `fight` (+ `ambush`), `achievement` or `loot` (+ `pick` to choose crawlers), `bossIntro`, `timer` (minutes) +
-`label`, `tv` (`lobby|scene|map`), `rest`, `scene`, or `sitOut: "unclaimed"`. Encounter
+`label`, `tv` (`lobby|scene|map`), `rest`, `scene`, or `sitOut: "unclaimed"`. A `timer` with
+`"race": true` is a countdown the story runs against (the floor collapsing): the game goes on while
+it ticks, the TV shows it in red in place of the floor clock, and once it runs out the TV shows its
+`done` text ("The floor is collapsing!"); `"timer": "off"` takes it off the TV. `clock` sets the floor
+clock's hours, or `null` takes it off the screens (the floor is gone). Encounter
 `guide` prompts take `when` keys `round`, `fromRound`, `downs`, `firstDown`, `bigHitOn` (a monster
-id: a Critical or Amazing hit on it) and `phase`; text can use `{killer}`, `{by}` and `{round}`,
-and `do` can also be `effect` + `on`, or `endFight`. The full list is at the top of `src/guide.js`.
+id: a Critical or Amazing hit on it), `timeUp` (a race's countdown has run out) and `phase`; text
+can use `{killer}`, `{by}` and `{round}`, and `do` can also be `effect` + `on` (`killer`, `by`, or
+`all`: everyone still standing), or `endFight`. The full list is at the top of `src/guide.js`.
 
 A step's `auto` is what autopilot does with it (`src/autopilot.js`). Without one, a step with a `do`
 just does it; a step without either is skipped. `auto` can have:
@@ -689,6 +695,8 @@ just does it; a step without either is skipped. `auto` can have:
   (`{ fx: blast|junk|fire|torch|dust, cells }`) goes off on the map as they get there. A walk that
   needs the answer waits for it, and every walk happens once, with its step's card. While that
   step's card is up, the TV stays on the map (not the scene art), so everyone sees who went where.
+- A step with `do.timer` and `race: true` starts the countdown and goes straight on: nothing waits
+  for a race to run out. What happens when it does is up to the fight's `timeUp` prompts.
 - A step with `do.timer` and a card is a break: with phones at the table, everyone's ✓ Ready ends
   it (the card says "when you're back") and the timer leaves the TV. With nobody on a phone, the
   timer runs out first.

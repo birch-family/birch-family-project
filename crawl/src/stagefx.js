@@ -5,6 +5,7 @@
 import { h, portrait, asset } from './ui.js';
 import { play } from './sound.js';
 import { attackLook } from './icons.js';
+import { monsterLook } from './look.js';
 
 const BIG = new Set(['announce', 'achievement', 'loot-open', 'boss', 'rest-denied']);
 
@@ -134,14 +135,26 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
       later(7500, () => { el.remove(); done(); });
     },
     boss(f, done) {
-      play('boss');
-      const el = h('div', { class: 'fx-boss', role: 'alert' }, h('div', null,
-        portrait(view?.assetBase || '', f.portrait, f.name),
-        h('div', { class: 'kicker' }, f.title || 'Boss'),
-        h('h2', null, f.name),
-        f.intro ? h('p', null, f.intro) : null));
-      layer.append(el);
-      later(7000, () => { el.remove(); done(); });
+      const show = (face) => {
+        play('boss');
+        const intro = String(f.intro || '');
+        const el = h('div', { class: `fx-boss${intro.length > 160 ? ' long' : ''}`, role: 'alert' }, h('div', null,
+          face,
+          h('div', { class: 'kicker' }, f.title || 'Boss'),
+          h('h2', null, f.name),
+          intro ? h('p', null, intro) : null));
+        layer.append(el);
+        later(7000, () => { el.remove(); done(); });
+      };
+      if (f.portrait) { show(portrait(view?.assetBase || '', f.portrait, f.name)); return; }
+      // no picture in the pack: paint the monster as the arena draws it (a fraction of a second),
+      // then show the intro, so its animation doesn't stutter while the parts are painted
+      import('./puppet.js').then(({ puppetPicture }) => {
+        const cv = puppetPicture(monsterLook({ name: f.name, description: f.description, look: f.look, size: f.size, boss: true }), 512);
+        cv.className = 'portrait puppet';
+        cv.setAttribute('aria-hidden', 'true');
+        return cv;
+      }).catch(() => portrait('', '', f.name)).then(show);
     },
   };
 

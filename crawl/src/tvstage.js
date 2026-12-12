@@ -39,3 +39,22 @@ export function tvStage(view, { narrating = false } = {}) {
   if (view.prompt || narrating || talking || view.rest?.vote || view.rest?.resting) return out('story');
   return out(onMap ? 'map' : 'story');
 }
+
+/**
+ * Where a card goes on the big map: 'top' (the default) or 'low' (docked at the bottom), whichever
+ * covers fewer of the party's tokens. The card spans the middle ~70% of the map's width and up to
+ * ~40% of its height, so a token near either side edge is clear either way. A tie keeps it at the
+ * top unless most of the party stands in the top half (a chase's last leg up there).
+ * @param {object|null} board publicView().board
+ * @returns {'top'|'low'}
+ */
+export function cardDock(board) {
+  const party = (board?.tokens || []).filter((t) => t.kind === 'crawler');
+  if (!party.length) return 'top';
+  const { cols, rows } = board.grid;
+  const under = (t) => { const x = (t.col + 0.5) / cols; return x > 0.15 && x < 0.85; };
+  const top = party.filter((t) => under(t) && t.row < rows * 0.42).length;
+  const low = party.filter((t) => under(t) && t.row > rows * 0.58).length;
+  if (top !== low) return top > low ? 'low' : 'top';
+  return party.reduce((n, t) => n + t.row, 0) / party.length < rows / 2 ? 'low' : 'top';
+}

@@ -598,11 +598,13 @@ function doLabel(d) {
   if (d.achievement) return `🏆 Award${d.on || d.pick ? '' : ' everyone'}`;
   if (d.loot) return d.pick ? '🎁 Give the box' : '🎁 Give everyone the box';
   if (d.bossIntro) return '👑 Boss intro';
-  if (d.timer) return `⏱️ ${d.timer}-minute timer`;
+  if (d.clock !== undefined) return d.clock === null ? '⏳ Take the floor clock off' : `⏳ Set the floor clock to ${d.clock} h`;
+  if (d.timer === 'off') return '⏱️ Take the countdown off the TV';
+  if (d.timer) return d.race ? `⏳ Start the ${d.timer}-minute countdown` : `⏱️ ${d.timer}-minute timer`;
   if (d.rest) return `😴 ${idx.rules.rests?.[d.rest]?.label ?? 'Rest'}`;
   if (d.scene) return `▶ ${idx.scenes.get(d.scene)?.title ?? 'Next scene'}`;
   if (d.heal) return `+${d.amount} health`;
-  if (d.effect) return `▼ ${idx.effects.get(d.effect)?.name ?? 'Effect'}`;
+  if (d.effect) return `▼ ${idx.effects.get(d.effect)?.name ?? 'Effect'}${d.on === 'all' ? ' on everyone' : ''}`;
   if (d.endFight) return 'End fight';
   if (d.sitOut) return '💤 Sit out the ones with no phone';
   return 'Do it';
@@ -610,6 +612,12 @@ function doLabel(d) {
 
 /** Do what a checklist step or fight prompt says, then `after()` once it has happened. */
 function doIt(d, scene, after = () => {}) {
+  if (d.effect && d.on === 'all') {
+    // everyone still standing (the floor falls in under all of them)
+    const ids = Object.entries(state.crawlers).filter(([, c]) => !c.absent && c.hp > 0).map(([cid]) => cid);
+    if (ids.map((cid) => dispatch({ type: 'effect-add', targetId: crawlerTarget(cid), effectId: d.effect })).every(Boolean)) after();
+    return;
+  }
   if (d.effect && !d.targetId) {
     // the prompt doesn't know who (damage typed in by hand): ask
     pickCrawlers(doLabel(d), idx.effects.get(d.effect)?.text || '', (ids) => {
@@ -676,7 +684,9 @@ function doNow(d, scene) {
   if (d.achievement) { const ok = dispatch({ type: 'award-achievement', crawlerIds: who(), achievementId: d.achievement }); if (ok) playClip(`ach-${d.achievement}`, '', '📣 The System'); return ok; }
   if (d.loot) return who().map((cid) => dispatch({ type: 'give-loot', crawlerId: cid, lootBoxId: d.loot })).every(Boolean);
   if (d.bossIntro) { const ok = dispatch({ type: 'boss-intro', monsterId: d.bossIntro }); if (ok) playClip(`boss-${d.bossIntro}`, '', '👑 Boss'); return ok; }
-  if (d.timer) return dispatch({ type: 'timer', minutes: Number(d.timer), label: d.label || 'Brain break' });
+  if (d.clock !== undefined) return dispatch({ type: 'clock', hoursLeft: d.clock === null ? null : Number(d.clock) });
+  if (d.timer === 'off') return dispatch({ type: 'timer', clear: true });
+  if (d.timer) return dispatch({ type: 'timer', minutes: Number(d.timer), label: d.label || (d.race ? 'Time left' : 'Brain break'), ...(d.race ? { race: true, done: d.done } : {}) });
   if (d.rest) { const r = idx.rules.rests[d.rest]; return confirm(`${r.label}: everyone present rests ${r.hours} hour(s)?`) && dispatch({ type: 'rest', kind: d.rest }); }
   if (d.scene) { const ok = dispatch({ type: 'set-scene', sceneId: d.scene }); if (ok) { dispatch({ type: 'tv', mode: 'scene' }); ui.tab = 'scene'; window.scrollTo(0, 0); render(); } return ok; }
   if (d.heal) return dispatch({ type: 'hp', targetId: d.heal, delta: Number(d.amount) || 0 });
