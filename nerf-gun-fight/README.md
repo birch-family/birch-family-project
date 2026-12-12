@@ -20,8 +20,8 @@ Top-down tactical Nerf blaster arena (`2640×1760` expanded arenas) for solo pla
 ## Networking (Firebase RTDB + WebRTC P2P)
 
 - **Live Multiplayer (GitHub Pages, zero local server):**
-  1. In Firebase Console → **Realtime Database** → **Rules**, paste the rules from `nerf-gun-fight/firebase-rules.json` (merge the `"nerf"` block under `"rules"` if your database already has other top-level keys) and click **Publish**.
-  2. Put your public Realtime Database root URL (e.g. `https://your-project-default-rtdb.firebaseio.com`) into `DEFAULT_DB_URL` in `nerf-gun-fight/js/net-config.js` (or click **⚙️ Firebase** in the TV lobby once to save it locally).
+  1. `js/net-config.js` already points to the family Firebase Realtime Database (`https://rpg-gamemaster-default-rtdb.firebaseio.com`) under its own `/nerf/rooms/<CODE>` namespace (separate from Crawl Night's `/gms`, `/logs`, and `/rooms`).
+  2. In Firebase Console → **Realtime Database** → **Rules**, merge the `"nerf"` block from `nerf-gun-fight/firebase-rules.json` alongside Crawl Night's rules under `"rules"` and click **Publish**.
   3. Phones connect via Firebase RTDB REST/SSE (zero CDN/SDK) and automatically upgrade to direct **WebRTC DataChannels** (~5 ms latency on home Wi-Fi), falling back cleanly to RTDB if a network blocks P2P.
 - **Same-Browser Demo Mode (no Firebase needed):**
   When `DEFAULT_DB_URL` is empty (or `?demo=1` is in the URL), `tv.html` and `play.html` communicate over `BroadcastChannel`. Open `tv.html` and click **📱 Open Phone Tab** to try the full lobby, live battle, PiP replays, and Play of the Game locally.

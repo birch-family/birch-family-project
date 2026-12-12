@@ -31,6 +31,9 @@
             "$eventId": {
               ".validate": "!newData.exists() || newData.child('t').isNumber()"
             }
+          },
+          "$other": {
+            ".validate": false
           }
         }
       }
