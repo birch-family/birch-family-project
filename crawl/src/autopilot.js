@@ -240,7 +240,7 @@ function fightMove(state, idx, { t0, wait, timed, rng, busy, act, hold, waits, p
   const name = (cid) => idx.crawlers.get(cid)?.name ?? cid;
   const standing = present.filter(([, c]) => c.hp > 0);
   if (!standing.length) return { stop: 'Every crawler is down. The GM decides what happens next.', why: 'Every crawler is down' };
-  const g = fightGuide(state, idx);
+  const g = fightGuide(state, idx, t0);
   const mobs = Object.values(enc.monsters).filter((m) => !m.down && !m.hidden);
 
   // the adventure's own prompts that do something, and Regeneration
@@ -645,7 +645,8 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
       return hold(`Exploring ${scene.title}: walk through ${list(exits.map((e) => e.label))} to go on`);
     }
     // no brain break when the next scene opens with a break of its own (the intermission): one is enough
-    const breakMinutes = next && idx.scenes.get(next.id)?.beats?.[0]?.do?.timer ? 0 : g.breakMinutes;
+    const opens = next && idx.scenes.get(next.id)?.beats?.[0]?.do;
+    const breakMinutes = opens?.timer && !opens.race ? 0 : g.breakMinutes;
     if (exits.length && !breakMinutes) return act(explore(), PACE.step, `${scene.title} is done: explore, then walk out when ready`);
     if (!next && !exits.length) return hold('The end of the adventure 🎉');
     if (breakMinutes) {
@@ -664,7 +665,7 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   const at = lingerAfter(state, idx, scene, i, t0, anyPhone(present));
   // everyone tapped Ready on the break's card: they're back, so its timer goes off the TV
   const prevDo = i > 0 ? scene.beats[i - 1].do : null;
-  if (prevDo?.timer && state.timer && anyPhone(present) && !(p && p.sceneId === scene.id && p.index === i)) return act({ type: 'timer', clear: true }, PACE.quick, 'Everyone’s back: the break is over');
+  if (prevDo?.timer && !prevDo.race && state.timer && anyPhone(present) && !(p && p.sceneId === scene.id && p.index === i)) return act({ type: 'timer', clear: true }, PACE.quick, 'Everyone’s back: the break is over');
   const mine = p && p.sceneId === scene.id && p.index === i;
   const step = `Step ${i + 1} of ${g.count}`;
   const card = (extra = {}) => ({ type: 'prompt', sceneId: scene.id, index: i, title: auto.title || scene.title, text: auto.text || '', question: auto.ask || null, awaitRolls: !!auto.roll, awaitAfter: !!(auto.damage || auto.reveal || auto.showScore), ...extra });
@@ -825,7 +826,7 @@ function lingerAfter(state, idx, scene, i, t0, carded = false) {
   if (!d) return t0 + PACE.step;
   // a break's timer is a guide: with phones, the card's Ready ("when you're back") ends it, like the
   // brain break; with nobody on a phone, the timer does
-  if (d.timer && state.timer?.endsAt && !carded) return Math.max(t0 + PACE.step, state.timer.endsAt);
+  if (d.timer && !d.race && state.timer?.endsAt && !carded) return Math.max(t0 + PACE.step, state.timer.endsAt);
   // with phones at the table, the last step sat on a card until everyone was ready: a breath, then on
   if (carded && !d.bossIntro) return t0 + PACE.step;
   if (d.npc) {
@@ -857,12 +858,17 @@ export function doActions(d, state, idx, { sceneId = state.sceneId, ids = null }
   if (d.achievement) return who.length ? [{ type: 'award-achievement', achievementId: d.achievement, crawlerIds: who }] : [];
   if (d.loot) return who.map((cid) => ({ type: 'give-loot', crawlerId: cid, lootBoxId: d.loot }));
   if (d.bossIntro) return [{ type: 'boss-intro', monsterId: d.bossIntro }];
-  if (d.timer) return [{ type: 'timer', minutes: Number(d.timer), label: d.label || 'Brain break' }];
+  // a race (the floor collapsing) runs while the story goes on; "off" takes it off the TV
+  // the floor clock: a number of hours, or null to take it off the screens (the floor is gone)
+  if (d.clock !== undefined) return [{ type: 'clock', hoursLeft: d.clock === null ? null : Number(d.clock) }];
+  if (d.timer === 'off') return state.timer ? [{ type: 'timer', clear: true }] : [];
+  if (d.timer) return [{ type: 'timer', minutes: Number(d.timer), label: d.label || (d.race ? 'Time left' : 'Brain break'), ...(d.race ? { race: true, done: d.done } : {}) }];
   if (d.rest) return [{ type: 'rest', kind: d.rest }];
   if (d.scene) return [{ type: 'set-scene', sceneId: d.scene }, { type: 'tv', mode: 'scene' }];
   // under autopilot nobody sits out: the crawlers no phone picked play themselves (companions.js)
   if (d.sitOut) return [];
   if (d.heal) return [{ type: 'hp', targetId: d.heal, delta: Number(d.amount) || 0 }];
+  if (d.effect && d.on === 'all') return present.filter(([, c]) => c.hp > 0).map(([cid]) => ({ type: 'effect-add', targetId: crawlerTarget(cid), effectId: d.effect }));
   if (d.effect) return d.targetId ? [{ type: 'effect-add', targetId: d.targetId, effectId: d.effect }] : [];
   if (d.endFight) return state.encounter ? [{ type: 'encounter-end' }] : [];
   return [];

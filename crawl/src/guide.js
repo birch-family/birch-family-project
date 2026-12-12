@@ -16,16 +16,20 @@
 //                · { announce: id } · { fight: encounterId, ambush? } · { achievement: id, pick? }
 //                · { loot: id, pick? } (everyone at the table, or pick: the GM ticks who)
 //                · { bossIntro: monsterId } · { timer: minutes, label? } · { tv: 'scene'|'map'|'lobby' }
+//                · { timer: minutes, race: true, label?, done? } (a countdown the story runs against: play goes
+//                  on while it ticks; done is what the TV says once it's out) · { timer: 'off' }
+//                · { clock: hours | null } (the floor clock; null takes it off the screens)
 //                · { rest: 'short'|'long'|… } · { scene: sceneId } · { sitOut: 'unclaimed' } (crawlers with no phone)
 //   scene.tips   [{ title, text }]        the book's GM Tip boxes
 //   scene.next   scene id that follows (default: the next scene in the list); "breakMinutes" for the
 //                brain break before it
 //   effect.fightWarning  "text with {who}": shown while declaring, naming crawlers who have the effect
 //   encounter.guide [{ when, text, do? }] when: { round: n } · { fromRound: n } · { downs: n }
-//                · { firstDown: true } · { bigHitOn: monsterId } · { phase: step } (all must hold)
+//                · { firstDown: true } · { bigHitOn: monsterId } · { phase: step }
+//                · { timeUp: true } (a race's countdown has run out: the floor is collapsing) (all must hold)
 //                text may use {killer} / {by} (who did it) and {round}. say / sayTitle: what the
 //                players are told (autopilot sends it to the TV and phones as a System message).
-//                do: { effect: effectId, on: 'killer'|'by' } · { announce: id } · { achievement: id, on }
+//                do: { effect: effectId, on: 'killer'|'by'|'all' } · { announce: id } · { achievement: id, on }
 //                · { endFight: true }
 
 import { PHASES } from './rules.js';
@@ -99,8 +103,9 @@ const name = (state, idx, tid) => {
 const list = (names) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
 /** Does an encounter prompt's "when" hold right now? Returns the facts it refers to, or null. */
-function matches(when = {}, enc) {
+function matches(when = {}, enc, { timer = null, now = 0 } = {}) {
   const facts = {};
+  if (when.timeUp && !(timer?.race && timer.endsAt <= now)) return null;
   if (when.round !== undefined && enc.round !== when.round) return null;
   if (when.fromRound !== undefined && enc.round < when.fromRound) return null;
   if (when.phase !== undefined && enc.phase !== when.phase) return null;
@@ -125,7 +130,7 @@ function matches(when = {}, enc) {
  * prompt); `ready` says the step's work is done and Next step is safe. Items with a key can be
  * ticked off (state.encounter.ticked) and then stop showing.
  */
-export function fightGuide(state, idx) {
+export function fightGuide(state, idx, now = Date.now()) {
   const enc = state.encounter;
   if (!enc) return null;
   const items = [];
@@ -141,7 +146,7 @@ export function fightGuide(state, idx) {
   // the adventure's own prompts for this fight
   const encDef = enc.encounterId ? idx.scenes.get(enc.sceneId)?.encounters?.find((e) => e.id === enc.encounterId) : null;
   (encDef?.guide || []).forEach((g, i) => {
-    const facts = matches(g.when, enc);
+    const facts = matches(g.when, enc, { timer: state.timer, now });
     if (!facts) return;
     const text = String(g.text || '')
       .replace(/\{killer\}/g, name(state, idx, facts.killer))

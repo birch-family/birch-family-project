@@ -686,7 +686,12 @@ export function reduce(prev, idx, action, now = Date.now()) {
         s.table = { mode: action.mode, npcId: action.npcId ?? null, line: action.line ?? '' };
         break;
       case 'timer':
-        s.timer = action.clear ? null : { endsAt: now + Math.round(action.minutes * 60000), label: action.label || 'Time left' };
+        // race: a countdown the story runs against (the floor collapsing): the game goes on while it
+        // ticks, and `done` is what the TV says once it has run out
+        s.timer = action.clear ? null : {
+          endsAt: now + Math.round(action.minutes * 60000), label: action.label || 'Time left',
+          ...(action.race ? { race: true, done: String(action.done || 'Time’s up!') } : {}),
+        };
         break;
       case 'clock': {
         if (action.floor !== undefined) {
@@ -938,7 +943,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
       case 'boss-intro': {
         const m = idx.monsters.get(action.monsterId);
         if (!m) return fail('no such monster');
-        emit({ kind: 'boss', monsterId: m.id, name: m.name, portrait: m.portrait || '', title: m.boss?.title || 'Boss', intro: m.boss?.intro || m.description || '' });
+        emit({ kind: 'boss', monsterId: m.id, name: m.name, portrait: m.portrait || '', title: m.boss?.title || 'Boss', intro: m.boss?.intro || m.description || '', look: m.look || null, size: m.size ?? '', description: m.description || '' });
         break;
       }
 
