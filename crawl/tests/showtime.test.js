@@ -17,27 +17,27 @@ test('a to-hit roll counts up one step at a time: the die, the bonus, the total,
   assert.deepEqual(steps.map((s) => s.value), [12, 15, 15, 15]);
   assert.equal(steps[1].text, '+3');
   assert.equal(steps[1].label, 'Attack bonus');
-  assert.equal(steps[3].label, 'Needs 14 to hit Pretzel Goblin 1');
+  assert.equal(steps[3].label, 'Needs 14');
   assert.equal(steps[3].ok, true);
-  assert.equal(steps[3].text, '15 ≥ 14 · Enough!');
+  assert.equal(steps[3].text, '15 ≥ 14 ✓');
 });
 
 test('a miss says so with both numbers, and a penalty shows as a minus', () => {
   const steps = tallySteps(d20(5, { mod: -2, total: 3, made: false, need: 11, purpose: 'evade', vs: 'Pretzel Goblin 2' }));
   assert.equal(steps[1].label, 'Penalty');
   assert.equal(steps[1].text, '−2');
-  assert.equal(steps.at(-1).label, 'Needs 11 to dodge Pretzel Goblin 2');
+  assert.equal(steps.at(-1).label, 'Needs 11');
   assert.equal(steps.at(-1).ok, false);
-  assert.equal(steps.at(-1).text, '3 < 11 · Not enough');
+  assert.equal(steps.at(-1).text, '3 < 11 ✗');
 });
 
 test('a natural 20 or 1 beats the numbers, and says so', () => {
-  assert.equal(tallySteps(d20(20, { made: true, need: 30 })).at(-1).text, 'Natural 20: it works anyway!');
-  assert.equal(tallySteps(d20(1, { mod: 15, total: 16, made: false, need: 12 })).at(-1).text, 'Natural 1: it fails anyway');
+  assert.equal(tallySteps(d20(20, { made: true, need: 30 })).at(-1).text, 'Natural 20 ✓');
+  assert.equal(tallySteps(d20(1, { mod: 15, total: 16, made: false, need: 12 })).at(-1).text, 'Natural 1 ✗');
 });
 
 test('the phone’s own dice work the verdict out from the number it needs', () => {
-  assert.equal(tallySteps(d20(9, { need: 12 })).at(-1).text, '12 ≥ 12 · Enough!');
+  assert.equal(tallySteps(d20(9, { need: 12 })).at(-1).text, '12 ≥ 12 ✓');
   assert.equal(tallySteps({ kind: 'roll', purpose: 'check', faces: [{ sides: 20, value: 4 }], kept: null, mod: 1, total: 5, natural: null, need: 10 }).at(-1).label, 'Needs 10');
   // nothing to measure against: no verdict line
   assert.equal(tallySteps(d20(9)).at(-1).key, 'total');

@@ -188,6 +188,13 @@ intro) stamps across the screen, then it frames whoever is acting.
   lying flat and floating just above the same cells as on the phones' maps. Moving a token on a
   phone (or the GM's console) glides the coin there. Hexes are drawn only on the map's floor, and
   everyone walks the way the rules let them go: along the floor, round walls and rock.
+- **Health on the arena:** a coin wears its health as a ring around its rim (green to red,
+  draining as it's hurt), so it can't drift off or pile up over a crowd. A coin's name shows only in
+  the spotlight; the cards along the bottom name everyone. A monster has a small label over its
+  head: its name, then a bar with its health in numbers (`7 / 12`). Labels are narrower than a
+  space, so a row of monsters side by side keeps every label; the row behind lifts one line clear.
+  A label that would still overlap hides until its monster is in the spotlight, and the rail lists
+  every monster's health either way.
 - **The spotlight:** each moment is about one pair, and the TV makes that pair unmistakable even
   when everyone is bunched together. The camera closes in (not so close that a crowd fills the
   screen). Everyone else dims and turns see-through, and their names and health hide. A bright arc
@@ -203,7 +210,7 @@ intro) stamps across the screen, then it frames whoever is acting.
 - **Every step is a moment** (`src/fightshow.js`): who's attacking whom (an aim line), each roll as
   real 3D dice (d4, d6, d8, d10, d12 or d20, as many as were thrown) tumbling and settling, then
   the sum written out line by line (the tally bottom left, the dice bottom right): the die, each bonus, the total, then the number it
-  needed and whether it got there ("Needs 14 to hit Goblin · 17 ≥ 14 · Enough!"; a natural 20 or 1 says it beat the numbers), so
+  needed and whether it got there ("Needs 14 · 17 ≥ 14 ✓"; a natural 20 or 1 says it beat the numbers), so
   the table can check the verdict for itself. Then the verdict (HIT!, DODGED!, MISSED), the damage number flying off the target and
   its health draining. A natural 1 or 20 glows.
 - **Fight pace** (Setup tab, **🎬 Fight pace on the TV**): Slow-mo (the default), Normal or Quick.

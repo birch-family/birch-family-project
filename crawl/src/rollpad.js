@@ -138,7 +138,7 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false, 
     const start = (DICE_MS + (faces.length - 1) * DIE_MS) / PAD_SPEED;
     list.forEach((st, i) => {
       steps.push(setTimeout(() => {
-        lines.append(h('div', { class: `rp-line${st.big ? ' big' : ''}` }, h('span', null, st.label), h('b', null, st.text)));
+        lines.append(h('div', { class: `rp-line${st.big ? ' big' : ''}${st.key === 'target' ? (st.ok ? ' ok' : ' no') : ''}` }, h('span', null, st.label), h('b', null, st.text)));
         fill(total, h('b', null, String(st.value)));
         if (st.key === 'natural' && result.natural) play(result.natural === 'max' ? 'nat20' : 'nat1'); else play('step');
       }, start + (i * STEP_MS) / PAD_SPEED));
@@ -188,7 +188,7 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false, 
     const ok = madeOf({ purpose, need, natural: result.natural }, result.total);
     if (ok === null) return null;
     const nat = ok !== result.total >= need;
-    return h('p', { class: `rp-verdict ${ok ? 'ok' : 'no'}` }, nat ? (ok ? 'Natural 20: it works anyway!' : 'Natural 1: it fails anyway') : `${result.total} ${ok ? '≥' : '<'} ${need} · ${ok ? 'Enough!' : 'Not enough'}`);
+    return h('p', { class: `rp-verdict ${ok ? 'ok' : 'no'}` }, nat ? (ok ? 'Natural 20: it works anyway!' : 'Natural 1: it fails anyway') : `${result.total} ${ok ? '≥' : '<'} ${need} ${ok ? '✓ Enough!' : '✗ Not enough'}`);
   }
   function showResult(result, isPhysical, dieEls) {
     const parts = result.faces.map((f) => String(f.value));

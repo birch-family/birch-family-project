@@ -99,14 +99,14 @@ export function tallySteps(f) {
   if (target !== null) {
     // the number it needed, so the table can check the verdict for itself
     const need = needOf(f);
-    const label = need === null ? (f.purpose === 'to-hit' ? `To hit${f.vs ? ` ${f.vs}` : ''}` : f.purpose === 'evade' ? `To dodge${f.vs ? ` ${f.vs}` : ''}` : 'Needed')
-      : `Needs ${need}${f.purpose === 'to-hit' ? ` to hit${f.vs ? ` ${f.vs}` : ''}` : f.purpose === 'evade' ? ` to dodge${f.vs ? ` ${f.vs}` : ''}` : ''}`;
+    // short, to fit the tally's column: the line above it already says who it's aimed at
+    const label = need === null ? (f.purpose === 'to-hit' ? `To hit${f.vs ? ` ${f.vs}` : ''}` : f.purpose === 'evade' ? `To dodge${f.vs ? ` ${f.vs}` : ''}` : 'Needed') : `Needs ${need}`;
     let text = target ? 'Enough!' : 'Not enough';
     if (need !== null) {
       const plain = total >= need;
       // a natural 20 always works and a natural 1 never does, whatever the total says
-      if (plain !== target) text = target ? 'Natural 20: it works anyway!' : 'Natural 1: it fails anyway';
-      else text = `${total} ${plain ? '≥' : '<'} ${need} · ${text}`;
+      if (plain !== target) text = target ? 'Natural 20 ✓' : 'Natural 1 ✗';
+      else text = `${total} ${plain ? '≥' : '<'} ${need} ${target ? '✓' : '✗'}`;
     }
     steps.push({ key: 'target', label, text, value: total, ok: target });
   }
