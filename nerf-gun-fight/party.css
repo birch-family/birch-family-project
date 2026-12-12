@@ -677,6 +677,27 @@
   margin-top: 10px;
 }
 
+.debug-log-box {
+  margin-top: 12px;
+  height: 260px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #020617;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: left;
+  color: #cbd5e1;
+  user-select: text;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.debug-line-warn { color: #fde047; }
+.debug-line-err { color: #fca5a5; font-weight: 700; }
+
 /* ==================== PHONE JOIN & WAITING ==================== */
 .phone-panel {
   width: 100%;

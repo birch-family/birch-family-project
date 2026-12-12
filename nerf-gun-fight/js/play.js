@@ -10,6 +10,7 @@ import {
   generateClientId,
 } from './net-protocol.js';
 import { createClientTransport } from './net-transport.js';
+import { NetDebugLog } from './net-debug.js';
 import { createZones, applyPackedZones } from './zones-core.js';
 
 const { WORLD_W, WORLD_H, MAPS, BLASTERS } = window.NERF.CONSTANTS;
@@ -40,6 +41,8 @@ class PhoneClientApp {
       waitLinkPill: document.getElementById('waitLinkPill'),
       waitRoster: document.getElementById('waitRoster'),
       readyBtn: document.getElementById('readyBtn'),
+      phonePadBadge: document.getElementById('phonePadBadge'),
+      phonePadStatus: document.getElementById('phonePadStatus'),
       linkBadge: document.getElementById('linkBadge'),
       muteBtn: document.getElementById('muteBtn'),
       tagFeed: document.getElementById('tagFeed'),
@@ -67,7 +70,13 @@ class PhoneClientApp {
       phoneResultTitle: document.getElementById('phoneResultTitle'),
       phoneResultSub: document.getElementById('phoneResultSub'),
       phoneEndStats: document.getElementById('phoneEndStats'),
+      debugModal: document.getElementById('debugModal'),
+      debugLogBox: document.getElementById('debugLogBox'),
+      debugMetaLine: document.getElementById('debugMetaLine'),
     };
+
+    this.debugLog = new NetDebugLog('phone-client');
+    window.NERF.debugLog = this.debugLog;
 
     const params = new URLSearchParams(location.search);
     this.dbUrl = resolveDbUrl(location.search);
@@ -233,10 +242,61 @@ class PhoneClientApp {
       if (e.key === 'Enter') this.joinRoom();
     });
 
-    this.dom.readyBtn.addEventListener('click', () => {
-      this.isReady = !this.isReady;
-      this.dom.readyBtn.textContent = this.isReady ? '✓ READY! (TAP TO UNREADY)' : 'TAP WHEN READY ✓';
-      this.transport?.updateProfile({ ready: this.isReady });
+    this.dom.readyBtn.addEventListener('click', async () => {
+      const nextReady = !this.isReady;
+      this.isReady = nextReady;
+      this.dom.readyBtn.textContent = nextReady ? '✓ READY! (TAP TO UNREADY)' : 'TAP WHEN READY ✓';
+      this.debugLog.info('ready-tap', `ready=${nextReady}`);
+      try {
+        await this.transport?.updateProfile({ ready: nextReady });
+      } catch (err) {
+        this.debugLog.err('ready-fail', err.message || String(err));
+        this.isReady = !nextReady;
+        this.dom.readyBtn.textContent = this.isReady ? '✓ READY! (TAP TO UNREADY)' : 'TAP WHEN READY ✓';
+        this.dom.waitMatchInfo.textContent = `Could not sync Ready (${err.message || 'network error'}) — tap again`;
+      }
+    });
+
+    const renderDebugModal = () => {
+      this.dom.debugMetaLine.textContent = `Room ${this.roomCode || '----'} • ${this.playerId} • state=${this.state}`;
+      this.dom.debugLogBox.replaceChildren();
+      this.debugLog.entries.forEach((e) => {
+        const div = document.createElement('div');
+        if (e.level === 'warn') div.className = 'debug-line-warn';
+        else if (e.level === 'err') div.className = 'debug-line-err';
+        const sec = (e.relMs / 1000).toFixed(2).padStart(6, ' ');
+        div.textContent = `[+${sec}s] ${e.tag}${e.detail ? `: ${e.detail}` : ''}`;
+        this.dom.debugLogBox.append(div);
+      });
+      this.dom.debugLogBox.scrollTop = this.dom.debugLogBox.scrollHeight;
+    };
+    const openDebug = () => {
+      renderDebugModal();
+      this.dom.debugModal.classList.remove('hidden');
+    };
+    document.getElementById('phoneWaitDebugBtn').addEventListener('click', openDebug);
+    document.getElementById('phoneHudDebugBtn').addEventListener('click', openDebug);
+    document.getElementById('closeDebugBtn').addEventListener('click', () => {
+      this.dom.debugModal.classList.add('hidden');
+    });
+    document.getElementById('copyDebugBtn').addEventListener('click', async (e) => {
+      const text = this.debugLog.formatText({
+        room: this.roomCode,
+        playerId: this.playerId,
+        playerName: this.playerName,
+        state: this.state,
+        dbUrl: this.dbUrl || '(demo)',
+      });
+      try {
+        await navigator.clipboard.writeText(text);
+        e.currentTarget.textContent = '✓ COPIED!';
+        setTimeout(() => { e.currentTarget.textContent = '📋 COPY LOG'; }, 1500);
+      } catch {
+        e.currentTarget.textContent = 'SELECT & COPY ABOVE';
+      }
+    });
+    this.debugLog.subscribe(() => {
+      if (!this.dom.debugModal.classList.contains('hidden')) renderDebugModal();
     });
 
     const leaveAll = () => {
@@ -284,7 +344,31 @@ class PhoneClientApp {
     this.canvas.addEventListener('mousemove', (e) => {
       this.mouseScreenX = e.clientX;
       this.mouseScreenY = e.clientY;
+      if (this.gamepad && (e.movementX || e.movementY)) {
+        this.gamepad.usingGamepadAim = false;
+      }
     });
+
+    if (this.gamepad) {
+      const syncPadBadge = (info) => {
+        if (info) {
+          const label = info.isDualSense ? '🎮 PS5' : '🎮 PAD';
+          this.dom.phonePadBadge.textContent = label;
+          this.dom.phonePadBadge.classList.remove('hidden');
+          this.dom.phonePadStatus.classList.remove('hidden');
+          this.dom.phonePadStatus.classList.add('connected');
+          this.debugLog.info('gamepad', `Connected: ${info.name}`);
+        } else {
+          this.dom.phonePadBadge.classList.add('hidden');
+          this.dom.phonePadStatus.classList.add('hidden');
+          this.dom.phonePadStatus.classList.remove('connected');
+        }
+      };
+      this.gamepad.onConnectionChange = syncPadBadge;
+      if (this.gamepad.connectedName) {
+        syncPadBadge({ name: this.gamepad.connectedName, isDualSense: this.gamepad.isDualSense });
+      }
+    }
 
     this.canvas.addEventListener('mousedown', (e) => {
       if (this.state !== 'playing') return;
@@ -333,6 +417,7 @@ class PhoneClientApp {
       roomCode: this.roomCode,
       dbUrl: this.dbUrl,
       playerId: this.playerId,
+      log: this.debugLog,
       profile: {
         name: this.playerName,
         color: this.selectedColor,
@@ -348,12 +433,15 @@ class PhoneClientApp {
 
     try {
       await this.transport.join();
-      this.state = 'lobby';
       this.dom.waitRoomTag.textContent = `ROOM ${this.roomCode}`;
       this.dom.waitPlayerName.textContent = this.playerName;
       this.dom.readyBtn.textContent = 'TAP WHEN READY ✓';
-      this.dom.joinScreen.classList.add('hidden');
-      this.dom.waitScreen.classList.remove('hidden');
+      // Only enter waiting lobby if handleMeta didn't already put us into a live match
+      if (this.state === 'join') {
+        this.state = 'lobby';
+        this.dom.joinScreen.classList.add('hidden');
+        this.dom.waitScreen.classList.remove('hidden');
+      }
     } catch (err) {
       this.showJoinError(err.message || 'Could not join room. Check the TV screen and try again.');
       this.transport?.leave();
@@ -521,6 +609,9 @@ class PhoneClientApp {
       else if (evt.sfx === 'dash' && evt.playerId === this.playerId) this.sound.playDash();
       else if (evt.sfx === 'hit' && (evt.victimId === this.playerId || evt.attackerId === this.playerId)) {
         this.sound.playHit(Boolean(evt.hitShield), 1);
+        if (evt.victimId === this.playerId && this.gamepad && this.padInput) {
+          this.gamepad.rumble(0.55, 0.6, 120);
+        }
       }
     } else if (evt.type === 'matchEnd' && evt.result) {
       this.showMatchEnd(evt.result, evt.potgAttacker);
@@ -898,18 +989,52 @@ class PhoneClientApp {
     const dt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
+    if (this.state === 'lobby' && this.gamepad && this.gamepad.padCount > 0 && document.hasFocus()) {
+      const gp = this.gamepad.poll();
+      this.padInput = gp;
+      if (gp) {
+        if (this.dom.phonePadBadge.classList.contains('hidden')) {
+          this.dom.phonePadBadge.textContent = this.gamepad.isDualSense ? '🎮 PS5' : '🎮 PAD';
+          this.dom.phonePadBadge.classList.remove('hidden');
+          this.dom.phonePadStatus.classList.remove('hidden');
+          this.dom.phonePadStatus.classList.add('connected');
+        }
+        if (gp.justPressed.cross) {
+          this.dom.readyBtn.click();
+        }
+      }
+    }
+
     if (this.state === 'playing') {
       // Optional gamepad polling (only active if a controller connected)
       this.padInput = this.gamepad ? this.gamepad.poll() : null;
+      if (this.padInput) {
+        if (this.dom.phonePadBadge.classList.contains('hidden')) {
+          this.dom.phonePadBadge.textContent = this.gamepad.isDualSense ? '🎮 PS5' : '🎮 PAD';
+          this.dom.phonePadBadge.classList.remove('hidden');
+        }
+        const anyPad = Math.hypot(this.padInput.moveX, this.padInput.moveY) > 0.1
+          || this.padInput.aimMag > 0.1
+          || Object.values(this.padInput.state).some(Boolean);
+        if (anyPad) this.gamepad.usingGamepadAim = true;
+      }
       if (this.padInput && this.player && this.player.alive) {
         const jp = this.padInput.justPressed;
         if (jp.triangle) this.switchPlayerWeapon((this.localWeaponSlot + 1) % BLASTERS.length);
+        else if (jp.l1) this.switchPlayerWeapon((this.localWeaponSlot + BLASTERS.length - 1) % BLASTERS.length);
+        else if (jp.dpadUp) this.switchPlayerWeapon(0);
+        else if (jp.dpadRight) this.switchPlayerWeapon(1);
+        else if (jp.dpadDown) this.switchPlayerWeapon(2);
+        else if (jp.dpadLeft) this.switchPlayerWeapon(3);
         if (jp.square) this.requestReload();
         if (jp.circle || jp.r1) this.triggerDash();
         if (jp.l2) {
           this.throwDartBomb(this.player, this.player.x + Math.cos(this.aimAngleLocal) * 280, this.player.y + Math.sin(this.aimAngleLocal) * 280);
         }
-        if (jp.r2) this.tryPlayerShoot();
+        if (jp.r2) {
+          this.tryPlayerShoot();
+          this.gamepad.rumble(0.18, 0.32, 55);
+        }
       }
 
       // Compute local aim angle immediately so character turns responsively at 60fps
@@ -924,7 +1049,18 @@ class PhoneClientApp {
             this.aimAngleLocal = this.player.angle;
           }
         } else if (this.padInput && this.padInput.aimMag > 0.18) {
-          this.aimAngleLocal = Math.atan2(this.padInput.aimY, this.padInput.aimX);
+          const targetAng = Math.atan2(this.padInput.aimY, this.padInput.aimX);
+          let da = targetAng - this.aimAngleLocal;
+          while (da > Math.PI) da -= Math.PI * 2;
+          while (da < -Math.PI) da += Math.PI * 2;
+          const turn = 18 * dt;
+          this.aimAngleLocal += Math.abs(da) < turn ? da : Math.sign(da) * turn;
+          this.gamepad.aimOffsetX = Math.cos(this.aimAngleLocal) * 190;
+          this.gamepad.aimOffsetY = Math.sin(this.aimAngleLocal) * 190;
+        } else if (this.gamepad && this.gamepad.usingGamepadAim) {
+          // Keep facing last gamepad aim direction when right stick returns to center
+          this.gamepad.aimOffsetX = Math.cos(this.aimAngleLocal) * 190;
+          this.gamepad.aimOffsetY = Math.sin(this.aimAngleLocal) * 190;
         } else {
           const w = this.screenToWorld(this.mouseScreenX, this.mouseScreenY);
           this.aimAngleLocal = Math.atan2(w.y - this.player.y, w.x - this.player.x);

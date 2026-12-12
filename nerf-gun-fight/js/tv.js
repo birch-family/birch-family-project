@@ -12,6 +12,7 @@ import {
   packWorldSnapshot,
 } from './net-protocol.js';
 import { createHostTransport } from './net-transport.js';
+import { NetDebugLog } from './net-debug.js';
 import { HostSimulation } from './host-sim.js';
 import {
   computeDirectorCamera,
@@ -76,7 +77,13 @@ class TvHostApp {
       podiumRows: document.getElementById('podiumRows'),
       rewatchPotgBtn: document.getElementById('rewatchPotgBtn'),
       dbUrlInput: document.getElementById('dbUrlInput'),
+      debugModal: document.getElementById('debugModal'),
+      debugLogBox: document.getElementById('debugLogBox'),
+      debugMetaLine: document.getElementById('debugMetaLine'),
     };
+
+    this.debugLog = new NetDebugLog('tv-host');
+    window.NERF.debugLog = this.debugLog;
 
     const params = new URLSearchParams(location.search);
     this.roomCode = normalizeRoomCode(params.get('room') || '') || generateRoomCode();
@@ -158,6 +165,7 @@ class TvHostApp {
       roomCode: this.roomCode,
       dbUrl: this.dbUrl,
       hostId: this.hostId,
+      log: this.debugLog,
       onPlayersChange: (list) => {
         this.joinedPlayers = list;
         this.renderRoster();
@@ -212,13 +220,19 @@ class TvHostApp {
   }
 
   publishLobbyMeta() {
-    this.transport?.publishMeta({
+    if (!this.transport) return Promise.resolve();
+    return this.transport.publishMeta({
       mode: this.selectedMode,
       map: this.selectedMap,
       diff: this.selectedDiff,
       fillBots: this.fillBots,
       phase: this.phase,
-    }).catch(() => {});
+    }).catch((err) => {
+      this.debugLog.err('meta-fail', err.message || String(err));
+      if (String(err.message || '').includes('401')) {
+        this.updateNetStatus('denied');
+      }
+    });
   }
 
   bindUI() {
@@ -312,6 +326,47 @@ class TvHostApp {
       this.dbUrl = saveOverrideDbUrl(this.dom.dbUrlInput.value);
       this.dom.dbSetupModal.classList.add('hidden');
       this.connectTransport();
+    });
+
+    const renderDebugModal = () => {
+      this.dom.debugMetaLine.textContent = `Room ${this.roomCode} • ${this.transport?.mode || 'demo'} • ${this.joinedPlayers.length} joined • phase=${this.phase}`;
+      this.dom.debugLogBox.replaceChildren();
+      this.debugLog.entries.forEach((e) => {
+        const div = document.createElement('div');
+        if (e.level === 'warn') div.className = 'debug-line-warn';
+        else if (e.level === 'err') div.className = 'debug-line-err';
+        const sec = (e.relMs / 1000).toFixed(2).padStart(6, ' ');
+        div.textContent = `[+${sec}s] ${e.tag}${e.detail ? `: ${e.detail}` : ''}`;
+        this.dom.debugLogBox.append(div);
+      });
+      this.dom.debugLogBox.scrollTop = this.dom.debugLogBox.scrollHeight;
+    };
+    const openDebug = () => {
+      renderDebugModal();
+      this.dom.debugModal.classList.remove('hidden');
+    };
+    document.getElementById('tvDebugBtn').addEventListener('click', openDebug);
+    document.getElementById('tvHudDebugBtn').addEventListener('click', openDebug);
+    document.getElementById('closeDebugBtn').addEventListener('click', () => {
+      this.dom.debugModal.classList.add('hidden');
+    });
+    document.getElementById('copyDebugBtn').addEventListener('click', async (e) => {
+      const text = this.debugLog.formatText({
+        room: this.roomCode,
+        mode: this.transport?.mode,
+        dbUrl: this.dbUrl || '(demo)',
+        players: this.joinedPlayers.map((p) => `${p.name}(${p.link},ready=${Boolean(p.ready)})`).join(', '),
+      });
+      try {
+        await navigator.clipboard.writeText(text);
+        e.currentTarget.textContent = '✓ COPIED!';
+        setTimeout(() => { e.currentTarget.textContent = '📋 COPY LOG'; }, 1500);
+      } catch {
+        e.currentTarget.textContent = 'SELECT & COPY ABOVE';
+      }
+    });
+    this.debugLog.subscribe(() => {
+      if (!this.dom.debugModal.classList.contains('hidden')) renderDebugModal();
     });
   }
 
@@ -432,6 +487,11 @@ class TvHostApp {
       humans: this.joinedPlayers,
     });
 
+    this.debugLog.info(
+      'match-start',
+      `mode=${this.selectedMode} map=${this.selectedMap} humans=${this.joinedPlayers.length} [${this.joinedPlayers.map((p) => p.name).join(', ')}]`
+    );
+
     this.phase = 'playing';
     this.cam = computeDirectorCamera({
       fighters: this.sim.fighters,
@@ -442,11 +502,12 @@ class TvHostApp {
       cameraMode: this.cameraMode,
     });
 
-    this.publishLobbyMeta();
-    this.transport?.broadcastEvent({
-      type: 'matchStart',
-      mode: this.selectedMode,
-      map: this.selectedMap,
+    this.publishLobbyMeta().then(() => {
+      this.transport?.broadcastEvent({
+        type: 'matchStart',
+        mode: this.selectedMode,
+        map: this.selectedMap,
+      });
     });
 
     this.showBanner(
@@ -744,7 +805,7 @@ class TvHostApp {
     const dt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
-    if (this.menuNav && this.phase !== 'playing') {
+    if (this.menuNav && this.phase !== 'playing' && document.hasFocus()) {
       this.menuNav.step(now);
     }
 

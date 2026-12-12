@@ -46,6 +46,7 @@
           <button type="button" id="camModeBtn" class="broadcast-btn" title="Switch broadcast camera">🎬 AUTO CAM</button>
           <button type="button" id="voiceBtn" class="broadcast-btn" aria-label="Toggle announcer voice">🎙️ VOICE ON</button>
           <button type="button" id="tvMuteBtn" class="icon-btn" aria-label="Toggle sound effects">🔊</button>
+          <button type="button" id="tvHudDebugBtn" class="mini-btn" aria-label="Open debug log">🐛</button>
           <button type="button" id="tvEndBtn" class="broadcast-btn" aria-label="Return to lobby">LOBBY</button>
         </div>
       </div>
@@ -103,6 +104,7 @@
           </div>
           <div class="tv-status-group">
             <span id="netStatusPill" class="net-pill demo">Connecting…</span>
+            <button type="button" id="tvDebugBtn" class="mini-btn" title="Open connection debug log">🐛 Log</button>
             <button type="button" id="setupDbBtn" class="mini-btn" title="Configure Firebase RTDB URL">⚙️ Firebase</button>
           </div>
         </div>
@@ -234,6 +236,19 @@
         <div class="stack-btns">
           <button type="button" id="saveDbBtn" class="primary-btn">SAVE &amp; RECONNECT</button>
           <button type="button" id="closeDbModalBtn" class="secondary-btn">CANCEL</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Network Debug Log Modal -->
+    <div id="debugModal" class="overlay hidden">
+      <div class="menu-panel" style="max-width:680px;text-align:center;">
+        <h2>CONNECTION DEBUG LOG</h2>
+        <p class="subtitle" id="debugMetaLine">Room &amp; transport diagnostics</p>
+        <div id="debugLogBox" class="debug-log-box"></div>
+        <div class="tv-qr-actions" style="margin-top:14px;">
+          <button type="button" id="copyDebugBtn" class="primary-btn">📋 COPY LOG</button>
+          <button type="button" id="closeDebugBtn" class="secondary-btn">CLOSE</button>
         </div>
       </div>
     </div>

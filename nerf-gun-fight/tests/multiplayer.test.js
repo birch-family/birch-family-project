@@ -11,6 +11,8 @@ import {
   sanitizeInputPacket,
 } from '../js/net-protocol.js';
 import { normalizeDbUrl } from '../js/net-config.js';
+import { NetDebugLog } from '../js/net-debug.js';
+import { applyTreeMutation } from '../js/net-transport.js';
 import {
   computeDirectorCamera,
   ReplayRingBuffer,
@@ -224,4 +226,31 @@ test('KeyPlayTracker detects Double Tag, Mega Snipe, Dart Bomb, and selects Play
   const potg = tracker.finalizePlayOfTheGame(buf, 'BLUE WINS');
   assert.ok(potg);
   assert.equal(potg.badge, 'DOUBLE TAG');
+});
+
+test('applyTreeMutation handles nested Firebase SSE put, patch, and delete cleanly', () => {
+  let tree = applyTreeMutation(null, '/', { players: { p1: { name: 'Alex', ready: false } } }, false);
+  tree = applyTreeMutation(tree, '/players/p1', { ready: true }, true);
+  assert.equal(tree.players.p1.name, 'Alex');
+  assert.equal(tree.players.p1.ready, true);
+
+  tree = applyTreeMutation(tree, '/players/p2', { name: 'Sam', ready: false }, false);
+  assert.equal(Object.keys(tree.players).length, 2);
+
+  tree = applyTreeMutation(tree, '/players/p1', null, false);
+  assert.equal(tree.players.p1, undefined);
+  assert.equal(tree.players.p2.name, 'Sam');
+});
+
+test('NetDebugLog keeps bounded ring entries and formats copyable diagnostics', () => {
+  const log = new NetDebugLog('tv-host', 3);
+  log.info('a', 'one');
+  log.warn('b', 'two');
+  log.err('c', 'three');
+  log.info('d', 'four');
+  assert.equal(log.entries.length, 3);
+  assert.equal(log.entries[0].tag, 'b');
+  const text = log.formatText({ room: 'ABCD' });
+  assert.match(text, /room: ABCD/);
+  assert.match(text, /\[ERR\] c — three/);
 });
