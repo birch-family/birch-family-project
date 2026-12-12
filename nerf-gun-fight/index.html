@@ -18,6 +18,7 @@
     }
   </script>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="party.css" />
 </head>
 <body>
   <div id="app">
@@ -26,19 +27,22 @@
     <!-- In-Game HUD -->
     <div id="hud" class="hidden">
       <div class="hud-top">
-        <div class="hud-card score-board">
-          <div class="team-score blue">
-            <span class="team-label" id="blueLabel">BLUE SQUAD</span>
-            <span class="score-val" id="blueScore">0</span>
+        <div class="score-stack">
+          <div class="hud-card score-board">
+            <div class="team-score blue">
+              <span class="team-label" id="blueLabel">BLUE SQUAD</span>
+              <span class="score-val" id="blueScore">0</span>
+            </div>
+            <div class="match-center">
+              <div class="mode-badge" id="hudModeBadge">SQUAD 3v3</div>
+              <div class="timer-val" id="hudTimer">02:00</div>
+            </div>
+            <div class="team-score orange">
+              <span class="score-val" id="orangeScore">0</span>
+              <span class="team-label" id="orangeLabel">ORANGE SQUAD</span>
+            </div>
           </div>
-          <div class="match-center">
-            <div class="mode-badge" id="hudModeBadge">SQUAD 3v3</div>
-            <div class="timer-val" id="hudTimer">02:00</div>
-          </div>
-          <div class="team-score orange">
-            <span class="score-val" id="orangeScore">0</span>
-            <span class="team-label" id="orangeLabel">ORANGE SQUAD</span>
-          </div>
+          <div id="zoneBar" class="zone-bar hidden" aria-label="Control Zones"></div>
         </div>
 
         <div class="hud-actions">
@@ -116,13 +120,31 @@
           <p class="subtitle">Load up, dive behind couch cushions, scavenge floor darts, and tag the rival squad!</p>
         </div>
 
+        <div class="party-strip" aria-label="TV Party Multiplayer">
+          <div class="party-strip-copy">
+            <strong>📺 LIVING-ROOM MULTIPLAYER (TV + PHONES)</strong>
+            <span>Host a QR lobby on the TV with Announcer Cam &amp; Instant Replays while players control on phones.</span>
+          </div>
+          <div class="party-strip-actions">
+            <a id="hostPartyBtn" class="party-btn host" href="tv.html">📺 HOST TV PARTY</a>
+            <div class="party-join-inline">
+              <input id="quickJoinCode" class="party-code-input" type="text" maxlength="4" placeholder="CODE" aria-label="4-letter room code" />
+              <button type="button" id="quickJoinBtn" class="party-btn">📱 JOIN</button>
+            </div>
+          </div>
+        </div>
+
         <div class="config-grid">
           <div class="config-section">
             <label class="section-label">GAME MODE</label>
-            <div class="option-pills" id="modeOptions">
+            <div class="option-pills four-col" id="modeOptions">
               <button class="pill active" data-mode="squad">
                 <strong>Squad 3v3</strong>
                 <span>First to 15 Tags</span>
+              </button>
+              <button class="pill" data-mode="zones">
+                <strong>Zone Control</strong>
+                <span>Hold A • B • C to 200 Pts</span>
               </button>
               <button class="pill" data-mode="ffa">
                 <strong>Free-For-All</strong>
@@ -227,6 +249,7 @@
   </div>
 
   <script type="module" src="../shared/gamepad-nav.js"></script>
+  <script type="module" src="js/zones-bridge.js"></script>
   <script src="js/constants.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/gamepad.js"></script>

@@ -26,8 +26,8 @@
       this.blueScore = 0;
       this.orangeScore = 0;
 
-      this.camX = 960;
-      this.camY = 660;
+      this.camX = window.NERF.CONSTANTS.WORLD_W / 2;
+      this.camY = window.NERF.CONSTANTS.WORLD_H / 2;
       this.shake = 0;
 
       this.keys = {};
@@ -39,6 +39,10 @@
       this.diffConfig = null;
       this.obstacles = [];
       this.forts = [];
+      this.zones = [];
+      this.tripleCapTeam = null;
+      this.zoneBarEl = document.getElementById('zoneBar');
+      this.zonePillEls = [];
       this.fighters = [];
       this.player = null;
       this.darts = [];
@@ -54,6 +58,7 @@
       this.bindInput();
       this.initMenuNav();
       if (window.NERF.TouchControls) this.touch = new window.NERF.TouchControls(this);
+      this._needsIdleRender = true;
 
       this.lastTime = performance.now();
       requestAnimationFrame((t) => this.loop(t));
@@ -116,6 +121,22 @@
         const muted = this.sound.toggleMute();
         document.getElementById('muteBtn').textContent = muted ? '🔇' : '🔊';
       });
+
+      const quickJoinBtn = document.getElementById('quickJoinBtn');
+      const quickJoinCode = document.getElementById('quickJoinCode');
+      if (quickJoinBtn && quickJoinCode) {
+        const goJoin = () => {
+          const code = quickJoinCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+          location.href = code ? `play.html?room=${encodeURIComponent(code)}` : 'play.html';
+        };
+        quickJoinCode.addEventListener('input', () => {
+          quickJoinCode.value = quickJoinCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+        });
+        quickJoinCode.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') goJoin();
+        });
+        quickJoinBtn.addEventListener('click', goJoin);
+      }
     }
 
     bindInput() {
@@ -221,6 +242,7 @@
       this.canvas.style.width = `${cssW}px`;
       this.canvas.style.height = `${cssH}px`;
       this.view = { dpr, cssW, cssH, zoom, w: cssW / zoom, h: cssH / zoom };
+      this._needsIdleRender = true;
     }
 
     screenToWorld(sx, sy) {
@@ -292,7 +314,7 @@
         getItems: () => {
           if (this.state === 'menu') {
             return Array.from(
-              document.querySelectorAll('#startScreen .hub-back-link, #startScreen .pill, #startScreen #startBtn')
+              document.querySelectorAll('#startScreen .hub-back-link, #startScreen #hostPartyBtn, #startScreen #quickJoinBtn, #startScreen .pill, #startScreen #startBtn')
             );
           }
           if (this.state === 'paused') {
@@ -384,6 +406,11 @@
         maxHp: ob.hp,
       }));
       this.forts = (this.mapConfig.forts || []).map((ft) => ({ ...ft, roofAlpha: 0.92 }));
+      this.zones = this.selectedMode === 'zones' && window.NERF.ZONES
+        ? window.NERF.ZONES.createZones(this.mapConfig.zones || [])
+        : [];
+      this.tripleCapTeam = null;
+      this.buildZoneBarUI();
 
       this.fighters = [];
       this.darts = [];
@@ -398,13 +425,19 @@
       this.orangeScore = 0;
       this.waveNumber = 1;
       this.waveTransitionTimer = 0;
-      this.matchTimer = this.selectedMode === 'waves' ? 0 : 120;
-      this.scoreLimit = this.selectedMode === 'squad' ? 15 : this.selectedMode === 'ffa' ? 10 : 999;
+      this.matchTimer = this.selectedMode === 'waves' ? 0 : this.selectedMode === 'zones' ? 180 : 120;
+      this.scoreLimit = this.selectedMode === 'zones'
+        ? 200
+        : this.selectedMode === 'squad'
+          ? 15
+          : this.selectedMode === 'ffa'
+            ? 10
+            : 999;
       this.pickupSpawnTimer = 2.5;
 
       const shuffledNames = [...AI_NAMES].sort(() => Math.random() - 0.5);
 
-      if (this.selectedMode === 'squad') {
+      if (this.selectedMode === 'squad' || this.selectedMode === 'zones') {
         this.player = new Fighter({
           id: 'player',
           name: 'YOU',
@@ -472,14 +505,15 @@
         }
       } else {
         // Wave Defense
+        const { WORLD_W, WORLD_H } = window.NERF.CONSTANTS;
         this.player = new Fighter({
           id: 'player',
           name: 'YOU',
           isPlayer: true,
           team: 'blue',
           color: '#0095ff',
-          x: 960,
-          y: 660,
+          x: WORLD_W / 2,
+          y: WORLD_H / 2,
           maxHp: 120,
           maxShield: 60,
         });
@@ -507,7 +541,35 @@
         this.gamepad.usingGamepadAim = true;
       }
       this.syncCursorAndPadUI();
-      this.showBanner(this.selectedMode === 'waves' ? 'WAVE 1 — DEFEND THE FORT!' : 'BLITZ! TAG THE RIVALS!');
+      this.showBanner(
+        this.selectedMode === 'waves'
+          ? 'WAVE 1 — DEFEND THE FORT!'
+          : this.selectedMode === 'zones'
+            ? 'ZONE CONTROL — CAPTURE A, B & C!'
+            : 'BLITZ! TAG THE RIVALS!'
+      );
+    }
+
+    buildZoneBarUI() {
+      if (!this.zoneBarEl) return;
+      this.zoneBarEl.replaceChildren();
+      this.zonePillEls = [];
+      if (this.selectedMode !== 'zones' || !this.zones.length) {
+        this.zoneBarEl.classList.add('hidden');
+        return;
+      }
+      this.zoneBarEl.classList.remove('hidden');
+      this.zones.forEach((z) => {
+        const pill = document.createElement('div');
+        pill.className = 'zone-pill';
+        const lbl = document.createElement('span');
+        lbl.textContent = z.id;
+        const sub = document.createElement('small');
+        sub.textContent = '';
+        pill.append(lbl, sub);
+        this.zoneBarEl.append(pill);
+        this.zonePillEls.push({ pill, sub });
+      });
     }
 
     spawnWave(waveNum) {
@@ -1093,10 +1155,14 @@
       let title = '';
       let sub = '';
 
-      if (this.selectedMode === 'squad') {
-        won = this.blueScore >= this.orangeScore;
+      if (this.selectedMode === 'squad' || this.selectedMode === 'zones') {
+        const bVal = Math.floor(this.blueScore);
+        const oVal = Math.floor(this.orangeScore);
+        won = bVal >= oVal;
         title = won ? 'BLUE SQUAD VICTORY!' : 'ORANGE SQUAD WINS!';
-        sub = `Final Score: ${this.blueScore} — ${this.orangeScore}`;
+        sub = this.selectedMode === 'zones'
+          ? `Zone Points: ${bVal} — ${oVal}`
+          : `Final Score: ${bVal} — ${oVal}`;
       } else if (this.selectedMode === 'ffa') {
         const sorted = [...this.fighters].sort((a, b) => b.tags - a.tags);
         const winner = sorted[0];
@@ -1141,8 +1207,11 @@
 
       if (this.state === 'playing') {
         this.update(dt);
+        this.renderer.render(this);
+      } else if (this._needsIdleRender) {
+        this._needsIdleRender = false;
+        this.renderer.render(this);
       }
-      this.renderer.render(this);
       requestAnimationFrame((t) => this.loop(t));
     }
 
@@ -1174,6 +1243,47 @@
         this.matchTimer -= dt;
         if (this.matchTimer <= 0) {
           this.matchTimer = 0;
+          this.endMatch();
+          return;
+        }
+      }
+
+      // Zone Control capture & hold-time point accumulation
+      if (this.selectedMode === 'zones' && this.zones.length && window.NERF.ZONES) {
+        const zr = window.NERF.ZONES.stepZones(this.zones, this.fighters, dt);
+        this.blueScore = Math.min(this.scoreLimit, this.blueScore + zr.blueDelta);
+        this.orangeScore = Math.min(this.scoreLimit, this.orangeScore + zr.orangeDelta);
+
+        for (let e = 0; e < zr.events.length; e += 1) {
+          const ev = zr.events[e];
+          if (ev.type === 'captured') {
+            const teamName = ev.team === 'blue' ? 'BLUE SQUAD' : 'ORANGE SQUAD';
+            this.spawnBurst(ev.x, ev.y, ev.team === 'blue' ? '#0095ff' : '#ff6b00', 20, 220);
+            this.addFloatingText(ev.x, ev.y - 36, `ZONE ${ev.zoneId} CAPTURED!`, ev.team === 'blue' ? '#38bdf8' : '#fb923c');
+            this.addTagFeed(`${teamName} captured Zone ${ev.zoneId}!`);
+            this.sound.playPickup();
+          } else if (ev.type === 'neutralized') {
+            this.addTagFeed(`Zone ${ev.zoneId} neutralized!`);
+          } else if (ev.type === 'fortified') {
+            this.addFloatingText(ev.x, ev.y - 36, `ZONE ${ev.zoneId} 2× FORTIFIED!`, '#facc15');
+            this.addTagFeed(`Zone ${ev.zoneId} reached 2× Fortified points!`);
+          }
+        }
+
+        const tripleTeam = zr.blueOwnedCount === this.zones.length
+          ? 'blue'
+          : zr.orangeOwnedCount === this.zones.length
+            ? 'orange'
+            : null;
+        if (tripleTeam && tripleTeam !== this.tripleCapTeam) {
+          this.tripleCapTeam = tripleTeam;
+          this.showBanner(`${tripleTeam === 'blue' ? 'BLUE' : 'ORANGE'} TRIPLE CAP — +1 PT/S BONUS!`);
+          this.sound.playKeyPlay?.();
+        } else if (!tripleTeam) {
+          this.tripleCapTeam = null;
+        }
+
+        if (this.blueScore >= this.scoreLimit || this.orangeScore >= this.scoreLimit) {
           this.endMatch();
           return;
         }
@@ -1482,6 +1592,19 @@
         document.getElementById('hudModeBadge').textContent = `SQUAD 3v3 • FIRST TO ${this.scoreLimit}`;
         document.getElementById('blueScore').textContent = this.blueScore;
         document.getElementById('orangeScore').textContent = this.orangeScore;
+      } else if (this.selectedMode === 'zones') {
+        document.getElementById('blueLabel').textContent = 'BLUE PTS';
+        document.getElementById('orangeLabel').textContent = 'ORANGE PTS';
+        document.getElementById('hudModeBadge').textContent = `ZONE CONTROL • TO ${this.scoreLimit}`;
+        document.getElementById('blueScore').textContent = Math.floor(this.blueScore);
+        document.getElementById('orangeScore').textContent = Math.floor(this.orangeScore);
+        for (let i = 0; i < this.zones.length; i += 1) {
+          const z = this.zones[i];
+          const ref = this.zonePillEls[i];
+          if (!ref) continue;
+          ref.pill.className = `zone-pill${z.contested ? ' contested' : z.owner ? ` ${z.owner}` : ''}`;
+          ref.sub.textContent = z.contested ? '!' : z.holdTier >= 3 ? '2×' : z.holdTier === 2 ? '1.5×' : '';
+        }
       } else if (this.selectedMode === 'ffa') {
         const leader = Math.max(...this.fighters.map((f) => f.tags));
         document.getElementById('blueLabel').textContent = 'YOUR TAGS';

@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon-180.png" />
+  <title>FOAM BLITZ TV — Party Lobby &amp; Announcer Mode</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="party.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- TV Live Broadcast HUD -->
+    <div id="tvHud" class="hidden">
+      <div class="tv-hud-top">
+        <div class="live-bug">
+          <span class="live-dot"></span>
+          <span class="live-label">ANNOUNCER</span>
+          <span class="live-room-chip" id="hudRoomCode">----</span>
+        </div>
+
+        <div class="score-stack">
+          <div class="hud-card score-board">
+            <div class="team-score blue">
+              <span class="team-label" id="tvBlueLabel">BLUE SQUAD</span>
+              <span class="score-val" id="tvBlueScore">0</span>
+            </div>
+            <div class="match-center">
+              <div class="mode-badge" id="tvModeBadge">SQUAD 3v3</div>
+              <div class="timer-val" id="tvTimer">02:30</div>
+            </div>
+            <div class="team-score orange">
+              <span class="score-val" id="tvOrangeScore">0</span>
+              <span class="team-label" id="tvOrangeLabel">ORANGE SQUAD</span>
+            </div>
+          </div>
+          <div id="tvZoneBar" class="zone-bar hidden" aria-label="Control Zones"></div>
+        </div>
+
+        <div class="tv-hud-controls">
+          <button type="button" id="camModeBtn" class="broadcast-btn" title="Switch broadcast camera">🎬 AUTO CAM</button>
+          <button type="button" id="voiceBtn" class="broadcast-btn" aria-label="Toggle announcer voice">🎙️ VOICE ON</button>
+          <button type="button" id="tvMuteBtn" class="icon-btn" aria-label="Toggle sound effects">🔊</button>
+          <button type="button" id="tvEndBtn" class="broadcast-btn" aria-label="Return to lobby">LOBBY</button>
+        </div>
+      </div>
+
+      <div id="tvTagFeed" class="tag-feed"></div>
+      <div id="tvBanner" class="banner hidden"></div>
+
+      <!-- Live Picture-in-Picture Instant Replay Card -->
+      <div id="pipReplay" class="pip-replay hidden" aria-live="polite">
+        <div class="pip-header">
+          <span>↺ INSTANT REPLAY • 0.45×</span>
+          <span id="pipBadge">KEY PLAY</span>
+        </div>
+        <div class="pip-canvas-wrap">
+          <canvas id="pipCanvas"></canvas>
+        </div>
+        <div class="pip-footer" id="pipCaption">Foam Blitz Highlight</div>
+        <div class="pip-progress-track">
+          <div class="pip-progress-fill" id="pipProgress"></div>
+        </div>
+      </div>
+
+      <div class="tv-hud-bottom">
+        <div id="tvChyron" class="chyron hidden">
+          <span class="chyron-badge" id="chyronBadge">LIVE CALL</span>
+          <span class="chyron-text" id="chyronText">Welcome to Foam Blitz!</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Full-Screen Play of the Game Chrome -->
+    <div id="potgChrome" class="potg-chrome hidden">
+      <div class="potg-bar">
+        <div class="potg-title-group">
+          <span class="potg-kicker" id="potgBadge">🏆 PLAY OF THE GAME</span>
+          <span class="potg-headline" id="potgHeadline">ARENA HIGHLIGHT</span>
+        </div>
+        <span class="net-pill warn">0.4× SLOW-MO REPLAY</span>
+      </div>
+      <div class="potg-bar bottom">
+        <div class="pip-progress-track" style="flex:1;height:8px;border-radius:999px;overflow:hidden;">
+          <div class="pip-progress-fill" id="potgProgress"></div>
+        </div>
+        <button type="button" id="potgSkipBtn" class="secondary-btn">SKIP TO PODIUM →</button>
+      </div>
+    </div>
+
+    <!-- TV Lobby Overlay -->
+    <div id="tvLobby" class="overlay">
+      <div class="tv-lobby-panel">
+        <div class="tv-lobby-top">
+          <div class="tv-brand">
+            <a class="hub-back-link" href="index.html">&larr; Solo / Menu</a>
+            <h1>FOAM <span>BLITZ</span> TV</h1>
+          </div>
+          <div class="tv-status-group">
+            <span id="netStatusPill" class="net-pill demo">Connecting…</span>
+            <button type="button" id="setupDbBtn" class="mini-btn" title="Configure Firebase RTDB URL">⚙️ Firebase</button>
+          </div>
+        </div>
+
+        <div class="tv-lobby-grid">
+          <div class="tv-qr-card">
+            <div class="section-label" style="margin:0;">SCAN ON YOUR PHONE TO JOIN</div>
+            <div class="tv-qr-frame" id="qrMount"></div>
+            <div class="section-label" style="margin:0;">ROOM CODE</div>
+            <div class="room-code-display" id="lobbyRoomCode">----</div>
+            <div class="join-url-caption" id="joinUrlCaption"></div>
+            <div class="tv-qr-actions">
+              <button type="button" id="copyLinkBtn" class="mini-btn">📋 Copy Join Link</button>
+              <a id="openTestPhoneBtn" class="mini-btn" href="play.html" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;">📱 Open Phone Tab</a>
+            </div>
+          </div>
+
+          <div class="tv-config-col">
+            <div class="config-section">
+              <label class="section-label">GAME MODE</label>
+              <div class="option-pills four-col" id="tvModeOptions">
+                <button type="button" class="pill active" data-mode="squad">
+                  <strong>Squad 3v3</strong>
+                  <span>Teams • First to 15</span>
+                </button>
+                <button type="button" class="pill" data-mode="zones">
+                  <strong>Zone Control</strong>
+                  <span>Hold A • B • C to 200 Pts</span>
+                </button>
+                <button type="button" class="pill" data-mode="ffa">
+                  <strong>Free-For-All</strong>
+                  <span>Every Nerfer for Themselves</span>
+                </button>
+                <button type="button" class="pill" data-mode="waves">
+                  <strong>Co-op Waves</strong>
+                  <span>All Phones vs Bots + Bosses</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="config-section">
+              <label class="section-label">ARENA MAP</label>
+              <div class="option-pills" id="tvMapOptions">
+                <button type="button" class="pill active" data-map="livingroom">
+                  <strong>Cardboard Fort Lawn</strong>
+                  <span>3 Enterable Forts</span>
+                </button>
+                <button type="button" class="pill" data-map="backyard">
+                  <strong>Backyard Blitz</strong>
+                  <span>Clubhouses &amp; Dome</span>
+                </button>
+                <button type="button" class="pill" data-map="warehouse">
+                  <strong>Turf Compound</strong>
+                  <span>Bunkers &amp; Towers</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="config-section">
+              <label class="section-label">OPTIONS &amp; BOT DIFFICULTY</label>
+              <div class="tv-toggle-row">
+                <button type="button" id="fillBotsToggle" class="toggle-chip active">🤖 Fill Empty Slots with Bots: ON</button>
+                <button type="button" id="lobbyVoiceToggle" class="toggle-chip active">🎙️ Announcer Voice: ON</button>
+                <div class="option-pills compact" id="tvDiffOptions" style="min-width:240px;">
+                  <button type="button" class="pill" data-diff="casual">Casual</button>
+                  <button type="button" class="pill active" data-diff="normal">Standard</button>
+                  <button type="button" class="pill" data-diff="pro">Pro</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="roster-card">
+              <div class="roster-header">
+                <span class="section-label" style="margin:0;">JOINED PLAYERS (<span id="playerCount">0</span> / 6)</span>
+                <span class="tv-lobby-note" id="rosterHint">Scan QR or tap Open Phone Tab to test</span>
+              </div>
+              <div class="roster-list" id="rosterList">
+                <div class="roster-empty">Waiting for phones to scan the QR code… (You can also start an all-bot Exhibition match!)</div>
+              </div>
+            </div>
+
+            <div class="tv-lobby-footer">
+              <span class="tv-lobby-note">TV shows Announcer Cam + PiP Instant Replays • Phones get full-screen controls</span>
+              <button type="button" id="tvStartBtn" class="primary-btn">LAUNCH TV BATTLE</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TV Post-Match Podium Overlay -->
+    <div id="tvPodium" class="overlay hidden">
+      <div class="menu-panel" style="max-width:680px;text-align:center;">
+        <div class="result-badge" id="podiumBadge">MATCH COMPLETE</div>
+        <h2 id="podiumTitle" style="font-size:32px;font-weight:900;">BLUE SQUAD WINS!</h2>
+        <p id="podiumSubtitle" class="subtitle"></p>
+        <table class="standings-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Fighter</th>
+              <th>Tags</th>
+              <th>Tagged</th>
+              <th>Damage</th>
+            </tr>
+          </thead>
+          <tbody id="podiumRows"></tbody>
+        </table>
+        <div class="tv-qr-actions" style="margin-top:20px;">
+          <button type="button" id="rewatchPotgBtn" class="secondary-btn">🏆 REWATCH PLAY OF THE GAME</button>
+          <button type="button" id="tvPlayAgainBtn" class="primary-btn">PLAY AGAIN</button>
+          <button type="button" id="tvBackLobbyBtn" class="secondary-btn">BACK TO LOBBY</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Optional Firebase RTDB URL Setup Modal -->
+    <div id="dbSetupModal" class="overlay hidden">
+      <div class="menu-panel small">
+        <h2>FIREBASE REALTIME DATABASE</h2>
+        <p class="subtitle">Paste your Firebase RTDB root URL once (or set <code>DEFAULT_DB_URL</code> in <code>js/net-config.js</code> for zero-setup TV hosting).</p>
+        <div class="field-group" style="margin-top:16px;text-align:left;">
+          <label class="section-label" for="dbUrlInput">DATABASE URL</label>
+          <input id="dbUrlInput" class="setup-input" type="url" placeholder="https://your-project-default-rtdb.firebaseio.com" />
+        </div>
+        <p class="setup-note">
+          Make sure you pasted <code>nerf-gun-fight/firebase-rules.json</code> into your Firebase Console &rarr; Realtime Database &rarr; Rules tab. Leave blank to use Same-Browser Demo Mode.
+        </p>
+        <div class="stack-btns">
+          <button type="button" id="saveDbBtn" class="primary-btn">SAVE &amp; RECONNECT</button>
+          <button type="button" id="closeDbModalBtn" class="secondary-btn">CANCEL</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="../shared/gamepad-nav.js"></script>
+  <script type="module" src="js/zones-bridge.js"></script>
+  <script src="js/constants.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/entities.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/renderer.js"></script>
+  <script type="module" src="js/tv.js"></script>
+</body>
+</html>
