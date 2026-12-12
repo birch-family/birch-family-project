@@ -4,32 +4,44 @@ import { readFileSync } from 'node:fs';
 import { indexPack } from '../src/pack.js';
 import { createGame, reduce } from '../src/state.js';
 import { nextMove } from '../src/autopilot.js';
-import { tallySteps, verdictOf, showMs, rollMs, paceSpeed, MOMENT_MS } from '../src/showtime.js';
+import { tallySteps, verdictOf, showMs, rollMs, paceSpeed, stakesOf, MOMENT_MS } from '../src/showtime.js';
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
 
 const d20 = (value, extra = {}) => ({ kind: 'roll', purpose: 'to-hit', faces: [{ sides: 20, value }], kept: null, mod: 3, total: value + 3, natural: value === 20 ? 'max' : value === 1 ? 'min' : null, bonuses: [], ...extra });
 
-test('a to-hit roll counts up one step at a time: the die, the bonus, the total, whether it was enough', () => {
-  const steps = tallySteps(d20(12, { made: true, vs: 'Pretzel Goblin 1' }));
+test('a to-hit roll counts up one step at a time: the die, the bonus, the total, the number it needed', () => {
+  const steps = tallySteps(d20(12, { made: true, need: 14, vs: 'Pretzel Goblin 1' }));
   assert.deepEqual(steps.map((s) => s.key), ['natural', 'mod', 'total', 'target']);
   assert.deepEqual(steps.map((s) => s.value), [12, 15, 15, 15]);
   assert.equal(steps[1].text, '+3');
   assert.equal(steps[1].label, 'Attack bonus');
-  assert.equal(steps[3].label, 'To hit Pretzel Goblin 1');
+  assert.equal(steps[3].label, 'Needs 14 to hit Pretzel Goblin 1');
   assert.equal(steps[3].ok, true);
-  assert.equal(steps[3].text, 'Enough!');
-  // the monster's Evade never reaches the screen
+  assert.equal(steps[3].text, '15 ≥ 14 · Enough!');
 });
 
-test('a miss says so, and a penalty shows as a minus', () => {
-  const steps = tallySteps(d20(5, { mod: -2, total: 3, made: false, purpose: 'evade', vs: 'Pretzel Goblin 2' }));
+test('a miss says so with both numbers, and a penalty shows as a minus', () => {
+  const steps = tallySteps(d20(5, { mod: -2, total: 3, made: false, need: 11, purpose: 'evade', vs: 'Pretzel Goblin 2' }));
   assert.equal(steps[1].label, 'Penalty');
   assert.equal(steps[1].text, '−2');
-  assert.equal(steps.at(-1).label, 'To dodge Pretzel Goblin 2');
+  assert.equal(steps.at(-1).label, 'Needs 11 to dodge Pretzel Goblin 2');
   assert.equal(steps.at(-1).ok, false);
-  assert.equal(steps.at(-1).text, 'Not enough');
+  assert.equal(steps.at(-1).text, '3 < 11 · Not enough');
+});
+
+test('a natural 20 or 1 beats the numbers, and says so', () => {
+  assert.equal(tallySteps(d20(20, { made: true, need: 30 })).at(-1).text, 'Natural 20: it works anyway!');
+  assert.equal(tallySteps(d20(1, { mod: 15, total: 16, made: false, need: 12 })).at(-1).text, 'Natural 1: it fails anyway');
+});
+
+test('the phone’s own dice work the verdict out from the number it needs', () => {
+  assert.equal(tallySteps(d20(9, { need: 12 })).at(-1).text, '12 ≥ 12 · Enough!');
+  assert.equal(tallySteps({ kind: 'roll', purpose: 'check', faces: [{ sides: 20, value: 4 }], kept: null, mod: 1, total: 5, natural: null, need: 10 }).at(-1).label, 'Needs 10');
+  // nothing to measure against: no verdict line
+  assert.equal(tallySteps(d20(9)).at(-1).key, 'total');
+  assert.equal(stakesOf(d20(9, { name: 'Rosa', vs: 'Goblin', need: 14 })).text, 'Rosa attacks Goblin: 14 or more and it\'s a hit, then damage');
 });
 
 test('advantage shows both dice and the one that counts; help from others is its own step', () => {

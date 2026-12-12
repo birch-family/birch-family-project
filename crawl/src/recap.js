@@ -10,20 +10,12 @@ export const STORY_KINDS = new Set(['miss', 'evaded', 'damage', 'down', 'dead', 
 
 const isCrawler = (tid) => String(tid || '').startsWith('c:');
 
-/** How a mob looks to the players (they never see its numbers). */
-export function mobShape(pct) {
-  if (pct <= 0) return 'down';
-  if (pct <= 25) return 'nearly done';
-  if (pct <= 50) return 'badly hurt';
-  if (pct < 100) return 'scratched';
-  return 'untouched';
-}
-
-/** A d20 roll as the table saw it: "🎲 17 ✓", "🎲 21 ✓ (natural 20!)". No Difficulty: that stays hidden. */
+/** A d20 roll as the table saw it, with the number it needed: "🎲 17 vs 14 ✓", "🎲 12 vs 14 ✓ (natural 20!)". */
 export function d20Text(roll, ok) {
   if (!roll) return '';
   const nat = roll.natural === 'max' ? ' (natural 20!)' : roll.natural === 'min' ? ' (natural 1)' : '';
-  return `🎲 ${roll.total}${ok === undefined ? '' : ok ? ' ✓' : ' ✗'}${nat}`;
+  const vs = Number.isFinite(roll.need) ? ` vs ${roll.need}` : '';
+  return `🎲 ${roll.total}${vs}${ok === undefined ? '' : ok ? ' ✓' : ' ✗'}${nat}`;
 }
 
 /** The dice behind a hit: the to-hit roll or the target's Evade (or "took it"), then the damage roll. */
@@ -54,17 +46,14 @@ export function storyLines(story) {
   return out;
 }
 
-/** Health of everyone still in it: crawlers by number, mobs by how they look. */
+/** Health of everyone still in it, by number. */
 function standing(state, idx) {
   const enc = state.encounter;
   const party = Object.entries(state.crawlers).filter(([, c]) => !c.absent).map(([cid, c]) => {
     const def = idx.crawlers.get(cid);
     return c.hp > 0 ? `${def?.name ?? cid} ${c.hp}/${def?.health?.max ?? '?'}` : `${def?.name ?? cid} down`;
   });
-  const mobs = enc ? Object.values(enc.monsters).filter((m) => !m.down && !m.hidden).map((m) => {
-    const max = m.maxHp || 1;
-    return `${m.name} ${mobShape(Math.round((m.hp / max) * 100))}`;
-  }) : [];
+  const mobs = enc ? Object.values(enc.monsters).filter((m) => !m.down && !m.hidden).map((m) => `${m.name} ${Math.max(0, m.hp)}/${m.maxHp}`) : [];
   return { party, mobs };
 }
 

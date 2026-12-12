@@ -1093,3 +1093,11 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .play-main[data-busy='1'] .stage-tip { display: none; }
 .play-main[data-screen='play'] { min-height: calc(100vh - 210px); }
 .play-main[data-screen='play'] .onyou { flex: 1 0 auto; padding-bottom: 20px; }
+
+/* ---------- the number a roll needs (so the table can check the verdict) */
+.need { font-weight: 700; color: var(--ink); }
+.rp-need { margin: 2px 0 0; font-weight: 800; font-size: 1.15rem; color: var(--ink); }
+.rp-verdict { margin: 4px 0 0; font-family: var(--display); font-weight: 800; font-synthesis: none; font-size: 1.35rem; }
+.rp-verdict.ok, .need-vs.ok { color: var(--ok); }
+.rp-verdict.no, .need-vs.no { color: var(--warn); }
+.need-vs { font-weight: 800; }

@@ -82,7 +82,7 @@ const render = scheduler(() => {
         const el = h('div', { class: `opp${m.boss ? ' boss' : ''}${m.down ? ' down' : ''}${aims.length ? ' now' : ''}` },
           portrait(view.assetBase, m.portrait, m.name),
           h('h2', null, m.name),
-          m.down ? null : healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` }),
+          m.down ? null : healthBar({ hp: m.hp, max: m.maxHp, label: `${m.name} health` }),
           aims.length && !m.down ? h('div', { class: 'aims' }, aims.map((a) => h('div', null, `⚔️ ${a.attack} → ${a.target}`))) : null,
           m.description ? h('div', { class: 'desc' }, m.description) : null,
           m.effects.length ? h('div', { class: 'effects' }, m.effects.map((e) => h('span', { class: `pill tag-${e.kind}` }, `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}`))) : null,
