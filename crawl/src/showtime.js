@@ -43,9 +43,27 @@ export const MOMENT_MS = {
 const FIGHT_ROLLS = new Set(['to-hit', 'evade', 'damage', 'intervene']);
 const sign = (n) => (n >= 0 ? `+${n}` : `−${Math.abs(n)}`);
 
+/** The number a roll needs to reach (its Difficulty, or the Evade it's aiming at), or null. */
+export const needOf = (f) => (f.purpose !== 'damage' && f.purpose !== 'intervene' && Number.isFinite(f.need) ? f.need : null);
+
 /**
- * A roll's tally, one line at a time: the dice, then each bonus, then the total, then (in a
- * fight) what it needed. `value` is the running total after the step.
+ * Whether a roll was enough, or null if it isn't measured against anything: what the game said
+ * (`made`), else worked out from the number it needed (a natural 20 always makes it, a natural 1
+ * never does).
+ */
+export function madeOf(f, total = f.total) {
+  if (typeof f.made === 'boolean' && (f.purpose === 'to-hit' || f.purpose === 'evade' || needOf(f) !== null)) return f.made;
+  const need = needOf(f);
+  if (need === null || !Number.isFinite(total)) return null;
+  if (f.natural === 'max') return true;
+  if (f.natural === 'min') return false;
+  return total >= need;
+}
+
+/**
+ * A roll's tally, one line at a time: the dice, then each bonus, then the total, then what it
+ * needed and whether it got there (when it was measured against a number). `value` is the
+ * running total after the step.
  * @param {object} f a 'roll' fx
  * @returns {{ key: string, label: string, text: string, value: number, ok?: boolean, big?: boolean }[]}
  */
@@ -77,11 +95,20 @@ export function tallySteps(f) {
   const total = Number.isFinite(f.total) ? f.total : value;
   if (steps.length > 1 || total !== value) steps.push({ key: 'total', label: f.purpose === 'damage' ? 'Damage' : 'Total', text: String(total), value: total, big: true });
   else if (f.purpose === 'damage') steps[steps.length - 1] = { ...steps[steps.length - 1], label: 'Damage', big: true };
-  if (typeof f.made === 'boolean' && (f.purpose === 'to-hit' || f.purpose === 'evade')) {
-    const ok = f.made;
-    // the number it needed stays hidden (players never see a Difficulty or a monster's Evade)
-    const label = f.purpose === 'to-hit' ? `To hit${f.vs ? ` ${f.vs}` : ''}` : `To dodge${f.vs ? ` ${f.vs}` : ''}`;
-    steps.push({ key: 'target', label, text: ok ? 'Enough!' : 'Not enough', value: total, ok });
+  const target = madeOf(f, total);
+  if (target !== null) {
+    // the number it needed, so the table can check the verdict for itself
+    const need = needOf(f);
+    // short, to fit the tally's column: the line above it already says who it's aimed at
+    const label = need === null ? (f.purpose === 'to-hit' ? `To hit${f.vs ? ` ${f.vs}` : ''}` : f.purpose === 'evade' ? `To dodge${f.vs ? ` ${f.vs}` : ''}` : 'Needed') : `Needs ${need}`;
+    let text = target ? 'Enough!' : 'Not enough';
+    if (need !== null) {
+      const plain = total >= need;
+      // a natural 20 always works and a natural 1 never does, whatever the total says
+      if (plain !== target) text = target ? 'Natural 20 ✓' : 'Natural 1 ✗';
+      else text = `${total} ${plain ? '≥' : '<'} ${need} ${target ? '✓' : '✗'}`;
+    }
+    steps.push({ key: 'target', label, text, value: total, ok: target });
   }
   return steps;
 }
@@ -93,8 +120,11 @@ export function tallySteps(f) {
 export function stakesOf(f, name = () => '') {
   const target = f.vs || name(f.targetId) || '';
   const attacker = name(f.attackerId) || '';
-  if (f.purpose === 'to-hit') return { from: f.name, to: target, text: `${f.name} attacks ${target || 'the target'}: enough and it's a hit, then damage` };
-  if (f.purpose === 'evade') return { from: attacker || target, to: f.name, text: `${f.name} tries to dodge ${attacker || target || 'the attack'}: enough and it misses` };
+  const need = needOf(f);
+  const enough = need === null ? 'enough' : `${need} or more`;
+  if (f.purpose === 'to-hit') return { from: f.name, to: target, text: `${f.name} attacks ${target || 'the target'}: ${enough} and it's a hit, then damage` };
+  if (f.purpose === 'evade') return { from: attacker || target, to: f.name, text: `${f.name} tries to dodge ${attacker || target || 'the attack'}: ${enough} and it misses` };
+  if (f.purpose === 'check' && need !== null) return { from: f.name, to: '', text: `${f.name} needs ${need} or more` };
   if (f.purpose === 'damage') return { from: attacker || f.name, to: name(f.targetId), text: `How hard it hits ${name(f.targetId) || 'them'}: armor soaks some` };
   if (f.purpose === 'intervene') return { from: f.name, to: '', text: `${f.name} jumps in: this adds to their roll` };
   return { from: f.name, to: '', text: '' };

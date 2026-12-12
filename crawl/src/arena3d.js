@@ -21,6 +21,15 @@ import { CRAWLER_COLORS } from './boardview.js';
 
 const PITCH = 0.62; // radians the camera looks down
 const COIN_HOVER = 0.38; // how high a crawler's coin floats over its space
+const RING_SEGS = 64; // a coin's health ring, in steps
+// a monster's label over its head: its name, then its health bar with the numbers on it
+// (narrower than a space, so a row of mobs side by side keeps every label)
+const BAR_H = 0.17;
+const BAR_W = 0.62;
+const BAR_Y = 0.24;
+const TAG_H = 0.19;
+const TAG_Y = 0.46;
+const LABEL_H = 0.44; // the whole label, name and bar, for lifting one clear of another
 const FOV = 38;
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const easeOut = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - (1 - t) ** 3);
@@ -218,8 +227,8 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
 
   function hpBar(width) {
     const g = new THREE.Group();
-    const bg = new THREE.Mesh(new THREE.PlaneGeometry(width + 0.06, 0.16), new THREE.MeshBasicMaterial({ color: 0x0b0910, transparent: true, opacity: 0.85, depthTest: false }));
-    const fg = new THREE.PlaneGeometry(width, 0.1);
+    const bg = new THREE.Mesh(new THREE.PlaneGeometry(width + 0.06, BAR_H + 0.06), new THREE.MeshBasicMaterial({ color: 0x0b0910, transparent: true, opacity: 0.85, depthTest: false }));
+    const fg = new THREE.PlaneGeometry(width, BAR_H);
     fg.translate(width / 2, 0, 0);
     const fill = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({ color: 0x46d160, transparent: true, depthTest: false }));
     fill.position.set(-width / 2, 0, 0.001);
@@ -228,12 +237,47 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     g.add(bg, fill);
     return { g, fill };
   }
+  /**
+   * A crawler's health, as a ring around its coin: it moves with the coin, so it can't drift away
+   * from it or pile up over a crowd the way a floating bar does. Built once; health changes only
+   * how much of the ring is drawn.
+   */
+  function hpRing(r) {
+    const bg = new THREE.Mesh(new THREE.RingGeometry(r * 1.03, r * 1.34, RING_SEGS), new THREE.MeshBasicMaterial({ color: 0x0b0910, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }));
+    // starts at the top (away from the camera) and runs round; drawn after its dark backing
+    const fill = new THREE.Mesh(new THREE.RingGeometry(r * 1.07, r * 1.3, RING_SEGS, 1, Math.PI / 2, Math.PI * 2), new THREE.MeshBasicMaterial({ color: 0x46d160, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+    bg.renderOrder = 6;
+    fill.renderOrder = 7;
+    fill.position.z = 0.002;
+    const g = new THREE.Group();
+    g.add(bg, fill);
+    g.rotation.x = -Math.PI / 2;
+    return { g, fill };
+  }
   const HP_COLOR = new THREE.Color();
   function paintHp(u) {
     const p = Math.max(0, Math.min(1, u.hpShown));
-    u.bar.fill.scale.x = Math.max(0.0001, p);
     HP_COLOR.setHSL(0.33 * p, 0.8, 0.5);
-    u.bar.fill.material.color.copy(HP_COLOR);
+    if (u.ring) {
+      u.ring.fill.geometry.setDrawRange(0, Math.round(p * RING_SEGS) * 6);
+      u.ring.fill.material.color.copy(HP_COLOR);
+    }
+    if (u.bar) {
+      u.bar.fill.scale.x = Math.max(0.0001, p);
+      u.bar.fill.material.color.copy(HP_COLOR);
+    }
+  }
+  /** A monster's health in numbers ("7 / 12"), on its bar. Redrawn only when the numbers change. */
+  function paintNums(u, nums) {
+    if (!u.bar || !nums) return;
+    const text = `${nums.hp} / ${nums.max}`;
+    if (u.numsText === text) return;
+    u.numsText = text;
+    if (u.nums) { u.bar.g.remove(u.nums); u.nums.material.map.dispose(); u.nums.material.dispose(); }
+    u.nums = textSprite(text, { size: 44, color: '#ffffff', stroke: '#000000' });
+    u.nums.scale.set(BAR_H * 1.25 * u.nums.userData.aspect, BAR_H * 1.25, 1);
+    u.nums.position.z = 0.003;
+    u.bar.g.add(u.nums);
   }
 
   function makeUnit(t, info) {
@@ -300,12 +344,20 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
         for (const m of [faceMat, backMat]) { m.map.dispose(); m.map = coinFace(img, color, t.label); m.needsUpdate = true; }
       });
     }
-    u.bar = hpBar(Math.max(0.8, Math.min(1.6, u.height * 0.55)));
-    u.bar.g.position.y = u.height + 0.32;
-    u.obj.add(u.bar.g);
+    if (u.coin) {
+      // a coin wears its health as a ring, and shows its name only in the spotlight (the cards
+      // along the bottom name everyone)
+      u.ring = hpRing(u.coinR);
+      u.coin.add(u.ring.g);
+    } else {
+      u.bar = hpBar(t.boss ? BAR_W * 1.6 : BAR_W);
+      u.bar.g.position.y = u.height + BAR_Y;
+      u.obj.add(u.bar.g);
+      paintNums(u, info.nums);
+    }
     const tag = textSprite(t.kind === 'crawler' ? t.name.split(/\s+/)[0] : t.name, { size: 44, color: t.boss ? '#e5b3ff' : t.kind === 'monster' ? '#ffd7cf' : '#ffffff' });
-    tag.scale.set(0.24 * tag.userData.aspect, 0.24, 1);
-    tag.position.y = u.height + 0.6;
+    tag.scale.set(TAG_H * tag.userData.aspect, TAG_H, 1);
+    tag.position.y = u.height + (u.bar ? TAG_Y : 0.3);
     u.obj.add(tag);
     u.tag = tag;
     paintHp(u);
@@ -319,6 +371,11 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     u.obj.traverse((o) => { if (o.geometry && o !== u.puppet) o.geometry.dispose?.(); });
   }
 
+  /** A monster's health in numbers, from the view ({ hp, max }), or null. */
+  function numsOf(t) {
+    const m = t.kind === 'monster' && view.encounter?.monsters.find((x) => x.id === t.id);
+    return m && Number.isFinite(m.hp) && m.maxHp ? { hp: m.hp, max: m.maxHp } : null;
+  }
   /** What each token's health is, from the view (0…1). */
   function hpOf(t) {
     if (t.kind === 'monster') return view.encounter?.monsters.find((m) => m.id === t.id)?.hpPct ?? 1;
@@ -428,11 +485,11 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
       let u = units.get(t.id);
       const info = t.kind === 'monster' ? v.encounter?.monsters.find((m) => m.id === t.id) || { name: t.name } : {};
       if (!u) {
-        u = makeUnit(t, { ...info, name: info.name || t.name, look: info.look, size: info.size, hpPct: hpOf(t) });
+        u = makeUnit(t, { ...info, name: info.name || t.name, look: info.look, size: info.size, hpPct: hpOf(t), nums: numsOf(t) });
         u.appear = now;
         units.set(t.id, u);
       }
-      u.latest = { t, hp: hpOf(t) };
+      u.latest = { t, hp: hpOf(t), nums: numsOf(t) };
       if (apply === true || (apply instanceof Set && apply.has(t.id))) applyUnit(u, now);
     }
     for (const [id, u] of units) if (!seen.has(id)) { dropUnit(u); units.delete(id); }
@@ -465,6 +522,7 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     }
     u.cell = { col: t.col, row: t.row };
     if (Math.abs(hp - u.hpShown) > 0.001 && !u.hpMs) setHp(u, hp, 600);
+    paintNums(u, u.latest.nums);
     if (!!t.down !== u.down) { u.down = !!t.down; u.downT0 = u.down ? now : 0; }
   }
 
@@ -594,7 +652,7 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     const u = units.get(id);
     if (!u) return;
     floatText(u, heal ? `+${amount}` : `−${amount}`, heal ? '#7dff6a' : '#ff5a4a', { big: amount >= 8 });
-    if (u.latest) setHp(u, u.latest.hp, ms);
+    if (u.latest) { setHp(u, u.latest.hp, ms); paintNums(u, u.latest.nums); }
   }
 
   function fall(id) {
@@ -690,9 +748,11 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     if (now - framedAt > 250) { framedAt = now; frameAll(now); declutter(); }
     moveCamera(now, dt);
   }
-  // Name tags and health bars that would overlap on screen stack up instead: the nearer one keeps
-  // its place, the one behind lifts a row. Worked out with the camera framing (4 times a second),
-  // with scratch vectors, never per frame.
+  // A monster's name and health bar that would overlap another's on screen: the nearer one keeps
+  // its place, the one behind lifts one row, and if that still overlaps it hides until it's in the
+  // spotlight (the side panel lists every monster's health). Labels never wander off: lifted at
+  // most a row, they stay over their own monster. Worked out with the camera framing (4 times a
+  // second), with scratch vectors, never per frame.
   const LP = new THREE.Vector3();
   const LQ = new THREE.Vector3();
   const RIGHT = new THREE.Vector3();
@@ -702,22 +762,27 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
     placed.length = 0;
     const items = [];
     for (const u of units.values()) {
-      if (!u.tag) continue;
+      u.tucked = false;
+      if (!u.bar || u.down) continue;
       u.obj.getWorldPosition(LP);
-      LP.y += u.height + 0.6;
-      const halfW = 0.12 * u.tag.userData.aspect;
+      LP.y += u.height + (TAG_Y + BAR_Y) / 2;
+      // as wide as the wider of the name and the bar
+      const halfW = Math.max(TAG_H * u.tag.userData.aspect, u.bar.g.children[0].geometry.parameters.width) / 2;
       LQ.copy(LP).addScaledVector(RIGHT, halfW).project(camera);
       LP.project(camera);
       const w = Math.abs(LQ.x - LP.x) * 2;
-      items.push({ u, x: LP.x, y: LP.y, z: LP.z, w, h: (w / u.tag.userData.aspect) * camera.aspect * 2.3, lift: 0 });
+      items.push({ u, x: LP.x, y: LP.y, z: LP.z, w, h: (w / (halfW * 2)) * LABEL_H * camera.aspect, lift: 0 });
     }
     items.sort((a, b) => a.z - b.z);
+    const lit = (u) => !!focusIds && focusIds.includes(u.id);
+    // the spotlit go first, so they're never the ones tucked away
+    items.sort((a, b) => Number(lit(b.u)) - Number(lit(a.u)));
     for (const it of items) {
       const hits = (o) => Math.abs(o.x - it.x) < (o.w + it.w) / 2 && Math.abs(o.y + o.lift * o.h - (it.y + it.lift * it.h)) < (o.h + it.h) / 2;
-      while (it.lift < 3 && placed.some(hits)) it.lift += 1;
-      placed.push(it);
-      it.u.tag.position.y = it.u.height + 0.6 + it.lift * 0.56;
-      it.u.bar.g.position.y = it.u.height + 0.32 + it.lift * 0.56;
+      if (placed.some(hits)) it.lift = 1;
+      if (it.lift && placed.some(hits)) { it.u.tucked = true; it.lift = 0; } else placed.push(it);
+      it.u.tag.position.y = it.u.height + TAG_Y + it.lift * LABEL_H;
+      it.u.bar.g.position.y = it.u.height + BAR_Y + it.lift * LABEL_H;
     }
   }
   function frameAll(now) {
@@ -852,9 +917,13 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
       for (const m of u.mats) { m.color.copy(tint); m.opacity = dim ? DIM_ALPHA : 1; }
     }
     u.shadow.material.opacity = 0.55 * rise;
-    u.bar.g.visible = !u.down && rise >= 1 && !dim;
-    u.tag.visible = rise >= 1 && !dim;
-    u.bar.g.quaternion.copy(camera.quaternion);
+    const spot = !!focusIds && focusIds.includes(u.id);
+    if (u.ring) u.ring.g.visible = !u.down && rise >= 1 && !dim;
+    if (u.bar) {
+      u.bar.g.visible = !u.down && rise >= 1 && !dim && !u.tucked;
+      u.bar.g.quaternion.copy(camera.quaternion);
+    }
+    u.tag.visible = rise >= 1 && !dim && (u.bar ? !u.tucked && !u.down : spot);
     if (u.hpMs) {
       const k = (now - u.hpT0) / u.hpMs;
       u.hpShown = k >= 1 ? u.hpTo : u.hpFrom + (u.hpTo - u.hpFrom) * ease(k);

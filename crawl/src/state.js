@@ -463,6 +463,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
     const k = `${sceneId}/${key}`;
     if (!s.veteran.done.includes(k)) s.veteran.done = [...s.veteran.done, k].slice(-300);
   }
+  /** The number a roll needed (for the recap lines), or null. */
+  const needFor = (roll) => (Number.isFinite(roll.difficulty) ? roll.difficulty : null);
   const rollerName = (roll) => (roll.crawlerId ? crawlerDef(roll.crawlerId)?.name : roll.rollerName) || 'GM';
 
   /** What an announced d20 roll does. Called when the GM announces it (or closes its Intervene window). */
@@ -488,7 +490,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
       inc.rollId = null;
       const attacker = describeTarget(s, idx, inc.attackerId);
       // the Evade roll, for the round's recap ("Rosa's Evade 9 ✗ · Shiv 6")
-      inc.evade = { total: r.total, natural: r.result?.natural ?? null, ok };
+      inc.evade = { total: r.total, natural: r.result?.natural ?? null, ok, need: needFor(r) };
       if (ok) {
         inc.result = 'evaded';
         inc.status = inc.area ? 'hit' : 'evaded';
@@ -518,9 +520,9 @@ export function reduce(prev, idx, action, now = Date.now()) {
         let note = '';
         if (r.degree === 'crit') { expr = doubleDice(expr); note = ' (double dice!)'; }
         if (r.degree === 'amazing') { expr = withMod(expr, floor()); note = ` (+${floor()})`; }
-        requestRoll({ crawlerId: r.crawlerId, rollerName: r.rollerName, label: `${r.attack.name}: damage to ${target?.name ?? 'target'}${note}`, expr, purpose: 'damage', queueId: r.queueId, attackerId: r.attackerId, targetId: r.targetId, attack: r.attack, hitRoll: { total: r.total, natural: r.result?.natural ?? null } });
+        requestRoll({ crawlerId: r.crawlerId, rollerName: r.rollerName, label: `${r.attack.name}: damage to ${target?.name ?? 'target'}${note}`, expr, purpose: 'damage', queueId: r.queueId, attackerId: r.attackerId, targetId: r.targetId, attack: r.attack, hitRoll: { total: r.total, natural: r.result?.natural ?? null, need: needFor(r) } });
       } else {
-        emit({ kind: 'miss', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId, degree: r.degree, attackerId: r.attackerId ?? null, attack: r.attack ? { name: r.attack.name, type: r.attack.type || null, effects: r.attack.effects || '' } : null, roll: { total: r.total, natural: r.result?.natural ?? null } });
+        emit({ kind: 'miss', attacker: attacker?.name ?? 'Someone', target: target?.name ?? 'someone', targetId: r.targetId, degree: r.degree, attackerId: r.attackerId ?? null, attack: r.attack ? { name: r.attack.name, type: r.attack.type || null, effects: r.attack.effects || '' } : null, roll: { total: r.total, natural: r.result?.natural ?? null, need: needFor(r) } });
         log(`${attacker?.name} missed ${target?.name} (${degreeName(r.degree, rules)})`);
         if (r.queueId) s.queue = s.queue.filter((x) => x.id !== r.queueId);
       }
@@ -1586,10 +1588,12 @@ export function reduce(prev, idx, action, now = Date.now()) {
         r.result = { ...result, physical: !!action.physical };
         r.status = 'done';
         scoreRoll(r);
-        // a fight roll says whether it was enough (never the number it needed), so the TV can count it up to the verdict
+        // a fight roll (or a check against a Difficulty) says the number it needed and whether it got
+        // there, so the TV can count it up to the verdict and the table can check it
         const fightRoll = r.purpose === 'to-hit' || r.purpose === 'evade';
+        const need = r.purpose !== 'damage' && r.purpose !== 'intervene' && Number.isFinite(r.difficulty) ? r.difficulty : null;
         emit({ kind: 'roll', rollId: r.id, crawlerId: r.crawlerId, name: rollerName(r), label: r.label, purpose: r.purpose, expr: r.expr, faces: result.faces, kept: result.kept, mod: result.mod, total: r.total, natural: result.natural, physical: !!action.physical, rerolled: r.rerolled, byPlayer: by !== 'gm',
-          bonuses: r.bonuses.map((b) => ({ label: b.label, value: b.value })), made: fightRoll && Number.isFinite(r.difficulty) && Number.isFinite(r.total) ? r.total >= r.difficulty : null,
+          bonuses: r.bonuses.map((b) => ({ label: b.label, value: b.value })), need, made: need !== null && Number.isFinite(r.total) ? (r.degree ? isSuccess(r.degree) : r.total >= need) : null,
           vs: fightRoll ? describeTarget(s, idx, r.purpose === 'evade' ? r.attackerId : r.targetId)?.name ?? null : null, attackerId: r.attackerId ?? null, targetId: r.targetId ?? null });
         log(`${rollerName(r)} rolled ${r.total} (${r.label})${action.physical ? ' with real dice' : ''}`);
         if (r.purpose === 'intervene') {

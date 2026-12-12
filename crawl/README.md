@@ -188,6 +188,13 @@ intro) stamps across the screen, then it frames whoever is acting.
   lying flat and floating just above the same cells as on the phones' maps. Moving a token on a
   phone (or the GM's console) glides the coin there. Hexes are drawn only on the map's floor, and
   everyone walks the way the rules let them go: along the floor, round walls and rock.
+- **Health on the arena:** a coin wears its health as a ring around its rim (green to red,
+  draining as it's hurt), so it can't drift off or pile up over a crowd. A coin's name shows only in
+  the spotlight; the cards along the bottom name everyone. A monster has a small label over its
+  head: its name, then a bar with its health in numbers (`7 / 12`). Labels are narrower than a
+  space, so a row of monsters side by side keeps every label; the row behind lifts one line clear.
+  A label that would still overlap hides until its monster is in the spotlight, and the rail lists
+  every monster's health either way.
 - **The spotlight:** each moment is about one pair, and the TV makes that pair unmistakable even
   when everyone is bunched together. The camera closes in (not so close that a crowd fills the
   screen). Everyone else dims and turns see-through, and their names and health hide. A bright arc
@@ -202,8 +209,9 @@ intro) stamps across the screen, then it frames whoever is acting.
   the table waiting a minute before the first die.
 - **Every step is a moment** (`src/fightshow.js`): who's attacking whom (an aim line), each roll as
   real 3D dice (d4, d6, d8, d10, d12 or d20, as many as were thrown) tumbling and settling, then
-  the sum written out line by line (the tally bottom left, the dice bottom right): the die, each bonus, the total, and whether it was enough
-  (the number it needed stays hidden, as everywhere else). Then the verdict (HIT!, DODGED!, MISSED), the damage number flying off the target and
+  the sum written out line by line (the tally bottom left, the dice bottom right): the die, each bonus, the total, then the number it
+  needed and whether it got there ("Needs 14 · 17 ≥ 14 ✓"; a natural 20 or 1 says it beat the numbers), so
+  the table can check the verdict for itself. Then the verdict (HIT!, DODGED!, MISSED), the damage number flying off the target and
   its health draining. A natural 1 or 20 glows.
 - **Fight pace** (Setup tab, **🎬 Fight pace on the TV**): Slow-mo (the default), Normal or Quick.
   In Slow-mo the players' own rolls get the full slow motion; rolls nobody at the table made (a
@@ -469,7 +477,8 @@ holders of the night's join link):
   unreadable without the keys, which stay in the private folder; its file names give nothing away.
   Never put unsealed content or `crawl-keys.json` in this repo.
 - Every other screen only ever receives `publicView()` (`src/view.js`): no GM notes, no read-aloud
-  text, no monster numbers (players see a monster's health bar, not its hit points). The one
+  text. A monster's health (`12 / 20`) and its Evade (the number to hit it) are on show, and so is
+  the number each roll needs, so the table can check every hit and miss. The one
   exception is the narrator: a read-aloud paragraph goes to the screens while it is being read out
   loud, for the TV's chat bubble.
 
@@ -484,8 +493,8 @@ table and every phone show the current step.
    battle map a mob out of reach uses its Move to close in first when the GM taps its attack
    (once a round); if it still can't reach, the console says so.
 2. **Crawlers react.** A targeted player chooses **Evade (1 action)** or **Take it**. An Evade is a
-   d20 check against the attack's Difficulty, which players never see. A Disadvantaged attack
-   gives a free Evade. The card says in words whether this one is worth an Evade ("a big hit,
+   d20 check against the attack's Difficulty, which the card shows ("🎯 Evade needs 13 or more").
+   A Disadvantaged attack gives a free Evade. The card also says in words whether this one is worth an Evade ("a big hit,
    about even odds" or "a small hit for you, keep your action"): an Evade costs an action, and
    missing it by 10+ or rolling a 1 adds damage and an injury, so small hits are better taken.
    Evading never draws attacks; the mobs already picked their targets.
@@ -537,8 +546,8 @@ natural 1, once per check). After a failed check is announced, any other player 
 higher one; Disadvantage keeps the lower one. The roll pad shows both dice and dims the one it dropped.
 
 Health is a bar of slots. Damage is spent in whole slots, and whatever is left over is lost. Every
-screen draws it as one filled bar (red to green) with the numbers on it: `23 / 40` for crawlers, a
-percentage for monsters (players never see a monster's hit points). A
+screen draws it as one filled bar (red to green) with the numbers on it, `23 / 40`, for crawlers
+and monsters alike. A
 crawler at 0 is Dying, with a few rounds for someone to heal them. Injuries from bad Evades land
 when the fight ends and clear with rest (Show tab: short, long and full-day rests, plus the floor
 clock).
@@ -855,7 +864,7 @@ with the real adventure loaded, the screenshots show it.
 | `src/guide.js` | The GM coach: a scene's next step and checklist, and what the current fight step needs. Pure, tested. |
 | `src/chase.js` | A chase on the map (`grid.chase`): the route, each runner's place from their Ground, and the next token moves, hazards and Ground marks for autopilot. Pure, tested. |
 | `src/autopilot.js` | Autopilot: what a GM would do next (`nextMove`), who earned a reward, roll requests, the handoff note. Pure, tested. The GM console's loop does the moves. |
-| `src/advice.js` | The phone's hints: is this attack worth an Evade (in words; the Difficulty stays hidden), and which heal to suggest when hurt. Pure; tested. |
+| `src/advice.js` | The phone's hints: is this attack worth an Evade (the odds in words), and which heal to suggest when hurt. Pure; tested. |
 | `src/companions.js` | Companions: what a crawler nobody picked does on its turn (heal, attack, Evade) and following the players on the map. Pure; tested. |
 | `src/roam.js` | Your own spot on the map: points of interest (who can search what, from where), free roam (when it ends), and roles on a chase leg (players pick, companions fill the rest, how each role counts). Pure, tested. |
 | `src/veteran.js` | The 🎓 veteran companion: the lines it says and the leads it beckons the party to before a scene's steps, and the secrets it finds if nobody does. Pure; tested. |

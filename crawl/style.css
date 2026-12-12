@@ -984,7 +984,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .ah-lines { display: flex; flex-direction: column; gap: 0.35vh; min-width: 0; }
 .ah-line { display: flex; justify-content: space-between; gap: 1vw; font-size: clamp(0.9rem, 1.35vw, 1.8rem); color: #cfeef6; animation: ah-type 0.45s ease-out both; font-variant-numeric: tabular-nums; }
 .ah-line .l { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ah-line b { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: #fff; }
+.ah-line b { white-space: nowrap; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: #fff; }
 .ah-line.big b { color: #3be8ff; }
 .ah-line.k-total { border-top: 1px dashed rgba(159, 216, 230, 0.45); padding-top: 0.3vh; }
 .ah-line.ok b { color: #7dff6a; }
@@ -1093,3 +1093,13 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .play-main[data-busy='1'] .stage-tip { display: none; }
 .play-main[data-screen='play'] { min-height: calc(100vh - 210px); }
 .play-main[data-screen='play'] .onyou { flex: 1 0 auto; padding-bottom: 20px; }
+
+/* ---------- the number a roll needs (so the table can check the verdict) */
+.need { font-weight: 700; color: var(--ink); }
+.rp-need { margin: 2px 0 0; font-weight: 800; font-size: 1.15rem; color: var(--ink); }
+.rp-verdict { margin: 4px 0 0; font-family: var(--display); font-weight: 800; font-synthesis: none; font-size: 1.35rem; }
+.rp-verdict.ok, .need-vs.ok { color: var(--ok); }
+.rp-verdict.no, .need-vs.no { color: var(--warn); }
+.need-vs { font-weight: 800; }
+.rp-line.ok b { color: var(--ok); }
+.rp-line.no b { color: var(--warn); }

@@ -527,7 +527,7 @@ function onYou(c) {
   for (const r of view.openRolls.filter((x) => x.crawlerId === c.id)) {
     out.push(h('div', { class: 'card waiting' },
       h('div', { class: 'muted small' }, r.label),
-      h('div', { class: 'row' }, h('span', { class: 'big-num' }, String(r.total)), r.natural === 'max' ? h('span', { class: 'pill hot' }, 'NAT 20') : r.natural === 'min' ? h('span', { class: 'pill' }, 'NAT 1') : null,
+      h('div', { class: 'row' }, h('span', { class: 'big-num' }, String(r.total)), Number.isFinite(r.need) ? h('span', { class: `need-vs ${r.total >= r.need ? 'ok' : 'no'}` }, `${r.total >= r.need ? '≥' : '<'} ${r.need} needed`) : null, r.natural === 'max' ? h('span', { class: 'pill hot' }, 'NAT 20') : r.natural === 'min' ? h('span', { class: 'pill' }, 'NAT 1') : null,
         h('span', null, r.announced ? h('b', null, r.degreeName) : h('span', { class: 'muted' }, 'The GM is deciding…'))),
       r.window ? h('p', { class: 'muted small' }, r.intervening ? 'Someone is jumping in to help!' : 'A friend can still Intervene.') : null,
       r.canFavor && c.favor > 0 ? btn(`✨ AI Favor: reroll (${c.favor} left)`, () => { if (confirm('Spend AI Favor to reroll this d20?')) send({ type: 'reroll', rollId: r.id }).catch(() => {}); }, { class: 'favor-btn' }) : null,
@@ -633,6 +633,7 @@ function incomingCards(c) {
         btn(a.free ? '🛡️ Free Evade!' : `🛡️ Evade (1 action)`, () => send({ type: 'evade', incomingId: a.id }).catch(() => {}), { class: a.advice?.pick === 'take' && a.status === 'declared' ? 'ghost' : 'primary big-btn', disabled: !a.free && c.actions < 1 }),
         a.status === 'declared' ? btn('💪 Take it', () => send({ type: 'take-hit', incomingId: a.id }).catch(() => {}), { class: a.advice?.pick === 'take' ? 'primary big-btn' : 'ghost' }) : null,
       ) : h('b', null, settled),
+      canReact(a) && !c.down && Number.isFinite(a.need) ? h('p', { class: 'small need' }, `🎯 Evade needs ${a.need} or more (you roll ${prettyDice(c.evadeExpr)})`) : null,
       canReact(a) && !c.down && a.advice?.text && (a.free || c.actions >= 1) ? h('p', { class: `evade-tip ${a.advice.pick}` }, `${a.advice.pick === 'evade' ? '🛡️' : '💪'} ${a.advice.text}`) : null,
       canReact(a) && !a.free && c.actions < 1 ? h('p', { class: 'muted small' }, 'No actions left to Evade with.') : null,
     ));
@@ -732,6 +733,10 @@ function reachFor(c, a, foeId) {
 const REACH_TEXT = { reach: 'in reach', step: 'you’ll step in to swing', move: 'too far: move closer first' };
 
 /** One foe in the "At who?" list: its distance, and a Move toward it when it's out of reach. */
+/** What it takes to hit a foe: the number your to-hit roll has to reach. */
+function needLine(m) {
+  return Number.isFinite(m.evade) ? h('div', { class: 'small need' }, `🎯 Hit it on ${m.evade} or more`) : null;
+}
 function targetRow(c, a, m) {
   const r = reachFor(c, a, m.id);
   const far = r?.how === 'move';
@@ -739,7 +744,8 @@ function targetRow(c, a, m) {
     h('b', null, m.name),
     r ? h('div', { class: `small dist dist-${r.how}` }, `📏 ${r.ft} ft · ${REACH_TEXT[r.how]}`) : null,
     aimText(m, c) ? h('div', { class: 'small aim' }, aimText(m, c)) : null,
-    h('div', null, healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` })))],
+    needLine(m),
+    h('div', null, healthBar({ hp: m.hp, max: m.maxHp, label: `${m.name} health` })))],
   () => { builder.targetId = m.id; scrollNext = '.send-btn'; render(); },
   { class: `opt${builder.targetId === m.id ? ' chosen' : ''}${far ? ' out-of-reach' : ''}`, 'aria-pressed': String(builder.targetId === m.id), disabled: far });
   if (!far) return pick;
@@ -766,7 +772,8 @@ function strikeCard(c, m) {
         h('b', null, `⚔️ ${m.name}`),
         r ? h('div', { class: `small dist dist-${r.how}` }, `📏 ${r.ft} ft · ${REACH_TEXT[r.how]}`) : null,
         aimText(m, c) ? h('div', { class: 'small aim' }, aimText(m, c)) : null,
-        healthBar({ pct: m.hpPct, text: 'percent', label: `${m.name} health` })),
+        needLine(m),
+        healthBar({ hp: m.hp, max: m.maxHp, label: `${m.name} health` })),
       btn('✕', () => { builder = { ...builder, kind: null, targetId: null }; render(); }, { class: 'ghost small', 'aria-label': 'Never mind' })),
     h('div', { class: 'chips', role: 'group', 'aria-label': 'With what' }, c.attacks.map((a) => {
       const ra = reachFor(c, a, m.id);
@@ -947,6 +954,7 @@ function renderRollSheet(c) {
     autoOption: true,
     onAutoChange: () => render(),
     purpose: want.purpose,
+    need: want.need,
     color: CRAWLER_COLORS[Math.max(0, view.crawlers.findIndex((x) => x.id === c.id)) % CRAWLER_COLORS.length],
   });
   const due = view.autopilot?.deadlines.find((d) => d.crawlerId === c.id && d.what === 'roll');
