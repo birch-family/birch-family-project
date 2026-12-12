@@ -39,8 +39,10 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
   const fps = h('div', { class: 'ah-fps', 'aria-hidden': 'true' });
   hud.append(caption, title, tally, verdict, fps);
 
+  let rollNo = 0; // the roll on screen: a timer left over from an earlier one never hides it
   let current = null; // the moment playing: a roll nobody at the table made plays quicker
-  const speed = () => momentSpeed(current, getView()?.fight?.pace);
+  let hurry = 1; // a queue far behind plays its moments quicker, the whole moment, never just the wait
+  const speed = () => momentSpeed(current, getView()?.fight?.pace) * hurry;
   const name = (id) => {
     const v = getView();
     if (!id) return '';
@@ -134,7 +136,8 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
           else play(s.key === 'target' ? (s.ok ? 'reveal' : 'miss') : 'step');
         });
       });
-      later((rollMs(f) - 300) / sp, () => { hide(tally); arena.dice.clear(); });
+      const mine = ++rollNo;
+      later((rollMs(f) - 300) / sp, () => { if (mine === rollNo) { hide(tally); arena.dice.clear(); } });
       return rollMs(f);
     },
     degree(f) {
@@ -242,13 +245,13 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
     current = f;
     arena.hold(true);
     let ms = 0;
+    // a queue that has fallen far behind (a reconnect, a burst of moves) plays quicker
+    hurry = queue.length > 8 ? 3 : queue.length > 4 ? 1.6 : 1;
     // mobs closing in together (autopilot moves them in one beat): one moment for the lot
     const pack = [f];
     while (isMobStep(f) && isMobStep(queue[0])) pack.push(queue.shift());
     try { ms = pack.length > 1 ? closeIn(pack) : MOMENTS[f.kind](f) || 0; } catch (e) { console.warn('fight show', f.kind, e); }
-    // a queue that has fallen far behind (a reconnect, a burst of moves) plays quicker
-    const hurry = queue.length > 8 ? 3 : queue.length > 4 ? 1.6 : 1;
-    timer = later(ms / speed() / hurry, () => { busy = false; next(); });
+    timer = later(ms / speed(), () => { busy = false; next(); });
   }
 
   return {

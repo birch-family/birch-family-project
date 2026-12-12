@@ -31,6 +31,10 @@ export function createRollShow(layer, { getView, makeTray = () => null, onBusy =
   let busy = false;
   let showing = false; // between the first roll of a run and the end of the last
   let endTimer = null;
+  // each roll and verdict on screen has a number: a timer left over from an earlier one never
+  // hides or clears the one showing now
+  let rollNo = 0;
+  let verdictNo = 0;
   // a verdict comes a moment after its roll (its own event): the card stays back that long, so it
   // doesn't pop up in between
   const LINGER_MS = 3000;
@@ -51,8 +55,9 @@ export function createRollShow(layer, { getView, makeTray = () => null, onBusy =
     return i >= 0 ? CRAWLER_COLORS[i % CRAWLER_COLORS.length] : '#d6262b';
   };
 
-  function playRoll(f) {
-    const sp = momentSpeed(f, getView()?.fight?.pace);
+  function playRoll(f, hurry = 1) {
+    const sp = momentSpeed(f, getView()?.fight?.pace) * hurry;
+    const mine = ++rollNo;
     if (!tray) tray = makeTray(trayEl); // null until the dice module has loaded (then the tally plays alone)
     const steps = tallySteps(f);
     show(shade, '');
@@ -73,6 +78,7 @@ export function createRollShow(layer, { getView, makeTray = () => null, onBusy =
     const start = (tray ? DICE_MS : 600) + (f.faces.length - 1) * DIE_MS;
     steps.forEach((s, i) => {
       later((start + i * STEP_MS) / sp, () => {
+        if (mine !== rollNo) return;
         lines.append(h('div', { class: `ah-line k-${s.key}${s.ok === true ? ' ok' : s.ok === false ? ' no' : ''}${s.big ? ' big' : ''}` }, h('span', { class: 'l' }, s.label), h('b', null, s.text)));
         running.textContent = String(s.value);
         running.className = `ah-running${s.key === 'target' ? (s.ok ? ' ok' : ' no') : ''}${f.natural === 'max' ? ' nat20' : f.natural === 'min' ? ' nat1' : ''}`;
@@ -81,17 +87,18 @@ export function createRollShow(layer, { getView, makeTray = () => null, onBusy =
       });
     });
     const ms = (rollMs(f) - (tray ? 0 : DICE_MS - 600)) / sp;
-    later(ms - 300, () => { hide(tally); hide(trayEl); tray?.clear?.(); });
+    later(ms - 300, () => { if (mine === rollNo) { hide(tally); hide(trayEl); tray?.clear?.(); } });
     return ms;
   }
 
   /** A check's verdict (the degree): the big word, then what it means. */
-  function playDegree(f) {
+  function playDegree(f, hurry = 1) {
     const v = verdictOf(f);
+    const mine = ++verdictNo;
     show(verdict, `tone-${v.tone}${v.text.length > 12 ? ' long' : ''}`, h('b', null, v.text), h('small', null, f.success ? `${f.who} · ${f.label}` : f.crawlerId && f.degree !== 'fumble' && f.help !== false ? `${f.who} came up short · anyone want to 🤝 Intervene?` : `${f.who} · ${f.label}`));
     play(f.degree === 'crit' ? 'nat20' : f.degree === 'fumble' ? 'nat1' : f.success ? 'achievement' : 'miss');
-    later(1800, () => hide(verdict));
-    return 2000;
+    later(1800 / hurry, () => { if (mine === verdictNo) hide(verdict); });
+    return 2000 / hurry;
   }
 
   function next() {
@@ -110,10 +117,11 @@ export function createRollShow(layer, { getView, makeTray = () => null, onBusy =
     if (!showing) { showing = true; onBusy(true); }
     const go = () => {
       let ms = 0;
-      try { ms = f.kind === 'roll' ? playRoll(f) : playDegree(f); } catch (e) { console.warn('roll show', e); }
-      // a backlog (a reconnect, everyone rolling at once) plays quicker
-      const hurry = queue.length > 6 ? 2.5 : queue.length > 3 ? 1.5 : 1;
-      later(ms / hurry, () => { busy = false; next(); });
+      // a long backlog (a reconnect) plays quicker, the whole roll at once so each one still
+      // finishes before the next; a chase leg (everyone rolling together) plays at its own pace
+      const hurry = queue.length > 12 ? 2 : queue.length > 8 ? 1.3 : 1;
+      try { ms = f.kind === 'roll' ? playRoll(f, hurry) : playDegree(f, hurry); } catch (e) { console.warn('roll show', e); }
+      later(ms, () => { busy = false; next(); });
     };
     if (wait) later(wait, go); else go();
   }

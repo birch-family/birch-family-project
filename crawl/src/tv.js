@@ -250,7 +250,8 @@ const render = scheduler(() => {
   // before the dice land (at most 30 s behind)
   if (frozen && Date.now() - frozenAt > 30_000) frozen = null;
   const pv = frozen && show?.busy ? frozen : view;
-  if (mode !== stageMode) { stageMode = mode; tvEl.dataset.stage = mode; }
+  // the card's room changes with the stage: fit it again (on the change, never per frame)
+  if (mode !== stageMode) { stageMode = mode; tvEl.dataset.stage = mode; if (!cardEl.hidden) fitCard(); }
   const scene = view.scene;
   // the picture behind the story and the lobby (it drifts slowly; CSS does that, not a frame loop)
   const art = mode === 'story' || mode === 'lobby' ? st.art : '';
@@ -272,7 +273,7 @@ const render = scheduler(() => {
   if (big && view.board) boardView.update(view.board, scene.map, view.assetBase, { hint, exits, pois });
   // on the big map the card keeps off the party: it docks at whichever edge covers fewer of them
   const low = big && view.board ? cardDock(view.board) === 'low' : false;
-  if (low !== cardLow) { cardLow = low; cardEl.classList.toggle('dock-low', low); }
+  if (low !== cardLow) { cardLow = low; cardEl.classList.toggle('dock-low', low); if (!cardEl.hidden) fitCard(); }
   miniEl.hidden = !st.minimap;
   if (st.minimap) miniView.update(view.board, scene.map, view.assetBase, { hint, exits, pois });
   renderCast(st);
@@ -395,8 +396,8 @@ function renderCard() {
     h('h2', null, p.title),
     p.text && p.tone === 'recap' ? recapText(p.text) : p.text ? h('p', { class: 'text' }, p.text) : null,
     p.question ? h('p', { class: 'q' }, p.question, p.answer ? h('b', null, ` ${p.answer.map((x) => x.name).join(', ') || 'Nobody'}`) : null) : null,
-    // a chase leg's roles: who took which, and how each went once the rolls are in
-    p.stations ? h('div', { class: 'roles' }, p.stations.map((x) => h('div', { class: `role ${x.result || (x.crew.length ? 'taken' : 'open')}` },
+    // a chase leg's roles: who took which (once the rolls are in, the card's text says how each went)
+    p.stations && !p.stations.every((x) => x.result) ? h('div', { class: 'roles' }, p.stations.map((x) => h('div', { class: `role ${x.result || (x.crew.length ? 'taken' : 'open')}` },
       h('b', null, x.label), x.check ? h('small', null, x.check) : null,
       h('span', { class: 'crew' }, x.crew.length ? x.crew.map((m) => m.name).join(' & ') : p.picking ? 'open…' : 'nobody'),
       x.result ? h('span', { class: 'res' }, x.result === 'success' ? '✓' : x.result === 'fail' ? '✗' : '∅') : null))) : null,
@@ -416,8 +417,9 @@ function recapText(text) {
 /** A card too tall for its box steps its text down a size or two rather than being cut off.
  *  Measured once when the card changes (never per frame). */
 function fitCard() {
-  cardEl.classList.remove('fit1', 'fit2', 'fit3');
-  for (const step of ['fit1', 'fit2', 'fit3']) {
+  cardEl.classList.remove('fit1', 'fit2', 'fit3', 'fit4');
+  // the last step lets the card grow taller rather than cut off its buttons
+  for (const step of ['fit1', 'fit2', 'fit3', 'fit4']) {
     if (cardEl.hidden || cardEl.scrollHeight <= cardEl.clientHeight + 2) return;
     cardEl.classList.add(step);
   }

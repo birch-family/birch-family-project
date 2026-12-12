@@ -869,6 +869,9 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .tv-card.fit2 .results span { font-size: clamp(0.72rem, 0.95vw, 1.25rem); padding: 0.15em 0.55em; }
 .tv-card.fit3 .results span, .tv-card.fit3 .hint { font-size: clamp(0.68rem, 0.82vw, 1.1rem); padding-block: 0.1em; }
 .tv-card.fit3 .hint { margin-top: 0.4em; }
+.tv-card.fit2 .roles, .tv-card.fit3 .roles { gap: 0.4vw; margin-top: 0.4em; }
+.tv-card.fit2 .role, .tv-card.fit3 .role { font-size: clamp(0.72rem, 0.95vw, 1.25rem); padding: 0.25em 0.6em; }
+.tv-card.fit4 { max-height: 72%; }
 .tv-card.tone-recap .kicker, .table-card.tone-recap .kicker { color: #ff8a70; }
 .tv-card.tone-boss, .table-card.tone-boss { border-color: #c45bff; box-shadow: 0 1vw 3vw rgba(0, 0, 0, 0.7), 0 0 3vw rgba(196, 91, 255, 0.4); }
 .tv-card.tone-boss .kicker, .table-card.tone-boss .kicker { color: #d58bff; }

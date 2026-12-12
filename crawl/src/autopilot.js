@@ -77,6 +77,7 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
   const enc = state.encounter;
   // Moves that wait on a player: done at their deadline unless something else comes first.
   const waits = [];
+  const earliest = () => (waits.length ? waits.reduce((a, b) => (b.at < a.at ? b : a)) : null);
   const roll = (r) => ({ type: 'roll-result', rollId: r.id, values: facesFor(r.expr, rng), physical: false });
 
   // ---- dice
@@ -91,7 +92,14 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
   // a player's own roll, or a hit on them, gets time to sink in; the companions' and mobs' rolls
   // among themselves move briskly (in a playtest they were most of a round's waiting)
   const players = (r) => onPhone(state.crawlers[r.crawlerId]) || (String(r.targetId || '').startsWith('c:') && onPhone(state.crawlers[r.targetId.slice(2)]));
-  for (const r of state.rolls.filter((x) => x.status === 'done' && !x.decided)) {
+  // In a fight a blow plays out whole (hit, damage, applied) before the next roll is settled: a
+  // playtest's TV showed one crawler's miss, then the monster falling to the damage another had
+  // already rolled, as if the miss had killed it. So a damage roll goes first, and while one is
+  // still on a player's phone the other results wait for it.
+  const blows = enc ? state.rolls.filter((x) => x.purpose === 'damage' && !x.decided && (x.status === 'done' || x.status === 'waiting')) : [];
+  const blowWaiting = blows.some((x) => x.status === 'waiting');
+  const settle = state.rolls.filter((x) => x.status === 'done' && !x.decided && (!enc || !blows.length || x.purpose === 'damage'));
+  for (const r of blows.length ? settle.sort((a, b) => (a.purpose === 'damage' ? 0 : 1) - (b.purpose === 'damage' ? 0 : 1)) : settle) {
     const decide = players(r) ? PACE.decide : PACE.brisk;
     if (r.purpose === 'intervene') continue;
     if (r.purpose === 'damage') {
@@ -115,6 +123,12 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
       continue;
     }
     return act({ type: 'dismiss-roll', rollId: r.id }, decide, `Noting ${r.label}`);
+  }
+
+  // a blow's damage is still on a player's phone: nothing else starts until it lands
+  if (blowWaiting) {
+    const who = blows.find((x) => x.status === 'waiting');
+    return earliest() || hold(`Waiting for ${name(who.crawlerId)} to roll damage`, who.crawlerId ? [who.crawlerId] : []);
   }
 
   // ---- moves and actions from the phones
@@ -142,7 +156,6 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
     return act({ type: 'finish-queue', queueId: q.id, consume: item?.kind === 'consumable', note: 'autopilot: the table plays it out' }, PACE.step, `${name(q.crawlerId)}: ${q.summary} (the table plays it out)`);
   }
   const busy = state.rolls.some((r) => r.status === 'waiting' || (r.status === 'done' && !r.decided)) || state.queue.some((q) => q.status === 'rolling' || (q.status === 'pending' && !held(q)));
-  const earliest = () => (waits.length ? waits.reduce((a, b) => (b.at < a.at ? b : a)) : null);
 
   // ---- the fight (and story steps marked to happen during it)
   if (enc) {

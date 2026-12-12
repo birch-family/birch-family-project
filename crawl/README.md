@@ -164,8 +164,9 @@ Nobody picks what the TV shows. After the lobby it follows the game (`src/tvstag
 roll, like a story card's check, a chase leg, a save or a trap's damage, gets the same 3D dice and
 slow tally over whatever the TV is showing (`src/rollshow.js`). The rest of the screen dims, the
 dice tumble and land, then the sum is written out line by line with what the roll is for
-(for "Leg 2: …"), and the verdict follows (STANDARD SUCCESS, came up short…). One roll at a time;
-a backlog plays faster. The story card steps out of the way while the dice roll and comes back
+(for "Leg 2: …"), and the verdict follows (STANDARD SUCCESS, came up short…). One roll at a time,
+each played through to its verdict: a chase leg's rolls play at their own pace, and only a long
+backlog (a reconnect) plays the whole roll faster. The story card steps out of the way while the dice roll and comes back
 with the result on it, so the tally never lands on top of the card's words.
 
 The rail on the right always has the scene's title, the floor clock, and one line on what the table
@@ -219,6 +220,9 @@ intro) stamps across the screen, then it frames whoever is acting.
   before autopilot takes its next step (never more than about 18 seconds behind; a backlog plays
   faster), and the phones show results at the same time as the TV. A fight on a scene without a
   battle map has no arena, so nothing waits for it.
+- One blow at a time: once an attack hits, its damage is rolled and lands before autopilot settles
+  anyone else's roll (it waits for a player to roll their damage), so the TV never shows a miss
+  and then the monster falling to someone else's hit.
 - A crawler who comes up short on a to-hit or Evade roll gets "anyone want to 🤝 Intervene?" on
   the TV, in its turn. A blow armor soaks completely says so ("armor soaked it all").
 - **Fight graphics** (the TV's start screen, or `tv.html?gfx=`): **Auto**, Low, Medium, High, or
