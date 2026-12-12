@@ -12,6 +12,7 @@ import {
 import { createClientTransport } from './net-transport.js';
 import { NetDebugLog } from './net-debug.js';
 import { createZones, applyPackedZones } from './zones-core.js';
+import { GraphicsController, computeCanvasScale } from './graphics-core.js';
 
 const { WORLD_W, WORLD_H, MAPS, BLASTERS } = window.NERF.CONSTANTS;
 const { clamp } = window.NERF.PHYSICS;
@@ -140,6 +141,10 @@ class PhoneClientApp {
 
     this.transport = null;
     this.weaponSlotEls = [];
+    this.lastBoxSig = '';
+    this.hudAccum = 0;
+    this.gfx = new GraphicsController('auto', 'balanced');
+    this.renderer.setQuality(this.gfx.preset);
 
     this.resize();
     this.buildJoinUI();
@@ -158,13 +163,13 @@ class PhoneClientApp {
   resize() {
     const cssW = Math.max(1, window.innerWidth);
     const cssH = Math.max(1, window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const scaled = computeCanvasScale(cssW, cssH, window.devicePixelRatio || 1, this.gfx.level);
     const zoom = Math.max(0.5, Math.min(1, cssW / 1100, cssH / 640));
-    this.canvas.width = Math.round(cssW * dpr);
-    this.canvas.height = Math.round(cssH * dpr);
+    this.canvas.width = scaled.width;
+    this.canvas.height = scaled.height;
     this.canvas.style.width = `${cssW}px`;
     this.canvas.style.height = `${cssH}px`;
-    this.view = { dpr, cssW, cssH, zoom, w: cssW / zoom, h: cssH / zoom };
+    this.view = { dpr: scaled.dpr, cssW, cssH, zoom, w: cssW / zoom, h: cssH / zoom };
   }
 
   screenToWorld(sx, sy) {
@@ -844,20 +849,27 @@ class PhoneClientApp {
       x: fd[0], y: fd[1], angle: fd[2], color: fd[3], tipColor: fd[4],
     }));
 
-    // Update destructible cardboard box states against static map obstacles
+    // Update destructible cardboard box states only when boxes actually change (zero per-snapshot clone churn)
     if (snap.bx && this.mapConfig) {
-      const boxMap = new Map();
-      for (const bx of snap.bx) boxMap.set(`${bx[0]},${bx[1]}`, bx);
-      const nextObs = [];
-      for (const ob of this.mapConfig.obstacles) {
-        if (ob.type !== 'box') {
-          nextObs.push(ob);
-        } else {
-          const live = boxMap.get(`${Math.round(ob.x)},${Math.round(ob.y)}`);
-          if (live) nextObs.push({ ...ob, hp: live[2], maxHp: live[3] });
-        }
+      let sig = '';
+      for (let i = 0; i < snap.bx.length; i += 1) {
+        sig += `${snap.bx[i][0]},${snap.bx[i][1]}:${snap.bx[i][2]};`;
       }
-      this.obstacles = nextObs;
+      if (sig !== this.lastBoxSig) {
+        this.lastBoxSig = sig;
+        const boxMap = new Map();
+        for (const bx of snap.bx) boxMap.set(`${bx[0]},${bx[1]}`, bx);
+        const nextObs = [];
+        for (const ob of this.mapConfig.obstacles) {
+          if (ob.type !== 'box') {
+            nextObs.push(ob);
+          } else {
+            const live = boxMap.get(`${Math.round(ob.x)},${Math.round(ob.y)}`);
+            if (live) nextObs.push({ ...ob, hp: live[2], maxHp: live[3] });
+          }
+        }
+        this.obstacles = nextObs;
+      }
     }
   }
 
@@ -1154,15 +1166,30 @@ class PhoneClientApp {
         this.camY += (targetCamY - this.camY) * Math.min(1, dt * 12);
       }
 
-      // Send input packets at 30 Hz
+      // Adaptive FPS monitor
+      const gfxTick = this.gfx.recordFrame(Math.max(0.001, (now - (this._prevRawNow || now)) / 1000));
+      this._prevRawNow = now;
+      if (gfxTick && gfxTick.changed) {
+        this.renderer.setQuality(this.gfx.preset);
+        this.resize();
+        this.debugLog.info('gfx-auto', `fps=${gfxTick.fps} -> ${gfxTick.level} (${this.canvas.width}x${this.canvas.height})`);
+      }
+
+      // Send input packets at 25 Hz
       this.inputSendAccum += dt;
-      if (this.inputSendAccum >= 1 / 30) {
+      if (this.inputSendAccum >= 1 / 25) {
         this.inputSendAccum = 0;
         this.flushInput(false);
       }
 
       this.renderer.render(this);
-      this.updateHUD();
+
+      // Throttle HUD DOM updates to ~15 Hz to keep mobile Safari layout/style overhead tiny
+      this.hudAccum += dt;
+      if (this.hudAccum >= 0.066) {
+        this.hudAccum = 0;
+        this.updateHUD();
+      }
     }
 
     requestAnimationFrame((t) => this.loop(t));

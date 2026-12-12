@@ -27,6 +27,7 @@ import {
   clipIdForZoneEvent,
   clipIdForMatchEnd,
 } from './announcer-voice.js';
+import { GraphicsController, computeCanvasScale } from './graphics-core.js';
 
 const { WORLD_W, WORLD_H } = window.NERF.CONSTANTS;
 
@@ -69,6 +70,7 @@ class TvHostApp {
       chyronBadge: document.getElementById('chyronBadge'),
       chyronText: document.getElementById('chyronText'),
       camModeBtn: document.getElementById('camModeBtn'),
+      tvGfxBtn: document.getElementById('tvGfxBtn'),
       voiceBtn: document.getElementById('voiceBtn'),
       tvMuteBtn: document.getElementById('tvMuteBtn'),
       tvVersionPill: document.getElementById('tvVersionPill'),
@@ -126,14 +128,18 @@ class TvHostApp {
     });
     this.tvZonePillEls = [];
 
-    this.ringBuffer = new ReplayRingBuffer(180);
+    this.ringBuffer = new ReplayRingBuffer(120);
     this.pipPlayer = new ReplayPlayer();
     this.potgPlayer = new ReplayPlayer();
     this.keyPlays = new KeyPlayTracker({ pipCooldownSec: 9.0, aftermathDelaySec: 0.48 });
     this.announcer = new AnnouncerVoicePlayer('audio');
+    this.gfx = new GraphicsController('auto', 'balanced');
+    this.renderer.setQuality(this.gfx.preset);
+    this.pipRenderer.setQuality({ strokes: false, shadows: false });
 
     this.captureAccum = 0;
     this.netStateAccum = 0;
+    this.pipRenderToggle = false;
     this.stateSeq = 0;
     this.lastHudSecond = -1;
     this.lastSpeechAt = 0;
@@ -154,19 +160,19 @@ class TvHostApp {
   resize() {
     const cssW = Math.max(1, window.innerWidth);
     const cssH = Math.max(1, window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.canvas.width = Math.round(cssW * dpr);
-    this.canvas.height = Math.round(cssH * dpr);
+    const scaled = computeCanvasScale(cssW, cssH, window.devicePixelRatio || 1, this.gfx.level);
+    this.canvas.width = scaled.width;
+    this.canvas.height = scaled.height;
     this.canvas.style.width = `${cssW}px`;
     this.canvas.style.height = `${cssH}px`;
-    this.view = { dpr, cssW, cssH, zoom: this.cam?.zoom || 0.65, w: cssW, h: cssH };
+    this.view = { dpr: scaled.dpr, cssW, cssH, zoom: this.cam?.zoom || 0.65, w: cssW, h: cssH };
 
-    // Size cached PiP canvas once on resize (never inside rAF)
-    const pipW = Math.min(390, Math.max(220, Math.round(cssW * 0.32)));
+    // Size cached PiP canvas at 1x DPR (320px box looks crisp and avoids 4x overdraw)
+    const pipW = Math.min(360, Math.max(220, Math.round(cssW * 0.28)));
     const pipH = Math.round(pipW * 10 / 16);
-    this.pipCanvas.width = Math.round(pipW * dpr);
-    this.pipCanvas.height = Math.round(pipH * dpr);
-    this.pipView = { dpr, cssW: pipW, cssH: pipH, zoom: Math.max(0.62, pipW / 540), w: 0, h: 0 };
+    this.pipCanvas.width = pipW;
+    this.pipCanvas.height = pipH;
+    this.pipView = { dpr: 1, cssW: pipW, cssH: pipH, zoom: Math.max(0.58, pipW / 540), w: 0, h: 0 };
     this.pipView.w = pipW / this.pipView.zoom;
     this.pipView.h = pipH / this.pipView.zoom;
   }
@@ -304,6 +310,14 @@ class TvHostApp {
     this.dom.camModeBtn.addEventListener('click', () => {
       this.cameraMode = this.cameraMode === 'director' ? 'full' : 'director';
       this.dom.camModeBtn.textContent = this.cameraMode === 'director' ? '🎬 AUTO CAM' : '🗺️ FULL ARENA';
+    });
+
+    this.dom.tvGfxBtn?.addEventListener('click', () => {
+      this.gfx.cycleMode();
+      this.renderer.setQuality(this.gfx.preset);
+      this.resize();
+      this.dom.tvGfxBtn.textContent = this.gfx.badgeText;
+      this.debugLog.info('gfx', `mode=${this.gfx.mode} level=${this.gfx.level} buf=${this.canvas.width}x${this.canvas.height}`);
     });
 
     this.dom.tvMuteBtn.addEventListener('click', () => {
@@ -886,9 +900,21 @@ class TvHostApp {
       this.sim.camX = this.cam.x;
       this.sim.camY = this.cam.y;
 
-      // Capture ring buffer at 30 Hz for replays
+      // Adaptive FPS & Graphics quality monitor
+      const gfxTick = this.gfx.recordFrame(Math.max(0.001, (now - (this._prevRawNow || now)) / 1000));
+      this._prevRawNow = now;
+      if (gfxTick) {
+        if (gfxTick.changed) {
+          this.renderer.setQuality(this.gfx.preset);
+          this.resize();
+          this.debugLog.info('gfx-auto', `fps=${gfxTick.fps} -> ${gfxTick.level} (${this.canvas.width}x${this.canvas.height})`);
+        }
+        if (this.dom.tvGfxBtn) this.dom.tvGfxBtn.textContent = this.gfx.badgeText;
+      }
+
+      // Capture ring buffer at 20 Hz for replays
       this.captureAccum += dt;
-      if (this.captureAccum >= 1 / 30) {
+      if (this.captureAccum >= 1 / 20) {
         this.captureAccum = 0;
         this.ringBuffer.captureFromGame(this.sim);
       }
@@ -904,9 +930,9 @@ class TvHostApp {
         this.pipPlayer.start(readyClip, { speed: 0.45, looping: false });
       }
 
-      // Broadcast compact snapshot to phones at 30 Hz (WebRTC / Demo)
+      // Broadcast compact snapshot to phones at 25 Hz (WebRTC / Demo)
       this.netStateAccum += dt;
-      if (this.netStateAccum >= 1 / 30) {
+      if (this.netStateAccum >= 1 / 25) {
         this.netStateAccum = 0;
         this.stateSeq += 1;
         this.transport?.broadcastState(packWorldSnapshot(this.sim, this.stateSeq));
@@ -915,20 +941,23 @@ class TvHostApp {
       // Render main TV broadcast feed
       this.renderer.render(this.sim);
 
-      // Step & render live PiP Instant Replay if active
+      // Step & render live PiP Instant Replay at 30fps (half-rate) to keep main TV locked at 60fps
       if (this.pipPlayer.active) {
         const pipState = this.pipPlayer.step(dt);
         if (pipState) {
-          this.pipRenderer.render({
-            ...pipState.frame,
-            view: this.pipView,
-            camX: pipState.camX,
-            camY: pipState.camY,
-            shake: 0,
-            state: 'playing',
-            hidePlayerOverlays: true,
-          });
-          this.dom.pipProgress.style.width = `${Math.round(pipState.progress * 100)}%`;
+          this.pipRenderToggle = !this.pipRenderToggle;
+          if (this.pipRenderToggle) {
+            this.pipRenderer.render({
+              ...pipState.frame,
+              view: this.pipView,
+              camX: pipState.camX,
+              camY: pipState.camY,
+              shake: 0,
+              state: 'playing',
+              hidePlayerOverlays: true,
+            });
+            this.dom.pipProgress.style.width = `${Math.round(pipState.progress * 100)}%`;
+          }
         } else {
           this.dom.pipReplay.classList.add('hidden');
         }

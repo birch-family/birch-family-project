@@ -39,7 +39,7 @@ test('room code generation and normalization', () => {
 });
 
 test('Firebase RTDB URL normalization and app version', () => {
-  assert.equal(APP_VERSION, 'v0.2.0');
+  assert.equal(APP_VERSION, 'v0.2.1');
   assert.equal(
     normalizeDbUrl('https://my-family-rtdb.firebaseio.com/'),
     'https://my-family-rtdb.firebaseio.com'

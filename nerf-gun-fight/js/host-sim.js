@@ -425,7 +425,7 @@ export class HostSimulation {
   }
 
   spawnFloorDart(dart) {
-    if (this.floorDarts.length >= 100) this.floorDarts.shift();
+    if (this.floorDarts.length >= 60) this.floorDarts.shift();
     this.floorDarts.push({
       x: dart.x,
       y: dart.y,
@@ -437,7 +437,8 @@ export class HostSimulation {
   }
 
   spawnBurst(x, y, color, count, speed) {
-    for (let i = 0; i < count; i += 1) {
+    const cap = Math.min(count, Math.max(0, 80 - this.particles.length));
+    for (let i = 0; i < cap; i += 1) {
       const ang = Math.random() * Math.PI * 2;
       const spd = (0.3 + Math.random() * 0.7) * speed;
       const life = 0.2 + Math.random() * 0.25;
@@ -467,6 +468,7 @@ export class HostSimulation {
       this.spawnBurst(ob.x + ob.w / 2, ob.y + ob.h / 2, '#d97706', 18, 210);
       this.addFloatingText(ob.x + ob.w / 2, ob.y + ob.h / 2, 'FORT BUSTED!', '#fbbf24');
       for (let k = 0; k < 4; k += 1) {
+        if (this.floorDarts.length >= 60) this.floorDarts.shift();
         this.floorDarts.push({
           x: ob.x + ob.w / 2 + (Math.random() - 0.5) * 40,
           y: ob.y + ob.h / 2 + (Math.random() - 0.5) * 40,

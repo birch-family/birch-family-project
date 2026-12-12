@@ -46,17 +46,38 @@
     return true;
   }
 
+  // Analytical slab segment-vs-AABB intersection (O(1) instead of step-sampling).
   function segmentIntersectsRect(x1, y1, x2, y2, rect) {
-    const steps = Math.max(2, Math.ceil(dist(x1, y1, x2, y2) / 22));
-    for (let i = 1; i < steps; i++) {
-      const t = i / steps;
-      const px = x1 + (x2 - x1) * t;
-      const py = y1 + (y2 - y1) * t;
-      if (px >= rect.x && px <= rect.x + rect.w && py >= rect.y && py <= rect.y + rect.h) {
-        return true;
-      }
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    let tmin = 0;
+    let tmax = 1;
+
+    if (Math.abs(dx) < 1e-8) {
+      if (x1 < rect.x || x1 > rect.x + rect.w) return false;
+    } else {
+      const invD = 1 / dx;
+      let t1 = (rect.x - x1) * invD;
+      let t2 = (rect.x + rect.w - x1) * invD;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) return false;
     }
-    return false;
+
+    if (Math.abs(dy) < 1e-8) {
+      if (y1 < rect.y || y1 > rect.y + rect.h) return false;
+    } else {
+      const invD = 1 / dy;
+      let t1 = (rect.y - y1) * invD;
+      let t2 = (rect.y + rect.h - y1) * invD;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) return false;
+    }
+
+    return tmax >= 0 && tmin <= 1;
   }
 
   function hasLineOfSight(x1, y1, x2, y2, obstacles) {
