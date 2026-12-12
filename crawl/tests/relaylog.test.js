@@ -4,7 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { newKey } from '../src/seal.js';
-import { logKeys, chunkEntries, pieces, sealPiece, openPiece, takeChunks, webLogFile, cleanUp, UP_CHARS } from '../src/relaylog.js';
+import { logKeys, chunkEntries, pieces, sealPiece, openPiece, takeChunks, webLogFile, cleanUp, UP_CHARS, pushIdTime, oldLogIds, LOG_KEEP_DAYS } from '../src/relaylog.js';
+import { expiredRooms } from '../src/cloud-config.js';
 import { createNightLog } from '../src/nightlog.js';
 import { fetchRelayLogs } from '../src/logfetch.js';
 
@@ -156,4 +157,44 @@ test('without the GM key the console says so instead of sending', async () => {
   const r = await nl.save();
   assert.equal(r.failed, true);
   assert.match(r.message, /GM key/);
+});
+
+// A push id the way Firebase makes one: 8 characters of time, then 12 random ones.
+const PUSH = '-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
+function pushId(ms) {
+  let t = '';
+  for (let i = 0; i < 8; i += 1) { t = PUSH[ms % 64] + t; ms = Math.floor(ms / 64); }
+  return `${t}abcdefghijkl`;
+}
+
+test('log pieces older than LOG_KEEP_DAYS are found by their push id’s time', () => {
+  const now = Date.parse('2026-12-12T12:00:00Z');
+  assert.equal(pushIdTime(pushId(now)), now);
+  assert.equal(pushIdTime(pushId(1)), 1);
+  assert.ok(Number.isNaN(pushIdTime('short')));
+  assert.ok(Number.isNaN(pushIdTime('!!!!!!!!rest')));
+  const day = 86400e3;
+  const fresh = pushId(now - day);
+  const edge = pushId(now - LOG_KEEP_DAYS * day + 60e3);
+  const old = pushId(now - (LOG_KEEP_DAYS + 1) * day);
+  assert.deepEqual(oldLogIds([fresh, edge, old, 'not-a-push-id!'], now), [old]);
+  assert.deepEqual(oldLogIds(undefined, now), []);
+});
+
+test('the night log clears old pieces once per console session', async () => {
+  const gm = newKey();
+  const calls = [];
+  const night = { keepLog: async () => ({ name: 'x' }), pruneLogs: async (box) => { calls.push(box); return 0; } };
+  const nl = createNightLog({ night, gmKey: gm });
+  await nl.save();
+  nl.add([{ t: '2026-01-01T00:00:01Z', page: 'gm', lvl: 'info', ev: 'x' }]);
+  await nl.save();
+  assert.deepEqual(calls, [(await logKeys(gm)).box]);
+});
+
+test('the GM console clears its rooms whose time is up, and keeps the live ones', () => {
+  const now = 1_000_000;
+  const list = [{ room: 'a', expires: now - 1 }, { room: 'b', expires: now + 60e3 }, { room: 'c', expires: now }];
+  assert.deepEqual(expiredRooms(list, now), { drop: [{ room: 'a', expires: now - 1 }, { room: 'c', expires: now }], live: [{ room: 'b', expires: now + 60e3 }] });
+  assert.deepEqual(expiredRooms(undefined, now), { drop: [], live: [] });
 });

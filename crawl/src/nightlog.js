@@ -1,7 +1,9 @@
 // The GM console's debug log on a website game night (MODE 'cloud'): its own entries and the ones
 // every other screen sends up through the room, kept here and left on the relay, sealed with a key
 // from the GM key, every few minutes and when game night ends. `node crawl/logs.mjs fetch` brings
-// them home to the private repo. The pure parts (sealing, pieces, keys) are in relaylog.js.
+// them home to the private repo. Pieces nobody fetched for LOG_KEEP_DAYS are cleared off the relay
+// (once per console session), so the free database's storage doesn't fill up. The pure parts
+// (sealing, pieces, keys, ages) are in relaylog.js.
 
 import { logKeys, pieces, sealPiece, webLogFile, cleanUp } from './relaylog.js';
 
@@ -20,6 +22,7 @@ export function createNightLog({ night, gmKey, onChange = () => {}, every = EVER
   let last = null; // { at, sent, failed, message }
   let saving = null;
   let keys = null;
+  let pruned = false;
 
   const push = (l) => {
     lines.push(l);
@@ -37,8 +40,12 @@ export function createNightLog({ night, gmKey, onChange = () => {}, every = EVER
   async function saveNow() {
     if (!gmKey) return { sent: false, failed: true, message: 'This browser has no GM key, so the log can’t be sealed. Open the GM link again.' };
     if (dropped) { push(JSON.stringify({ t: new Date().toISOString(), page: 'gm', lvl: 'warn', ev: 'log-dropped', dropped })); dropped = 0; }
-    if (!lines.length) return { sent: false, message: 'Nothing new to send.' };
     keys ||= await logKeys(gmKey);
+    if (!pruned && night.pruneLogs) {
+      pruned = true;
+      night.pruneLogs(keys.box).catch(() => { pruned = false; });
+    }
+    if (!lines.length) return { sent: false, message: 'Nothing new to send.' };
     const take = lines;
     lines = [];
     chars = 0;
@@ -59,7 +66,7 @@ export function createNightLog({ night, gmKey, onChange = () => {}, every = EVER
       for (const l of [...back, ...newer]) push(l);
       const denied = e?.status === 401 || e?.status === 403;
       return { sent: false, failed: true, message: denied
-        ? 'The relay said no. Is this browser on the GM list, and are the relay’s rules up to date (crawl/firebase-rules.json)?'
+        ? 'The relay said no. Is this browser on the GM list, and are the relay’s rules up to date (node nerf-gun-fight/tools/firebase-rules.mjs)?'
         : `Couldn’t reach the relay (${e?.message || e}). It’ll try again.` };
     }
   }

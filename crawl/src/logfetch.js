@@ -25,7 +25,7 @@ export async function fetchRelayLogs({ gmKey, logDir, db, ns = '', doFetch = (..
   };
   const call = async (method, u, body) => {
     const r = await doFetch(u, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
-    if (!r.ok) throw Object.assign(new Error(`the relay said ${r.status}${r.status === 401 || r.status === 403 ? ' (are its rules up to date? paste crawl/firebase-rules.json into the Firebase console)' : ''}`), { status: r.status });
+    if (!r.ok) throw Object.assign(new Error(`the relay said ${r.status}${r.status === 401 || r.status === 403 ? ' (are its rules up to date? paste the output of node nerf-gun-fight/tools/firebase-rules.mjs into the Firebase console)' : ''}`), { status: r.status });
     return r.json();
   };
 
