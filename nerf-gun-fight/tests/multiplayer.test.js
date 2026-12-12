@@ -39,7 +39,7 @@ test('room code generation and normalization', () => {
 });
 
 test('Firebase RTDB URL normalization and app version', () => {
-  assert.equal(APP_VERSION, 'v0.2.1');
+  assert.equal(APP_VERSION, 'v0.2.2');
   assert.equal(
     normalizeDbUrl('https://my-family-rtdb.firebaseio.com/'),
     'https://my-family-rtdb.firebaseio.com'
@@ -65,8 +65,9 @@ test('join URL builder handles live, override, and demo modes', () => {
     pathname: '/nerf-gun-fight/tv.html',
     roomCode: 'abcd',
     demo: true,
+    version: 'v0.2.2',
   });
-  assert.equal(demo, 'http://127.0.0.1:8080/nerf-gun-fight/play.html?room=ABCD&demo=1');
+  assert.equal(demo, 'http://127.0.0.1:8080/nerf-gun-fight/play.html?room=ABCD&demo=1&v=0.2.2');
 });
 
 test('buildMatchRoster balances Squad 3v3 and fills empty slots with bots', () => {
@@ -290,4 +291,70 @@ test('announcer voice clip mapping covers key plays, zones, kickoffs, and valid 
     const header = readFileSync(file).subarray(0, 4).toString('ascii');
     assert.equal(header, 'RIFF', `${id}.wav should have a RIFF WAV header`);
   }
+});
+
+test('all HTML pages, scripts, CSS, and importmaps stay version-synced to prevent browser cache skew', () => {
+  const appDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const bareVer = APP_VERSION.replace(/^v/i, '');
+  const expectedQs = `?v=${bareVer}`;
+
+  // constants.js matches net-config.js APP_VERSION
+  const constantsSrc = readFileSync(join(appDir, 'js', 'constants.js'), 'utf8');
+  assert.match(constantsSrc, new RegExp(`window\\.NERF\\.VERSION\\s*=\\s*'${APP_VERSION.replace(/\./g, '\\.')}'`));
+
+  // Helper to collect transitive relative JS imports starting from a js/<entry>
+  const collectImports = (entryRel, seen = new Set()) => {
+    const src = readFileSync(join(appDir, entryRel), 'utf8');
+    for (const m of src.matchAll(/from\s+['"](\.\/[^'"]+\.js)['"]/g)) {
+      const modKey = `./js/${m[1].slice(2)}`;
+      if (!seen.has(modKey)) {
+        seen.add(modKey);
+        collectImports(`js/${m[1].slice(2)}`, seen);
+      }
+    }
+    return seen;
+  };
+
+  for (const [page, entryModules] of [
+    ['index.html', ['js/zones-bridge.js']],
+    ['tv.html', ['js/tv.js', 'js/zones-bridge.js']],
+    ['play.html', ['js/play.js']],
+  ]) {
+    const html = readFileSync(join(appDir, page), 'utf8');
+
+    // Version pill matches APP_VERSION
+    assert.ok(
+      html.includes(`>${APP_VERSION}<`),
+      `${page} is missing version pill text ${APP_VERSION}`
+    );
+
+    // Every local stylesheet & script inside nerf-gun-fight/ carries ?v=<bareVer>
+    for (const m of html.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/g)) {
+      if (m[1].startsWith('../') || m[1].startsWith('http')) continue;
+      assert.ok(m[1].endsWith(expectedQs), `${page} stylesheet ${m[1]} must end with ${expectedQs}`);
+    }
+    for (const m of html.matchAll(/<script[^>]+src="([^"]+)"/g)) {
+      if (m[1].startsWith('../') || m[1].startsWith('http')) continue;
+      assert.ok(m[1].endsWith(expectedQs), `${page} script ${m[1]} must end with ${expectedQs}`);
+    }
+
+    // Importmap covers every transitive ES module imported by this page's entry modules
+    const mapMatch = html.match(/<script\s+type="importmap">\s*([\s\S]*?)\s*<\/script>/);
+    assert.ok(mapMatch, `${page} must include a <script type="importmap">`);
+    const importMap = JSON.parse(mapMatch[1]);
+    for (const entry of entryModules) {
+      for (const modKey of collectImports(entry)) {
+        assert.equal(
+          importMap.imports?.[modKey],
+          `${modKey}${expectedQs}`,
+          `${page} importmap must map ${modKey} -> ${modKey}${expectedQs}`
+        );
+      }
+    }
+  }
+
+  // Player page clearly identifies itself as a player controller rather than an ambiguous Back link
+  const playHtml = readFileSync(join(appDir, 'play.html'), 'utf8');
+  assert.ok(playHtml.includes('player-role-badge'), 'play.html should show a clear player role badge');
+  assert.ok(!playHtml.includes('&larr; Back</a>'), 'play.html should not have an ambiguous Back link into Solo/Host menu');
 });

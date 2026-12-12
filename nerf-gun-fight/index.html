@@ -17,8 +17,15 @@
       location.replace(location.pathname + '/' + location.search + location.hash);
     }
   </script>
-  <link rel="stylesheet" href="styles.css" />
-  <link rel="stylesheet" href="party.css" />
+  <link rel="stylesheet" href="styles.css?v=0.2.2" />
+  <link rel="stylesheet" href="party.css?v=0.2.2" />
+  <script type="importmap">
+    {
+      "imports": {
+        "./js/zones-core.js": "./js/zones-core.js?v=0.2.2"
+      }
+    }
+  </script>
 </head>
 <body>
   <div id="app">
@@ -113,7 +120,7 @@
       <div class="menu-panel">
         <div class="hub-nav hub-nav-between">
           <a class="hub-back-link" href="../index.html">&larr; Family Hub</a>
-          <span class="version-pill" title="Foam Blitz build version">v0.2.1</span>
+          <span class="version-pill" title="Foam Blitz build version">v0.2.2</span>
         </div>
         <div class="logo-wrap">
           <div class="logo-tag">TOP-DOWN TACTICAL FOAM WARFARE</div>
@@ -127,12 +134,16 @@
             <span>Host a QR lobby on the TV with Announcer Cam &amp; Instant Replays while players control on phones.</span>
           </div>
           <div class="party-strip-actions">
-            <a id="hostPartyBtn" class="party-btn host" href="tv.html">📺 HOST TV PARTY</a>
+            <a id="hostPartyBtn" class="party-btn host" href="tv.html?v=0.2.2">📺 HOST TV PARTY</a>
             <div class="party-join-inline">
               <input id="quickJoinCode" class="party-code-input" type="text" maxlength="4" placeholder="CODE" aria-label="4-letter room code" />
               <button type="button" id="quickJoinBtn" class="party-btn">📱 JOIN</button>
             </div>
           </div>
+        </div>
+
+        <div class="solo-section-divider" aria-hidden="true">
+          <span>🎮 SOLO PLAY — THIS DEVICE ONLY</span>
         </div>
 
         <div class="config-grid">
@@ -216,7 +227,7 @@
         </div>
 
         <div class="menu-footer">
-          <button id="startBtn" class="primary-btn">LAUNCH NERF BATTLE</button>
+          <button id="startBtn" class="primary-btn">LAUNCH SOLO BATTLE</button>
         </div>
       </div>
     </div>
@@ -250,14 +261,14 @@
   </div>
 
   <script type="module" src="../shared/gamepad-nav.js"></script>
-  <script type="module" src="js/zones-bridge.js"></script>
-  <script src="js/constants.js"></script>
-  <script src="js/audio.js"></script>
-  <script src="js/gamepad.js"></script>
-  <script src="js/entities.js"></script>
-  <script src="js/ai.js"></script>
-  <script src="js/renderer.js"></script>
-  <script src="js/touch.js"></script>
-  <script src="js/game.js"></script>
+  <script type="module" src="js/zones-bridge.js?v=0.2.2"></script>
+  <script src="js/constants.js?v=0.2.2"></script>
+  <script src="js/audio.js?v=0.2.2"></script>
+  <script src="js/gamepad.js?v=0.2.2"></script>
+  <script src="js/entities.js?v=0.2.2"></script>
+  <script src="js/ai.js?v=0.2.2"></script>
+  <script src="js/renderer.js?v=0.2.2"></script>
+  <script src="js/touch.js?v=0.2.2"></script>
+  <script src="js/game.js?v=0.2.2"></script>
 </body>
 </html>

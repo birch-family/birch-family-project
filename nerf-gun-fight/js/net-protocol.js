@@ -44,7 +44,7 @@ export function generateClientId(prefix = 'p', rand = Math.random) {
 }
 
 /** Build the phone join URL encoded into the TV lobby QR code. */
-export function buildJoinUrl({ origin, pathname, roomCode, demo = false, dbOverride = '' }) {
+export function buildJoinUrl({ origin, pathname, roomCode, demo = false, dbOverride = '', version = '' }) {
   const dir = pathname.endsWith('/')
     ? pathname
     : pathname.slice(0, pathname.lastIndexOf('/') + 1);
@@ -54,6 +54,9 @@ export function buildJoinUrl({ origin, pathname, roomCode, demo = false, dbOverr
     url.searchParams.set('demo', '1');
   } else if (dbOverride) {
     url.searchParams.set('db', dbOverride);
+  }
+  if (version) {
+    url.searchParams.set('v', String(version).replace(/^v/i, ''));
   }
   return url.toString();
 }
