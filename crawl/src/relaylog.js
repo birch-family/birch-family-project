@@ -76,6 +76,31 @@ export function pieces(lines, max = SAVE_CHARS) {
   return out;
 }
 
+/** Log pieces nobody fetched are cleared off the relay after this many days (the GM console does it). */
+export const LOG_KEEP_DAYS = 30;
+
+const PUSH_CHARS = '-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
+
+/** When Firebase made a push id (its first 8 characters are the time in ms, base 64), or NaN. */
+export function pushIdTime(id) {
+  if (typeof id !== 'string' || id.length < 8) return NaN;
+  let t = 0;
+  for (let i = 0; i < 8; i += 1) {
+    const v = PUSH_CHARS.indexOf(id[i]);
+    if (v < 0) return NaN;
+    t = t * 64 + v;
+  }
+  return t;
+}
+
+/** The ids of log pieces older than `keepMs` (ids that aren't push ids are left alone). */
+export function oldLogIds(ids, now = Date.now(), keepMs = LOG_KEEP_DAYS * 86400e3) {
+  return (ids || []).filter((id) => {
+    const t = pushIdTime(id);
+    return Number.isFinite(t) && now - t > keepMs;
+  });
+}
+
 /** Seal one piece of the log for the relay: { file, lines } → text. */
 export const sealPiece = (key, file, lines) => sealMessage(key, { v: 1, file, lines });
 

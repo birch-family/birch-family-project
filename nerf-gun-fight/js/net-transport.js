@@ -1,15 +1,34 @@
 // Multiplayer transport for Foam Blitz Party Mode:
-//  - Live Mode: Firebase Realtime Database (REST + SSE, zero CDN/SDK) using a clean
-//    1-SSE-per-tab split:
-//      * TV Host streams ONLY /up.json (players, inputs, client RTC) and writes /down/*
-//      * Phone Client streams ONLY /down.json (meta, roster, state, events, host RTC) and writes /up/*
-//    This prevents HTTP/1.1 6-connection browser saturation when hosting + testing tabs on one machine,
-//    prevents host/client RTC overwrites, and eliminates self-echo bandwidth.
+//  - Live Mode: Firebase Realtime Database (REST + SSE, zero CDN/SDK):
+//      * TV Host streams ONLY /up.json (players, inputs, client RTC) and writes /down/*, /state, /alive
+//      * Phone Client streams /down.json (meta, roster, events, host RTC) and writes /up/*; it also
+//        streams /state.json, but ONLY while it has no P2P link (so P2P phones download no state)
 //  - Automatic WebRTC DataChannel upgrade (~5ms LAN P2P) once BOTH game + ctrl channels are open,
-//    with seamless automatic Firebase RTDB fallback.
+//    with seamless automatic Firebase RTDB fallback. While every phone is on P2P the TV writes no
+//    state or events to Firebase at all.
+//  - Firebase download budget (Spark: 10 GB/month): writes never echo data back (?print=silent),
+//    cloud state is deflated (net-cloud.js), and the room has a server-time heartbeat (/alive) so
+//    abandoned rooms can be reclaimed. See nerf-gun-fight/firebase-rules.json.
 //  - Demo Mode (when no Firebase RTDB URL is configured or ?demo=1): Same-browser BroadcastChannel.
 
 import { DB_ROOT_PATH, RTC_CONFIG } from './net-config.js';
+import {
+  HEARTBEAT_MS,
+  STALE_MS,
+  SERVER_TIME,
+  silentUrl,
+  needsCloud,
+  isStaleSeq,
+  encodeCloudState,
+  decodeCloudState,
+  encodeCloudEvent,
+  decodeCloudEvent,
+  rememberRoom,
+  roomsToClear,
+  roomIsOurs,
+} from './net-cloud.js';
+
+const MY_ROOMS_KEY = 'foam-blitz-my-rooms';
 
 export function applyTreeMutation(root, path, data, isPatch) {
   const parts = String(path || '/').split('/').filter(Boolean);
@@ -37,6 +56,7 @@ export function applyTreeMutation(root, path, data, isPatch) {
   return base;
 }
 
+// Writes ask Firebase not to send the written data back (it would count as download).
 async function fbFetch(url, method = 'GET', body = undefined, log = null, label = '') {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const opts = { method, cache: 'no-store' };
@@ -46,7 +66,7 @@ async function fbFetch(url, method = 'GET', body = undefined, log = null, label 
   }
   let res;
   try {
-    res = await fetch(url, opts);
+    res = await fetch(method === 'GET' ? url : silentUrl(url), opts);
   } catch (err) {
     log?.err('http-net', `${method} ${label || url} failed: ${err.message}`);
     throw err;
@@ -61,8 +81,36 @@ async function fbFetch(url, method = 'GET', body = undefined, log = null, label 
   if (label && label !== 'state' && label !== 'input') {
     log?.info('http-ok', `${method} ${label} -> ${res.status} (${ms}ms)`);
   }
-  if (method === 'DELETE') return null;
+  if (method !== 'GET') return null;
   return res.json().catch(() => null);
+}
+
+/**
+ * Delete a Firebase path while the page is closing. sendBeacon is the one request browsers
+ * reliably finish during unload; it can only POST, so Firebase's method override turns it into a
+ * DELETE (a plain POST also needs no CORS preflight).
+ */
+function fbDeleteOnUnload(url) {
+  const target = `${silentUrl(url)}&x-http-method-override=DELETE`;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.sendBeacon?.(target, '')) return;
+  } catch { /* fall back below */ }
+  try {
+    fetch(target, { method: 'POST', keepalive: true, cache: 'no-store' }).catch(() => {});
+  } catch { /* nothing more to try */ }
+}
+
+function readMyRooms(storage) {
+  try {
+    const list = JSON.parse(storage?.getItem(MY_ROOMS_KEY) || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeMyRooms(storage, list) {
+  try { storage?.setItem(MY_ROOMS_KEY, JSON.stringify(list)); } catch { /* private browsing */ }
 }
 
 /**
@@ -159,9 +207,11 @@ export function createHostTransport({
   onPlayerInput = () => {},
   onPlayerLinkChange = () => {},
   onStatus = () => {},
+  storage = typeof localStorage !== 'undefined' ? localStorage : null,
 }) {
   const mode = dbUrl ? 'firebase' : 'demo';
-  const roomUrl = dbUrl ? `${dbUrl}/${DB_ROOT_PATH}/${roomCode}` : '';
+  const roomsUrl = dbUrl ? `${dbUrl}/${DB_ROOT_PATH}` : '';
+  const roomUrl = dbUrl ? `${roomsUrl}/${roomCode}` : '';
 
   let closed = false;
   let currentMeta = null;
@@ -172,8 +222,12 @@ export function createHostTransport({
   let upWatcher = null;
   let lastRtdbStatePush = 0;
   let rtdbStateInFlight = false;
+  let cloudStateLive = false; // the room's /state holds a snapshot some phone may still be reading
   let eventCounter = 0;
   let rosterPushTimer = null;
+  let roomOpen = false;
+  let lastBeat = 0;
+  let heartbeatTimer = null;
 
   log?.info('host-init', `room=${roomCode} mode=${mode} hostId=${hostId}`);
 
@@ -459,6 +513,50 @@ export function createHostTransport({
     }
   };
 
+  // Open the room: one write with the server-time heartbeat, which the rules require. If a live
+  // room already has this code (a TV reload keeps its ?room=), carry on in it instead.
+  const openRoom = async (meta) => {
+    try {
+      await fbFetch(`${roomUrl}.json`, 'PUT', { alive: SERVER_TIME, down: { meta } }, log, 'open-room');
+    } catch {
+      log?.info('room-reuse', `${roomCode} is live; joining it`);
+      await fbFetch(`${roomUrl}/alive.json`, 'PUT', SERVER_TIME, log, 'room-alive');
+      await fbFetch(`${roomUrl}/down/meta.json`, 'PUT', meta, log, 'down/meta');
+    }
+    lastBeat = Date.now();
+  };
+
+  // Every HEARTBEAT_MS, and when the tab wakes. A TV that slept past STALE_MS may have lost its room
+  // to another TV's code or to its own cleanup, so it opens it again.
+  const beat = () => {
+    if (closed || !roomOpen) return;
+    const slept = Date.now() - lastBeat > STALE_MS;
+    const job = slept
+      ? openRoom(currentMeta)
+      : fbFetch(`${roomUrl}/alive.json`, 'PUT', SERVER_TIME, log, '').then(() => { lastBeat = Date.now(); });
+    job.catch(() => {});
+  };
+  const onVisible = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible' && Date.now() - lastBeat > HEARTBEAT_MS) beat();
+  };
+
+  // Rooms this TV opened before (a crash or a closed lid skips the delete on close): delete each one
+  // whose meta still names the TV that opened it, then remember this one.
+  const clearOldRooms = async () => {
+    const keep = [];
+    for (const old of roomsToClear(readMyRooms(storage), roomCode)) {
+      try {
+        const hostIdNow = await fbFetch(`${roomsUrl}/${old.code}/down/meta/hostId.json`, 'GET', undefined, log, '');
+        if (roomIsOurs(hostIdNow, old)) {
+          await fbFetch(`${roomsUrl}/${old.code}.json`, 'DELETE', undefined, log, `old-room/${old.code}`);
+        }
+      } catch {
+        keep.push(old); // offline: try again next time
+      }
+    }
+    writeMyRooms(storage, rememberRoom(keep, { code: roomCode, hostId }));
+  };
+
   const ensureUpWatcher = () => {
     if (upWatcher || closed) return;
     // SINGLE EventSource for the entire TV host!
@@ -478,41 +576,68 @@ export function createHostTransport({
       for (const peer of peers.values()) {
         safeSendChannel(peer.ctrlCh, { t: 'meta', meta: currentMeta });
       }
-      await fbFetch(`${roomUrl}/down/meta.json`, 'PUT', currentMeta, log, `down/meta (${meta.phase})`);
+      if (!roomOpen) {
+        await openRoom(currentMeta);
+        roomOpen = true;
+        heartbeatTimer = setInterval(beat, HEARTBEAT_MS);
+        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
+        clearOldRooms().catch(() => {});
+      } else {
+        try {
+          await fbFetch(`${roomUrl}/down/meta.json`, 'PUT', currentMeta, log, `down/meta (${meta.phase})`);
+        } catch {
+          await openRoom(currentMeta); // the room was lost (see beat); open it again
+        }
+      }
       // Start streaming /up.json right after the room node is created
       ensureUpWatcher();
     },
     broadcastState(snapshot) {
-      let needsCloudFallback = false;
       for (const playerId of Object.keys(playersMap)) {
         if (kickedIds.has(playerId)) continue;
         const peer = peers.get(playerId);
         if (peer && peer.link === 'p2p' && peer.gameCh?.readyState === 'open') {
           safeSendChannel(peer.gameCh, { t: 'state', state: snapshot });
-        } else {
-          needsCloudFallback = true;
         }
       }
 
-      if (needsCloudFallback) {
+      if (rtdbStateInFlight) return;
+      if (needsCloud(Object.keys(playersMap), peers, kickedIds)) {
         const now = performance.now();
-        if (!rtdbStateInFlight && now - lastRtdbStatePush >= 85) {
+        if (now - lastRtdbStatePush >= 85) {
           lastRtdbStatePush = now;
           rtdbStateInFlight = true;
-          fbFetch(`${roomUrl}/down/state.json`, 'PUT', snapshot, log, 'state')
+          cloudStateLive = true;
+          encodeCloudState(snapshot)
+            .then((node) => fbFetch(`${roomUrl}/state.json`, 'PUT', node, log, 'state'))
             .catch(() => {})
             .finally(() => { rtdbStateInFlight = false; });
         }
+      } else if (cloudStateLive) {
+        // Every phone is on P2P now: clear the cloud copy so a phone that falls back later never
+        // starts from an old snapshot.
+        cloudStateLive = false;
+        rtdbStateInFlight = true;
+        fbFetch(`${roomUrl}/state.json`, 'DELETE', undefined, log, 'state-clear')
+          .catch(() => {})
+          .finally(() => { rtdbStateInFlight = false; });
       }
     },
-    async broadcastEvent(evt) {
+    /** forceCloud: also write it to Firebase when every phone is on P2P (a kicked phone has no P2P). */
+    async broadcastEvent(evt, { forceCloud = false } = {}) {
       eventCounter += 1;
       const payload = { ...evt, id: eventCounter, t: Date.now() };
       for (const peer of peers.values()) {
         safeSendChannel(peer.ctrlCh, { t: 'event', event: payload });
       }
+      if (!forceCloud && !needsCloud(Object.keys(playersMap), peers, kickedIds)) return;
+      const node = encodeCloudEvent(payload);
+      if (!node) {
+        log?.warn('event-too-big', `${evt.type} not mirrored to Firebase`);
+        return;
+      }
       const slot = `e${eventCounter % 8}`;
-      await fbFetch(`${roomUrl}/down/events/${slot}.json`, 'PUT', payload, log, `event/${evt.type}`).catch(() => {});
+      await fbFetch(`${roomUrl}/down/events/${slot}.json`, 'PUT', node, log, `event/${evt.type}`).catch(() => {});
     },
     async updatePlayerRoster(playerId, patch) {
       if (!playersMap[playerId]) return;
@@ -526,14 +651,18 @@ export function createHostTransport({
       notifyPlayers(true);
       await fbFetch(`${roomUrl}/up/players/${playerId}.json`, 'DELETE', undefined, log, `kick/${playerId}`).catch(() => {});
       await fbFetch(`${roomUrl}/down/rtc/${playerId}.json`, 'DELETE', undefined, log, `kick-rtc/${playerId}`).catch(() => {});
-      await this.broadcastEvent({ type: 'kicked', targetId: playerId });
+      await this.broadcastEvent({ type: 'kicked', targetId: playerId }, { forceCloud: true });
     },
+    /** Delete the room. Safe to call more than once and while the page is closing. */
     close() {
+      if (closed) return;
       closed = true;
       clearTimeout(rosterPushTimer);
+      clearInterval(heartbeatTimer);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
       upWatcher?.close();
       for (const id of [...peers.keys()]) cleanupPeer(id);
-      if (roomUrl) fbFetch(`${roomUrl}.json`, 'DELETE', undefined, log, 'room-cleanup').catch(() => {});
+      if (roomUrl) fbDeleteOnUnload(`${roomUrl}.json`);
     },
   };
 }
@@ -567,6 +696,9 @@ export function createClientTransport({
   const seenHostIce = new Set();
   const seenEvents = new Set();
   let downWatcher = null;
+  let stateWatcher = null;
+  let joined = false;
+  let lastCloudSeq = NaN;
   let lastCloudInputAt = 0;
   let cloudInputInFlight = false;
   let lastMetaUpdatedAt = 0;
@@ -638,7 +770,30 @@ export function createClientTransport({
     link = next;
     log?.info('rtc-link', `Link -> ${next.toUpperCase()}`);
     onLinkChange(next);
+    syncStateWatcher();
   };
+
+  // The game state comes through Firebase only while this phone has no P2P link.
+  const onCloudState = async (node) => {
+    if (!node || typeof node !== 'object' || link === 'p2p') return;
+    const q = Number(node.q);
+    if (isStaleSeq(q, lastCloudSeq)) return;
+    lastCloudSeq = q;
+    const snap = await decodeCloudState(node);
+    // A newer one may have arrived while this one was unpacking: show only the newest.
+    if (snap && q === lastCloudSeq && link !== 'p2p' && !closed) onState(snap);
+  };
+
+  function syncStateWatcher() {
+    const want = mode === 'firebase' && joined && !closed && link !== 'p2p';
+    if (want && !stateWatcher) {
+      lastCloudSeq = NaN;
+      stateWatcher = watchFirebasePath(`${roomUrl}/state.json`, (tree) => { onCloudState(tree); }, () => {}, log, 'client/state');
+    } else if (!want && stateWatcher) {
+      stateWatcher.close();
+      stateWatcher = null;
+    }
+  }
 
   const handleOffer = async (offer) => {
     if (closed || offerHandled || typeof RTCPeerConnection === 'undefined') return;
@@ -729,13 +884,10 @@ export function createClientTransport({
       emitRoster(down.roster);
     }
 
-    if ((!pathRoot || pathRoot === 'state') && link !== 'p2p' && down.state && typeof down.state === 'object') {
-      onState(down.state);
-    }
-
     if ((!pathRoot || pathRoot === 'events') && down.events && typeof down.events === 'object') {
-      for (const evt of Object.values(down.events)) {
-        if (evt && typeof evt === 'object' && evt.t && Date.now() - evt.t < 20000) {
+      for (const node of Object.values(down.events)) {
+        const evt = decodeCloudEvent(node);
+        if (evt && evt.t && Date.now() - evt.t < 20000) {
           emitEvent(evt);
         }
       }
@@ -787,6 +939,8 @@ export function createClientTransport({
         log,
         'client/down'
       );
+      joined = true;
+      syncStateWatcher();
 
       return true;
     },
@@ -810,13 +964,14 @@ export function createClientTransport({
       if (closed) return;
       closed = true;
       downWatcher?.close();
+      syncStateWatcher();
       try { gameCh?.close(); } catch { /* ignore */ }
       try { ctrlCh?.close(); } catch { /* ignore */ }
       try { pc?.close(); } catch { /* ignore */ }
       if (roomUrl) {
-        fbFetch(`${roomUrl}/up/players/${playerId}.json`, 'DELETE', undefined, log, 'leave-player').catch(() => {});
-        fbFetch(`${roomUrl}/up/rtc/${playerId}.json`, 'DELETE', undefined, log, 'leave-rtc').catch(() => {});
-        fbFetch(`${roomUrl}/up/inputs/${playerId}.json`, 'DELETE', undefined, log, 'leave-input').catch(() => {});
+        fbDeleteOnUnload(`${roomUrl}/up/players/${playerId}.json`);
+        fbDeleteOnUnload(`${roomUrl}/up/rtc/${playerId}.json`);
+        fbDeleteOnUnload(`${roomUrl}/up/inputs/${playerId}.json`);
       }
     },
   };

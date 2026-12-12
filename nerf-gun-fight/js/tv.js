@@ -152,6 +152,9 @@ class TvHostApp {
 
     window.addEventListener('resize', () => this.resize());
     window.addEventListener('beforeunload', () => this.transport?.close());
+    // pagehide is the unload event phones and tablets reliably fire (a page kept in the back/forward
+    // cache stays open, so its room stays too).
+    window.addEventListener('pagehide', (e) => { if (!e.persisted) this.transport?.close(); });
 
     this.lastTime = performance.now();
     requestAnimationFrame((t) => this.loop(t));
@@ -178,7 +181,11 @@ class TvHostApp {
   }
 
   connectTransport() {
-    if (this.transport) this.transport.close();
+    if (this.transport) {
+      this.transport.close();
+      // The old room is being deleted; a fresh code keeps that delete from racing the new room.
+      this.roomCode = generateRoomCode();
+    }
 
     this.transport = createHostTransport({
       roomCode: this.roomCode,

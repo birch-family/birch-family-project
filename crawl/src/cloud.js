@@ -8,14 +8,18 @@
 //                                    logs/<box>/…          the night's debug log, sealed with a
 //                                                          key from the GM key (relaylog.js)
 // The room's id and the key that seals its messages both come from the night's secret, which only
-// travels in the QR code. When the hour is up the rules lock the room; "End" deletes it.
+// travels in the QR code. When the hour is up the rules lock the room; "End" deletes it, and a room
+// that was never ended is deleted at the GM's next Start or reload (cloud-config.js gmRooms).
+//
+// The free Firebase plan counts every byte downloaded, so writes don't echo their data back
+// (relay.js) and messages are gzipped before they're sealed (seal.js).
 
 import { createRelay, relayChanges } from './relay.js';
 import { nightKeys, sealMessage, openMessage, newKey } from './seal.js';
-import { relayConfig, nightSecret, forgetNight } from './cloud-config.js';
+import { relayConfig, nightSecret, forgetNight, gmRooms, setGmRooms, expiredRooms } from './cloud-config.js';
 import { loadPictures, SEALED } from './vault.js';
 import { log, setLogSink } from './log.js';
-import { chunkEntries } from './relaylog.js';
+import { chunkEntries, oldLogIds } from './relaylog.js';
 
 const HOUR = 3600e3;
 const MAX = 6 * HOUR; // the rules' limit
@@ -171,6 +175,27 @@ function hostNight({ receive, setStatus }) {
     });
   }
 
+  const remember = (room, expires) => setGmRooms([{ room, expires }, ...gmRooms().filter((r) => r.room !== room)]);
+  const forget = (room) => setGmRooms(gmRooms().filter((r) => r.room !== room));
+
+  /** Delete the rooms this browser opened whose time is up (never ended). Never throws. */
+  async function clearOldRooms() {
+    const { drop, live } = expiredRooms(gmRooms());
+    if (!drop.length) return;
+    const retry = [];
+    for (const r of drop) {
+      try {
+        await relay.remove(`rooms/${r.room}`);
+        log('old-room', { cleared: true });
+      } catch {
+        // Not signed in yet, offline, or already gone (the rules say no to all three alike): try
+        // again next time, for a week.
+        if (Date.now() - r.expires < 7 * 86400e3) retry.push(r);
+      }
+    }
+    setGmRooms([...live, ...retry]);
+  }
+
   function armTimer() {
     clearTimeout(endTimer);
     if (!night) return;
@@ -187,6 +212,15 @@ function hostNight({ receive, setStatus }) {
   }
 
   const api = {
+    /** Clear log pieces left at logs/<box> longer than LOG_KEEP_DAYS. Returns how many. */
+    async pruneLogs(box) {
+      const old = oldLogIds(await relay.keys(`logs/${box}`));
+      if (old.length) {
+        await relay.patch(`logs/${box}`, Object.fromEntries(old.map((id) => [id, null])));
+        log('old-logs', { cleared: old.length });
+      }
+      return old.length;
+    },
     /** Leave a sealed piece of the night's log on the relay, at logs/<box> (nightlog.js). */
     async keepLog(box, c) {
       await relay.signIn();
@@ -209,10 +243,12 @@ function hostNight({ receive, setStatus }) {
       const listed = await relay.get(`gms/${relay.uid}`).catch(() => null);
       if (listed !== true) throw Object.assign(new Error('This browser isn’t on the GM list yet.'), { code: 'not-gm', uid: relay.uid });
       if (night) await api.end().catch(() => {});
+      await clearOldRooms();
       const secret = newKey(16);
       const { room } = await nightKeys(secret);
       const expires = Date.now() + HOUR;
       await relay.put(`rooms/${room}/meta`, { gm: relay.uid, expires });
+      remember(room, expires);
       evIds.length = 0;
       await use(secret, expires);
       setStatus('online');
@@ -224,6 +260,7 @@ function hostNight({ receive, setStatus }) {
       const expires = Math.min(Math.max(night.expires, Date.now()) + HOUR, Date.now() + MAX - 60e3);
       await relay.put(path('meta/expires'), expires);
       night.expires = expires;
+      remember(night.room, expires);
       save();
       if (!stopUp) hearMoves();
       armTimer();
@@ -237,6 +274,7 @@ function hostNight({ receive, setStatus }) {
       try {
         await relay.put(`rooms/${n.room}/meta/expires`, Date.now() - 1000);
         await relay.remove(`rooms/${n.room}`);
+        forget(n.room);
       } finally {
         stopUp?.();
         stopUp = null;
@@ -252,8 +290,13 @@ function hostNight({ receive, setStatus }) {
     async resume() {
       let s = null;
       try { s = JSON.parse(localStorage.getItem(GM_NIGHT) || 'null'); } catch { s = null; }
-      if (!s?.secret || !(s.expires > Date.now())) { save(); return false; }
+      if (!s?.secret || !(s.expires > Date.now())) {
+        save();
+        relay.signIn().then(clearOldRooms).catch(() => {});
+        return false;
+      }
       await relay.signIn();
+      clearOldRooms().catch(() => {});
       await use(s.secret, s.expires);
       setStatus('online');
       return true;

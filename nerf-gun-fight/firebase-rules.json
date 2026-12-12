@@ -3,58 +3,138 @@
     "nerf": {
       "rooms": {
         "$roomId": {
-          ".validate": "$roomId.matches(/^[A-Z0-9]{4}$/)",
           ".read": true,
-          ".write": "data.exists() || newData.child('down/meta').exists()",
+          ".write": "!newData.exists() || !data.exists() || !data.child('alive').exists() || data.child('alive').val() < now - 7200000",
+          ".validate": "$roomId.matches(/^[A-Z0-9]{4}$/) && newData.hasChildren(['alive'])",
+          "alive": {
+            ".write": "data.parent().exists()",
+            ".validate": "newData.isNumber() && newData.val() <= now && newData.val() >= now - 60000"
+          },
+          "state": {
+            ".write": "data.parent().exists()",
+            ".validate": "newData.hasChildren(['q']) && (newData.hasChildren(['z']) || newData.hasChildren(['j']))",
+            "q": { ".validate": "newData.isNumber()" },
+            "z": { ".validate": "newData.isString() && newData.val().length <= 24000" },
+            "j": { ".validate": "newData.isString() && newData.val().length <= 48000" },
+            "$other": { ".validate": false }
+          },
           "down": {
+            ".write": "data.parent().exists()",
             "meta": {
-              ".validate": "newData.hasChildren(['hostId', 'mode', 'map', 'phase', 'updatedAt']) && newData.child('hostId').isString() && newData.child('hostId').val().length <= 40 && newData.child('mode').isString() && newData.child('mode').val().length <= 16 && newData.child('map').isString() && newData.child('map').val().length <= 24 && newData.child('phase').isString() && newData.child('phase').val().length <= 16 && newData.child('updatedAt').isNumber()"
+              ".validate": "newData.hasChildren(['hostId', 'mode', 'map', 'phase', 'updatedAt'])",
+              "hostId": { ".validate": "newData.isString() && newData.val().length <= 40" },
+              "mode": { ".validate": "newData.isString() && newData.val().length <= 16" },
+              "map": { ".validate": "newData.isString() && newData.val().length <= 24" },
+              "diff": { ".validate": "newData.isString() && newData.val().length <= 16" },
+              "phase": { ".validate": "newData.isString() && newData.val().length <= 16" },
+              "fillBots": { ".validate": "newData.isBoolean()" },
+              "updatedAt": { ".validate": "newData.isNumber()" },
+              "$other": { ".validate": false }
             },
             "roster": {
               "$playerId": {
-                ".validate": "$playerId.matches(/^[a-zA-Z0-9_-]{3,32}$/)"
+                ".validate": "$playerId.matches(/^[a-zA-Z0-9_-]{3,32}$/) && newData.hasChildren(['name'])",
+                "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 18" },
+                "color": { ".validate": "newData.isString() && newData.val().length <= 24" },
+                "teamPref": { ".validate": "newData.isString() && newData.val().length <= 8" },
+                "ready": { ".validate": "newData.isBoolean()" },
+                "joinedAt": { ".validate": "newData.isNumber()" },
+                "link": { ".validate": "newData.isString() && newData.val().length <= 8" },
+                "rttMs": { ".validate": "newData.isNumber()" },
+                "$other": { ".validate": false }
               }
             },
-            "state": {
-              ".validate": "!newData.exists() || newData.child('t').isNumber()"
-            },
             "events": {
-              "$eventId": {
-                ".validate": "!newData.exists() || newData.child('t').isNumber()"
+              "$slot": {
+                ".validate": "$slot.matches(/^e[0-7]$/) && newData.hasChildren(['j'])",
+                "id": { ".validate": "newData.isNumber()" },
+                "t": { ".validate": "newData.isNumber()" },
+                "j": { ".validate": "newData.isString() && newData.val().length <= 4000" },
+                "$other": { ".validate": false }
               }
             },
             "rtc": {
               "$playerId": {
-                ".validate": "$playerId.matches(/^[a-zA-Z0-9_-]{3,32}$/)"
+                ".validate": "$playerId.matches(/^[a-zA-Z0-9_-]{3,32}$/)",
+                "offer": {
+                  ".validate": "newData.hasChildren(['type', 'sdp'])",
+                  "type": { ".validate": "newData.isString() && newData.val().length <= 10" },
+                  "sdp": { ".validate": "newData.isString() && newData.val().length <= 20000" },
+                  "t": { ".validate": "newData.isNumber()" },
+                  "$other": { ".validate": false }
+                },
+                "ice": {
+                  "$c": {
+                    ".validate": "$c.matches(/^c[0-9]{1,3}$/) && newData.hasChildren(['candidate'])",
+                    "candidate": { ".validate": "newData.isString() && newData.val().length <= 1024" },
+                    "sdpMid": { ".validate": "newData.isString() && newData.val().length <= 64" },
+                    "sdpMLineIndex": { ".validate": "newData.isNumber()" },
+                    "usernameFragment": { ".validate": "newData.isString() && newData.val().length <= 256" },
+                    "$other": { ".validate": false }
+                  }
+                },
+                "$other": { ".validate": false }
               }
             },
-            "$other": {
-              ".validate": false
-            }
+            "$other": { ".validate": false }
           },
           "up": {
+            ".write": "data.parent().exists()",
             "players": {
               "$playerId": {
-                ".validate": "$playerId.matches(/^[a-zA-Z0-9_-]{3,32}$/) && (!newData.exists() || (newData.hasChildren(['name', 'joinedAt']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 18 && newData.child('joinedAt').isNumber()))"
+                ".validate": "$playerId.matches(/^[a-zA-Z0-9_-]{3,32}$/) && newData.hasChildren(['name', 'joinedAt'])",
+                "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 18" },
+                "color": { ".validate": "newData.isString() && newData.val().length <= 24" },
+                "teamPref": { ".validate": "newData.isString() && newData.val().length <= 8" },
+                "ready": { ".validate": "newData.isBoolean()" },
+                "joinedAt": { ".validate": "newData.isNumber()" },
+                "$other": { ".validate": false }
               }
             },
             "inputs": {
               "$playerId": {
-                ".validate": "$playerId.matches(/^[a-zA-Z0-9_-]{3,32}$/)"
+                ".validate": "$playerId.matches(/^[a-zA-Z0-9_-]{3,32}$/)",
+                "mx": { ".validate": "newData.isNumber()" },
+                "my": { ".validate": "newData.isNumber()" },
+                "ang": { ".validate": "newData.isNumber()" },
+                "fire": { ".validate": "newData.isBoolean()" },
+                "tap": { ".validate": "newData.isNumber()" },
+                "dash": { ".validate": "newData.isNumber()" },
+                "bomb": { ".validate": "newData.isNumber()" },
+                "reload": { ".validate": "newData.isNumber()" },
+                "swap": { ".validate": "newData.isNumber()" },
+                "seq": { ".validate": "newData.isNumber()" },
+                "bombX": { ".validate": "newData.isNumber()" },
+                "bombY": { ".validate": "newData.isNumber()" },
+                "$other": { ".validate": false }
               }
             },
             "rtc": {
               "$playerId": {
-                ".validate": "$playerId.matches(/^[a-zA-Z0-9_-]{3,32}$/)"
+                ".validate": "$playerId.matches(/^[a-zA-Z0-9_-]{3,32}$/)",
+                "answer": {
+                  ".validate": "newData.hasChildren(['type', 'sdp'])",
+                  "type": { ".validate": "newData.isString() && newData.val().length <= 10" },
+                  "sdp": { ".validate": "newData.isString() && newData.val().length <= 20000" },
+                  "t": { ".validate": "newData.isNumber()" },
+                  "$other": { ".validate": false }
+                },
+                "ice": {
+                  "$c": {
+                    ".validate": "$c.matches(/^c[0-9]{1,3}$/) && newData.hasChildren(['candidate'])",
+                    "candidate": { ".validate": "newData.isString() && newData.val().length <= 1024" },
+                    "sdpMid": { ".validate": "newData.isString() && newData.val().length <= 64" },
+                    "sdpMLineIndex": { ".validate": "newData.isNumber()" },
+                    "usernameFragment": { ".validate": "newData.isString() && newData.val().length <= 256" },
+                    "$other": { ".validate": false }
+                  }
+                },
+                "$other": { ".validate": false }
               }
             },
-            "$other": {
-              ".validate": false
-            }
+            "$other": { ".validate": false }
           },
-          "$other": {
-            ".validate": false
-          }
+          "$other": { ".validate": false }
         }
       }
     }

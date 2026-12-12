@@ -18,6 +18,7 @@ export const relayConfig = () => (onThisComputer() && new URLSearchParams(locati
 
 const GM_KEY = 'crawl-seal-gm';
 const NIGHT = 'crawl-night';
+const GM_ROOMS = 'crawl-gm-rooms';
 const fromHash = (name) => new RegExp(`[#&]${name}=([\\w-]+)`).exec(location.hash)?.[1] || '';
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private browsing */ } };
 const kept = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
@@ -37,6 +38,29 @@ export function takeKeysFromAddress() {
 /** The GM's key to the sealed adventure (from the GM link), or ''. */
 export const gmSealKey = () => kept(GM_KEY);
 export const forgetGmSealKey = () => { try { localStorage.removeItem(GM_KEY); } catch { /* */ } };
+/**
+ * The rooms this browser opened as GM, { room, expires }, newest first: a night that never got
+ * "End game night" stays on the relay, so the next Start (or a reload) clears the ones whose time
+ * is up.
+ */
+export function gmRooms() {
+  try {
+    const list = JSON.parse(kept(GM_ROOMS) || '[]');
+    return Array.isArray(list) ? list.filter((r) => r && typeof r.room === 'string' && Number.isFinite(r.expires)) : [];
+  } catch {
+    return [];
+  }
+}
+export const setGmRooms = (list) => keep(GM_ROOMS, JSON.stringify(list.slice(0, 20)));
+
+/** Remembered rooms split into those whose time is up (to delete now) and the rest. */
+export function expiredRooms(list, now = Date.now()) {
+  const drop = [];
+  const live = [];
+  for (const r of list || []) (r.expires <= now ? drop : live).push(r);
+  return { drop, live };
+}
+
 /** Tonight's secret (from the QR code), or ''. */
 export const nightSecret = () => kept(NIGHT);
 export const forgetNight = () => { try { localStorage.removeItem(NIGHT); } catch { /* */ } };

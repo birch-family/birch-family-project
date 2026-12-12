@@ -96,12 +96,36 @@ test('the relay: players go in without an account; the GM signs in once and is r
   await gm.signIn();
   assert.equal(gm.uid, 'gm-uid');
   await gm.put('rooms/r/meta', { gm: gm.uid, expires: 1 });
-  assert.equal(calls.at(-1), 'PUT https://db.example/rooms/r/meta.json?auth=tok1');
+  assert.equal(calls.at(-1), 'PUT https://db.example/rooms/r/meta.json?auth=tok1&print=silent');
   // a reload: the same GM id, no new account
   const again = createRelay({ databaseURL: 'https://db.example', apiKey: 'k' }, { fetch, storage });
   await again.get('gms/gm-uid');
   assert.equal(again.uid, 'gm-uid');
   assert.equal(calls.filter((c) => c.includes('signUp')).length, 1);
+});
+
+test('the relay: writes whose reply is unused ask Firebase not to echo the data back', async () => {
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    calls.push(`${init.method || 'GET'} ${url}`);
+    const m = init.method || 'GET';
+    if (m === 'POST') return { ok: true, status: 200, json: async () => ({ name: 'id1' }) };
+    if (m === 'GET') return { ok: true, status: 200, json: async () => ({ a: true, b: true }) };
+    return { ok: true, status: 204, json: async () => { throw new Error('204: no body'); } };
+  };
+  const relay = createRelay({ databaseURL: 'https://db.example' }, { fetch, storage: null });
+  assert.equal(await relay.put('rooms/r/pub/view', { c: 'x' }), null);
+  await relay.patch('rooms/r/up', { m1: null });
+  await relay.remove('rooms/r');
+  assert.deepEqual((await relay.post('rooms/r/pub/ev', { c: 'x' })), { name: 'id1' }, 'POST keeps its reply: the new key');
+  assert.deepEqual(await relay.keys('logs/box'), ['a', 'b']);
+  assert.deepEqual(calls, [
+    'PUT https://db.example/rooms/r/pub/view.json?print=silent',
+    'PATCH https://db.example/rooms/r/up.json?print=silent',
+    'DELETE https://db.example/rooms/r.json?print=silent',
+    'POST https://db.example/rooms/r/pub/ev.json',
+    'GET https://db.example/logs/box.json?shallow=true',
+  ]);
 });
 
 test('seal.mjs: seals a content folder, keeps keys beside it, adds only what changed, opens back', async () => {

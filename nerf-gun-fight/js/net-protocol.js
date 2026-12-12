@@ -201,8 +201,9 @@ const r1 = (n) => Math.round(n * 10) / 10;
 const r2 = (n) => Math.round(n * 100) / 100;
 
 /**
- * Pack authoritative host game state into a compact JSON-friendly snapshot
- * (~1.2–2.2 KB) suitable for 30 Hz WebRTC or 15 Hz RTDB sync.
+ * Pack authoritative host game state into a compact JSON-friendly snapshot (about 4.5–6 KB in a
+ * 4-phone match; `node nerf-gun-fight/tools/measure-net.mjs` measures it). Sent at 25 Hz over
+ * WebRTC, and at about 8 Hz, deflated, through Firebase for phones without P2P (net-cloud.js).
  */
 export function packWorldSnapshot(game, seq = 0) {
   const fighters = [];

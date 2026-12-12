@@ -65,9 +65,14 @@ export function createRelay(cfg, deps = {}) {
     return `${db}/${path}.json${q ? `?${q}` : ''}`;
   }
 
-  async function call(method, path, body) {
+  // PUT, PATCH and DELETE replies aren't used, and Firebase would otherwise send the written data
+  // back, which counts against the free plan's download allowance (a sealed game state is several
+  // KB). POST stays as it is: its reply is just the new key, which send() needs.
+  async function call(method, path, body, query = '') {
+    const silent = method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+    const q = [query, silent ? 'print=silent' : ''].filter(Boolean).join('&');
     for (let attempt = 0; ; attempt += 1) {
-      const r = await doFetch(await url(path), { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+      const r = await doFetch(await url(path, q), { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
       if (r.status === 401 && apiKey && attempt === 0) { await token(true); continue; }
       const j = await r.json().catch(() => null);
       if (!r.ok) throw Object.assign(new Error(j?.error || `the relay said ${r.status}`), { status: r.status });
@@ -123,6 +128,8 @@ export function createRelay(cfg, deps = {}) {
     setApiKey(k) { apiKey = k || ''; },
     signIn: () => token(),
     get: (p) => call('GET', p),
+    /** Just the child keys of a path (Firebase's shallow read: no values downloaded). */
+    keys: async (p) => Object.keys((await call('GET', p, undefined, 'shallow=true')) || {}),
     put: (p, v) => call('PUT', p, v),
     post: (p, v) => call('POST', p, v),
     patch: (p, v) => call('PATCH', p, v),

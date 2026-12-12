@@ -39,7 +39,7 @@ test('room code generation and normalization', () => {
 });
 
 test('Firebase RTDB URL normalization and app version', () => {
-  assert.equal(APP_VERSION, 'v0.2.2');
+  assert.equal(APP_VERSION, 'v0.3.0');
   assert.equal(
     normalizeDbUrl('https://my-family-rtdb.firebaseio.com/'),
     'https://my-family-rtdb.firebaseio.com'
@@ -65,9 +65,9 @@ test('join URL builder handles live, override, and demo modes', () => {
     pathname: '/nerf-gun-fight/tv.html',
     roomCode: 'abcd',
     demo: true,
-    version: 'v0.2.2',
+    version: 'v0.3.0',
   });
-  assert.equal(demo, 'http://127.0.0.1:8080/nerf-gun-fight/play.html?room=ABCD&demo=1&v=0.2.2');
+  assert.equal(demo, 'http://127.0.0.1:8080/nerf-gun-fight/play.html?room=ABCD&demo=1&v=0.3.0');
 });
 
 test('buildMatchRoster balances Squad 3v3 and fills empty slots with bots', () => {

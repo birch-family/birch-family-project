@@ -99,14 +99,19 @@ that only ever carries sealed messages.
   new random secret after the `#`: the secret names the room and seals every message, so the relay
   only sees noise, and the rules (`firebase-rules.json`) lock the room for everyone when the hour is
   up. **➕ One more hour** extends it (up to six hours ahead); **⏹ End game night** deletes it (and saves the night’s log), and
-  every screen says the night is over. After that, the old QR code opens nothing.
+  every screen says the night is over. After that, the old QR code opens nothing. A night that was
+  never ended is deleted from the relay the next time the GM console starts a night or reloads (it
+  remembers the rooms it opened), so the free database's storage doesn't fill up.
 - Phones get the players' key inside the sealed game state and decrypt the pictures in memory.
   Clips are decrypted only on the GM's Mac. On the website the debug log collects on the GM console
   and is left on the relay, sealed (see **Logs and bug reports**).
 
 **Setting up the relay (once).** In the Firebase console of a Spark (free) project: turn on
-Authentication → Anonymous; create a Realtime Database (locked mode) and paste
-`firebase-rules.json` into its Rules; add a Web app for its `apiKey`. Put the database address in
+Authentication → Anonymous; create a Realtime Database (locked mode); add a Web app for its
+`apiKey`. The database is shared with Foam Blitz (`nerf-gun-fight/`) and holds one rules document
+for both, so don't paste this folder's `firebase-rules.json` on its own (that would drop Foam
+Blitz's rules): run `node nerf-gun-fight/tools/firebase-rules.mjs` and paste everything it prints
+into the Rules tab. Put the database address in
 `src/cloud-config.js`, and seal the web key in with `node crawl/seal.mjs --content … --firebase-key
 <apiKey>`. The first **Start game night** shows this browser's id: add it in the database as
 `gms/<id> = true`. Only browsers listed there can open rooms. Players need no account.
@@ -450,7 +455,10 @@ node crawl/logs.mjs fetch    # open them with the GM key in <content>/crawl-keys
 A Claude session that has the private content repo can run the same command, so "check the logs"
 works right after you end the night. The relay's rules (`firebase-rules.json`) let only a listed GM
 leave a piece, and anyone holding the box name read or clear one. Paste the rules into the Firebase
-console again after updating, or every save says the relay said no.
+console again after updating (the combined ones: `node nerf-gun-fight/tools/firebase-rules.mjs`),
+or every save says the relay said no. Pieces nobody fetched are cleared off the relay after 30 days
+(`LOG_KEEP_DAYS` in `src/relaylog.js`; the GM console does it once per session), so fetch a night's
+log within a month if you want it.
 
 What's logged, on purpose:
 
