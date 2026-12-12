@@ -9,7 +9,7 @@
 import { h, btn, fill } from './ui.js';
 import { parseDice, dieList, rollDice, scoreFaces } from './dice.js';
 import { play } from './sound.js';
-import { tallySteps, DICE_MS, DIE_MS, STEP_MS } from './showtime.js';
+import { tallySteps, madeOf, DICE_MS, DIE_MS, STEP_MS } from './showtime.js';
 
 // The 3D dice (dice3d.js, with three.js) are fetched once, when a screen first expects a roll;
 // until they arrive (or without WebGL) "Roll for me" shows the flat tumbling numbers.
@@ -44,7 +44,7 @@ export function prettyDice(expr) {
  * Build a roll pad. onSend(values, physical) → Promise; resolve to finish, reject to show the error.
  * Returns { el, destroy }.
  */
-export function createRollPad({ label, expr, who = '', onSend, compact = false, autoOption = false, onAutoChange = () => {}, purpose = 'check', color = '' }) {
+export function createRollPad({ label, expr, who = '', onSend, compact = false, autoOption = false, onAutoChange = () => {}, purpose = 'check', color = '', need = null }) {
   const spec = parseDice(expr);
   const dice = dieList(spec);
   const el = h('div', { class: `rollpad${compact ? ' compact' : ''}` });
@@ -61,6 +61,7 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false, 
     who ? h('p', { class: 'rp-who' }, who) : null,
     h('p', { class: 'rp-label' }, label),
     h('p', { class: 'rp-expr', 'aria-label': `Roll ${expr}` }, prettyDice(expr)),
+    Number.isFinite(need) ? h('p', { class: 'rp-need' }, `🎯 You need ${need} or more`) : null,
     spec.keep ? h('p', { class: `rp-adv ${spec.keep}` }, spec.keep === 'high' ? '▲ Advantage: roll two d20s, the higher one counts' : '▼ Disadvantage: roll two d20s, the lower one counts') : null,
   ];
 
@@ -133,11 +134,11 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false, 
     if (!tray) { dice3d = false; digital(auto); return; }
     const faces = result.faces.map((f, i) => ({ sides: f.sides, value: f.value, color: color || undefined, dropped: result.kept !== null && result.kept !== i, glow: f.sides === 20 && result.natural && (result.kept === null || result.kept === i) ? result.natural : null }));
     tray.roll(faces);
-    const list = tallySteps({ faces: result.faces, kept: result.kept, mod: result.mod, total: result.total, natural: result.natural, purpose });
+    const list = tallySteps({ faces: result.faces, kept: result.kept, mod: result.mod, total: result.total, natural: result.natural, purpose, need });
     const start = (DICE_MS + (faces.length - 1) * DIE_MS) / PAD_SPEED;
     list.forEach((st, i) => {
       steps.push(setTimeout(() => {
-        lines.append(h('div', { class: `rp-line${st.big ? ' big' : ''}` }, h('span', null, st.label), h('b', null, st.text)));
+        lines.append(h('div', { class: `rp-line${st.big ? ' big' : ''}${st.key === 'target' ? (st.ok ? ' ok' : ' no') : ''}` }, h('span', null, st.label), h('b', null, st.text)));
         fill(total, h('b', null, String(st.value)));
         if (st.key === 'natural' && result.natural) play(result.natural === 'max' ? 'nat20' : 'nat1'); else play('step');
       }, start + (i * STEP_MS) / PAD_SPEED));
@@ -182,6 +183,13 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false, 
     ));
   }
 
+  /** Whether the roll reached the number it needed, with both numbers so you can check it. */
+  function verdict(result) {
+    const ok = madeOf({ purpose, need, natural: result.natural }, result.total);
+    if (ok === null) return null;
+    const nat = ok !== result.total >= need;
+    return h('p', { class: `rp-verdict ${ok ? 'ok' : 'no'}` }, nat ? (ok ? 'Natural 20: it works anyway!' : 'Natural 1: it fails anyway') : `${result.total} ${ok ? '≥' : '<'} ${need} ${ok ? '✓ Enough!' : '✗ Not enough'}`);
+  }
   function showResult(result, isPhysical, dieEls) {
     const parts = result.faces.map((f) => String(f.value));
     const modTxt = result.mod ? ` ${result.mod > 0 ? '+' : '−'} ${Math.abs(result.mod)}` : '';
@@ -193,6 +201,7 @@ export function createRollPad({ label, expr, who = '', onSend, compact = false, 
       dieEls ? h('div', { class: 'rp-dice' }, dieEls) : h('div', { class: 'rp-dice' }, result.faces.map((f, i) => h('span', { class: `die d${f.sides}${result.kept !== null && result.kept !== i ? ' dropped' : ''}` }, h('span', { class: 'die-num' }, String(f.value)), h('span', { class: 'die-sides' }, `d${f.sides}`)))),
       h('p', { class: 'rp-total' }, h('span', { class: 'rp-math' }, `${math} =`), h('b', null, String(result.total))),
       nat,
+      verdict(result),
       isPhysical ? h('p', { class: 'rp-note' }, '✋ Real dice') : h('p', { class: 'rp-note' }, '🎲 Rolled on screen'),
     );
   }

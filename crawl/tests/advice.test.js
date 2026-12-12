@@ -45,7 +45,7 @@ test('heal hint: at half health or less, a spell you can afford first, else a po
   assert.equal(healHint({ hp: 0, maxHp: 40, mana: 10, inventory: inv }), null, 'down: someone else has to help');
 });
 
-test('the public view carries the advice for a declared attack, but not the Difficulty', async () => {
+test('the public view carries the advice for a declared attack, the number an Evade needs, and the mobs’ numbers', async () => {
   const { readFileSync } = await import('node:fs');
   const { indexPack } = await import('../src/pack.js');
   const { createGame, reduce } = await import('../src/state.js');
@@ -63,5 +63,11 @@ test('the public view carries the advice for a declared attack, but not the Diff
   const a = v.encounter.attacks[0];
   assert.ok(['evade', 'take'].includes(a.advice.pick));
   assert.ok(a.advice.text.length > 10);
-  assert.ok(!('difficulty' in a));
+  assert.equal(a.need, r.state.encounter.attacks[0].difficulty, 'the number to reach, so the table can check the Evade');
+  assert.ok(Number.isFinite(a.need));
+  const live = r.state.encounter.monsters[gob];
+  const mob = v.encounter.monsters.find((m) => m.id === gob);
+  assert.equal(mob.hp, live.hp);
+  assert.equal(mob.maxHp, live.maxHp);
+  assert.equal(mob.evade, idx.monsters.get(live.monsterId).evade, 'the number to hit it');
 });

@@ -60,7 +60,7 @@ export function portrait(base, src, name, cls = 'portrait') {
  * amber → green gradient across the whole track, so a low bar shows only red), with the numbers
  * written on top.
  *   healthBar({ hp: 23, max: 40, label })                  → "23 / 40"
- *   healthBar({ pct: 0.5, text: 'percent', label })        → "50%" (players never see a mob's numbers)
+ *   healthBar({ pct: 0.5, text: 'percent', label })        → "50%"
  * `text: 'none'` leaves the words off.
  */
 export function healthBar({ hp = null, max = null, pct = null, text = 'numbers', label = 'Health' } = {}) {

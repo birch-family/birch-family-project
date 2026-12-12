@@ -14,6 +14,8 @@ import { publicVeteran } from './veteran.js';
 import { moveActionFt, stepFt } from './range.js';
 import { poisOf, poiOpen, searchesOf, poiTaken } from './roam.js';
 
+/** The number a roll needs to reach (its Difficulty), or null: damage and help have none. */
+const needOf = (r) => (r.purpose !== 'damage' && r.purpose !== 'intervene' && Number.isFinite(r.difficulty) ? r.difficulty : null);
 const publicEffect = (e) => ({ id: e.id, name: e.name, kind: e.kind, text: e.text || '', rounds: e.rounds ?? null });
 
 /** The phone's "worth evading?" line for an attack aimed at a crawler, or null. */
@@ -106,12 +108,14 @@ export function publicView(state, idx, pack) {
         .filter((m) => !m.hidden)
         .map((m) => {
           const def = idx.monsters.get(m.monsterId) || {};
-          // Players see a health bar, not the monster's exact numbers.
-          return { id: m.id, name: m.name, portrait: def.portrait || '', description: def.description || '', look: def.look || null, size: def.size ?? null, boss: !!def.boss, hpPct: m.maxHp ? m.hp / m.maxHp : 0, boxes: def.health?.boxes ?? 10, down: m.down, effects: m.effects.map(publicEffect) };
+          // Its health and its Evade (the number to hit it) are on show, like a crawler's, so
+          // everyone can follow the fight and check a hit or a miss.
+          return { id: m.id, name: m.name, hp: Math.max(0, m.hp), maxHp: m.maxHp, evade: Number.isFinite(def.evade) ? def.evade : null, portrait: def.portrait || '', description: def.description || '', look: def.look || null, size: def.size ?? null, boss: !!def.boss, hpPct: m.maxHp ? m.hp / m.maxHp : 0, boxes: def.health?.boxes ?? 10, down: m.down, effects: m.effects.map(publicEffect) };
         }),
-      // Mob attacks this round. The Difficulty stays with the GM.
+      // Mob attacks this round, with the number an Evade needs.
       attacks: enc.attacks.map((a) => ({
         id: a.id,
+        need: Number.isFinite(a.difficulty) ? a.difficulty : null,
         attackerId: a.attackerId,
         attacker: describeTarget(state, idx, a.attackerId)?.name ?? '?',
         attack: a.attackName,
@@ -122,7 +126,7 @@ export function publicView(state, idx, pack) {
         area: a.area,
         free: a.free && a.tries === 0,
         retry: a.status === 'hit' && !!a.freeFailed && a.tries === 1,
-        // Evade or take it, in words (the numbers behind it stay here)
+        // Evade or take it, and the odds in words
         advice: a.status === 'declared' ? incomingAdvice(state, idx, a) : null,
       })),
     };
@@ -215,7 +219,7 @@ export function publicView(state, idx, pack) {
     queue: state.queue.map((q) => ({ id: q.id, crawlerId: q.crawlerId, summary: q.summary, status: q.status, inFight: !!q.inFight })),
     rolls: crawlerRolls
       .filter((r) => r.status === 'waiting')
-      .map((r) => ({ id: r.id, crawlerId: r.crawlerId, label: r.label, expr: r.expr, purpose: r.purpose, rerolled: r.rerolled })),
+      .map((r) => ({ id: r.id, crawlerId: r.crawlerId, label: r.label, expr: r.expr, purpose: r.purpose, rerolled: r.rerolled, need: needOf(r) })),
     // Finished rolls the GM hasn't settled yet: the roller may spend AI Favor before the
     // announcement; after a failed announcement the others may Intervene.
     openRolls: crawlerRolls
@@ -226,6 +230,7 @@ export function publicView(state, idx, pack) {
         label: r.label,
         total: r.total,
         natural: r.result?.natural ?? null,
+        need: needOf(r),
         announced: r.announced,
         degree: r.announced ? r.degree : null,
         degreeName: r.announced ? degreeName(r.degree, rules) : '',

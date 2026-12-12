@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { indexPack } from '../src/pack.js';
 import { createGame, reduce } from '../src/state.js';
 import { nextMove, facesFor } from '../src/autopilot.js';
-import { roundRecap, fightRecap, momentCard, storyLines, mobShape } from '../src/recap.js';
+import { roundRecap, fightRecap, momentCard, storyLines } from '../src/recap.js';
 import { closeQuarters } from './close-quarters.js';
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
@@ -37,7 +37,8 @@ test('the fight keeps a story of what happened, round by round', () => {
   assert.match(r.title, /Round 1/);
   assert.match(r.text, /took 2/);
   assert.match(r.text, /Rosa Vega \d+\/\d+/, 'crawlers by their numbers');
-  assert.doesNotMatch(r.text, new RegExp(`${s.encounter.monsters[mob].name} \\d`), 'mobs never show numbers');
+  const m = s.encounter.monsters[mob];
+  assert.ok(r.text.includes(`${m.name} ${m.hp}/${m.maxHp}`), 'mobs by their numbers too');
   assert.match(r.text, /round 2/);
 });
 
@@ -49,8 +50,6 @@ test('story lines read like a play-by-play', () => {
     { kind: 'down', name: 'Goblin', targetId: 'm1' },
     { kind: 'down', name: 'Rosa', targetId: 'c:rosa' },
   ]), ['💥 Rosa hit Goblin: −4', '💨 Theo missed Goblin', '🛡️ Theo dodged Goblin', '☠️ Goblin is down!', '🩸 Rosa is down and dying!']);
-  assert.equal(mobShape(100), 'untouched');
-  assert.equal(mobShape(40), 'badly hurt');
 });
 
 test('the end of a round holds on a recap until every phone is ready', () => {
@@ -140,21 +139,22 @@ test('the reducer keeps those dice: a failed Evade then the mob’s damage, a cr
   assert.equal(hit.dice.evade.ok, false);
   assert.equal(hit.dice.evade.total, s.rolls.find((r) => r.id === ev.id).total, 'the Evade roll the phone made');
   assert.equal(hit.rolled, s.rolls.find((r) => r.id === dmg.id).total, 'the damage roll');
-  assert.match(storyLines([hit])[0], /Rosa Vega’s Evade 🎲 \d+ ✗ · .+ 🎲 \d+/);
+  assert.match(storyLines([hit])[0], /Rosa Vega’s Evade 🎲 \d+ vs \d+ ✗ · .+ 🎲 \d+/);
   // Rosa swings back: her to-hit roll, then her damage roll
   while (s.encounter.phase !== 'act') s = run(s, [{ type: 'phase-next' }]);
   s = run(s, [{ type: 'submit', crawlerId: 'rosa', action: { kind: 'attack', attack: 0, targetId: mob.id }, by: 'p1' }]);
   s = run(s, [{ type: 'resolve-queue', queueId: s.queue.at(-1).id }]);
   const toHit = s.rolls.find((r) => r.purpose === 'to-hit' && r.status === 'waiting');
-  // the roll event says whether it was enough, never the monster's Evade (it goes to every screen)
+  // the roll event says the number it needed (the monster's Evade) and whether it got there, so
+  // every screen can show both and the table can check the verdict
   const sent = reduce(s, idx, { type: 'roll-result', rollId: toHit.id, values: facesFor(toHit.expr, () => 19), by: 'p1' }, 1000).fx.find((f) => f.kind === 'roll');
-  assert.equal(sent.made, true);
-  assert.equal(sent.difficulty, undefined);
-  assert.ok(!JSON.stringify(sent).includes('"evade"'));
+  const evade = idx.monsters.get(mob.monsterId).evade;
+  assert.equal(sent.need, evade);
+  assert.equal(sent.made, sent.total >= evade || sent.natural === 'max');
   s = run(s, [{ type: 'roll-result', rollId: toHit.id, values: facesFor(toHit.expr, () => 19), by: 'p1' }, { type: 'announce-roll', rollId: toHit.id, final: true }]);
   const dmg2 = s.rolls.find((r) => r.purpose === 'damage' && r.status === 'waiting');
   s = run(s, [{ type: 'roll-result', rollId: dmg2.id, values: facesFor(dmg2.expr, () => 1), by: 'p1' }, { type: 'apply-damage', rollId: dmg2.id, amount: 1 }]);
   const mine = s.encounter.story.filter((e) => e.kind === 'damage').at(-1);
   assert.equal(mine.dice.hit.total, s.rolls.find((r) => r.id === toHit.id).total);
-  assert.match(storyLines([mine])[0], /^💥 Rosa Vega hit .+ — to hit 🎲 \d+ ✓/);
+  assert.match(storyLines([mine])[0], new RegExp(`^💥 Rosa Vega hit .+ — to hit 🎲 \\d+ vs ${evade} ✓`));
 });

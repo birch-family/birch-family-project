@@ -401,7 +401,7 @@ test('achievements go to every crawler picked', () => {
   assert.deepEqual(fx[0].names, ['Rosa Vega', 'Big Lou']);
 });
 
-test('the public view hides GM notes, read-aloud text and monster numbers', () => {
+test('the public view hides GM notes and read-aloud text, and shows a monster’s health and Evade', () => {
   let s = createGame(pack);
   ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins-cart' }, { type: 'table', mode: 'npc', npcId: 'gary', line: 'Hi!' }));
   const view = publicView(s, idx, pack);
@@ -410,11 +410,12 @@ test('the public view hides GM notes, read-aloud text and monster numbers', () =
   assert.ok(!text.includes('Cowards'), 'monster GM notes stay private');
   assert.ok(!text.includes('shortcut through the kitchens'), 'NPC GM notes stay private');
   assert.ok(!text.includes('Plastic trays'), 'read-aloud text stays with the GM');
-  assert.ok(!text.includes('"difficulty"'), 'monster attack numbers stay private');
-  assert.ok(!text.includes('"evade":11'), 'monster Evade scores stay private');
+  assert.ok(!text.includes('"difficulty"'), 'the GM’s own fields stay private (a roll’s number goes out as "need")');
   const goblin = view.encounter.monsters[0];
+  const live = s.encounter.monsters[goblin.id];
   assert.equal(goblin.hpPct, 1);
-  assert.equal(goblin.hp, undefined);
+  assert.deepEqual([goblin.hp, goblin.maxHp], [live.hp, live.maxHp], 'health in numbers, like a crawler’s');
+  assert.equal(goblin.evade, idx.monsters.get(live.monsterId).evade, 'the number to hit it');
   assert.equal(view.crawlers[0].attacks[0].toHit, '1d20+5');
   assert.equal(view.table.npc.name, 'Gary the Hot Dog');
 });
