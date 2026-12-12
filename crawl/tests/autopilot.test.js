@@ -602,3 +602,32 @@ test('read-aloud: a step whose paragraphs the GM already narrated is ticked, not
   s = run(party(), [{ type: 'beat', sceneId: 'closing-time', index: 0 }, { type: 'read-aloud', sceneId: 'closing-time', paras: [0] }]);
   assert.deepEqual(nextMove(s, idx, { now: 2000, voice: true }).narrate, { sceneId: 'closing-time', paras: [0, 1] });
 });
+
+// A playtest: one player hit, then rolled damage on their phone; meanwhile autopilot announced a
+// companion's Near Miss and closed it, and only then applied the player's damage. The TV showed a miss and then
+// the monster falling, as if the miss had killed it. A blow plays out (hit, damage, applied)
+// before the next roll is settled.
+test('in a fight one blow finishes (hit, damage, applied) before the next roll is settled', () => {
+  const base = closeQuarters(run(party(1000), [{ type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }], 1000), idx);
+  const mob = Object.keys(base.encounter.monsters)[0];
+  const common = { bonuses: [], adv: null, rerolled: false, window: false, decided: false, at: 1000, targetId: mob, attackerId: 'c:x' };
+  const miss = { ...common, id: 'rB', crawlerId: 'theo', purpose: 'to-hit', expr: '1d20+2', status: 'done', result: { natural: null }, total: 13, difficulty: 14, degree: null, announced: false, label: 'Theo: attack' };
+  const dmg = (status) => ({ ...common, id: 'rA2', crawlerId: 'rosa', purpose: 'damage', expr: '1d6+2', status, result: status === 'done' ? { natural: null } : null, total: status === 'done' ? 6 : null, announced: false, label: 'Rosa: damage', queueId: 'qA' });
+  // Rosa's damage roll still on her phone: Theo's miss waits for it
+  let s = structuredClone(base);
+  s.rolls = [miss, dmg('waiting')];
+  let m = nextMove(s, idx, { now: 2000, rng: seeded() });
+  assert.ok(!m?.acts?.some((a) => a.rollId === 'rB'), `Theo's roll waits for Rosa's damage, got ${JSON.stringify(m?.acts)}`);
+  // rolled: her damage lands first, even though Theo's roll is first in the list
+  s = structuredClone(base);
+  s.rolls = [miss, dmg('done')];
+  m = nextMove(s, idx, { now: 2000, rng: seeded() });
+  assert.equal(m.acts[0].type, 'apply-damage');
+  assert.equal(m.acts[0].rollId, 'rA2');
+  // outside a fight nothing changes: rolls settle in the order they came
+  s = structuredClone(base);
+  s.encounter = null;
+  s.rolls = [{ ...miss, purpose: 'check' }, dmg('waiting')];
+  m = nextMove(s, idx, { now: 2000, rng: seeded() });
+  assert.equal(m.acts[0].rollId, 'rB');
+});
