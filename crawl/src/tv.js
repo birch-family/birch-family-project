@@ -265,13 +265,16 @@ const render = scheduler(() => {
   arenaEl.hidden = !fight3d;
   if (fight3d) { arena.sync(view); arena.start(); } else if (arena?.running) { arena.stop(); show.reset(); arena.clear(); }
   const hint = view.veteran?.lead?.spot || null; // where the veteran is beckoning (it pulses)
-  const exits = view.explore?.exits.flatMap((e) => e.cells) || null; // the way on glows
-  if (big && view.board) boardView.update(view.board, scene.map, view.assetBase, { hint, exits });
+  // the way on glows: a door once the story's done, or where free roam gathers
+  const exits = [...(view.explore?.exits.flatMap((e) => e.cells) || []), ...(view.roam?.gate || [])];
+  // points of interest (roam.js): the TV marks them, but never a hidden one until someone's searched it
+  const pois = (view.board?.pois || []).filter((x) => !x.hidden || x.searched.length);
+  if (big && view.board) boardView.update(view.board, scene.map, view.assetBase, { hint, exits, pois });
   // on the big map the card keeps off the party: it docks at whichever edge covers fewer of them
   const low = big && view.board ? cardDock(view.board) === 'low' : false;
   if (low !== cardLow) { cardLow = low; cardEl.classList.toggle('dock-low', low); }
   miniEl.hidden = !st.minimap;
-  if (st.minimap) miniView.update(view.board, scene.map, view.assetBase, { hint, exits });
+  if (st.minimap) miniView.update(view.board, scene.map, view.assetBase, { hint, exits, pois });
   renderCast(st);
   preloadArt();
   titleEl.textContent = mode === 'lobby' ? view.packTitle : scene?.title || view.packTitle;
@@ -392,8 +395,13 @@ function renderCard() {
     h('h2', null, p.title),
     p.text && p.tone === 'recap' ? recapText(p.text) : p.text ? h('p', { class: 'text' }, p.text) : null,
     p.question ? h('p', { class: 'q' }, p.question, p.answer ? h('b', null, ` ${p.answer.map((x) => x.name).join(', ') || 'Nobody'}`) : null) : null,
+    // a chase leg's roles: who took which, and how each went once the rolls are in
+    p.stations ? h('div', { class: 'roles' }, p.stations.map((x) => h('div', { class: `role ${x.result || (x.crew.length ? 'taken' : 'open')}` },
+      h('b', null, x.label), x.check ? h('small', null, x.check) : null,
+      h('span', { class: 'crew' }, x.crew.length ? x.crew.map((m) => m.name).join(' & ') : p.picking ? 'open…' : 'nobody'),
+      x.result ? h('span', { class: 'res' }, x.result === 'success' ? '✓' : x.result === 'fail' ? '✗' : '∅') : null))) : null,
     p.results.length ? h('div', { class: 'results' }, p.results.map((x) => h('span', { class: x.success ? 'ok' : 'no' }, `${x.name} ${x.total} · ${x.degreeName}`))) : null,
-    p.rolling.length ? h('p', { class: 'hint' }, `🎲 Rolling: ${p.rolling.join(', ')}`) : p.continued ? h('p', { class: 'hint' }, '✓ On we go…') : h('p', { class: 'hint' }, p.question && !p.answer ? 'Answer on any phone.' : p.canContinue ? readyHint(p) : '⏳ One moment…'));
+    p.picking ? h('p', { class: 'hint' }, '🎭 Pick your role on your phone. The companions take what’s left.') : p.rolling.length ? h('p', { class: 'hint' }, `🎲 Rolling: ${p.rolling.join(', ')}`) : p.continued ? h('p', { class: 'hint' }, '✓ On we go…') : h('p', { class: 'hint' }, p.question && !p.answer ? 'Answer on any phone.' : p.canContinue ? readyHint(p) : '⏳ One moment…'));
   markVoiced();
   fitCard();
 }
@@ -429,13 +437,20 @@ function readyHint(p) {
 let lastGroup = '';
 function renderGroup() {
   const r = view.rest;
-  const key = JSON.stringify([r?.vote, r?.resting]);
+  const ro = view.roam;
+  const key = JSON.stringify([r?.vote, r?.resting, ro]);
   if (key === lastGroup) return;
   lastGroup = key;
   const v = r?.vote;
   const z = r?.resting;
-  groupEl.hidden = !v && !z;
-  if (z) {
+  groupEl.hidden = !v && !z && !ro;
+  if (ro && !z && !v) {
+    // free roam (roam.js): everyone on their own; where to meet, and who's ready to move on
+    fill(groupEl, h('div', { class: 'kicker' }, `🧭 ${ro.title || 'Free roam'}`),
+      ro.text ? h('b', null, ro.text) : null,
+      h('small', null, ro.label ? `Look around on your own, then meet at ${ro.label} (it glows).` : 'Look around on your own. 🔍 marks something worth a look.'),
+      ro.leave.length ? h('div', { class: 'votes' }, ro.leave.map((x) => h('span', { class: 'yes' }, `✓ ${x.name}`)), h('span', null, 'ready to move on: the rest have a moment to finish up')) : null);
+  } else if (z) {
     fill(groupEl, h('div', { class: 'kicker' }, '😴 Resting'), h('b', null, `${z.label}: hour ${Math.min(z.done + 1, z.hours)} of ${z.hours}`),
       h('div', { class: 'tv-rest-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(z.hours), 'aria-valuenow': String(z.done) }, h('span', { style: { width: `${Math.round((z.done / z.hours) * 100)}%` } })),
       h('small', null, 'Zzz… every hour comes off the floor clock.'));

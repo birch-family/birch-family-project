@@ -734,6 +734,70 @@
               "who": "each"
             }
           }
+        },
+        {
+          "text": "Lock up the store before you go: everyone picks a job.",
+          "tip": "Each job is its own roll, and each one counts. Players pick first; the companions take what's left.",
+          "auto": {
+            "title": "Lock up",
+            "text": "The shutters are coming down and something is rattling the stockroom door. Pick a job on your phone: the companions take whatever's left. Every job counts.",
+            "stations": [
+              {
+                "id": "door",
+                "label": "🚪 Hold the stockroom door",
+                "skill": "Climbing",
+                "stat": "str",
+                "difficulty": 12,
+                "fail": {
+                  "text": "the door bangs open for a moment, and something swipes at you",
+                  "damage": {
+                    "expr": "1d4",
+                    "label": "Door"
+                  }
+                },
+                "empty": {
+                  "text": "nobody held the door",
+                  "damage": {
+                    "expr": "1d4",
+                    "label": "Door",
+                    "to": "all"
+                  }
+                },
+                "success": {
+                  "text": "the door holds"
+                }
+              },
+              {
+                "id": "shutter",
+                "label": "🔧 Jam the shutter",
+                "skill": "Tinkering",
+                "stat": "int",
+                "difficulty": 12,
+                "success": {
+                  "text": "the shutter stays put"
+                },
+                "fail": {
+                  "text": "the shutter sticks halfway"
+                }
+              },
+              {
+                "id": "lookout",
+                "label": "👀 Keep a lookout",
+                "skill": "Perception",
+                "stat": "int",
+                "difficulty": 12,
+                "success": {
+                  "text": "you spot the way to the food court"
+                },
+                "fail": {
+                  "text": "you miss the signs, and take the long way round"
+                },
+                "empty": {
+                  "text": "nobody watched, so nobody knows the way"
+                }
+              }
+            ]
+          }
         }
       ],
       "tips": [
@@ -942,6 +1006,32 @@
           "do": {
             "loot": "bronze-snack"
           }
+        },
+        {
+          "text": "Let everyone look around the food court before moving on.",
+          "tip": "Free roam: phones move on their own. It ends when everyone reaches the service door, or a player taps Let's move on.",
+          "do": {
+            "roam": {
+              "gate": [
+                [
+                  14,
+                  7
+                ],
+                [
+                  15,
+                  7
+                ],
+                [
+                  14,
+                  8
+                ]
+              ],
+              "label": "the service door",
+              "minutes": 5,
+              "title": "Look around",
+              "text": "The food court is quiet. Look around on your own: search anything that catches your eye, then meet at the service door."
+            }
+          }
         }
       ],
       "tips": [
@@ -998,6 +1088,48 @@
           "give": [
             {
               "itemId": "pretzel-salt"
+            }
+          ]
+        }
+      ],
+      "pois": [
+        {
+          "id": "pretzel-cart",
+          "spot": [
+            4,
+            5
+          ],
+          "label": "Pretzel cart",
+          "icon": "🥨",
+          "act": "searches the pretzel cart",
+          "find": "A bag of pretzel salt, still sealed. Good for throwing.",
+          "give": [
+            {
+              "itemId": "pretzel-salt"
+            }
+          ]
+        },
+        {
+          "id": "vent",
+          "spot": [
+            11,
+            6
+          ],
+          "label": "Air vent",
+          "icon": "🌀",
+          "hidden": true,
+          "once": false,
+          "roll": {
+            "skill": "Perception",
+            "stat": "int",
+            "difficulty": 12
+          },
+          "act": "peers into the air vent",
+          "find": "Claw marks inside, and a gift card someone dropped.",
+          "miss": "Just dust.",
+          "give": [
+            {
+              "itemId": "gift-card"
             }
           ]
         }

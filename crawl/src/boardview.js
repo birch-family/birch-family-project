@@ -37,6 +37,7 @@ export function createBoardView(container, opts = {}) {
   const target = el('path', { class: 'board-target' }, svg);
   const hint = el('path', { class: 'board-hint' }, svg); // where the veteran is beckoning
   const exits = el('path', { class: 'board-exit' }, svg); // the way on, once the party is free to explore
+  const spots = el('g', { class: 'board-pois' }, svg); // points of interest (roam.js)
   const ghosts = el('g', { class: 'board-ghosts' }, svg);
   const layer = el('g', { class: 'board-tokens' }, svg);
   const fxLayer = el('g', { class: 'board-fx', 'aria-hidden': 'true' }, svg); // a chase's hazards and call-outs
@@ -89,7 +90,7 @@ export function createBoardView(container, opts = {}) {
     rec.name.setAttribute('font-size', (grid.r * 0.36).toFixed(1));
     const color = t.kind === 'crawler' ? CRAWLER_COLORS[(t.color ?? 0) % CRAWLER_COLORS.length] : t.boss ? '#ffd23f' : t.kind === 'npc' ? '#9fe870' : '#ff4d3d';
     rec.ring.style.setProperty('--tok', color);
-    rec.g.setAttribute('class', `tok ${t.kind}${t.down ? ' down' : ''}${t.boss ? ' boss' : ''}${t.id === selected ? ' selected' : ''}${opts.mine === t.crawlerId && t.crawlerId ? ' mine' : ''}`);
+    rec.g.setAttribute('class', `tok ${t.kind}${t.down ? ' down' : ''}${t.boss ? ' boss' : ''}${t.id === selected ? ' selected' : ''}${opts.mine === t.crawlerId && t.crawlerId ? ' mine' : ''}${opts.picked === t.id ? ' picked' : ''}`);
     rec.g.style.transform = `translate(${t.x}px, ${t.y}px)`;
   }
 
@@ -97,7 +98,9 @@ export function createBoardView(container, opts = {}) {
    * @param {object|null} b view.board
    * @param {string} mapUrl the scene's map path
    * @param {string} base asset base
-   * @param {{ reach?: { from: {col,row}, steps: number }, focus?: {x,y}, span?: number, mine?: string, target?: {col,row}|null, hint?: {col,row}|null }} extra
+   * @param {{ reach?: { from: {col,row}, steps: number }, focus?: {x,y}, span?: number, mine?: string, target?: {col,row}|null, hint?: {col,row}|null,
+   *   pois?: { id, x, y, icon, label, open, near? }[], picked?: string|null }} extra  pois: the points of interest to mark (near: yours
+   *   to search now); picked: a token ringed as the one you're about to attack
    */
   function update(b, mapUrl, base, extra = {}) {
     board = b;
@@ -105,6 +108,7 @@ export function createBoardView(container, opts = {}) {
     svg.style.display = '';
     const { grid } = b;
     opts.mine = extra.mine ?? opts.mine;
+    opts.picked = extra.picked ?? null;
     const size = `${grid.width}x${grid.height}`;
     if (size !== lastSize) {
       lastSize = size;
@@ -142,6 +146,17 @@ export function createBoardView(container, opts = {}) {
     target.setAttribute('d', extra.target ? hexPath(grid, extra.target, 0.96) : '');
     hint.setAttribute('d', extra.hint ? hexPath(grid, extra.hint, 0.9) : '');
     exits.setAttribute('d', (extra.exits || []).map((c) => hexPath(grid, c, 0.94)).join(''));
+    // points of interest: a marker each (a handful; redrawn only when a view arrives)
+    spots.replaceChildren();
+    for (const p of extra.pois || []) {
+      const g = el('g', { class: `poi${p.open ? ' open' : ' done'}${p.near ? ' near' : ''}`, 'data-poi': p.id }, spots);
+      const r = grid.r * 0.55;
+      el('circle', { cx: p.x, cy: p.y, r, class: 'poi-ring' }, g);
+      const ico = el('text', { x: p.x, y: p.y, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': (r * 1.1).toFixed(1), class: 'poi-ico' }, g);
+      ico.textContent = p.open ? p.icon || '🔍' : '✓';
+      const lab = el('text', { x: p.x, y: p.y - r * 1.35, 'text-anchor': 'middle', 'font-size': (r * 0.62).toFixed(1), class: 'poi-label' }, g);
+      lab.textContent = p.label;
+    }
 
     const seen = new Set();
     for (const t of b.tokens) {

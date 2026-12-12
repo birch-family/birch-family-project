@@ -102,7 +102,7 @@ export function fightRecap(state, idx) {
   if (hurt.length) lines.push(`🩹 Hits taken: ${hurt.join(' · ')}`);
   const { party } = standing(state, idx);
   lines.push(`❤️ ${party.join(' · ')}`);
-  lines.push('\nCatch your breath. Check your Gear tab for anything new, then tap Ready.');
+  lines.push('\nCatch your breath. Check 🎒 You ▸ Gear for anything new, then tap Ready.');
   // a fight started without a name is just labelled "Fight!": don't print "Fight over: Fight!"
   const named = f.label && !/^fight!?$/i.test(f.label.trim());
   return { title: named ? `Fight over: ${f.label}` : 'Fight over', text: lines.join('\n'), tone: 'recap', clip: 'sys-fight-over' };
@@ -137,7 +137,7 @@ export function momentCard(d, state, idx, ids = null) {
   if (d.loot) {
     const box = idx.lootBoxes.get(d.loot);
     if (!box || !ids?.length) return null;
-    return { title: `🎁 ${box.name}`, text: `For ${names(ids, idx)}. Open it on your Gear tab: see what's inside together before you move on.`, tone: 'reward', clip: `loot-${box.id}` };
+    return { title: `🎁 ${box.name}`, text: `For ${names(ids, idx)}. Open it in 🎒 You ▸ Gear on your phone: see what's inside together before you move on.`, tone: 'reward', clip: `loot-${box.id}` };
   }
   if (d.bossIntro) {
     const m = idx.monsters.get(d.bossIntro);

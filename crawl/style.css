@@ -1031,3 +1031,65 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .rp-line b { color: var(--ink); font-variant-numeric: tabular-nums; }
 .rp-line.big b { color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .rp-line { animation: none; } }
+
+/* ---- your own spot on the map (roam.js): points of interest, a chase leg's roles ---- */
+.board-pois .poi-ring { fill: rgba(20, 16, 30, 0.72); stroke: #ffd23f; stroke-width: 5; }
+.board-pois .poi.done .poi-ring { stroke: #8a8f98; fill: rgba(20, 16, 30, 0.5); }
+.board-pois .poi.near .poi-ring { stroke: #7dff6a; stroke-width: 8; }
+.board-pois .poi-ico { pointer-events: none; }
+.board-pois .poi.done .poi-ico { fill: #c9ced6; font-weight: 800; }
+.board-pois .poi-label { fill: #fff; font-weight: 700; paint-order: stroke; stroke: rgba(0, 0, 0, 0.85); stroke-width: 5; pointer-events: none; }
+.board-pois .poi.done .poi-label { fill: #c9ced6; }
+.board-pois { pointer-events: none; }
+.tv-card .roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(12em, 1fr)); gap: 0.6vw; margin-top: 0.8em; }
+.tv-card .role { display: grid; grid-template-columns: 1fr auto; gap: 0.1em 0.6em; padding: 0.4em 0.7em; border-radius: 12px; background: rgba(255, 255, 255, 0.07); border: 2px solid rgba(255, 255, 255, 0.15); font-size: clamp(0.85rem, 1.4vw, 1.8rem); }
+.tv-card .role small { grid-column: 1; color: #b8c7d2; }
+.tv-card .role .crew { grid-column: 1; font-weight: 700; }
+.tv-card .role .res { grid-row: 1 / span 3; grid-column: 2; align-self: center; font-size: 1.6em; font-weight: 800; }
+.tv-card .role.open { border-style: dashed; }
+.tv-card .role.success { border-color: #4ad37a; background: rgba(74, 211, 122, 0.18); }
+.tv-card .role.fail { border-color: #ff4d3d; background: rgba(255, 77, 61, 0.18); }
+.tv-card .role.empty { border-color: #8a8f98; opacity: 0.85; }
+.roles-pick { display: grid; gap: 8px; margin: 8px 0; }
+.roles-pick .role-btn { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; text-align: left; min-height: 48px; padding: 8px 12px; }
+.roles-pick .role-btn small { grid-column: 1; opacity: 0.8; }
+.roles-pick .role-btn .crew { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: 0.85em; }
+.roles-pick .role-btn[aria-pressed="true"] { outline: 3px solid var(--accent); }
+.find-card .find-items { font-weight: 700; }
+.roam-card .roam-ready { font-size: 0.9em; }
+
+/* ---------------- the phone, map first: Play (the map + what's on you), You, Chat ---------------- */
+.play-main[data-screen='play'] { gap: 0; padding-top: 8px; }
+.stage { position: relative; }
+.stage .play-board .board { max-height: 50vh; transition: max-height 0.3s ease; }
+.play-main[data-busy='1'] .stage .play-board .board { max-height: 26vh; }
+.stage-btn { position: absolute; top: 8px; right: 8px; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; font-size: 1.25rem; background: var(--panel); opacity: 0.92; box-shadow: var(--shadow); }
+.stage-tip { margin: 6px 4px 0; font-size: 0.85rem; color: var(--muted); text-align: center; }
+.onyou { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 12px; margin: 10px -14px 0; padding: 16px 14px 4px; background: var(--panel-2); border-radius: 22px 22px 0 0; box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.18); }
+.onyou::before { content: ''; align-self: center; width: 42px; height: 5px; border-radius: 3px; background: var(--line); margin: -6px 0 2px; }
+.onyou.no-map { margin-top: 0; }
+.onyou.busy { margin-top: -18px; }
+.map-hint { margin-top: 6px; font-weight: 600; }
+.turn-banner .map-hint { opacity: 0.95; }
+.prompt-card.folded { padding: 10px 14px; }
+.prompt-card.folded summary { list-style: none; cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+.prompt-card.folded summary::-webkit-details-marker { display: none; }
+.prompt-card.folded .ready-line { margin: 0; }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 14px; background: var(--panel-2); }
+.seg button { border: 0; background: transparent; min-height: 44px; border-radius: 10px; font-weight: 600; position: relative; }
+.seg button.on { background: var(--panel); box-shadow: var(--shadow); color: var(--accent); }
+.seg .badge-dot { position: absolute; top: 6px; right: 10px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .stage .play-board .board { transition: none; } }
+.onyou .turn-banner { padding: 10px 12px; }
+.onyou .turn-banner h2 { font-size: 1.7rem; margin: 0; }
+.strike-card .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.strike-card .chip { min-height: 44px; border-radius: 999px; padding: 6px 14px; }
+.strike-card .chip.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 700; }
+.strike-card .chip.far { opacity: 0.7; }
+.strike-card .send-btn, .strike-card .move-toward { width: 100%; margin-top: 8px; }
+.board .tok.picked .tok-ring { stroke: #ffd23f; stroke-width: 11; animation: picked-pulse 1.2s ease-in-out infinite; }
+@keyframes picked-pulse { 50% { stroke-width: 6; } }
+@media (prefers-reduced-motion: reduce) { .board .tok.picked .tok-ring { animation: none; } }
+.play-main[data-busy='1'] .stage-tip { display: none; }
+.play-main[data-screen='play'] { min-height: calc(100vh - 210px); }
+.play-main[data-screen='play'] .onyou { flex: 1 0 auto; padding-bottom: 20px; }

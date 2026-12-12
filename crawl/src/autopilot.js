@@ -29,6 +29,7 @@ import { companionAction, companionEvades, followMoves } from './companions.js';
 import { veteranMove } from './veteran.js';
 import { exploreText } from './voices.js';
 import { scoreOf, chaseMove, walkMoves, walkNeedsAnswer } from './chase.js';
+import { roamDue, stationsOf, placeOnStations, stationResults } from './roam.js';
 
 // How long autopilot waits on a player's move (Evade, a roll, their turn) before doing it for them.
 // 0 = no limit, the default: the game waits while the table talks it over and explores. The GM can
@@ -178,7 +179,7 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
 
   // ---- the scene's checklist
   if (narrating) return hold('The narrator is reading');
-  return sceneMove(state, idx, { t0, now, act, hold, present, voice, rng });
+  return sceneMove(state, idx, { t0, now, act, hold, present, voice, rng, wait });
 }
 
 /** Companion tokens more than two cells from every player's token move up beside the nearest one. */
@@ -557,7 +558,7 @@ export function lootCard(all, state, idx, present) {
   const everyone = present.every(([cid]) => given.some((x) => x.ids.includes(cid)));
   return {
     title: everyone ? '🎁 Loot boxes for everyone' : '🎁 Loot boxes',
-    text: [...given.map((x) => `${names(x.ids)}: ${idx.lootBoxes.get(x.d.loot).name}`), 'Open yours on your Gear tab: see what’s inside together before you move on.'].join('\n'),
+    text: [...given.map((x) => `${names(x.ids)}: ${idx.lootBoxes.get(x.d.loot).name}`), 'Open yours in 🎒 You ▸ Gear on your phone: see what’s inside together before you move on.'].join('\n'),
     clip: most ? `loot-${most.d.loot}` : undefined,
   };
 }
@@ -597,7 +598,7 @@ function restMove(state, idx, { act, hold, rng }) {
   return hold(`Resting: hour ${r.done} of ${r.hours}`);
 }
 
-function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
+function sceneMove(state, idx, { t0, act, hold, present, voice, rng, wait = 0 }) {
   const scene = idx.scenes.get(state.sceneId);
   if (!scene) return { stop: 'There is no scene to run.', why: 'No scene' };
   const g = sceneGuide(state, idx, scene.id);
@@ -677,6 +678,24 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   // once its question has picked who goes (the riggers cross the bridge)
   const walkLater = walkNeedsAnswer(auto.walk);
   const walkNow = auto.walk && !walkLater && !mine ? walkActs(state, idx, scene.id, auto.walk, null, i) : [];
+  if (d?.roam) {
+    // free roam (roam.js): the story stops waiting on Ready; everyone moves and searches on their
+    // own until they all reach the gate, someone says "Let's move on" (and the time to finish up
+    // runs out), or the window's time is up
+    const r = state.roam;
+    const players = present.filter(([, c]) => onPhone(c) && c.hp > 0).map(([cid]) => cid);
+    if (!(r && r.sceneId === scene.id && r.index === i)) {
+      if (!players.length) return act(tick, PACE.quick, `${step}: free roam, with nobody on a phone to roam (skipped)`);
+      const roam = { type: 'roam', sceneId: scene.id, index: i, title: auto.title || d.roam.title || 'Free roam', text: auto.text || d.roam.text || '', gate: d.roam.gate || [], label: d.roam.label || '', minutes: Number(d.roam.minutes) || 0 };
+      return timed([...walkNow, roam, { type: 'tv', mode: 'map' }], `${step}: free roam`);
+    }
+    const due = roamDue(state, gridOf(scene), state.board?.[boardKey(idx, scene.id)] || {}, players, t0);
+    const why = { gate: `everyone made it to ${r.label || 'the gate'}`, leave: 'time to move on', time: 'free roam time is up', nobody: 'nobody left on a phone' }[due.end] || '';
+    const end = { acts: [{ type: 'roam-end', why }], at: Math.max(t0 + PACE.quick, due.at || 0), why: `${step}: free roam over: ${why}` };
+    if (due.end && due.at <= t0) return end;
+    if (due.at) return { ...end, why: `Free roam: ${due.end === 'leave' ? 'moving on soon (someone’s ready)' : 'until the time runs out'}` };
+    return hold(`Free roam: everyone explores${r.gate.length ? `, then meets at ${r.label || 'the gate'}` : ', then taps Let’s move on'}`);
+  }
   if (d?.approach) {
     // an NPC walks up to the party on the map, a cell at a time (the TV shows it); the step is done
     // once they're side by side, whoever closed the gap (players can walk over to them too)
@@ -732,7 +751,7 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   // ran again: the same card, the same fight.)
   const fightAfter = !!d?.fight && !!(auto.text || auto.roll || auto.ask);
   const pre = [...walkNow, ...(d && !fightAfter ? doActions(d, state, idx, { sceneId: scene.id, ids: null }) : [])];
-  if (!auto.text && !auto.roll && !auto.ask) {
+  if (!auto.text && !auto.roll && !auto.ask && !auto.stations) {
     // something the table sees or hears (an NPC, a System message, a reward, the boss): it stays
     // on a card until everyone's ready, so nobody misses it
     if (mine) return p.continued ? done() : hold('Waiting for everyone to tap Ready', notReady);
@@ -757,6 +776,39 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng }) {
   };
   // The rolls go out with the card, so nobody can tap Continue before they're asked for.
   const asksFor = (answer, promptId) => [...rollers(answer).map((cid) => rollRequest(state, idx, cid, auto.roll, promptId, rng)).filter(Boolean), { type: 'prompt-set', rolled: true }];
+  // A chase leg with roles (roam.js): the players pick their jobs on their phones, then the
+  // companions take the rest, and everyone rolls their own role's check
+  const stations = stationsOf(auto);
+  if (stations) {
+    const out = auto.score ? new Set(scoreOf(state, scene.id, { ground: auto.score.ground.filter((n) => n !== i) }).out) : new Set();
+    const runners = everyone.filter((cid) => state.crawlers[cid].hp > 0 && !out.has(cid));
+    if (!mine) {
+      const pub = stations.map((x) => ({ id: x.id, label: x.label, text: x.text, check: x.roll.skill || STAT_NAMES[x.roll.stat] || '' }));
+      return timed([...pre, card({ stations: pub, awaitRolls: true, awaitAfter: true })], `${step}: the leg's roles: pick on your phones`);
+    }
+    if (!p.rolled) {
+      const picks = p.picks || {};
+      const unpicked = runners.filter((cid) => onPhone(state.crawlers[cid]) && !picks[cid]);
+      const add = placeOnStations(stations, picks, (cid) => idx.crawlers.get(cid), { must: unpicked, fill: runners.filter((cid) => !onPhone(state.crawlers[cid])) });
+      const all = { ...picks, ...add };
+      const asks = runners.filter((cid) => all[cid]).map((cid) => {
+        const st = stations.find((x) => x.id === all[cid]);
+        return rollRequest(state, idx, cid, { ...st.roll, label: `${st.label}: ${st.roll.skill || STAT_NAMES[st.roll.stat] || 'check'}` }, p.id, rng);
+      }).filter(Boolean);
+      const go = [{ type: 'station-assign', picks: add }, ...asks, { type: 'prompt-set', rolled: true }];
+      const placed = Object.keys(add).filter((cid) => !unpicked.includes(cid)).map(name);
+      if (unpicked.length) {
+        const who = `Waiting for ${list(unpicked.map(name))} to pick a role`;
+        if (!(wait > 0)) return hold(who, unpicked);
+        return { acts: go, at: Math.max(t0 + PACE.quick, (p.at || t0) + wait), why: `${who} (then autopilot picks for them)`, waitingOn: unpicked };
+      }
+      return act(go, grace, `${step}: roles taken${placed.length ? ` (${list(placed)} fill the rest)` : ''}: rolling`);
+    }
+    if (!p.after) return act(afterRolls(state, idx, scene.id, auto, p), PACE.decide, `${step}: how the roles went`);
+    if (p.continued && fightAfter) return act([{ type: 'prompt-clear' }, tick, ...doActions(d, state, idx, { sceneId: scene.id, ids: null })], PACE.quick, `${step}: ${shortDo(d, idx)}`);
+    if (p.continued) return done();
+    return hold('Waiting for the table to be ready', notReady);
+  }
   if (!mine) return timed([...pre, card(), ...(auto.roll && auto.roll.who !== 'ask' ? asksFor(null, 'current') : [])], `${step}: card on the TV and phones`);
   if (auto.ask && !p.answer) return hold('Waiting for a phone to answer the question', phones);
   if (walkLater && p.answer && !p.walked) return act([...walkActs(state, idx, scene.id, auto.walk, p.answer, i), { type: 'prompt-set', walked: true }], PACE.walk, `${step}: on the move`);
@@ -800,12 +852,23 @@ function afterRolls(state, idx, sceneId, auto, p) {
   const acts = [];
   const results = p.results || [];
   const lines = [];
+  // a leg with roles: how each went, the Ground it wins or loses for everyone, what it costs
+  const stations = stationsOf(auto);
+  let adjust = 0;
+  if (stations) {
+    const nameOf = (cid) => idx.crawlers.get(cid)?.name ?? cid;
+    const res = stationResults(stations, p.picks || {}, results, [...new Set(results.map((r) => r.crawlerId).filter(Boolean))], nameOf);
+    adjust = res.adjust;
+    lines.push(...res.lines);
+    for (const dm of res.damage) for (const cid of dm.to) acts.push({ type: 'card-damage', targetId: crawlerTarget(cid), expr: dm.expr, damageType: dm.type, label: dm.label, promptId: p.id });
+    acts.push({ type: 'prompt-set', outcome: res.outcome, adjust });
+  }
   if (auto.reveal && results.length) {
     const best = Math.max(...results.map((r) => r.total));
     for (const t of auto.reveal) if (best >= (t.min ?? -Infinity)) lines.push(t.text);
   }
   if (auto.showScore && auto.score) {
-    const sc = scoreOf(state, sceneId, auto.score);
+    const sc = scoreOf(stations ? { ...state, prompt: { ...p, adjust } } : state, sceneId, auto.score);
     const parts = Object.entries(sc.by).sort((a, b) => b[1] - a[1]).map(([cid, n]) => `${idx.crawlers.get(cid)?.name ?? cid} ${n > 0 ? '+' : ''}${n}`);
     const outs = sc.out.map((cid) => `${idx.crawlers.get(cid)?.name ?? cid} is out of the chase`);
     if (parts.length || outs.length) lines.push(`👣 Ground: ${[parts.join(' · '), ...outs].filter(Boolean).join('. ')}`);

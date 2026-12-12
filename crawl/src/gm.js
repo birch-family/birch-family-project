@@ -481,8 +481,14 @@ function sceneTab() {
   const scene = idx.scenes.get(state.sceneId) || pack.scenes?.[0];
   const list = h('div', { class: 'scene-list' }, (pack.scenes || []).map((s) => btn(s.title, () => dispatch({ type: 'set-scene', sceneId: s.id }), { class: s.id === state.sceneId ? 'on' : '' })));
   if (!scene) return [list, h('p', { class: 'empty' }, 'This pack has no scenes yet.')];
+  const ro = state.roam;
   return [
     list,
+    // free roam is on: who's ready to move on, and the button that ends it
+    ro ? h('div', { class: 'card attn' }, h('div', { class: 'row' },
+      h('div', null, h('b', null, `🧭 ${ro.title || 'Free roam'} is on`), h('p', { class: 'muted small' }, `The phones move without asking.${ro.label ? ` They meet at ${ro.label}.` : ''}${Object.keys(ro.leave || {}).length ? ` Ready to move on: ${Object.keys(ro.leave).map((cid) => idx.crawlers.get(cid)?.name ?? cid).join(', ')}.` : ''}`)),
+      h('span', { class: 'spacer' }),
+      btn('End free roam', () => dispatch({ type: 'roam-end', why: 'the GM' }), { class: 'primary' }))) : null,
     h('div', { class: 'card' },
       h('div', { class: 'row' },
         h('div', null, h('h2', null, scene.title), scene.subtitle ? h('p', { class: 'muted' }, scene.subtitle) : null),
@@ -606,6 +612,7 @@ function doLabel(d) {
   if (d.heal) return `+${d.amount} health`;
   if (d.effect) return `▼ ${idx.effects.get(d.effect)?.name ?? 'Effect'}${d.on === 'all' ? ' on everyone' : ''}`;
   if (d.endFight) return 'End fight';
+  if (d.roam) return `🧭 Start free roam${d.roam.label ? ` (meet at ${d.roam.label})` : ''}`;
   if (d.sitOut) return '💤 Sit out the ones with no phone';
   return 'Do it';
 }
@@ -632,6 +639,8 @@ function doIt(d, scene, after = () => {}) {
     });
     return;
   }
+  // free roam holds its step open: ending the roam ticks it (state.js roam-end)
+  if (d.roam) return void doNow(d, scene);
   if (doNow(d, scene)) after();
 }
 
@@ -692,6 +701,8 @@ function doNow(d, scene) {
   if (d.heal) return dispatch({ type: 'hp', targetId: d.heal, delta: Number(d.amount) || 0 });
   if (d.effect) return dispatch({ type: 'effect-add', targetId: d.targetId, effectId: d.effect });
   if (d.endFight) return confirm('End this fight? Injuries from it land now.') && dispatch({ type: 'encounter-end' });
+  // free roam (roam.js): the phones move without asking until you end it (the Scene tab's button)
+  if (d.roam) return dispatch({ type: 'roam', sceneId: scene.id, index: (scene.beats || []).findIndex((b) => b.do === d), gate: d.roam.gate || [], label: d.roam.label || '', minutes: Number(d.roam.minutes) || 0, text: d.roam.text || '', title: d.roam.title || 'Free roam' });
   if (d.sitOut) {
     const idle = presentCrawlers().filter((c) => !state.crawlers[c.id].claimedBy);
     if (!idle.length) { toast('Everyone here has a phone'); return true; }

@@ -12,6 +12,7 @@ import { voters, readyState, describeRest, TAKEOVER_MS } from './group.js';
 import { evadeAdvice } from './advice.js';
 import { publicVeteran } from './veteran.js';
 import { moveActionFt, stepFt } from './range.js';
+import { poisOf, poiOpen, searchesOf, poiTaken } from './roam.js';
 
 const publicEffect = (e) => ({ id: e.id, name: e.name, kind: e.kind, text: e.text || '', rounds: e.rounds ?? null });
 
@@ -164,7 +165,14 @@ export function publicView(state, idx, pack) {
       if (!def || p.sceneId !== scene.id || state.crawlers[cid]?.absent) continue;
       proposals.push({ crawlerId: cid, tokenId: `c:${cid}`, name: def.name, col: p.col, row: p.row, ...center(grid, p), color: crawlerIndex.get(cid) });
     }
-    board = { proposals, approval: state.moveApproval || 'auto', grid: { type: grid.type, cols: grid.cols, rows: grid.rows, width: grid.width, height: grid.height, cell: grid.cell, r: grid.r, feet: grid.feet, ...(grid.mask ? { mask: grid.mask } : {}) }, tokens };
+    // points of interest (roam.js): where they are and whether they're still there to search. A
+    // hidden one is sent too: each phone shows it only once its token is close (the TV never does
+    // until it's been searched).
+    const pois = poisOf(scene).filter((x) => poiOpen(state, scene.id, x) || searchesOf(state, scene.id, x.id).length).map((x) => ({
+      id: x.id, label: x.label, icon: x.icon, button: x.button, col: x.col, row: x.row, ...center(grid, x), hidden: x.hidden,
+      open: poiOpen(state, scene.id, x) && !poiTaken(state, scene.id, x), searched: searchesOf(state, scene.id, x.id).map((y) => y.crawlerId),
+    }));
+    board = { pois, proposals, approval: state.moveApproval || 'auto', grid: { type: grid.type, cols: grid.cols, rows: grid.rows, width: grid.width, height: grid.height, cell: grid.cell, r: grid.r, feet: grid.feet, ...(grid.mask ? { mask: grid.mask } : {}) }, tokens };
   }
 
   const crawlerRolls = state.rolls.filter((r) => r.crawlerId);
@@ -187,6 +195,15 @@ export function publicView(state, idx, pack) {
     explore: state.exploring && scene && state.exploring === scene.id && grid?.exits?.length
       ? { exits: grid.exits.map((e) => ({ to: e.to, title: idx.scenes.get(e.to)?.title || '', label: e.label, cells: e.cells })) }
       : null,
+    // free roam (roam.js): no Ready to wait on; meet at the gate, or tap "Let's move on"
+    roam: state.roam && scene && state.roam.sceneId === scene.id ? {
+      title: state.roam.title, text: state.roam.text, label: state.roam.label, until: state.roam.until, leaveAt: state.roam.leaveAt,
+      gate: grid ? state.roam.gate.map((c) => ({ col: c.col, row: c.row, ...center(grid, c) })) : [],
+      leave: Object.keys(state.roam.leave || {}).map((cid) => ({ id: cid, name: idx.crawlers.get(cid)?.name ?? cid })),
+    } : null,
+    // what each crawler found at a point of interest: each phone shows its own crawler's only
+    // (a finder may tell the party; until then the others only know they searched)
+    finds: publicFinds(state, idx),
     table: {
       mode: state.table.mode,
       npc: npc ? { id: npc.id, name: npc.name, portrait: npc.portrait || '', description: npc.description || '' } : null,
@@ -237,6 +254,19 @@ export function publicView(state, idx, pack) {
   };
 }
 
+/** Every crawler's finds, newest first: [{ id, crawlerId, label, title, ok, text, items, status, shared }]. */
+function publicFinds(state, idx) {
+  return (state.searches || []).slice(-30).reverse().map((x) => {
+    const poi = poisOf(idx.scenes.get(x.sceneId)).find((p) => p.id === x.poiId);
+    const done = x.status === 'done';
+    const items = done && x.ok && poi ? [...poi.give.map((g) => `${g.qty > 1 ? `${g.qty}× ` : ''}${idx.items.get(g.itemId)?.name ?? g.itemId}`), ...(poi.loot ? [idx.lootBoxes.get(poi.loot)?.name ?? 'a loot box'] : []), ...(poi.refill ? ['full mana'] : [])] : [];
+    return {
+      id: x.id, crawlerId: x.crawlerId, sceneId: x.sceneId, label: poi?.label ?? '', title: poi?.title ?? '', status: x.status, ok: x.ok, shared: !!x.shared,
+      text: done ? (x.ok ? poi?.find : poi?.miss) || (x.ok ? 'You found something.' : 'Nothing here… this time.') : '', items,
+    };
+  });
+}
+
 /** Resting: the rests on offer (what each does), a vote under way, a rest in progress. */
 function publicRest(state, idx) {
   const rules = idx.rules;
@@ -283,5 +313,8 @@ function publicPrompt(state, idx) {
     changeable: !!p.answer && !p.rolled && !p.continued && !state.rolls.some((r) => r.promptId === p.id),
     continuedBy: p.continuedBy ? nameOf(p.continuedBy) : '',
     canContinue: !p.continued && (!p.question || !!p.answer) && !rolling.length && !working,
+    // a chase leg's roles (roam.js): who's on each, and how each went once the rolls are in
+    stations: p.stations ? p.stations.map((x) => ({ ...x, crew: Object.entries(p.picks || {}).filter(([, id]) => id === x.id).map(([cid]) => ({ id: cid, name: nameOf(cid) })), result: p.outcome?.[x.id]?.result || null })) : null,
+    picking: !!p.stations && !p.rolled,
   };
 }

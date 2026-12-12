@@ -381,6 +381,20 @@ export function validatePack(pack) {
       if (b.vet.say !== undefined && !line(b.vet.say)) errors.push(`${vw}: say must be text, or { crawlerId: text, "*": text }`);
       if (b.vet.lead !== undefined) checkLead(`${vw}.lead`, b.vet.lead);
     });
+    // a chase leg's roles (roam.js stations)
+    (s.beats || []).forEach((b, i) => {
+      const st = b.auto?.stations;
+      if (st === undefined) return;
+      const sw = `${w} step ${i + 1}: stations`;
+      if (!Array.isArray(st) || st.length < 2) { errors.push(`${sw}: a leg needs at least two roles`); return; }
+      const ids = new Set();
+      st.forEach((x) => {
+        if (!x?.id) errors.push(`${sw}: every role needs an id`);
+        else if (ids.has(x.id)) errors.push(`${sw}: role "${x.id}" appears twice`);
+        ids.add(x?.id);
+        if (!x?.skill && !x?.stat && !x?.expr) errors.push(`${sw}: role "${x?.id}" needs a skill or a stat`);
+      });
+    });
     if (s.secrets !== undefined) {
       if (!Array.isArray(s.secrets)) errors.push(`${w}: secrets must be a list`);
       else {
@@ -490,6 +504,32 @@ export function validatePack(pack) {
           (b.auto?.cases || []).forEach((c, k) => checkWalk(`${w} step ${i + 1} case ${k + 1}`, c?.walk));
         });
         for (const e of s.encounters || []) (e.guide || []).forEach((x, i) => checkWalk(`${w} encounter "${e.id}" prompt ${i + 1}`, x?.walk));
+        // your own spot on the map (roam.js): points of interest, and free roam's gate
+        const spotOk = (p) => Array.isArray(p) && inBounds(g, { col: p[0], row: p[1] }) && !onRock(p);
+        const stepHere = (n) => Number.isInteger(n) && n >= 0 && n < (s.beats || []).length;
+        if (s.pois !== undefined) {
+          if (!Array.isArray(s.pois)) errors.push(`${w}: pois must be a list of { id, spot, label, find }`);
+          else {
+            const seen = new Set();
+            s.pois.forEach((x) => {
+              const pw = `${w}: point of interest "${x?.id}"`;
+              if (!x?.id) { errors.push(`${w}: every point of interest needs an id`); return; }
+              if (seen.has(x.id)) errors.push(`${pw} appears twice`);
+              seen.add(x.id);
+              if (!spotOk(x.spot)) errors.push(`${pw}: spot ${JSON.stringify(x.spot)} is off the map or rock`);
+              for (const gv of x.give || []) if (!idx.items.has(gv?.itemId)) errors.push(`${pw}: gives unknown item "${gv?.itemId}"`);
+              if (x.loot && !idx.lootBoxes.has(x.loot)) errors.push(`${pw}: unknown loot box "${x.loot}"`);
+              for (const k of ['from', 'until']) if (x[k] !== undefined && !stepHere(x[k])) errors.push(`${pw}: ${k} must be a step number in this scene`);
+              if (x.roll !== undefined && (!x.roll || typeof x.roll !== 'object' || !(x.roll.skill || x.roll.stat))) errors.push(`${pw}: roll needs a skill or a stat`);
+            });
+          }
+        }
+        (s.beats || []).forEach((b, i) => {
+          const roam = b.do?.roam ?? b.auto?.do?.roam;
+          if (roam === undefined || roam === null) return;
+          if (typeof roam !== 'object') { errors.push(`${w} step ${i + 1}: roam must be { gate?, label?, minutes? }`); return; }
+          for (const p of roam.gate || []) if (!spotOk(p)) errors.push(`${w} step ${i + 1}: roam gate ${JSON.stringify(p)} is off the map or rock`);
+        });
       }
     }
   }

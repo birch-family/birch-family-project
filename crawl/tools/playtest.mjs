@@ -80,7 +80,7 @@ for (let i = 0; i < PHONES; i += 1) {
   await p.waitForTimeout(1200);
   await p.locator('.pick-list button').nth(i).click({ timeout: 2000 }).catch(() => flag('error', `phone${i + 1} couldn't pick a crawler`));
   await p.waitForTimeout(600);
-  phones.push({ p, name: `phone${i + 1}`, readied: new Map(), lastReady: '' });
+  phones.push({ p, name: `phone${i + 1}`, n: i, readied: new Map(), lastReady: '', walkedTo: new Set() });
 }
 // starting part-way through: the TV leaves the lobby (from the start, the game does that itself)
 if (args.from && await gm.locator('#lobbyBtn[aria-pressed="true"]').count()) await gm.click('#lobbyBtn');
@@ -102,6 +102,17 @@ async function play(ph) {
   if (await p.locator('.prompt-card .check-opt').count()) {
     if (await tap(p, '.prompt-card .check-opt input')) { await tap(p, '.prompt-card button:has-text("Send answer")'); return 'answer'; }
   }
+  // a leg with roles: pick one, as a player would (each phone a different one when it can)
+  const roles = p.locator('.roles-pick .role-btn:not([disabled])');
+  const nRoles = await roles.count().catch(() => 0);
+  if (nRoles && !(await p.locator('.roles-pick .role-btn[aria-pressed="true"]').count())) {
+    await p.waitForTimeout(800); // reads the roles first
+    await roles.nth(ph.n % nRoles).click({ timeout: 1000 }).catch(() => {});
+    return 'role';
+  }
+  // something worth a look next to you: search it; then tell the party what you found
+  if (await tap(p, 'button:has-text("🔍 Search")')) return 'search';
+  if (await tap(p, '.find-card button:has-text("Tell the party")')) return 'tell';
   const card = p.locator('.prompt-card');
   if (await card.locator('button', { hasText: 'ready' }).count()) {
     // the card's words (title and text), not its buttons: two messages can share a title
@@ -119,7 +130,7 @@ async function play(ph) {
     const n = await weapons.count().catch(() => 0);
     for (let w = 0; w < Math.max(n, 1); w += 1) {
       await weapons.nth(w).click({ timeout: 1500 }).catch(() => {});
-      if (await tap(p, '.opt-list.targets .opt:not([disabled])') && await tap(p, 'button:has-text("Send")')) return 'attack';
+      if (await tap(p, '.opt-list.targets .opt:not([disabled])') && await tap(p, '.send-btn')) return 'attack';
     }
     if (n) await weapons.first().click({ timeout: 1500 }).catch(() => {});
     // everyone's out of reach: move toward one (the nearest that gets them in reach, if any does)
@@ -127,6 +138,14 @@ async function play(ph) {
   }
   // nobody in reach and no way to attack: a player says they're done this round
   if (await p.locator('.big-choice button:has-text("Attack"):disabled').count() && await tap(p, '.pass-btn')) return 'pass';
+  // free roam (or exploring): walk over to a spot worth a look first, once each
+  const spots = p.locator('.board-pois .poi.open:not(.near)');
+  for (let i = 0; i < await spots.count().catch(() => 0); i += 1) {
+    const id = await spots.nth(i).getAttribute('data-poi').catch(() => null);
+    if (!id || ph.walkedTo.has(id)) continue;
+    const box = await spots.nth(i).boundingBox().catch(() => null);
+    if (box && box.width > 2) { ph.walkedTo.add(id); await p.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await p.waitForTimeout(800); return 'walk to a spot'; }
+  }
   // exploring after a scene: walk to the way out (it glows)
   const exit = p.locator('.board-exit').first();
   if (await exit.count()) {

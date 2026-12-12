@@ -25,7 +25,7 @@ test('the tour tells the truth about tonight: the map, autopilot, the rests and 
   const noMap = tourSteps({ name: 'Rosa', hasMap: false, rests });
   assert.ok(!noMap.some((s) => s.id === 'map'), 'no map step without a map');
   const withMap = tourSteps({ name: 'Rosa', hasMap: true, rests, autopilot: true, hoursLeft: 152, dayHours: 30, favor: 1, actions: 2 });
-  assert.ok(withMap.some((s) => s.tab === 'map'));
+  assert.ok(withMap.some((s) => s.id === 'map' && s.tab === 'play'), 'the map step opens Play');
   const text = (steps) => steps.flatMap((s) => [...(s.body || []), ...(s.list || []).map((l) => l[1])]).join(' ');
   assert.match(text(withMap), /autopilot rolls for you/);
   assert.doesNotMatch(text(noMap), /autopilot rolls for you/);

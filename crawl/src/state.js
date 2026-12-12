@@ -8,19 +8,21 @@
 // the crawlers act (two actions each), then clean-up. The GM never rolls a d20 for a mob:
 // crawlers roll Evade against a mob's attack and Attack against a mob's Evade score.
 
-import { indexPack, STAT_KEYS } from './pack.js';
+import { indexPack, STAT_KEYS, STAT_NAMES } from './pack.js';
 import { parseDice, scoreFaces, withMod, withAdvantage, doubleDice, hasD20 } from './dice.js';
 import { gridOf, inBounds, isOpen, cellKey, placeMany, tokenScale, nearestFree, stepToward, besideNearest, distance, center } from './board.js';
-import { PHASES, degreeOf, degreeName, phaseName, isSuccess, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER, encounterSize } from './rules.js';
+import { PHASES, degreeOf, degreeName, phaseName, isSuccess, difficultyFor, combineAdvantage, slotSize, healthDamage, areaDamage, REST_ORDER, encounterSize } from './rules.js';
 import { voters, readyState, restPace, clockWarnings, REST_VOTE_MS, REST_COOLDOWN_MS } from './group.js';
 import { STORY_KINDS } from './recap.js';
 import { attackRange, rangeText, feetBetween, inRange, moveActionFt, stepFt, mobReachFt, sidesFor, reachable, approach } from './range.js';
 import { newLines, appendSaid } from './transcript.js';
 import { showMs, DEFAULT_PACE, FIGHT_PACES, showCapMs } from './showtime.js';
+import { poisOf, cantSearch, ROAM_LEAVE_MS } from './roam.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
 export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'pass', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move', 'continue', 'answer',
-  'rest-propose', 'rest-vote', 'rest-cancel', 'rest-wake', 'away', 'give', 'takeover-answer', 'vet-follow', 'fight-move']);
+  'rest-propose', 'rest-vote', 'rest-cancel', 'rest-wake', 'away', 'give', 'takeover-answer', 'vet-follow', 'fight-move',
+  'poi-search', 'poi-share', 'roam-leave', 'station-pick']);
 
 export const SAVE_VERSION = 2;
 const MAX_LOG = 60;
@@ -75,6 +77,12 @@ export function createGame(pack, { sheets = 'default' } = {}) {
     exploring: null,
     // a chase running on the map (chase.js): { sceneId, at: { tokenId: route index }, played: [hazard keys] }
     chase: null,
+    // free roam (roam.js): the party spreads out over the map until a gate.
+    // { sceneId, index, at, title, text, gate: [{col,row}], label, until, leave: { crawlerId: at }, leaveAt }
+    roam: null,
+    // points of interest searched (roam.js): what each crawler found is theirs to share or keep.
+    // [{ id, sceneId, poiId, crawlerId, at, status: 'rolling'|'done', ok, rollId, shared }]
+    searches: [],
     // the story step whose stage directions just played (autopilot's auto.walk): { sceneId, index,
     // cells: { tokenId: cell } }. The TV keeps the map up while that step's card is on, so everyone
     // sees who went where, and companions don't trail after someone the story put somewhere.
@@ -238,6 +246,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
   s.said ??= [];
   s.fightPace ??= DEFAULT_PACE;
   s.showUntil ??= 0;
+  s.roam ??= null;
+  s.searches ??= [];
   if (by !== 'gm') {
     s.lastPlayerAt = now;
     // doing anything from a phone means you're back
@@ -435,6 +445,19 @@ export function reduce(prev, idx, action, now = Date.now()) {
     s.chat = [...s.chat, m].slice(-20);
     emit({ kind: 'chat', from: m.from, name: from ? crawlerDef(from)?.name : '', text: m.text, tone });
   }
+  // a search is done: what they found goes to them (and their phone alone shows what it was)
+  function settleSearch(x, ok) {
+    const poi = poisOf(idx.scenes.get(x.sceneId)).find((p) => p.id === x.poiId);
+    x.status = 'done';
+    x.ok = !!ok;
+    if (ok && poi) {
+      for (const g of poi.give) if (idx.items.has(g.itemId)) addItem(x.crawlerId, g.itemId, g.qty);
+      if (poi.loot && idx.lootBoxes.has(poi.loot)) live(x.crawlerId).pendingLoot.push({ id: id('l'), lootBoxId: poi.loot });
+      if (poi.refill === 'mana') live(x.crawlerId).mana = crawlerDef(x.crawlerId).mana?.max ?? live(x.crawlerId).mana;
+    }
+    emit({ kind: 'find', crawlerId: x.crawlerId, searchId: x.id, ok: !!ok });
+    log(`${crawlerDef(x.crawlerId).name} searched ${poi?.label ?? x.poiId}: ${ok ? 'found something' : 'nothing'} (private to them)`);
+  }
   function vetMark(sceneId, key) {
     if (!key) return;
     const k = `${sceneId}/${key}`;
@@ -447,6 +470,12 @@ export function reduce(prev, idx, action, now = Date.now()) {
     r.decided = true;
     r.window = false;
     const ok = isSuccess(r.degree);
+    if (r.purpose === 'check' && r.search) {
+      // a point of interest's search roll: how it went decides what they find
+      const x = s.searches.find((y) => y.id === r.search);
+      if (x) settleSearch(x, ok);
+      return;
+    }
     if (r.purpose === 'check' && r.queueId) {
       // a player's "Other" action that needed a roll: done, with how it went
       const q = s.queue.find((x) => x.id === r.queueId);
@@ -613,6 +642,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         s.exploring = null;
         s.chase = null;
         s.staging = null;
+        s.roam = null;
         // a scene with a battle map: the party walks onto it (the TV shows where everyone is)
         if (s.tv.mode !== 'lobby') placeTokens(s.sceneId, partyTokens(), (g) => g.party);
         // the last scene's NPC doesn't follow the party onto the table
@@ -864,6 +894,118 @@ export function reduce(prev, idx, action, now = Date.now()) {
         log(`${crawlerDef(cid).name} takes the lead: ${L.button}`);
         break;
       }
+      // ------------------------------------------------------------------ your own spot on the map (roam.js)
+      case 'poi-search': {
+        // a crawler searches a point of interest they're standing next to
+        const sceneId = s.sceneId;
+        const poi = poisOf(idx.scenes.get(sceneId)).find((p) => p.id === action.poiId);
+        if (!poi) return fail('nothing like that here');
+        const cid = action.crawlerId;
+        if (!live(cid) || live(cid).absent || !owns(cid)) return fail('not your crawler');
+        if (live(cid).hp <= 0) return fail('You’re at 0 health');
+        const cell = boardOf(sceneId)[crawlerTarget(cid)] || null;
+        const why = cantSearch(s, sceneId, poi, cid, sceneGrid(sceneId), by === 'gm' ? poi : cell);
+        if (why) return fail(why);
+        const x = { id: id('sr'), sceneId, poiId: poi.id, crawlerId: cid, at: now, status: 'rolling', ok: null, rollId: null, shared: false };
+        s.searches = [...s.searches, x].slice(-80);
+        // everyone sees that they searched it, not what they found
+        chat(cid, `${crawlerDef(cid).name} ${poi.act}`, 'act');
+        if (poi.roll) {
+          const spec = poi.roll;
+          const def = crawlerDef(cid);
+          const skill = spec.skill ? (def.skills || []).find((k) => k.name.toLowerCase() === String(spec.skill).toLowerCase()) : null;
+          const statMod = (k) => def.stats?.[k]?.mod ?? 0;
+          const expr = skill?.stat ? withMod('1d20', (skill.rank || 0) + statMod(skill.stat)) : withMod('1d20', statMod(spec.stat));
+          const untrained = spec.skill && !skill?.stat && spec.untrained !== 'ok';
+          const d = Number(spec.difficulty);
+          const difficulty = Number.isFinite(d) && spec.difficulty !== '' && spec.difficulty !== null ? d : difficultyFor(spec.difficulty === 'skill' ? 'unopposed' : 'stat', floor(), 0, rules.difficultyBase);
+          const r = requestRoll({ crawlerId: cid, label: `${spec.skill || STAT_NAMES[spec.stat] || 'Search'}: ${poi.label}`, expr, purpose: 'check', difficulty, statCheck: !spec.skill, search: x.id }, { rollerCid: cid, on: 'check', adv: untrained ? 'dis' : spec.adv || null });
+          x.rollId = r.id;
+        } else settleSearch(x, true);
+        break;
+      }
+      case 'poi-share': {
+        // the finder tells the party what they found: it goes to everyone's chat and the TV
+        const x = s.searches.find((y) => y.id === action.searchId);
+        if (!x || x.status !== 'done') return fail('nothing to share yet');
+        if (!owns(x.crawlerId)) return fail('that’s not your find');
+        if (x.shared) break;
+        x.shared = true;
+        const poi = poisOf(idx.scenes.get(x.sceneId)).find((p) => p.id === x.poiId);
+        const what = x.ok ? poi?.find : poi?.miss || 'Nothing there.';
+        chat(x.crawlerId, `${crawlerDef(x.crawlerId).name} (${poi?.label ?? 'a find'}): ${what || 'found something.'}`, 'find');
+        break;
+      }
+      case 'roam': {
+        // free roam: everyone moves on their own until the gate (roam.js)
+        const sceneId = action.sceneId || s.sceneId;
+        if (!idx.scenes.has(sceneId)) return fail('no such scene');
+        const g = sceneGrid(sceneId);
+        if (!g) return fail('free roam needs a battle map');
+        const gate = (action.gate || []).map((c) => (Array.isArray(c) ? { col: c[0], row: c[1] } : c)).filter((c) => c && inBounds(g, c));
+        const minutes = Number(action.minutes) || 0;
+        s.roam = {
+          sceneId, index: Number.isInteger(action.index) && action.index >= 0 ? action.index : null, at: now,
+          title: String(action.title || 'Free roam').slice(0, 80), text: String(action.text || '').slice(0, 600),
+          gate, label: String(action.label || '').slice(0, 60), until: minutes > 0 ? now + Math.round(minutes * 60000) : null, leave: {}, leaveAt: null,
+        };
+        s.proposals = {};
+        emit({ kind: 'roam', sceneId, title: s.roam.title });
+        log(`🧭 Free roam${gate.length ? ` (gather at ${s.roam.label || 'the gate'})` : ''}`);
+        break;
+      }
+      case 'roam-leave': {
+        // "Let's move on": the others get ROAM_LEAVE_MS to finish up (sooner once they all agree)
+        const r = s.roam;
+        if (!r) return fail('nobody’s roaming');
+        const cid = action.crawlerId;
+        if (!live(cid) || !owns(cid)) return fail('not your crawler');
+        if (action.cancel) {
+          delete r.leave[cid];
+          if (!Object.keys(r.leave).length) r.leaveAt = null;
+          break;
+        }
+        if (r.leave[cid]) break;
+        r.leave[cid] = now;
+        const players = Object.entries(s.crawlers).filter(([, c]) => c.claimedBy && !c.away && !c.absent && c.hp > 0).map(([k]) => k);
+        r.leaveAt = players.every((k) => r.leave[k]) ? now : r.leaveAt || now + ROAM_LEAVE_MS;
+        chat(cid, `${crawlerDef(cid).name} is ready to move on.`, 'act');
+        break;
+      }
+      case 'roam-end': {
+        const r = s.roam;
+        if (!r) return fail('nobody’s roaming');
+        s.roam = null;
+        // the roam was a step of the scene: it's done
+        if (Number.isInteger(r.index)) {
+          s.beats = { ...(s.beats || {}) };
+          s.beats[r.sceneId] = [...new Set([...(s.beats[r.sceneId] || []), r.index])].sort((a, b) => a - b);
+        }
+        emit({ kind: 'roam-end', sceneId: r.sceneId, why: String(action.why || '') });
+        log('🧭 Free roam is over');
+        break;
+      }
+      case 'station-pick': {
+        // a chase leg: a player picks their job (roam.js); the companions take what's left
+        const p = s.prompt;
+        if (!p?.stations || (action.promptId && action.promptId !== p.id)) return fail('no roles to pick right now');
+        if (p.rolled) return fail('too late: the rolls are under way');
+        const cid = action.crawlerId;
+        if (!live(cid) || live(cid).absent || !owns(cid)) return fail('not your crawler');
+        const st = action.stationId ? p.stations.find((x) => x.id === action.stationId) : null;
+        if (action.stationId && !st) return fail('no such role');
+        p.picks = { ...(p.picks || {}) };
+        if (st) p.picks[cid] = st.id; else delete p.picks[cid];
+        break;
+      }
+      case 'station-assign': {
+        // autopilot (or the GM) puts the crawlers nobody placed on a station
+        const p = s.prompt;
+        if (!p?.stations) return fail('no roles on this card');
+        p.picks = { ...(p.picks || {}) };
+        for (const [cid, sid] of Object.entries(action.picks || {})) if (live(cid) && p.stations.some((x) => x.id === sid)) p.picks[cid] = sid;
+        break;
+      }
       case 'vet-done': {
         if (!s.veteran) return fail('no veteran');
         vetMark(action.sceneId || s.veteran.lead?.sceneId || s.sceneId, action.key || s.veteran.lead?.key);
@@ -1029,9 +1171,11 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (!inBounds(g, cell)) return fail('that spot is off the map');
         if (!isOpen(g, cell)) return fail('nobody can stand there: it’s not floor on this map');
         const cid = tokenId.startsWith('c:') ? tokenId.slice(2) : null;
-        // Exploring, a phone's move is a request the GM accepts; in a fight it happens on the spot,
+        // Out of a fight, a phone's move is a request the GM accepts, except in free roam and while
+        // exploring after the story (then it's yours to wander); in a fight it happens on the spot,
         // as a Move Action (it costs an action and goes as far as the crawler's Move + Step).
-        if (by !== 'gm' && (s.moveApproval === 'always' || !s.encounter)) {
+        const free = !s.encounter && ((s.roam && s.roam.sceneId === sceneId) || s.exploring === sceneId);
+        if (by !== 'gm' && (s.moveApproval === 'always' || (!s.encounter && !free))) {
           s.proposals[cid] = { ...cell, sceneId };
           emit({ kind: 'move-proposed', crawlerId: cid, name: crawlerDef(cid).name });
           break;
@@ -1647,6 +1791,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
           question: action.question ? String(action.question).slice(0, 200) : null, multi: action.multi !== false,
           answer: null, answeredBy: null, rolled: false, awaitRolls: !!action.awaitRolls, results: [], continued: false, continuedBy: null,
           awaitAfter: !!action.awaitAfter, after: false, hurt: [], tone: action.tone ? String(action.tone).slice(0, 20) : null,
+          // a chase leg's roles (roam.js): [{ id, label, text, check }], and who took which
+          ...(Array.isArray(action.stations) && action.stations.length ? { stations: action.stations.map((x) => ({ id: String(x.id), label: String(x.label || x.id).slice(0, 60), text: String(x.text || '').slice(0, 160), check: String(x.check || '').slice(0, 40) })), picks: {} } : {}),
         };
         break;
       }
@@ -1655,6 +1801,9 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (action.rolled !== undefined) s.prompt.rolled = !!action.rolled;
         if (action.after !== undefined) s.prompt.after = !!action.after;
         if (action.walked !== undefined) s.prompt.walked = !!action.walked;
+        // how each role went, and the Ground they won or lost for everyone (roam.js stationResults)
+        if (action.outcome) s.prompt.outcome = action.outcome;
+        if (action.adjust !== undefined) s.prompt.adjust = Math.round(Number(action.adjust) || 0);
         // more of the story, unlocked by how well the card's rolls went
         if (action.reveal && String(action.reveal).trim()) s.prompt.text = `${s.prompt.text}${s.prompt.text ? '\n\n' : ''}${String(action.reveal).trim()}`.slice(0, 2000);
         break;
@@ -1663,7 +1812,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         // remember how the card went: later steps ask "who rigged it best?" or "who got hurt?"
         const p = s.prompt;
         if (p && typeof p.index === 'number') {
-          s.cards = [...s.cards.filter((c) => !(c.sceneId === p.sceneId && c.index === p.index)), { sceneId: p.sceneId, index: p.index, answer: p.answer, results: p.results, hurt: p.hurt || [] }].slice(-60);
+          s.cards = [...s.cards.filter((c) => !(c.sceneId === p.sceneId && c.index === p.index)), { sceneId: p.sceneId, index: p.index, answer: p.answer, results: p.results, hurt: p.hurt || [], ...(p.picks ? { picks: p.picks, outcome: p.outcome || null, adjust: p.adjust || 0 } : {}) }].slice(-60);
         }
         s.prompt = null;
         break;
