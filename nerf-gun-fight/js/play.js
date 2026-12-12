@@ -155,6 +155,7 @@ class PhoneClientApp {
     window.addEventListener('resize', () => this.resize());
     window.addEventListener('orientationchange', () => setTimeout(() => this.resize(), 150));
     window.addEventListener('beforeunload', () => this.transport?.leave());
+    window.addEventListener('pagehide', (e) => { if (!e.persisted) this.transport?.leave(); });
 
     this.lastTime = performance.now();
     requestAnimationFrame((t) => this.loop(t));
