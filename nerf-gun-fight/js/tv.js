@@ -12,6 +12,7 @@ import {
   packWorldSnapshot,
 } from './net-protocol.js';
 import { createHostTransport } from './net-transport.js';
+import { NetDebugLog } from './net-debug.js';
 import { HostSimulation } from './host-sim.js';
 import {
   computeDirectorCamera,
@@ -19,6 +20,13 @@ import {
   ReplayPlayer,
   KeyPlayTracker,
 } from './announcer-core.js';
+import {
+  AnnouncerVoicePlayer,
+  clipIdForKickoff,
+  clipIdForKeyPlay,
+  clipIdForZoneEvent,
+  clipIdForMatchEnd,
+} from './announcer-voice.js';
 
 const { WORLD_W, WORLD_H } = window.NERF.CONSTANTS;
 
@@ -76,7 +84,13 @@ class TvHostApp {
       podiumRows: document.getElementById('podiumRows'),
       rewatchPotgBtn: document.getElementById('rewatchPotgBtn'),
       dbUrlInput: document.getElementById('dbUrlInput'),
+      debugModal: document.getElementById('debugModal'),
+      debugLogBox: document.getElementById('debugLogBox'),
+      debugMetaLine: document.getElementById('debugMetaLine'),
     };
+
+    this.debugLog = new NetDebugLog('tv-host');
+    window.NERF.debugLog = this.debugLog;
 
     const params = new URLSearchParams(location.search);
     this.roomCode = normalizeRoomCode(params.get('room') || '') || generateRoomCode();
@@ -111,6 +125,7 @@ class TvHostApp {
     this.pipPlayer = new ReplayPlayer();
     this.potgPlayer = new ReplayPlayer();
     this.keyPlays = new KeyPlayTracker({ pipCooldownSec: 9.0, aftermathDelaySec: 0.48 });
+    this.announcer = new AnnouncerVoicePlayer('audio');
 
     this.captureAccum = 0;
     this.netStateAccum = 0;
@@ -158,6 +173,7 @@ class TvHostApp {
       roomCode: this.roomCode,
       dbUrl: this.dbUrl,
       hostId: this.hostId,
+      log: this.debugLog,
       onPlayersChange: (list) => {
         this.joinedPlayers = list;
         this.renderRoster();
@@ -212,13 +228,19 @@ class TvHostApp {
   }
 
   publishLobbyMeta() {
-    this.transport?.publishMeta({
+    if (!this.transport) return Promise.resolve();
+    return this.transport.publishMeta({
       mode: this.selectedMode,
       map: this.selectedMap,
       diff: this.selectedDiff,
       fillBots: this.fillBots,
       phase: this.phase,
-    }).catch(() => {});
+    }).catch((err) => {
+      this.debugLog.err('meta-fail', err.message || String(err));
+      if (String(err.message || '').includes('401')) {
+        this.updateNetStatus('denied');
+      }
+    });
   }
 
   bindUI() {
@@ -264,12 +286,13 @@ class TvHostApp {
 
     this.dom.lobbyVoiceToggle.addEventListener('click', () => {
       this.voiceEnabled = !this.voiceEnabled;
+      this.announcer.setEnabled(this.voiceEnabled);
       syncVoiceUI();
     });
 
     this.dom.voiceBtn.addEventListener('click', () => {
       this.voiceEnabled = !this.voiceEnabled;
-      if (!this.voiceEnabled && window.speechSynthesis) window.speechSynthesis.cancel();
+      this.announcer.setEnabled(this.voiceEnabled);
       syncVoiceUI();
     });
 
@@ -280,6 +303,7 @@ class TvHostApp {
 
     this.dom.tvMuteBtn.addEventListener('click', () => {
       const muted = this.sound.toggleMute();
+      this.announcer.setMuted(muted);
       this.dom.tvMuteBtn.textContent = muted ? '🔇' : '🔊';
     });
 
@@ -312,6 +336,47 @@ class TvHostApp {
       this.dbUrl = saveOverrideDbUrl(this.dom.dbUrlInput.value);
       this.dom.dbSetupModal.classList.add('hidden');
       this.connectTransport();
+    });
+
+    const renderDebugModal = () => {
+      this.dom.debugMetaLine.textContent = `Room ${this.roomCode} • ${this.transport?.mode || 'demo'} • ${this.joinedPlayers.length} joined • phase=${this.phase}`;
+      this.dom.debugLogBox.replaceChildren();
+      this.debugLog.entries.forEach((e) => {
+        const div = document.createElement('div');
+        if (e.level === 'warn') div.className = 'debug-line-warn';
+        else if (e.level === 'err') div.className = 'debug-line-err';
+        const sec = (e.relMs / 1000).toFixed(2).padStart(6, ' ');
+        div.textContent = `[+${sec}s] ${e.tag}${e.detail ? `: ${e.detail}` : ''}`;
+        this.dom.debugLogBox.append(div);
+      });
+      this.dom.debugLogBox.scrollTop = this.dom.debugLogBox.scrollHeight;
+    };
+    const openDebug = () => {
+      renderDebugModal();
+      this.dom.debugModal.classList.remove('hidden');
+    };
+    document.getElementById('tvDebugBtn').addEventListener('click', openDebug);
+    document.getElementById('tvHudDebugBtn').addEventListener('click', openDebug);
+    document.getElementById('closeDebugBtn').addEventListener('click', () => {
+      this.dom.debugModal.classList.add('hidden');
+    });
+    document.getElementById('copyDebugBtn').addEventListener('click', async (e) => {
+      const text = this.debugLog.formatText({
+        room: this.roomCode,
+        mode: this.transport?.mode,
+        dbUrl: this.dbUrl || '(demo)',
+        players: this.joinedPlayers.map((p) => `${p.name}(${p.link},ready=${Boolean(p.ready)})`).join(', '),
+      });
+      try {
+        await navigator.clipboard.writeText(text);
+        e.currentTarget.textContent = '✓ COPIED!';
+        setTimeout(() => { e.currentTarget.textContent = '📋 COPY LOG'; }, 1500);
+      } catch {
+        e.currentTarget.textContent = 'SELECT & COPY ABOVE';
+      }
+    });
+    this.debugLog.subscribe(() => {
+      if (!this.dom.debugModal.classList.contains('hidden')) renderDebugModal();
     });
   }
 
@@ -432,6 +497,11 @@ class TvHostApp {
       humans: this.joinedPlayers,
     });
 
+    this.debugLog.info(
+      'match-start',
+      `mode=${this.selectedMode} map=${this.selectedMap} humans=${this.joinedPlayers.length} [${this.joinedPlayers.map((p) => p.name).join(', ')}]`
+    );
+
     this.phase = 'playing';
     this.cam = computeDirectorCamera({
       fighters: this.sim.fighters,
@@ -442,11 +512,12 @@ class TvHostApp {
       cameraMode: this.cameraMode,
     });
 
-    this.publishLobbyMeta();
-    this.transport?.broadcastEvent({
-      type: 'matchStart',
-      mode: this.selectedMode,
-      map: this.selectedMap,
+    this.publishLobbyMeta().then(() => {
+      this.transport?.broadcastEvent({
+        type: 'matchStart',
+        mode: this.selectedMode,
+        map: this.selectedMap,
+      });
     });
 
     this.showBanner(
@@ -457,7 +528,10 @@ class TvHostApp {
           : 'FOAM BLITZ — LIVE!'
     );
     this.buildTvZoneBar();
-    this.announce('KICKOFF', `Welcome to ${this.sim.mapConfig.name}! Let the foam darts fly!`);
+    this.announce('KICKOFF', `Welcome to ${this.sim.mapConfig.name}! Let the foam darts fly!`, {
+      clipId: clipIdForKickoff(this.selectedMode),
+      priority: 3,
+    });
     this.updateBroadcastScoreboard(true);
   }
 
@@ -483,25 +557,26 @@ class TvHostApp {
 
   handleZoneEvent(ev) {
     if (!ev) return;
+    const clipId = clipIdForZoneEvent(ev);
     if (ev.type === 'captured') {
       const teamName = ev.team === 'blue' ? 'BLUE SQUAD' : 'ORANGE SQUAD';
       this.sound.playPickup();
       this.hotspot = { x: ev.x, y: ev.y, timer: 1.8, zoomBoost: 1.24 };
       const line = `🚩 ${teamName} captured Zone ${ev.zoneId}!`;
       this.addTagFeed(line);
-      this.announce(`ZONE ${ev.zoneId}`, line, true);
+      this.announce(`ZONE ${ev.zoneId}`, line, { clipId, priority: 1 });
       this.transport?.broadcastEvent({ type: 'tagFeed', text: line });
     } else if (ev.type === 'fortified') {
       const teamName = ev.team === 'blue' ? 'BLUE' : 'ORANGE';
       const line = `🛡️ ${teamName} fortified Zone ${ev.zoneId} to 2× points!`;
       this.addTagFeed(line);
-      this.announce('2× FORTIFIED', line, false);
+      this.announce('2× FORTIFIED', line, { clipId, priority: 2 });
     } else if (ev.type === 'triple_cap') {
       const teamName = ev.team === 'blue' ? 'BLUE SQUAD' : 'ORANGE SQUAD';
       const line = `⚡ TOTAL DOMINATION! ${teamName} holds A, B & C!`;
       this.sound.playKeyPlay();
       this.showBanner(line);
-      this.announce('TRIPLE CAP', line, true);
+      this.announce('TRIPLE CAP', line, { clipId, priority: 3 });
       this.transport?.broadcastEvent({ type: 'banner', text: line });
     }
   }
@@ -540,28 +615,15 @@ class TvHostApp {
     }, 4500);
   }
 
-  announce(badge, text, speak = false) {
+  announce(badge, text, opts = {}) {
     this.dom.chyronBadge.textContent = badge;
     this.dom.chyronText.textContent = text;
     this.dom.tvChyron.classList.remove('hidden');
     clearTimeout(this._chyronTimer);
     this._chyronTimer = setTimeout(() => this.dom.tvChyron.classList.add('hidden'), 4400);
 
-    if (speak && this.voiceEnabled && !this.sound.muted && window.speechSynthesis) {
-      const now = performance.now();
-      if (now - this.lastSpeechAt >= 3600) {
-        this.lastSpeechAt = now;
-        const clean = text.replace(/[^\p{L}\p{N}\s.,!'?-]/gu, '').trim();
-        if (clean) {
-          try {
-            window.speechSynthesis.cancel();
-            const utter = new SpeechSynthesisUtterance(clean);
-            utter.rate = 1.08;
-            utter.pitch = 1.05;
-            window.speechSynthesis.speak(utter);
-          } catch { /* ignore speech errors */ }
-        }
-      }
+    if (opts && opts.clipId) {
+      this.announcer.play(opts.clipId, { priority: opts.priority || 1 });
     }
   }
 
@@ -582,7 +644,11 @@ class TvHostApp {
 
     if (keyPlay) {
       this.sound.playKeyPlay();
-      this.announce(keyPlay.badge, keyPlay.headline, true);
+      const clipId = clipIdForKeyPlay(keyPlay);
+      this.announce(keyPlay.badge, keyPlay.headline, {
+        clipId,
+        priority: keyPlay.score >= 100 ? 3 : 2,
+      });
       this.transport?.broadcastEvent({
         type: 'keyPlay',
         badge: keyPlay.badge,
@@ -590,7 +656,7 @@ class TvHostApp {
         attackerId: keyPlay.attackerId,
       });
     } else if (callout && info.attacker?.isHuman) {
-      this.announce('TAG', callout, false);
+      this.announce('TAG', callout);
     }
   }
 
@@ -599,9 +665,13 @@ class TvHostApp {
   }
 
   handleWaveChange(waveNum) {
-    const text = `WAVE ${waveNum}${waveNum % 3 === 0 ? ' — MEGA BOSS INCOMING!' : ' — INCOMING!'}`;
+    const isBossWave = waveNum % 3 === 0;
+    const text = `WAVE ${waveNum}${isBossWave ? ' — MEGA BOSS INCOMING!' : ' — INCOMING!'}`;
     this.showBanner(text);
-    this.announce(`WAVE ${waveNum}`, text, true);
+    this.announce(`WAVE ${waveNum}`, text, {
+      clipId: isBossWave ? 'boss-incoming' : 'wave-incoming',
+      priority: 3,
+    });
     this.transport?.broadcastEvent({ type: 'banner', text });
   }
 
@@ -646,7 +716,7 @@ class TvHostApp {
     this.dom.potgBadge.textContent = `🏆 PLAY OF THE GAME • ${this.potgClip.badge || 'HIGHLIGHT'}`;
     this.dom.potgHeadline.textContent = this.potgClip.headline || this.potgClip.attackerName || 'ARENA HIGHLIGHT';
     this.sound.playReplaySting();
-    this.announce('PLAY OF THE GAME', this.dom.potgHeadline.textContent, true);
+    this.announce('PLAY OF THE GAME', this.dom.potgHeadline.textContent, { clipId: 'potg', priority: 4 });
     this.potgPlayer.start(this.potgClip, { speed: 0.4, looping: false });
   }
 
@@ -660,6 +730,8 @@ class TvHostApp {
 
     const res = this.lastMatchResult;
     if (!res) return;
+    const winClip = clipIdForMatchEnd(res);
+    if (winClip) this.announcer.play(winClip, { priority: 4, cooldownMs: 0 });
     this.dom.podiumBadge.textContent = res.mode === 'waves' ? 'CO-OP SUMMARY' : 'FINAL SCORE';
     this.dom.podiumTitle.textContent = res.title;
     this.dom.podiumSubtitle.textContent = res.subtitle;
@@ -744,7 +816,7 @@ class TvHostApp {
     const dt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
-    if (this.menuNav && this.phase !== 'playing') {
+    if (this.menuNav && this.phase !== 'playing' && document.hasFocus()) {
       this.menuNav.step(now);
     }
 
@@ -787,6 +859,7 @@ class TvHostApp {
       const readyClip = this.keyPlays.pollReplay(this.sim.time, this.ringBuffer);
       if (readyClip) {
         this.sound.playReplaySting();
+        this.announcer.play('instant-replay', { priority: 2 });
         this.dom.pipBadge.textContent = readyClip.badge || 'KEY PLAY';
         this.dom.pipCaption.textContent = readyClip.headline || `${readyClip.attackerName} Highlight`;
         this.dom.pipReplay.classList.remove('hidden');

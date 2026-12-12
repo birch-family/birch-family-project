@@ -14,7 +14,7 @@ Top-down tactical Nerf blaster arena (`2640×1760` expanded arenas) for solo pla
 | Page | Role |
 | --- | --- |
 | `index.html` | Main menu + full offline **Solo Battle** (keyboard/mouse, touch twin-stick, or PS5 DualSense). Also links to Host TV Party & Join Room. |
-| `tv.html` | **TV Party Host & Announcer Mode**: generates a 4-letter room code and scannable QR code, runs the authoritative 60 fps battle, frames the action with an automatic Broadcast Director Camera, speaks optional play-by-play callouts, shows **Picture-in-Picture Instant Replays** on Key Plays, and plays a full-screen slow-mo **Play of the Game** at match end. |
+| `tv.html` | **TV Party Host & Announcer Mode**: generates a 4-letter room code and scannable QR code, runs the authoritative 60 fps battle, frames the action with an automatic Broadcast Director Camera, plays studio-recorded Gemini male announcer voice callouts (`audio/*.wav`, recorded with `node nerf-gun-fight/tools/record-announcer.mjs`), shows **Picture-in-Picture Instant Replays** on Key Plays, and plays a full-screen slow-mo **Play of the Game** at match end. |
 | `play.html` | **Phone Controller & Full-Screen Fighter View**: scan the TV QR code (or enter the 4-letter code), pick your callsign/color/team, and get full-screen personal camera & twin-stick touch controls over your fighter. |
 
 ## Networking (Firebase RTDB + WebRTC P2P)

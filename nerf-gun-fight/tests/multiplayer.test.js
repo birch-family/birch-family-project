@@ -11,6 +11,17 @@ import {
   sanitizeInputPacket,
 } from '../js/net-protocol.js';
 import { normalizeDbUrl } from '../js/net-config.js';
+import { NetDebugLog } from '../js/net-debug.js';
+import { applyTreeMutation } from '../js/net-transport.js';
+import {
+  clipIdForKickoff,
+  clipIdForKeyPlay,
+  clipIdForZoneEvent,
+  clipIdForMatchEnd,
+} from '../js/announcer-voice.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   computeDirectorCamera,
   ReplayRingBuffer,
@@ -224,4 +235,58 @@ test('KeyPlayTracker detects Double Tag, Mega Snipe, Dart Bomb, and selects Play
   const potg = tracker.finalizePlayOfTheGame(buf, 'BLUE WINS');
   assert.ok(potg);
   assert.equal(potg.badge, 'DOUBLE TAG');
+});
+
+test('applyTreeMutation handles nested Firebase SSE put, patch, and delete cleanly', () => {
+  let tree = applyTreeMutation(null, '/', { players: { p1: { name: 'Alex', ready: false } } }, false);
+  tree = applyTreeMutation(tree, '/players/p1', { ready: true }, true);
+  assert.equal(tree.players.p1.name, 'Alex');
+  assert.equal(tree.players.p1.ready, true);
+
+  tree = applyTreeMutation(tree, '/players/p2', { name: 'Sam', ready: false }, false);
+  assert.equal(Object.keys(tree.players).length, 2);
+
+  tree = applyTreeMutation(tree, '/players/p1', null, false);
+  assert.equal(tree.players.p1, undefined);
+  assert.equal(tree.players.p2.name, 'Sam');
+});
+
+test('NetDebugLog keeps bounded ring entries and formats copyable diagnostics', () => {
+  const log = new NetDebugLog('tv-host', 3);
+  log.info('a', 'one');
+  log.warn('b', 'two');
+  log.err('c', 'three');
+  log.info('d', 'four');
+  assert.equal(log.entries.length, 3);
+  assert.equal(log.entries[0].tag, 'b');
+  const text = log.formatText({ room: 'ABCD' });
+  assert.match(text, /room: ABCD/);
+  assert.match(text, /\[ERR\] c — three/);
+});
+
+test('announcer voice clip mapping covers key plays, zones, kickoffs, and valid WAV files exist', () => {
+  assert.equal(clipIdForKickoff('zones'), 'kickoff-zones');
+  assert.equal(clipIdForKickoff('waves'), 'kickoff-waves');
+  assert.equal(clipIdForKickoff('squad'), 'kickoff');
+
+  assert.equal(clipIdForKeyPlay({ badge: 'DOUBLE TAG' }), 'double-tag');
+  assert.equal(clipIdForKeyPlay({ badge: 'MEGA SNIPE' }), 'mega-snipe');
+  assert.equal(clipIdForKeyPlay({ badge: 'ZONE B DEFENDER' }), 'zone-defender');
+  assert.equal(clipIdForKeyPlay({ badge: '4x STREAK' }), 'streak');
+
+  assert.equal(clipIdForZoneEvent({ type: 'captured', team: 'blue', zoneId: 'B' }), 'zone-blue-b');
+  assert.equal(clipIdForZoneEvent({ type: 'triple_cap', team: 'orange' }), 'triple-cap-orange');
+  assert.equal(clipIdForZoneEvent({ type: 'fortified' }), 'zone-fortified');
+
+  assert.equal(clipIdForMatchEnd({ winningTeam: 'blue' }), 'blue-wins');
+  assert.equal(clipIdForMatchEnd({ winningTeam: 'orange' }), 'orange-wins');
+
+  // Verify core studio WAV clips are present with valid RIFF headers
+  const audioDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'audio');
+  for (const id of ['kickoff', 'kickoff-zones', 'double-tag', 'mega-snipe', 'zone-blue-b', 'potg', 'instant-replay', 'blue-wins']) {
+    const file = join(audioDir, `${id}.wav`);
+    assert.equal(existsSync(file), true, `missing ${id}.wav`);
+    const header = readFileSync(file).subarray(0, 4).toString('ascii');
+    assert.equal(header, 'RIFF', `${id}.wav should have a RIFF WAV header`);
+  }
 });
