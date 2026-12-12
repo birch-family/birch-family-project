@@ -102,3 +102,49 @@ test('the card stays back between a roll and the verdict that follows it', () =>
     assert.deepEqual(busy, [true, false], 'one step back, one return');
   } finally { mock.timers.reset(); }
 });
+
+// A chase leg: everyone rolls at once, so the TV gets a backlog of rolls and verdicts. It used to
+// hurry the queue without hurrying the roll on screen, so the last roll's "hide" timer went off
+// in the middle of the next one: the tally faded out while its numbers were still counting up.
+test('a backlog of rolls plays each one through: no roll fades out before its tally is done', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const layer = new FakeEl('div');
+    const cleared = [];
+    const show = createRollShow(layer, {
+      getView: () => ({ crawlers: ['a', 'b', 'c', 'd'].map((id) => ({ id })), prompt: { title: 'Leg 2', rolling: ['A', 'B', 'C', 'D'] } }),
+      makeTray: () => ({ roll() {}, clear: () => cleared.push(1) }),
+    });
+    const tally = layer.children.find((c) => c.className.includes('ah-tally'));
+    const verdict = layer.children.find((c) => c.className.includes('ah-verdict'));
+    for (const [i, who] of ['A', 'B', 'C', 'D', 'E'].entries()) {
+      show.push({ ...roll(`r${i}`), crawlerId: 'abcd'[i % 4], name: who, byPlayer: true });
+      show.push({ kind: 'degree', id: `d${i}`, purpose: 'check', degree: 'success', success: true, who, label: 'DEX check' });
+    }
+    const linesOf = () => tally.children.find((c) => c.className === 'ah-lines');
+    let lastLines = null;
+    let lastCount = 0;
+    let verdictText = '';
+    let verdictOnFor = 0;
+    const shown = [];
+    for (let t = 0; t < 120000; t += 50) {
+      mock.timers.tick(50);
+      const lines = linesOf();
+      if (lines && lines === lastLines && lines.children.length > lastCount) {
+        assert.ok(tally.classList.contains('on'), 'a roll counted up while its tally was hidden');
+      }
+      if (lines !== lastLines && lines) shown.push(lines);
+      lastLines = lines; lastCount = lines?.children.length ?? 0;
+      const vt = JSON.stringify(verdict.children, (k, v) => (k === 'style' ? undefined : v));
+      if (verdict.classList.contains('on')) {
+        if (vt !== verdictText) { verdictText = vt; verdictOnFor = 0; }
+        verdictOnFor += 50;
+      } else if (verdictText) {
+        assert.ok(verdictOnFor >= 1000, `a verdict was up only ${verdictOnFor} ms`);
+        verdictText = '';
+      }
+    }
+    assert.equal(shown.length, 5, 'all five rolls played');
+    for (const lines of shown) assert.ok(lines.children.length >= 3, 'each roll counted all the way up');
+  } finally { mock.timers.reset(); }
+});

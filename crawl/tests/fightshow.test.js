@@ -63,3 +63,31 @@ test('a crawler’s move and a Step with a swing keep their own moments', () => 
     assert.deepEqual(arena.moved, ['m1'], 'the crawler waits its turn');
   } finally { mock.timers.reset(); }
 });
+
+// A backlog (a reconnect, a burst of swings) plays quicker. It used to shorten only the wait
+// between moments, not the moment itself, so a roll's "hide" timer went off in the middle of the
+// next roll: its tally faded out while the numbers were still counting up.
+test('a backlog of rolls plays each one through: no tally fades out while it counts up', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const arena = { ...arenaStub(), dice: { setSpeed() {}, roll() {}, clear() {} } };
+    const hud = new FakeEl('div');
+    const show = createFightShow(arena, hud, { getView: () => ({ crawlers: [{ id: 'a', name: 'A' }], encounter: { monsters: [{ id: 'm1', name: 'Goblin', evade: 12 }] }, fight: { pace: 'slow' } }) });
+    const tally = hud.children.find((c) => c.className.includes('ah-tally'));
+    for (let i = 0; i < 12; i += 1) {
+      show.push({ kind: 'roll', id: `r${i}`, crawlerId: 'a', byPlayer: true, name: 'A', label: 'Sword', purpose: 'to-hit', targetId: 'm1', need: 12, made: true, faces: [{ sides: 20, value: 14 }], kept: null, natural: null, mod: 3, bonuses: [], total: 17 });
+    }
+    const linesOf = () => tally.children.find((c) => c.className === 'ah-lines');
+    let last = null;
+    let count = 0;
+    let rolls = 0;
+    for (let t = 0; t < 200000; t += 50) {
+      mock.timers.tick(50);
+      const lines = linesOf();
+      if (lines && lines === last && lines.children.length > count) assert.ok(tally.classList.contains('on'), 'a roll counted up while its tally was hidden');
+      if (lines && lines !== last) rolls += 1;
+      last = lines; count = lines?.children.length ?? 0;
+    }
+    assert.equal(rolls, 12, 'every roll played');
+  } finally { mock.timers.reset(); }
+});
