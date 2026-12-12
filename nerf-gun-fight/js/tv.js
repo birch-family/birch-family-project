@@ -3,7 +3,7 @@
 // dynamic director camera, PiP instant replays, and full-screen Play of the Game.
 
 import { buildQrSvg } from './qr.js';
-import { resolveDbUrl, saveOverrideDbUrl, DEFAULT_DB_URL } from './net-config.js';
+import { APP_VERSION, resolveDbUrl, saveOverrideDbUrl, DEFAULT_DB_URL } from './net-config.js';
 import {
   generateRoomCode,
   normalizeRoomCode,
@@ -71,6 +71,9 @@ class TvHostApp {
       camModeBtn: document.getElementById('camModeBtn'),
       voiceBtn: document.getElementById('voiceBtn'),
       tvMuteBtn: document.getElementById('tvMuteBtn'),
+      tvVersionPill: document.getElementById('tvVersionPill'),
+      tvFullscreenBtn: document.getElementById('tvFullscreenBtn'),
+      tvHudFsBtn: document.getElementById('tvHudFsBtn'),
       pipReplay: document.getElementById('pipReplay'),
       pipBadge: document.getElementById('pipBadge'),
       pipCaption: document.getElementById('pipCaption'),
@@ -90,6 +93,8 @@ class TvHostApp {
     };
 
     this.debugLog = new NetDebugLog('tv-host');
+    this.debugLog.info('version', APP_VERSION);
+    if (this.dom.tvVersionPill) this.dom.tvVersionPill.textContent = APP_VERSION;
     window.NERF.debugLog = this.debugLog;
 
     const params = new URLSearchParams(location.search);
@@ -307,6 +312,38 @@ class TvHostApp {
       this.dom.tvMuteBtn.textContent = muted ? '🔇' : '🔊';
     });
 
+    const rootEl = document.documentElement;
+    const canFs = Boolean(rootEl.requestFullscreen || rootEl.webkitRequestFullscreen);
+    const isFs = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    const syncFsButtons = () => {
+      const active = isFs();
+      if (this.dom.tvFullscreenBtn) {
+        this.dom.tvFullscreenBtn.textContent = active ? '↙ Exit Full' : '⛶ Fullscreen';
+      }
+      if (this.dom.tvHudFsBtn) {
+        this.dom.tvHudFsBtn.textContent = active ? '↙' : '⛶';
+      }
+    };
+    const toggleFullscreen = () => {
+      if (isFs()) {
+        const exit = document.exitFullscreen || document.webkitExitFullscreen;
+        if (exit) Promise.resolve(exit.call(document)).catch(() => {});
+      } else {
+        const req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+        if (req) Promise.resolve(req.call(rootEl)).catch(() => {});
+      }
+    };
+    if (!canFs) {
+      this.dom.tvFullscreenBtn?.classList.add('hidden');
+      this.dom.tvHudFsBtn?.classList.add('hidden');
+    } else {
+      this.dom.tvFullscreenBtn?.addEventListener('click', toggleFullscreen);
+      this.dom.tvHudFsBtn?.addEventListener('click', toggleFullscreen);
+      document.addEventListener('fullscreenchange', () => { syncFsButtons(); this.resize(); });
+      document.addEventListener('webkitfullscreenchange', () => { syncFsButtons(); this.resize(); });
+      syncFsButtons();
+    }
+
     document.getElementById('copyLinkBtn').addEventListener('click', async (e) => {
       try {
         await navigator.clipboard.writeText(this.joinUrl);
@@ -362,6 +399,7 @@ class TvHostApp {
     });
     document.getElementById('copyDebugBtn').addEventListener('click', async (e) => {
       const text = this.debugLog.formatText({
+        version: APP_VERSION,
         room: this.roomCode,
         mode: this.transport?.mode,
         dbUrl: this.dbUrl || '(demo)',

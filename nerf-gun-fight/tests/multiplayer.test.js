@@ -10,7 +10,7 @@ import {
   packWorldSnapshot,
   sanitizeInputPacket,
 } from '../js/net-protocol.js';
-import { normalizeDbUrl } from '../js/net-config.js';
+import { APP_VERSION, normalizeDbUrl } from '../js/net-config.js';
 import { NetDebugLog } from '../js/net-debug.js';
 import { applyTreeMutation } from '../js/net-transport.js';
 import {
@@ -38,7 +38,8 @@ test('room code generation and normalization', () => {
   assert.equal(sanitizePlayerName('   ', 'Fallback'), 'Fallback');
 });
 
-test('Firebase RTDB URL normalization', () => {
+test('Firebase RTDB URL normalization and app version', () => {
+  assert.equal(APP_VERSION, 'v0.2.0');
   assert.equal(
     normalizeDbUrl('https://my-family-rtdb.firebaseio.com/'),
     'https://my-family-rtdb.firebaseio.com'

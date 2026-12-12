@@ -43,6 +43,7 @@
         <div class="hud-actions">
           <span id="phonePadBadge" class="pad-badge hidden">🎮 PAD</span>
           <span id="linkBadge" class="link-badge">☁️ CLOUD</span>
+          <button type="button" id="phoneHudFsBtn" class="mini-btn" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶</button>
           <button type="button" id="phoneHudDebugBtn" class="mini-btn" aria-label="Open debug log">🐛</button>
           <button type="button" id="muteBtn" class="icon-btn" aria-label="Toggle sound">🔊</button>
           <button type="button" id="leaveMatchBtn" class="icon-btn" aria-label="Leave match">✕</button>
@@ -109,8 +110,9 @@
     <!-- Phone Join Screen -->
     <div id="joinScreen" class="overlay">
       <div class="phone-panel">
-        <div class="hub-nav">
+        <div class="hub-nav hub-nav-between">
           <a class="hub-back-link" href="index.html">&larr; Back</a>
+          <span id="phoneVersionPill" class="version-pill" title="Foam Blitz build version">v0.2.0</span>
         </div>
         <div class="logo-wrap" style="margin-bottom:16px;">
           <div class="logo-tag">PARTY MULTIPLAYER</div>
@@ -160,6 +162,7 @@
             <span class="section-label" style="margin:0;">SQUAD IN LOBBY</span>
             <div style="display:flex;align-items:center;gap:6px;">
               <span id="waitLinkPill" class="net-pill">Connecting…</span>
+              <button type="button" id="phoneWaitFsBtn" class="mini-btn" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶</button>
               <button type="button" id="phoneWaitDebugBtn" class="mini-btn" aria-label="Open debug log">🐛</button>
             </div>
           </div>
