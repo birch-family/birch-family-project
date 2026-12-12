@@ -23,7 +23,7 @@ const texts = (g) => g.items.map((i) => i.text).join('\n');
 test('a scene’s checklist starts at the first step and moves on as steps are ticked', () => {
   let s = createGame(pack);
   let g = sceneGuide(s, idx, 'closing-time');
-  assert.equal(g.count, 5);
+  assert.equal(g.count, 6);
   assert.equal(g.current.index, 0);
   assert.deepEqual(g.current.do, { tv: 'scene' });
   assert.equal(g.complete, false);
@@ -34,7 +34,7 @@ test('a scene’s checklist starts at the first step and moves on as steps are t
   g = sceneGuide(s, idx, 'closing-time');
   assert.equal(g.current.index, 1, 'a skipped step is still the one that’s up');
   assert.equal(g.doneCount, 2);
-  s = run(s, ...[1, 3, 4].map((index) => ({ type: 'beat', sceneId: 'closing-time', index })));
+  s = run(s, ...[1, 3, 4, 5].map((index) => ({ type: 'beat', sceneId: 'closing-time', index })));
   g = sceneGuide(s, idx, 'closing-time');
   assert.equal(g.complete, true);
   assert.equal(g.current, null);

@@ -5,6 +5,8 @@
 // roomStatus(view)       → { icon, text, hot }       for the TV and the table
 // myStatus(view, crawler) → { icon, text, hot, tab } for a phone (hot: it's on you; tab: where to look)
 
+import { distance } from './board.js';
+
 export const names = (list) => (list.length <= 1 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
 
 /** The kicker over a card, by its tone (autopilot sets it; the GM's own cards have none). */
@@ -31,6 +33,28 @@ export function exploreText(ex) {
     : `Explore. When you’re ready, walk through ${names(e.map((x) => x.label))}`;
 }
 
+/** Free roam, in a line: where to meet, and who's ready to move on. */
+export function roamText(roam) {
+  const ready = roam.leave?.length ? ` · ${names(roam.leave.map((x) => x.name))} ${roam.leave.length === 1 ? 'is' : 'are'} ready to move on` : '';
+  return `${roam.label ? `Free roam: look around, then meet at ${roam.label}` : 'Free roam: look around, then tap Let’s move on'}${ready}`;
+}
+
+/** The points of interest a phone can see: all of them, but a hidden one only once its token is near. */
+export function visiblePois(view, c, sight = 3) {
+  const b = view?.board;
+  if (!b?.pois?.length) return [];
+  const me = c && b.tokens.find((t) => t.id === `c:${c.id}`);
+  return b.pois.filter((p) => !p.hidden || p.searched.length || (me && distance(b.grid, me, p) <= sight));
+}
+
+/** The points of interest this crawler can search right now: open, not tried yet, next to their token. */
+export function searchable(view, c) {
+  const b = view?.board;
+  const me = c && b?.tokens.find((t) => t.id === `c:${c.id}`);
+  if (!me || view.encounter) return [];
+  return (b.pois || []).filter((p) => p.open && !p.searched.includes(c.id) && distance(b.grid, me, p) <= 1);
+}
+
 export function stillToAct(view) {
   return view.crawlers.filter((c) => !c.absent && !c.down && c.actions > 0);
 }
@@ -46,6 +70,7 @@ export function roomStatus(view) {
   if (rolls.length) return { icon: '🎲', text: `Waiting on ${names([...new Set(rolls.map((x) => nameOf(view, x.crawlerId)))])} to roll`, hot: true };
   if (p && !p.continued) {
     if (p.question && !p.answer) return { icon: '❓', text: `Answer on any phone: ${p.question}`, hot: true };
+    if (p.picking) return { icon: '🎭', text: 'Pick your role for this leg on your phone', hot: true };
     if (p.canContinue) return { icon: '✓', text: p.waiting?.length ? `Talk it over, then tap Ready · waiting on ${names(p.waiting)}` : 'Tap Ready on your phone', hot: false };
     return { icon: '⏳', text: 'The System is working it out…', hot: false };
   }
@@ -70,6 +95,7 @@ export function roomStatus(view) {
   if (vl) return vl.by ? { icon: '🔍', text: `${vl.by} is on it…`, hot: false } : { icon: '🎓', text: `${view.veteran.name} has spotted something: follow their lead (${vl.button})`, hot: false };
   const queued = (view.queue || []).filter((q) => q.status !== 'done');
   if (queued.length) return { icon: '⏳', text: `The GM is working out what ${names([...new Set(queued.map((q) => nameOf(view, q.crawlerId)))])} did`, hot: false };
+  if (view.roam) return { icon: '🧭', text: roamText(view.roam), hot: false };
   if (view.explore) return { icon: '🚪', text: exploreText(view.explore), hot: false };
   // autopilot runs the story: between its steps nothing waits on the players
   if (view.autopilot?.on) return { icon: '⏭️', text: 'On to what happens next…', hot: false };
@@ -89,6 +115,10 @@ export function myStatus(view, c) {
   if (enc?.phase === 'react' && enc.attacks.some((a) => a.targetId === `c:${c.id}` && (a.status === 'declared' || a.retry))) return { icon: '🛡️', text: 'You’re being attacked! Evade or take it.', hot: true, tab: 'turn' };
   if (p && !p.continued) {
     if (p.question && !p.answer) return { icon: '❓', text: 'Answer the card’s question (anyone can)', hot: true, tab: 'turn' };
+    if (p.picking) {
+      const on = (p.stations || []).find((x) => x.crew.some((m) => m.id === c.id));
+      return on ? { icon: '🎭', text: `You’re on ${on.label}. Waiting on the others`, hot: false, tab: 'turn' } : { icon: '🎭', text: 'Pick your role for this leg', hot: true, tab: 'turn' };
+    }
     if (p.canContinue && !(p.readyIds || []).includes(c.id)) return { icon: '✓', text: 'Read the card, talk it over, then tap Ready', hot: true, tab: 'turn' };
     if (p.canContinue) return { icon: '✓', text: p.waiting?.length ? `You’re ready · waiting on ${names(p.waiting)}` : 'Everyone’s ready', hot: false, tab: 'turn' };
     return { icon: '⏳', text: 'The System is working it out…', hot: false, tab: 'turn' };
@@ -106,6 +136,9 @@ export function myStatus(view, c) {
   const vl = view.veteran?.lead;
   if (vl && !vl.by) return { icon: '🎓', text: `${view.veteran.name} is beckoning: ${vl.button}?`, hot: false, tab: 'turn' };
   if (vl?.by) return { icon: '🔍', text: vl.byId === c.id ? 'You’re on it…' : `${vl.by} is on it…`, hot: false, tab: 'turn' };
+  const near = searchable(view, c);
+  if (near.length) return { icon: '🔍', text: `You can search the ${near[0].label.toLowerCase()}`, hot: true, tab: 'map' };
+  if (view.roam) return { icon: '🧭', text: roamText(view.roam), hot: false, tab: 'map' };
   if (view.explore) return { icon: '🚪', text: exploreText(view.explore), hot: false, tab: 'map' };
   if (view.autopilot?.on) return { icon: '⏭️', text: 'On to what happens next: your next card is on its way', hot: false, tab: 'turn' };
   return { icon: '🧭', text: 'Your call. Talk it over, then tell the GM what you do below.', hot: false, tab: 'turn' };

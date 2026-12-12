@@ -26,7 +26,8 @@ const HOP = 3; // cells a runner covers per move, so the TV shows them running t
 /**
  * A chase's Ground from the cards of its legs (score: { ground: [beat indexes] }): per crawler a
  * running total, +2 / +1 / 0 / −1 / −2 by degree; reaching 4 catches the quarry (it stays 4+);
- * a Critical Fail is out of the chase. { by: { crawlerId: n }, out: [ids], best }
+ * a Critical Fail is out of the chase. A leg with roles (auto.stations) adds its `adjust` to everyone
+ * who ran it. { by: { crawlerId: n }, out: [ids], best }
  */
 export function scoreOf(state, sceneId, score) {
   const by = {};
@@ -37,7 +38,8 @@ export function scoreOf(state, sceneId, score) {
     for (const r of card?.results || []) {
       if (!r.crawlerId || out.has(r.crawlerId)) continue;
       if (r.degree === 'fumble') { out.add(r.crawlerId); continue; }
-      by[r.crawlerId] = (by[r.crawlerId] || 0) + (GROUND[r.degree] ?? 0);
+      // a leg with roles (roam.js stations): how the roles went moves everyone's Ground too
+      by[r.crawlerId] = (by[r.crawlerId] || 0) + (GROUND[r.degree] ?? 0) + (Number(card.adjust) || 0);
       if (by[r.crawlerId] >= 4) caught.add(r.crawlerId);
     }
   }

@@ -14,7 +14,7 @@ import { distance, center } from './board.js';
 import { startLog, logBug } from './log.js';
 import { createTour } from './tour.js';
 import { clockText } from './tutorial.js';
-import { myStatus, toneOf, stillToAct, names } from './status.js';
+import { myStatus, toneOf, stillToAct, names, visiblePois, searchable, roamText } from './status.js';
 import { attackLook, skillIcon, STAT_ICON } from './icons.js';
 import { healHint } from './advice.js';
 import { mergeHeard } from './transcript.js';
@@ -144,6 +144,8 @@ function onFx(f) {
     setTimeout(() => { if (!(tab === 'turn' && view?.veteran?.lead?.text === f.text)) pop(`🎓 ${f.name}`, '', f.text, false, 'feed'); }, 120);
   }
   else if (f.kind === 'chat' && f.tone === 'act' && f.from !== c.id) toast(`🔍 ${f.text}`);
+  else if (f.kind === 'find' && f.crawlerId === c.id) { tab = 'turn'; pop(f.ok ? '🔍 You found something' : '🔍 Nothing… this time', '', f.ok ? 'Only you can see it. It’s on your Turn tab: keep it to yourself, or tell the party.' : 'See your Turn tab.'); play(f.ok ? 'reveal' : 'miss'); buzz(f.ok ? [60, 40, 120] : [40]); render(); }
+  else if (f.kind === 'roam') { pop('🧭 Free roam', f.title || '', 'Go where you like on the map. 🔍 marks something worth a look.'); play('ping'); }
   else if (f.kind === 'answer-changed') toast('✎ The answer to the card was changed');
   else if (f.kind === 'autopilot') { pop(f.on ? '🤖 Autopilot' : '🧑 The GM is back', f.on ? 'The game runs itself' : 'A person is running the game now', f.on ? 'Cards show up on your Turn tab. Take your time: it waits until everyone taps ✓ I’m ready.' : ''); }
 }
@@ -271,6 +273,7 @@ const phoneBoard = createBoardView(boardWrap, {
 function mapTab(c) {
   const b = view.board;
   const meTok = b.tokens.find((t) => t.id === `c:${c.id}`);
+  const near = searchable(view, c);
   // in a fight a Move Action covers Move + Step (range.js); exploring, the sheet's Move
   const move = view.encounter ? c.moveFt : Number.parseInt(c.move, 10);
   const steps = move > 0 ? Math.floor(move / b.grid.feet) : 0;
@@ -284,12 +287,15 @@ function mapTab(c) {
     focus: mapUi.whole || !focus ? null : focus,
     span: 11,
     hint: view.veteran?.lead?.spot || null,
-    exits: view.explore?.exits.flatMap((e) => e.cells) || null,
+    exits: [...(view.explore?.exits.flatMap((e) => e.cells) || []), ...(view.roam?.gate || [])],
+    // points of interest: a hidden one shows once you're close; green when you can search it
+    pois: visiblePois(view, c).map((x) => ({ ...x, near: near.some((n) => n.id === x.id) })),
   });
   const unit = b.grid.type === 'hex' ? 'hex' : 'square';
   const units = (n) => `${n} ${unit}${n === 1 ? '' : unit === 'hex' ? 'es' : 's'}`;
   const asked = b.proposals.find((p) => p.crawlerId === c.id);
-  const asks = !view.encounter || b.approval === 'always';
+  // free roam, or exploring once the story's done: your moves are yours (no asking the GM)
+  const asks = (!view.encounter && !view.roam && !view.explore) || b.approval === 'always';
   const far = t && meTok ? distance(b.grid, meTok, t) : null;
   return [
     boardWrap,
@@ -307,9 +313,40 @@ function mapTab(c) {
             ? `Tap a ${unit} to move there, or drag your token. A Move is 1 action and goes up to ${c.moveFt} ft (shaded), around enemies, not through them.`
             : `Tap a ${unit} to ${asks ? 'ask to move' : 'move'} there${asks ? '' : ', or drag your token'}. Shaded = one Move (${c.move || '?'} ft).${asks ? ' The GM OKs moves while you explore.' : ''}`
           : `You're not on the map yet. Tap where you are.`),
+      near.length ? h('div', { class: 'row' }, near.map((x) => searchBtn(c, x))) : null,
       h('div', { class: 'row' }, btn(mapUi.whole ? '🔍 Zoom in' : '🗺️ Whole map', () => { mapUi.whole = !mapUi.whole; render(); })),
     ),
   ];
+}
+
+// ---------------- your own spot on the map (roam.js): searching, what you found, free roam
+const searchBtn = (c, x) => btn(x.button, () => send({ type: 'poi-search', crawlerId: c.id, poiId: x.id }).catch(() => {}), { class: 'primary big-btn', disabled: c.down });
+/** What you found: yours alone until you tell the party. */
+function findCards(c) {
+  return (view.finds || []).filter((f) => f.crawlerId === c.id && f.sceneId === view.scene?.id).slice(0, 3).map((f) => h('div', { class: `card find-card${f.status === 'done' && !f.shared ? ' attn' : ''}` },
+    h('div', { class: 'muted small' }, `🔍 ${f.label} · only you can see this`),
+    f.status !== 'done' ? h('p', null, '🎲 Searching… roll your dice.') : [
+      h('b', null, f.ok ? f.title : 'Nothing… this time'),
+      h('p', { class: 'prompt-text' }, f.text),
+      f.items.length ? h('p', { class: 'find-items' }, `Added to your Gear: ${f.items.join(', ')}`) : null,
+      f.shared ? h('p', { class: 'muted small' }, '✓ You told the party.') : h('div', { class: 'row' }, btn('📣 Tell the party', () => send({ type: 'poi-share', searchId: f.id }).catch(() => {}), { class: 'ghost' }), h('span', { class: 'muted small' }, 'or keep it to yourself')),
+    ]));
+}
+/** Free roam: go where you like; where to meet; "Let's move on". */
+function roamCard(c) {
+  const r = view.roam;
+  const mineLeft = r.leave.some((x) => x.id === c.id);
+  return h('div', { class: 'card roam-card' },
+    h('div', { class: 'muted small' }, `🧭 ${r.title || 'Free roam'}`),
+    r.text ? h('p', { class: 'prompt-text' }, r.text) : null,
+    h('p', { class: 'small' }, `${r.label ? `Go where you like, then meet at ${r.label} (it glows on the map).` : 'Go where you like.'} 🔍 on the map marks something worth a look: walk next to it to search it.`),
+    r.leave.length ? h('p', { class: 'roam-ready muted' }, `✓ Ready to move on: ${names(r.leave.map((x) => x.name))}`) : null,
+    h('div', { class: 'row' },
+      view.board ? btn('🗺️ Map', () => { tab = 'map'; window.scrollTo(0, 0); renderAll(); }, { class: 'ghost' }) : null,
+      mineLeft ? btn('Wait, not yet', () => send({ type: 'roam-leave', crawlerId: c.id, cancel: true }).catch(() => {}), { class: 'ghost' })
+        : btn('✓ Let’s move on', () => send({ type: 'roam-leave', crawlerId: c.id }).catch(() => {}), { class: 'primary' })),
+    h('p', { class: 'muted small' }, 'Once someone says “Let’s move on”, the others have a moment to finish up.'),
+  );
 }
 
 // ---------------- pick a crawler
@@ -363,6 +400,10 @@ function turnTab(c) {
   if (view.prompt) out.push(promptCard(c));
   out.push(...groupCards(c));
   if (!enc && view.veteran?.lead) out.push(vetCard(c, view.veteran));
+  if (!enc && view.roam) out.push(roamCard(c));
+  const near = searchable(view, c);
+  if (near.length) out.push(h('div', { class: 'card attn' }, h('div', { class: 'muted small' }, '🔍 Something worth a look'), h('div', { class: 'row' }, near.map((x) => searchBtn(c, x)))));
+  out.push(...findCards(c));
   const due = myDeadline(c);
   if (due) out.push(h('p', { class: 'ap-line' }, countdownEl(due)));
   if (autoRoll()) out.push(autoRollChip());
@@ -788,6 +829,19 @@ function promptCard(c) {
       out.push(h('p', { class: 'muted small' }, `${p.answeredBy ? `${p.answeredBy}: ` : ''}${p.answer.map((x) => x.name).join(', ') || 'nobody'}`));
       if (p.changeable) out.push(btn('✎ That’s wrong: change it', () => { answerEdit = p.id; render(); }, { class: 'ghost small' }));
     }
+  }
+  if (p.stations) {
+    // a chase leg's roles: pick yours (the companions take what's left), then roll its check
+    const mineOn = p.stations.find((x) => x.crew.some((m) => m.id === c.id));
+    if (p.picking) out.push(h('p', null, h('b', null, mineOn ? `You’re on ${mineOn.label}. You can still switch.` : 'Pick your role for this leg:')));
+    out.push(h('div', { class: 'roles-pick', role: 'group', 'aria-label': 'Roles for this leg' }, p.stations.map((x) => {
+      const on = mineOn?.id === x.id;
+      const crew = x.crew.map((m) => (m.id === c.id ? 'you' : m.name)).join(', ');
+      const res = x.result ? ({ success: ' ✓', fail: ' ✗', empty: ' ∅' })[x.result] : '';
+      return btn([h('b', null, `${x.label}${res}`), h('small', null, [x.check ? `${x.check} check` : '', x.text].filter(Boolean).join(' · ')), h('span', { class: 'crew' }, crew || (p.picking ? 'open' : 'nobody'))],
+        () => send({ type: 'station-pick', promptId: p.id, crawlerId: c.id, stationId: on ? null : x.id }).catch(() => {}),
+        { class: `role-btn${on ? ' primary' : ''}`, disabled: !p.picking || c.down, 'aria-pressed': on ? 'true' : 'false' });
+    })));
   }
   if (p.results.length) out.push(h('div', { class: 'prompt-results' }, p.results.map((x) => h('span', { class: `pill ${x.success ? 'ok' : 'hot'}` }, `${x.name} ${x.total}: ${x.degreeName}`))));
   if (p.rolling.length) out.push(h('p', { class: 'muted small' }, `Rolling: ${p.rolling.join(', ')}`));
