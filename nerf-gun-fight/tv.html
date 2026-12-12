@@ -46,6 +46,7 @@
           <button type="button" id="camModeBtn" class="broadcast-btn" title="Switch broadcast camera">🎬 AUTO CAM</button>
           <button type="button" id="voiceBtn" class="broadcast-btn" aria-label="Toggle announcer voice">🎙️ VOICE ON</button>
           <button type="button" id="tvMuteBtn" class="icon-btn" aria-label="Toggle sound effects">🔊</button>
+          <button type="button" id="tvHudFsBtn" class="mini-btn" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶</button>
           <button type="button" id="tvHudDebugBtn" class="mini-btn" aria-label="Open debug log">🐛</button>
           <button type="button" id="tvEndBtn" class="broadcast-btn" aria-label="Return to lobby">LOBBY</button>
         </div>
@@ -103,7 +104,9 @@
             <h1>FOAM <span>BLITZ</span> TV</h1>
           </div>
           <div class="tv-status-group">
+            <span id="tvVersionPill" class="version-pill" title="Foam Blitz build version">v0.2.0</span>
             <span id="netStatusPill" class="net-pill demo">Connecting…</span>
+            <button type="button" id="tvFullscreenBtn" class="mini-btn" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶ Fullscreen</button>
             <button type="button" id="tvDebugBtn" class="mini-btn" title="Open connection debug log">🐛 Log</button>
             <button type="button" id="setupDbBtn" class="mini-btn" title="Configure Firebase RTDB URL">⚙️ Firebase</button>
           </div>

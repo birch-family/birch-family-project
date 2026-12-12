@@ -2,7 +2,7 @@
 // Gives each player full-screen personal camera & controls (touch twin-stick,
 // mouse+keyboard, or PS5 DualSense) while syncing live with the TV host.
 
-import { resolveDbUrl } from './net-config.js';
+import { APP_VERSION, resolveDbUrl } from './net-config.js';
 import {
   PLAYER_COLORS,
   normalizeRoomCode,
@@ -73,9 +73,14 @@ class PhoneClientApp {
       debugModal: document.getElementById('debugModal'),
       debugLogBox: document.getElementById('debugLogBox'),
       debugMetaLine: document.getElementById('debugMetaLine'),
+      phoneVersionPill: document.getElementById('phoneVersionPill'),
+      phoneWaitFsBtn: document.getElementById('phoneWaitFsBtn'),
+      phoneHudFsBtn: document.getElementById('phoneHudFsBtn'),
     };
 
     this.debugLog = new NetDebugLog('phone-client');
+    this.debugLog.info('version', APP_VERSION);
+    if (this.dom.phoneVersionPill) this.dom.phoneVersionPill.textContent = APP_VERSION;
     window.NERF.debugLog = this.debugLog;
 
     const params = new URLSearchParams(location.search);
@@ -281,6 +286,7 @@ class PhoneClientApp {
     });
     document.getElementById('copyDebugBtn').addEventListener('click', async (e) => {
       const text = this.debugLog.formatText({
+        version: APP_VERSION,
         room: this.roomCode,
         playerId: this.playerId,
         playerName: this.playerName,
@@ -318,6 +324,35 @@ class PhoneClientApp {
       const muted = this.sound.toggleMute();
       this.dom.muteBtn.textContent = muted ? '🔇' : '🔊';
     });
+
+    const rootEl = document.documentElement;
+    const canFs = Boolean(rootEl.requestFullscreen || rootEl.webkitRequestFullscreen);
+    const isFs = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    const syncFsButtons = () => {
+      const icon = isFs() ? '↙' : '⛶';
+      if (this.dom.phoneWaitFsBtn) this.dom.phoneWaitFsBtn.textContent = icon;
+      if (this.dom.phoneHudFsBtn) this.dom.phoneHudFsBtn.textContent = icon;
+    };
+    const toggleFullscreen = () => {
+      if (!canFs) {
+        const msg = 'iPhone tip: tap Share → Add to Home Screen for fullscreen!';
+        if (this.state === 'playing') this.showBanner(msg);
+        else this.dom.waitMatchInfo.textContent = msg;
+        return;
+      }
+      if (isFs()) {
+        const exit = document.exitFullscreen || document.webkitExitFullscreen;
+        if (exit) Promise.resolve(exit.call(document)).catch(() => {});
+      } else {
+        const req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+        if (req) Promise.resolve(req.call(rootEl)).catch(() => {});
+      }
+    };
+    this.dom.phoneWaitFsBtn?.addEventListener('click', toggleFullscreen);
+    this.dom.phoneHudFsBtn?.addEventListener('click', toggleFullscreen);
+    document.addEventListener('fullscreenchange', () => { syncFsButtons(); this.resize(); });
+    document.addEventListener('webkitfullscreenchange', () => { syncFsButtons(); this.resize(); });
+    syncFsButtons();
 
     // Desktop keyboard & mouse controls (for laptops / Fire Tablets with keyboards)
     window.addEventListener('keydown', (e) => {

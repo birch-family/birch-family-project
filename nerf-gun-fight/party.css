@@ -175,6 +175,25 @@
   color: #fde047;
 }
 
+.version-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #94a3b8;
+}
+
+.hub-nav-between {
+  justify-content: space-between;
+  align-items: center;
+}
+
 .tv-lobby-grid {
   display: grid;
   grid-template-columns: 330px 1fr;
