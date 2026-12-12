@@ -134,8 +134,8 @@ class TvHostApp {
     this.keyPlays = new KeyPlayTracker({ pipCooldownSec: 9.0, aftermathDelaySec: 0.48 });
     this.announcer = new AnnouncerVoicePlayer('audio');
     this.gfx = new GraphicsController('auto', 'balanced');
-    this.renderer.setQuality(this.gfx.preset);
-    this.pipRenderer.setQuality({ strokes: false, shadows: false });
+    this.renderer?.setQuality?.(this.gfx.preset);
+    this.pipRenderer?.setQuality?.({ strokes: false, shadows: false });
 
     this.captureAccum = 0;
     this.netStateAccum = 0;
@@ -228,6 +228,7 @@ class TvHostApp {
       roomCode: this.roomCode,
       demo: isDemo,
       dbOverride,
+      version: APP_VERSION,
     });
     this.joinUrl = joinUrl;
 
@@ -314,7 +315,7 @@ class TvHostApp {
 
     this.dom.tvGfxBtn?.addEventListener('click', () => {
       this.gfx.cycleMode();
-      this.renderer.setQuality(this.gfx.preset);
+      this.renderer?.setQuality?.(this.gfx.preset);
       this.resize();
       this.dom.tvGfxBtn.textContent = this.gfx.badgeText;
       this.debugLog.info('gfx', `mode=${this.gfx.mode} level=${this.gfx.level} buf=${this.canvas.width}x${this.canvas.height}`);
@@ -905,7 +906,7 @@ class TvHostApp {
       this._prevRawNow = now;
       if (gfxTick) {
         if (gfxTick.changed) {
-          this.renderer.setQuality(this.gfx.preset);
+          this.renderer?.setQuality?.(this.gfx.preset);
           this.resize();
           this.debugLog.info('gfx-auto', `fps=${gfxTick.fps} -> ${gfxTick.level} (${this.canvas.width}x${this.canvas.height})`);
         }
@@ -996,5 +997,31 @@ class TvHostApp {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  window.NERF.tvHost = new TvHostApp();
+  try {
+    window.NERF.tvHost = new TvHostApp();
+  } catch (err) {
+    console.error('[FoamBlitz TV] Boot failed:', err);
+    const pill = document.getElementById('netStatusPill');
+    if (pill) {
+      pill.textContent = 'Update needed — Reload';
+      pill.className = 'net-pill warn';
+    }
+    const roster = document.getElementById('rosterList');
+    if (roster) {
+      const box = document.createElement('div');
+      box.className = 'error-msg';
+      box.textContent = `TV startup error (cached file mismatch?): ${err?.message || err}`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'secondary-btn';
+      btn.style.marginTop = '8px';
+      btn.textContent = 'Reload Latest Version';
+      btn.addEventListener('click', () => {
+        const u = new URL(location.href);
+        u.searchParams.set('v', Date.now().toString(36));
+        location.replace(u.toString());
+      });
+      roster.replaceChildren(box, btn);
+    }
+  }
 });

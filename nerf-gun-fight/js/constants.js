@@ -1,6 +1,6 @@
 (() => {
   window.NERF = window.NERF || {};
-  window.NERF.VERSION = 'v0.2.1';
+  window.NERF.VERSION = 'v0.2.2';
 
   const WORLD_W = 2640;
   const WORLD_H = 1760;

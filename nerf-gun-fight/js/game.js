@@ -127,7 +127,12 @@
       if (quickJoinBtn && quickJoinCode) {
         const goJoin = () => {
           const code = quickJoinCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-          location.href = code ? `play.html?room=${encodeURIComponent(code)}` : 'play.html';
+          const ver = String(window.NERF.VERSION || '').replace(/^v/i, '');
+          const qs = new URLSearchParams();
+          if (code) qs.set('room', code);
+          if (ver) qs.set('v', ver);
+          const query = qs.toString();
+          location.href = query ? `play.html?${query}` : 'play.html';
         };
         quickJoinCode.addEventListener('input', () => {
           quickJoinCode.value = quickJoinCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);

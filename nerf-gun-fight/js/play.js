@@ -144,7 +144,7 @@ class PhoneClientApp {
     this.lastBoxSig = '';
     this.hudAccum = 0;
     this.gfx = new GraphicsController('auto', 'balanced');
-    this.renderer.setQuality(this.gfx.preset);
+    this.renderer?.setQuality?.(this.gfx.preset);
 
     this.resize();
     this.buildJoinUI();
@@ -1170,7 +1170,7 @@ class PhoneClientApp {
       const gfxTick = this.gfx.recordFrame(Math.max(0.001, (now - (this._prevRawNow || now)) / 1000));
       this._prevRawNow = now;
       if (gfxTick && gfxTick.changed) {
-        this.renderer.setQuality(this.gfx.preset);
+        this.renderer?.setQuality?.(this.gfx.preset);
         this.resize();
         this.debugLog.info('gfx-auto', `fps=${gfxTick.fps} -> ${gfxTick.level} (${this.canvas.width}x${this.canvas.height})`);
       }
@@ -1197,5 +1197,25 @@ class PhoneClientApp {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  window.NERF.phoneClient = new PhoneClientApp();
+  try {
+    window.NERF.phoneClient = new PhoneClientApp();
+  } catch (err) {
+    console.error('[FoamBlitz Phone] Boot failed:', err);
+    const errEl = document.getElementById('joinError');
+    if (errEl) {
+      errEl.classList.remove('hidden');
+      errEl.textContent = `Could not start controller (cached version mismatch): ${err?.message || err} `;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mini-btn';
+      btn.style.marginLeft = '8px';
+      btn.textContent = '↻ Reload Latest';
+      btn.addEventListener('click', () => {
+        const u = new URL(location.href);
+        u.searchParams.set('v', Date.now().toString(36));
+        location.replace(u.toString());
+      });
+      errEl.appendChild(btn);
+    }
+  }
 });
