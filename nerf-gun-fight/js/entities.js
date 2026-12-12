@@ -74,6 +74,7 @@
       this.id = opts.id;
       this.name = opts.name;
       this.isPlayer = Boolean(opts.isPlayer);
+      this.isHuman = Boolean(opts.isHuman || opts.isPlayer);
       this.team = opts.team;
       this.color = opts.color;
       this.isBoss = Boolean(opts.isBoss);
@@ -126,6 +127,7 @@
       this.deaths = 0;
       this.damageDealt = 0;
       this.dartsScavenged = 0;
+      this.streak = 0;
 
       // AI state
       this.aiRole = opts.aiRole || 'scout';
@@ -133,6 +135,11 @@
       this.aiStrafeTimer = 1 + Math.random() * 1.5;
       this.aiTargetId = null;
       this.aiThinkTimer = Math.random() * 0.3;
+      this.aiZoneId = null;
+      this.aiZoneTimer = Math.random() * 0.4;
+      this.aiAcquireTimer = 0.25;
+      this.aiBurstTimer = 0.7;
+      this.aiPauseTimer = 0;
     }
 
     get currentWeapon() {
@@ -184,6 +191,7 @@
       this.dashTimer = 0;
       this.invulnTimer = 1.6;
       this.overdriveTimer = 0;
+      this.streak = 0;
       this.weapons.forEach((w) => {
         w.mag = w.spec.magSize;
         w.reserve = Math.max(w.reserve, Math.ceil(w.spec.startReserve * 0.75));

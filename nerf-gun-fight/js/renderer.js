@@ -95,6 +95,9 @@
       );
 
       this.drawArenaFloor(ctx, game.mapConfig, game.forts, WORLD_W, WORLD_H);
+      if (game.zones && game.zones.length) {
+        this.drawZonesFloor(ctx, game.zones, game.time);
+      }
       this.drawPickupPads(ctx, game.mapConfig.pickupPads);
       this.drawFloorDarts(ctx, game.floorDarts);
 
@@ -140,6 +143,9 @@
 
       this.drawParticles3D(ctx, game.particles);
       this.drawFortRoofs(ctx, game.forts);
+      if (game.zones && game.zones.length) {
+        this.drawZoneMarkers(ctx, game.zones, game.time);
+      }
       this.drawFighterHUDs(ctx, game.fighters);
       this.drawFloatingTexts(ctx, game.floatingTexts);
 
@@ -150,7 +156,7 @@
 
       ctx.restore();
 
-      if (game.state === 'playing') {
+      if (game.state === 'playing' && !game.hidePlayerOverlays) {
         this.drawMinimap(ctx, game);
         this.drawCrosshair(ctx, game);
       }
@@ -201,6 +207,114 @@
           }
           ctx.restore();
         }
+      }
+    }
+
+    drawZonesFloor(ctx, zones, time) {
+      for (let i = 0; i < zones.length; i += 1) {
+        const z = zones[i];
+        const pulse = 0.5 + 0.5 * Math.sin(time * (z.contested ? 11 : 3.5) + i);
+        const ownerColor = z.owner === 'blue'
+          ? '#0095ff'
+          : z.owner === 'orange'
+            ? '#ff6b00'
+            : '#cbd5e1';
+        const capColor = z.contested
+          ? '#facc15'
+          : z.progress > 0
+            ? '#38bdf8'
+            : z.progress < 0
+              ? '#fb923c'
+              : '#cbd5e1';
+
+        ctx.save();
+        // Soft turf tint inside zone circle
+        ctx.fillStyle = z.contested
+          ? `rgba(250, 204, 21, ${0.14 + pulse * 0.1})`
+          : z.owner === 'blue'
+            ? `rgba(0, 149, 255, ${0.16 + (z.holdTier || 1) * 0.03})`
+            : z.owner === 'orange'
+              ? `rgba(255, 107, 0, ${0.16 + (z.holdTier || 1) * 0.03})`
+              : 'rgba(226, 232, 240, 0.1)';
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle inner tactical ring
+        ctx.strokeStyle = ownerColor;
+        ctx.globalAlpha = 0.32;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.r * 0.68, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Dashed outer boundary ring
+        ctx.globalAlpha = z.contested ? 0.92 : 0.7;
+        ctx.strokeStyle = z.contested ? '#facc15' : ownerColor;
+        ctx.lineWidth = z.contested ? 5 : 3.5;
+        ctx.setLineDash([14, 9]);
+        ctx.lineDashOffset = -time * (z.capturingTeam || z.contested ? 36 : 10);
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Radial capture progress arc
+        const absProg = Math.min(1, Math.abs(z.progress || 0));
+        if (absProg > 0.01) {
+          ctx.globalAlpha = 0.95;
+          ctx.strokeStyle = capColor;
+          ctx.lineWidth = 8;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.arc(z.x, z.y, z.r + 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * absProg);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    drawZoneMarkers(ctx, zones, time) {
+      for (let i = 0; i < zones.length; i += 1) {
+        const z = zones[i];
+        const tierLabel = z.holdTier >= 3 ? '2×' : z.holdTier === 2 ? '1.5×' : z.owner ? '1×' : '';
+        const bg = z.contested
+          ? 'rgba(202, 138, 4, 0.92)'
+          : z.owner === 'blue'
+            ? 'rgba(2, 132, 199, 0.92)'
+            : z.owner === 'orange'
+              ? 'rgba(234, 88, 12, 0.92)'
+              : 'rgba(15, 23, 42, 0.86)';
+        const border = z.contested ? '#fef08a' : 'rgba(255, 255, 255, 0.72)';
+        const bob = Math.sin(time * 3 + i) * 2.5;
+        const my = z.y - 62 + bob;
+
+        ctx.save();
+        // Hex / rounded emblem above zone center (readable even above fort roofs)
+        ctx.fillStyle = bg;
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 2.5;
+        this.roundRect(ctx, z.x - 24, my - 20, 48, 38, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 20px Segoe UI, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(z.id, z.x, my - 2);
+
+        const sub = z.contested
+          ? 'CONTESTED'
+          : z.capturingTeam
+            ? 'CAPPING'
+            : tierLabel;
+        if (sub) {
+          ctx.font = '800 10px Segoe UI, sans-serif';
+          ctx.fillStyle = z.contested ? '#fef08a' : '#e2e8f0';
+          ctx.fillText(sub, z.x, my + 28);
+        }
+        ctx.restore();
       }
     }
 
@@ -718,10 +832,12 @@
           ctx.fillRect(barX - barW / 2, barY + 6, barW * shRatio, 2.5);
         }
 
-        ctx.font = f.isPlayer ? 'bold 11px Segoe UI, sans-serif' : '600 10px Segoe UI, sans-serif';
+        const isFeatured = f.isPlayer || f.isHuman;
+        ctx.font = isFeatured ? 'bold 11px Segoe UI, sans-serif' : '600 10px Segoe UI, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillStyle = f.isPlayer ? '#ffd000' : '#f8fafc';
-        ctx.fillText(f.name, barX, barY - 6);
+        ctx.fillStyle = f.isPlayer ? '#ffd000' : f.isHuman ? '#fde047' : '#f8fafc';
+        const label = f.streak >= 3 ? `🔥 ${f.name}` : f.name;
+        ctx.fillText(label, barX, barY - 6);
         ctx.restore();
       }
     }
@@ -776,6 +892,33 @@
       for (let i = 0; i < game.forts.length; i++) {
         const ft = game.forts[i];
         ctx.fillRect(mx + ft.x * sx, my + ft.y * sy, ft.w * sx, ft.h * sy);
+      }
+
+      // Control zones on minimap
+      if (game.zones && game.zones.length) {
+        ctx.font = '900 9px Segoe UI, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (let i = 0; i < game.zones.length; i++) {
+          const z = game.zones[i];
+          const zx = mx + z.x * sx;
+          const zy = my + z.y * sy;
+          const zr = Math.max(7, z.r * sx);
+          const col = z.contested
+            ? '#facc15'
+            : z.owner === 'blue' ? '#0095ff' : z.owner === 'orange' ? '#ff6b00' : '#94a3b8';
+          ctx.fillStyle = z.owner === 'blue'
+            ? 'rgba(0, 149, 255, 0.35)'
+            : z.owner === 'orange' ? 'rgba(255, 107, 0, 0.35)' : 'rgba(148, 163, 184, 0.28)';
+          ctx.beginPath();
+          ctx.arc(zx, zy, zr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(z.id, zx, zy + 0.5);
+        }
       }
 
       // Obstacles

@@ -121,6 +121,26 @@
       });
     }
 
+    playReplaySting() {
+      if (this.muted) return;
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      this._tone(ctx, now, 'sawtooth', 260, 620, 0.14, 0.12);
+      this._tone(ctx, now + 0.09, 'triangle', 520, 780, 0.18, 0.14);
+      this._noise(ctx, now, 0.1, 0.08, 1800);
+    }
+
+    playKeyPlay() {
+      if (this.muted) return;
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      [440, 554, 659, 880].forEach((freq, idx) => {
+        this._tone(ctx, now + idx * 0.06, 'triangle', freq, freq * 1.02, 0.12, 0.13);
+      });
+    }
+
     _tone(ctx, start, type, freqStart, freqEnd, duration, gainVal) {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();

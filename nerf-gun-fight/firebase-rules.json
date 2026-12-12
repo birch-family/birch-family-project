@@ -1,0 +1,39 @@
+{
+  "rules": {
+    "nerf": {
+      "rooms": {
+        "$roomId": {
+          ".validate": "$roomId.matches(/^[A-Z0-9]{4}$/)",
+          ".read": true,
+          ".write": "data.exists() || newData.child('meta').exists()",
+          "meta": {
+            ".validate": "newData.hasChildren(['hostId', 'mode', 'map', 'phase', 'updatedAt']) && newData.child('hostId').isString() && newData.child('hostId').val().length <= 40 && newData.child('mode').isString() && newData.child('mode').val().length <= 16 && newData.child('map').isString() && newData.child('map').val().length <= 24 && newData.child('phase').isString() && newData.child('phase').val().length <= 16 && newData.child('updatedAt').isNumber()"
+          },
+          "players": {
+            "$playerId": {
+              ".validate": "$playerId.matches(/^[a-zA-Z0-9_-]{3,32}$/) && (!newData.exists() || (newData.hasChildren(['name', 'joinedAt']) && newData.child('name').isString() && newData.child('name').val().length >= 1 && newData.child('name').val().length <= 18 && newData.child('joinedAt').isNumber()))"
+            }
+          },
+          "inputs": {
+            "$playerId": {
+              ".validate": "$playerId.matches(/^[a-zA-Z0-9_-]{3,32}$/)"
+            }
+          },
+          "rtc": {
+            "$playerId": {
+              ".validate": "$playerId.matches(/^[a-zA-Z0-9_-]{3,32}$/)"
+            }
+          },
+          "state": {
+            ".validate": "!newData.exists() || newData.child('t').isNumber()"
+          },
+          "events": {
+            "$eventId": {
+              ".validate": "!newData.exists() || newData.child('t').isNumber()"
+            }
+          }
+        }
+      }
+    }
+  }
+}

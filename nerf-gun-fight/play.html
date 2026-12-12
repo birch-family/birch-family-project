@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Foam Blitz" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon-180.png" />
+  <title>FOAM BLITZ — Phone Controller &amp; Fighter View</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="party.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Full-Screen Personal HUD (same clean structure as Solo mode) -->
+    <div id="hud" class="hidden">
+      <div class="hud-top">
+        <div class="score-stack">
+          <div class="hud-card score-board">
+            <div class="team-score blue">
+              <span class="team-label" id="blueLabel">BLUE</span>
+              <span class="score-val" id="blueScore">0</span>
+            </div>
+            <div class="match-center">
+              <div class="mode-badge" id="hudModeBadge">SQUAD 3v3</div>
+              <div class="timer-val" id="hudTimer">02:30</div>
+            </div>
+            <div class="team-score orange">
+              <span class="score-val" id="orangeScore">0</span>
+              <span class="team-label" id="orangeLabel">ORANGE</span>
+            </div>
+          </div>
+          <div id="zoneBar" class="zone-bar hidden" aria-label="Control Zones"></div>
+        </div>
+
+        <div class="hud-actions">
+          <span id="linkBadge" class="link-badge">☁️ CLOUD</span>
+          <button type="button" id="muteBtn" class="icon-btn" aria-label="Toggle sound">🔊</button>
+          <button type="button" id="leaveMatchBtn" class="icon-btn" aria-label="Leave match">✕</button>
+        </div>
+      </div>
+
+      <div id="tagFeed" class="tag-feed"></div>
+      <div id="banner" class="banner hidden"></div>
+
+      <div id="respawnBanner" class="respawn-banner hidden">
+        <strong>TAGGED OUT!</strong>
+        <span id="respawnText">Respawning in 3s…</span>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="hud-card status-panel">
+          <div class="bar-group">
+            <div class="bar-header">
+              <span>FOAM ARMOR</span>
+              <span id="shieldText">50 / 50</span>
+            </div>
+            <div class="bar-track">
+              <div id="shieldBar" class="bar-fill shield"></div>
+            </div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-header">
+              <span>STAMINA / TAGS</span>
+              <span id="hpText">100 / 100</span>
+            </div>
+            <div class="bar-track">
+              <div id="hpBar" class="bar-fill hp"></div>
+            </div>
+          </div>
+          <div class="abilities-row">
+            <div class="ability-pill" id="dashPill">
+              <span class="key-cap">SPACE</span>
+              <span>Dive Roll</span>
+              <div class="cd-overlay" id="dashCd"></div>
+            </div>
+            <div class="ability-pill" id="nadePill">
+              <span class="key-cap">E / RMB</span>
+              <span>Dart Bomb</span>
+              <div class="cd-overlay" id="nadeCd"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-card weapons-panel">
+          <div class="weapon-slots" id="weaponSlots"></div>
+          <div class="ammo-readout">
+            <div class="ammo-numbers">
+              <span id="magAmmo">80</span>
+              <span class="ammo-sep">/</span>
+              <span id="reserveAmmo">160</span>
+            </div>
+            <div class="ammo-sub" id="blasterName">VULCAN FOAM MINIGUN</div>
+            <div class="reload-hint" id="reloadHint">Walk over darts to scavenge!</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Phone Join Screen -->
+    <div id="joinScreen" class="overlay">
+      <div class="phone-panel">
+        <div class="hub-nav">
+          <a class="hub-back-link" href="index.html">&larr; Back</a>
+        </div>
+        <div class="logo-wrap" style="margin-bottom:16px;">
+          <div class="logo-tag">PARTY MULTIPLAYER</div>
+          <h1 class="game-title" style="font-size:34px;">JOIN <span>BATTLE</span></h1>
+          <p class="subtitle">Full-screen fighter controls on your phone while the TV broadcasts!</p>
+        </div>
+
+        <div id="joinError" class="error-msg hidden"></div>
+
+        <div class="field-group">
+          <label class="section-label" for="roomInput">4-LETTER ROOM CODE</label>
+          <input id="roomInput" class="field-input code" type="text" maxlength="4" autocomplete="off" placeholder="ABCD" />
+        </div>
+
+        <div class="field-group">
+          <label class="section-label" for="nameInput">YOUR NERF CALLSIGN</label>
+          <input id="nameInput" class="field-input" type="text" maxlength="16" autocomplete="nickname" placeholder="e.g. BlazeKid" />
+        </div>
+
+        <div class="field-group">
+          <label class="section-label">TEAM PREFERENCE (SQUAD MODE)</label>
+          <div class="option-pills compact" id="teamPrefOptions">
+            <button type="button" class="pill active" data-team="auto">Auto</button>
+            <button type="button" class="pill" data-team="blue">Blue</button>
+            <button type="button" class="pill" data-team="orange">Orange</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="section-label">FIGHTER COLOR (FFA / CO-OP)</label>
+          <div class="color-swatches" id="colorSwatches"></div>
+        </div>
+
+        <button type="button" id="joinBtn" class="primary-btn" style="width:100%;margin-top:6px;">JOIN LOBBY</button>
+      </div>
+    </div>
+
+    <!-- Phone Waiting Lobby Screen -->
+    <div id="waitScreen" class="overlay hidden">
+      <div class="phone-panel" style="text-align:center;">
+        <div class="logo-tag" id="waitRoomTag">ROOM ----</div>
+        <h2 id="waitPlayerName" style="font-size:26px;font-weight:900;margin-top:4px;">READY TO BLITZ</h2>
+        <p class="subtitle" id="waitMatchInfo">Waiting for TV host to start…</p>
+
+        <div class="roster-card" style="margin:16px 0;text-align:left;">
+          <div class="roster-header">
+            <span class="section-label" style="margin:0;">SQUAD IN LOBBY</span>
+            <span id="waitLinkPill" class="net-pill">Connecting…</span>
+          </div>
+          <div id="waitRoster" class="roster-list"></div>
+        </div>
+
+        <button type="button" id="readyBtn" class="primary-btn" style="width:100%;">TAP WHEN READY ✓</button>
+        <p class="subtitle" style="margin-top:10px;font-size:12px;">Tip: Rotate your phone sideways before the match starts for full twin-stick controls!</p>
+        <button type="button" id="leaveLobbyBtn" class="secondary-btn" style="width:100%;margin-top:12px;">LEAVE LOBBY</button>
+      </div>
+    </div>
+
+    <!-- Phone Match Over Screen -->
+    <div id="phoneEndScreen" class="overlay hidden">
+      <div class="phone-panel" style="text-align:center;">
+        <div class="result-badge" id="phoneResultBadge">MATCH OVER</div>
+        <h2 id="phoneResultTitle" style="font-size:26px;font-weight:900;">GG!</h2>
+        <p id="phoneResultSub" class="subtitle"></p>
+        <div class="stats-grid" id="phoneEndStats"></div>
+        <p class="subtitle" style="margin-top:16px;">Watch the TV for Play of the Game! Stay here for the next round.</p>
+        <button type="button" id="phoneLeaveEndBtn" class="secondary-btn" style="width:100%;margin-top:12px;">LEAVE ROOM</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/constants.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/gamepad.js"></script>
+  <script src="js/entities.js"></script>
+  <script src="js/renderer.js"></script>
+  <script src="js/touch.js"></script>
+  <script type="module" src="js/play.js"></script>
+</body>
+</html>
