@@ -97,7 +97,7 @@ export function exploreText(scene, titleOf) {
   const labels = exits.map((e) => String(e.label || 'the way out'));
   const where = labels.length <= 1 ? labels.join('') : `${labels.slice(0, -1).join(', ')} or ${labels.at(-1)}`;
   const on = exits.length === 1 && titleOf(exits[0].to) ? ` to ${titleOf(exits[0].to)}` : '';
-  return `Take a look around, heal up and sort your gear${scene?.saferoom ? ', and rest if you like' : ''}. When you’re ready, walk through ${where} (move your token there on your Map tab) and everyone goes on${on}.`;
+  return `Take a look around, heal up and sort your gear${scene?.saferoom ? ', and rest if you like' : ''}. When you’re ready, walk through ${where} (tap it on the map on your phone) and everyone goes on${on}.`;
 }
 
 export function clipPlan(pack) {

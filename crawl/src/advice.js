@@ -47,7 +47,7 @@ export function evadeAdvice({ evadeMod = 0, difficulty, damage, area = false, fr
 const HURT = 0.5;
 
 /**
- * A heal worth suggesting on the Turn tab: when the crawler is at half health or less and carries
+ * A heal worth suggesting on the phone's Play screen: when the crawler is at half health or less and carries
  * something that heals (a spell they have the mana for, or a potion). `inventory` items carry
  * { itemId, name, qty, heal: { manaCost } | null }. Returns { itemId, name } or null.
  */

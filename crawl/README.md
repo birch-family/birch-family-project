@@ -117,6 +117,37 @@ emulators with these rules, then `node crawl/tools/test-firebase-rules.mjs http:
 join, claim, check the relay holds nothing readable, end). Locally, `?cloud=emu` on any page runs it
 against the emulators.
 
+## The phone
+
+Each player's phone is their crawler, built around their own spot on the map (`src/play.js`).
+Three buttons along the bottom:
+
+- **🗺️ Play** (home).
+  - **The map is on top**, centred on your token. 🗺️ in its corner shows the whole map.
+  - Tap a space to move there. While the story is running, the GM OKs it first; exploring or in
+    free roam, you just go. In a chase your token runs with your rolls.
+  - In a fight, tap an enemy to attack it.
+  - 🔍 marks something worth a look, and green marks where to go.
+  - **Under the map is one panel** with whatever is on you now, most urgent first:
+    - an attack coming at you;
+    - a card to read (or a question, or a role to pick);
+    - something to search;
+    - what you found;
+    - the veteran's lead, or free roam.
+  - When none of that needs you, the panel shows your choices: ⚔️ Attack, 🧪 Use item, 💬 Other.
+  - While a card or a choice is waiting on you, the panel slides up and the map shrinks.
+  - Once you tap ✓ I'm ready, the card folds to one line (tap it to read it again) and the map
+    gets the room back.
+- **🎒 You**: three pages.
+  - **Sheet**: stats, attacks, skills, rules, auto-roll, step away, switch crawler.
+  - **Gear**: inventory, equip, give; loot boxes open here (in a saferoom).
+  - **Journal**: everything you found, and your achievements.
+- **💬 Chat**: everything said tonight.
+
+Rolls pop up over everything. The line under the health bar always says what's happening and
+whether it's on you; tap it to jump there. The ❓ tour walks a new player through all of it
+(`src/tutorial.js`).
+
 ## The TV
 
 Nobody picks what the TV shows. After the lobby it follows the game (`src/tvstage.js`):
@@ -154,7 +185,7 @@ intro) stamps across the screen, then it frames whoever is acting.
   bigger and glows. A boss intro with no `portrait` in the pack shows the same puppet, standing
   still, in the intro's circle.
 - **Crawlers and NPCs** are 3D coins with their portrait on the face and their colour on the rim,
-  lying flat and floating just above the same cells as on the phones' Map tab. Moving a token on a
+  lying flat and floating just above the same cells as on the phones' maps. Moving a token on a
   phone (or the GM's console) glides the coin there. Hexes are drawn only on the map's floor, and
   everyone walks the way the rules let them go: along the floor, round walls and rock.
 - **The spotlight:** each moment is about one pair, and the TV makes that pair unmistakable even
@@ -325,7 +356,7 @@ the GM window open (it does the work), switch autopilot on, and the table takes 
   its card only (the TV's pop-up just plays the sound).
 - **Exploring between scenes:** when a scene's map marks a way out (`grid.exits`), the end of the
   scene (or its break) doesn't jump to the next one. An "Explore" card says where the door is, it
-  glows green on the TV and the Map tab, and the party is free to look around, heal, open loot and
+  glows green on the TV and the phones' maps, and the party is free to look around, heal, open loot and
   propose a rest. The next scene starts when a player walks their token onto the door. This needs
   someone on a phone; with nobody on one, autopilot goes straight on.
 - **Waiting:** by default there's **no time limit**: autopilot waits while the table talks it over
@@ -449,7 +480,7 @@ table and every phone show the current step.
 
 1. **Mobs declare.** The GM picks what each monster does and who it targets (one crawler, or
    **Everyone** for an area attack), with Advantage or Disadvantage if the situation calls for it.
-   The table tablet shows each monster's aim; the targeted phone jumps to its Turn tab. On a
+   The table tablet shows each monster's aim; the targeted phone shows ⚔️ Incoming! at the top of its panel. On a
    battle map a mob out of reach uses its Move to close in first when the GM taps its attack
    (once a round); if it still can't reach, the console says so.
 2. **Crawlers react.** A targeted player chooses **Evade (1 action)** or **Take it**. An Evade is a
@@ -465,10 +496,10 @@ table and every phone show the current step.
    **🎲 Roll for me** (a fair crypto-random die) or **✋ I'll roll real dice** (tap the faces).
    **☐ Always roll for me** turns on auto-roll for that phone: each roll shows what's being rolled
    for a moment, then rolls itself. Every auto roll shows **Auto-roll is on · Turn off** (plus
-   **✋ Let me roll this one** before it rolls); the Turn tab shows the same while it's on, and the
-   Sheet tab has the switch.
+   **✋ Let me roll this one** before it rolls); the Play screen shows the same while it's on, and
+   You ▸ Sheet has the switch.
    A crawler at half health or less who carries a heal (a potion, or a spell they have the mana
-   for) gets a one-tap **Use … on me** button at the top of the Turn tab. **💬 Other** can't be
+   for) gets a one-tap **Use … on me** button above the phone's choices. **💬 Other** can't be
    sent empty.
    The GM then announces the degree: Critical, Amazing, Success, Near Miss, Fail, Major Fail or
    Critical Fail.
@@ -489,7 +520,9 @@ battle map (5 ft a cell):
   this way; the GM's declare is refused when the target is too far ("Move it first").
 - On the phone, each attack says how far it reaches, and each target says how far away it is: "in
   reach", "you'll step in to swing", or "too far" with a **🏃 Move toward it (1 action)** button.
-  The Map tab shades how far one Move goes. AI companions walk up to a mob before they swing.
+  Tapping a mob on the phone's map picks it, with the best weapon that reaches it, and the panel
+  is then one card: the mob, the weapons as chips, and **⚔️ Attack**. The map shades how far one
+  Move goes. AI companions walk up to a mob before they swing.
 - An attack queued at a mob that's already down when it comes up doesn't happen: the player
   gets the action back and their phone says why.
 - Not modelled yet: the range of thrown items and potions on allies, and reach being blocked by
@@ -755,7 +788,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
 - **Starting a fight** puts the party (if they aren't on the map) on the `party` cells and the mobs on
   the `foes` cells (spreading to the nearest free cells), and the TV shows the board. Mob tokens
   leave when the fight ends; the crawlers stay. Monster `size` ("Huge (6)") sets how big a token is drawn.
-- **Phones (Map tab):** the map zoomed around your own token. Tap a cell (or drag your token) to move.
+- **Phones (the top of 🗺️ Play):** the map zoomed around your own token. Tap a cell (or drag your token) to move.
   - **Exploring** (no fight running), a move is a *request*: the TV and the GM's board show a faded
     token with a dotted line to where you want to go, and the GM taps ✓ OK (or "OK all") or ✗ No.
   - **In a fight**, a move is a Move Action: it happens straight away in the crawlers' step, costs 1
@@ -767,7 +800,7 @@ and the TV shows them all where they stand, like a board game everyone is lookin
   arena's walks. Without a mask every cell is floor. Difficult terrain is still the GM's call.
 - **Ways out:** a grid's optional `exits` (`{ to, label, cells }`) mark doors. Under autopilot, once
   the scene is over the party explores until a player's token stands on one of the `cells`, then
-  scene `to` starts. The cells glow green on the TV and the Map tab while exploring.
+  scene `to` starts. The cells glow green on the TV and the phones' maps while exploring.
 - **Points of interest:** a scene's optional `pois` are spots worth a look (`src/roam.js`):
   `[{ id, spot: [col, row], label, icon?, button?, act?, hidden?, once?, from?, until?, roll?, find, miss?, title?, give?, loot?, refill? }]`.
   - A marker shows on the TV and the phones' maps. A `hidden` one shows only on the phone of a

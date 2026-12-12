@@ -130,7 +130,7 @@ async function play(ph) {
     const n = await weapons.count().catch(() => 0);
     for (let w = 0; w < Math.max(n, 1); w += 1) {
       await weapons.nth(w).click({ timeout: 1500 }).catch(() => {});
-      if (await tap(p, '.opt-list.targets .opt:not([disabled])') && await tap(p, 'button:has-text("Send")')) return 'attack';
+      if (await tap(p, '.opt-list.targets .opt:not([disabled])') && await tap(p, '.send-btn')) return 'attack';
     }
     if (n) await weapons.first().click({ timeout: 1500 }).catch(() => {});
     // everyone's out of reach: move toward one (the nearest that gets them in reach, if any does)

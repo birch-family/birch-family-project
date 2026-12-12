@@ -558,7 +558,7 @@ export function lootCard(all, state, idx, present) {
   const everyone = present.every(([cid]) => given.some((x) => x.ids.includes(cid)));
   return {
     title: everyone ? '🎁 Loot boxes for everyone' : '🎁 Loot boxes',
-    text: [...given.map((x) => `${names(x.ids)}: ${idx.lootBoxes.get(x.d.loot).name}`), 'Open yours on your Gear tab: see what’s inside together before you move on.'].join('\n'),
+    text: [...given.map((x) => `${names(x.ids)}: ${idx.lootBoxes.get(x.d.loot).name}`), 'Open yours in 🎒 You ▸ Gear on your phone: see what’s inside together before you move on.'].join('\n'),
     clip: most ? `loot-${most.d.loot}` : undefined,
   };
 }

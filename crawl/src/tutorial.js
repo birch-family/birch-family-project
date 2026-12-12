@@ -3,7 +3,8 @@
 // tells the truth about tonight's game. src/tour.js puts it on screen.
 //
 // A step: { id, title, body: [paragraph…], tab?, spot?, look?, demo?, list? }
-//   tab   the phone tab to open for it ('turn', 'map', 'sheet', 'gear', 'feed')
+//   tab   the phone screen to open for it: 'play' (the map and what's on you), 'sheet', 'gear' or
+//         'journal' (pages of 🎒 You), 'feed' (💬 Chat)
 //   spot  a CSS selector to light up on the page (skipped if it isn't there)
 //   look  where to look: 'tv', 'phone', 'table' (shown as a badge)
 //   demo  a small picture of something that isn't on screen yet ('screens', 'card', 'roll',
@@ -12,7 +13,7 @@
 
 export const TOUR_PREF_KEY = 'crawl-tour'; // localStorage: 'no' once a player asks not to be asked
 export const TOUR_ASKED_KEY = 'crawl-tour-asked'; // sessionStorage: asked already on this visit
-export const TABS = ['turn', 'map', 'sheet', 'gear', 'feed'];
+export const TABS = ['play', 'sheet', 'gear', 'journal', 'feed'];
 
 /** Ask "want a tour?" now? Not if they said "no, remember that", were asked this visit, or a roll is up. */
 export function shouldOfferTour({ remembered = null, askedThisVisit = false, hasCrawler = false, busy = false } = {}) {
@@ -69,22 +70,24 @@ export function tourSteps(ctx = {}) {
         '💧 Mana dots: spells use them up.',
         `⚡ In a fight, action dots show how many of your ${actions} actions you have left this round.`,
         'The little dot on the right is green while your phone is connected.',
-        '👉 The line just under it always says what’s happening now. When it turns red, it’s on you (“Your move”, “Roll!”, “Tap Ready”). Tap it to jump there.',
+        '👉 The line just under it always says what’s happening now. When it turns red, it’s on you (“Your move”, “Roll!”, “Tap Ready”, “You can search the cart”). Tap it to jump there.',
       ],
     },
     {
-      id: 'tabs', title: '📑 Your five tabs', spot: '#tabs', look: 'phone',
+      id: 'tabs', title: '📑 Three buttons along the bottom', spot: '#tabs', look: 'phone',
       body: [
-        'Along the bottom: ⚔️ Turn, 📋 Sheet, 🎒 Gear and 💬 Chat' + (ctx.hasMap ? ', plus 🗺️ Map when there’s a battle map.' : '.'),
-        'A red dot on a tab means something there needs you. On most phones it buzzes too.',
+        '🗺️ Play is home: ' + (ctx.hasMap ? 'your own spot on the map, and under it whatever is on you right now.' : 'whatever is on you right now.'),
+        '🎒 You: your sheet, your gear (loot boxes open there) and your journal (what you found, your achievements).',
+        '💬 Chat: everything said tonight.',
+        'A red dot means something there needs you. On most phones it buzzes too.',
       ],
     },
     {
-      id: 'turn', title: '⚔️ Turn: what do you do?', tab: 'turn', spot: '.big-choice', look: 'phone',
+      id: 'play', title: '🗺️ Play: what’s on you now', tab: 'play', spot: '.onyou', look: 'phone',
       body: [
-        'Turn is home base. When the game needs you, it’s on this tab.',
-        '⚔️ Attack: pick a weapon, then a target.',
-        '🧪 Use item: a potion, a gadget, anything in your bag.',
+        'Under ' + (ctx.hasMap ? 'the map' : 'your health bar') + ' is one panel with whatever the game needs from you, most urgent first: a card to read, a role to pick, something to search, an attack coming at you.',
+        'When a card is waiting on you, the panel slides up. Once you tap ✓ I’m ready it folds away' + (ctx.hasMap ? ' and the map comes back.' : '.'),
+        'When nothing is waiting, your choices are there: ⚔️ Attack, 🧪 Use item, and 💬 Other.',
         '💬 Other: type anything your character tries. “I search behind the counter.” “I tell the guard we’re inspectors.” There are no wrong answers. If you know which skill fits, pick it and you’ll roll for it. Not sure? Leave it, and the GM decides.',
         'Then tap Send. You can take it back until it’s dealt with.',
       ],
@@ -102,7 +105,7 @@ export function tourSteps(ctx = {}) {
       body: [
         'When the game needs a roll from you, a big Roll! screen pops up.',
         'Tap 🎲 Roll for me, or ✋ roll real dice and tap the numbers they show. Either is fine.',
-        'Tired of tapping? Tick ☐ Always roll for me and your dice roll themselves. Turn it off on any roll, on the ⚔️ Turn tab, or on the 📋 Sheet tab.',
+        'Tired of tapping? Tick ☐ Always roll for me and your dice roll themselves. Turn it off on any roll, under the map, or in 🎒 You ▸ Sheet.',
         'Higher is better. A natural 20 (the die shows 20) is amazing. A natural 1 is a disaster. Your sheet’s bonuses are already added in.',
         ap ? `If you don’t roll within ${wait} seconds, autopilot rolls for you.` : 'The GM tells everyone how it went.',
       ],
@@ -114,7 +117,7 @@ export function tourSteps(ctx = {}) {
         '1. The monsters pick their targets: watch the TV.',
         '2. If one is coming at you, your phone says ⚔️ Incoming! Tap 🛡️ Evade to try to dodge (it costs 1 action), or 💪 Take it.',
         '3. The monsters’ hits land.',
-        `4. Your move: spend what’s left of your ${actions} actions. Attack, use an item, move, or try something.`,
+        `4. Your move: spend what’s left of your ${actions} actions. Attack, use an item, move, or try something.${ctx.hasMap ? ' On the map, tap an enemy to attack it (your best weapon for it is picked), or a space to move.' : ''}`,
         '5. Clean up, and the next round starts.',
         ap ? `Autopilot waits ${wait} seconds for you at each step, with a countdown on your phone.` : 'The GM moves the round along.',
       ],
@@ -139,19 +142,22 @@ export function tourSteps(ctx = {}) {
       id: 'rest', title: '😴 Resting, and why you can’t always', demo: 'rest', look: 'tv',
       body: [
         `Resting heals you, but the dungeon doesn’t wait. Every hour you rest comes off the floor clock. ${clock} When it runs out, the floor collapses with anyone still on it.`,
-        'To rest, tap 😴 Ask to rest on the Turn tab and pick how long. Everyone has to say yes, then the GM decides.',
+        'To rest, tap 😴 Ask the party to rest (under the map, when nothing else is going on) and pick how long. Everyone has to say yes, then the GM decides.',
         'The GM might say “There’s no time for that.” A rest outside a safe room can be cut short by an ambush, and then you only get the hours you slept.',
       ],
       list: rests.map((r) => ['😴', `${r.label} (${plural(r.hours, 'hour')}): ${r.what || 'heals you'}`]),
     },
   ];
   if (ctx.hasMap) {
-    steps.push({
-      id: 'map', title: '🗺️ Map', tab: 'map', spot: '.play-board', look: 'tv',
+    // right after Play: the map is the top half of it
+    steps.splice(steps.findIndex((x) => x.id === 'play') + 1, 0, {
+      id: 'map', title: '🗺️ Your spot on the map', tab: 'play', spot: '.play-board', look: 'phone',
       body: [
-        'This is the battle map, the same one on the TV. You’re the token with your initials.',
-        'Tap a square to move there. Shaded squares are one Move.',
-        'Outside a fight the GM OKs your move first. In a fight you move right away.',
+        'The top of Play is the battle map, the same one on the TV, centred on you: you’re the token with your initials. 🗺️ in the corner shows the whole map.',
+        'Tap a space to move there. Shaded spaces are one Move. When the story is running, the GM OKs your move first. When you’re exploring or in free roam, you just go.',
+        '🔍 marks something worth a look. Walk next to it and a Search button shows up. What you find shows only on your phone, until you tell the party.',
+        'A green glow is where to go: the way out, or where everyone meets.',
+        'In a fight, tap an enemy to attack it, or a space to move (1 action).',
       ],
     });
   }
@@ -169,22 +175,27 @@ export function tourSteps(ctx = {}) {
       id: 'gear', title: '🎒 Gear', tab: 'gear', look: 'phone',
       body: [
         '🎁 Loot boxes land here. Tap one to open it, and everyone sees what you got on the TV.',
-        'Equip gear to get its bonuses. Use items from Turn → 🧪 Use item.',
+        'Equip gear to get its bonuses. Use items from Play → 🧪 Use item.',
         '🤝 Give hands an item to a friend. In a fight it costs an action.',
       ],
     },
     {
+      id: 'journal', title: '📓 Journal', tab: 'journal', look: 'phone',
+      body: ['What you found when you searched: it’s yours alone until you tap 📣 Tell the party.', 'And your 🏆 achievements.'],
+    },
+    {
       id: 'feed', title: '💬 Chat', tab: 'feed', look: 'phone',
-      body: ['Everything said tonight, newest at the bottom: the characters, the System, the story cards and your party. Missed something? Scroll back up.', 'Your 🏆 achievements are at the top.'],
+      body: ['Everything said tonight, newest at the bottom: the characters, the System, the story cards and your party. Missed something? Scroll back up.'],
     },
     {
       id: 'cheat', title: '🧭 Where to look, when',
       list: [
         ['📺', 'The story is being told: look at the TV and listen.'],
-        ['📱', 'Your phone buzzes or says Incoming!: open Turn.'],
+        ['📱', 'Your phone buzzes or says Incoming!: look under the map on 🗺️ Play.'],
         ['🎲', 'Roll! pops up: roll on screen or with real dice, or tick Always roll for me.'],
         ['📣', 'A card is up: read it, then tap ✓ I’m ready.'],
-        ['🎁', 'A dot on Gear: open your loot.'],
+        ['🔍', 'Something glows on your map: walk over and search it.'],
+        ['🎁', 'A dot on 🎒 You: open your loot (in a saferoom).'],
         ['👉', 'Not sure what to do? Read the line under your health bar (and over the party on the TV).'],
         ['🗣️', ap ? 'Stuck? Ask the table. Nothing moves on until everyone’s ready, so take your time.' : 'Stuck? Ask the table, or the GM.'],
       ],

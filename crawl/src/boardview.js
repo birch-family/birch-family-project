@@ -90,7 +90,7 @@ export function createBoardView(container, opts = {}) {
     rec.name.setAttribute('font-size', (grid.r * 0.36).toFixed(1));
     const color = t.kind === 'crawler' ? CRAWLER_COLORS[(t.color ?? 0) % CRAWLER_COLORS.length] : t.boss ? '#ffd23f' : t.kind === 'npc' ? '#9fe870' : '#ff4d3d';
     rec.ring.style.setProperty('--tok', color);
-    rec.g.setAttribute('class', `tok ${t.kind}${t.down ? ' down' : ''}${t.boss ? ' boss' : ''}${t.id === selected ? ' selected' : ''}${opts.mine === t.crawlerId && t.crawlerId ? ' mine' : ''}`);
+    rec.g.setAttribute('class', `tok ${t.kind}${t.down ? ' down' : ''}${t.boss ? ' boss' : ''}${t.id === selected ? ' selected' : ''}${opts.mine === t.crawlerId && t.crawlerId ? ' mine' : ''}${opts.picked === t.id ? ' picked' : ''}`);
     rec.g.style.transform = `translate(${t.x}px, ${t.y}px)`;
   }
 
@@ -99,7 +99,8 @@ export function createBoardView(container, opts = {}) {
    * @param {string} mapUrl the scene's map path
    * @param {string} base asset base
    * @param {{ reach?: { from: {col,row}, steps: number }, focus?: {x,y}, span?: number, mine?: string, target?: {col,row}|null, hint?: {col,row}|null,
-   *   pois?: { id, x, y, icon, label, open, near? }[] }} extra  pois: the points of interest to mark (near: yours to search now)
+   *   pois?: { id, x, y, icon, label, open, near? }[], picked?: string|null }} extra  pois: the points of interest to mark (near: yours
+   *   to search now); picked: a token ringed as the one you're about to attack
    */
   function update(b, mapUrl, base, extra = {}) {
     board = b;
@@ -107,6 +108,7 @@ export function createBoardView(container, opts = {}) {
     svg.style.display = '';
     const { grid } = b;
     opts.mine = extra.mine ?? opts.mine;
+    opts.picked = extra.picked ?? null;
     const size = `${grid.width}x${grid.height}`;
     if (size !== lastSize) {
       lastSize = size;
@@ -152,7 +154,7 @@ export function createBoardView(container, opts = {}) {
       el('circle', { cx: p.x, cy: p.y, r, class: 'poi-ring' }, g);
       const ico = el('text', { x: p.x, y: p.y, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': (r * 1.1).toFixed(1), class: 'poi-ico' }, g);
       ico.textContent = p.open ? p.icon || '🔍' : '✓';
-      const lab = el('text', { x: p.x, y: p.y + r * 1.75, 'text-anchor': 'middle', 'font-size': (r * 0.62).toFixed(1), class: 'poi-label' }, g);
+      const lab = el('text', { x: p.x, y: p.y - r * 1.35, 'text-anchor': 'middle', 'font-size': (r * 0.62).toFixed(1), class: 'poi-label' }, g);
       lab.textContent = p.label;
     }
 

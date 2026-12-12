@@ -102,7 +102,7 @@ test('story moments become cards: an NPC line, a System message, a reward, the b
   assert.match(momentCard({ achievement: ach.id }, s, idx, ['rosa', 'theo']).text, /Earned by Rosa Vega and Theo Park/);
   assert.equal(momentCard({ achievement: ach.id }, s, idx, []), null, 'nobody earned it: nothing to show');
   const box = pack.lootBoxes[0];
-  assert.match(momentCard({ loot: box.id }, s, idx, ['theo']).text, /Gear tab/);
+  assert.match(momentCard({ loot: box.id }, s, idx, ['theo']).text, /You ▸ Gear/);
   const boss = pack.monsters.find((x) => x.boss);
   if (boss) assert.equal(momentCard({ bossIntro: boss.id }, s, idx).tone, 'boss');
   assert.equal(momentCard({ tv: 'scene' }, s, idx), null);
