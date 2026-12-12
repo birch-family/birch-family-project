@@ -231,11 +231,14 @@
     }
 
     resize() {
-      // Size the canvas in device pixels (sharp on phones) and pick a world
-      // zoom so small screens see roughly as much arena as a laptop does.
+      // Size the canvas within a sane pixel budget so 4K/Retina screens stay locked at 60 fps.
       const cssW = Math.max(1, window.innerWidth);
       const cssH = Math.max(1, window.innerHeight);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const maxPixels = 1600000;
+      if (cssW * cssH * dpr * dpr > maxPixels) {
+        dpr = Math.max(0.65, Math.sqrt(maxPixels / (cssW * cssH)));
+      }
       const zoom = Math.max(0.5, Math.min(1, cssW / 1100, cssH / 640));
       this.canvas.width = Math.round(cssW * dpr);
       this.canvas.height = Math.round(cssH * dpr);
@@ -997,7 +1000,7 @@
     }
 
     spawnFloorDart(dart) {
-      if (this.floorDarts.length >= 120) {
+      if (this.floorDarts.length >= 60) {
         this.floorDarts.shift();
       }
       this.floorDarts.push({
@@ -1011,7 +1014,8 @@
     }
 
     spawnBurst(x, y, color, count, speed) {
-      for (let i = 0; i < count; i++) {
+      const cap = Math.min(count, Math.max(0, 80 - this.particles.length));
+      for (let i = 0; i < cap; i++) {
         const ang = Math.random() * Math.PI * 2;
         const spd = (0.3 + Math.random() * 0.7) * speed;
         const life = 0.2 + Math.random() * 0.25;
@@ -1049,6 +1053,7 @@
         this.addFloatingText(ob.x + ob.w / 2, ob.y + ob.h / 2, 'FORT BUSTED!', '#fbbf24');
         // Drop bonus floor darts
         for (let k = 0; k < 4; k++) {
+          if (this.floorDarts.length >= 60) this.floorDarts.shift();
           this.floorDarts.push({
             x: ob.x + ob.w / 2 + (Math.random() - 0.5) * 40,
             y: ob.y + ob.h / 2 + (Math.random() - 0.5) * 40,
