@@ -40,8 +40,11 @@ export function fill(el, ...children) {
   return el;
 }
 
+/** Opened copies of the sealed adventure's files (vault.js), by pack path, for the base 'sealed:'. */
+export const sealedAssets = new Map();
+
 /** Resolve a pack image path ("img/x.png") against the content base, or '' if none. */
-export const asset = (base, path) => (!path ? '' : /^(https?:|data:|\/)/.test(path) ? path : `${base}${path}`);
+export const asset = (base, path) => (!path ? '' : /^(https?:|data:|blob:|\/)/.test(path) ? path : base === 'sealed:' ? sealedAssets.get(path) || '' : `${base}${path}`);
 
 /** A portrait image, or a colored circle with initials when the pack has no picture. */
 export function portrait(base, src, name, cls = 'portrait') {
@@ -57,7 +60,7 @@ export function portrait(base, src, name, cls = 'portrait') {
  * amber → green gradient across the whole track, so a low bar shows only red), with the numbers
  * written on top.
  *   healthBar({ hp: 23, max: 40, label })                  → "23 / 40"
- *   healthBar({ pct: 0.5, text: 'percent', label })        → "50%" (players never see a mob's numbers)
+ *   healthBar({ pct: 0.5, text: 'percent', label })        → "50%"
  * `text: 'none'` leaves the words off.
  */
 export function healthBar({ hp = null, max = null, pct = null, text = 'numbers', label = 'Health' } = {}) {
@@ -104,7 +107,5 @@ export function countdown(endsAt, now = Date.now()) {
 
 export const modText = (n) => (n > 0 ? `+${n}` : n < 0 ? `${n}` : '+0');
 
-/** Ask the browser to keep the screen awake (TV, tablet) where supported. */
-export async function keepAwake() {
-  try { await navigator.wakeLock?.request('screen'); } catch { /* not supported or not allowed */ }
-}
+/** Keep the screen on while the page is open (awake.js). */
+export { stayAwake as keepAwake } from './awake.js';

@@ -186,10 +186,11 @@
       "attacks": [
         {
           "name": "Thrown mugs",
+          "range": 30,
           "rank": 3,
           "statMod": 3,
           "damage": "1d6+1",
-          "effects": "Range 30 ft. Breaks on a natural 1."
+          "effects": "Breaks on a natural 1."
         },
         {
           "name": "Espresso tamper",
@@ -382,10 +383,11 @@
       "attacks": [
         {
           "name": "Razor playing cards",
+          "range": 20,
           "rank": 3,
           "statMod": 2,
           "damage": "1d4+2",
-          "effects": "Range 20 ft"
+          "effects": ""
         },
         {
           "name": "Trick cane",
@@ -560,6 +562,7 @@
       "attacks": [
         {
           "name": "Salt fling",
+          "range": 15,
           "difficulty": 11,
           "damage": "1d4",
           "type": "slashing",
@@ -594,7 +597,12 @@
           "type": "bludgeoning",
           "effects": "Knocks the target down"
         }
-      ]
+      ],
+      "look": {
+        "body": "beast",
+        "fur": "#9aa3ad",
+        "eyes": "#ff3b2f"
+      }
     },
     {
       "id": "pigeon",
@@ -615,7 +623,11 @@
           "damage": "1d2",
           "type": "piercing"
         }
-      ]
+      ],
+      "look": {
+        "body": "flyer",
+        "fur": "#7d7f86"
+      }
     },
     {
       "id": "escalator-king",
@@ -685,7 +697,7 @@
       "goal": "Everyone knows who they play, and the party heads for the food court.",
       "beats": [
         {
-          "text": "Put the scene on the TV.",
+          "text": "Everyone’s in: start the game. The TV leaves the lobby and follows the story from here.",
           "do": {
             "tv": "scene"
           }
@@ -701,7 +713,7 @@
           "tip": "Keep it short: a name, what they did before, one thing they carry.",
           "auto": {
             "title": "Who are you?",
-            "text": "Go around the table: each of you introduces your crawler. A name, what you did before the dungeon, one thing you carry. Tap Continue when everyone's done."
+            "text": "Go around the table: each of you introduces your crawler. A name, what you did before the dungeon, one thing you carry. Everyone taps ✓ I’m ready when you're done."
           }
         },
         {
@@ -722,6 +734,70 @@
               "who": "each"
             }
           }
+        },
+        {
+          "text": "Lock up the store before you go: everyone picks a job.",
+          "tip": "Each job is its own roll, and each one counts. Players pick first; the companions take what's left.",
+          "auto": {
+            "title": "Lock up",
+            "text": "The shutters are coming down and something is rattling the stockroom door. Pick a job on your phone: the companions take whatever's left. Every job counts.",
+            "stations": [
+              {
+                "id": "door",
+                "label": "🚪 Hold the stockroom door",
+                "skill": "Climbing",
+                "stat": "str",
+                "difficulty": 12,
+                "fail": {
+                  "text": "the door bangs open for a moment, and something swipes at you",
+                  "damage": {
+                    "expr": "1d4",
+                    "label": "Door"
+                  }
+                },
+                "empty": {
+                  "text": "nobody held the door",
+                  "damage": {
+                    "expr": "1d4",
+                    "label": "Door",
+                    "to": "all"
+                  }
+                },
+                "success": {
+                  "text": "the door holds"
+                }
+              },
+              {
+                "id": "shutter",
+                "label": "🔧 Jam the shutter",
+                "skill": "Tinkering",
+                "stat": "int",
+                "difficulty": 12,
+                "success": {
+                  "text": "the shutter stays put"
+                },
+                "fail": {
+                  "text": "the shutter sticks halfway"
+                }
+              },
+              {
+                "id": "lookout",
+                "label": "👀 Keep a lookout",
+                "skill": "Perception",
+                "stat": "int",
+                "difficulty": 12,
+                "success": {
+                  "text": "you spot the way to the food court"
+                },
+                "fail": {
+                  "text": "you miss the signs, and take the long way round"
+                },
+                "empty": {
+                  "text": "nobody watched, so nobody knows the way"
+                }
+              }
+            ]
+          }
         }
       ],
       "tips": [
@@ -730,7 +806,26 @@
           "text": "If the table stalls, have the mall speakers make the decision for them: “Orientation begins in two minutes. Latecomers will be recycled.”"
         }
       ],
-      "breakMinutes": 0
+      "breakMinutes": 0,
+      "rest": {
+        "allow": "no",
+        "say": "The mall closes in thirty minutes. There’s no time for a nap: get to the food court!"
+      },
+      "nudges": [
+        {
+          "when": [
+            "quiet",
+            "wander"
+          ],
+          "title": "🧭 It’s obvious that…",
+          "text": "…the food court is the only place still lit. The shutters behind you are coming down. Head that way."
+        },
+        {
+          "when": "any",
+          "title": "📢 Mall announcement",
+          "text": "Attention shoppers: the food court is now open for one final, very special event. Please make your way there. Now."
+        }
+      ]
     },
     {
       "id": "food-court",
@@ -854,7 +949,13 @@
             9,
             3
           ]
-        ]
+        ],
+        "npcs": {
+          "gary": [
+            12,
+            2
+          ]
+        }
       },
       "goal": "A first fight that teaches Evade and attacking.",
       "beats": [
@@ -868,6 +969,16 @@
           "text": "Gary waves them over: show him on the table.",
           "do": {
             "npc": "gary"
+          },
+          "vet": {
+            "lead": {
+              "near": "gary",
+              "say": "A hot dog in a tie, waving at us like we owe him money? Every game I’ve ever played: the weird friendly one knows something. Somebody go say hi.",
+              "hint": "Seriously, walk over and talk to the hot dog. Friendly NPCs are free information. Tap 💬 on your phone.",
+              "line": "Evening, friend! Love the tie. Anything a crawler should know about this place?",
+              "act": "walks over to say hi to Gary",
+              "button": "💬 Talk to Gary"
+            }
           }
         },
         {
@@ -875,7 +986,10 @@
           "do": {
             "fight": "goblins"
           },
-          "tip": "No one saw it coming: the mobs act first."
+          "tip": "No one saw it coming: the mobs act first.",
+          "vet": {
+            "say": "Smell that? Fresh pretzels in a dead mall means somebody’s baking, and it isn’t us. Weapons out, backs to the wall."
+          }
         },
         {
           "text": "Anyone who ate something off the floor gets Snack Attack.",
@@ -892,6 +1006,32 @@
           "do": {
             "loot": "bronze-snack"
           }
+        },
+        {
+          "text": "Let everyone look around the food court before moving on.",
+          "tip": "Free roam: phones move on their own. It ends when everyone reaches the service door, or a player taps Let's move on.",
+          "do": {
+            "roam": {
+              "gate": [
+                [
+                  14,
+                  7
+                ],
+                [
+                  15,
+                  7
+                ],
+                [
+                  14,
+                  8
+                ]
+              ],
+              "label": "the service door",
+              "minutes": 5,
+              "title": "Look around",
+              "text": "The food court is quiet. Look around on your own: search anything that catches your eye, then meet at the service door."
+            }
+          }
         }
       ],
       "tips": [
@@ -900,7 +1040,100 @@
           "text": "In round 1 only explain Evade. In round 2 explain attacks. Players learn faster by doing than by listening."
         }
       ],
-      "breakMinutes": 5
+      "breakMinutes": 5,
+      "rest": {
+        "allow": "risky",
+        "chance": 0.5,
+        "ambush": "pigeons"
+      },
+      "nudges": [
+        {
+          "when": [
+            "quiet",
+            "wander"
+          ],
+          "npc": "gary",
+          "line": "Psst. The kitchens. Through the kitchens. That’s where the fun is!",
+          "text": "Gary the Hot Dog points, very hard, at the kitchen doors."
+        },
+        {
+          "when": "rest",
+          "npc": "gary",
+          "line": "I can’t feel my legs, but I can feel the vibes.",
+          "text": "Gary does not think now is the time to sit down."
+        }
+      ],
+      "secrets": [
+        {
+          "id": "pretzel-counter",
+          "before": 2,
+          "spot": [
+            3,
+            3
+          ],
+          "title": "🔍 Behind the pretzel counter",
+          "say": "Hold up. A counter with the lights still on, in a mall that’s been dead for years? Rule one of crawling: check behind the counter.",
+          "hint": "Behind the pretzel counter, I’m telling you. Somebody roll a Perception check. Tap 🔍 on your phone, or just walk over.",
+          "line": "Fine, I’ll look myself. Oh, I KNEW it.",
+          "act": "leans over the pretzel counter for a look",
+          "button": "🔍 Search the counter",
+          "roll": {
+            "skill": "Perception",
+            "stat": "int",
+            "difficulty": 10,
+            "label": "Perception: search the counter"
+          },
+          "find": "a sealed shaker of pretzel salt. Goblins can’t stand the stuff.",
+          "miss": "crumbs, a very old napkin, and a feeling of being watched.",
+          "give": [
+            {
+              "itemId": "pretzel-salt"
+            }
+          ]
+        }
+      ],
+      "pois": [
+        {
+          "id": "pretzel-cart",
+          "spot": [
+            4,
+            5
+          ],
+          "label": "Pretzel cart",
+          "icon": "🥨",
+          "act": "searches the pretzel cart",
+          "find": "A bag of pretzel salt, still sealed. Good for throwing.",
+          "give": [
+            {
+              "itemId": "pretzel-salt"
+            }
+          ]
+        },
+        {
+          "id": "vent",
+          "spot": [
+            11,
+            6
+          ],
+          "label": "Air vent",
+          "icon": "🌀",
+          "hidden": true,
+          "once": false,
+          "roll": {
+            "skill": "Perception",
+            "stat": "int",
+            "difficulty": 12
+          },
+          "act": "peers into the air vent",
+          "find": "Claw marks inside, and a gift card someone dropped.",
+          "miss": "Just dust.",
+          "give": [
+            {
+              "itemId": "gift-card"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "boss",
@@ -971,7 +1204,18 @@
           }
         }
       ],
-      "next": null
+      "next": null,
+      "rest": {
+        "allow": "no",
+        "say": "The Escalator King will not wait for you to finish your nap. There’s no time for that!"
+      },
+      "nudges": [
+        {
+          "when": "any",
+          "title": "🧭 It’s obvious that…",
+          "text": "…the only way out is up. The escalator is waiting."
+        }
+      ]
     }
   ],
   "announcements": [
@@ -1179,5 +1423,8 @@
         "At zero you're dying: someone has a few rounds to heal you."
       ]
     }
-  ]
+  ],
+  "veteran": {
+    "hello": "Alright, crawlers, stick with me. I’ve run more dungeons than I can count, and they all have tells. I’ll point, you poke."
+  }
 }

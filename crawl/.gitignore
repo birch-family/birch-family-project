@@ -1,1 +1,3 @@
 logs/
+# keys for the sealed copy belong in the private content folder, never here
+crawl-keys.json

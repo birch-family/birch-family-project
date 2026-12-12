@@ -12,19 +12,24 @@
 // Pack format (all optional):
 //   scene.goal   "What this scene is for" (one line)
 //   scene.beats  [{ text, tip?, do? }]   do: { narrate: true | [paragraph indexes] } · { npc, line? }
+//                · { approach: npcId } (on the map they appear at grid.npcs[npcId] and walk up to the party)
 //                · { announce: id } · { fight: encounterId, ambush? } · { achievement: id, pick? }
 //                · { loot: id, pick? } (everyone at the table, or pick: the GM ticks who)
 //                · { bossIntro: monsterId } · { timer: minutes, label? } · { tv: 'scene'|'map'|'lobby' }
+//                · { timer: minutes, race: true, label?, done? } (a countdown the story runs against: play goes
+//                  on while it ticks; done is what the TV says once it's out) · { timer: 'off' }
+//                · { clock: hours | null } (the floor clock; null takes it off the screens)
 //                · { rest: 'short'|'long'|… } · { scene: sceneId } · { sitOut: 'unclaimed' } (crawlers with no phone)
 //   scene.tips   [{ title, text }]        the book's GM Tip boxes
 //   scene.next   scene id that follows (default: the next scene in the list); "breakMinutes" for the
 //                brain break before it
 //   effect.fightWarning  "text with {who}": shown while declaring, naming crawlers who have the effect
 //   encounter.guide [{ when, text, do? }] when: { round: n } · { fromRound: n } · { downs: n }
-//                · { firstDown: true } · { bigHitOn: monsterId } · { phase: step } (all must hold)
+//                · { firstDown: true } · { bigHitOn: monsterId } · { phase: step }
+//                · { timeUp: true } (a race's countdown has run out: the floor is collapsing) (all must hold)
 //                text may use {killer} / {by} (who did it) and {round}. say / sayTitle: what the
 //                players are told (autopilot sends it to the TV and phones as a System message).
-//                do: { effect: effectId, on: 'killer'|'by' } · { announce: id } · { achievement: id, on }
+//                do: { effect: effectId, on: 'killer'|'by'|'all' } · { announce: id } · { achievement: id, on }
 //                · { endFight: true }
 
 import { PHASES } from './rules.js';
@@ -51,6 +56,35 @@ export function sceneGuide(state, idx, sceneId) {
   };
 }
 
+/**
+ * Which Read aloud paragraphs to narrate now, so nothing is read twice or before its step.
+ * A step with do.narrate [i, j] owns those paragraphs. The Read aloud box's 🎙️ Narrate reads the
+ * current step's paragraphs if that step narrates; otherwise the unread paragraphs no step owns.
+ * `step(i)` tells whether step i's own paragraphs were all read already (it can just be ticked).
+ * @returns {{ now: number[], read: number[], owner: (number|null)[], again: boolean, stepRead: (beat) => boolean }}
+ */
+export function readAloudPlan(state, idx, sceneId) {
+  const scene = idx.scenes.get(sceneId);
+  const n = scene?.readAloud?.length || 0;
+  const read = (state.readAloud?.[sceneId] || []).filter((i) => i < n);
+  const done = new Set(read);
+  const owner = Array.from({ length: n }, () => null);
+  const beats = scene?.beats || [];
+  beats.forEach((b, bi) => {
+    const d = b.do?.narrate;
+    for (const i of Array.isArray(d) ? d : d ? [...owner.keys()] : []) if (i < n && owner[i] === null) owner[i] = bi;
+  });
+  const paras = (d) => (Array.isArray(d) ? d.filter((i) => i < n) : d ? [...owner.keys()] : []);
+  const stepRead = (beat) => { const p = paras(beat?.do?.narrate); return p.length > 0 && p.every((i) => done.has(i)); };
+  const g = sceneGuide(state, idx, sceneId);
+  const cur = g?.current?.do?.narrate ? paras(g.current.do.narrate).filter((i) => !done.has(i)) : [];
+  let now = cur.length ? cur : owner.map((o, i) => (o === null && !done.has(i) ? i : -1)).filter((i) => i >= 0);
+  // everything that's due has been read: the button reads it all again, on purpose
+  const again = !now.length;
+  if (again) now = [...owner.keys()];
+  return { now, read, owner, again, stepRead };
+}
+
 /** The scene after this one: scene.next, or the next in the list (null at the end). */
 export function nextSceneId(idx, sceneId) {
   const scene = idx.scenes.get(sceneId);
@@ -69,8 +103,9 @@ const name = (state, idx, tid) => {
 const list = (names) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
 /** Does an encounter prompt's "when" hold right now? Returns the facts it refers to, or null. */
-function matches(when = {}, enc) {
+function matches(when = {}, enc, { timer = null, now = 0 } = {}) {
   const facts = {};
+  if (when.timeUp && !(timer?.race && timer.endsAt <= now)) return null;
   if (when.round !== undefined && enc.round !== when.round) return null;
   if (when.fromRound !== undefined && enc.round < when.fromRound) return null;
   if (when.phase !== undefined && enc.phase !== when.phase) return null;
@@ -95,7 +130,7 @@ function matches(when = {}, enc) {
  * prompt); `ready` says the step's work is done and Next step is safe. Items with a key can be
  * ticked off (state.encounter.ticked) and then stop showing.
  */
-export function fightGuide(state, idx) {
+export function fightGuide(state, idx, now = Date.now()) {
   const enc = state.encounter;
   if (!enc) return null;
   const items = [];
@@ -111,7 +146,7 @@ export function fightGuide(state, idx) {
   // the adventure's own prompts for this fight
   const encDef = enc.encounterId ? idx.scenes.get(enc.sceneId)?.encounters?.find((e) => e.id === enc.encounterId) : null;
   (encDef?.guide || []).forEach((g, i) => {
-    const facts = matches(g.when, enc);
+    const facts = matches(g.when, enc, { timer: state.timer, now });
     if (!facts) return;
     const text = String(g.text || '')
       .replace(/\{killer\}/g, name(state, idx, facts.killer))
@@ -119,15 +154,15 @@ export function fightGuide(state, idx) {
       .replace(/\{round\}/g, String(enc.round));
     const target = g.do?.on === 'killer' ? facts.killer : g.do?.on === 'by' ? facts.by : null;
     const fill = (t) => String(t || '').replace(/\{killer\}/g, name(state, idx, facts.killer)).replace(/\{by\}/g, name(state, idx, facts.by)).replace(/\{round\}/g, String(enc.round));
-    push({ key: `pack:${i}${g.when?.round === undefined && g.when?.fromRound !== undefined ? `:r${enc.round}` : ''}`, tone: 'story', text, do: g.do ? { ...g.do, targetId: target } : null, say: g.say ? fill(g.say) : '', sayTitle: g.sayTitle || '' });
+    push({ key: `pack:${i}${g.when?.round === undefined && g.when?.fromRound !== undefined ? `:r${enc.round}` : ''}`, tone: 'story', text, do: g.do ? { ...g.do, targetId: target } : null, say: g.say ? fill(g.say) : '', sayTitle: g.sayTitle || '', walk: g.walk || null });
   });
 
-  // A fight is sized by the crawlers with a phone; crawlers without one who aren't sitting out
-  // would fight with no mobs of their own.
+  // A fight is sized for everyone who isn't sitting out. Crawlers with no phone are companions:
+  // autopilot plays them; with it off, the GM does.
   const phones = present.filter(([, c]) => c.claimedBy);
   const noPhone = present.filter(([, c]) => !c.claimedBy);
-  if (phones.length && noPhone.length && enc.round <= 1) {
-    push({ key: 'no-phone', tone: 'warn', text: `${list(noPhone.map(([cid]) => idx.crawlers.get(cid)?.name))} ${noPhone.length === 1 ? 'has' : 'have'} no phone, so this fight was sized for ${phones.length} crawler${phones.length === 1 ? '' : 's'}. If nobody plays them, mark them 💤 Sitting out (Crawlers tab); if someone does, add mobs with + Add.`, do: { sitOut: 'unclaimed' } });
+  if (phones.length && noPhone.length && enc.round <= 1 && !state.autopilot?.on) {
+    push({ key: 'no-phone', tone: 'warn', text: `${list(noPhone.map(([cid]) => idx.crawlers.get(cid)?.name))} ${noPhone.length === 1 ? 'has' : 'have'} no phone: ${noPhone.length === 1 ? 'they’re' : 'they’re'} in this fight too, and it was sized for all ${present.length}. Play them for the table, or turn on 🤖 Autopilot and they fight on their own.` });
   }
   if (!mobs.length && Object.keys(enc.monsters).length) {
     push({ tone: 'do', text: 'Every mob is down. Tap End fight, then hand out what the scene gives (see the checklist).', do: { endFight: true } });
@@ -197,6 +232,7 @@ export function fightGuide(state, idx) {
       const deciding = (state.rolls || []).filter((r) => r.status === 'waiting' || (r.status === 'done' && !r.decided)).length;
       if (queued) { ready = false; push({ tone: 'do', text: `${queued} action${queued === 1 ? '' : 's'} waiting under Player actions (right). Attacks: 🎲 Roll to hit.` }); }
       if (deciding) { ready = false; push({ tone: 'do', text: `${deciding} roll${deciding === 1 ? '' : 's'} to settle on the right.` }); }
+      if (left.length) ready = false;
       if (left.length) push({ tone: queued ? 'rule' : 'do', text: `Actions left: ${list(left)}. Ask each player what they do (attack, cast, move, drink a potion, Look for Clues…).` });
       else if (!queued && !deciding) push({ tone: 'do', text: '✓ Everyone has acted. Press Next step: clean up.' });
       push({ tone: 'rule', text: 'Advantage on an attack: the target is 2+ sizes bigger, the attacker is unseen, or has high ground. Disadvantage: cover, darkness, 2+ sizes smaller, ranged inside a foe’s reach.', key: `adv-rule:${enc.round}` });

@@ -5,18 +5,25 @@
 //   node crawl/logs.mjs show            the latest night as a readable timeline
 //   node crawl/logs.mjs show <file>     a particular night (a name from the list, or a path)
 //   node crawl/logs.mjs bugs            just the 🐞 marks and errors, each with the 2 minutes before it
-//   node crawl/logs.mjs send            commit and push the logs to the PRIVATE content repo, so they
-//                                        can be read to fix what went wrong
+//   node crawl/logs.mjs send            push the logs to the PRIVATE content repo's crawl-logs branch,
+//                                        so they can be read to fix what went wrong (the server also
+//                                        does this by itself; see src/logship.js)
+//   node crawl/logs.mjs fetch           a game night on the WEBSITE: bring its log home from the relay
+//                                        (sealed there by the GM console; opened with the GM key in
+//                                        <content>/crawl-keys.json), then send it like `send`.
+//                                        --no-send just fetches. --db/--ns: Firebase's emulator, for tests.
 //
 // Options: --content <folder> (default ../rpg-gamemaster), --logs <folder> (if the server used one).
 // Logs hold names and details from the private adventure, so they only ever go to the private repo:
 // `send` refuses if the log folder is inside this public repo.
 
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
-import { join, dirname, resolve, basename, relative } from 'node:path';
+import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
 import { logDirFor, isInside } from './src/server-core.js';
+import { fetchRelayLogs } from './src/logfetch.js';
+import { FIREBASE } from './src/cloud-config.js';
+import { shipLogs, LOG_BRANCH } from './src/logship.js';
 
 const appDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(appDir, '..');
@@ -109,38 +116,32 @@ function bugs(name) {
   }
 }
 
-function send() {
-  if (!existsSync(LOG_DIR) || !files().length) { console.log(`No logs to send in ${LOG_DIR}.`); return; }
-  if (isInside(LOG_DIR, repoRoot)) {
-    console.log(`The logs are in ${LOG_DIR}, inside the PUBLIC repo, so they won't be pushed.\nRun the server with the private content folder (or --logs inside it), or attach the files another way.`);
-    process.exitCode = 1;
-    return;
-  }
-  const git = (...a) => execFileSync('git', ['-C', LOG_DIR, ...a], { encoding: 'utf8' }).trim();
-  let top;
-  try { top = git('rev-parse', '--show-toplevel'); } catch {
-    console.log(`${LOG_DIR} isn't inside a git repo, so there's nowhere to push. Share the .jsonl files another way.`);
-    process.exitCode = 1;
-    return;
-  }
-  if (isInside(top, repoRoot) || isInside(repoRoot, top)) { console.log('Refusing: that is the public repo.'); process.exitCode = 1; return; }
-  const rel = relative(top, LOG_DIR) || '.';
-  git('add', '--', rel);
-  if (!git('diff', '--cached', '--name-only', '--', rel)) { console.log('The logs are already pushed. Nothing new to send.'); return; }
-  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-  git('commit', '-m', `Crawl Night logs (${stamp})`, '--', rel);
-  console.log(`Committed the logs in ${top}. Pushing…`);
+async function send() {
+  const r = await shipLogs({ logDir: LOG_DIR, publicRoot: repoRoot });
+  console.log(r.message);
+  if (r.sent) console.log(`Say "check the Crawl Night logs" and they can be read from the private repo's ${LOG_BRANCH} branch.`);
+  if (r.failed) process.exitCode = 1;
+}
+
+async function fetchLogs() {
+  if (isInside(LOG_DIR, repoRoot)) { console.log(`The log folder ${LOG_DIR} is inside the public app repo. Use --content with the private content folder.`); process.exitCode = 1; return; }
+  let gm = '';
+  try { gm = JSON.parse(readFileSync(join(CONTENT, 'crawl-keys.json'), 'utf8')).gm || ''; } catch { /* below */ }
+  if (!gm) { console.log(`No GM key in ${join(CONTENT, 'crawl-keys.json')} (crawl/seal.mjs makes it).`); process.exitCode = 1; return; }
   try {
-    execFileSync('git', ['-C', top, 'push'], { stdio: 'inherit' });
-    console.log('Sent. Say "check the Crawl Night logs" and they can be read from the private repo.');
-  } catch {
-    console.log('The commit is made but the push failed (no internet, or GitHub wants a login). Run "git push" in that folder later.');
+    const r = await fetchRelayLogs({ gmKey: gm, logDir: LOG_DIR, db: arg('db', FIREBASE.databaseURL), ns: arg('ns', '') });
+    console.log(r.message);
+  } catch (e) {
+    console.log(`Couldn't fetch the logs: ${e.message}`);
     process.exitCode = 1;
+    return;
   }
+  if (!args.includes('--no-send')) await send();
 }
 
 if (command === 'list') list();
 else if (command === 'show') show(words[1]);
 else if (command === 'bugs') bugs(words[1]);
 else if (command === 'send') send();
-else { console.log('Usage: node crawl/logs.mjs [list | show [file] | bugs [file] | send]'); process.exitCode = 1; }
+else if (command === 'fetch') fetchLogs();
+else { console.log('Usage: node crawl/logs.mjs [list | show [file] | bugs [file] | send | fetch]'); process.exitCode = 1; }

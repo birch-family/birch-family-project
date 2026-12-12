@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { validatePack, indexPack } from '../src/pack.js';
 import { createGame, reduce } from '../src/state.js';
-import { sceneGuide, fightGuide } from '../src/guide.js';
+import { sceneGuide, fightGuide, readAloudPlan } from '../src/guide.js';
+import { closeQuarters, beside } from './close-quarters.js';
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
@@ -22,7 +23,7 @@ const texts = (g) => g.items.map((i) => i.text).join('\n');
 test('a scene’s checklist starts at the first step and moves on as steps are ticked', () => {
   let s = createGame(pack);
   let g = sceneGuide(s, idx, 'closing-time');
-  assert.equal(g.count, 5);
+  assert.equal(g.count, 6);
   assert.equal(g.current.index, 0);
   assert.deepEqual(g.current.do, { tv: 'scene' });
   assert.equal(g.complete, false);
@@ -33,7 +34,7 @@ test('a scene’s checklist starts at the first step and moves on as steps are t
   g = sceneGuide(s, idx, 'closing-time');
   assert.equal(g.current.index, 1, 'a skipped step is still the one that’s up');
   assert.equal(g.doneCount, 2);
-  s = run(s, ...[1, 3, 4].map((index) => ({ type: 'beat', sceneId: 'closing-time', index })));
+  s = run(s, ...[1, 3, 4, 5].map((index) => ({ type: 'beat', sceneId: 'closing-time', index })));
   g = sceneGuide(s, idx, 'closing-time');
   assert.equal(g.complete, true);
   assert.equal(g.current, null);
@@ -74,13 +75,14 @@ test('outside a fight there is no fight guide', () => {
 });
 
 test('declare step: names the mobs still to declare, then says go on', () => {
-  let s = run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' });
+  let s = closeQuarters(run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }), idx);
   let g = fightGuide(s, idx);
   assert.equal(g.phase, 'declare');
   assert.equal(g.ready, false);
   assert.match(texts(g), /Pretzel Goblin 1, Pretzel Goblin 2 and Pretzel Goblin 3/);
   assert.match(texts(g), /one Move and one attack/);
   const ids = Object.keys(s.encounter.monsters);
+  for (const id of ids) s = beside(s, idx, id, 'rosa'); // all three crowd Rosa
   s = run(s, ...ids.map((id) => ({ type: 'declare', attackerId: id, attack: 0, targetIds: ['c:rosa'] })));
   g = fightGuide(s, idx);
   assert.equal(g.ready, true);
@@ -88,9 +90,10 @@ test('declare step: names the mobs still to declare, then says go on', () => {
 });
 
 test('react and resolve steps wait for Evades and damage', () => {
-  let s = run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' });
-  const [m1] = Object.keys(s.encounter.monsters);
-  s = run(s, { type: 'declare', attackerId: m1, attack: 0, targetIds: ['c:rosa', 'c:theo'] }, { type: 'phase-next' });
+  let s = closeQuarters(run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }), idx);
+  const [m1, m2] = Object.keys(s.encounter.monsters);
+  s = beside(beside(s, idx, m1, 'rosa'), idx, m2, 'theo');
+  s = run(s, { type: 'declare', attackerId: m1, attack: 0, targetIds: ['c:rosa'] }, { type: 'declare', attackerId: m2, attack: 0, targetIds: ['c:theo'] }, { type: 'phase-next' });
   let g = fightGuide(s, idx);
   assert.equal(g.phase, 'react');
   assert.equal(g.ready, false);
@@ -136,7 +139,7 @@ test('a Boss is reminded it acts once per crawler', () => {
 });
 
 test('the adventure’s prompts fire on the first kill (naming the killer) and from a round on', () => {
-  let s = run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' });
+  let s = closeQuarters(run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }), idx);
   assert.ok(!/First goblin down/.test(texts(fightGuide(s, idx))));
   const [m1] = Object.keys(s.encounter.monsters);
   // Rosa hits and kills goblin 1: to-hit roll → damage roll → apply
@@ -177,19 +180,21 @@ test('big hits on a monster are remembered for "bigHitOn" prompts', () => {
   assert.match(texts(fightGuide(s, i2)), /Theo Park cracked his handrail!/);
 });
 
-test('a fight sized for the phones warns about crawlers with no phone', () => {
+test('crawlers with no phone are in the fight: the GM is told, and autopilot plays them', () => {
   let s = run(createGame(pack), { type: 'claim', crawlerId: 'rosa', by: 'phone-1' }, { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'pigeons' });
-  assert.equal(Object.keys(s.encounter.monsters).length, 2, 'one pigeon per crawler playing (1) plus one');
+  assert.equal(Object.keys(s.encounter.monsters).length, 5, 'one pigeon per crawler in the party (4) plus one');
   const warn = fightGuide(s, idx).items.find((i) => i.key === 'no-phone');
   assert.ok(warn);
-  assert.match(warn.text, /Theo Park, Big Lou and Wren Okafor have no phone, so this fight was sized for 1 crawler/);
-  assert.deepEqual(warn.do, { sitOut: 'unclaimed' });
-  s = run(s, ...['theo', 'lou', 'wren'].map((crawlerId) => ({ type: 'absent', crawlerId, absent: true })));
+  assert.match(warn.text, /Theo Park, Big Lou and Wren Okafor have no phone: they’re in this fight too, and it was sized for all 4/);
+  assert.ok(!warn.do, 'no button to sit them out');
+  s = run(s, { type: 'autopilot', on: true });
+  assert.ok(!fightGuide(s, idx).items.some((i) => i.key === 'no-phone'), 'under autopilot they’re companions: nothing to tell the GM');
+  s = run(s, { type: 'autopilot', on: false }, ...['theo', 'lou', 'wren'].map((crawlerId) => ({ type: 'absent', crawlerId, absent: true })));
   assert.ok(!fightGuide(s, idx).items.some((i) => i.key === 'no-phone'), 'gone once they sit out');
 });
 
 test('a prompt that needs the killer says "whoever did it" when the damage was typed in by hand', () => {
-  let s = run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' });
+  let s = closeQuarters(run(createGame(pack), { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }), idx);
   const [m1] = Object.keys(s.encounter.monsters);
   s = run(s, { type: 'hp', targetId: m1, delta: -999 });
   const first = fightGuide(s, idx).items.find((x) => /First goblin down/.test(x.text));
@@ -208,4 +213,45 @@ test('an effect’s fightWarning names the crawlers who have it while the mobs d
   s = go(s, { type: 'effect-add', targetId: 'c:rosa', effectId: 'marked' });
   assert.equal(fightGuide(s, ix).phase, 'declare');
   assert.match(texts(fightGuide(s, ix)), /Every mob goes after Rosa Vega this round\./);
+});
+
+// A scene like the real prologue: paragraph 0 opens it, a later step reads paragraph 1.
+function splitPack() {
+  const p = structuredClone(pack);
+  const sc = p.scenes.find((x) => x.id === 'closing-time');
+  sc.readAloud = ['The opening.', 'A stranger walks up.', 'An aside nobody reads in a step.'];
+  sc.beats = [{ text: 'Open', do: { narrate: [0] } }, { text: 'Talk' }, { text: 'The stranger', do: { narrate: [1] } }];
+  return { p, i: indexPack(p) };
+}
+
+test('readAloudPlan: Narrate reads what is due now, never a later step’s paragraph', () => {
+  const { p, i } = splitPack();
+  let s = createGame(p);
+  const go = (st, a) => { const r = reduce(st, i, a, 1000); assert.equal(r.error, undefined, r.error); return r.state; };
+  let plan = readAloudPlan(s, i, 'closing-time');
+  assert.deepEqual(plan.now, [0], 'step 1 is up and it reads paragraph 0');
+  assert.deepEqual(plan.owner, [0, 2, null]);
+  s = go(s, { type: 'read-aloud', sceneId: 'closing-time', paras: [0] });
+  s = go(s, { type: 'beat', sceneId: 'closing-time', index: 0 });
+  plan = readAloudPlan(s, i, 'closing-time');
+  assert.deepEqual(plan.now, [2], 'between steps: only the paragraph no step reads');
+  assert.deepEqual(plan.read, [0]);
+  s = go(s, { type: 'beat', sceneId: 'closing-time', index: 1 });
+  plan = readAloudPlan(s, i, 'closing-time');
+  assert.deepEqual(plan.now, [1], 'the stranger’s step is up: their paragraph');
+  assert.equal(plan.stepRead(p.scenes.find((x) => x.id === 'closing-time').beats[2]), false);
+  s = go(s, { type: 'read-aloud', sceneId: 'closing-time', paras: [1, 2] });
+  plan = readAloudPlan(s, i, 'closing-time');
+  assert.equal(plan.stepRead(p.scenes.find((x) => x.id === 'closing-time').beats[2]), true, 'read already: the step can just be ticked');
+  assert.equal(plan.again, true, 'all read: the button offers to read it all again');
+  assert.deepEqual(plan.now, [0, 1, 2]);
+});
+
+test('read-aloud: only real paragraphs are noted, each once', () => {
+  const { p, i } = splitPack();
+  let s = createGame(p);
+  assert.equal(reduce(s, i, { type: 'read-aloud', sceneId: 'closing-time', paras: [7] }, 1).error, 'no such paragraph');
+  s = reduce(s, i, { type: 'read-aloud', sceneId: 'closing-time', paras: [1, 0] }, 1).state;
+  s = reduce(s, i, { type: 'read-aloud', sceneId: 'closing-time', paras: [1] }, 1).state;
+  assert.deepEqual(s.readAloud['closing-time'], [0, 1]);
 });

@@ -1,27 +1,35 @@
 // GM console: owns the game. Loads the content pack, runs every change through reduce(),
 // saves to this browser, and broadcasts the public view + show effects to the other screens.
 
-import { connect, serverInfo, gmKey, MODE } from './net.js';
+import { connect, serverInfo, gmKey, sendLogsNow, MODE } from './net.js';
 import { validatePack, indexPack, applySheetSet, sheetSetsOf, DEFAULT_SHEETS, STAT_KEYS, STAT_NAMES } from './pack.js';
-import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION } from './state.js';
+import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION, lootOpensHere } from './state.js';
 import { publicView } from './view.js';
 import { createBoardView } from './boardview.js';
 import { gridOf, distance } from './board.js';
 import { parseDice, rollDice, hasD20 } from './dice.js';
 import { DEGREES, PHASES, degreeName, phaseName, difficultyFor, isSuccess, encounterSize } from './rules.js';
 import { createRollPad, prettyDice } from './rollpad.js';
-import { h, btn, fill, asset, portrait, healthBar, manaPips, scheduler, modText } from './ui.js';
+import { h, btn, fill, asset, portrait, healthBar, manaPips, scheduler, modText, keepAwake } from './ui.js';
 import { qrSvg } from './qr.js';
+import { SEALED, openGmList, openSealedJson, loadPictures, loadClips } from './vault.js';
+import { gmSealKey, forgetGmSealKey, relayConfig } from './cloud-config.js';
 import { unlock, play, setSound } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
-import { startLog, log, logError, logBug } from './log.js';
+import { startLog, log, logError, logBug, setLogSink, flushLog } from './log.js';
+import { createNightLog } from './nightlog.js';
 import { summarizeChange } from './logcore.js';
 import { createNarrator } from './narrator.js';
-import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor } from './narration.js';
-import { sceneGuide, fightGuide } from './guide.js';
-import { nextMove, handoffNote, AUTOPILOT_WAIT } from './autopilot.js';
+import { NARRATION_DEFAULTS, isMaleVoice, audioFileFor, npcAudioFileFor, matchAudioStem } from './narration.js';
+import { lineStem } from './voices.js';
+import { sceneGuide, fightGuide, readAloudPlan } from './guide.js';
+import { FIGHT_PACES } from './showtime.js';
+import { nextMove, handoffNote, rollRequest, WAIT_CHOICES, approachGap, repeatCount, REPEAT_LIMIT, closeIn } from './autopilot.js';
+import { vetLine, VET_HELLO } from './veteran.js';
+import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
 
 startLog('gm');
+keepAwake(); // the screen stays on while the game is open (awake.js)
 
 const $ = (id) => document.getElementById(id);
 const paneEl = $('pane');
@@ -37,10 +45,10 @@ let info = null;
 let packProblems = { errors: [], warnings: [] };
 let packSource = 'demo';
 let online = false;
-const ui = { tab: 'scene', achTargets: new Set(), giveItem: {}, lootTo: '', monsterTarget: {}, monsterAdv: {}, attackAdv: {}, amount: {}, customFight: { monsterId: '', count: 1, ambush: false }, announceTitle: '', announceText: '', npcLine: '' };
+const ui = { restSay: null, nudgeText: '', tab: 'scene', achTargets: new Set(), giveItem: {}, lootTo: '', monsterTarget: {}, monsterAdv: {}, attackAdv: {}, amount: {}, customFight: { monsterId: '', count: 1, ambush: false }, announceTitle: '', announceText: '', npcLine: '' };
 const rollPads = new Map();
 // autopilot (see the autopilot section below)
-const AP_WAIT = (Number(new URLSearchParams(location.search).get('autopilotWait')) || 0) * 1000 || AUTOPILOT_WAIT; // ?autopilotWait=3 for testing
+const AP_WAIT = (Number(new URLSearchParams(location.search).get('autopilotWait')) || 0) * 1000 || undefined; // ?autopilotWait=3 for testing; otherwise the Setup tab's choice
 let apTimer = null;
 let apMove = null; // the last thing autopilot decided: shown on this screen
 let apSame = { sig: '', n: 0 };
@@ -50,6 +58,19 @@ const handoffEl = $('handoff');
 let handoffShown = null;
 
 const net = connect({ role: 'gm', onMessage, onStatus: (s) => { online = s === 'online'; renderTop(); } });
+// on the website: tonight's room (cloud.js), started from Setup
+const night = net.night || null;
+let nightProblem = null; // { text, uid? } from the last Start
+let nightBusy = false;
+night?.onChange(() => { broadcastView(); renderAll(); });
+// website: the night's debug log (this console's and every screen's) is kept here and left on the
+// relay, sealed with a key from the GM key, every few minutes and when game night ends (nightlog.js)
+const nightLog = night ? createNightLog({ night, gmKey: gmSealKey(), onChange: () => { if (ui.tab === 'setup') renderPane(); } }) : null;
+if (nightLog) {
+  setLogSink((entries) => nightLog.add(entries));
+  window.addEventListener('pagehide', () => { flushLog().then(() => nightLog.save()); });
+}
+if (night) setInterval(() => { renderTop(); if (ui.tab === 'setup') renderPane(); }, 30000);
 
 // ------------------------------------------------------------------ loading
 async function loadPack() {
@@ -59,6 +80,26 @@ async function loadPack() {
     $('packTitle').textContent = 'GM only';
     fill(paneEl, h('div', { class: 'card' }, h('h2', null, 'This is the Game Master’s screen'), h('p', null, 'It runs on the GM’s Mac. Players: '), h('p', null, h('a', { href: 'play.html' }, 'Go to the player screen →'))));
     return;
+  }
+  if (MODE === 'cloud') {
+    // the sealed adventure on the website, opened with the key from the GM link
+    try {
+      const key = gmSealKey();
+      const list = await openGmList(key);
+      pack = await openSealedJson(key, list.pack);
+      await loadPictures(list.players);
+      base = SEALED;
+      packSource = 'private';
+      info = { audio: [], sealKey: list.players };
+      if (list.firebase?.apiKey) night.setApiKey(list.firebase.apiKey);
+      else if (!relayConfig().apiKey) nightProblem = { text: 'The sealed adventure has no Firebase web key yet: run crawl/seal.mjs with --firebase-key, then publish crawl/sealed/.' };
+      // the clips open in the background; each plays once it's ready
+      loadClips(key, list.audio, (name) => { info.audio.push(name); }).then(() => { log('clips', { ready: info.audio.length }); render(); });
+    } catch (e) {
+      packProblems.errors.push(`Couldn't open the sealed adventure: ${e.message}. Using the demo.`);
+      if (/doesn’t open/.test(e.message)) forgetGmSealKey();
+    }
+    night.resume().catch((e) => log('night', { resume: e.message }, 'warn'));
   }
   if (MODE === 'party' && info?.content?.found) {
     try {
@@ -169,10 +210,17 @@ function broadcastView() {
   view.assetBase = base;
   view.mode = MODE;
   view.joinUrl = info?.joinUrl || '';
+  view.joinAnywhere = !!info?.tunnel; // the web tunnel: any network, private link
+  if (night) {
+    view.joinUrl = night.status().joinUrl;
+    view.joinAnywhere = true;
+    if (base === SEALED) view.sealKey = info.sealKey; // the players' key: opens the pictures (the view itself is sealed)
+  }
   net.send({ type: 'view', view }).catch(() => {});
 }
 
 function onMessage(msg) {
+  if (msg?.type === 'log') { if (Array.isArray(msg.entries)) nightLog?.add(msg.entries, { fromScreen: true }); return; }
   if (!msg || !state) return;
   if (msg.type === 'hello') broadcastView();
   else if (msg.type === 'bug') {
@@ -184,6 +232,12 @@ function onMessage(msg) {
 }
 
 function gmFx(f) {
+  // the fight caller's stingers (recorded clips in the content folder, when there are any)
+  if (f.kind === 'encounter') playClip(f.surprise ? 'sys-ambush' : 'sys-fight', f.surprise ? 'Ambush!' : 'Fight!', '⚔️ Fight');
+  if (f.kind === 'down' && f.monster && idx.monsters.get(state?.encounter?.monsters?.[f.targetId]?.monsterId)?.boss) playClip('sys-boss-down', `${f.name} is down!`, '⚔️ Fight');
+  else if (f.kind === 'down' && !f.monster) playClip('sys-crawler-down', `${f.name} is down!`, '⚔️ Fight');
+  // the scene's own answer to a rest, if it's recorded; else the stock "no"
+  if (f.kind === 'rest-denied' && !f.npcId && !playLines('system', [f.text])) playClip('sys-rest-denied', f.text || 'No rest.', '📣 The System');
   if (f.kind === 'submitted' || f.kind === 'joined') { play('ping'); toast(f.kind === 'joined' ? `${f.name} joined` : `${f.name}: ${f.summary}`); }
   if (f.kind === 'roll' && f.crawlerId) play('ping');
   if (f.kind === 'move-proposed') { play('ping'); toast(`${f.name} wants to move. Accept it on the board.`); }
@@ -213,9 +267,13 @@ function renderAll() {
 function renderTop() {
   $('netDot').classList.toggle('online', online);
   const joined = state ? Object.values(state.crawlers).filter((c) => c.claimedBy).length : 0;
-  $('netText').textContent = `${MODE === 'party' ? 'Party' : 'Sample'} · ${online ? `${joined} phone${joined === 1 ? '' : 's'}` : 'offline'}`;
-  document.querySelectorAll('[data-tv]').forEach((b) => b.setAttribute('aria-pressed', String(state?.tv.mode === b.dataset.tv)));
-  document.querySelectorAll('[data-table]').forEach((b) => b.setAttribute('aria-pressed', String(state?.table.mode === b.dataset.table)));
+  if (night) {
+    const n = night.status();
+    $('netText').textContent = n.live ? `Website · ${joined} phone${joined === 1 ? '' : 's'} · ${minutesLeft(n.expires)} left` : 'Website · game night not started (Setup)';
+    $('netDot').classList.toggle('online', n.live && online);
+  } else $('netText').textContent = `${MODE === 'party' ? 'Party' : 'Sample'} · ${online ? `${joined} phone${joined === 1 ? '' : 's'}` : 'offline'}`;
+  // The TV and the table follow the game by themselves; the one thing the GM picks is the lobby.
+  $('lobbyBtn').setAttribute('aria-pressed', String(state?.tv.mode === 'lobby'));
   document.querySelectorAll('[data-tab]').forEach((b) => (b.dataset.tab === ui.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   const ap = !!state?.autopilot?.on;
   autoBtn.setAttribute('aria-pressed', String(ap));
@@ -316,7 +374,6 @@ function boardTab() {
     h('div', { class: 'card row' },
       h('div', null, h('h2', null, scene?.title ?? 'No scene'), h('span', { class: 'muted' }, g ? `${g.cols}×${g.rows} ${g.type === 'hex' ? 'hexes' : 'squares'}, ${g.feet} ft each` : 'No battle map')),
       h('span', { class: 'spacer' }),
-      g ? btn('📺 Board on TV', () => dispatch({ type: 'tv', mode: 'map' }), { class: state.tv.mode === 'map' ? 'on' : '' }) : null,
       g ? btn('🧑‍🤝‍🧑 Party to the start', () => dispatch({ type: 'place-party' })) : null,
       g ? h('label', { class: 'row small', title: 'Exploring, phones always ask first. In a fight they move straight away unless this is on.' }, h('input', { type: 'checkbox', checked: state.moveApproval === 'always', onchange: (e) => dispatch({ type: 'move-approval', value: e.target.checked ? 'always' : 'auto' }) }), 'Approve every move (fights too)') : null,
       g ? btn('Clear the board', () => { if (confirm('Take every token off this map?')) dispatch({ type: 'clear-board' }); }, { class: 'danger' }) : null,
@@ -342,9 +399,16 @@ function sceneAudioUrls(scene) {
   return urls.some(Boolean) ? urls : null;
 }
 
-/** A Read aloud box with 🎙️ Narrate (or ⏹ Stop) and ▶ on each paragraph to start from there. */
-function readAloudBlock(key, paras, scene = null) {
-  const now = narrator.current?.key === key ? narrator.current : null;
+/**
+ * A Read aloud box with 🎙️ Narrate (or ⏹ Stop) and ▶ on each paragraph. Narrate reads only what's
+ * due (guide.js readAloudPlan): the current step's paragraphs, or the ones no step reads later, so
+ * no paragraph is read twice or ahead of its moment. Each paragraph says which step reads it.
+ */
+function readAloudBlock(scene) {
+  const paras = scene.readAloud;
+  const plan = scene.id === state.sceneId ? readAloudPlan(state, idx, scene.id) : { now: paras.map((_, i) => i), read: [], owner: paras.map(() => null), again: false };
+  const playing = (narrator.current?.key === `scene:${scene.id}` || narrator.current?.key?.startsWith(`scene:${scene.id}:`)) ? narrator.current : null;
+  const read = new Set(plan.read);
   const voice = narrator.voice();
   const audio = sceneAudioUrls(scene);
   const clipCount = audio ? audio.filter(Boolean).length : 0;
@@ -356,15 +420,31 @@ function readAloudBlock(key, paras, scene = null) {
   return h('section', null,
     h('div', { class: 'row read-head' },
       h('h3', null, 'Read aloud'),
-      narrator.available ? (now
+      narrator.available ? (playing
         ? btn('⏹ Stop', () => narrator.stop(), { class: 'narrate-btn on' })
-        : btn('🎙️ Narrate', () => narrator.speak(key, paras, 0, { show: true, audio }), { class: 'narrate-btn', title: 'Read it aloud in the narrator voice (Setup tab to change it)' })) : null,
+        : btn(plan.again ? '🎙️ Read it all again' : `🎙️ Narrate${plan.now.length < paras.length ? ` (${plan.now.length === 1 ? `paragraph ${plan.now[0] + 1}` : `${plan.now.length} paragraphs`})` : ''}`,
+          () => narrateParas(scene, plan.now), { class: 'narrate-btn', title: 'Read aloud what’s due now, in the narrator voice (Setup tab to change it)' })) : null,
       narrator.available ? h('span', { class: 'muted small' }, label) : null,
     ),
-    h('div', { class: 'read-aloud' }, paras.map((p, i) => h('p', { class: now?.para === i ? 'speaking' : null },
-      narrator.available ? btn('▶', () => narrator.speak(key, paras, i, { show: true, audio }), { class: 'para-play', 'aria-label': `Narrate from paragraph ${i + 1}`, title: 'Narrate from here' }) : null,
-      p))),
+    h('div', { class: 'read-aloud' }, paras.map((p, i) => h('p', { class: playing && speakingIds?.[playing.para] === i ? 'speaking' : read.has(i) ? 'was-read' : null },
+      narrator.available ? btn('▶', () => narrateParas(scene, [i]), { class: 'para-play', 'aria-label': `Narrate paragraph ${i + 1}`, title: 'Read just this paragraph' }) : null,
+      p,
+      read.has(i) || plan.owner[i] !== null ? h('span', { class: 'muted small para-tag' }, read.has(i) ? ' ✓ read' : ` · step ${plan.owner[i] + 1} reads this`) : null))),
   );
+}
+
+let speakingIds = null; // which Read aloud paragraphs the narrator is reading, in order
+/** Narrate some paragraphs of a scene's Read aloud box (with its recorded clips) and note them as read. */
+function narrateParas(scene, list) {
+  const n = scene.readAloud?.length || 0;
+  const ids = list.filter((i) => i >= 0 && i < n);
+  if (!ids.length) return false;
+  const all = sceneAudioUrls(scene);
+  const key = ids.length === n ? `scene:${scene.id}` : `scene:${scene.id}:${ids.join(',')}`;
+  speakingIds = ids;
+  narrator.speak(key, ids.map((i) => scene.readAloud[i]), 0, { show: true, audio: all && ids.map((i) => all[i] ?? null) });
+  if (scene.id === state.sceneId) dispatch({ type: 'read-aloud', sceneId: scene.id, paras: ids });
+  return true;
 }
 
 function narratorCard() {
@@ -401,19 +481,25 @@ function sceneTab() {
   const scene = idx.scenes.get(state.sceneId) || pack.scenes?.[0];
   const list = h('div', { class: 'scene-list' }, (pack.scenes || []).map((s) => btn(s.title, () => dispatch({ type: 'set-scene', sceneId: s.id }), { class: s.id === state.sceneId ? 'on' : '' })));
   if (!scene) return [list, h('p', { class: 'empty' }, 'This pack has no scenes yet.')];
+  const ro = state.roam;
   return [
     list,
+    // free roam is on: who's ready to move on, and the button that ends it
+    ro ? h('div', { class: 'card attn' }, h('div', { class: 'row' },
+      h('div', null, h('b', null, `🧭 ${ro.title || 'Free roam'} is on`), h('p', { class: 'muted small' }, `The phones move without asking.${ro.label ? ` They meet at ${ro.label}.` : ''}${Object.keys(ro.leave || {}).length ? ` Ready to move on: ${Object.keys(ro.leave).map((cid) => idx.crawlers.get(cid)?.name ?? cid).join(', ')}.` : ''}`)),
+      h('span', { class: 'spacer' }),
+      btn('End free roam', () => dispatch({ type: 'roam-end', why: 'the GM' }), { class: 'primary' }))) : null,
     h('div', { class: 'card' },
       h('div', { class: 'row' },
         h('div', null, h('h2', null, scene.title), scene.subtitle ? h('p', { class: 'muted' }, scene.subtitle) : null),
         h('span', { class: 'spacer' }),
-        btn('📺 Scene on TV', () => { if (scene.id !== state.sceneId) dispatch({ type: 'set-scene', sceneId: scene.id }); dispatch({ type: 'tv', mode: 'scene' }); }),
-        scene.map ? btn('🗺️ Map on TV', () => { if (scene.id !== state.sceneId) dispatch({ type: 'set-scene', sceneId: scene.id }); dispatch({ type: 'tv', mode: 'map' }); }) : null,
+        scene.id !== state.sceneId ? btn('▶ Play this scene', () => { if (dispatch({ type: 'set-scene', sceneId: scene.id }) && state.tv.mode === 'lobby') dispatch({ type: 'tv', mode: 'scene' }); }) : h('span', { class: 'pill' }, '▶ Now playing'),
       ),
     ),
-    scene.id === state.sceneId ? nextUpCard(scene) : h('p', { class: 'muted small' }, 'You’re looking at another scene. Press 📺 Scene on TV to make it the current one.'),
+    scene.id === state.sceneId ? nextUpCard(scene) : h('p', { class: 'muted small' }, 'You’re looking at another scene. Press ▶ Play this scene to make it the current one.'),
     tipBoxes(scene),
-    scene.readAloud?.length ? readAloudBlock(`scene:${scene.id}`, scene.readAloud, scene) : null,
+    scene.id === state.sceneId ? movingCard(scene) : null,
+    scene.readAloud?.length ? readAloudBlock(scene) : null,
     scene.gmNotes?.length ? h('section', null, h('h3', null, 'GM notes'), h('ul', { class: 'gm-notes' }, scene.gmNotes.map((n) => h('li', null, n)))) : null,
     scene.npcs?.length ? h('section', null, h('h3', null, 'People here'), scene.npcs.map((id) => npcCard(idx.npcs.get(id)))) : null,
     scene.encounters?.length ? h('section', null, h('h3', null, 'Fights'), h('div', { class: 'bank' }, scene.encounters.map((e) => h('div', { class: 'bank-item' },
@@ -433,11 +519,48 @@ function npcAudioUrl(npc, lineIndex) {
 }
 
 /** Play an NPC's recorded clip for a scripted line, if the content folder has one. */
+/**
+ * A recorded clip from the content folder's audio/ (crawl/voices.mjs makes them): the System's
+ * messages, rewards, a boss, the fight caller. Nothing plays when there's no clip, and a clip never
+ * talks over the narrator or an NPC.
+ */
+function playClip(stem, text, who) {
+  if (!stem || narrator.current || !narrator.available) return;
+  const rel = matchAudioStem(stem, info?.audio);
+  if (!rel) return;
+  const key = MODE === 'party' ? gmKey() : '';
+  narrator.speak(`clip:${stem}`, [String(text || '')], 0, { show: false, audio: [`${asset(base, rel)}${key ? `?key=${encodeURIComponent(key)}` : ''}`], who });
+}
+
 function sayRecorded(npcId, line) {
   const npc = idx.npcs.get(npcId);
   const i = line ? (npc?.lines || []).indexOf(line) : -1;
   const url = i >= 0 ? npcAudioUrl(npc, i) : null;
   if (url) narrator.speak(`npc:${npcId}:${i}`, [line], 0, { show: true, audio: [url], who: `💬 ${npc.name}` });
+  // a line that isn't one of the NPC's scripted ones (a nudge, a rest answer): its own clip
+  else if (npc && line) playLines(npcId, [line]);
+}
+
+/**
+ * Play the recorded clips of lines the game is showing now (a card, its question, the story the
+ * rolls unlocked, a nudge), named from who says them and their words (lineStem; voices.mjs records
+ * them). Lines without a clip are skipped; nothing plays over the narrator or an NPC. NPC lines
+ * show in the TV's bubble; the System's are on the card already. Returns true if anything played.
+ */
+function playLines(who, texts) {
+  if (narrator.current || !narrator.available) return false;
+  const found = [];
+  for (const t of texts || []) {
+    const rel = t ? matchAudioStem(lineStem(who, t), info?.audio) : null;
+    if (rel) found.push([String(t), rel]);
+  }
+  if (!found.length) return false;
+  const key = MODE === 'party' ? gmKey() : '';
+  const npc = idx.npcs.get(who);
+  narrator.speak(`clip:${lineStem(who, found.map(([t]) => t).join('|'))}`, found.map(([t]) => t), 0, {
+    show: !!npc, audio: found.map(([, rel]) => `${asset(base, rel)}${key ? `?key=${encodeURIComponent(key)}` : ''}`), who: npc ? `💬 ${npc.name}` : '📣 The System',
+  });
+  return true;
 }
 
 function npcCard(npc) {
@@ -448,7 +571,7 @@ function npcCard(npc) {
     h('div', { class: 'row' },
       portrait(base, npc.portrait, npc.name),
       h('div', { style: { flex: '1', minWidth: '0' } }, h('b', null, npc.name), h('div', { class: 'muted small' }, npc.description || '')),
-      btn(onTable ? '✓ On table' : '👤 Show on table', () => dispatch({ type: 'table', mode: 'npc', npcId: npc.id, line: '' }), { class: onTable ? 'on' : '' }),
+      btn(onTable ? '✓ On table (tap to clear)' : '👤 Show on table', () => dispatch(onTable ? { type: 'table', mode: 'idle' } : { type: 'table', mode: 'npc', npcId: npc.id, line: '' }), { class: onTable ? 'on' : '' }),
     ),
     npc.gmNotes ? h('p', { class: 'gm-notes small' }, npc.gmNotes) : null,
     npc.lines?.length ? h('div', { class: 'bank' }, npc.lines.map((line, i) => {
@@ -473,25 +596,35 @@ function npcCard(npc) {
 /** The words on a checklist step's or prompt's button. */
 function doLabel(d) {
   if (d.narrate) return '🎙️ Narrate';
-  if (d.tv) return `📺 ${d.tv === 'map' ? 'Map' : d.tv === 'lobby' ? 'Lobby' : 'Scene'} on TV`;
+  if (d.tv) return d.tv === 'lobby' ? '📺 Lobby on TV' : '📺 Off the lobby (the TV follows the game)';
+  if (d.approach) return `🚶 ${idx.npcs.get(d.approach)?.name ?? 'They'} walks up to the party`;
   if (d.npc) return `👤 Show ${idx.npcs.get(d.npc)?.name ?? 'them'}${d.line ? ' saying it' : ''}`;
   if (d.announce) return '📢 Send it';
   if (d.fight) return d.ambush ? '🗡️ Start it as an ambush' : '⚔️ Start the fight';
   if (d.achievement) return `🏆 Award${d.on || d.pick ? '' : ' everyone'}`;
   if (d.loot) return d.pick ? '🎁 Give the box' : '🎁 Give everyone the box';
   if (d.bossIntro) return '👑 Boss intro';
-  if (d.timer) return `⏱️ ${d.timer}-minute timer`;
+  if (d.clock !== undefined) return d.clock === null ? '⏳ Take the floor clock off' : `⏳ Set the floor clock to ${d.clock} h`;
+  if (d.timer === 'off') return '⏱️ Take the countdown off the TV';
+  if (d.timer) return d.race ? `⏳ Start the ${d.timer}-minute countdown` : `⏱️ ${d.timer}-minute timer`;
   if (d.rest) return `😴 ${idx.rules.rests?.[d.rest]?.label ?? 'Rest'}`;
   if (d.scene) return `▶ ${idx.scenes.get(d.scene)?.title ?? 'Next scene'}`;
   if (d.heal) return `+${d.amount} health`;
-  if (d.effect) return `▼ ${idx.effects.get(d.effect)?.name ?? 'Effect'}`;
+  if (d.effect) return `▼ ${idx.effects.get(d.effect)?.name ?? 'Effect'}${d.on === 'all' ? ' on everyone' : ''}`;
   if (d.endFight) return 'End fight';
+  if (d.roam) return `🧭 Start free roam${d.roam.label ? ` (meet at ${d.roam.label})` : ''}`;
   if (d.sitOut) return '💤 Sit out the ones with no phone';
   return 'Do it';
 }
 
 /** Do what a checklist step or fight prompt says, then `after()` once it has happened. */
 function doIt(d, scene, after = () => {}) {
+  if (d.effect && d.on === 'all') {
+    // everyone still standing (the floor falls in under all of them)
+    const ids = Object.entries(state.crawlers).filter(([, c]) => !c.absent && c.hp > 0).map(([cid]) => cid);
+    if (ids.map((cid) => dispatch({ type: 'effect-add', targetId: crawlerTarget(cid), effectId: d.effect })).every(Boolean)) after();
+    return;
+  }
   if (d.effect && !d.targetId) {
     // the prompt doesn't know who (damage typed in by hand): ask
     pickCrawlers(doLabel(d), idx.effects.get(d.effect)?.text || '', (ids) => {
@@ -506,6 +639,8 @@ function doIt(d, scene, after = () => {}) {
     });
     return;
   }
+  // free roam holds its step open: ending the roam ticks it (state.js roam-end)
+  if (d.roam) return void doNow(d, scene);
   if (doNow(d, scene)) after();
 }
 
@@ -526,15 +661,26 @@ function doNow(d, scene) {
   const everyone = () => presentCrawlers().map((c) => c.id);
   const who = () => (d.ids ? d.ids : d.targetId?.startsWith('c:') ? [d.targetId.slice(2)] : everyone());
   if (d.narrate) {
-    const paras = Array.isArray(d.narrate) ? d.narrate.map((i) => scene.readAloud[i]) : scene.readAloud || [];
-    if (!paras.length || !narrator.available) { toast('Read it aloud yourself (no narrator voice here).'); return true; }
-    // the recorded clips for these paragraphs, when the content folder has them
-    const all = sceneAudioUrls(scene);
-    const audio = all && (Array.isArray(d.narrate) ? d.narrate.map((i) => all[i] ?? null) : all);
-    narrator.speak(Array.isArray(d.narrate) ? `scene:${scene.id}:${d.narrate.join(',')}` : `scene:${scene.id}`, paras, 0, { show: true, audio });
+    const ids = Array.isArray(d.narrate) ? d.narrate : (scene.readAloud || []).map((_, i) => i);
+    if (!ids.length || !narrator.available) {
+      if (ids.length && scene.id === state.sceneId) dispatch({ type: 'read-aloud', sceneId: scene.id, paras: ids });
+      toast('Read it aloud yourself (no narrator voice here).');
+      return true;
+    }
+    narrateParas(scene, ids);
     return true;
   }
   if (d.tv) return dispatch({ type: 'tv', mode: d.tv });
+  if (d.approach) {
+    // on the map: they appear and walk up, a cell at a time (as autopilot does it)
+    if (!scene.grid) return true;
+    const walk = () => {
+      if (approachGap(state, idx, scene.id, d.approach) <= 1) return;
+      if (dispatch({ type: 'npc-walk', sceneId: scene.id, npcId: d.approach })) setTimeout(walk, 600);
+    };
+    walk();
+    return true;
+  }
   if (d.npc) {
     const npc = idx.npcs.get(d.npc);
     const line = typeof d.line === 'number' ? npc?.lines?.[d.line] ?? '' : d.line || '';
@@ -542,17 +688,21 @@ function doNow(d, scene) {
     if (ok) sayRecorded(d.npc, line);
     return ok;
   }
-  if (d.announce) { const a = idx.announcements.get(d.announce); return dispatch({ type: 'announce', title: a.title, text: a.text }); }
+  if (d.announce) { const a = idx.announcements.get(d.announce); const ok = dispatch({ type: 'announce', title: a.title, text: a.text }); if (ok) playClip(`announce-${a.id}`, a.text, '📣 The System'); return ok; }
   if (d.fight) { const ok = dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: d.fight, surprise: d.ambush ? 'crawlers' : null }); if (ok) { ui.tab = 'fight'; render(); } return ok; }
-  if (d.achievement) return dispatch({ type: 'award-achievement', crawlerIds: who(), achievementId: d.achievement });
+  if (d.achievement) { const ok = dispatch({ type: 'award-achievement', crawlerIds: who(), achievementId: d.achievement }); if (ok) playClip(`ach-${d.achievement}`, '', '📣 The System'); return ok; }
   if (d.loot) return who().map((cid) => dispatch({ type: 'give-loot', crawlerId: cid, lootBoxId: d.loot })).every(Boolean);
-  if (d.bossIntro) return dispatch({ type: 'boss-intro', monsterId: d.bossIntro });
-  if (d.timer) return dispatch({ type: 'timer', minutes: Number(d.timer), label: d.label || 'Brain break' });
+  if (d.bossIntro) { const ok = dispatch({ type: 'boss-intro', monsterId: d.bossIntro }); if (ok) playClip(`boss-${d.bossIntro}`, '', '👑 Boss'); return ok; }
+  if (d.clock !== undefined) return dispatch({ type: 'clock', hoursLeft: d.clock === null ? null : Number(d.clock) });
+  if (d.timer === 'off') return dispatch({ type: 'timer', clear: true });
+  if (d.timer) return dispatch({ type: 'timer', minutes: Number(d.timer), label: d.label || (d.race ? 'Time left' : 'Brain break'), ...(d.race ? { race: true, done: d.done } : {}) });
   if (d.rest) { const r = idx.rules.rests[d.rest]; return confirm(`${r.label}: everyone present rests ${r.hours} hour(s)?`) && dispatch({ type: 'rest', kind: d.rest }); }
   if (d.scene) { const ok = dispatch({ type: 'set-scene', sceneId: d.scene }); if (ok) { dispatch({ type: 'tv', mode: 'scene' }); ui.tab = 'scene'; window.scrollTo(0, 0); render(); } return ok; }
   if (d.heal) return dispatch({ type: 'hp', targetId: d.heal, delta: Number(d.amount) || 0 });
   if (d.effect) return dispatch({ type: 'effect-add', targetId: d.targetId, effectId: d.effect });
   if (d.endFight) return confirm('End this fight? Injuries from it land now.') && dispatch({ type: 'encounter-end' });
+  // free roam (roam.js): the phones move without asking until you end it (the Scene tab's button)
+  if (d.roam) return dispatch({ type: 'roam', sceneId: scene.id, index: (scene.beats || []).findIndex((b) => b.do === d), gate: d.roam.gate || [], label: d.roam.label || '', minutes: Number(d.roam.minutes) || 0, text: d.roam.text || '', title: d.roam.title || 'Free roam' });
   if (d.sitOut) {
     const idle = presentCrawlers().filter((c) => !state.crawlers[c.id].claimedBy);
     if (!idle.length) { toast('Everyone here has a phone'); return true; }
@@ -567,9 +717,12 @@ function nextUpCard(scene) {
   const g = sceneGuide(state, idx, scene.id);
   if (!g || (!g.count && !g.goal)) return null;
   const tick = (b, done = true) => dispatch({ type: 'beat', sceneId: scene.id, index: b.index, done });
+  const plan = scene.readAloud?.length ? readAloudPlan(state, idx, scene.id) : null;
+  const wasRead = (b) => !!(b.do?.narrate && plan?.stepRead(b));
   const stepButtons = (b) => [
-    b.do ? btn(doLabel(b.do), () => doIt(b.do, scene, () => tick(b)), { class: 'primary' }) : null,
-    btn(b.do ? '✓ Done' : '✓ Done, next', () => tick(b), { class: b.do ? 'ghost' : 'primary', title: 'Tick it off' }),
+    b.do && !wasRead(b) ? btn(doLabel(b.do), () => doIt(b.do, scene, () => tick(b)), { class: 'primary' }) : null,
+    wasRead(b) ? h('span', { class: 'muted small' }, '✓ Already read aloud.') : null,
+    btn(b.do && !wasRead(b) ? '✓ Done' : '✓ Done, next', () => tick(b), { class: b.do && !wasRead(b) ? 'ghost' : 'primary', title: 'Tick it off' }),
   ];
   let now;
   if (g.current) {
@@ -709,6 +862,9 @@ function monsterRow(m) {
   const declare = (ai) => {
     const v = sel.value;
     const targetIds = v === '*' ? targets.map((c) => crawlerTarget(c.id)) : [v];
+    // out of reach: it uses its Move to close in first (as autopilot does), then swings if it can
+    const first = v === '*' ? null : closeIn(state, idx, m.id, v, ai);
+    if (first) dispatch({ type: 'mob-move', attackerId: m.id, col: first.col, row: first.row, toward: v });
     dispatch({ type: 'declare', attackerId: m.id, attack: ai, targetIds, adv: ui.monsterAdv[m.id] || null });
   };
   return h('div', { class: `combatant${t.down ? ' down' : ''}` },
@@ -804,7 +960,7 @@ function crawlersTab() {
       h('header', null,
         portrait(base, def.portrait, def.name),
         h('div', { style: { flex: '1', minWidth: '0' } }, h('b', null, def.name), h('div', { class: 'muted small' }, [def.race, def.class, `Lvl ${def.level ?? 1}`].filter(Boolean).join(' · '))),
-        c.claimedBy ? h('span', { class: 'pill ok' }, '📱 joined') : h('span', { class: 'pill' }, 'no phone'),
+        c.claimedBy ? h('span', { class: 'pill ok' }, '📱 joined') : h('span', { class: 'pill' }, state.veteran?.crawlerId === def.id ? '🎓 veteran' : '🤝 companion'),
       ),
       h('div', { class: 'row' }, healthBar({ hp: c.hp, max: def.health.max, label: `${def.name} health` }), hpCtl(t)),
       def.mana?.max ? h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Mana'), manaPips(c.mana, def.mana.max), btn('−', () => dispatch({ type: 'mana', crawlerId: def.id, delta: -1 }), { 'aria-label': 'Spend mana' }), btn('+', () => dispatch({ type: 'mana', crawlerId: def.id, delta: 1 }), { 'aria-label': 'Restore mana' })) : null,
@@ -817,7 +973,10 @@ function crawlersTab() {
           const it = idx.items.get(s.itemId);
           return h('div', { class: 'row small' }, h('span', null, `${it?.icon || '•'} ${it?.name || s.itemId} ×${s.qty}${s.equipped ? ' (equipped)' : ''}`), h('span', { class: 'spacer' }), btn('−1', () => dispatch({ type: 'remove-item', crawlerId: def.id, itemId: s.itemId }), { class: 'ghost', 'aria-label': `Take one ${it?.name}` }));
         }),
-        c.pendingLoot.map((p) => h('div', { class: 'row small' }, `🎁 ${idx.lootBoxes.get(p.lootBoxId)?.name} (unopened)`, btn('Open for them', () => dispatch({ type: 'open-loot', crawlerId: def.id, pendingId: p.id }), { class: 'ghost' }))),
+        c.pendingLoot.map((p) => h('div', { class: 'row small' }, `🎁 ${idx.lootBoxes.get(p.lootBoxId)?.name} (unopened)`, lootOpensHere(idx, state.sceneId)
+          ? btn('Open for them', () => dispatch({ type: 'open-loot', crawlerId: def.id, pendingId: p.id }), { class: 'ghost' })
+          // the rules keep boxes shut outside a saferoom; the GM may still bend them
+          : btn('Open anyway', () => confirm('Loot boxes only open in a saferoom, and this scene isn’t one. Open it anyway?') && dispatch({ type: 'open-loot', crawlerId: def.id, pendingId: p.id }), { class: 'ghost', title: 'Not a saferoom' }))),
         h('div', { class: 'row', style: { marginTop: '6px' } }, itemSel, btn('Give', () => dispatch({ type: 'give-item', crawlerId: def.id, itemId: itemSel.value }))),
       ),
       h('div', { class: 'row' },
@@ -907,7 +1066,7 @@ function showTab() {
         btn('−1 h', () => dispatch({ type: 'clock', advance: 1 })),
       ),
       h('p', { class: 'muted small' }, clock.hoursLeft === null ? 'No clock on this floor.' : `${clockText(clock.hoursLeft)} until the floor collapses. Floor ${clock.floor} sets every Difficulty and damage bonus.`),
-      h('div', { class: 'row' }, Object.entries(idx.rules.rests || {}).map(([k, r]) => btn(`😴 ${r.label || k} (${r.hours} h)`, () => { if (confirm(`${r.label || k}: everyone present rests ${r.hours} hour(s)?`)) dispatch({ type: 'rest', kind: k }); }, { title: r.full ? 'Full health and mana' : `+${r.slots || 0} health slots` }))),
+      h('div', { class: 'row' }, Object.entries(idx.rules.rests || {}).map(([k, r]) => btn(`😴 ${r.label || k} (${r.hours} h)`, () => { if (confirm(`${r.label || k}: everyone present rests ${r.hours} hour(s)? The hours tick by on the TV (about half a minute), and you can cut it short with an ambush from the live panel.`)) dispatch({ type: 'rest-start', kind: k }); }, { title: r.full ? 'Full health and mana' : `+${r.slots || 0} health slots`, disabled: !!state.resting || !!state.encounter }))),
     ),
     h('section', { class: 'card' },
       h('h3', null, '📢 System announcement (TV)'),
@@ -1004,22 +1163,158 @@ function sheetsCard() {
   );
 }
 
+/** How long autopilot waits on a player's move. No limit by default: the table can talk. */
+function autopilotCard() {
+  const wait = state.autopilot?.wait ?? 0;
+  const label = (ms) => (ms ? `${ms / 60000} min` : 'No limit');
+  return h('section', { class: 'card' },
+    h('h3', null, '🤖 Autopilot: time to decide'),
+    h('p', { class: 'muted small' }, 'How long autopilot waits for a player to Evade, roll or take their turn before doing it for them. With no limit the game waits while you talk it over; players tap ✓ I’m done this round when they’ve finished. Crawlers nobody picked always play themselves.'),
+    h('div', { class: 'row' }, WAIT_CHOICES.map((ms) => btn(label(ms), () => { dispatch({ type: 'autopilot-wait', wait: ms }); }, { class: ms === wait ? 'primary' : 'ghost', 'aria-pressed': String(ms === wait) }))));
+}
+
+/** How slowly the TV plays a fight: every die and bonus one at a time, or quicker (showtime.js). */
+function fightPaceCard() {
+  const pace = state.fightPace || 'slow';
+  const now = FIGHT_PACES.find((p) => p.id === pace) || FIGHT_PACES[0];
+  return h('section', { class: 'card' },
+    h('h3', null, '🎬 Fight pace on the TV'),
+    h('p', { class: 'muted small' }, 'In a fight the TV turns into a battle arena: the dice tumble in 3D and each bonus, total and result lands one at a time. Autopilot waits for the TV to finish each moment.'),
+    h('div', { class: 'row' }, FIGHT_PACES.map((p) => btn(p.label, () => dispatch({ type: 'fight-pace', pace: p.id }), { class: p.id === pace ? 'primary' : 'ghost', 'aria-pressed': String(p.id === pace) }))),
+    h('p', { class: 'muted small' }, now.text));
+}
+
+/** The veteran: one companion who plays like an old hand and leads the party by example (veteran.js). */
+function veteranCard() {
+  const vet = state.veteran?.crawlerId || null;
+  const free = pack.crawlers.filter((c) => !state.crawlers[c.id].claimedBy && !state.crawlers[c.id].absent);
+  const hello = (def) => vetLine(idx.veteran?.hello, def.id, def.name) || VET_HELLO;
+  const has = (pack.scenes || []).some((sc) => (sc.secrets || []).length || (sc.beats || []).some((b) => b.vet));
+  return h('section', { class: 'card' },
+    h('h3', null, '🎓 The veteran'),
+    h('p', { class: 'muted small' }, 'Pick a companion to play like someone with hundreds of games behind them. Under autopilot, outside fights, they lead by example: they walk over to what’s worth a look, beckon the others in chat, hint if nobody bites, and do it themselves only if the table is stuck. Phones get a button to follow their lead.'),
+    has ? null : h('p', { class: 'small', style: { color: 'var(--warn)' } }, 'This adventure has no veteran lines yet, so they’d just be a companion.'),
+    h('div', { class: 'row' },
+      btn('Nobody', () => dispatch({ type: 'veteran-set', crawlerId: null }), { class: vet ? 'ghost' : 'primary', 'aria-pressed': String(!vet) }),
+      free.map((def) => btn(`🎓 ${def.name}`, () => dispatch({ type: 'veteran-set', crawlerId: def.id, text: vet === def.id ? '' : hello(def) }), { class: vet === def.id ? 'primary' : 'ghost', 'aria-pressed': String(vet === def.id) }))),
+    !free.length && !vet ? h('p', { class: 'muted small' }, 'Every crawler has a player: there’s nobody left to be the veteran.') : null,
+  );
+}
+
+/** Where the night's debug log goes, and a button to send it now. */
+let logsSending = false;
+function logsCard() {
+  const l = info?.logs;
+  const last = l?.last;
+  const when = last ? new Date(last.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  const status = !l ? '' : !l.sending ? 'Sending is off (the server was started with --no-send): the log stays on this Mac.'
+    : !last ? 'It sends itself to the private repo every 10 minutes and when the server stops.'
+    : last.failed ? `Last try at ${when} didn’t send: ${last.message}` : `Last sent at ${when}. ${last.message}`;
+  return h('section', { class: 'card' },
+    h('h3', null, '📤 Game log'),
+    h('p', { class: 'muted small' }, 'Everything that happens tonight is logged on this Mac, so problems can be fixed afterwards. ', status),
+    btn(logsSending ? 'Sending…' : '📤 Send the log now', async () => {
+      logsSending = true; renderAll();
+      const r = await sendLogsNow();
+      logsSending = false;
+      info = (await serverInfo()) || info;
+      toast(r.sent ? '📤 Log sent to the private repo.' : r.message);
+      renderAll();
+    }, { disabled: logsSending || l?.sending === false }));
+}
+
+function minutesLeft(at) {
+  const m = Math.max(0, Math.round((at - Date.now()) / 60000));
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+}
+
+/** End tonight's room, then leave the night's log on the relay so it can be fetched right away. */
+async function endNight() {
+  try { await night.end(); } finally {
+    await flushLog();
+    const r = await nightLog.save();
+    toast(r.sent ? '📤 Game night is over. Its log is saved, sealed, ready to fetch.' : `Game night is over. The log didn’t save: ${r.message}`);
+  }
+}
+
+/** Website: where the night's log is, and a button to leave it on the relay now. */
+function nightLogCard() {
+  const st = nightLog.status();
+  const l = st.last;
+  const when = l ? new Date(l.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  const status = !l ? 'It’s saved every 5 minutes and when you end game night.'
+    : l.failed ? `Last try at ${when} didn’t save: ${l.message}`
+    : `Last saved at ${when}. ${l.message}`;
+  return h('section', { class: 'card' },
+    h('h3', null, '📤 Game log'),
+    h('p', { class: 'muted small' }, 'Every screen’s log comes to this console. It’s left on the relay sealed with the GM key, so only the private adventure’s keys open it (node crawl/logs.mjs fetch). ', status),
+    btn(st.saving ? 'Saving…' : '📤 Save the log now', async () => {
+      await flushLog();
+      const r = await nightLog.save();
+      toast(r.sent ? '📤 Log saved, sealed.' : r.message);
+    }, { disabled: st.saving }));
+}
+
+/** Website mode: start tonight's room (an hour), add time, end it. The QR code is the way in. */
+function nightCard() {
+  const n = night.status();
+  const doing = (job) => async () => {
+    nightBusy = true; nightProblem = null; renderPane();
+    try { await job(); } catch (e) {
+      nightProblem = e.code === 'not-gm' ? { text: e.message, uid: e.uid } : { text: `That didn’t work: ${e.message}` };
+      log('night', { error: e.message, code: e.code }, 'warn');
+    }
+    nightBusy = false; renderAll();
+  };
+  const problem = nightProblem ? h('div', { class: 'problems' },
+    h('p', null, h('b', null, nightProblem.text)),
+    nightProblem.uid ? h('p', { class: 'small' }, 'Once per browser: in the Firebase console open Realtime Database → Data, add a child gms → ', h('code', { style: { userSelect: 'all' } }, nightProblem.uid), ' with the value true, then press Start again.') : null) : null;
+  if (!n.live) {
+    return h('section', { class: 'card' },
+      h('h3', null, '🌐 Game night'),
+      h('p', null, 'Start tonight’s room: phones, the TV and the table join with a QR code that works for one hour (add more time as you go, up to six). When it ends, the code opens nothing.'),
+      problem,
+      btn(nightBusy ? 'Starting…' : '▶ Start game night (1 hour)', doing(() => night.start()), { class: 'primary', disabled: nightBusy }));
+  }
+  const ends = new Date(n.expires).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return h('section', { class: 'card' },
+    h('h3', null, `🌐 Game night · ends ${ends} (${minutesLeft(n.expires)} left)`),
+    h('div', { class: 'row', style: { alignItems: 'flex-start' } },
+      h('div', { class: 'qr-small' }, qrSvg(n.joinUrl)),
+      h('div', null,
+        h('p', null, 'Phones scan this (any network). The TV shows it in Lobby mode.'),
+        h('p', { class: 'muted small' }, 'This code is tonight’s key: share it only with the players. Everything that passes through the relay is sealed with it.'),
+        h('p', null, h('a', { href: n.tvUrl, target: '_blank' }, '📺 Open the TV screen ↗'), ' · ', h('a', { href: n.tableUrl, target: '_blank' }, '👹 Table ↗')),
+        h('p', { class: 'muted small' }, 'For a TV or tablet browser: open the link on this Mac and share the screen, or send the link to that device (it’s the same key).'),
+      ),
+    ),
+    problem,
+    h('div', { class: 'row' },
+      btn('➕ One more hour', doing(() => night.extend()), { disabled: nightBusy || n.expires - Date.now() > 5 * 3600e3 }),
+      btn('⏹ End game night', doing(endNight), { class: 'ghost', disabled: nightBusy })),
+  );
+}
+
 function setupTab() {
   const out = [];
+  if (night) out.push(nightCard(), nightLogCard());
   if (MODE === 'party' && info) {
     out.push(h('section', { class: 'card' },
       h('h3', null, '📶 Party mode'),
       h('div', { class: 'row', style: { alignItems: 'flex-start' } },
         h('div', { class: 'qr-small' }, qrSvg(info.joinUrl)),
         h('div', null,
-          h('p', null, 'Phones and the table tablet join at:'),
-          h('p', null, h('b', null, info.joinUrl)),
-          h('p', { class: 'muted small' }, 'Everyone must be on the same Wi-Fi as this Mac. The TV shows this QR code in Lobby mode.'),
+          h('p', null, info.tunnel ? 'Phones and the table tablet join (from any network) at:' : 'Phones and the table tablet join at:'),
+          h('p', { class: info.tunnel ? 'small' : null, style: { wordBreak: 'break-all' } }, h('b', null, info.joinUrl)),
+          h('p', { class: 'muted small' }, info.tunnel
+            ? 'Web tunnel: this link is tonight’s key. Anyone with it can join, so share it only with the players. Restarting the server makes a new one. The TV shows this QR code in Lobby mode.'
+            : 'Everyone must be on the same Wi-Fi as this Mac. The TV shows this QR code in Lobby mode.'),
           h('p', null, h('a', { href: 'tv.html', target: '_blank' }, 'Open the TV screen ↗'), ' · ', h('a', { href: 'table.html', target: '_blank' }, 'Table ↗')),
         ),
       ),
     ));
-  } else {
+    out.push(logsCard());
+  } else if (MODE !== 'cloud') {
     out.push(h('section', { class: 'card' },
       h('h3', null, '🧪 Sample mode'),
       h('p', null, 'Everything runs inside this browser. Open the other screens as tabs or windows:'),
@@ -1029,7 +1324,7 @@ function setupTab() {
   }
   out.push(h('section', { class: 'card' },
     h('h3', null, '📦 Content'),
-    h('p', null, h('b', null, pack?.title || 'No pack'), ' ', h('span', { class: `pill ${packSource === 'private' ? 'ok' : ''}` }, packSource === 'private' ? 'private folder' : 'sample')),
+    h('p', null, h('b', null, pack?.title || 'No pack'), ' ', h('span', { class: `pill ${packSource === 'private' ? 'ok' : ''}` }, packSource !== 'private' ? 'sample' : MODE === 'cloud' ? 'sealed copy' : 'private folder')),
     pack ? h('p', { class: 'muted small' }, ['crawlers', 'scenes', 'monsters', 'npcs', 'items', 'achievements', 'lootBoxes'].map((k) => `${(pack[k] || []).length} ${k}`).join(' · ')) : null,
     MODE === 'party' && info && !info.content?.found ? h('p', { class: 'muted small' }, `No pack.json found in ${info.content?.folder || 'the content folder'}.`) : null,
     packProblems.errors.length ? [h('p', null, h('b', null, 'Problems (fix these):')), h('ul', { class: 'problems' }, packProblems.errors.map((e) => h('li', null, e)))] : null,
@@ -1051,7 +1346,10 @@ function setupTab() {
         toast('Game loaded');
       } catch (err) { toast(`Couldn't load: ${err.message}`); }
     } });
-    out.push(h('section', { class: 'card' },
+      out.push(autopilotCard());
+      out.push(fightPaceCard());
+      out.push(veteranCard());
+  out.push(h('section', { class: 'card' },
       h('h3', null, '💾 This game'),
       h('p', { class: 'muted small' }, 'The game saves itself in this browser after every change. Download a copy before the party ends if you want to continue another night.'),
       h('div', { class: 'row' },
@@ -1081,6 +1379,7 @@ function renderLive() {
   fill(liveEl,
     state.autopilot?.on ? apStatusEl : null,
     state.prompt ? promptCard() : null,
+    groupLive(),
     enc ? h('div', { class: 'live-item attn' },
       h('div', { class: 'row' }, h('span', { class: 'muted' }, enc.round ? `Round ${enc.round}` : 'Surprise round'), h('span', { class: 'spacer' }), btn('Next step ▶', () => dispatch({ type: 'phase-next' }), { class: `primary${fightGuide(state, idx)?.ready ? ' ready' : ''}` })),
       h('div', { class: 'big' }, phaseName(enc.phase, idx.rules)),
@@ -1175,6 +1474,79 @@ function decisionCard(r) {
 }
 const D20_KINDS = new Set(['check', 'to-hit', 'evade']);
 
+// ------------------------------------------------------------------ the group (group.js)
+/** Send a nudge (and play the NPC's recorded line if it has one). */
+function sendNudge(n) {
+  if (!dispatch({ type: 'nudge', title: n.title, text: n.text, npcId: n.npcId || undefined, line: n.line || undefined })) return;
+  if (n.npcId && n.line) sayRecorded(n.npcId, n.line);
+  else playLines('system', [n.text]);
+}
+/** Scene tab: "keep the action moving" (p. 9 of a good adventure): the scene's nudges and a quick one of your own. */
+function movingCard(scene) {
+  const pol = restPolicy(idx, scene.id);
+  const nudges = scene.nudges || [];
+  const input = h('input', { type: 'text', placeholder: '…the only way out is through the kitchen.', 'aria-label': 'It’s obvious that…', value: ui.nudgeText, oninput: (e) => { ui.nudgeText = e.target.value; } });
+  return h('details', { class: 'card moving', open: nudges.length ? true : null },
+    h('summary', null, h('b', null, '🧭 Keep them moving'), h('span', { class: 'muted small' }, ` · resting here: ${pol.allow === 'safe' ? 'safe' : pol.allow === 'no' ? 'not allowed' : `risky (${Math.round((pol.chance ?? 0) * 100)}% ambush)`}`)),
+    h('p', { class: 'muted small' }, 'Lost, stalling, or wandering off? Point them back without stopping the game. It goes on the TV and every phone.'),
+    nudges.length ? h('div', { class: 'row wrap' }, nudges.map((n) => btn(`${n.npc ? '🗣️' : '📣'} ${n.title || (n.npc ? idx.npcs.get(n.npc)?.name : 'Nudge')}${n.when ? ` (${[].concat(n.when).join(', ')})` : ''}`, () => sendNudge({ title: n.title || '🧭 Keep moving', text: n.text || '', npcId: n.npc, line: n.line }), { title: n.text || n.line || '' }))) : null,
+    h('div', { class: 'row' }, h('span', { class: 'small' }, 'It’s obvious that…'), input,
+      btn('📣 Send', () => { const t = ui.nudgeText.trim(); if (!t) return; sendNudge({ title: '🧭 It’s obvious that…', text: t.startsWith('…') ? t : `…${t}` }); ui.nudgeText = ''; renderPane(); }, { class: 'primary' }),
+      btn('⏳ No time for that', () => sendNudge({ title: '🧭 There’s no time for that', text: 'Keep moving, crawlers. The floor won’t wait.' }), { class: 'ghost' })));
+}
+
+/** Live panel: a rest vote, the party's rest request, a rest under way, a takeover, a suggested nudge. */
+function groupLive() {
+  const out = [];
+  const v = state.restVote;
+  const rest = (k) => idx.rules.rests[k] || {};
+  if (v?.status === 'voting') {
+    out.push(h('div', { class: 'live-item' }, h('b', null, `😴 ${crawlerName(v.by)} wants a ${rest(v.kind).label || v.kind}`),
+      h('div', { class: 'small' }, Object.keys(state.crawlers).filter((cid) => !state.crawlers[cid].absent && state.crawlers[cid].claimedBy && !state.crawlers[cid].away).map((cid) => `${v.votes[cid] ? '✓' : '…'} ${crawlerName(cid)}`).join(' · ')),
+      h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'The players are voting. Everyone has to say yes.'), h('span', { class: 'spacer' }), btn('Cancel the vote', () => dispatch({ type: 'rest-cancel' }), { class: 'ghost small' }))));
+  }
+  if (v?.status === 'gm') {
+    const r = rest(v.kind);
+    const pol = restPolicy(idx, state.sceneId);
+    const tip = restDecision(state, idx, v.kind, () => 0.99); // what autopilot would say (ignoring the ambush dice)
+    const scene = idx.scenes.get(state.sceneId);
+    if (ui.restSay === null) ui.restSay = tip.approve ? (pol.say || 'There’s no time for that. Keep moving.') : tip.say;
+    const say = h('input', { type: 'text', value: ui.restSay, 'aria-label': 'What the System says', oninput: (e) => { ui.restSay = e.target.value; } });
+    const half = Math.max(1, Math.floor((r.hours || 2) / 2));
+    out.push(h('div', { class: 'live-item attn rest-decide' },
+      h('b', null, `😴 Everyone wants a ${r.label || v.kind} (${r.hours} h)`),
+      h('div', { class: 'small' }, `${state.clock.hoursLeft ?? '?'} h left on the floor. Here: ${pol.allow === 'safe' ? 'a safe place' : pol.allow === 'no' ? 'no time to rest' : `risky (${Math.round((pol.chance ?? 0) * 100)}% chance something finds them)`}.`),
+      h('div', { class: 'muted small' }, `🤖 Autopilot would ${tip.approve ? 'say yes' : 'say no'}: ${tip.why}.`),
+      h('div', { class: 'row wrap' },
+        btn('✓ Let them rest', () => { ui.restSay = null; dispatch({ type: 'rest-decide', approve: true }); }, { class: 'primary' }),
+        (scene?.encounters || []).map((e) => btn(`✓ …then ambush: ${e.label || e.id}`, () => { ui.restSay = null; dispatch({ type: 'rest-decide', approve: true, plan: { at: half, encounterId: e.id } }); }, { class: 'ghost', title: `They rest, and ${e.label || e.id} finds them after ${half} h` }))),
+      h('div', { class: 'row' }, say,
+        btn('✗ No time for that', () => { const npcId = pol.npc || tip.npcId; const line = pol.line || tip.line; if (dispatch({ type: 'rest-decide', approve: false, say: ui.restSay, npcId: npcId || undefined, line: line || undefined }) && npcId && line) sayRecorded(npcId, line); ui.restSay = null; }, { class: 'danger' }))));
+  }
+  const z = state.resting;
+  if (z) {
+    const scene = idx.scenes.get(state.sceneId);
+    out.push(h('div', { class: 'live-item attn' },
+      h('b', null, `😴 ${z.label}: hour ${Math.min(z.done + 1, z.hours)} of ${z.hours}`),
+      z.plan ? h('div', { class: 'muted small' }, `Planned: ${z.plan.encounterId ? (scene?.encounters?.find((e) => e.id === z.plan.encounterId)?.label || z.plan.encounterId) : 'something'} finds them after ${z.plan.at} h.`) : null,
+      h('div', { class: 'row wrap' },
+        (scene?.encounters || []).map((e) => btn(`⚔️ Ambush now: ${e.label || e.id}`, () => { if (dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: e.id, restReason: 'Ambush!' })) { ui.tab = 'fight'; render(); } }, { class: 'primary' })),
+        btn('⚠️ Something’s coming (wake them)', () => dispatch({ type: 'rest-interrupt', reason: 'Something’s coming! You pack up and move on.' }), { class: 'ghost' }),
+        btn('⏩ Finish now', () => { for (let i = z.done; i < z.hours; i += 1) dispatch({ type: 'rest-hour', force: true }); }, { class: 'ghost' }))));
+  }
+  for (const [cid, t] of Object.entries(state.takeovers || {})) {
+    out.push(h('div', { class: 'live-item' }, h('b', null, `📱 Another phone wants to play ${crawlerName(cid)}`),
+      h('div', { class: 'muted small' }, `Their phone is asked first. If nobody answers in ${Math.max(0, Math.ceil((t.at + 30000 - Date.now()) / 1000))} s, it’s handed over.`),
+      h('div', { class: 'row' }, btn('Hand over', () => dispatch({ type: 'takeover-answer', crawlerId: cid, ok: true })), btn('Keep', () => dispatch({ type: 'takeover-answer', crawlerId: cid, ok: false }), { class: 'ghost' }))));
+  }
+  const nd = !state.autopilot?.on && nudgeDue(state, idx, Date.now(), { narrating: !!narrator.current });
+  if (nd) {
+    out.push(h('div', { class: 'live-item attn' }, h('b', null, `🧭 ${nd.why}`), h('div', { class: 'muted small' }, 'A nudge might help.'),
+      h('div', { class: 'row' }, btn(`📣 ${nd.nudge.title}`, () => sendNudge(nd.nudge), { class: 'primary small', title: nd.nudge.text || nd.nudge.line }), btn('More nudges', () => { ui.tab = 'scene'; renderTop(); renderPane(); }, { class: 'ghost small' }))));
+  }
+  return out;
+}
+
 function queueCard(q) {
   const a = q.action;
   let buttons;
@@ -1186,7 +1558,9 @@ function queueCard(q) {
       btn('Skip', () => dispatch({ type: 'finish-queue', queueId: q.id, note: 'skipped', refund: true }), { class: 'ghost', title: 'Drop it and give the action back' }),
     ];
   } else if (a.kind === 'item') buttons = [btn('Used (−1)', () => dispatch({ type: 'finish-queue', queueId: q.id, consume: true }), { class: 'primary' }), btn('Done', () => dispatch({ type: 'finish-queue', queueId: q.id })), btn('Ask a roll', () => askRollFor(q.crawlerId, q.summary), { class: 'ghost' })];
-  else buttons = [btn('Done', () => dispatch({ type: 'finish-queue', queueId: q.id }), { class: 'primary' }), btn('Ask a roll', () => askRollFor(q.crawlerId, q.summary), { class: 'ghost' }), btn('Refund', () => dispatch({ type: 'finish-queue', queueId: q.id, note: 'not allowed', refund: true }), { class: 'ghost', title: 'Drop it and give the action back' })];
+  else buttons = [
+    a.roll ? btn(`🎲 Ask for ${a.roll.skill || STAT_NAMES[a.roll.stat]}`, () => { const rq = rollRequest(state, idx, q.crawlerId, { ...a.roll, label: `${a.roll.skill || STAT_NAMES[a.roll.stat]}: ${a.text}`.slice(0, 90), difficulty: a.roll.skill ? 'skill' : undefined }, null); if (rq) dispatch({ ...rq, queueId: q.id }); }, { class: 'primary', title: 'The roll the player picked, at the usual Difficulty. The result settles the action.' }) : null,
+    btn('Done', () => dispatch({ type: 'finish-queue', queueId: q.id }), { class: a.roll ? '' : 'primary' }), btn('Ask a roll', () => askRollFor(q.crawlerId, q.summary), { class: 'ghost' }), btn('Refund', () => dispatch({ type: 'finish-queue', queueId: q.id, note: 'not allowed', refund: true }), { class: 'ghost', title: 'Drop it and give the action back' })];
   return h('div', { class: `live-item${q.status === 'pending' ? ' attn' : ''}` }, h('div', null, h('b', null, crawlerName(q.crawlerId)), ` · ${a.kind === 'attack' ? '⚔️' : a.kind === 'item' ? '🧪' : '💬'} ${q.summary}`), h('div', { class: 'row' }, buttons));
 }
 
@@ -1203,27 +1577,41 @@ const apClock = (() => {
       if (worker || iv) return;
       try {
         worker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 1000);'], { type: 'text/javascript' })));
-        worker.onmessage = () => { if (!apTimer) autopilotTick(); };
-      } catch { iv = setInterval(() => { if (!apTimer) autopilotTick(); }, 1000); }
+        worker.onmessage = onTick;
+      } catch { iv = setInterval(onTick, 1000); }
     },
     stop() { worker?.terminate(); worker = null; clearInterval(iv); iv = null; },
   };
 })();
 
+// Every second, whoever drives: timed group chores (rest hours, votes running out, unanswered
+// takeovers), autopilot's next move, and a redraw when a nudge becomes due.
+let nudgeShown = false;
+function onTick() {
+  if (!state) return;
+  for (const a of chores(state, idx, Date.now())) dispatch({ ...a, auto: true });
+  if (state.autopilot?.on) { if (!apTimer) autopilotTick(); return; }
+  const due = !!nudgeDue(state, idx, Date.now(), { narrating: !!narrator.current });
+  const live = !!(state.takeovers && Object.keys(state.takeovers).length) || state.restVote?.status === 'voting';
+  if (due !== nudgeShown || live) { nudgeShown = due; renderLive(); }
+}
+
 function autopilotSoon(ms = 0) {
   clearTimeout(apTimer);
   apTimer = null;
-  if (!state?.autopilot?.on) { apClock.stop(); return; }
+  if (!state?.autopilot?.on) return;
   apClock.start();
   apTimer = setTimeout(() => { apTimer = null; autopilotTick(); }, Math.max(0, ms));
 }
 
 function autopilotTick() {
-  if (!state?.autopilot?.on) { apMove = null; apClock.stop(); return; }
+  if (!state?.autopilot?.on) { apMove = null; return; }
   let m;
   try {
     // a voice: the browser's, or this scene's recorded narration
     const voice = !!(narrator.available && (narrator.voice() || sceneAudioUrls(idx.scenes.get(state.sceneId))));
+    // everyone has read the card and tapped Ready: don't make them sit through the rest of the voice
+    if (narrator.current && narrator.current.key !== 'test' && state.prompt && (state.prompt.continued || readyState(state).all)) { narrator.stop(); log('narration-skipped', { why: 'everyone ready' }); }
     m = nextMove(state, idx, { now: Date.now(), narrating: !!narrator.current, voice });
   } catch (err) {
     logError('autopilot-crashed', { error: err });
@@ -1235,14 +1623,22 @@ function autopilotTick() {
   const due = m.at === null ? null : m.at - Date.now();
   if (due === null || due > 0) { paintAutopilot(); if (due !== null) autopilotSoon(Math.min(due, 1000)); return; }
   // the same move again and again means it isn't getting anywhere: hand over rather than loop
-  const sig = JSON.stringify([m.acts, m.narrate]);
-  apSame = sig === apSame.sig ? { sig, n: apSame.n + 1 } : { sig, n: 1 };
-  if (apSame.n > 4) { autopilotOff(`Autopilot got stuck (${m.why}).`); return; }
+  apSame = repeatCount(apSame, m);
+  if (apSame.n > REPEAT_LIMIT) { autopilotOff(`Autopilot got stuck (${m.why}).`); return; }
   log('autopilot', { why: m.why, acts: (m.acts || []).map((a) => a.type), narrate: !!m.narrate });
   if (m.narrate) doNow({ narrate: m.narrate.paras }, idx.scenes.get(m.narrate.sceneId));
   for (const a of m.acts || []) {
     if (!dispatch({ ...a, auto: true })) { autopilotOff(`Autopilot couldn’t carry on: “${lastRefusal}” (${m.why}).`); return; }
     if (a.type === 'table' && a.mode === 'npc' && a.line) sayRecorded(a.npcId, a.line);
+    if ((a.type === 'nudge' || a.type === 'rest-decide') && a.npcId && a.line) sayRecorded(a.npcId, a.line);
+    else if (a.type === 'nudge' && a.text) playLines('system', [a.text]);
+    if (a.type === 'announce' && a.text) playLines('system', [a.text]); // a mid-fight System message with no phones at the table
+    // a card with a recorded clip: the System reads its message, a reward, the boss, a recap stinger
+    if (a.type === 'prompt' && a.clip) playClip(a.clip, a.text, a.tone === 'boss' ? '👑 Boss' : '📣 The System');
+    // the System's own cards (a story step, a mid-fight message): its words and its question
+    else if (a.type === 'prompt' && (!a.tone || a.tone === 'system')) playLines('system', [a.text, a.question]);
+    // the story the rolls unlocked, line by line (the score line has no clip and is skipped)
+    if (a.type === 'prompt-set' && a.reveal) playLines('system', a.reveal.split('\n'));
   }
   paintAutopilot();
   autopilotSoon(60);
@@ -1252,7 +1648,6 @@ function autopilotOff(reason) {
   if (!state?.autopilot?.on) return;
   clearTimeout(apTimer);
   apTimer = null;
-  apClock.stop();
   dispatch({ type: 'autopilot', on: false, reason, handoff: handoffNote(state, idx) });
   play('ping');
   apMove = null;
@@ -1300,10 +1695,10 @@ function promptCard() {
     p.question ? h('div', { class: 'small' }, p.answer ? `Answer${p.answeredBy ? ` (from ${p.answeredBy === 'gm' ? 'you' : crawlerName(p.answeredBy)})` : ''}: ${p.answer.map(crawlerName).join(', ') || 'nobody'}` : 'Not answered yet.') : null,
     (p.results || []).length ? h('div', { class: 'small' }, p.results.map((x) => `${crawlerName(x.crawlerId)} ${x.total} ${degreeName(x.degree, idx.rules)}`).join(' · ')) : null,
     rolling.length ? h('div', { class: 'muted small' }, `Rolling: ${rolling.map((r) => crawlerName(r.crawlerId)).join(', ')}`) : null,
-    p.continued ? h('div', { class: 'muted small' }, `✓ ${p.continuedBy === 'gm' ? 'You' : crawlerName(p.continuedBy)} tapped Continue`) : null,
+    p.continued ? h('div', { class: 'muted small' }, '✓ Moved on') : Object.keys(p.ready || {}).length ? h('div', { class: 'small' }, `✓ Ready: ${readyState(state, p).ready.map(crawlerName).join(', ')}${readyState(state, p).waiting.length ? ` · waiting on ${readyState(state, p).waiting.map(crawlerName).join(', ')}` : ''}`) : null,
     h('div', { class: 'row' },
       p.question && !p.answer ? btn('Answer…', () => pickCrawlers(p.question, '', (ids) => dispatch({ type: 'answer', promptId: p.id, crawlerIds: ids })), { class: 'small' }) : null,
-      !p.continued && (!p.question || p.answer) && !rolling.length ? btn('Continue', () => dispatch({ type: 'continue', promptId: p.id }), { class: 'small' }) : null,
+      !p.continued && (!p.question || p.answer) && !rolling.length ? btn('Move on now', () => dispatch({ type: 'continue', promptId: p.id }), { class: 'small', title: 'Moves the card on for everyone, ready or not' }) : null,
       btn('Clear the card', () => dispatch({ type: 'prompt-clear' }), { class: 'ghost small' })));
 }
 
@@ -1315,15 +1710,7 @@ autoBtn.addEventListener('click', () => {
 
 // ------------------------------------------------------------------ wiring
 document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { ui.tab = b.dataset.tab; renderTop(); renderPane(); }));
-document.querySelectorAll('[data-tv]').forEach((b) => b.addEventListener('click', () => dispatch({ type: 'tv', mode: b.dataset.tv })));
-document.querySelectorAll('[data-table]').forEach((b) => b.addEventListener('click', () => {
-  const mode = b.dataset.table;
-  if (mode === 'npc') {
-    const npcId = state.table.npcId || idx.scenes.get(state.sceneId)?.npcs?.[0] || pack.npcs?.[0]?.id;
-    if (!npcId) { toast('No NPC to show. Pick one from the Scene tab'); return; }
-    dispatch({ type: 'table', mode, npcId, line: state.table.line });
-  } else dispatch({ type: 'table', mode });
-}));
+$('lobbyBtn').addEventListener('click', () => dispatch({ type: 'tv', mode: state?.tv.mode === 'lobby' ? 'scene' : 'lobby' }));
 // 🐞: the GM marks "something went wrong just now" in the debug log, with a note and the whole game.
 $('bugBtn').addEventListener('click', () => {
   const note = prompt('What went wrong? (A few words is plenty. It goes in the game log with everything that just happened.)');
@@ -1349,6 +1736,7 @@ createGamepadMenuNav({
   isActive: () => !dialogEl.open,
 });
 
+apClock.start();
 loadPack().catch((e) => {
   packProblems.errors.push(`Couldn't start: ${e.message}`);
   ui.tab = 'setup';

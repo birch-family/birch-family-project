@@ -4,6 +4,11 @@ import { readFileSync } from 'node:fs';
 import { indexPack, validatePack } from '../src/pack.js';
 import { createGame, reduce } from '../src/state.js';
 import { nextMove, whoEarned, rollRequest, playerDeadlines, handoffNote, chooseTargets, scoreOf, resolveBeat, autopilotNext, AUTOPILOT_WAIT } from '../src/autopilot.js';
+import { companionAction } from '../src/companions.js';
+import { closeQuarters } from './close-quarters.js';
+
+// most tests here play with a 30 s limit on players' moves, so the game moves on without them
+const TIMED = 30000;
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
@@ -31,7 +36,7 @@ function party(now = 1000) {
     { type: 'claim', crawlerId: 'theo', by: 'p2' },
     { type: 'absent', crawlerId: 'lou', absent: true },
     { type: 'absent', crawlerId: 'wren', absent: true },
-    { type: 'autopilot', on: true },
+    { type: 'autopilot', on: true, wait: TIMED },
   ], now);
 }
 const dev = { rosa: 'p1', theo: 'p2' };
@@ -56,7 +61,7 @@ test('switching autopilot off leaves a handoff note for the GM until they acknow
   assert.equal(s.autopilot.on, false);
   assert.equal(s.autopilot.handoff.reason, 'the GM is back');
   assert.ok(s.autopilot.handoff.lines.some((l) => /Scene: Closing Time/.test(l)));
-  assert.ok(s.autopilot.handoff.lines.some((l) => /Next step: Put the scene on the TV/.test(l)));
+  assert.ok(s.autopilot.handoff.lines.some((l) => /Next step: Everyone’s in: start the game/.test(l)));
   s = run(s, [{ type: 'autopilot-ack' }]);
   assert.equal(s.autopilot.handoff, null);
   assert.equal(reduce(s, idx, { type: 'autopilot', on: false }).error, 'autopilot is already off');
@@ -72,14 +77,16 @@ test('a checklist step with a button: autopilot does it and ticks it, after a pa
 test('read-aloud: the narrator reads it when there is a voice, else it goes on a card', () => {
   let s = run(party(), [{ type: 'beat', sceneId: 'closing-time', index: 0 }]);
   const spoken = nextMove(s, idx, { now: 2000, voice: true });
-  assert.deepEqual(spoken.narrate, { sceneId: 'closing-time', paras: true });
-  assert.deepEqual(spoken.acts, [{ type: 'beat', sceneId: 'closing-time', index: 1 }]);
+  assert.deepEqual(spoken.narrate, { sceneId: 'closing-time', paras: [0, 1] });
+  assert.equal(spoken.acts[0].type, 'prompt', 'the read-aloud stays on a card while it plays');
+  assert.deepEqual(spoken.acts[1], { type: 'read-aloud', sceneId: 'closing-time', paras: [0, 1] }, 'and the paragraphs are noted as read');
+  assert.equal(spoken.acts[0].tone, 'narrator');
   assert.match(nextMove(s, idx, { now: 2000, narrating: true }).why, /narrator is reading/);
   const silent = nextMove(s, idx, { now: 2000, voice: false });
   assert.equal(silent.acts[0].type, 'prompt');
   assert.match(silent.acts[0].text, /\S/);
   s = run(s, silent.acts);
-  assert.match(nextMove(s, idx, { now: 9000, voice: false }).why, /Continue/);
+  assert.match(nextMove(s, idx, { now: 9000, voice: false }).why, /ready/);
 });
 
 test('a card for the players waits for Continue from a phone, then moves on', () => {
@@ -88,12 +95,15 @@ test('a card for the players waits for Continue from a phone, then moves on', ()
   assert.equal(m.acts[0].type, 'prompt');
   assert.equal(m.acts[0].title, 'Who are you?');
   s = run(s, m.acts);
-  m = nextMove(s, idx, { now: 999999 });
-  assert.equal(m.at, null, 'no timeout on a story card');
+  m = nextMove(s, idx, { now: 120000 });
+  assert.equal(m.at, null, 'no timeout on a story card while nobody is ready');
   assert.deepEqual(m.waitingOn.sort(), ['rosa', 'theo']);
   s = run(s, [{ type: 'continue', promptId: s.prompt.id, by: 'p2' }]);
-  assert.equal(s.prompt.continuedBy, 'theo');
-  m = nextMove(s, idx, { now: 999999 });
+  assert.equal(s.prompt.continued, false, 'one phone ready is not the whole table');
+  assert.deepEqual(nextMove(s, idx, { now: 120000 }).waitingOn, ['rosa']);
+  s = run(s, [{ type: 'continue', promptId: s.prompt.id, by: 'p1' }]);
+  assert.equal(s.prompt.continuedBy, 'rosa');
+  m = nextMove(s, idx, { now: 120000 });
   assert.deepEqual(m.acts, [{ type: 'prompt-clear' }, { type: 'beat', sceneId: 'closing-time', index: 2 }]);
 });
 
@@ -115,14 +125,14 @@ test('a card with a roll asks each crawler at the table, then waits for Continue
   // nobody rolls: after the wait autopilot rolls for them
   const later = nextMove(s, idx, { now: 7000 });
   assert.match(later.why, /Waiting for (Rosa|Theo)/);
-  assert.equal(later.at, 6000 + AUTOPILOT_WAIT);
+  assert.equal(later.at, 6000 + TIMED);
 });
 
 test('crawlers with no phone get their rolls made at once', () => {
   let s = run(createGame(pack), [{ type: 'autopilot', on: true }, { type: 'request-roll', crawlerId: 'lou', label: 'Sneak', expr: '1d20+3', difficulty: 12 }], 1000);
   const m = nextMove(s, idx, { now: 1000, rng: seeded() });
   assert.equal(m.acts[0].type, 'roll-result');
-  assert.match(m.why, /no phone/);
+  assert.match(m.why, /companion/);
   s = run(s, m.acts);
   const next = nextMove(s, idx, { now: 5000 });
   assert.equal(next.acts[0].type, 'announce-roll');
@@ -154,7 +164,16 @@ test('a "who earned it" step asks the phones, and the first answer settles it', 
   assert.deepEqual(s.prompt.answer, ['theo'], 'only crawlers at the table');
   assert.match(reduce(s, idx, { type: 'answer', crawlerIds: ['rosa'], by: 'p2' }).error, /already answered/);
   m = nextMove(s, idx, { now: 9000 });
-  assert.deepEqual(m.acts, [{ type: 'award-achievement', achievementId: 'snack-attack', crawlerIds: ['theo'] }, { type: 'prompt-clear' }, { type: 'beat', sceneId: 'food-court', index: 3 }]);
+  assert.deepEqual(m.acts[0], { type: 'award-achievement', achievementId: 'snack-attack', crawlerIds: ['theo'], carded: true }, 'the card says who got it, so the TV skips the pop-up');
+  assert.equal(m.acts[1].type, 'prompt-set', 'the card now says who earned it');
+  assert.match(m.acts[1].reveal, /Earned by Theo/);
+  s = run(s, m.acts);
+  assert.match(reduce(s, idx, { type: 'answer', crawlerIds: ['rosa'], by: 'p2', change: true }).error, /already answered/, 'too late to change once it is given');
+  assert.equal(nextMove(s, idx, { now: 60000 }).at, null, 'everyone takes it in first');
+  s = run(s, [readyTap(s, s.prompt)]);
+  s = run(s, [readyTap(s, s.prompt)]);
+  m = nextMove(s, idx, { now: 60000 });
+  assert.deepEqual(m.acts, [{ type: 'prompt-clear' }, { type: 'beat', sceneId: 'food-court', index: 3 }]);
 });
 
 test('roll requests: skill, untrained stat at Disadvantage, plain stat check', () => {
@@ -168,7 +187,7 @@ test('roll requests: skill, untrained stat at Disadvantage, plain stat check', (
 });
 
 test('in a fight autopilot declares for every mob, waits for Evades, then takes the hit for them', () => {
-  let s = run(party(1000), [{ type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }], 1000);
+  let s = closeQuarters(run(party(1000), [{ type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }], 1000), idx);
   let now = 1000;
   for (let i = 0; i < 3; i += 1) {
     const m = nextMove(s, idx, { now, rng: seeded(i + 1) });
@@ -181,10 +200,10 @@ test('in a fight autopilot declares for every mob, waits for Evades, then takes 
   now = m.at; s = run(s, m.acts, now);
   assert.equal(s.encounter.phase, 'react');
   m = nextMove(s, idx, { now });
-  assert.equal(m.at, now + AUTOPILOT_WAIT, 'players get the wait to Evade');
+  assert.equal(m.at, now + TIMED, 'players get the wait to Evade');
   assert.ok(m.acts.every((a) => a.type === 'take-hit'));
   const deadlines = playerDeadlines(s);
-  assert.ok(deadlines.length >= 1 && deadlines.every((d) => d.what === 'react' && d.until === now + AUTOPILOT_WAIT));
+  assert.ok(deadlines.length >= 1 && deadlines.every((d) => d.what === 'react' && d.until === now + TIMED));
   s = run(s, m.acts, m.at);
   m = nextMove(s, idx, { now: m.at });
   assert.deepEqual(m.acts, [{ type: 'phase-next' }]);
@@ -244,16 +263,22 @@ function phones(s) {
   }
   const p = s.prompt;
   if (p?.question && !p.answer) return { type: 'answer', promptId: p.id, crawlerIds: ['rosa'], by: 'p1' };
-  if (p && !p.continued && (!p.awaitRolls || p.rolled) && (!p.awaitAfter || p.after) && !s.rolls.some((r) => r.promptId === p.id && (r.status === 'waiting' || !r.decided))) return { type: 'continue', promptId: p.id, by: 'p2' };
+  if (p && !p.continued && (!p.awaitRolls || p.rolled) && (!p.awaitAfter || p.after) && !s.rolls.some((r) => r.promptId === p.id && (r.status === 'waiting' || !r.decided))) return readyTap(s, p);
   if (enc && (enc.phase === 'act' || enc.phase === 'surprise')) {
-    const target = Object.values(enc.monsters).find((m) => !m.down);
+    // players play by the map's distances too: attack what's in reach, else move up (or pass)
     for (const cid of Object.keys(dev)) {
-      if (mine(cid).hp > 0 && mine(cid).actions > 0 && target && !s.queue.some((q) => q.crawlerId === cid)) {
-        return { type: 'submit', crawlerId: cid, action: { kind: 'attack', attack: 0, targetId: target.id }, by: dev[cid] };
+      if (mine(cid).hp > 0 && mine(cid).actions > 0 && !s.queue.some((q) => q.crawlerId === cid)) {
+        const { action } = companionAction(s, idx, cid, () => 1);
+        return action.type === 'actions' ? { type: 'pass', crawlerId: cid, by: dev[cid] } : { ...action, by: dev[cid] };
       }
     }
   }
   return null;
+}
+/** The next phone to tap Ready on the card (every phone taps, as players do). */
+function readyTap(s, p) {
+  const cid = Object.keys(dev).find((c) => s.crawlers[c]?.claimedBy === dev[c] && !s.crawlers[c].absent && !p.ready?.[c]);
+  return { type: 'continue', promptId: p.id, by: dev[cid ?? 'theo'] };
 }
 // three quarters of the way up every die: steady, not lucky
 function rollValues(expr) {
@@ -337,7 +362,7 @@ function drive(ix, s, { now = 2000, faces, until, max = 400 }) {
     let a = null;
     if (r) a = { type: 'roll-result', rollId: r.id, values: faces(r, s), by: dev[r.crawlerId] };
     else if (p?.question && !p.answer) a = { type: 'answer', promptId: p.id, crawlerIds: ['rosa'], by: 'p1' };
-    else if (p && !p.continued && (!p.awaitRolls || p.rolled) && (!p.awaitAfter || p.after) && !s.rolls.some((x) => x.promptId === p.id && (x.status === 'waiting' || !x.decided))) a = { type: 'continue', promptId: p.id, by: 'p2' };
+    else if (p && !p.continued && (!p.awaitRolls || p.rolled) && (!p.awaitAfter || p.after) && !s.rolls.some((x) => x.promptId === p.id && (x.status === 'waiting' || !x.decided))) a = readyTap(s, p);
     if (a) { now += 100; s = apply(ix, s, a, now); continue; }
     const m = nextMove(s, ix, { now, voice: false, rng: seeded() });
     assert.ok(m?.acts, `stuck: ${m?.why ?? m?.stop}`);
@@ -410,11 +435,53 @@ test('chase outcomes: 4+ Ground (even early) catches the quarry; a Critical Fail
   r = resolveBeat(s, ix, 'food-court', beat);
   assert.equal(r.auto.title, 'So close');
   assert.deepEqual(r.d, { announce: 'welcome' });
-  // and the fight case starts its fight alongside the card
+  // and the fight case: the card first (it used to start the fight under it), the fight once
+  // everyone's Ready, and the step ticked
   s.cards[1].results = [{ crawlerId: 'rosa', degree: 'amazing' }];
   s = apply(ix, s, [0, 1, 2].map((index) => ({ type: 'beat', sceneId: 'food-court', index })));
-  const m = nextMove(s, ix, { now: 9000, voice: false });
-  assert.deepEqual(m.acts.map((a) => a.type), ['encounter-start', 'prompt']);
+  let m = nextMove(s, ix, { now: 9000, voice: false });
+  assert.deepEqual(m.acts.map((a) => a.type), ['prompt'], 'the card goes up on its own');
+  s = apply(ix, s, m.acts);
+  assert.equal(s.encounter, null);
+  s = apply(ix, s, { type: 'continue', by: 'p1' });
+  s = apply(ix, s, { type: 'continue', by: 'p2' });
+  m = nextMove(s, ix, { now: 20000, voice: false });
+  assert.deepEqual(m.acts.map((a) => a.type), ['prompt-clear', 'beat', 'encounter-start']);
+  s = apply(ix, s, m.acts);
+  assert.ok(s.encounter && !s.prompt, 'the fight, with no card over it');
+  assert.ok(s.beats['food-court'].includes(3), 'the step is done');
+});
+
+test('a fight picked by an outcome runs once: after it, the scene goes on (it used to replay the card and the fight)', () => {
+  const { p, ix } = withScene((q) => {
+    chase(q);
+    // the outcome's fight differs from the step's own (the book's "horde" when the carrier gets away)
+    q.scenes[1].beats[3].auto.cases[1].do = { fight: 'goblins' };
+    q.scenes[1].beats[3].do = { fight: 'nobody-here' };
+    q.scenes[1].encounters = [...(q.scenes[1].encounters || []), { id: 'nobody-here', label: 'Unused', monsters: [] }];
+  });
+  let s = apply(ix, partyOf(ix, p), [{ type: 'set-scene', sceneId: 'food-court' }]);
+  s = { ...s, cards: [{ sceneId: 'food-court', index: 0, results: [{ crawlerId: 'rosa', degree: 'amazing' }] }, { sceneId: 'food-court', index: 1, results: [{ crawlerId: 'rosa', degree: 'fail' }] }] };
+  s = apply(ix, s, [0, 1, 2].map((index) => ({ type: 'beat', sceneId: 'food-court', index })));
+  let m = nextMove(s, ix, { now: 9000, voice: false });
+  s = apply(ix, s, m.acts);
+  assert.equal(s.prompt.title, 'So close');
+  s = apply(ix, s, [{ type: 'continue', by: 'p1' }, { type: 'continue', by: 'p2' }]);
+  s = apply(ix, s, nextMove(s, ix, { now: 20000, voice: false }).acts);
+  assert.equal(s.encounter?.encounterId, 'goblins');
+  // the mobs go down; autopilot ends the fight with its "Fight over" card, as in a real game
+  s = structuredClone(s);
+  for (const mob of Object.values(s.encounter.monsters)) { mob.hp = 0; mob.down = true; }
+  const starts = [];
+  for (let k = 0; k < 8; k += 1) {
+    const n = nextMove(s, ix, { now: 30000 + k * 10000, voice: false });
+    if (!n?.acts) break;
+    if (n.acts.some((a) => a.type === 'encounter-start')) starts.push(k);
+    if (n.acts.some((a) => a.type === 'prompt' && a.title === 'So close')) starts.push('card');
+    s = apply(ix, s, n.acts);
+    if (s.prompt) s = apply(ix, s, [{ type: 'continue', by: 'p1' }, { type: 'continue', by: 'p2' }]);
+  }
+  assert.deepEqual(starts, [], 'neither the card nor the fight comes round again');
 });
 
 test('a card can reveal more story by the best roll, and a Helper’s die adds to the total', () => {
@@ -503,4 +570,64 @@ test('the handoff note says when autopilot was partway through a step, so the GM
   const note = handoffNote(s, idx);
   assert.ok(note.lines.some((l) => /partway through step 3 \(“Who are you\?”/.test(l)));
   assert.ok(!note.lines.some((l) => /^Next step:/.test(l)));
+});
+
+test('with no time limit (the default) autopilot waits as long as the players need', () => {
+  assert.equal(AUTOPILOT_WAIT, 0);
+  let s = run(party(), [{ type: 'autopilot-wait', wait: 0 }, { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }, { type: 'phase-set', phase: 'act' }]);
+  let m = nextMove(s, idx, { now: 10 ** 9, voice: false });
+  assert.equal(m.at, null, 'an hour later, still waiting');
+  assert.match(m.why, /Rosa Vega and Theo Park to pick \(or tap ✓ Done this round\)/);
+  assert.deepEqual(playerDeadlines(s), [], 'no countdown on the phones');
+  s = run(s, [{ type: 'pass', crawlerId: 'rosa', by: 'p1' }, { type: 'pass', crawlerId: 'theo', by: 'p2' }]);
+  m = nextMove(s, idx, { now: 10 ** 9, voice: false });
+  assert.deepEqual(m.acts, [{ type: 'phase-next' }], 'everyone done: the round moves on');
+  assert.match(reduce(s, idx, { type: 'pass', crawlerId: 'rosa', by: 'p2' }).error, /not your crawler/);
+});
+
+test('a game saved with the old 30 s limit loads with no limit, unless the GM chose one', () => {
+  const old = { ...createGame(pack), autopilot: { on: false, wait: 30000, handoff: null } };
+  assert.equal(run(old, [{ type: 'tv', mode: 'lobby' }]).autopilot.wait, 0);
+  const chosen = run(createGame(pack), [{ type: 'autopilot-wait', wait: 30000 }, { type: 'tv', mode: 'lobby' }]);
+  assert.equal(chosen.autopilot.wait, 30000);
+});
+
+test('read-aloud: a step whose paragraphs the GM already narrated is ticked, not read twice', () => {
+  let s = run(party(), [{ type: 'beat', sceneId: 'closing-time', index: 0 }, { type: 'read-aloud', sceneId: 'closing-time', paras: [0, 1] }]);
+  const m = nextMove(s, idx, { now: 2000, voice: true });
+  assert.equal(m.narrate, undefined);
+  assert.deepEqual(m.acts, [{ type: 'beat', sceneId: 'closing-time', index: 1 }]);
+  assert.match(m.why, /already read aloud/);
+  // one paragraph still unread: the step reads (only) what it owns, as before
+  s = run(party(), [{ type: 'beat', sceneId: 'closing-time', index: 0 }, { type: 'read-aloud', sceneId: 'closing-time', paras: [0] }]);
+  assert.deepEqual(nextMove(s, idx, { now: 2000, voice: true }).narrate, { sceneId: 'closing-time', paras: [0, 1] });
+});
+
+// A playtest: one player hit, then rolled damage on their phone; meanwhile autopilot announced a
+// companion's Near Miss and closed it, and only then applied the player's damage. The TV showed a miss and then
+// the monster falling, as if the miss had killed it. A blow plays out (hit, damage, applied)
+// before the next roll is settled.
+test('in a fight one blow finishes (hit, damage, applied) before the next roll is settled', () => {
+  const base = closeQuarters(run(party(1000), [{ type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }], 1000), idx);
+  const mob = Object.keys(base.encounter.monsters)[0];
+  const common = { bonuses: [], adv: null, rerolled: false, window: false, decided: false, at: 1000, targetId: mob, attackerId: 'c:x' };
+  const miss = { ...common, id: 'rB', crawlerId: 'theo', purpose: 'to-hit', expr: '1d20+2', status: 'done', result: { natural: null }, total: 13, difficulty: 14, degree: null, announced: false, label: 'Theo: attack' };
+  const dmg = (status) => ({ ...common, id: 'rA2', crawlerId: 'rosa', purpose: 'damage', expr: '1d6+2', status, result: status === 'done' ? { natural: null } : null, total: status === 'done' ? 6 : null, announced: false, label: 'Rosa: damage', queueId: 'qA' });
+  // Rosa's damage roll still on her phone: Theo's miss waits for it
+  let s = structuredClone(base);
+  s.rolls = [miss, dmg('waiting')];
+  let m = nextMove(s, idx, { now: 2000, rng: seeded() });
+  assert.ok(!m?.acts?.some((a) => a.rollId === 'rB'), `Theo's roll waits for Rosa's damage, got ${JSON.stringify(m?.acts)}`);
+  // rolled: her damage lands first, even though Theo's roll is first in the list
+  s = structuredClone(base);
+  s.rolls = [miss, dmg('done')];
+  m = nextMove(s, idx, { now: 2000, rng: seeded() });
+  assert.equal(m.acts[0].type, 'apply-damage');
+  assert.equal(m.acts[0].rollId, 'rA2');
+  // outside a fight nothing changes: rolls settle in the order they came
+  s = structuredClone(base);
+  s.encounter = null;
+  s.rolls = [{ ...miss, purpose: 'check' }, dmg('waiting')];
+  m = nextMove(s, idx, { now: 2000, rng: seeded() });
+  assert.equal(m.acts[0].rollId, 'rB');
 });

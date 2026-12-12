@@ -8,6 +8,11 @@ if (MODE === 'party') {
   pill.classList.add('ok');
   note.hidden = true;
 }
+if (MODE === 'cloud') {
+  pill.textContent = 'Website';
+  pill.classList.add('ok');
+  note.hidden = true;
+}
 
 createGamepadMenuNav({
   getItems: () => Array.from(document.querySelectorAll('.roles a, .home-top a:not([hidden])')),

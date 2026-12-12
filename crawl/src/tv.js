@@ -1,47 +1,160 @@
-// TV: the world. Scene art or map, the party's health along the bottom, turn order in a fight,
-// the join QR code in the lobby, and every big show moment.
+// TV: the world. It picks what to show by itself (tvstage.js): the join code in the lobby; the
+// story stage (the scene's art with the party standing in front of it, the card or the narrator's
+// words over it, the battle map as a minimap); the battle map, big, when there's nothing to read;
+// a fight on the map with the round, the attacks and the enemies' health in the rail. The party's
+// health runs along the bottom. Every big show moment plays over it (stagefx.js).
 
 import { connect, MODE } from './net.js';
 import { h, fill, asset, portrait, healthBar, manaPips, scheduler, countdown, keepAwake } from './ui.js';
 import { qrSvg } from './qr.js';
 import { createStage } from './stagefx.js';
+import { createRollShow } from './rollshow.js';
 import { createBoardView } from './boardview.js';
-import { unlock } from './sound.js';
+import { unlock, play } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { startLog, log } from './log.js';
 import { wordRanges, estimateChar } from './narration.js';
+import { roomStatus, toneOf } from './status.js';
+import { tvStage, cardDock } from './tvstage.js';
+import { GFX_CHOICES } from './gfxauto.js';
 
 startLog('tv');
+keepAwake(); // the screen stays on while the game is open (awake.js)
 
 const $ = (id) => document.getElementById(id);
-const bgEl = $('bg');
-const tvEl = bgEl.parentElement;
+const tvEl = $('tv');
+const artEl = $('art');
+const castEl = $('cast');
+const miniEl = $('mini');
 const titleEl = $('title');
 const subEl = $('subtitle');
 const timerEl = $('timer');
 const clockEl = $('clock');
+const groupEl = $('group');
 const midEl = $('mid');
 const orderEl = $('order');
+const nowEl = $('now');
 const partyEl = $('party');
 const startEl = $('start');
 const boardEl = $('board');
 const boardView = createBoardView(boardEl, { label: 'Battle map with everyone\'s position' });
+const miniView = createBoardView(miniEl, { label: 'Minimap: where everyone is' });
 
 let view = null;
+let frozen = null; // while the fight show plays, the rail and party show the game as it was (fightshow.js)
+let frozenAt = 0;
 let lastQr = '';
-let lastBg = '';
+let lastArt = null;
+let stageMode = '';
 const cards = new Map();
 const stage = createStage($('fx'), { onShake: shake });
+// every roll outside a fight gets the fight's 3D dice and slow tally too (rollshow.js); the dice
+// module is fetched while the TV is idle, before the first roll needs it
+let dice3d = null;
+const warmDice = () => { if (dice3d === null && gfx !== 'flat') dice3d = import('./dice3d.js').then((m) => { dice3d = m.canDraw3d() ? m : false; }).catch(() => { dice3d = false; }); };
+(window.requestIdleCallback || setTimeout)(warmDice);
+const rollShow = createRollShow($('rollShow'), {
+  getView: () => view,
+  makeTray: (el) => (dice3d && dice3d.createDiceTray && gfx !== 'flat' ? dice3d.createDiceTray(el, { speed: 1 }) : null),
+  // the card steps back while the dice roll, so the tally never lands on its text
+  onBusy: (on) => cardEl.classList.toggle('under-roll', on),
+});
 
 connect({
   role: 'tv',
   onMessage(msg) {
     if (msg.type === 'view') { view = msg.view; stage.setView(view); render(); noteShowing(); }
-    else if (msg.type === 'fx') for (const f of msg.fx) stage.handle(f);
+    else if (msg.type === 'fx') for (const f of msg.fx) { route(f); if (f.kind === 'chat') vetSays(f); }
     else if (msg.type === 'narration') onNarration(msg);
   },
   onStatus(s) { $('startNote').textContent = s === 'online' ? 'TV screen · connected' : 'TV screen · waiting for the GM…'; },
 });
+
+// ------------------------------------------------------------------ the fight arena
+// In a fight the stage turns into a 3D arena (arena3d.js) and the fight's moments play there one
+// at a time (fightshow.js). three.js is fetched while the TV is idle, before the first fight. With
+// "Flat map" picked (or no WebGL) fights stay on the battle map with the 2D effects.
+const arenaEl = $('arena');
+const hudEl = $('arenaHud');
+const GFX_KEY = 'crawl-tv-gfx';
+const gfxParam = new URLSearchParams(location.search).get('gfx');
+let gfx = GFX_CHOICES.some((c) => c.id === gfxParam) ? gfxParam : (() => { try { return localStorage.getItem(GFX_KEY) || 'auto'; } catch { return 'auto'; } })();
+let arenaMods = null;
+let arena = null;
+let show = null;
+let arenaFailed = false;
+const gfxSel = $('gfx');
+for (const c of GFX_CHOICES) gfxSel.append(h('option', { value: c.id, selected: c.id === gfx }, c.label));
+gfxSel.addEventListener('change', () => {
+  gfx = gfxSel.value;
+  try { localStorage.setItem(GFX_KEY, gfx); } catch { /* private mode */ }
+  if (arena && gfx !== 'flat') arena.setGfx(gfx);
+  render();
+});
+function loadArena() {
+  if (arenaMods || gfx === 'flat') return;
+  arenaMods = Promise.all([import('./arena3d.js'), import('./fightshow.js')]).then(([a, s]) => { arenaMods = { createArena: a.createArena, createFightShow: s.createFightShow }; render(); }).catch((e) => { arenaFailed = true; log('arena', { failed: String(e?.message || e) }); });
+}
+(window.requestIdleCallback || ((fn) => setTimeout(fn, 1500)))(loadArena);
+function arenaReady() {
+  if (arena) return true;
+  if (arenaFailed || gfx === 'flat' || !arenaMods?.createArena) return false;
+  arenaEl.hidden = false;
+  arena = arenaMods.createArena(arenaEl, { gfx, onFps: (fps, level) => show?.fps(`${Math.round(fps)} fps · ${gfx === 'auto' ? `Auto (${level})` : level}`) });
+  if (!arena) { arenaFailed = true; arenaEl.hidden = true; return false; }
+  arenaEl.prepend(arena.canvas);
+  show = arenaMods.createFightShow(arena, hudEl, {
+    getView: () => view,
+    onBusy: () => { frozen = view; frozenAt = Date.now(); },
+    onIdle: () => { frozen = null; render(); },
+  });
+  return true;
+}
+const usingArena = () => !!arena && gfx !== 'flat';
+/** A fight's moments go to the arena's show; everything else to the usual effects. */
+function route(f) {
+  if (f.kind === 'chase' || f.kind === 'stage') {
+    // in a fight the arena plays it on its floor; otherwise the map does
+    if (usingArena() && stageMode === 'fight' && f.hazard?.cells.length) { arena.burst(f.hazard.cells, f.hazard.fx); play(f.hazard.fx === 'blast' ? 'hit' : 'swoosh'); } else chaseFx(f);
+    return;
+  }
+  if ((f.kind === 'encounter' || stageMode === 'fight') && gfx !== 'flat' && view?.board && arenaReady() && show.wants(f)) {
+    if (f.kind === 'encounter') arena.sync(view, { apply: true });
+    show.push(f);
+    return;
+  }
+  if (rollShow.wants(f)) { rollShow.push(f); return; }
+  stage.handle(f);
+}
+
+/** A chase's moment on the big map: the leg's hazard (junk flying, a thrown bomb, torches flaring)
+ *  and each runner's Ground over their token. */
+function chaseFx(f) {
+  if (f.hazard?.cells.length) {
+    boardView.burst(f.hazard.cells, f.hazard.fx);
+    play(f.hazard.fx === 'blast' ? 'hit' : f.hazard.fx === 'junk' ? 'dice' : 'swoosh');
+    if (f.hazard.fx === 'blast') { tvEl.classList.add('shake'); setTimeout(() => tvEl.classList.remove('shake'), 500); }
+  }
+  for (const m of f.marks || []) boardView.burst([m], 'mark', m.text, m.tone);
+  if (f.marks?.length) play('step');
+}
+
+// ------------------------------------------------------------------ the veteran's chat bubble
+// What the veteran says (and what the crawler who follows its lead does) pops up bottom left for a
+// while; a long line stays longer. One timer, set per message.
+const vetEl = $('vetBubble');
+let vetHide = null;
+function vetSays(f) {
+  const v = view?.veteran;
+  const c = f.from ? view?.crawlers.find((x) => x.id === f.from) : null;
+  if (!c || (f.tone !== 'vet' && f.tone !== 'act')) return;
+  vetEl.className = `tv-vet${f.tone === 'act' ? ' act' : ''}`;
+  fill(vetEl, portrait(view.assetBase, c.portrait, c.name), h('div', null, h('div', { class: 'who' }, f.tone === 'vet' ? `🎓 ${c.name}${v?.crawlerId === c.id ? ' · the veteran' : ''}` : '🔍 Following the lead'), h('p', null, f.text)));
+  vetEl.hidden = false;
+  requestAnimationFrame(() => vetEl.classList.add('show'));
+  clearTimeout(vetHide);
+  vetHide = setTimeout(() => { vetEl.classList.remove('show'); setTimeout(() => { if (!vetEl.classList.contains('show')) vetEl.hidden = true; }, 500); }, Math.min(20000, 6000 + f.text.length * 60));
+}
 
 // ------------------------------------------------------------------ the narrator's chat bubble
 // The GM console's narrator sends each paragraph as it starts and where the voice is ("at"); the
@@ -73,9 +186,16 @@ function hideNarration(delay) {
   narrHide = setTimeout(() => {
     clearInterval(narrTimer);
     narrTimer = null;
-    narr = null;
+    // the bubble fades out first, then the card comes up in its place: never both at once
+    const done = narr;
     narrEl.classList.remove('show');
-    setTimeout(() => { if (!narr) narrEl.hidden = true; }, 600);
+    narrHide = setTimeout(() => {
+      if (narr !== done) return; // the next paragraph started meanwhile: it keeps the bubble
+      narr = null;
+      narrEl.hidden = true;
+      markVoiced();
+      render();
+    }, 520);
   }, delay);
 }
 
@@ -90,10 +210,12 @@ function onNarration(m) {
     const els = ranges.map((r) => h('span', { class: 'w' }, r.word));
     fill(narrWordsEl, els.flatMap((el, i) => (i ? [' ', el] : [el])));
     narrWordsEl.classList.toggle('long', String(m.text).length > 420);
-    narr = { words: ranges.map((r, i) => ({ el: els[i], start: r.start })), shown: 0, base: 0, baseAt: Date.now(), until: Number(m.until) || 0, rate: Number(m.rate) || 1 };
+    narr = { text: String(m.text || ''), words: ranges.map((r, i) => ({ el: els[i], start: r.start })), shown: 0, base: 0, baseAt: Date.now(), until: Number(m.until) || 0, rate: Number(m.rate) || 1 };
+    markVoiced();
     if (narrEl.hidden) { narrEl.hidden = false; requestAnimationFrame(() => narrEl.classList.add('show')); }
     else narrEl.classList.add('show');
     if (!narrTimer) narrTimer = setInterval(narrTick, 90);
+    if (stageMode !== 'story' && stageMode !== 'lobby') render();
     log('narration', { key: m.key, para: m.para, words: ranges.length });
   } else if (m.op === 'at' && narr) {
     const char = Number(m.char) || 0;
@@ -120,41 +242,74 @@ function noteShowing() {
 
 const render = scheduler(() => {
   if (!view) return;
-  const mode = view.tv.mode;
+  const st = tvStage(view, { narrating: !!narr });
+  // the arena stays up until the show has played the fight's last moment (its victory)
+  if (st.mode !== 'fight' && show?.busy && usingArena() && arena.running) st.mode = 'fight';
+  const mode = st.mode;
+  // the show holds the rail and the party where they were, so no health bar gives a roll away
+  // before the dice land (at most 30 s behind)
+  if (frozen && Date.now() - frozenAt > 30_000) frozen = null;
+  const pv = frozen && show?.busy ? frozen : view;
+  // the card's room changes with the stage: fit it again (on the change, never per frame)
+  if (mode !== stageMode) { stageMode = mode; tvEl.dataset.stage = mode; if (!cardEl.hidden) fitCard(); }
   const scene = view.scene;
-  // A gridded map is drawn as a board with tokens; a plain map is just the background.
-  const onBoard = mode === 'map' && !!view.board;
-  const img = onBoard ? '' : mode === 'map' ? scene?.map : mode === 'scene' ? scene?.image : '';
-  const bgKey = `${mode}|${img}`;
-  if (bgKey !== lastBg) {
-    lastBg = bgKey;
-    bgEl.style.backgroundImage = img ? `url("${asset(view.assetBase, img)}")` : '';
-    bgEl.classList.toggle('map', mode === 'map');
-    tvEl.classList.toggle('map-mode', mode === 'map');
+  // the picture behind the story and the lobby (it drifts slowly; CSS does that, not a frame loop)
+  const art = mode === 'story' || mode === 'lobby' ? st.art : '';
+  if (art !== lastArt) {
+    lastArt = art;
+    artEl.style.backgroundImage = art ? `url("${asset(view.assetBase, art)}")` : '';
+    artEl.classList.toggle('has', !!art);
   }
-  boardEl.hidden = !onBoard;
-  if (onBoard) boardView.update(view.board, scene.map, view.assetBase);
+  const fight3d = mode === 'fight' && gfx !== 'flat' && arenaReady();
+  const big = mode === 'map' || (mode === 'fight' && !fight3d);
+  boardEl.hidden = !big;
+  arenaEl.hidden = !fight3d;
+  if (fight3d) { arena.sync(view); arena.start(); } else if (arena?.running) { arena.stop(); show.reset(); arena.clear(); }
+  const hint = view.veteran?.lead?.spot || null; // where the veteran is beckoning (it pulses)
+  // the way on glows: a door once the story's done, or where free roam gathers
+  const exits = [...(view.explore?.exits.flatMap((e) => e.cells) || []), ...(view.roam?.gate || [])];
+  // points of interest (roam.js): the TV marks them, but never a hidden one until someone's searched it
+  const pois = (view.board?.pois || []).filter((x) => !x.hidden || x.searched.length);
+  if (big && view.board) boardView.update(view.board, scene.map, view.assetBase, { hint, exits, pois });
+  // on the big map the card keeps off the party: it docks at whichever edge covers fewer of them
+  const low = big && view.board ? cardDock(view.board) === 'low' : false;
+  if (low !== cardLow) { cardLow = low; cardEl.classList.toggle('dock-low', low); if (!cardEl.hidden) fitCard(); }
+  miniEl.hidden = !st.minimap;
+  if (st.minimap) miniView.update(view.board, scene.map, view.assetBase, { hint, exits, pois });
+  renderCast(st);
+  preloadArt();
   titleEl.textContent = mode === 'lobby' ? view.packTitle : scene?.title || view.packTitle;
   subEl.textContent = mode === 'lobby' ? '' : scene?.subtitle || '';
 
   if (mode === 'lobby') renderLobby();
   else { fill(midEl); lastQr = ''; }
 
-  const enc = view.encounter;
+  const enc = pv.encounter;
   fill(orderEl, enc ? [
-    h('div', { class: 'tv-steps' }, h('span', { class: 'tv-round' }, enc.round ? `Round ${enc.round}` : 'Ambush'), enc.phases.map((p) => h('span', { class: p.key === enc.phase ? 'now' : '' }, p.name))),
-    enc.attacks.length ? h('div', { class: 'tv-attacks' }, enc.attacks.map((a) => h('span', { class: `atk ${a.status}` }, `${a.attacker} → ${a.target}`, h('small', null, ATTACK_STATUS[a.status] ?? ''))) ) : null,
+    h('div', { class: 'tv-round' }, enc.round ? `Round ${enc.round}` : 'Ambush!'),
+    h('ol', { class: 'tv-steps' }, enc.phases.map((p) => h('li', { class: p.key === enc.phase ? 'now' : '' }, p.name))),
+    // one row per foe: its health, and who it's swinging at this round (and how that went)
+    enc.monsters.length ? h('div', { class: 'tv-foes' }, enc.monsters.map((m) => {
+      const atk = enc.attacks.filter((x) => x.attackerId === m.id);
+      return h('div', { class: `foe${m.down ? ' down' : ''}${m.boss ? ' boss' : ''}` },
+        // a long name shortens but keeps its number ("Feral Mall P… 3"), so five of them stay apart
+        h('span', { class: 'nm', title: m.name }, ...(([, base, num]) => [h('span', { class: 'b' }, base), num ? h('span', { class: 'n' }, num) : null])(m.name.match(/^(.*?)(\s+\d+)?$/))),
+        m.down ? h('span', { class: 'ko' }, '☠ down') : healthBar({ hp: m.hp, max: m.maxHp, label: `${m.name} health` }),
+        atk.length ? h('span', { class: 'tg' }, atk.map((x) => `→ ${x.target} ${ATTACK_STATUS[x.status] ?? ''}`).join(' · ')) : null);
+    })) : null,
+    // anything else swinging this round (a crawler turned, a trap)
+    ...enc.attacks.filter((x) => !enc.monsters.some((m) => m.id === x.attackerId)).map((a) => h('div', { class: `atk ${a.status}` }, h('span', null, `${a.attacker} → ${a.target}`), h('small', null, ATTACK_STATUS[a.status] ?? ''))),
   ] : null);
 
   cards.clear();
-  fill(partyEl, view.crawlers.filter((c) => !c.absent).map((c) => {
+  fill(partyEl, pv.crawlers.filter((c) => !c.absent).map((c) => {
     const isNow = !!enc && (enc.phase === 'act' || enc.phase === 'surprise') && c.actions > 0 && !c.down;
     const el = h('div', { class: `tv-crawler${isNow ? ' now' : ''}${c.down ? ' down' : ''}` },
       portrait(view.assetBase, c.portrait, c.name),
       h('div', { class: 'info' },
         h('b', null, c.name),
         healthBar({ hp: c.hp, max: c.maxHp, label: `${c.name} health` }),
-        h('div', { class: 'meta' }, manaPips(c.mana, c.maxMana), enc ? h('span', { class: 'acts' }, '●'.repeat(c.actions)) : null, ' ', c.claimed ? '' : mode === 'lobby' ? 'not joined yet' : '', c.down ? (c.dying ? ` ☠ dying: ${c.dying}` : ' ☠') : '', c.effects.length ? ` ${c.effects.map((e) => `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}`).join(' ')}` : '')),
+        h('div', { class: 'meta' }, manaPips(c.mana, c.maxMana), enc ? h('span', { class: 'acts' }, '●'.repeat(c.actions)) : null, ' ', c.claimed ? '' : view.autopilot?.on ? '🤝 companion' : mode === 'lobby' ? 'not joined yet' : '', c.down ? (c.dying ? ` ☠ dying: ${c.dying}` : ' ☠') : '', c.effects.length ? ` ${c.effects.map((e) => `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}`).join(' ')}` : '')),
     );
     cards.set(`c:${c.id}`, el);
     return el;
@@ -162,37 +317,159 @@ const render = scheduler(() => {
   renderTimer();
   renderClock();
   renderCard();
+  renderGroup();
+  renderNow();
 });
+
+// Crawler pictures are fetched once, early, so a fight's clash card never shows an empty frame.
+const preloaded = new Set();
+function preloadArt() {
+  for (const c of view.crawlers) {
+    if (!c.art || preloaded.has(c.art)) continue;
+    preloaded.add(c.art);
+    const img = new Image();
+    img.src = asset(view.assetBase, c.art);
+    img.decode().catch(() => {}); // decoded ahead, off the frame that first shows it
+  }
+}
+
+// The party standing on the story stage: each crawler's full-body picture, breathing gently (a
+// CSS animation). Whoever the moment is about steps forward; anyone down slumps.
+let castKey = '';
+function renderCast(st) {
+  const key = st.cast.join(',');
+  if (key !== castKey) {
+    castKey = key;
+    fill(castEl, st.cast.map((id, i) => {
+      const c = view.crawlers.find((x) => x.id === id);
+      const img = h('img', { src: asset(view.assetBase, c.art), alt: '', decoding: 'async' });
+      // a wide picture (a cat, say) stands lower than a person; measured once, when it loads
+      img.addEventListener('load', () => { if (img.naturalWidth > img.naturalHeight * 0.9) img.parentElement?.classList.add('wide'); }, { once: true });
+      return h('div', { class: 'fig', 'data-id': id, style: { '--i': String(i) } }, img);
+    }));
+  }
+  const focus = new Set(st.focus);
+  for (const el of castEl.children) {
+    const c = view.crawlers.find((x) => x.id === el.dataset.id);
+    el.classList.toggle('focus', focus.has(el.dataset.id));
+    el.classList.toggle('dim', focus.size > 0 && !focus.has(el.dataset.id));
+    el.classList.toggle('down', !!c?.down);
+  }
+}
+
+// One line over the party: what the game is waiting on right now (the same words as the phones).
+let lastNow = '';
+function renderNow() {
+  const st = roomStatus(view);
+  const key = st ? `${st.icon}${st.text}${st.hot}` : '';
+  if (key === lastNow) return;
+  lastNow = key;
+  nowEl.hidden = !st;
+  if (!st) return;
+  nowEl.classList.toggle('hot', st.hot);
+  fill(nowEl, h('span', { 'aria-hidden': 'true' }, st.icon), ' ', st.text);
+}
 
 // The System's card (autopilot's story steps): what to do, the question, everyone's rolls.
 const cardEl = $('card');
 const autoEl = $('auto');
 let lastCard = '';
+let cardLow = false;
 function renderCard() {
   autoEl.hidden = !view.autopilot?.on;
   const p = view.prompt;
   // the lobby has the join code to scan: the card stays on the phones and the table there
-  const show = p && view.tv?.mode !== 'lobby';
+  const show = p && stageMode !== 'lobby';
   const key = show ? JSON.stringify(p) : '';
   if (key === lastCard) return;
   lastCard = key;
   cardEl.hidden = !show;
   if (!show) { fill(cardEl); return; }
   cardEl.classList.toggle('long', `${p.text} ${p.question || ''}`.length > 320);
+  cardEl.className = cardEl.className.replace(/\btone-\S+/g, '').trim();
+  cardEl.classList.add(`tone-${p.tone || 'system'}`);
+  const tone = toneOf(p);
+  const npc = p.tone === 'npc' ? view.table?.npc : null;
   fill(cardEl,
-    h('div', { class: 'kicker' }, '📣 The System'),
+    npc ? portrait(view.assetBase, npc.portrait, npc.name, 'portrait card-face') : null,
+    h('div', { class: 'kicker' }, `${tone.icon} ${tone.label}`),
     h('h2', null, p.title),
-    p.text ? h('p', { class: 'text' }, p.text) : null,
+    p.text && p.tone === 'recap' ? recapText(p.text) : p.text ? h('p', { class: 'text' }, p.text) : null,
     p.question ? h('p', { class: 'q' }, p.question, p.answer ? h('b', null, ` ${p.answer.map((x) => x.name).join(', ') || 'Nobody'}`) : null) : null,
+    // a chase leg's roles: who took which (once the rolls are in, the card's text says how each went)
+    p.stations && !p.stations.every((x) => x.result) ? h('div', { class: 'roles' }, p.stations.map((x) => h('div', { class: `role ${x.result || (x.crew.length ? 'taken' : 'open')}` },
+      h('b', null, x.label), x.check ? h('small', null, x.check) : null,
+      h('span', { class: 'crew' }, x.crew.length ? x.crew.map((m) => m.name).join(' & ') : p.picking ? 'open…' : 'nobody'),
+      x.result ? h('span', { class: 'res' }, x.result === 'success' ? '✓' : x.result === 'fail' ? '✗' : '∅') : null))) : null,
     p.results.length ? h('div', { class: 'results' }, p.results.map((x) => h('span', { class: x.success ? 'ok' : 'no' }, `${x.name} ${x.total} · ${x.degreeName}`))) : null,
-    p.rolling.length ? h('p', { class: 'hint' }, `🎲 Rolling: ${p.rolling.join(', ')}`) : p.continued ? h('p', { class: 'hint' }, '✓ On we go…') : h('p', { class: 'hint' }, p.question && !p.answer ? 'Answer on any phone.' : p.canContinue ? 'Tap Continue on any phone when you’re ready.' : '⏳ One moment…'));
+    p.picking ? h('p', { class: 'hint' }, '🎭 Pick your role on your phone. The companions take what’s left.') : p.rolling.length ? h('p', { class: 'hint' }, `🎲 Rolling: ${p.rolling.join(', ')}`) : p.continued ? h('p', { class: 'hint' }, '✓ On we go…') : h('p', { class: 'hint' }, p.question && !p.answer ? 'Answer on any phone.' : p.canContinue ? readyHint(p) : '⏳ One moment…'));
+  markVoiced();
+  fitCard();
+}
+window.addEventListener('resize', () => { if (!cardEl.hidden) fitCard(); });
+/** A round's recap: one line per blow, the dice behind it in a softer colour after the dash. */
+function recapText(text) {
+  return h('div', { class: 'recap' }, text.split('\n').filter((l) => l.trim()).map((l) => {
+    const [what, dice] = l.split(' — ');
+    return h('div', { class: `recap-line${/^(❤️|👾|Next:)/u.test(l) ? ' recap-after' : ''}` }, what, dice ? h('span', { class: 'dice' }, ` — ${dice}`) : null);
+  }));
+}
+/** A card too tall for its box steps its text down a size or two rather than being cut off.
+ *  Measured once when the card changes (never per frame). */
+function fitCard() {
+  cardEl.classList.remove('fit1', 'fit2', 'fit3', 'fit4');
+  // the last step lets the card grow taller rather than cut off its buttons
+  for (const step of ['fit1', 'fit2', 'fit3', 'fit4']) {
+    if (cardEl.hidden || cardEl.scrollHeight <= cardEl.clientHeight + 2) return;
+    cardEl.classList.add(step);
+  }
+}
+/** The narrator's bubble and the card share the top of the stage: while someone is being read
+ *  aloud the card steps aside (the rail still says who the table is waiting on). */
+function markVoiced() {
+  cardEl.classList.toggle('voiced', !!narr);
+}
+/** Who's ready on the card, and who it's waiting for. */
+function readyHint(p) {
+  if (!p.ready?.length) return 'Tap ✓ I’m ready on your phone when you’ve read it.';
+  return `✓ Ready: ${p.ready.join(', ')}${p.waiting?.length ? ` · waiting on ${p.waiting.join(', ')}` : ''}`;
+}
+
+// Resting as a group: the vote on everyone's phones, then the hours ticking by.
+let lastGroup = '';
+function renderGroup() {
+  const r = view.rest;
+  const ro = view.roam;
+  const key = JSON.stringify([r?.vote, r?.resting, ro]);
+  if (key === lastGroup) return;
+  lastGroup = key;
+  const v = r?.vote;
+  const z = r?.resting;
+  groupEl.hidden = !v && !z && !ro;
+  if (ro && !z && !v) {
+    // free roam (roam.js): everyone on their own; where to meet, and who's ready to move on
+    fill(groupEl, h('div', { class: 'kicker' }, `🧭 ${ro.title || 'Free roam'}`),
+      ro.text ? h('b', null, ro.text) : null,
+      h('small', null, ro.label ? `Look around on your own, then meet at ${ro.label} (it glows).` : 'Look around on your own. 🔍 marks something worth a look.'),
+      ro.leave.length ? h('div', { class: 'votes' }, ro.leave.map((x) => h('span', { class: 'yes' }, `✓ ${x.name}`)), h('span', null, 'ready to move on: the rest have a moment to finish up')) : null);
+  } else if (z) {
+    fill(groupEl, h('div', { class: 'kicker' }, '😴 Resting'), h('b', null, `${z.label}: hour ${Math.min(z.done + 1, z.hours)} of ${z.hours}`),
+      h('div', { class: 'tv-rest-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(z.hours), 'aria-valuenow': String(z.done) }, h('span', { style: { width: `${Math.round((z.done / z.hours) * 100)}%` } })),
+      h('small', null, 'Zzz… every hour comes off the floor clock.'));
+  } else if (v) {
+    fill(groupEl, h('div', { class: 'kicker' }, v.status === 'gm' ? '😴 Everyone said yes' : '😴 Rest vote'),
+      h('b', null, `${v.byName} wants a ${v.label} (${v.hours} h)`),
+      h('div', { class: 'votes' }, v.votes.map((x) => h('span', { class: x.yes ? 'yes' : '' }, `${x.yes ? '✓' : '…'} ${x.name}`))),
+      h('small', null, v.status === 'gm' ? 'Waiting for the GM to decide…' : 'Vote on your phone. Everyone has to say yes.'));
+  } else fill(groupEl);
 }
 
 const ATTACK_STATUS = { declared: '…', evading: '🎲', evaded: '🛡️', hit: '💥', rolling: '💥', done: '💥' };
 
 function renderClock() {
   const c = view?.clock;
-  if (!c || c.hoursLeft === null || c.hoursLeft === undefined) { clockEl.hidden = true; return; }
+  // a race against the floor's collapse has its own countdown on screen: one clock, not two
+  if (!c || c.hoursLeft === null || c.hoursLeft === undefined || view.timer?.race) { clockEl.hidden = true; return; }
   clockEl.hidden = false;
   const day = c.dayHours || 24;
   const d = Math.floor(c.hoursLeft / day);
@@ -200,15 +477,16 @@ function renderClock() {
 }
 
 function renderLobby() {
-  const url = MODE === 'party' && view.joinUrl ? view.joinUrl : '';
+  const url = MODE !== 'demo' && view.joinUrl ? view.joinUrl : '';
   if (url && url === lastQr && midEl.firstChild) { updateJoined(); return; }
   lastQr = url;
   fill(midEl, h('div', { class: 'lobby' },
     url ? h('div', { class: 'qr' }, qrSvg(url)) : h('div', { class: 'qr', style: { color: '#111', textAlign: 'center', fontSize: '1.4vw' } }, 'Sample mode', h('br'), 'Open play.html in another tab of this browser'),
     h('div', null,
       h('h2', null, 'Join the crawl'),
-      h('p', { class: 'steps' }, '1. Get on the Wi-Fi. 2. Scan the code. 3. Pick your crawler.'),
-      url ? h('p', { class: 'url' }, url) : null,
+      h('p', { class: 'steps' }, view.joinAnywhere ? '1. Scan the code (any network works). 2. Pick your crawler.' : '1. Get on the Wi-Fi. 2. Scan the code. 3. Pick your crawler.'),
+      // through the tunnel the link carries tonight's key: the QR code is enough, no need to spell it out
+      url && !view.joinAnywhere ? h('p', { class: 'url' }, url) : null,
       h('div', { class: 'joined', id: 'joined' }),
     ),
   ));
@@ -226,9 +504,16 @@ function renderTimer() {
   const t = view?.timer;
   timerEl.hidden = !t;
   if (!t) { clearInterval(timerIv); timerIv = null; return; }
-  const paint = () => fill(timerEl, h('small', null, t.label), countdown(t.endsAt));
-  paint();
-  if (!timerIv) timerIv = setInterval(() => (view?.timer ? fill(timerEl, h('small', null, view.timer.label), countdown(view.timer.endsAt)) : renderTimer()), 1000);
+  timerEl.classList.toggle('race', !!t.race);
+  paintTimer();
+  if (!timerIv) timerIv = setInterval(() => (view?.timer ? paintTimer() : renderTimer()), 1000);
+}
+// once a race has run out, the TV says what that means ("The floor is collapsing!") instead of 0:00
+function paintTimer() {
+  const t = view.timer;
+  const out = t.race && t.endsAt <= Date.now();
+  timerEl.classList.toggle('out', out);
+  fill(timerEl, h('small', null, out ? '' : t.label), out ? t.done : countdown(t.endsAt));
 }
 
 function shake(targetId) {
@@ -245,7 +530,6 @@ $('startBtn').addEventListener('click', async () => {
   keepAwake();
   try { await document.documentElement.requestFullscreen?.(); } catch { /* not allowed: fine */ }
 });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && startEl.hidden) keepAwake(); });
 
 createGamepadMenuNav({
   getItems: () => (startEl.hidden ? [] : [$('startBtn')]),

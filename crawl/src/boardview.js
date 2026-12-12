@@ -7,7 +7,7 @@
 // or click, never while idle.
 
 import { asset } from './ui.js';
-import { cellAt, center, distance } from './board.js';
+import { cellAt, center, cellKey, neighbors } from './board.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 let uid = 0;
@@ -35,8 +35,12 @@ export function createBoardView(container, opts = {}) {
   const img = el('image', { x: 0, y: 0, width: 1920, height: 1080, preserveAspectRatio: 'none' }, svg);
   const marks = el('path', { class: 'board-reach' }, svg);
   const target = el('path', { class: 'board-target' }, svg);
+  const hint = el('path', { class: 'board-hint' }, svg); // where the veteran is beckoning
+  const exits = el('path', { class: 'board-exit' }, svg); // the way on, once the party is free to explore
+  const spots = el('g', { class: 'board-pois' }, svg); // points of interest (roam.js)
   const ghosts = el('g', { class: 'board-ghosts' }, svg);
   const layer = el('g', { class: 'board-tokens' }, svg);
+  const fxLayer = el('g', { class: 'board-fx', 'aria-hidden': 'true' }, svg); // a chase's hazards and call-outs
   container.append(svg);
 
   const tokens = new Map(); // id -> { g, key, data }
@@ -86,7 +90,7 @@ export function createBoardView(container, opts = {}) {
     rec.name.setAttribute('font-size', (grid.r * 0.36).toFixed(1));
     const color = t.kind === 'crawler' ? CRAWLER_COLORS[(t.color ?? 0) % CRAWLER_COLORS.length] : t.boss ? '#ffd23f' : t.kind === 'npc' ? '#9fe870' : '#ff4d3d';
     rec.ring.style.setProperty('--tok', color);
-    rec.g.setAttribute('class', `tok ${t.kind}${t.down ? ' down' : ''}${t.boss ? ' boss' : ''}${t.id === selected ? ' selected' : ''}${opts.mine === t.crawlerId && t.crawlerId ? ' mine' : ''}`);
+    rec.g.setAttribute('class', `tok ${t.kind}${t.down ? ' down' : ''}${t.boss ? ' boss' : ''}${t.id === selected ? ' selected' : ''}${opts.mine === t.crawlerId && t.crawlerId ? ' mine' : ''}${opts.picked === t.id ? ' picked' : ''}`);
     rec.g.style.transform = `translate(${t.x}px, ${t.y}px)`;
   }
 
@@ -94,7 +98,9 @@ export function createBoardView(container, opts = {}) {
    * @param {object|null} b view.board
    * @param {string} mapUrl the scene's map path
    * @param {string} base asset base
-   * @param {{ reach?: { from: {col,row}, steps: number }, focus?: {x,y}, span?: number, mine?: string, target?: {col,row}|null }} extra
+   * @param {{ reach?: { from: {col,row}, steps: number }, focus?: {x,y}, span?: number, mine?: string, target?: {col,row}|null, hint?: {col,row}|null,
+   *   pois?: { id, x, y, icon, label, open, near? }[], picked?: string|null }} extra  pois: the points of interest to mark (near: yours
+   *   to search now); picked: a token ringed as the one you're about to attack
    */
   function update(b, mapUrl, base, extra = {}) {
     board = b;
@@ -102,6 +108,7 @@ export function createBoardView(container, opts = {}) {
     svg.style.display = '';
     const { grid } = b;
     opts.mine = extra.mine ?? opts.mine;
+    opts.picked = extra.picked ?? null;
     const size = `${grid.width}x${grid.height}`;
     if (size !== lastSize) {
       lastSize = size;
@@ -119,18 +126,37 @@ export function createBoardView(container, opts = {}) {
     }
     if (svg.getAttribute('viewBox') !== vb) svg.setAttribute('viewBox', vb);
 
-    // cells a crawler can reach with one Move (straight-line steps; the GM rules on walls)
+    // cells a crawler can reach with one Move: steps over floor, around the map's rock and walls
     let reach = '';
     if (extra.reach) {
-      for (let row = 0; row < grid.rows; row += 1) {
-        for (let col = 0; col < grid.cols; col += 1) {
-          const dd = distance(grid, extra.reach.from, { col, row });
-          if (dd > 0 && dd <= extra.reach.steps) reach += hexPath(grid, { col, row });
+      const seen = new Set([cellKey(extra.reach.from)]);
+      let ring = [extra.reach.from];
+      for (let n = 0; n < extra.reach.steps && ring.length; n += 1) {
+        const next = [];
+        for (const c of ring) for (const nb of neighbors(grid, c)) {
+          if (seen.has(cellKey(nb))) continue;
+          seen.add(cellKey(nb));
+          next.push(nb);
+          reach += hexPath(grid, nb);
         }
+        ring = next;
       }
     }
     marks.setAttribute('d', reach);
     target.setAttribute('d', extra.target ? hexPath(grid, extra.target, 0.96) : '');
+    hint.setAttribute('d', extra.hint ? hexPath(grid, extra.hint, 0.9) : '');
+    exits.setAttribute('d', (extra.exits || []).map((c) => hexPath(grid, c, 0.94)).join(''));
+    // points of interest: a marker each (a handful; redrawn only when a view arrives)
+    spots.replaceChildren();
+    for (const p of extra.pois || []) {
+      const g = el('g', { class: `poi${p.open ? ' open' : ' done'}${p.near ? ' near' : ''}`, 'data-poi': p.id }, spots);
+      const r = grid.r * 0.55;
+      el('circle', { cx: p.x, cy: p.y, r, class: 'poi-ring' }, g);
+      const ico = el('text', { x: p.x, y: p.y, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': (r * 1.1).toFixed(1), class: 'poi-ico' }, g);
+      ico.textContent = p.open ? p.icon || '🔍' : '✓';
+      const lab = el('text', { x: p.x, y: p.y - r * 1.35, 'text-anchor': 'middle', 'font-size': (r * 0.62).toFixed(1), class: 'poi-label' }, g);
+      lab.textContent = p.label;
+    }
 
     const seen = new Set();
     for (const t of b.tokens) {
@@ -232,5 +258,26 @@ export function createBoardView(container, opts = {}) {
     });
   }
 
-  return { svg, update, select };
+  // A moment on the map (a chase's hazard, a runner's Ground): a few emoji at map points that play a
+  // CSS animation and are gone in a couple of seconds. Called on an fx, never per frame.
+  const LOOKS = { junk: ['🔩', '🥫', '🗑️', '⚙️'], blast: ['💥'], fire: ['🔥'], torch: ['🔥'], dust: ['💨'] };
+  function burst(points, kind, text = null, tone = '') {
+    if (!board) return;
+    const r = board.grid.r;
+    for (const [n, p] of points.entries()) {
+      const g = el('g', { transform: `translate(${p.x.toFixed(1)},${p.y.toFixed(1)})` }, fxLayer);
+      const looks = LOOKS[kind] || [''];
+      const bits = text !== null ? [text] : kind === 'junk' ? looks : [looks[n % looks.length]];
+      bits.forEach((b, k) => {
+        const e = el('text', { class: `fx-${text !== null ? 'mark' : kind} ${tone}`, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': (r * (text !== null ? 0.9 : kind === 'blast' ? 2.2 : 1.1)).toFixed(1) }, g);
+        e.style.setProperty('--dx', `${(Math.cos((k / bits.length) * 6.283 + n) * r * 1.6).toFixed(0)}px`);
+        e.style.setProperty('--dy', `${(Math.sin((k / bits.length) * 6.283 + n) * r * 1.6).toFixed(0)}px`);
+        e.style.animationDelay = `${(n * 90) % 600}ms`;
+        e.textContent = b;
+      });
+      setTimeout(() => g.remove(), 2600);
+    }
+  }
+
+  return { svg, update, select, burst };
 }

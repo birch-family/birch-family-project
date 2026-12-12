@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { validatePack, indexPack } from '../src/pack.js';
 import { createGame, reduce, damagePreview } from '../src/state.js';
 import { publicView } from '../src/view.js';
-import { center } from '../src/board.js';
+import { center, gridOf, neighbors, distance } from '../src/board.js';
+import { beside } from './close-quarters.js';
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
@@ -107,6 +108,7 @@ test('a player attack: roll vs the mob’s Evade, the GM announces, an amazing h
   let fx;
   ({ state: s } = run(s, { type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins-cart' }));
   const [cart] = monstersOf(s, 'cart');
+  s = beside(s, idx, cart, 'rosa'); // close enough to swing (range.test.js covers walking up)
   // attacks wait for the crawlers' step
   assert.match(reduce(s, idx, { type: 'submit', crawlerId: 'rosa', action: { kind: 'attack', attack: 0, targetId: cart }, by: 'p1' }).error, /Crawlers act/);
   ({ state: s } = run(s, { type: 'phase-set', phase: 'act' }, { type: 'submit', crawlerId: 'rosa', action: { kind: 'attack', attack: 0, targetId: cart }, by: 'p1' }));
@@ -153,6 +155,7 @@ test('a failed attack stays open so a friend can Intervene, then the GM announce
   let fx;
   ({ state: s } = run(s, { type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'claim', crawlerId: 'theo', by: 'p2' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins-cart' }, { type: 'phase-set', phase: 'act' }));
   const [cart] = monstersOf(s, 'cart');
+  s = beside(s, idx, cart, 'rosa');
   ({ state: s } = run(s, { type: 'submit', crawlerId: 'rosa', action: { kind: 'attack', attack: 0, targetId: cart }, by: 'p1' }));
   ({ state: s } = run(s, { type: 'resolve-queue', queueId: s.queue[0].id }));
   const r = s.rolls[0];
@@ -179,6 +182,7 @@ test('a failed attack with no one intervening is a miss once the GM closes it', 
   let fx;
   ({ state: s } = run(s, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins-cart' }, { type: 'phase-set', phase: 'act' }));
   const [cart] = monstersOf(s, 'cart');
+  s = beside(s, idx, cart, 'rosa');
   ({ state: s } = run(s, { type: 'submit', crawlerId: 'rosa', action: { kind: 'attack', attack: 0, targetId: cart } }));
   ({ state: s } = run(s, { type: 'resolve-queue', queueId: s.queue[0].id }));
   const r = s.rolls[0];
@@ -209,6 +213,7 @@ test('mob attacks are Evade checks by the crawler; a failed Evade gets hit by GM
   let s = createGame(pack);
   ({ state: s } = run(s, { type: 'claim', crawlerId: 'theo', by: 'p1' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins-cart' }));
   const [cart] = monstersOf(s, 'cart');
+  s = beside(s, idx, cart, 'theo');
   ({ state: s } = run(s, { type: 'declare', attackerId: cart, attack: 0, targetId: 'c:theo' }, { type: 'phase-next' }));
   const inc = s.encounter.attacks[0];
   assert.equal(inc.difficulty, 13);
@@ -240,6 +245,7 @@ test('a great Evade gives Advantage on the next attack against that mob, used up
   let s = createGame(pack);
   ({ state: s } = run(s, { type: 'claim', crawlerId: 'theo', by: 'p1' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins-cart' }));
   const [cart] = monstersOf(s, 'cart');
+  s = beside(s, idx, cart, 'theo');
   ({ state: s } = run(s, { type: 'declare', attackerId: cart, attack: 0, targetId: 'c:theo' }));
   ({ state: s } = run(s, { type: 'evade', incomingId: s.encounter.attacks[0].id, by: 'p1' }));
   ({ state: s } = run(s, { type: 'roll-result', rollId: s.rolls[0].id, values: [20], by: 'p1' }, { type: 'announce-roll', rollId: s.rolls[0].id }));
@@ -272,6 +278,7 @@ test('a mob with Disadvantage gives a free Evade; failing it allows a paid secon
   let s = createGame(pack);
   ({ state: s } = run(s, { type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }));
   const [g1] = monstersOf(s, 'pretzel-goblin');
+  s = beside(s, idx, g1, 'rosa');
   ({ state: s } = run(s, { type: 'declare', attackerId: g1, attack: 0, targetId: 'c:rosa', adv: 'dis' }));
   const inc = s.encounter.attacks[0];
   assert.equal(inc.difficulty, 6, '11 − 5');
@@ -342,6 +349,34 @@ test('loot boxes wait on the phone until the player opens them', () => {
   assert.ok(reduce(s, idx, { type: 'open-loot', crawlerId: 'theo', pendingId: box.id, by: 'p1' }).error, 'can’t open twice');
 });
 
+test('loot boxes only open in a saferoom, when the pack marks one', () => {
+  // a pack with a saferoom: the second scene. The game starts in the first, out in the open.
+  const p2 = structuredClone(pack);
+  p2.scenes[1].saferoom = true;
+  assert.deepEqual(validatePack(p2).errors, []);
+  const idx2 = indexPack(p2);
+  const go = (st, a) => reduce(st, idx2, a, 1000);
+  let s = createGame(p2);
+  s = go(s, { type: 'claim', crawlerId: 'theo', by: 'p1' }).state;
+  s = go(s, { type: 'give-loot', crawlerId: 'theo', lootBoxId: 'gold-boss' }).state;
+  const box = s.crawlers.theo.pendingLoot[0];
+  assert.equal(publicView(s, idx2, p2).lootOpens, false, 'the phone shows it locked');
+  const no = go(s, { type: 'open-loot', crawlerId: 'theo', pendingId: box.id, by: 'p1' });
+  assert.match(no.error, /saferoom/);
+  // the GM can still bend the rule
+  assert.equal(go(s, { type: 'open-loot', crawlerId: 'theo', pendingId: box.id, by: 'gm' }).error, undefined);
+  // in the saferoom it opens
+  s = go(s, { type: 'set-scene', sceneId: p2.scenes[1].id }).state;
+  assert.equal(s.sceneId, p2.scenes[1].id);
+  assert.equal(publicView(s, idx2, p2).lootOpens, true);
+  const yes = go(s, { type: 'open-loot', crawlerId: 'theo', pendingId: box.id, by: 'p1' });
+  assert.equal(yes.error, undefined);
+  assert.equal(yes.state.crawlers.theo.pendingLoot.length, 0);
+  // a pack that marks no saferoom opens boxes anywhere (the demo above), and the flag must be true/false
+  p2.scenes[0].saferoom = 'yes';
+  assert.ok(validatePack(p2).errors.some((e) => /saferoom is true or false/.test(e)));
+});
+
 test('using an item can consume it', () => {
   let s = createGame(pack);
   ({ state: s } = run(s, { type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'submit', crawlerId: 'rosa', action: { kind: 'item', itemId: 'smoothie' }, by: 'p1' }));
@@ -366,7 +401,7 @@ test('achievements go to every crawler picked', () => {
   assert.deepEqual(fx[0].names, ['Rosa Vega', 'Big Lou']);
 });
 
-test('the public view hides GM notes, read-aloud text and monster numbers', () => {
+test('the public view hides GM notes and read-aloud text, and shows a monster’s health and Evade', () => {
   let s = createGame(pack);
   ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins-cart' }, { type: 'table', mode: 'npc', npcId: 'gary', line: 'Hi!' }));
   const view = publicView(s, idx, pack);
@@ -375,19 +410,22 @@ test('the public view hides GM notes, read-aloud text and monster numbers', () =
   assert.ok(!text.includes('Cowards'), 'monster GM notes stay private');
   assert.ok(!text.includes('shortcut through the kitchens'), 'NPC GM notes stay private');
   assert.ok(!text.includes('Plastic trays'), 'read-aloud text stays with the GM');
-  assert.ok(!text.includes('"difficulty"'), 'monster attack numbers stay private');
-  assert.ok(!text.includes('"evade":11'), 'monster Evade scores stay private');
+  assert.ok(!text.includes('"difficulty"'), 'the GM’s own fields stay private (a roll’s number goes out as "need")');
   const goblin = view.encounter.monsters[0];
+  const live = s.encounter.monsters[goblin.id];
   assert.equal(goblin.hpPct, 1);
-  assert.equal(goblin.hp, undefined);
+  assert.deepEqual([goblin.hp, goblin.maxHp], [live.hp, live.maxHp], 'health in numbers, like a crawler’s');
+  assert.equal(goblin.evade, idx.monsters.get(live.monsterId).evade, 'the number to hit it');
   assert.equal(view.crawlers[0].attacks[0].toHit, '1d20+5');
   assert.equal(view.table.npc.name, 'Gary the Hot Dog');
 });
 
-test('a per-crawler fight scales with who is playing tonight', () => {
+test('a per-crawler fight scales with the party: everyone not sitting out, phone or not', () => {
   let { state } = run(createGame(pack), { type: 'claim', crawlerId: 'rosa', by: 'phone-a' }, { type: 'claim', crawlerId: 'lou', by: 'phone-b' });
   ({ state } = run(state, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'pigeons' }));
-  assert.equal(Object.keys(state.encounter.monsters).length, 3, 'two players: one pigeon each plus one');
+  assert.equal(Object.keys(state.encounter.monsters).length, 5, 'two players and two companions: one pigeon each plus one');
+  ({ state } = run(createGame(pack), { type: 'absent', crawlerId: 'theo', absent: true }, { type: 'absent', crawlerId: 'wren', absent: true }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'pigeons' }));
+  assert.equal(Object.keys(state.encounter.monsters).length, 3, 'two sitting out: sized for the other two');
   ({ state } = run(createGame(pack), { type: 'encounter-start', sceneId: 'food-court', encounterId: 'pigeons' }));
   assert.equal(Object.keys(state.encounter.monsters).length, 5, 'nobody joined yet: sized for all four');
 });
@@ -477,10 +515,10 @@ test('battle map: exploring, a phone asks to move and the GM accepts or declines
   assert.deepEqual(s.proposals, {}, 'a new scene drops old requests');
 });
 
-test('battle map: once phones have joined, only the crawlers being played get placed', () => {
+test('battle map: the whole party gets placed, companions too, but not anyone sitting out', () => {
   let s = createGame(pack);
-  ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'claim', crawlerId: 'theo', by: 'p1' }, { type: 'place-party' }));
-  assert.deepEqual(Object.keys(s.board['food-court']), ['c:theo']);
+  ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'claim', crawlerId: 'theo', by: 'p1' }, { type: 'absent', crawlerId: 'lou', absent: true }, { type: 'place-party' }));
+  assert.deepEqual(Object.keys(s.board['food-court']).sort(), ['c:rosa', 'c:theo', 'c:wren']);
   ({ state: s } = run(s, { type: 'move-token', tokenId: 'c:lou', col: 4, row: 4 }));
   assert.ok(s.board['food-court']['c:lou'], 'the GM can still put anyone on the map');
 });
@@ -488,18 +526,28 @@ test('battle map: once phones have joined, only the crawlers being played get pl
 test('battle map: in a fight a phone moves straight away, unless the GM wants to approve every move', () => {
   let s = createGame(pack);
   ({ state: s } = run(s, { type: 'set-scene', sceneId: 'food-court' }, { type: 'claim', crawlerId: 'rosa', by: 'p1' }, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }));
-  ({ state: s } = run(s, { type: 'move-token', tokenId: 'c:rosa', col: 4, row: 4, by: 'p1' }));
-  assert.deepEqual(s.board['food-court']['c:rosa'], { col: 4, row: 4 });
-  ({ state: s } = run(s, { type: 'move-approval', value: 'always' }, { type: 'move-token', tokenId: 'c:rosa', col: 5, row: 4, by: 'p1' }));
-  assert.deepEqual(s.board['food-court']['c:rosa'], { col: 4, row: 4 });
-  assert.deepEqual(s.proposals.rosa, { col: 5, row: 4, sceneId: 'food-court' });
+  // the book: a Move Action, in the crawlers' step, as far as Move + Step (30 ft), costing an action
+  const g = gridOf(idx.scenes.get('food-court'));
+  const at = s.board['food-court']['c:rosa'];
+  const free = (c) => !Object.values(s.board['food-court']).some((x) => x.col === c.col && x.row === c.row);
+  const next = neighbors(g, at).find(free);
+  assert.match(reduce(s, idx, { type: 'move-token', tokenId: 'c:rosa', ...next, by: 'p1' }).error, /Moving happens in/, 'not while the mobs declare');
+  ({ state: s } = run(s, { type: 'phase-set', phase: 'act' }, { type: 'move-token', tokenId: 'c:rosa', ...next, by: 'p1' }));
+  assert.deepEqual(s.board['food-court']['c:rosa'], next);
+  assert.equal(s.crawlers.rosa.actions, 1, 'a Move costs an action');
+  const far = [...Array(g.rows).keys()].flatMap((row) => [...Array(g.cols).keys()].map((col) => ({ col, row }))).find((c) => distance(g, next, c) * g.feet > 30 && free(c));
+  assert.match(reduce(s, idx, { type: 'move-token', tokenId: 'c:rosa', ...far, by: 'p1' }).error, /Too far/);
+  const again = neighbors(g, next).find((c) => free(c) && !(c.col === at.col && c.row === at.row));
+  ({ state: s } = run(s, { type: 'move-approval', value: 'always' }, { type: 'move-token', tokenId: 'c:rosa', ...again, by: 'p1' }));
+  assert.deepEqual(s.board['food-court']['c:rosa'], next);
+  assert.deepEqual(s.proposals.rosa, { ...again, sceneId: 'food-court' });
   assert.match(reduce(s, idx, { type: 'accept-move', crawlerId: 'rosa', by: 'p1' }).error, /GM-only/);
 });
 
 test('battle map: scenes that name the same board share token positions', () => {
   const p2 = structuredClone(pack);
   const fc = p2.scenes.find((x) => x.id === 'food-court');
-  p2.scenes.push({ ...structuredClone(fc), id: 'food-court-later', title: 'Later', encounters: [], beats: [] });
+  p2.scenes.push({ ...structuredClone(fc), id: 'food-court-later', title: 'Later', encounters: [], beats: [], secrets: [] });
   fc.grid.board = 'court';
   p2.scenes.at(-1).grid.board = 'court';
   const i2 = indexPack(p2);
@@ -535,4 +583,44 @@ test('an achievement can carry its reward: AI Favor and a loot box', () => {
   assert.equal(r2.state.crawlers.rosa.pendingLoot.length, 0);
   p.achievements[1].lootBoxId = 'nope';
   assert.ok(validatePack(p).errors.some((e) => e.includes('unknown loot box "nope"')));
+});
+
+test('a round-limited effect lasts through the next round, then wears off; the fight ending clears it too', () => {
+  let s = createGame(pack);
+  ({ state: s } = run(s, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }));
+  ({ state: s } = run(s, { type: 'effect-add', targetId: 'c:rosa', name: 'Marked', kind: 'debuff', rounds: 1 }));
+  const has = () => s.crawlers.rosa.effects.some((x) => x.name === 'Marked');
+  const toCleanup = () => { while (s.encounter.phase !== 'cleanup') ({ state: s } = run(s, { type: 'phase-next' })); };
+  toCleanup();
+  assert.ok(has(), 'still on after the round it was given');
+  ({ state: s } = run(s, { type: 'phase-next' }));
+  assert.equal(s.encounter.round, 2);
+  assert.ok(has(), 'on for the next round’s declare');
+  toCleanup();
+  assert.ok(!has(), 'gone after the next round');
+  assert.ok(s.log.some((l) => /Marked wore off/.test(l.text)));
+  // a longer one is cleared when the fight ends
+  ({ state: s } = run(s, { type: 'effect-add', targetId: 'c:rosa', name: 'Marked', kind: 'debuff', rounds: 5 }));
+  ({ state: s } = run(s, { type: 'encounter-end' }));
+  assert.ok(!has());
+});
+
+test('numbered mobs use the short name when the pack gives one', () => {
+  const p2 = JSON.parse(JSON.stringify(pack));
+  const gob = p2.monsters.find((m) => /goblin/i.test(m.name));
+  gob.short = 'Goblin';
+  const idx2 = indexPack(p2);
+  const s = reduce(createGame(p2), idx2, { type: 'encounter-start', sceneId: 'food-court', encounterId: 'goblins' }, 1).state;
+  assert.deepEqual(Object.values(s.encounter.monsters).map((m) => m.name), ['Goblin 1', 'Goblin 2', 'Goblin 3']);
+});
+
+test('moving to another scene takes the last scene’s NPC off the table (a fight or idle stays)', () => {
+  const [a, b] = pack.scenes;
+  const npc = pack.npcs[0];
+  let { state: s } = run(createGame(pack), { type: 'set-scene', sceneId: a.id }, { type: 'table', mode: 'npc', npcId: npc.id, line: 'Hi' });
+  assert.equal(s.table.mode, 'npc');
+  ({ state: s } = run(s, { type: 'set-scene', sceneId: b.id }));
+  assert.deepEqual(s.table, { mode: 'idle', npcId: null, line: '' });
+  ({ state: s } = run(s, { type: 'table', mode: 'encounter' }, { type: 'set-scene', sceneId: a.id }));
+  assert.equal(s.table.mode, 'encounter');
 });
