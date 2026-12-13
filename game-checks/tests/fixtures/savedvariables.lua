@@ -49,6 +49,7 @@ WarlockSixtyDB = {
 		["features"] = "checklist on, revive on (2 picks)",
 		["gamepad"] = "1",
 		["iface"] = 16001,
+		["spellbook"] = "GetSpellTabInfo: 2 spells",
 		["toc"] = 16001,
 	},
 	["opt"] = {

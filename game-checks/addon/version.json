@@ -14,7 +14,7 @@
     {
       "path": "addon/WarlockSixty/JB.lua",
       "to": "addon",
-      "sha256": "77be93ec2b269316857f60d01d51dd70205558653c3f4358190e0e34194a4848"
+      "sha256": "9565bcb560144a5d03928c5693b4ea82b8d841ac870cc4b542f4637809b6976b"
     },
     {
       "path": "addon/WarlockSixty/Bindings.xml",

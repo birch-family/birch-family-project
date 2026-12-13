@@ -169,6 +169,7 @@ export function diagnosticsText({ game, upload, latest, now }) {
     `Game build: ${d.build || '?'} (interface ${d.iface || '?'}, addon TOC ${d.toc || '?'})`,
     `Addon features: ${d.features || 'unknown'}`,
     `Gamepad mode: ${{ 1: 'on', 0: 'off' }[d.gamepad] || 'unknown'}`,
+    `Spellbook reader: ${d.spellbook || 'not opened yet'}`,
     `Deck sync script: ${(upload && upload.dv) || '?'}`,
     `Last upload: ${upload && upload.up ? new Date(upload.up).toISOString() : 'never'}`,
     `Character: ${game ? game.name : 'none'}, last saved ${game && game.updated ? new Date(game.updated * 1000).toISOString() : 'never'}`,

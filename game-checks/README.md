@@ -86,8 +86,11 @@ Clicking it opens the menu:
   checklist page warns you about it.
 - **Revive helper** (on/off) and your **revive picks**. Add up to 6 picks in any of these ways:
   - drag a spell from your spellbook, or an item from your bags, onto the drop box or the JB button;
-  - use **Spellbook...** or **Bags...** to choose from icons (Bags lists only items with a *Use:*
-    effect).
+  - use **Spellbook...** or **Bags...** to choose from icons. The picker opens to the left of
+    the menu. Bags lists everything you carry: items with a *Use:* effect come first, and the rest are
+    greyed out. A greyed item can still be picked; the revive button drops it after one press.
+    Spellbook reads both the newer and older WoW spellbook APIs, and Diagnostics shows which one
+    worked.
 
   **Try it now** shows the revive button without dying. Picks are saved per character.
 - Other commands: `/w60 menu` opens or closes the menu, `/w60 revive` runs a test.
