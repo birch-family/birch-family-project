@@ -30,6 +30,10 @@ export function createSim(world, seed = 1, players = 1) {
     time: 0,
     infiniteFuel: false,
     q: 0,
+    // Online party: set to [] to collect this device's own breaks (flat: index, vx, vy, vz, ...),
+    // which are sent to the other players; theirs come back through applyRemoteBreak.
+    breakLog: null,
+    quiet: false, // applying another player's break: no points, stats or smash events here
   };
   // single-player code (and the tests) can keep saying sim.car
   Object.defineProperty(sim, 'car', { get: () => sim.cars[0] });
@@ -48,10 +52,33 @@ export function createCar(spawn, id = 0) {
   };
 }
 
-/** Where player `i` starts: player 2 a lane over from player 1. */
+/** Where player `i` starts: player 2 a lane over from player 1, then rows further back. */
 export function spawnFor(world, i) {
   const s = world.spawn;
-  return i === 0 ? s : { x: s.x + 2 * LANE, z: s.z, yaw: s.yaw };
+  if (i === 0) return s;
+  return { x: s.x + (i % 2) * 2 * LANE, z: s.z - Math.floor(i / 2) * 9, yaw: s.yaw };
+}
+
+/**
+ * Another player's car in an online party: drawn, bumped into and dodged by traffic, but moved
+ * by the network (its own device simulates it), never by this sim.
+ */
+export function addRemoteCar(sim) {
+  const c = createCar(spawnFor(sim.world, sim.cars.length), sim.cars.length);
+  c.remote = true;
+  sim.cars.push(c);
+  return c;
+}
+
+/** Apply a break another player's device made (block index + how fast it flew off). */
+export function applyRemoteBreak(sim, index, vx, vy, vz) {
+  const b = sim.world.blocks[index];
+  if (!b || !b.alive) return false;
+  sim.quiet = true;
+  sim.actor = -1;
+  breakBlock(sim, b, vx, vy, vz);
+  sim.quiet = false;
+  return true;
 }
 
 /** 1 or 2 players. New cars start at their spawn; scores of remaining players are kept. */
@@ -61,8 +88,9 @@ export function setPlayers(sim, n) {
 }
 
 export function resetCar(sim, i = 0) {
-  const score = sim.cars[i].score;
-  Object.assign(sim.cars[i], createCar(spawnFor(sim.world, i), i), { score });
+  const { score, slot } = sim.cars[i];
+  // in an online party a car starts at its own place in the line-up (its slot)
+  Object.assign(sim.cars[i], createCar(spawnFor(sim.world, slot ?? i), i), { score, slot });
 }
 
 /** Put the car back on its wheels where it is (or at spawn if it's stuck out of bounds). */
@@ -102,6 +130,7 @@ export function step(sim, inputs, dt = T.dt) {
   sim.time += dt;
   const list = Array.isArray(inputs) ? inputs : [inputs];
   for (const c of sim.cars) {
+    if (c.remote) continue;
     sim.actor = c.id;
     stepCar(sim, c, list[c.id] || NO_INPUT, dt);
   }
@@ -114,24 +143,32 @@ export function step(sim, inputs, dt = T.dt) {
 }
 const NO_INPUT = {};
 
-// The two Roadsters bump off each other (nobody gets hurt: they're invincible).
+// Roadsters bump off each other (nobody gets hurt: they're invincible). A remote car is moved by
+// its own device, so only the local car takes the push (the other device does the same).
 function collidePlayers(sim) {
-  const [a, b] = sim.cars;
+  const cars = sim.cars;
+  for (let i = 0; i < cars.length; i++) {
+    for (let k = i + 1; k < cars.length; k++) bumpCars(sim, cars[i], cars[k]);
+  }
+}
+function bumpCars(sim, a, b) {
+  if (a.remote && b.remote) return;
   if (Math.abs(a.y - b.y) > T.carHeight) return;
   let nx = b.x - a.x, nz = b.z - a.z;
   const d = Math.hypot(nx, nz);
   const minD = 2 * T.carRadius + 0.6;
   if (d >= minD || d < 1e-6) return;
   nx /= d; nz /= d;
-  const pen = (minD - d) / 2;
-  a.x -= nx * pen; a.z -= nz * pen;
-  b.x += nx * pen; b.z += nz * pen;
+  const share = a.remote || b.remote ? 1 : 0.5; // one local car takes the whole push
+  const pen = (minD - d) * share;
+  if (!a.remote) { a.x -= nx * pen; a.z -= nz * pen; }
+  if (!b.remote) { b.x += nx * pen; b.z += nz * pen; }
   const closing = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
   if (closing <= 0) return;
-  const j = closing * (1 + 0.4) / 2;
-  a.vx -= j * nx; a.vz -= j * nz;
-  b.vx += j * nx; b.vz += j * nz;
-  if (closing > 3) sim.events.push({ type: 'bump', x: (a.x + b.x) / 2, y: a.y, z: (a.z + b.z) / 2, power: closing, player: -1 });
+  const j = closing * (1 + 0.4) * share;
+  if (!a.remote) { a.vx -= j * nx; a.vz -= j * nz; }
+  if (!b.remote) { b.vx += j * nx; b.vz += j * nz; }
+  if (closing > 3) sim.events.push({ type: 'bump', x: (a.x + b.x) / 2, y: a.y, z: (a.z + b.z) / 2, power: closing, player: a.remote ? b.id : b.remote ? a.id : -1 });
 }
 
 // ---------------------------------------------------------------- the Roadster
@@ -389,6 +426,8 @@ export function collideCircleBlocks(sim, body, cx, cz, r, yLo, yHi, mass, isPlay
 /** Turn a block into flying debris. Blocks resting on it start to fall; buildings may collapse. */
 export function breakBlock(sim, b, vx, vy, vz, delay = 0) {
   if (!b.alive) return;
+  // first-hand breaks are shared in an online party; what falls because of them follows by itself
+  if (sim.breakLog && !sim.quiet && !cascading) sim.breakLog.push(b.i, round2(vx), round2(vy), round2(vz));
   b.alive = false;
   b.active = true;
   b.vx = vx; b.vy = vy; b.vz = vz;
@@ -398,11 +437,14 @@ export function breakBlock(sim, b, vx, vy, vz, delay = 0) {
   b.sleepT = 0;
   sim.debris.push(b);
   sim.broken.push(b);
-  sim.stats.smashed += 1;
-  addPoints(sim, pointsFor(b));
-  if (b.building >= 0) sim.world.buildings[b.building].lastHitBy = sim.actor;
+  if (!sim.quiet) {
+    sim.stats.smashed += 1;
+    addPoints(sim, pointsFor(b));
+    if (b.building >= 0) sim.world.buildings[b.building].lastHitBy = sim.actor;
+  }
   if (sim.debris.length > T.maxActiveDebris) forceSleep(sim, sim.debris.shift());
 
+  cascading += 1;
   // whatever rested on this block now falls
   let a = b.above;
   let k = 0;
@@ -419,7 +461,10 @@ export function breakBlock(sim, b, vx, vy, vz, delay = 0) {
     if (b.floor === 0) bd.groundAlive -= 1;
     if (!bd.collapsed && bd.groundAlive <= bd.groundTotal * T.collapseRatio) collapseBuilding(sim, bd);
   }
+  cascading -= 1;
 }
+let cascading = 0; // > 0 while breakBlock is knocking down what rested on a block
+const round2 = (v) => Math.round(v * 100) / 100;
 
 // a block that loses its support: falls with a little wobble, no extra score burst
 function breakBlockLoose(sim, b, delay) {
@@ -428,9 +473,14 @@ function breakBlockLoose(sim, b, delay) {
 
 function collapseBuilding(sim, bd) {
   bd.collapsed = true;
-  sim.stats.buildingsDown += 1;
-  addPoints(sim, POINTS.buildingDown);
-  sim.events.push({ type: 'collapse', x: bd.cx, y: 0, z: bd.cz, power: bd.blocks.length, points: POINTS.buildingDown, player: sim.actor, building: bd.id });
+  if (sim.quiet) {
+    // another player's building: the dust shows here, the points are theirs
+    sim.events.push({ type: 'collapse', x: bd.cx, y: 0, z: bd.cz, power: bd.blocks.length, points: 0, player: -1, building: bd.id, remote: true });
+  } else {
+    sim.stats.buildingsDown += 1;
+    addPoints(sim, POINTS.buildingDown);
+    sim.events.push({ type: 'collapse', x: bd.cx, y: 0, z: bd.cz, power: bd.blocks.length, points: POINTS.buildingDown, player: sim.actor, building: bd.id });
+  }
   for (const idx of bd.blocks) {
     const b = sim.world.blocks[idx];
     if (!b.alive) continue;
@@ -825,6 +875,7 @@ function stepBalloons(sim, dt) {
     b.z = b.home.z + Math.sin(b.phase) * 40;
     b.y = b.home.y + Math.sin(b.phase * 7) * 3;
     for (const c of sim.cars) {
+      if (c.remote) continue; // their device pops it for them
       const dx = c.x - b.x, dy = c.y + 0.6 - b.y, dz = c.z - b.z;
       if (dx * dx + dy * dy + dz * dz > (T.balloonRadius + 1.5) ** 2) continue;
       b.alive = false;

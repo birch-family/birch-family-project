@@ -2,10 +2,12 @@
 // Auto steps DOWN quickly when frames drop and only steps back UP after the higher level proves
 // it can hold 60 fps (and never retries a level it already failed). Pure, for node --test.
 
+// shadows: sun shadow map size (0 = none); fx: share of the chips, shards and dust a smash throws;
+// aniso: texture filtering for the ground (sharper roads and grass at a glancing angle).
 export const TIERS = [
-  { id: 'smooth', label: 'Smooth', pixelRatio: 0.65, far: 300 },
-  { id: 'balanced', label: 'Balanced', pixelRatio: 1, far: 460 },
-  { id: 'sharp', label: 'Sharp', pixelRatio: 2, far: 700 }, // pixel ratio is capped at the screen's
+  { id: 'smooth', label: 'Smooth', pixelRatio: 0.65, far: 300, shadows: 0, fx: 0.4, aniso: 1 },
+  { id: 'balanced', label: 'Balanced', pixelRatio: 1, far: 460, shadows: 1024, fx: 0.7, aniso: 4 },
+  { id: 'sharp', label: 'Sharp', pixelRatio: 2, far: 700, shadows: 2048, fx: 1, aniso: 8 }, // pixel ratio is capped at the screen's
 ];
 
 export function createAuto(startTier, ceiling = TIERS.length - 1) {

@@ -29,9 +29,13 @@
       <span id="padBadge" class="chip pad" hidden>🎮</span>
       <button id="camBtn" class="chip" type="button" aria-label="Change camera (C)" title="Camera (C)">🎥</button>
       <button id="muteBtn" class="chip" type="button" aria-label="Mute sound (M)" title="Sound (M)">🔊</button>
+      <button id="fullBtn" class="chip" type="button" aria-label="Full screen (F)" title="Full screen (F)" hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button id="pauseBtn" class="chip" type="button" aria-label="Pause (P)" title="Pause (P)"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="3" y="2" width="3.5" height="12" rx="1" fill="currentColor"/><rect x="9.5" y="2" width="3.5" height="12" rx="1" fill="currentColor"/></svg></button>
     </div>
   </header>
+
+  <!-- online party: everyone's score, top left -->
+  <ol id="board" class="board" aria-label="Party scores"></ol>
 
   <div id="mission" class="mission" hidden aria-live="off">
     <div class="m-head"><strong id="mTitle"></strong><span id="mTime"></span></div>
@@ -95,6 +99,11 @@
         </div>
       </div>
       <button id="playBtn" class="big" type="button">Drive!</button>
+      <div class="party-row">
+        <button id="hostBtn" type="button">Host an online party</button>
+        <button id="joinMenuBtn" type="button">Join with a code</button>
+      </div>
+      <p class="tip tight party-tip">Everyone plays on their own phone, tablet or laptop: host a party here and the others scan its QR code.</p>
 
       <div class="help">
         <div class="help-touch">
@@ -173,6 +182,7 @@
         <button id="spawnBtn" type="button">Back to the start</button>
         <button id="rebuildBtn" type="button">Rebuild the city</button>
         <button id="tuneBtn" type="button">Tune the physics</button>
+        <button id="leavePartyBtn" type="button" hidden>Leave the party</button>
         <button id="quitBtn" type="button">Title screen</button>
       </div>
       <div class="opts">
@@ -188,6 +198,39 @@
         </div>
         <label class="check" id="fuelOptLabel2"><input type="checkbox" class="fuel-opt"> Unlimited jet fuel</label>
       </div>
+    </div>
+  </section>
+
+  <section id="party" class="overlay" hidden aria-labelledby="partyTitle">
+    <div class="panel party-panel">
+      <h2 id="partyTitle">Online party</h2>
+      <div id="partyJoinForm" class="party-join">
+        <label for="partyCodeInput">Party code</label>
+        <div class="party-join-row">
+          <input id="partyCodeInput" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="4" placeholder="ABCD">
+          <button id="partyJoinBtn" class="big" type="button">Join</button>
+        </div>
+      </div>
+      <div id="partyLobby" hidden>
+        <div class="party-top">
+          <div class="party-codebox">
+            <span class="opt-label">Party code</span>
+            <strong id="partyCode" class="party-code">----</strong>
+            <span id="partyLink" class="party-link"></span>
+          </div>
+          <div id="partyQr" class="party-qr" hidden></div>
+        </div>
+        <ul id="partyList" class="party-list" aria-label="Players"></ul>
+        <label class="party-name">Your name <input id="partyName" type="text" maxlength="16" autocomplete="nickname" placeholder="Driver"></label>
+        <span class="opt-label">Your Roadster</span>
+        <div id="partyColors" class="party-colors" role="group" aria-label="Roadster colour"></div>
+        <div class="pause-actions">
+          <button id="partyReady" type="button" aria-pressed="false">I'm ready</button>
+          <button id="partyStart" class="big" type="button" hidden disabled>Start the party!</button>
+        </div>
+      </div>
+      <p id="partyStatus" class="tip tight" aria-live="polite"></p>
+      <button id="partyLeave" type="button">Leave</button>
     </div>
   </section>
 
