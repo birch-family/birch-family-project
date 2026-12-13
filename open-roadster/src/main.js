@@ -5,7 +5,8 @@ import { createWorld } from './world.js';
 import { createSim, step, resetCar, recoverCar, rebuildWorld, setPlayers, addPoints } from './sim.js';
 import { createView } from './render.js';
 import { createAudio } from './audio.js';
-import { TIERS, createAuto } from './quality.js';
+import { TIERS, createAuto, startLevels } from './quality.js';
+import { setFragmentLevel } from './fracture.js';
 import { TUNING as T, mph } from './tuning.js';
 import { createMissions, updateMissions, cancelChallenge, saveData, CHALLENGES } from './missions.js';
 import { createGamepadMenuNav, isDualSenseId } from '../../shared/gamepad-nav.js';
@@ -29,10 +30,9 @@ sim.infiniteFuel = settings.infiniteFuel;
 const missions = createMissions(world, settings.missions);
 
 const ua = navigator.userAgent;
-const lowDevice = /Silk|KF[A-Z]{2,4}\b|Android [4-7]\./.test(ua) || (navigator.hardwareConcurrency || 8) <= 4;
+const { start: autoStart, ceiling: autoCeiling } = startLevels(ua);
+const lowDevice = autoStart === 0;
 const phone = matchMedia('(pointer: coarse)').matches;
-const autoStart = lowDevice ? 0 : 1;
-const autoCeiling = lowDevice ? 1 : 2;
 const view = createView($('view'), world, sim, { antialias: !lowDevice });
 const audio = createAudio();
 audio.setMuted(settings.muted);
@@ -51,6 +51,7 @@ function applyTier() {
   const t = TIERS[tier];
   view.setDrawDistance(t.far);
   view.setQuality(t);
+  setFragmentLevel(sim.frags, t.pieces);
   resize();
   syncGfx();
 }
