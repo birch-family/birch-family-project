@@ -41,7 +41,9 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
 1. **Publish the database rules (once, and again whenever they change).** Run
    `node nerf-gun-fight/tools/firebase-rules.mjs firebase-database.rules.json`, then paste
    `firebase-database.rules.json` into Firebase console → Realtime Database → Rules → **Publish**.
-   The checklist can't save anything until this is done.
+   Or, on a computer with the Firebase CLI signed in, run `firebase deploy --only database` from the
+   repo root (`firebase.json` points it at the `rpg-gamemaster` database). The checklist can't save
+   anything until this is done.
 2. **Start the checklist.** Open `/game-checks/` on your phone, type a family passcode and press
    **Start a new checklist**. Every other device just types the same passcode.
 3. **Set up the Steam Deck.** Switch to Desktop Mode, open Konsole and paste the command from the
