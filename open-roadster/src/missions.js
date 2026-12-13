@@ -47,6 +47,7 @@ export function updateMissions(m, sim, dt) {
   for (const c of collectibles) {
     if (m.found.has(c.id)) continue;
     for (const car of sim.cars) {
+      if (car.remote) continue; // another player's device counts their stars
       const dx = car.x - c.x, dy = car.y + 0.6 - c.y, dz = car.z - c.z;
       if (dx * dx + dy * dy + dz * dz > COLLECT_RADIUS * COLLECT_RADIUS) continue;
       m.found.add(c.id);
@@ -56,11 +57,11 @@ export function updateMissions(m, sim, dt) {
   }
 
   // pads: start a challenge
-  if (m.blockedPad >= 0 && !sim.cars.some((car) => onPad(car, pads[m.blockedPad], 2))) m.blockedPad = -1;
+  if (m.blockedPad >= 0 && !sim.cars.some((car) => !car.remote && onPad(car, pads[m.blockedPad], 2))) m.blockedPad = -1;
   if (!m.active) {
     pads.forEach((p, idx) => {
       if (m.active || idx === m.blockedPad) return;
-      if (sim.cars.some((car) => onPad(car, p, 0))) {
+      if (sim.cars.some((car) => !car.remote && onPad(car, p, 0))) {
         m.active = startChallenge(m, sim, p, idx);
         out.push({ type: 'start', id: m.active.id, def: m.active.def, building: m.active.building });
       }

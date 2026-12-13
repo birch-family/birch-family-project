@@ -9,6 +9,8 @@ import { TIERS, createAuto } from './quality.js';
 import { TUNING as T, mph } from './tuning.js';
 import { createMissions, updateMissions, cancelChallenge, saveData, CHALLENGES } from './missions.js';
 import { createGamepadMenuNav, isDualSenseId } from '../../shared/gamepad-nav.js';
+import { createPartySession } from './party-session.js';
+import { normalizeRoomCode } from './party.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE = 'openRoadster.v1';
@@ -38,6 +40,9 @@ for (const id of missions.found) view.hideCollectible(id);
 world.pads.forEach((p, i) => view.setPadMedal(i, missions.medals[p.challenge]));
 
 let state = 'menu'; // 'menu' | 'play' | 'pause' | 'tune'
+let party = null; // the online party (created below, once the menus are wired)
+// cars driven on this device: in an online party only the first; the rest are the other players'
+const nLocal = () => (party && party.playing ? 1 : sim.cars.length);
 let auto = createAuto(autoStart, autoCeiling);
 let tier = settings.gfx === 'auto' ? auto.tier : TIERS.findIndex((t) => t.id === settings.gfx);
 if (tier < 0) tier = autoStart;
@@ -68,6 +73,7 @@ function showMenu() {
   view.setBeacon(-1);
   document.body.classList.remove('playing');
   $('menu').hidden = false;
+  syncPlayers();
   $('pauseMenu').hidden = true;
   $('tuneMenu').hidden = true;
   $('best').textContent = settings.best;
@@ -91,12 +97,29 @@ function startGame() {
   suppressPadUntilRelease = true;
   menuNav.refresh();
 }
+/** An online party has started: drive the one car this device has (party-session.js placed it). */
+function enterParty() {
+  cancelChallenge(missions);
+  view.setBeacon(-1);
+  showMission(false);
+  state = 'pause'; // so startGame keeps the cars as they are
+  view.snapCamera();
+  startGame();
+  syncPlayers();
+}
+function leftParty(message) {
+  showMenu();
+  if (message) toast(message, 3);
+}
 function pause(on = state === 'play') {
   if (on && state === 'play') {
     state = 'pause';
     keepBest();
     fillStats();
     $('quitChallengeBtn').hidden = !missions.active;
+    // in an online party the city is shared: no rebuilding it; leaving ends your part in it
+    $('rebuildBtn').hidden = $('quitBtn').hidden = !!party?.playing;
+    $('leavePartyBtn').hidden = !party?.playing;
     $('pauseMenu').hidden = false;
     document.body.classList.remove('playing');
     menuNav.refresh(true);
@@ -108,8 +131,8 @@ function fillStats() {
   const s = sim.stats;
   $('stScore').textContent = sim.score;
   $('stP1').textContent = sim.cars[0].score;
-  $('stP2').textContent = sim.cars[1] ? sim.cars[1].score : 0;
-  $('stP1Row').hidden = $('stP2Row').hidden = sim.cars.length < 2;
+  $('stP2').textContent = nLocal() > 1 ? sim.cars[1].score : 0;
+  $('stP1Row').hidden = $('stP2Row').hidden = nLocal() < 2;
   $('stSmashed').textContent = s.smashed;
   $('stWrecked').textContent = s.wrecked;
   $('stDown').textContent = s.buildingsDown;
@@ -139,9 +162,9 @@ function saveMissions() {
 $('playBtn').addEventListener('click', startGame);
 $('resumeBtn').addEventListener('click', () => pause(false));
 $('pauseBtn').addEventListener('click', () => (state === 'play' ? pause(true) : state === 'pause' || state === 'tune' ? pause(false) : null));
-$('recoverBtn').addEventListener('click', () => { for (let i = 0; i < sim.cars.length; i++) recoverCar(sim, i); pause(false); });
+$('recoverBtn').addEventListener('click', () => { for (let i = 0; i < nLocal(); i++) recoverCar(sim, i); pause(false); });
 $('spawnBtn').addEventListener('click', () => {
-  for (let i = 0; i < sim.cars.length; i++) resetCar(sim, i);
+  for (let i = 0; i < nLocal(); i++) resetCar(sim, i);
   view.snapCamera();
   pause(false);
 });
@@ -158,7 +181,8 @@ $('rebuildBtn').addEventListener('click', () => {
 });
 $('quitChallengeBtn').addEventListener('click', () => { cancelChallenge(missions); view.setBeacon(-1); pause(false); });
 $('quitBtn').addEventListener('click', () => { keepBest(); showMenu(); });
-$('camBtn').addEventListener('click', () => { for (let i = 0; i < sim.cars.length; i++) view.toggleCamera(i); });
+$('leavePartyBtn').addEventListener('click', () => { keepBest(); party.end('You left the party.'); });
+$('camBtn').addEventListener('click', () => { for (let i = 0; i < nLocal(); i++) view.toggleCamera(i); });
 $('muteBtn').addEventListener('click', toggleMute);
 function toggleMute() {
   settings.muted = !settings.muted;
@@ -181,7 +205,7 @@ for (const box of document.querySelectorAll('.fuel-opt')) {
 // 1 or 2 players (chosen on the title screen)
 function syncPlayers() {
   for (const b of document.querySelectorAll('.players-opt button')) b.setAttribute('aria-pressed', String(Number(b.dataset.players) === settings.players));
-  document.body.classList.toggle('two', state !== 'menu' ? sim.cars.length > 1 : settings.players === 2);
+  document.body.classList.toggle('two', state !== 'menu' ? nLocal() > 1 : settings.players === 2);
 }
 for (const b of document.querySelectorAll('.players-opt button')) {
   b.addEventListener('click', () => {
@@ -279,7 +303,7 @@ function toast(text, secs = 1.6) {
     { duration: secs * 1000, easing: 'ease-out' },
   );
 }
-const who = (p) => (sim.cars.length > 1 && p >= 0 ? `P${p + 1} ` : '');
+const who = (p) => (nLocal() > 1 && p >= 0 ? `P${p + 1} ` : '');
 
 // ---------------------------------------------------------------- keyboard
 // One player: WASD or arrows. Two players: player 1 WASD + Space/Shift, player 2 arrows + / and .
@@ -291,8 +315,13 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.repeat) return;
   audio.unlock();
-  const two = sim.cars.length > 1;
-  if (e.code === 'KeyP' || e.code === 'Escape') {
+  const two = nLocal() > 1;
+  const typing = e.target instanceof HTMLInputElement;
+  if (e.code === 'KeyF' && !typing) toggleFullscreen();
+  else if (!$('party').hidden) {
+    // the party screen: Escape closes the join form (the lobby has its own Leave button)
+    if (e.code === 'Escape' && !party.active) party.close();
+  } else if (e.code === 'KeyP' || e.code === 'Escape') {
     if (state === 'play') pause(true); else if (state === 'pause' || state === 'tune') pause(false);
   } else if (e.code === 'KeyM') toggleMute();
   else if (state === 'play') {
@@ -335,17 +364,25 @@ const menuNav = createGamepadMenuNav({
   autoPoll: false,
   isActive: () => state !== 'play',
   getItems: () => {
-    const hud = Array.from(document.querySelectorAll('.hud a.hub, #camBtn, #muteBtn'));
-    if (!$('menu').hidden) return [...hud, ...$('menu').querySelectorAll('.players-opt button'), $('playBtn'), ...$('menu').querySelectorAll('.gfx-opt button'), $('fuelOptLabel')];
+    const hud = Array.from(document.querySelectorAll('.hud a.hub, #camBtn, #muteBtn, #fullBtn')).filter((b) => !b.hidden);
+    if (!$('party').hidden) return Array.from($('party').querySelectorAll('input, button')).filter((b) => !b.disabled && !b.closest('[hidden]'));
+    if (!$('menu').hidden) return [...hud, ...$('menu').querySelectorAll('.players-opt button'), $('playBtn'), $('hostBtn'), $('joinMenuBtn'), ...$('menu').querySelectorAll('.gfx-opt button'), $('fuelOptLabel')];
     if (!$('pauseMenu').hidden) return [...hud, ...Array.from($('pauseMenu').querySelectorAll('.pause-actions button, .gfx-opt button')).filter((b) => !b.hidden), $('fuelOptLabel2')];
     if (!$('tuneMenu').hidden) return [$('tuneDoneBtn'), $('tuneResetBtn')];
     return [];
   },
-  getInitialItem: () => (!$('menu').hidden ? $('playBtn') : !$('tuneMenu').hidden ? $('tuneDoneBtn') : $('resumeBtn')),
+  getInitialItem: () => (!$('party').hidden ? ($('partyLobby').hidden ? $('partyCodeInput') : $('partyReady')) : !$('menu').hidden ? $('playBtn') : !$('tuneMenu').hidden ? $('tuneDoneBtn') : $('resumeBtn')),
   wrapRow: true,
   wrapColumn: true,
-  onBack: () => { if (state === 'pause') pause(false); else if (state === 'tune') $('tuneDoneBtn').click(); },
-  onStart: () => { if (state === 'menu') startGame(); else if (state === 'pause' || state === 'tune') pause(false); },
+  onBack: () => {
+    if (!$('party').hidden) { if (!party.active) party.close(); }
+    else if (state === 'pause') pause(false);
+    else if (state === 'tune') $('tuneDoneBtn').click();
+  },
+  onStart: () => {
+    if (!$('party').hidden) return;
+    if (state === 'menu') startGame(); else if (state === 'pause' || state === 'tune') pause(false);
+  },
 });
 
 function clearPad(p) { Object.assign(p, { steer: 0, throttle: 0, brake: 0, jet: false, boost: false, handbrake: false }); }
@@ -363,7 +400,7 @@ function pollPad(now) {
     $('padBadge').textContent = (padList.some((g) => isDualSenseId(g.id)) ? '🎮 PS5' : '🎮') + (padList.length > 1 ? ` ×${padList.length}` : '');
   }
   menuNav.step(now);
-  const two = sim.cars.length > 1;
+  const two = nLocal() > 1;
   for (let i = 0; i < 2; i++) {
     const p = padIn[i];
     // one player: any controller drives; two players: controller i drives player i
@@ -409,7 +446,7 @@ function readPad(g, p, player) {
 function rumble(weak, strong, ms, player = -1) {
   if (!padSig) return;
   padList.forEach((g, i) => {
-    if (player >= 0 && sim.cars.length > 1 && i !== player) return;
+    if (player >= 0 && nLocal() > 1 && i !== player) return;
     if (g.vibrationActuator && g.vibrationActuator.playEffect) {
       g.vibrationActuator.playEffect('dual-rumble', { duration: ms, weakMagnitude: weak, strongMagnitude: strong }).catch(() => {});
     }
@@ -425,8 +462,8 @@ const KEYMAP = {
   p2: { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], jet: ['Slash', 'ShiftRight', 'Numpad0'], boost: ['Period', 'NumpadDecimal'], drift: ['Comma'] },
 };
 function gatherInput() {
-  const two = sim.cars.length > 1;
-  for (let i = 0; i < sim.cars.length; i++) {
+  const two = nLocal() > 1;
+  for (let i = 0; i < nLocal(); i++) {
     const m = two ? (i === 0 ? KEYMAP.p1 : KEYMAP.p2) : KEYMAP.solo;
     const t = touch[i];
     const p = padIn[i];
@@ -455,19 +492,28 @@ function handleEvents() {
       audio.crash(e.power, true);
       view.burst(e.x, e.y + 0.5, e.z, 14, 0xffc870, 8);
       if (e.byPlayer) { view.shake(0.6, e.player); rumble(0.6, 0.9, 250, e.player); toast(`${who(e.player)}+${e.points} CAR WRECKED!`); }
+    } else if (e.type === 'collapse' && e.remote) {
+      // another player brought it down: the dust and the rumble of it, their points
+      audio.crash(18, true);
+      view.collapseDust(e.building);
     } else if (e.type === 'collapse') {
+      party?.feat('Building down!', e.points);
       audio.crash(30, true);
       view.shake(1.2);
       view.collapseDust(e.building);
       rumble(1, 1, 600);
       toast(`${who(e.player)}+${e.points} BUILDING DOWN!`, 2);
-    } else if (e.type === 'air') toast(`${who(e.player)}+${e.points} BIG AIR ${e.power.toFixed(1)}s`);
+    } else if (e.type === 'air') {
+      toast(`${who(e.player)}+${e.points} BIG AIR ${e.power.toFixed(1)}s`);
+      if (e.power >= 3) party?.feat(`Big air ${e.power.toFixed(1)}s`, e.points);
+    }
     else if (e.type === 'land') { view.shake(Math.min(0.5, e.power * 0.02), e.player); audio.crash(e.power * 0.3); rumble(0.3, 0.5, 120, e.player); }
     else if (e.type === 'pop') {
       audio.crash(8);
       audio.chime([660, 990]);
       view.burst(e.x, e.y, e.z, 40, view.balloonColor(e.balloon), 12);
       toast(`${who(e.player)}+${e.points} BALLOON POP!`);
+      party?.feat('Balloon pop!', e.points);
     }
   }
   if (smashPower) {
@@ -487,6 +533,7 @@ function handleEvents() {
       view.burst(c.x, c.y, c.z, 24, 0xffd23f, 6);
       audio.chime([988, 1319, 1760]);
       toast(`${who(e.player)}★ ${e.found} / ${e.total}  +${e.points}`);
+      party?.feat(`★ Star ${e.found}/${e.total}`, e.points);
       saveMissions();
     } else if (e.type === 'start') {
       view.setBeacon(e.building);
@@ -495,12 +542,13 @@ function handleEvents() {
       showMission(true);
     } else if (e.type === 'complete') {
       view.setBeacon(-1);
-      sim.actor = -1;
+      sim.actor = party?.playing ? 0 : -1; // a party scores each driver; at home it's the team's
       addPoints(sim, e.points);
       view.setPadMedal(missions.world.pads.findIndex((p) => p.challenge === e.id), missions.medals[e.id]);
       audio.chime([523, 659, 784, 1047]);
       rumble(0.5, 0.5, 300);
       toast(`${MEDAL_ICON[e.medal]} ${e.medal.toUpperCase()}! +${e.points}${e.newBest ? '  NEW BEST' : ''}`, 3);
+      party?.feat(`${MEDAL_ICON[e.medal]} ${e.def.title}`, e.points);
       saveMissions();
       showMission(false);
     } else if (e.type === 'fail') {
@@ -528,7 +576,8 @@ function updateHud(now) {
   hud.last = now;
   if (sim.score !== hud.shownScore) { hud.shownScore = sim.score; hud.score.textContent = sim.score; }
   if (missions.found.size !== hud.shownStars) { hud.shownStars = missions.found.size; hud.stars.textContent = `★ ${missions.found.size}/${world.collectibles.length}`; }
-  for (let i = 0; i < sim.cars.length; i++) {
+  party?.updateBoard();
+  for (let i = 0; i < nLocal(); i++) {
     const c = sim.cars[i];
     const h = hud.players[i];
     const s = Math.round(mph(c.speed));
@@ -564,7 +613,8 @@ function updateHud(now) {
 function nearestPad() {
   let best = null, bestD = 40;
   for (const p of world.pads) {
-    for (const c of sim.cars) {
+    for (let i = 0; i < nLocal(); i++) {
+      const c = sim.cars[i];
       const d = Math.hypot(c.x - p.x, c.z - p.z);
       if (d < bestD) { bestD = d; best = p; }
     }
@@ -590,15 +640,21 @@ function frame(now) {
     while (acc >= T.dt && n < 12) { step(sim, inputs); acc -= T.dt; n += 1; }
     if (n === 12) acc = 0;
     stepsThisFrame = n;
+    party?.tick(dt, now);
     handleEvents();
     updateHud(now);
   } else {
     acc = 0;
+    // a paused party still keeps up with the others (their cars move, their breaks arrive)
+    if (party?.playing) party.tick(dt, now);
     sim.events.length = 0;
   }
   view.update(dt, { menu: state === 'menu' });
   mix.speed = mix.jet = mix.boost = 0;
-  for (const c of sim.cars) { mix.speed = Math.max(mix.speed, c.speed); mix.jet = Math.max(mix.jet, c.jet); mix.boost = Math.max(mix.boost, c.boost); }
+  for (let i = 0; i < nLocal(); i++) {
+    const c = sim.cars[i];
+    mix.speed = Math.max(mix.speed, c.speed); mix.jet = Math.max(mix.jet, c.jet); mix.boost = Math.max(mix.boost, c.boost);
+  }
   audio.update(mix, state === 'play');
 
   // frame rate, once a second: shown next to the Graphics choice, and Auto adapts to it
@@ -613,6 +669,41 @@ function frame(now) {
   }
 }
 
+// ---------------------------------------------------------------- full screen
+const fsDoc = document;
+const fsOn = () => !!(fsDoc.fullscreenElement || fsDoc.webkitFullscreenElement);
+function toggleFullscreen() {
+  const root = document.documentElement;
+  try {
+    if (fsOn()) (fsDoc.exitFullscreen || fsDoc.webkitExitFullscreen).call(fsDoc);
+    else {
+      const req = root.requestFullscreen || root.webkitRequestFullscreen;
+      const p = req && req.call(root, { navigationUI: 'hide' });
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch { /* not allowed here */ }
+}
+// (iPhone Safari has no full screen for pages: Add to Home Screen does it instead, so no button)
+$('fullBtn').hidden = !(fsDoc.fullscreenEnabled || fsDoc.webkitFullscreenEnabled);
+$('fullBtn').addEventListener('click', toggleFullscreen);
+const syncFull = () => $('fullBtn').setAttribute('aria-pressed', String(fsOn()));
+document.addEventListener('fullscreenchange', syncFull);
+document.addEventListener('webkitfullscreenchange', syncFull);
+
+// ---------------------------------------------------------------- online party
+party = createPartySession({ sim, view, settings, save, toast, onPlay: enterParty, onExit: leftParty });
+$('hostBtn').addEventListener('click', () => { audio.unlock(); party.host(); menuNav.refresh(true); });
+$('joinMenuBtn').addEventListener('click', () => { audio.unlock(); party.openChooser(); menuNav.refresh(true); });
+// opened from a lobby's QR code: straight into that party
+const invited = normalizeRoomCode(new URLSearchParams(location.search).get('room'));
+if (invited.length === 4) {
+  // (take the code out of the address, so reloading later doesn't rejoin a party that's over)
+  const url = new URL(location.href);
+  url.searchParams.delete('room');
+  history.replaceState(null, '', url);
+  party.join(invited);
+}
+
 syncPlayers();
 applyTier();
 showMenu();
@@ -620,4 +711,4 @@ requestAnimationFrame(frame);
 window.addEventListener('pagehide', keepBest);
 
 // for debugging in the console and automated checks
-window.__roadster = { sim, world, view, settings, missions, start: startGame, pause, setPlayerCount: (n) => { settings.players = n; syncPlayers(); } };
+window.__roadster = { sim, world, view, settings, missions, party, start: startGame, pause, setPlayerCount: (n) => { settings.players = n; syncPlayers(); } };

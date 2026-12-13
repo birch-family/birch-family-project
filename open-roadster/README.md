@@ -8,6 +8,8 @@ Drive a jet-powered roadster around a city and the countryside. The lift jets le
 - **Challenges.** Six glowing rings around the map each start a timed demolition challenge (smash things, topple towers, wreck cars, pop balloons). Finish with half the time left for gold, a quarter for silver, otherwise bronze. A ring won't restart until everyone has driven off it.
 - **Gold stars.** About 45 are hidden on rooftops, in forests and suburbs, above ramps and high in the sky. Medals and stars are saved on the device.
 - **Balloons** drift over the map. Fly into one to pop it.
+- **Online party (2–6 players, each on their own device).** Tap **Host an online party** on the title screen. The lobby shows a 4-letter code and a QR code; the others scan it (or tap **Join with a code**) and land in the same lobby. Everyone picks a name and a Roadster colour (a colour someone already has is greyed out) and taps **I'm ready**; once everyone is, the host taps **Start the party!** and every driver drops into the city. Scores sit at the top left and a row flashes when that player brings a building down, wins a medal, finds a star, pops a balloon or makes a big jump in points. Someone who opens the link once the party is going drops straight in. Pause → **Leave the party** to go; when the host leaves, the party ends. The city is shared: what one driver smashes falls on everyone's screen. Stars, balloons and challenges are each player's own.
+- **Full screen.** The ⛶ button (or F) where the browser allows it. iPhone Safari doesn't; there, Add to Home Screen gives the same.
 - **Tune the physics** (Pause → Tune the physics): sliders over the main numbers in `tuning.js`. Changes apply at once, are saved on the device, and "Back to normal" resets them.
 
 ## Where things live
@@ -29,6 +31,10 @@ Drive a jet-powered roadster around a city and the countryside. The lift jets le
 | `src/main.js` | Input (keyboard, touch, controllers via `shared/gamepad-nav.js`), the fixed-step loop, menus, HUD, Graphics setting, tuning panel. |
 | `src/quality.js` | The Graphics levels and the Auto rule (steps down fast, only steps up after holding 60 fps). Smooth has no shadows and fewer chips and dust clouds; Balanced adds 1024 px shadows; Sharp has 2048 px shadows over a bigger area, every effect, and the sharpest ground textures. |
 | `src/audio.js` | Synthesized motor, thruster and crash sounds (no audio files). |
+| `src/party.js` | Online party rules, pure and tested: room codes, the lobby list, colours, car poses, breaks numbered and acked both ways, scoreboard feats. |
+| `src/party-session.js` | The party lobby screen, the scoreboard, and keeping the other cars and the city in step while you drive. |
+| `src/net/` | The network link, copied from Foam Blitz: Firebase Realtime Database (REST + streaming) to meet, then direct WebRTC between devices where the network allows, Firebase as the fallback. `config.js` says which database (`?demo=1` uses tabs of one browser instead, no internet needed). |
+| `firebase-rules.json` | This game's block of the database rules (`roadster/rooms`). |
 | `vendor/three.module.min.js` | three.js r170, the same file as `pinball/vendor/` (git stores it once). |
 
 ## How smashing works
@@ -40,6 +46,14 @@ Drive a jet-powered roadster around a city and the countryside. The lift jets le
 - Debris bounces, lands on roofs and on resting rubble, then goes to sleep (no cost). Driving into rubble wakes it up again.
 - **What you see** is not the physics box: as each broken block starts to move, `render.js` swaps it for a heap of rubble the same size (stone for brick, concrete, glass towers and roof tiles; boards and beams for timber buildings, barns and crates; crumpled sheets for warehouses, containers and tanks), and throws chips, glass shards and dust (`rubble.js` says how many of each). Heaps tumble with the physics box while they fly and lie flat once they rest. Chips and dust are only on screen and fade after a few seconds; a whole tower coming down has a per-frame budget so it can't flood them.
 
+## How an online party works
+
+Every device runs its own copy of the city and simulates only its own car; the others' cars are drawn where their devices say they are (about 20 times a second, smoothed). The host relays: each player sends it their position, score, big moments, and the blocks their car knocked out itself (block number + how fast it flew). The host passes everyone's to everyone. What falls because of those blocks (whole columns and buildings) then follows on each device by itself, so the cities stay the same without sending every brick. Breaks are numbered and confirmed both ways, so a lost message costs nothing. Points are only counted on the device that earned them.
+
+**Checking the rules:** `open-roadster/tools/test-firebase-rules.mjs` runs the party's real writes against the Firebase emulator (how to start it is at the top of the file).
+
+**Switching it on:** the database rules must include the `roadster` block. `firebase-database.rules.json` at the repo root is the complete rule set for the family database (Crawl Night, Foam Blitz and Open Roadster). Paste all of it into Firebase console → Realtime Database → Rules → **Publish**. Regenerate it with `node nerf-gun-fight/tools/firebase-rules.mjs firebase-database.rules.json` after changing any app's rules (a test fails if it's out of date). Until the rules are published, hosting shows a message saying so; `?demo=1` works without them.
+
 ## Tests
 
-`node --test open-roadster/tests/*.test.js` covers what each block breaks into and throws (no storey, container, crate or roof is ever drawn as a flying box), the Graphics levels, acceleration and boost, jets and fuel, ramps, breaking versus bouncing, collapses, roof landings, traffic staying on the roads, wrecks, rebuilding the city, which look each building block gets, two players (separate controls, who gets the points, car-to-car bumps), balloons, and the challenges and stars (rings are clear ground, stars aren't buried, medals, time-outs, saving). `node scripts/check.mjs` runs them all.
+`node --test open-roadster/tests/*.test.js` covers what each block breaks into and throws (no storey, container, crate or roof is ever drawn as a flying box), the Graphics levels, acceleration and boost, jets and fuel, ramps, breaking versus bouncing, collapses, roof landings, traffic staying on the roads, wrecks, rebuilding the city, which look each building block gets, two players (separate controls, who gets the points, car-to-car bumps), balloons, the challenges and stars (rings are clear ground, stars aren't buried, medals, time-outs, saving), and the online party (codes, the lobby and colours, poses, breaks sent once and confirmed, another player's break falling the same with no points here, remote cars never simulated, the rules' size caps fitting the biggest update, and the committed rule set being current). `node scripts/check.mjs` runs them all.

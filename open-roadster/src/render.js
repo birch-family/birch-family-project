@@ -24,7 +24,8 @@ const SKY = {
   dark: { sky: 0x3b4766, zenith: 0x141a30, hemiTop: 0x8090c0, hemiBottom: 0x30402a, hemi: 0.75, sun: 0.9, sunColor: 0xffc890, ground: 0x2a3326, dust: 0.55 },
 };
 const SUN_DIR = new THREE.Vector3(0.5, 1, 0.3).normalize();
-const PLAYER_COLORS = [0xc8141e, 0x1f6fe0];
+// default paint for each car slot (an online party can have up to six; the lobby picks colours)
+const PLAYER_COLORS = [0xc8141e, 0x1f6fe0, 0x5cc428, 0xf27a12, 0x7b3fe4, 0xf2c418];
 const MEDAL_COLORS = { none: 0x52e0ff, bronze: 0xd08a4a, silver: 0xdfe6ee, gold: 0xffcf3a };
 
 export function createView(canvas, world, sim, { antialias = true } = {}) {
@@ -425,6 +426,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   // ---------------------------------------------------------------- the Roadsters
   const models = PLAYER_COLORS.map((c) => {
     const r = buildRoadster(c, envs.light);
+    r.group.visible = false;
     r.group.traverse((o) => { if (o.isMesh && !o.material.transparent) o.castShadow = true; });
     shiny.push(...r.shiny);
     scene.add(r.group);
@@ -440,6 +442,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     camera: new THREE.PerspectiveCamera(62, 1, 0.8, 700),
     x: 0, y: 4, z: -9, lx: 0, ly: 1.2, lz: 5, fov: 62, shake: 0, mode: 0, pull: 1,
   }));
+  let localCount = 2; // cars that get their own view (the rest are other players' in a party)
   const menuCam = new THREE.PerspectiveCamera(55, 1, 0.8, 900);
   let orbit = 0;
   let farDist = 700;
@@ -450,8 +453,8 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     // cars
     models.forEach((md, i) => {
       const c = cars[i];
-      md.group.visible = md.shadow.visible = !!c;
-      if (!c) return;
+      md.group.visible = md.shadow.visible = !!c && !c.away;
+      if (!c || c.away) return;
       md.group.position.set(c.x, c.y, c.z);
       md.group.rotation.set(-c.pitch, c.yaw, c.roll, 'YXZ');
       for (const w of md.wheels) w.rotation.x = c.wheelSpin;
@@ -548,9 +551,11 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
       renderer.render(scene, menuCam);
       return;
     }
-    const views = viewports(cars.length);
-    renderer.setScissorTest(cars.length > 1);
-    cars.forEach((c, i) => {
+    const nViews = Math.min(localCount, cars.length);
+    const views = viewports(nViews);
+    renderer.setScissorTest(nViews > 1);
+    for (let i = 0; i < nViews; i++) {
+      const c = cars[i];
       const v = views[i];
       followCamera(cams[i], c, dt, v.w / v.h);
       renderer.setViewport(v.x, v.y, v.w, v.h);
@@ -560,7 +565,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
       aimSun(c.x + Math.sin(c.yaw) * shadowExtent * 0.4, 0, c.z + Math.cos(c.yaw) * shadowExtent * 0.4);
       fx.setView(cams[i].camera, v.h * renderer.getPixelRatio());
       renderer.render(scene, cams[i].camera);
-    });
+    }
   }
 
   /** Viewports in CSS pixels: side by side when the screen is wide, stacked when it's tall. */
@@ -612,6 +617,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   function snapCamera() {
     sim.cars.forEach((c, i) => {
       const cm = cams[i];
+      if (!cm) return;
       const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
       cm.x = -fx * 9; cm.y = 3.5; cm.z = -fz * 9;
       cm.lx = fx * 5; cm.ly = 1.2; cm.lz = fz * 5;
@@ -686,6 +692,10 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   }
 
   return {
+    /** How many cars (from the first) are played on this device and get a view. */
+    setLocalCount: (n) => { localCount = Math.max(1, Math.min(2, n)); },
+    /** Paint car `i` (hex). */
+    setCarColor: (i, hex) => { if (models[i]) models[i].paint.color.setHex(hex); },
     update, resize, setDrawDistance, setScheme, setQuality, snapCamera, resetBlocks, burst, collapseDust, setPadMedal, setBeacon,
     hideCollectible: (id) => coinHidden.add(id),
     balloonColor: (i) => balloonColors[i % balloonColors.length],
@@ -845,5 +855,5 @@ export function buildRoadster(color, envMap = null) {
     group.add(f);
     liftFlames.push(f);
   }
-  return { group, wheels, boostFlames, liftFlames, shiny };
+  return { group, wheels, boostFlames, liftFlames, shiny, paint };
 }
