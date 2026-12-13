@@ -52,6 +52,18 @@ export function roomIsOurs(hostIdNow, entry) {
 }
 
 /**
+ * True when the TV host should accept a cloud-fallback input from Firebase `/up/inputs`.
+ * Only suppresses cloud inputs while the player's P2P DataChannel has actually delivered
+ * an input recently, so asymmetric P2P states (e.g. Safari already-open datachannel) can
+ * never silently drop player movement.
+ */
+export function shouldAcceptCloudInput(peer, nowMs, p2pFreshMs = 1500) {
+  if (!peer || peer.link !== 'p2p') return true;
+  if (!peer.lastP2pInputAt) return true;
+  return (nowMs - peer.lastP2pInputAt) >= p2pFreshMs;
+}
+
+/**
  * True when at least one joined (not kicked) player has no open P2P game channel, so the TV must
  * mirror state and events through Firebase. peers: Map(playerId -> { link, gameCh }).
  */

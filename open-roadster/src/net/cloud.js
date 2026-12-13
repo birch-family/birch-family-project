@@ -52,6 +52,18 @@ export function roomIsOurs(hostIdNow, entry) {
 }
 
 /**
+ * True when the host should take a guest's update that came through Firebase `/up/inputs`. Those
+ * are only ignored while the guest's direct link has really delivered an update recently, so a
+ * link that only one side thinks is open (Safari can hand over channels that are already open)
+ * can never silently drop a guest's car.
+ */
+export function shouldAcceptCloudInput(peer, nowMs, p2pFreshMs = 1500) {
+  if (!peer || peer.link !== 'p2p') return true;
+  if (!peer.lastP2pInputAt) return true;
+  return (nowMs - peer.lastP2pInputAt) >= p2pFreshMs;
+}
+
+/**
  * True when at least one joined (not kicked) player has no open P2P game channel, so the TV must
  * mirror state and events through Firebase. peers: Map(playerId -> { link, gameCh }).
  */

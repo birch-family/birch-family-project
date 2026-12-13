@@ -16,6 +16,7 @@ import {
   SERVER_TIME,
   silentUrl,
   needsCloud,
+  shouldAcceptCloudInput,
   isStaleSeq,
   encodeCloudState,
   decodeCloudState,
@@ -346,6 +347,7 @@ export function createHostTransport({
       ctrlCh: null,
       link: 'cloud',
       rttMs: null,
+      lastP2pInputAt: 0,
       answerSet: false,
       seenClientIce: new Set(),
       pingTimer: null,
@@ -375,7 +377,10 @@ export function createHostTransport({
     gameCh.onmessage = (e) => {
       try {
         const msg = JSON.parse(e.data);
-        if (msg.t === 'input') onPlayerInput(playerId, msg.input);
+        if (msg.t === 'input') {
+          peer.lastP2pInputAt = performance.now();
+          onPlayerInput(playerId, msg.input);
+        }
       } catch { /* ignore */ }
     };
 
@@ -402,6 +407,7 @@ export function createHostTransport({
           onPlayerLinkChange(playerId, peer.link, peer.rttMs);
           notifyPlayers(false);
         } else if (msg.t === 'input') {
+          peer.lastP2pInputAt = performance.now();
           onPlayerInput(playerId, msg.input);
         }
       } catch { /* ignore */ }
@@ -417,7 +423,12 @@ export function createHostTransport({
 
     pc.onconnectionstatechange = () => {
       log?.info('rtc-state', `${playerId} pc=${pc.connectionState}`);
-      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
+      if (
+        pc.connectionState === 'connected' ||
+        pc.connectionState === 'failed' ||
+        pc.connectionState === 'disconnected' ||
+        pc.connectionState === 'closed'
+      ) {
         recomputeLink();
       }
     };
@@ -501,11 +512,12 @@ export function createHostTransport({
       }
     }
 
-    // 3. Cloud fallback inputs (only used for players not currently on P2P)
+    // 3. Cloud fallback inputs (only ignored while P2P is actively delivering inputs)
     if ((!pathRoot || pathRoot === 'inputs') && up.inputs && typeof up.inputs === 'object') {
+      const nowMs = performance.now();
       for (const [playerId, input] of Object.entries(up.inputs)) {
         const peer = peers.get(playerId);
-        if (peer && peer.link === 'p2p') continue;
+        if (!shouldAcceptCloudInput(peer, nowMs)) continue;
         if (input && typeof input === 'object') onPlayerInput(playerId, input);
       }
     }
@@ -811,6 +823,11 @@ export function createClientTransport({
             if (msg.t === 'state') onState(msg.state);
           } catch { /* ignore */ }
         };
+        // Safari/WebKit often fires ondatachannel with readyState already 'open' (so onopen never fires)
+        if (ch.readyState === 'open') {
+          log?.info('rtc-dc', 'gameCh already open');
+          recomputeLink();
+        }
       } else if (ch.label === 'ctrl') {
         ctrlCh = ch;
         ch.onopen = () => { log?.info('rtc-dc', 'ctrlCh open'); recomputeLink(); };
@@ -832,6 +849,10 @@ export function createClientTransport({
             }
           } catch { /* ignore */ }
         };
+        if (ch.readyState === 'open') {
+          log?.info('rtc-dc', 'ctrlCh already open');
+          recomputeLink();
+        }
       }
     };
 
@@ -844,7 +865,12 @@ export function createClientTransport({
 
     pc.onconnectionstatechange = () => {
       log?.info('rtc-state', `pc=${pc.connectionState}`);
-      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
+      if (
+        pc.connectionState === 'connected' ||
+        pc.connectionState === 'failed' ||
+        pc.connectionState === 'disconnected' ||
+        pc.connectionState === 'closed'
+      ) {
         recomputeLink();
       }
     };
@@ -946,7 +972,8 @@ export function createClientTransport({
       await fbFetch(`${roomUrl}/up/players/${playerId}.json`, 'PATCH', patch, log, `profile(${Object.keys(patch).join(',')})`);
     },
     sendInput(input, urgent = false) {
-      if (link === 'p2p' && gameCh && gameCh.readyState === 'open') {
+      if (gameCh && gameCh.readyState === 'open') {
+        if (link !== 'p2p') recomputeLink();
         safeSendChannel(gameCh, { t: 'input', input });
         return;
       }
