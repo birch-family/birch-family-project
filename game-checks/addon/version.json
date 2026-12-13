@@ -1,0 +1,30 @@
+{
+  "addon": "1.1.0",
+  "files": [
+    {
+      "path": "addon/WarlockSixty/WarlockSixty.toc",
+      "to": "addon",
+      "sha256": "b1fcea8679975737ecd43d03fff1ec57289a161dab0d69957cd793e40d833bc6"
+    },
+    {
+      "path": "addon/WarlockSixty/WarlockSixty.lua",
+      "to": "addon",
+      "sha256": "a567d7fca5fe4a841e689c8cc13f7d52d56265caa374ef80b94df3df057c53ed"
+    },
+    {
+      "path": "addon/WarlockSixty/JB.lua",
+      "to": "addon",
+      "sha256": "2280f130e880a8016c852592915c0d8af5847c5e4b932226130d2b351e9dee7e"
+    },
+    {
+      "path": "addon/WarlockSixty/Bindings.xml",
+      "to": "addon",
+      "sha256": "90a491d374824bd15cbc9d4ac6b0c9ce33ef372ef178a91f6053beb86d537178"
+    },
+    {
+      "path": "addon/sync.sh",
+      "to": "sync",
+      "sha256": "da2fff0e93840fae063381b1b97d8fa20ffd451dcf86cb49603b8ea3ecc6c7ce"
+    }
+  ]
+}

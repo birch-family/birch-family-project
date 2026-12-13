@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Print the family database's complete rules: Crawl Night's (crawl/firebase-rules.json) with Foam
 // Blitz's "nerf" block (nerf-gun-fight/firebase-rules.json), Open Roadster's "roadster" block
-// (open-roadster/firebase-rules.json) and Pinball's "pinball" block (pinball/firebase-rules.json)
-// added. The apps share one Firebase Realtime Database, and the console holds a single rules document, so paste this whole output into
+// (open-roadster/firebase-rules.json), Pinball's "pinball" block (pinball/firebase-rules.json)
+// and the game checklist's "gamechecks" block (game-checks/firebase-rules.json) added. The apps share one Firebase Realtime Database, and the console holds a single rules document, so paste this whole output into
 // Firebase console -> Realtime Database -> Rules and press Publish.
 //
 //   node nerf-gun-fight/tools/firebase-rules.mjs            print to the terminal
@@ -20,10 +20,11 @@ export function combinedRules() {
   const nerf = read('nerf-gun-fight/firebase-rules.json');
   const roadster = read('open-roadster/firebase-rules.json');
   const pinball = read('pinball/firebase-rules.json');
-  for (const key of ['nerf', 'roadster', 'pinball']) {
+  const gamechecks = read('game-checks/firebase-rules.json');
+  for (const key of ['nerf', 'roadster', 'pinball', 'gamechecks']) {
     if (crawl.rules[key]) throw new Error(`crawl/firebase-rules.json already has a "${key}" block`);
   }
-  return { rules: { ...crawl.rules, nerf: nerf.rules.nerf, roadster: roadster.rules.roadster, pinball: pinball.rules.pinball } };
+  return { rules: { ...crawl.rules, nerf: nerf.rules.nerf, roadster: roadster.rules.roadster, pinball: pinball.rules.pinball, gamechecks: gamechecks.rules.gamechecks } };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

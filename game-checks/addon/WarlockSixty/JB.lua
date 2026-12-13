@@ -1,0 +1,706 @@
+-- JB: the minimap button, its menu (version check, feature switches) and the revive helper.
+--
+-- Revive helper: pick spells or bag items (for example Sense Demons) to use every time you come
+-- back to life. WoW never lets an addon cast a spell or use an item on its own: those calls only
+-- work from a real click or key press. So when you're alive again, a glowing button shows up already
+-- loaded with your picks. One click, or one press of its key binding, fires them all in one go.
+-- After that it goes away by itself. If something needed a second press (two spells that share
+-- the global cooldown), it stays up for the rest.
+--
+-- Settings live in WarlockSixtyDB.opt (every character) and WarlockSixtyDB.revive["Name - Realm"].
+local _, ns = ...
+ns = ns or {}
+
+local MAX_PICKS = 6
+local BIND = "CLICK JBReviveButton:LeftButton"
+local HIDE_AFTER = 120 -- seconds the revive button waits before tidying itself away
+BINDING_HEADER_JBWARLOCKSIXTY = "JB Warlock Sixty"
+_G["BINDING_NAME_" .. BIND] = "Cast my revive picks"
+
+local opt, picks         -- WarlockSixtyDB.opt, this character's revive picks
+local pending            -- picks still to fire since the last revive, or nil
+local wasDead = false
+local afterCombat = {}   -- secure-frame changes that must wait until combat ends
+local hideToken = 0
+local ui = {}
+
+local function say(m)
+  if ns.say then ns.say(m) else DEFAULT_CHAT_FRAME:AddMessage("|cff8788eeJB:|r " .. m) end
+end
+
+local function safe(where, fn)
+  return function(...)
+    local ok, err = pcall(fn, ...)
+    if not ok then
+      if ns.noteError then ns.noteError("JB " .. where, err) end
+      say("|cffff6060error in " .. where .. ":|r " .. tostring(err))
+    end
+  end
+end
+
+-- ---------- game API, with fallbacks for older and newer clients ----------
+local function spellInfo(id)
+  if not id then return nil end
+  if C_Spell and C_Spell.GetSpellInfo then
+    local i = C_Spell.GetSpellInfo(id)
+    if i then return i.name, i.iconID end
+  end
+  if GetSpellInfo then
+    local n, _, icon = GetSpellInfo(id)
+    return n, icon
+  end
+end
+
+local function itemInfo(id)
+  local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  local name, _, _, _, _, _, _, _, _, icon = get(id)
+  if not icon and GetItemIcon then icon = GetItemIcon(id) end
+  return name, icon
+end
+
+-- The spell an item casts when used (its "Use:" effect), or nil.
+local function itemUseSpell(id)
+  local get = (C_Item and C_Item.GetItemSpell) or GetItemSpell
+  if not get then return nil end
+  local _, sid = get(id)
+  return sid
+end
+
+local function itemCount(id)
+  local get = (C_Item and C_Item.GetItemCount) or GetItemCount
+  return get(id) or 0
+end
+
+local function knowsSpell(id)
+  if IsPlayerSpell then return IsPlayerSpell(id) end
+  if IsSpellKnown then return IsSpellKnown(id) end
+  return true
+end
+
+local function bagSlots(bag)
+  if C_Container and C_Container.GetContainerNumSlots then return C_Container.GetContainerNumSlots(bag) end
+  return GetContainerNumSlots and GetContainerNumSlots(bag) or 0
+end
+
+local function bagItem(bag, slot)
+  if C_Container and C_Container.GetContainerItemID then return C_Container.GetContainerItemID(bag, slot) end
+  return GetContainerItemID and GetContainerItemID(bag, slot)
+end
+
+-- ---------- picks ----------
+local function spellPick(id)
+  local name, icon = spellInfo(id)
+  if not name then return nil, "couldn't read that spell" end
+  return { k = "spell", id = id, name = name, icon = icon }
+end
+
+local function itemPick(id)
+  local name, icon = itemInfo(id)
+  if not name then return nil, "the game hasn't loaded that item yet, try again in a second" end
+  local use = itemUseSpell(id)
+  if not use then return nil, name .. " has no Use: effect" end
+  return { k = "item", id = id, name = name, icon = icon, use = use }
+end
+
+local function names(list)
+  local out = {}
+  for i, p in ipairs(list) do out[i] = p.name end
+  return table.concat(out, " + ")
+end
+
+-- One line per pick. A single press runs every line, so an item with no cooldown fires together
+-- with a spell.
+local function macroFor(list)
+  local lines = {}
+  for i, p in ipairs(list) do lines[i] = (p.k == "spell" and "/cast " or "/use ") .. p.name end
+  return table.concat(lines, "\n")
+end
+
+local function saveFeatures()
+  local diag = WarlockSixtyDB.diag or {}
+  WarlockSixtyDB.diag = diag
+  diag.features = ("checklist %s, revive %s (%d picks)"):format(
+    opt.checklist and "on" or "off", opt.revive and "on" or "off", #picks)
+end
+
+local refresh -- defined with the menu
+
+local function addPick(p, why)
+  if not p then say("couldn't add that: " .. (why or "unknown")); return end
+  for _, q in ipairs(picks) do
+    if q.k == p.k and q.id == p.id then say(p.name .. " is already a revive pick."); return end
+  end
+  if #picks >= MAX_PICKS then say("You can have up to " .. MAX_PICKS .. " revive picks."); return end
+  picks[#picks + 1] = p
+  say("When you come back to life: " .. names(picks) .. ".")
+  saveFeatures()
+  refresh()
+end
+
+local function removePick(i)
+  table.remove(picks, i)
+  saveFeatures()
+  refresh()
+end
+
+-- A spell or item held on the cursor (dragged from the spellbook, bags or an action bar).
+local function takeCursor()
+  if not GetCursorInfo then return false end
+  local kind, a, b, c = GetCursorInfo()
+  if kind == "spell" then
+    local id = c
+    if not id and GetSpellBookItemInfo then
+      local _, sid = GetSpellBookItemInfo(a, b)
+      id = sid
+    end
+    ClearCursor()
+    addPick(spellPick(id))
+    return true
+  elseif kind == "item" then
+    ClearCursor()
+    addPick(itemPick(a))
+    return true
+  elseif kind then
+    ClearCursor()
+    say("drag a spell from your spellbook or an item from your bags (not a " .. tostring(kind) .. ").")
+    return true
+  end
+  return false
+end
+
+-- ---------- the revive button (a secure button: only a real click or key press fires it) ----------
+local rb = CreateFrame("Button", "JBReviveButton", UIParent, "SecureActionButtonTemplate")
+rb:SetSize(56, 56)
+rb:SetFrameStrata("HIGH")
+rb:SetClampedToScreen(true)
+rb:SetMovable(true)
+rb:Hide()
+rb:SetAttribute("type", "macro")
+-- Fire on key down when the game is set to (the default), so the key binding works.
+local keyDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
+rb:RegisterForClicks(keyDown and "LeftButtonDown" or "LeftButtonUp")
+rb:RegisterForDrag("RightButton")
+
+rb.icon = rb:CreateTexture(nil, "ARTWORK")
+rb.icon:SetAllPoints()
+rb.glow = rb:CreateTexture(nil, "OVERLAY")
+rb.glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+rb.glow:SetBlendMode("ADD")
+rb.glow:SetVertexColor(0.5, 1, 0.3)
+rb.glow:SetPoint("CENTER")
+rb.glow:SetSize(104, 104)
+rb.pulse = rb.glow:CreateAnimationGroup()
+rb.pulse:SetLooping("BOUNCE")
+local fade = rb.pulse:CreateAnimation("Alpha")
+fade:SetFromAlpha(1)
+fade:SetToAlpha(0.25)
+fade:SetDuration(0.6)
+rb.count = rb:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+rb.count:SetPoint("BOTTOMRIGHT", -3, 3)
+rb.label = rb:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+rb.label:SetPoint("TOP", rb, "BOTTOM", 0, -6)
+rb.hint = rb:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+rb.hint:SetPoint("TOP", rb.label, "BOTTOM", 0, -2)
+rb.close = CreateFrame("Button", nil, rb, "UIPanelCloseButton")
+rb.close:SetSize(24, 24)
+rb.close:SetPoint("TOPRIGHT", rb, "TOPRIGHT", 14, 14)
+
+local function placeRevive()
+  rb:ClearAllPoints()
+  local p = opt.rb
+  rb:SetPoint("CENTER", UIParent, "CENTER", p and p[1] or 0, p and p[2] or -140)
+end
+
+local function bindingText()
+  local key = GetBindingKey and GetBindingKey(BIND)
+  if key then return "Click or press " .. key end
+  return "Click it (or bind a key: Key Bindings > AddOns)"
+end
+
+local function showPending()
+  rb:SetAttribute("macrotext", macroFor(pending))
+  rb.icon:SetTexture(pending[1].icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+  rb.count:SetText(#pending > 1 and #pending or "")
+  rb.label:SetText(names(pending))
+  rb.hint:SetText(bindingText())
+end
+
+local function stopWatchingCasts()
+  ui.events:UnregisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+end
+
+local function hideRevive()
+  if InCombatLockdown() then afterCombat.hide = true; return end
+  pending = nil
+  rb.pulse:Stop()
+  rb:Hide()
+  stopWatchingCasts()
+end
+
+local function usable(p)
+  if p.k == "spell" then return knowsSpell(p.id) end
+  return itemCount(p.id) > 0
+end
+
+-- Load the button with every pick you can use right now and show it.
+local function arm(why)
+  if not opt.revive or #picks == 0 then return end
+  if InCombatLockdown() then afterCombat.arm = why; return end
+  pending = {}
+  local missing = {}
+  for _, p in ipairs(picks) do
+    if usable(p) then pending[#pending + 1] = p else missing[#missing + 1] = p.name end
+  end
+  if #missing > 0 then say("skipping " .. table.concat(missing, ", ") .. ": not in your spellbook or bags.") end
+  if #pending == 0 then pending = nil; return end
+  showPending()
+  rb:Show()
+  rb.pulse:Play()
+  if ui.events.RegisterUnitEvent then
+    ui.events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+  else
+    ui.events:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+  end
+  if PlaySound and SOUNDKIT and SOUNDKIT.READY_CHECK then pcall(PlaySound, SOUNDKIT.READY_CHECK) end
+  hideToken = hideToken + 1
+  local token = hideToken
+  if C_Timer and C_Timer.After then
+    C_Timer.After(HIDE_AFTER, function() if token == hideToken and pending then hideRevive() end end)
+  end
+end
+
+-- A pick went off (whether from the button or cast by hand): drop it from the button.
+local function castDone(unit, _, spellID)
+  if unit ~= "player" or not pending then return end
+  local name = spellInfo(spellID)
+  for i, p in ipairs(pending) do
+    if (p.k == "spell" and (p.id == spellID or p.name == name)) or (p.k == "item" and p.use == spellID) then
+      table.remove(pending, i)
+      if #pending == 0 then
+        hideRevive()
+      elseif InCombatLockdown() then
+        afterCombat.update = true
+      else
+        showPending()
+      end
+      return
+    end
+  end
+end
+
+rb.close:SetScript("OnClick", safe("close", hideRevive))
+rb:SetScript("OnDragStart", function(self)
+  if not InCombatLockdown() then self:StartMoving() end
+end)
+rb:SetScript("OnDragStop", safe("move", function(self)
+  self:StopMovingOrSizing()
+  local x, y = self:GetCenter()
+  local ux, uy = UIParent:GetCenter()
+  opt.rb = { math.floor(x - ux + 0.5), math.floor(y - uy + 0.5) }
+end))
+rb:SetScript("OnEnter", function(self)
+  GameTooltip:SetOwner(self, "ANCHOR_TOP")
+  GameTooltip:AddLine("JB revive picks")
+  GameTooltip:AddLine(names(pending or picks), 1, 1, 1, true)
+  GameTooltip:AddLine(bindingText(), 0.6, 0.9, 0.6)
+  GameTooltip:AddLine("Right-drag to move it.", 0.7, 0.7, 0.7)
+  GameTooltip:Show()
+end)
+rb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+-- ---------- status: is this the right, working version? ----------
+local function status()
+  local _, _, _, iface = GetBuildInfo()
+  local diag = WarlockSixtyDB.diag or {}
+  local errs = 0
+  for _ in pairs(diag.errs or {}) do errs = errs + 1 end
+  local version = ns.VERSION or "?"
+  if errs > 0 then
+    return 1, 0.38, 0.38, ("v%s has %d error%s. Open the checklist's Diagnostics and paste them to Claude.")
+      :format(version, errs, errs > 1 and "s" or "")
+  end
+  if ns.TOC_INTERFACE and iface and tonumber(iface) ~= ns.TOC_INTERFACE then
+    return 1, 0.82, 0.2, ("v%s was built for interface %d; the game is on %s. It may need an update.")
+      :format(version, ns.TOC_INTERFACE, tostring(iface))
+  end
+  return 0.35, 1, 0.45, ("v%s, built for this game version (%s). No errors."):format(version, tostring(iface))
+end
+
+-- ---------- minimap button ----------
+local mb = CreateFrame("Button", "JBMinimapButton", Minimap)
+mb:SetSize(31, 31)
+mb:SetFrameStrata("MEDIUM")
+mb:SetFrameLevel(8)
+mb:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+mb:RegisterForDrag("LeftButton")
+mb:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+local mbBg = mb:CreateTexture(nil, "BACKGROUND")
+mbBg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+mbBg:SetSize(20, 20)
+mbBg:SetPoint("TOPLEFT", 7, -5)
+local mbText = mb:CreateFontString(nil, "ARTWORK")
+mbText:SetFont("Fonts\\FRIZQT__.TTF", 10, "OUTLINE")
+mbText:SetPoint("CENTER", mb, "TOPLEFT", 17, -15)
+mbText:SetText("JB")
+local mbBorder = mb:CreateTexture(nil, "OVERLAY")
+mbBorder:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+mbBorder:SetSize(53, 53)
+mbBorder:SetPoint("TOPLEFT")
+
+local function placeMinimap()
+  local a = math.rad(opt.mm or 200)
+  local r = Minimap:GetWidth() / 2 + 10
+  mb:ClearAllPoints()
+  mb:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
+end
+
+local function dragMinimap()
+  local mx, my = Minimap:GetCenter()
+  local px, py = GetCursorPosition()
+  local s = Minimap:GetEffectiveScale()
+  opt.mm = math.deg(math.atan2(py / s - my, px / s - mx)) % 360
+  placeMinimap()
+end
+
+mb:SetScript("OnDragStart", function(self) self:SetScript("OnUpdate", safe("drag", dragMinimap)) end)
+mb:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+mb:SetScript("OnReceiveDrag", safe("drop", takeCursor))
+mb:SetScript("OnEnter", function(self)
+  local r, g, b, text = status()
+  GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+  GameTooltip:AddLine("JB Warlock Sixty")
+  GameTooltip:AddLine(text, r, g, b, true)
+  GameTooltip:AddLine("Checklist recording: " .. (opt.checklist and "on" or "off"), 1, 1, 1)
+  GameTooltip:AddLine("Revive helper: " .. (opt.revive and (#picks .. " picks") or "off"), 1, 1, 1)
+  GameTooltip:AddLine("Click for the menu. Drag to move. Drop a spell or item here to add it as a revive pick.", 0.7, 0.7, 0.7, true)
+  GameTooltip:Show()
+end)
+mb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+-- ---------- menu ----------
+local panel = CreateFrame("Frame", "JBPanel", UIParent)
+panel:SetSize(300, 372)
+panel:SetFrameStrata("DIALOG")
+panel:SetClampedToScreen(true)
+panel:EnableMouse(true)
+panel:Hide()
+table.insert(UISpecialFrames, "JBPanel") -- Esc closes it
+local pbg = panel:CreateTexture(nil, "BACKGROUND")
+pbg:SetAllPoints()
+pbg:SetColorTexture(0.06, 0.04, 0.10, 0.95)
+local pedge = panel:CreateTexture(nil, "BORDER")
+pedge:SetPoint("TOPLEFT")
+pedge:SetPoint("TOPRIGHT")
+pedge:SetHeight(3)
+pedge:SetColorTexture(0.53, 0.53, 0.93, 1)
+local pclose = CreateFrame("Button", nil, panel, "UIPanelCloseButton")
+pclose:SetPoint("TOPRIGHT", 2, 2)
+
+local function text(parent, template, x, y, width)
+  local fs = parent:CreateFontString(nil, "ARTWORK", template)
+  fs:SetPoint("TOPLEFT", x, y)
+  if width then fs:SetWidth(width) end
+  fs:SetJustifyH("LEFT")
+  return fs
+end
+
+local title = text(panel, "GameFontNormalLarge", 12, -12)
+title:SetText("|cff8788eeJB|r Warlock Sixty")
+local statusText = text(panel, "GameFontHighlightSmall", 12, -36, 276)
+
+local function checkbox(y, label, sub, key)
+  local cb = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+  cb:SetSize(26, 26)
+  cb:SetPoint("TOPLEFT", 8, y)
+  local l = text(panel, "GameFontHighlight", 38, y - 3, 250)
+  l:SetText(label)
+  local s = text(panel, "GameFontDisableSmall", 38, y - 18, 250)
+  s:SetText(sub)
+  cb:SetScript("OnClick", safe("switch", function(self)
+    opt[key] = self:GetChecked() and true or false
+    saveFeatures()
+    if key == "revive" and not opt.revive and pending then hideRevive() end
+    refresh()
+  end))
+  return cb
+end
+
+local cbChecklist = checkbox(-66, "Record checklist progress", "Writs, kills, raids. Syncs on log out or /reload.", "checklist")
+local cbRevive = checkbox(-104, "Revive helper", "When you come back to life, pop up a button that casts your picks.", "revive")
+
+local picksTitle = text(panel, "GameFontNormal", 12, -148)
+picksTitle:SetText("Revive picks")
+
+local rows = {}
+for i = 1, MAX_PICKS do
+  local row = CreateFrame("Frame", nil, panel)
+  row:SetSize(276, 24)
+  row:SetPoint("TOPLEFT", 12, -166 - (i - 1) * 26)
+  row.icon = row:CreateTexture(nil, "ARTWORK")
+  row.icon:SetSize(22, 22)
+  row.icon:SetPoint("LEFT")
+  row.name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+  row.name:SetPoint("LEFT", 28, 0)
+  row.name:SetWidth(210)
+  row.name:SetJustifyH("LEFT")
+  row.del = CreateFrame("Button", nil, row, "UIPanelCloseButton")
+  row.del:SetSize(24, 24)
+  row.del:SetPoint("RIGHT")
+  row.del:SetScript("OnClick", safe("remove", function() removePick(i) end))
+  rows[i] = row
+end
+
+local drop = CreateFrame("Button", nil, panel)
+drop:SetSize(276, 32)
+local dropBg = drop:CreateTexture(nil, "BACKGROUND")
+dropBg:SetAllPoints()
+dropBg:SetColorTexture(0.53, 0.53, 0.93, 0.15)
+local dropText = drop:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+dropText:SetPoint("CENTER")
+dropText:SetText("Drop a spell or bag item here")
+drop:SetScript("OnReceiveDrag", safe("drop", takeCursor))
+drop:SetScript("OnClick", safe("drop", takeCursor))
+
+local function button(label, width, onClick)
+  local b = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  b:SetSize(width, 24)
+  b:SetText(label)
+  b:SetScript("OnClick", safe(label, onClick))
+  return b
+end
+
+-- Picker: a page of icons from your spellbook or bags. Click one to add it.
+local picker = CreateFrame("Frame", "JBPicker", panel)
+picker:SetSize(8 * 34 + 16, 5 * 34 + 58)
+picker:SetPoint("TOPLEFT", panel, "TOPRIGHT", 4, 0)
+picker:EnableMouse(true)
+picker:Hide()
+local kbg = picker:CreateTexture(nil, "BACKGROUND")
+kbg:SetAllPoints()
+kbg:SetColorTexture(0.06, 0.04, 0.10, 0.95)
+local pickerTitle = text(picker, "GameFontNormal", 10, -10)
+local pickerPage = picker:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+pickerPage:SetPoint("BOTTOM", 0, 12)
+local pickerList, pickerAt = {}, 1
+local cells = {}
+local drawPicker
+
+for i = 1, 40 do
+  local c = CreateFrame("Button", nil, picker)
+  c:SetSize(32, 32)
+  c:SetPoint("TOPLEFT", 8 + ((i - 1) % 8) * 34, -30 - math.floor((i - 1) / 8) * 34)
+  c.icon = c:CreateTexture(nil, "ARTWORK")
+  c.icon:SetAllPoints()
+  c:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
+  c:SetScript("OnClick", safe("pick", function(self)
+    local e = self.entry
+    if not e then return end
+    if e.k == "spell" then addPick(spellPick(e.id)) else addPick(itemPick(e.id)) end
+  end))
+  c:SetScript("OnEnter", function(self)
+    if not self.entry then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, (self.entry.k == "spell" and "spell:" or "item:") .. self.entry.id)
+    if not ok then GameTooltip:SetText(self.entry.name or "?") end
+    GameTooltip:Show()
+  end)
+  c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  cells[i] = c
+end
+
+local prev = CreateFrame("Button", nil, picker, "UIPanelButtonTemplate")
+prev:SetSize(28, 22)
+prev:SetPoint("BOTTOMLEFT", 8, 8)
+prev:SetText("<")
+prev:SetScript("OnClick", function() pickerAt = math.max(1, pickerAt - 40); drawPicker() end)
+local nextB = CreateFrame("Button", nil, picker, "UIPanelButtonTemplate")
+nextB:SetSize(28, 22)
+nextB:SetPoint("BOTTOMRIGHT", -8, 8)
+nextB:SetText(">")
+nextB:SetScript("OnClick", function() if pickerAt + 40 <= #pickerList then pickerAt = pickerAt + 40; drawPicker() end end)
+
+function drawPicker()
+  for i, c in ipairs(cells) do
+    local e = pickerList[pickerAt + i - 1]
+    c.entry = e
+    if e then c.icon:SetTexture(e.icon); c:Show() else c:Hide() end
+  end
+  local pages = math.max(1, math.ceil(#pickerList / 40))
+  pickerPage:SetText(#pickerList == 0 and "Nothing to show" or ("Page %d of %d"):format(math.floor((pickerAt - 1) / 40) + 1, pages))
+end
+
+-- Castable spellbook spells, one entry per spell (highest rank).
+local function spellbookList()
+  local out, at = {}, {}
+  if not (GetNumSpellTabs and GetSpellTabInfo and GetSpellBookItemInfo) then return out end
+  for t = 1, GetNumSpellTabs() do
+    local _, _, offset, num = GetSpellTabInfo(t)
+    for i = offset + 1, offset + num do
+      local kind, id = GetSpellBookItemInfo(i, "spell")
+      local passive = IsPassiveSpell and IsPassiveSpell(i, "spell")
+      if kind == "SPELL" and id and not passive then
+        local name, icon = spellInfo(id)
+        if name then
+          if at[name] then out[at[name]].id = id
+          else out[#out + 1] = { k = "spell", id = id, name = name, icon = icon }; at[name] = #out end
+        end
+      end
+    end
+  end
+  return out
+end
+
+-- Items in your bags that have a Use: effect, once each.
+local function bagList()
+  local out, seen = {}, {}
+  for bag = 0, 4 do
+    for slot = 1, bagSlots(bag) do
+      local id = bagItem(bag, slot)
+      if id and not seen[id] and itemUseSpell(id) then
+        seen[id] = true
+        local name, icon = itemInfo(id)
+        out[#out + 1] = { k = "item", id = id, name = name, icon = icon }
+      end
+    end
+  end
+  return out
+end
+
+local function openPicker(kind)
+  if picker:IsShown() and picker.kind == kind then picker:Hide(); return end
+  picker.kind = kind
+  pickerList = kind == "spell" and spellbookList() or bagList()
+  pickerAt = 1
+  pickerTitle:SetText(kind == "spell" and "Click a spell to add it" or "Click a usable bag item to add it")
+  drawPicker()
+  picker:Show()
+end
+
+local bSpells = button("Spellbook...", 92, function() openPicker("spell") end)
+local bBags = button("Bags...", 80, function() openPicker("item") end)
+local bTry = button("Try it now", 92, function()
+  if #picks == 0 then say("Add a pick first."); return end
+  if not opt.revive then say("Switch the revive helper on first."); return end
+  arm("test")
+end)
+local bindHelp = text(panel, "GameFontDisableSmall", 12, 0, 276)
+
+function refresh()
+  if not opt then return end
+  local r, g, b, s = status()
+  statusText:SetText(s)
+  statusText:SetTextColor(r, g, b)
+  mbText:SetTextColor(r, g, b)
+  cbChecklist:SetChecked(opt.checklist)
+  cbRevive:SetChecked(opt.revive)
+  for i, row in ipairs(rows) do
+    local p = picks[i]
+    if p then
+      row.icon:SetTexture(p.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+      row.name:SetText(p.name .. (p.k == "item" and " |cff9d9d9d(item)|r" or ""))
+      row:Show()
+    else
+      row:Hide()
+    end
+  end
+  -- The drop box and buttons sit right under the last pick.
+  local y = -166 - #picks * 26 - 4
+  drop:SetPoint("TOPLEFT", 12, y)
+  drop:SetShown(#picks < MAX_PICKS)
+  bSpells:SetPoint("TOPLEFT", 12, y - 40)
+  bBags:SetPoint("LEFT", bSpells, "RIGHT", 6, 0)
+  bTry:SetPoint("LEFT", bBags, "RIGHT", 6, 0)
+  local key = GetBindingKey and GetBindingKey(BIND)
+  bindHelp:SetPoint("TOPLEFT", 12, y - 72)
+  bindHelp:SetText(key and ("Key binding: " .. key .. ". Change it in Key Bindings > AddOns.")
+    or "Tip: bind a key (or a Deck button) in Key Bindings > AddOns > Cast my revive picks.")
+  panel:SetHeight(-(y - 72) + 34)
+end
+
+local function togglePanel()
+  if panel:IsShown() then panel:Hide(); return end
+  panel:ClearAllPoints()
+  panel:SetPoint("TOPRIGHT", Minimap, "BOTTOMLEFT", 0, -8)
+  refresh()
+  panel:Show()
+end
+
+mb:SetScript("OnClick", safe("menu", function()
+  if not takeCursor() then togglePanel() end
+end))
+
+-- ---------- events ----------
+ui.events = CreateFrame("Frame")
+local handlers = {}
+
+function handlers.PLAYER_LOGIN()
+  WarlockSixtyDB = WarlockSixtyDB or {}
+  local o = WarlockSixtyDB.opt or {}
+  if o.checklist == nil then o.checklist = true end
+  if o.revive == nil then o.revive = true end
+  o.mm = o.mm or 200
+  WarlockSixtyDB.opt = o
+  opt = o
+  local all = WarlockSixtyDB.revive or {}
+  WarlockSixtyDB.revive = all
+  local key = UnitName("player") .. " - " .. (GetRealmName() or "?")
+  all[key] = all[key] or {}
+  picks = all[key]
+  saveFeatures()
+  placeMinimap()
+  placeRevive()
+  refresh()
+end
+
+function handlers.PLAYER_ENTERING_WORLD()
+  if UnitIsDeadOrGhost("player") then wasDead = true end
+end
+
+function handlers.PLAYER_DEAD()
+  wasDead = true
+  if pending then hideRevive() end
+end
+
+-- PLAYER_ALIVE also fires when you release (you're a ghost then), so check you're really alive.
+local function backToLife()
+  if wasDead and not UnitIsDeadOrGhost("player") then
+    wasDead = false
+    arm("revive")
+  end
+end
+handlers.PLAYER_ALIVE = backToLife
+handlers.PLAYER_UNGHOST = backToLife
+
+function handlers.PLAYER_REGEN_ENABLED()
+  if afterCombat.hide then afterCombat.hide = nil; hideRevive() end
+  if afterCombat.arm then local why = afterCombat.arm; afterCombat.arm = nil; arm(why) end
+  if afterCombat.update then afterCombat.update = nil; if pending then showPending() end end
+end
+
+handlers.UNIT_SPELLCAST_SUCCEEDED = castDone
+handlers.UPDATE_BINDINGS = function() if pending then rb.hint:SetText(bindingText()) end; refresh() end
+
+local wrapped = {}
+for event, fn in pairs(handlers) do
+  wrapped[event] = safe(event, fn)
+  if event ~= "UNIT_SPELLCAST_SUCCEEDED" then ui.events:RegisterEvent(event) end
+end
+ui.events:SetScript("OnEvent", function(_, event, ...)
+  if event ~= "PLAYER_LOGIN" and not opt then return end
+  wrapped[event](...)
+end)
+
+-- /w60 menu, /w60 revive (a test run), everything else goes to the checklist's /w60.
+local checklistSlash = SlashCmdList.WARLOCKSIXTY
+SlashCmdList.WARLOCKSIXTY = function(msg)
+  msg = (msg or ""):lower()
+  if msg == "menu" then togglePanel()
+  elseif msg == "revive" then arm("test")
+  elseif checklistSlash then checklistSlash(msg)
+  end
+end
+
+-- For tools/addon-sim.lua only.
+ns.jb = { arm = arm, addPick = addPick, spellPick = spellPick, itemPick = itemPick, macroFor = macroFor,
+  button = rb, panel = panel, picker = picker, openPicker = openPicker, minimap = mb, status = status,
+  pending = function() return pending end }

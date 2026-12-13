@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#eeeaf8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#120c1c" media="(prefers-color-scheme: dark)">
+  <title>Game checks</title>
+  <script>
+    if (!location.pathname.endsWith('/') && !location.pathname.endsWith('.html')) {
+      location.replace(location.pathname + '/' + location.search + location.hash);
+    }
+  </script>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="band top">
+  <div class="wrap">
+    <div class="bar-row">
+      <a class="back" href="../index.html">&larr; Family Hub</a>
+      <span class="version-pill" data-repo-version title="Birch Family Hub build version">v0.4.0</span>
+    </div>
+    <h1>Level 60 Warlock checklist</h1>
+    <p class="lede">Horde · World of Warcraft: Forever. Daily and weekly ticks clear themselves at reset; your Steam Deck ticks what you finish in game.</p>
+
+    <div id="setup" class="setup" hidden>
+      <form id="join">
+        <label for="pass">Family passcode</label>
+        <div class="join-row">
+          <input id="pass" type="password" autocomplete="current-password" required>
+          <button type="submit" id="joinBtn">Open checklist</button>
+        </div>
+        <p class="hint" id="joinMsg" role="status">The same passcode opens it on every device and links your Steam Deck.</p>
+        <button type="button" id="startBtn" hidden>Start a new checklist with this passcode</button>
+      </form>
+      <p class="hint"><a href="?demo">Preview with sample progress</a></p>
+    </div>
+
+    <div id="board" hidden>
+      <div class="stats">
+        <a class="stat" href="#daily"><h3>Today <b id="sDaily">0<small>/0</small></b></h3><div class="meter"><i id="bDaily"></i></div><p id="rDaily">Daily reset</p></a>
+        <a class="stat" href="#weekly"><h3>This week <b id="sWeekly">0<small>/0</small></b></h3><div class="meter"><i id="bWeekly"></i></div><p id="rWeekly">Weekly reset</p></a>
+        <a class="stat" href="#once"><h3>One-time <b id="sOnce">0<small>/0</small></b></h3><div class="meter"><i id="bOnce"></i></div><p>Attunements, quests, reputations and keys</p></a>
+      </div>
+      <div class="tools">
+        <button type="button" id="hide" aria-pressed="false">Hide done</button>
+        <button type="button" id="undo" disabled>Undo</button>
+        <span class="status" id="status" role="status"></span>
+      </div>
+      <p class="status" id="gstat" role="status"></p>
+      <p class="warn" id="gwarn" role="alert" hidden></p>
+    </div>
+  </div>
+</header>
+
+<main class="band" id="main" hidden>
+  <div class="wrap grid" id="list"></div>
+  <div class="wrap">
+    <form id="add">
+      <input id="addText" type="text" placeholder="Add your own task, e.g. Farm Major Healing Potions" aria-label="New task" maxlength="140" required>
+      <select id="addSec" aria-label="How often"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="once">One-time</option></select>
+      <button type="submit">Add task</button>
+    </form>
+
+    <details class="panel" id="deck">
+      <summary>Steam Deck setup</summary>
+      <p>In Desktop Mode, open Konsole, paste this, and type your family passcode when asked:</p>
+      <pre id="cmd"></pre>
+      <button type="button" id="copyCmd">Copy command</button>
+      <p>It finds WoW Forever, installs the <b>Warlock Sixty Sync</b> addon, and sets up a background watcher. Then play in Game Mode as usual: each time WoW saves (log out or <code>/reload</code>) this page updates on every device, and addon fixes published here install themselves within a few hours.</p>
+      <p>In game, type <code>/w60</code> to check the addon is running. On the character screen's AddOns list, tick <b>Load out of date AddOns</b> if it's listed as out of date.</p>
+    </details>
+
+    <details class="panel" id="diag">
+      <summary>Diagnostics</summary>
+      <pre id="diagText"></pre>
+      <button type="button" id="copyDiag">Copy diagnostics</button>
+      <p class="hint">If something stops ticking after a game update, paste this to Claude.</p>
+    </details>
+
+    <p class="foot">
+      <button type="button" id="leave">Sign out on this device</button>
+    </p>
+    <p class="foot hint">Reset times: US realms reset at 15:00 UTC (7 AM Pacific in winter, 8 AM in summer); weekly on Tuesday. <span class="tag v">verify</span> = not yet confirmed for Forever. <span class="tag h">habit</span> = a suggested routine. <span class="tag g">from game</span> = ticked by the addon.</p>
+  </div>
+</main>
+
+<script type="module" src="src/app.js"></script>
+</body>
+</html>

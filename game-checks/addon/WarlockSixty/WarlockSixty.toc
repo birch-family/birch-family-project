@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: |cff8788eeJB|r Warlock Sixty
+## Notes: JB's own addon. Records writ turn-ins, boss kills, raid clears and attunements for the level 60 checklist (syncs on log out or /reload), and casts your picked spells and items when you come back to life.
+## Author: Birch family
+## Version: 1.1.0
+## SavedVariables: WarlockSixtyDB
+
+WarlockSixty.lua
+JB.lua

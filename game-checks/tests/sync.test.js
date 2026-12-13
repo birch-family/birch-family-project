@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checklistKey, normalizePasscode, applyStream, createStore, createDemoStore, isKey, isItemId, isCustomId, makeCustomId, cleanCustom, DB_ROOT } from '../src/sync.js';
+import { combinedRules } from '../../nerf-gun-fight/tools/firebase-rules.mjs';
+import { ITEMS } from '../src/items.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const own = JSON.parse(readFileSync(join(here, '..', 'firebase-rules.json'), 'utf8')).rules;
+
+test('the key matches what the Steam Deck installer works out (Python hashlib)', async () => {
+  // python3 -c "import hashlib;print(hashlib.pbkdf2_hmac('sha256', b'dragon fire', b'birch-game-checks-v1', 150000, dklen=24).hex())"
+  assert.equal(await checklistKey('  Dragon Fire '), 'c9df92420ac6ff6bfd8e95cfe0061b99439b9157c533f6a1');
+  assert.equal(normalizePasscode('  AbC '), 'abc');
+  assert.ok(isKey('c9df92420ac6ff6bfd8e95cfe0061b99439b9157c533f6a1'));
+  assert.ok(!isKey('xyz'));
+});
+
+test('applyStream follows Firebase put and patch semantics', () => {
+  let t = applyStream({}, '/', { made: 1, checks: { a: { d: true, a: 5 } } });
+  assert.deepEqual(t, { made: 1, checks: { a: { d: true, a: 5 } } });
+  t = applyStream(t, '/checks/b', { d: false, a: 6 });
+  assert.equal(t.checks.b.a, 6);
+  t = applyStream(t, '/', { 'checks/a': null, 'custom/m1': { t: 'x' } }, true);
+  assert.deepEqual(Object.keys(t.checks), ['b']);
+  assert.equal(t.custom.m1.t, 'x');
+  t = applyStream(t, '/checks/b', null);
+  assert.equal(t.checks, undefined, 'empty parents disappear');
+  assert.deepEqual(applyStream({ a: 1 }, '/', null), {});
+});
+
+test('store talks to the right paths with the right bodies', async () => {
+  const calls = [];
+  const fetchFn = async (url, opt) => {
+    calls.push([opt.method, url, opt.body]);
+    return { ok: true, status: 200, json: async () => (url.endsWith('/made.json') ? null : {}) };
+  };
+  const key = 'a'.repeat(48);
+  const s = createStore({ db: 'https://db.invalid', key, fetchFn, EventSourceCtor: null });
+  assert.equal(await s.exists(), false);
+  await s.create();
+  await s.setCheck('writ-gz', { d: 1, a: 1234.7 });
+  await s.setCustom('m0abcdef12', { t: '  Farm  ', s: 'weekly', a: 99 });
+  await s.deleteCustom('m0abcdef12');
+  const base = `https://db.invalid/${DB_ROOT}/${key}`;
+  assert.deepEqual(calls.map((c) => c.slice(0, 2)), [
+    ['GET', `${base}/made.json`],
+    ['PUT', `${base}/made.json`],
+    ['PUT', `${base}/checks/writ-gz.json`],
+    ['PUT', `${base}/custom/m0abcdef12.json`],
+    ['PATCH', `${base}.json`],
+  ]);
+  assert.deepEqual(JSON.parse(calls[1][2]), { '.sv': 'timestamp' });
+  assert.deepEqual(JSON.parse(calls[2][2]), { d: true, a: 1234 });
+  assert.deepEqual(JSON.parse(calls[3][2]), { t: 'Farm', s: 'weekly', a: 99 });
+  assert.deepEqual(JSON.parse(calls[4][2]), { 'custom/m0abcdef12': null, 'checks/m0abcdef12': null });
+  assert.throws(() => s.setCheck('../evil', { d: true, a: 1 }));
+  assert.throws(() => createStore({ db: 'x', key: 'short', fetchFn }));
+});
+
+test('a refused write surfaces as "denied"', async () => {
+  const s = createStore({ db: 'https://db.invalid', key: 'b'.repeat(48), fetchFn: async () => ({ ok: false, status: 401 }) });
+  await assert.rejects(s.exists(), /denied/);
+});
+
+test('watch builds the tree from streamed events', async () => {
+  const listeners = {};
+  class FakeES {
+    constructor(url) { this.url = url; FakeES.last = this; }
+    addEventListener(name, fn) { listeners[name] = fn; }
+    close() { this.closed = true; }
+  }
+  const s = createStore({ db: 'https://db.invalid', key: 'c'.repeat(48), fetchFn: null, EventSourceCtor: FakeES });
+  const trees = [];
+  const stop = s.watch((t) => trees.push(t));
+  assert.match(FakeES.last.url, /gamechecks\/k\/c{48}\.json$/);
+  listeners.put({ data: JSON.stringify({ path: '/', data: { made: 1 } }) });
+  listeners.patch({ data: JSON.stringify({ path: '/checks', data: { bg: { d: true, a: 2 } } }) });
+  listeners.put({ data: 'not json' });
+  assert.equal(trees.length, 2);
+  assert.deepEqual(trees[1], { made: 1, checks: { bg: { d: true, a: 2 } } });
+  stop();
+  assert.ok(FakeES.last.closed);
+});
+
+test('demo store keeps changes in memory', async () => {
+  const s = createDemoStore({ checks: {} });
+  let latest;
+  s.watch((t) => { latest = t; });
+  await s.setCheck('bg', { d: true, a: 5 });
+  await s.setCustom('m0abcdef12', { t: 'x', s: 'daily', a: 1 });
+  await s.deleteCustom('m0abcdef12');
+  assert.deepEqual(latest.checks, { bg: { d: true, a: 5 } });
+  assert.equal(latest.custom, undefined);
+});
+
+test('ids and custom tasks fit the database rules', () => {
+  for (const i of ITEMS) assert.ok(isItemId(i.id), i.id);
+  for (let n = 0; n < 50; n++) assert.ok(isCustomId(makeCustomId()), 'made ids are valid');
+  assert.equal(cleanCustom({ t: '   ' }), null);
+  assert.equal(cleanCustom({ t: 'x', s: 'yearly', a: 1 }).s, 'once');
+  assert.equal(cleanCustom({ t: 'y'.repeat(200), s: 'daily', a: 1 }).t.length, 140);
+  const rules = own.gamechecks.k.$k;
+  assert.equal(rules.checks.$id['.validate'].includes('[a-z0-9-]{1,40}'), true);
+  assert.equal(rules.custom.$id['.validate'].includes('m[a-z0-9]{6,40}'), true);
+});
+
+test('the database’s complete rules include the checklist', () => {
+  assert.deepEqual(combinedRules().rules.gamechecks, own.gamechecks);
+});

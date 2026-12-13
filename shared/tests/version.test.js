@@ -28,6 +28,7 @@ const APP_PAGES = [
   'crawl/play.html',
   'crawl/tv.html',
   'crawl/table.html',
+  'game-checks/index.html',
 ];
 
 test('master REPO_VERSION format helpers work cleanly', () => {
