@@ -105,5 +105,22 @@ else
   say "Addon installed. WoW hasn't made its account folder yet: log in to the game once,"
   echo "log out, then run this again to switch on automatic uploads."
 fi
+# ---------- 5. Tidy up the earlier Google Drive version, if it was ever installed ----------
+# It linked rclone to Google Drive as "w60drive" (a saved Google sign-in) and may have put
+# rclone in ~/.local/bin. Its sync script and watcher had the same names as ours and were
+# replaced above.
+OLD_RCLONE=""
+for r in "$(command -v rclone 2>/dev/null || true)" "$HOME/.local/bin/rclone"; do
+  if [ -n "$r" ] && [ -x "$r" ]; then OLD_RCLONE="$r"; break; fi
+done
+if [ -n "$OLD_RCLONE" ] && "$OLD_RCLONE" listremotes 2>/dev/null | grep -qx "w60drive:"; then
+  "$OLD_RCLONE" config delete w60drive && echo "Removed the old Google Drive link (w60drive)."
+  # Remove the copy of rclone the old installer downloaded, unless something else still uses it.
+  if [ -x "$HOME/.local/bin/rclone" ] && [ -z "$("$HOME/.local/bin/rclone" listremotes 2>/dev/null)" ]; then
+    rm -f "$HOME/.local/bin/rclone" && echo "Removed ~/.local/bin/rclone."
+  fi
+  echo "The old WarlockSixty folder in Google Drive is no longer used; you can delete it in Drive."
+fi
+
 echo "In game, type /w60 to check the addon is running."
 echo "Status any time: ~/.config/warlocksixty/sync.sh status"
