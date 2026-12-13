@@ -631,7 +631,7 @@ let last = performance.now();
 let acc = 0;
 let stepsThisFrame = 0;
 let fpsT = 0, fpsN = 0;
-const mix = { speed: 0, jet: 0, boost: 0 }; // loudest car, for the engine sound
+const mix = { speed: 0, jet: 0, boost: 0, throttle: 0, grounded: false }; // loudest car, for the engine sound
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
@@ -654,10 +654,13 @@ function frame(now) {
     sim.events.length = 0;
   }
   view.update(dt, { menu: state === 'menu' });
-  mix.speed = mix.jet = mix.boost = 0;
+  mix.speed = mix.jet = mix.boost = mix.throttle = 0;
+  mix.grounded = false;
   for (let i = 0; i < nLocal(); i++) {
     const c = sim.cars[i];
     mix.speed = Math.max(mix.speed, c.speed); mix.jet = Math.max(mix.jet, c.jet); mix.boost = Math.max(mix.boost, c.boost);
+    mix.throttle = Math.max(mix.throttle, inputs[i].throttle);
+    mix.grounded = mix.grounded || c.grounded;
   }
   audio.update(mix, state === 'play');
 
