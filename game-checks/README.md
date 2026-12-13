@@ -63,6 +63,16 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
 4. Go back to Game Mode and play. In game, a round **JB** button sits on the minimap edge, and
    `/w60` also shows the addon is running.
 
+## Two version numbers
+
+The page header shows two pills:
+- **Hub vX.Y.Z** is the Birch hub's shared version (`shared/version.js`), the same on every app.
+  It changes only when someone runs `node scripts/bump-version.mjs`, not on every merge.
+- **Deck addon vX.Y.Z** is the newest addon published here (`addon/version.json`). It's the number
+  the JB minimap button should show in game:
+  - it gets a ✓ and turns green once the Deck reports that same version;
+  - it turns gold while the Deck is still on an older one.
+
 ## The JB minimap button
 
 Hover over it, or click it, to check the addon is the right, working version. The **JB** letters
@@ -110,8 +120,8 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
 
    You can also edit `addon/sync.sh`. A new addon file goes in the `.toc` and in `DECK_FILES` in
    `tools/addon-manifest.mjs`.
-2. Bump `local VERSION` in the `.lua` **and** `## Version` in the `.toc` (and `SYNC_VERSION` if you
-   changed `sync.sh`).
+2. Bump `local VERSION` in the `.lua` **and** `## Version` in the `.toc`, plus the **Deck addon**
+   pill in `index.html` (and `SYNC_VERSION` if you changed `sync.sh`).
 3. Run `node game-checks/tools/addon-manifest.mjs` to rewrite `addon/version.json` (file list and
    sha256s).
 4. Run `lua5.1 tools/addon-sim.lua addon/WarlockSixty tests/fixtures/savedvariables.lua` from

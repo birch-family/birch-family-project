@@ -126,6 +126,14 @@ function renderGame(now) {
 
   const warn = [];
   const diag = (game && game.diag) || {};
+  // The Deck addon pill: the version published here (what the JB button in game should show),
+  // with a tick once the Deck reports that same version, or the Deck's version while it catches up.
+  const pill = $('addonPill');
+  const onDeck = diag.addon ? String(diag.addon) : '';
+  pill.classList.toggle('ok', !!(latest && onDeck === latest));
+  pill.classList.toggle('behind', !!(latest && onDeck && onDeck !== latest));
+  $('addonVer').textContent = `v${latest || $('addonVer').textContent.replace(/^v/, '')}${latest && onDeck === latest ? ' ✓' : ''}`;
+  pill.title = `Latest Steam Deck addon published here: v${latest || '?'}. ${onDeck ? `Your Deck reports v${onDeck}.` : 'Your Deck hasn\'t reported a version yet.'} The JB minimap button in game shows the version installed.`;
   if (gameErr) warn.push(`Couldn't read the game data the Deck uploaded (${gameErr}).`);
   if (latest && diag.addon && diag.addon !== latest) warn.push(`Addon ${latest} is published; the Deck has ${diag.addon}. It updates itself within a few hours of the Deck being on.`);
   if (diag.iface && diag.toc && Number(diag.iface) !== Number(diag.toc)) warn.push(`WoW is now on interface ${diag.iface}, but the addon was built for ${diag.toc}. Tick "Load out of date AddOns" in game, and ask Claude to update it.`);

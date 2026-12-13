@@ -92,3 +92,11 @@ test('addon simulator: revive helper and checklist recording behave, and the fix
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the checklist page shows the published addon version next to the hub version', () => {
+  const html = read('index.html');
+  const pill = /<span id="addonVer" data-addon-version>([^<]*)<\/span>/.exec(html);
+  assert.ok(pill, 'index.html has the Deck addon pill');
+  assert.equal(pill[1], `v${buildManifest().addon}`, 'run: update the Deck addon pill in index.html to the new VERSION');
+  assert.match(html, /<span class="vp-l">Hub<\/span> <span data-repo-version>/);
+});
