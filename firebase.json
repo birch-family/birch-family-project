@@ -1,0 +1,8 @@
+{
+  "database": [
+    {
+      "instance": "rpg-gamemaster-default-rtdb",
+      "rules": "firebase-database.rules.json"
+    }
+  ]
+}
