@@ -9,7 +9,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.1.0"
+local VERSION = "1.1.1"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -142,6 +142,9 @@ function handlers.ADDON_LOADED(name)
   diag.toc = TOC_INTERFACE
   diag.build = tostring(gameVersion) .. "." .. tostring(gameBuild)
   diag.iface = iface
+  -- Context for diagnostics: whether Blizzard's gamepad mode is on.
+  local okPad, pad = pcall(GetCVar, "GamePadEnable")
+  diag.gamepad = okPad and pad or nil
   -- Errors are kept per addon version, so an update starts with a clean list.
   if diag.errsFor ~= VERSION then diag.errs = {}; diag.errsFor = VERSION end
   diag.errs = diag.errs or {}
@@ -232,6 +235,20 @@ local function noteError(event, err)
   diag.errs[msg] = { msg = msg, n = 1, t = now() }
 end
 ns.say, ns.noteError = say, noteError
+
+-- The game blocked one of this addon's calls: the "blocked from an action only available to the
+-- Blizzard UI" popup. Record which function, and what JB did just before, for the checklist's
+-- Diagnostics, so it can be fixed for certain.
+local function blocked(kind)
+  return function(addon, func)
+    if addon ~= "WarlockSixty" then return end
+    local ctx = ns.lastAction and ns.lastAction() or ""
+    noteError(kind, tostring(func) .. (ctx ~= "" and (" (" .. ctx .. ")") or ""))
+    say("WoW blocked " .. tostring(func) .. ". Saved for the checklist's Diagnostics: /reload to send it.")
+  end
+end
+handlers.ADDON_ACTION_FORBIDDEN = blocked("blocked by WoW")
+handlers.ADDON_ACTION_BLOCKED = blocked("blocked in combat")
 
 f:SetScript("OnEvent", function(_, event, ...)
   if event ~= "ADDON_LOADED" and not me then return end

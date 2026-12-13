@@ -28,8 +28,15 @@ local function say(m)
   if ns.say then ns.say(m) else DEFAULT_CHAT_FRAME:AddMessage("|cff8788eeJB:|r " .. m) end
 end
 
+-- The last thing JB did, so a "blocked from an action" report can say what led up to it.
+local lastDone, lastAt = "nothing yet", 0
+ns.lastAction = function()
+  return ("last JB action: %s, %ds earlier"):format(lastDone, math.floor((GetTime() - lastAt) + 0.5))
+end
+
 local function safe(where, fn)
   return function(...)
+    lastDone, lastAt = where, GetTime()
     local ok, err = pcall(fn, ...)
     if not ok then
       if ns.noteError then ns.noteError("JB " .. where, err) end
@@ -97,8 +104,10 @@ end
 local function itemPick(id)
   local name, icon = itemInfo(id)
   if not name then return nil, "the game hasn't loaded that item yet, try again in a second" end
+  -- Items WoW lists no Use: effect for are still allowed (the game data can be incomplete); the
+  -- button drops them after a press, since there's no cast to watch for.
   local use = itemUseSpell(id)
-  if not use then return nil, name .. " has no Use: effect" end
+  if not use then say(name .. ": WoW lists no Use: effect for it. Added anyway; remove it if it does nothing.") end
   return { k = "item", id = id, name = name, icon = icon, use = use }
 end
 
@@ -289,6 +298,18 @@ local function castDone(unit, _, spellID)
 end
 
 rb.close:SetScript("OnClick", safe("close", hideRevive))
+rb:HookScript("PostClick", safe("revive press", function()
+  if not pending then return end
+  local kept = {}
+  for _, p in ipairs(pending) do
+    if not (p.k == "item" and not p.use) then kept[#kept + 1] = p end
+  end
+  if #kept == #pending then return end
+  pending = kept
+  if #pending == 0 then hideRevive()
+  elseif InCombatLockdown() then afterCombat.update = true
+  else showPending() end
+end))
 rb:SetScript("OnDragStart", function(self)
   if not InCombatLockdown() then self:StartMoving() end
 end)
@@ -327,7 +348,10 @@ local function status()
 end
 
 -- ---------- minimap button ----------
-local mb = CreateFrame("Button", "JBMinimapButton", Minimap)
+-- Parented to UIParent, not Minimap: in the modern UI Blizzard's own code manages the minimap and
+-- its children (Edit Mode, gamepad mode), and an addon frame in there can taint that code. It is
+-- only anchored to the minimap, so it still sits on the minimap's edge.
+local mb = CreateFrame("Button", "JBMinimapButton", UIParent)
 mb:SetSize(31, 31)
 mb:SetFrameStrata("MEDIUM")
 mb:SetFrameLevel(8)
@@ -349,7 +373,7 @@ mbBorder:SetPoint("TOPLEFT")
 
 local function placeMinimap()
   local a = math.rad(opt.mm or 200)
-  local r = Minimap:GetWidth() / 2 + 10
+  local r = (Minimap:GetWidth() / 2 + 10) * Minimap:GetEffectiveScale() / mb:GetEffectiveScale()
   mb:ClearAllPoints()
   mb:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
 end
@@ -358,6 +382,7 @@ local function dragMinimap()
   local mx, my = Minimap:GetCenter()
   local px, py = GetCursorPosition()
   local s = Minimap:GetEffectiveScale()
+  if not Minimap:IsShown() then return end
   opt.mm = math.deg(math.atan2(py / s - my, px / s - mx)) % 360
   placeMinimap()
 end
@@ -384,7 +409,9 @@ panel:SetFrameStrata("DIALOG")
 panel:SetClampedToScreen(true)
 panel:EnableMouse(true)
 panel:Hide()
-table.insert(UISpecialFrames, "JBPanel") -- Esc closes it
+-- Not added to UISpecialFrames (Blizzard's list of windows that Esc, or the gamepad's back button,
+-- closes): that list is walked by Blizzard's own code, so an addon entry can taint it. The menu
+-- closes with its X, a second click on JB, or /w60 menu.
 local pbg = panel:CreateTexture(nil, "BACKGROUND")
 pbg:SetAllPoints()
 pbg:SetColorTexture(0.06, 0.04, 0.10, 0.95)
@@ -472,7 +499,9 @@ end
 -- Picker: a page of icons from your spellbook or bags. Click one to add it.
 local picker = CreateFrame("Frame", "JBPicker", panel)
 picker:SetSize(8 * 34 + 16, 5 * 34 + 58)
-picker:SetPoint("TOPLEFT", panel, "TOPRIGHT", 4, 0)
+-- To the left of the menu: the menu hangs under the minimap, at the right edge of the screen.
+picker:SetPoint("TOPRIGHT", panel, "TOPLEFT", -4, 0)
+picker:SetClampedToScreen(true)
 picker:EnableMouse(true)
 picker:Hide()
 local kbg = picker:CreateTexture(nil, "BACKGROUND")
@@ -523,47 +552,93 @@ function drawPicker()
   for i, c in ipairs(cells) do
     local e = pickerList[pickerAt + i - 1]
     c.entry = e
-    if e then c.icon:SetTexture(e.icon); c:Show() else c:Hide() end
+    if e then
+      c.icon:SetTexture(e.icon)
+      c.icon:SetDesaturated(e.dim and true or false)
+      c:Show()
+    else
+      c:Hide()
+    end
   end
   local pages = math.max(1, math.ceil(#pickerList / 40))
-  pickerPage:SetText(#pickerList == 0 and "Nothing to show" or ("Page %d of %d"):format(math.floor((pickerAt - 1) / 40) + 1, pages))
+  local empty = picker.kind == "spell" and "Couldn't read your spellbook. Open it (P) and drag a spell onto the drop box."
+    or "No items in your bags"
+  pickerPage:SetText(#pickerList == 0 and empty or ("Page %d of %d"):format(math.floor((pickerAt - 1) / 40) + 1, pages))
 end
 
--- Castable spellbook spells, one entry per spell (highest rank).
+-- Castable spellbook spells, one entry per spell (highest rank). Newer clients read the spellbook
+-- through C_SpellBook, older ones through GetSpellTabInfo/GetSpellBookItemInfo; both are tried,
+-- and which one worked is saved for the checklist's Diagnostics.
 local function spellbookList()
   local out, at = {}, {}
-  if not (GetNumSpellTabs and GetSpellTabInfo and GetSpellBookItemInfo) then return out end
-  for t = 1, GetNumSpellTabs() do
-    local _, _, offset, num = GetSpellTabInfo(t)
-    for i = offset + 1, offset + num do
-      local kind, id = GetSpellBookItemInfo(i, "spell")
-      local passive = IsPassiveSpell and IsPassiveSpell(i, "spell")
-      if kind == "SPELL" and id and not passive then
-        local name, icon = spellInfo(id)
-        if name then
-          if at[name] then out[at[name]].id = id
-          else out[#out + 1] = { k = "spell", id = id, name = name, icon = icon }; at[name] = #out end
+  local function add(id)
+    local name, icon = spellInfo(id)
+    if not name then return end
+    if at[name] then out[at[name]].id = id
+    else out[#out + 1] = { k = "spell", id = id, name = name, icon = icon }; at[name] = #out end
+  end
+  local api = "none"
+  local SB = C_SpellBook
+  if SB and SB.GetNumSpellBookSkillLines and SB.GetSpellBookSkillLineInfo and SB.GetSpellBookItemInfo then
+    api = "C_SpellBook"
+    local bank = (Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player) or 0
+    local SPELL = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell
+    for line = 1, SB.GetNumSpellBookSkillLines() do
+      local info = SB.GetSpellBookSkillLineInfo(line)
+      if info and info.itemIndexOffset and info.numSpellBookItems then
+        for i = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
+          local item = SB.GetSpellBookItemInfo(i, bank)
+          if item and (SPELL == nil or item.itemType == SPELL) and not item.isPassive then add(item.spellID or item.actionID) end
         end
       end
     end
   end
-  return out
-end
-
--- Items in your bags that have a Use: effect, once each.
-local function bagList()
-  local out, seen = {}, {}
-  for bag = 0, 4 do
-    for slot = 1, bagSlots(bag) do
-      local id = bagItem(bag, slot)
-      if id and not seen[id] and itemUseSpell(id) then
-        seen[id] = true
-        local name, icon = itemInfo(id)
-        out[#out + 1] = { k = "item", id = id, name = name, icon = icon }
+  if #out == 0 and GetNumSpellTabs and GetSpellTabInfo then
+    api = "GetSpellTabInfo"
+    for t = 1, GetNumSpellTabs() do
+      local _, _, offset, num = GetSpellTabInfo(t)
+      for i = (offset or 0) + 1, (offset or 0) + (num or 0) do
+        local id
+        if GetSpellBookItemInfo then
+          local kind, sid = GetSpellBookItemInfo(i, "spell")
+          if type(kind) == "table" then
+            if not kind.isPassive then id = kind.spellID or kind.actionID end
+          elseif kind == "SPELL" then
+            id = sid
+          end
+        end
+        if not id and GetSpellLink then
+          local link = GetSpellLink(i, "spell")
+          id = link and tonumber(link:match("spell:(%d+)"))
+        end
+        local okP, passive = pcall(IsPassiveSpell, i, "spell")
+        if id and not (okP and passive) then add(id) end
       end
     end
   end
+  local diag = WarlockSixtyDB.diag or {}
+  WarlockSixtyDB.diag = diag
+  diag.spellbook = ("%s: %d spells"):format(api, #out)
   return out
+end
+
+-- Everything in your bags, once each: items with a Use: effect first, the rest dimmed after them.
+local function bagList()
+  local usable, other, seen = {}, {}, {}
+  for bag = 0, 4 do
+    for slot = 1, bagSlots(bag) do
+      local id = bagItem(bag, slot)
+      if id and not seen[id] then
+        seen[id] = true
+        local name, icon = itemInfo(id)
+        local use = itemUseSpell(id)
+        local list = use and usable or other
+        list[#list + 1] = { k = "item", id = id, name = name, icon = icon, dim = not use }
+      end
+    end
+  end
+  for _, e in ipairs(other) do usable[#usable + 1] = e end
+  return usable
 end
 
 local function openPicker(kind)
@@ -571,7 +646,7 @@ local function openPicker(kind)
   picker.kind = kind
   pickerList = kind == "spell" and spellbookList() or bagList()
   pickerAt = 1
-  pickerTitle:SetText(kind == "spell" and "Click a spell to add it" or "Click a usable bag item to add it")
+  pickerTitle:SetText(kind == "spell" and "Click a spell to add it" or "Click an item to add it (grey: no Use: effect)")
   drawPicker()
   picker:Show()
 end
@@ -701,6 +776,6 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
 end
 
 -- For tools/addon-sim.lua only.
-ns.jb = { arm = arm, addPick = addPick, spellPick = spellPick, itemPick = itemPick, macroFor = macroFor,
+ns.jb = { arm = arm, addPick = addPick, removePick = removePick, spellPick = spellPick, itemPick = itemPick, macroFor = macroFor,
   button = rb, panel = panel, picker = picker, openPicker = openPicker, minimap = mb, status = status,
   pending = function() return pending end }
