@@ -14,7 +14,8 @@ import { STYLES, FACADES, styleOf, houseIds } from './styles.js';
 import { facadeBoxGeometry, facadeMaterial } from './facades.js';
 import { buildVehicle, sideExtrudeGeometry, PAINT, TAXI_YELLOW, TYPE_SEQUENCE } from './vehicles.js';
 import { rubbleKind, rubbleColor, smashEffect, scaled } from './rubble.js';
-import { stoneClump, woodClump, metalClump, canopyGeometry } from './shapes.js';
+import { stoneClump, woodClump, metalClump, canopyGeometry, pieceGeometry } from './shapes.js';
+import { KINDS as PIECE_KINDS } from './fracture.js';
 import { grassTexture, asphaltTexture, pavementTexture, plazaTexture, rubbleTexture } from './textures.js';
 import { createFx } from './fx.js';
 
@@ -248,6 +249,31 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     rubble[k] = { mesh, used: 0, lo: Infinity, hi: -1 };
     scene.add(mesh);
   }
+  // the pieces blocks shatter into (fracture.js): a few shapes per material, one instanced mesh
+  // each, filled in the order pieces appear; when one goes, the last instance moves into its place
+  const FR = sim.frags;
+  FR.track = true;
+  const PIECE_SHAPES = [3, 2, 2]; // stone, wood, metal
+  const pieceBase = [];
+  const pieceShapes = [];
+  PIECE_KINDS.forEach((k, ki) => {
+    pieceBase[ki] = pieceShapes.length;
+    const mat = new THREE.MeshLambertMaterial({ map: rubbleTexture(k, aniso), vertexColors: true });
+    for (let v = 0; v < PIECE_SHAPES[ki]; v++) pieceShapes.push({ k, mat, seed: 41 + v * 17 });
+  });
+  const pieceMeshes = pieceShapes.map(({ k, mat, seed }) => {
+    const mesh = new THREE.InstancedMesh(pieceGeometry(k, seed), mat, FR.max);
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.setColorAt(0, new THREE.Color(1, 1, 1));
+    scene.add(mesh);
+    return { mesh, slotOf: new Int32Array(FR.max), lo: Infinity, hi: -1, colors: false };
+  });
+  const pieceInst = new Int32Array(FR.max).fill(-1);
+  const pieceKind = new Int8Array(FR.max).fill(-1);
+  const m4b = new THREE.Matrix4();
   const m4 = new THREE.Matrix4();
   const pos = new THREE.Vector3();
   const quat = new THREE.Quaternion();
@@ -281,7 +307,10 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   let fxBudget = 0;
   function breakApart(b) {
     b.fxd = true;
-    if (b.rk) {
+    // a storey that will shatter falls whole (drawn as itself) and bursts when it lands
+    // (if there was no room for its pieces it comes to rest as a heap instead, below)
+    if (b.fk && !b.gone && b.active) return;
+    if (b.rk && !b.gone) {
       const r = rubble[b.rk];
       b.ri = r.used++;
       r.mesh.count = r.used;
@@ -290,12 +319,17 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
       meshes[b.style].setMatrixAt(b.mi, hidden);
       touch(styleRange[b.style], b.mi);
     }
+    smashFx(b, b.gone ? 0.45 : 1);
+  }
+
+  /** Chips, shards, dust (sparks, leaves, straw) for a block breaking; `chipShare` < 1 when real pieces fly too. */
+  function smashFx(b, chipShare) {
     if (fxBudget <= 0) return;
     const e = smashEffect(b, b.style);
     const L = fx.level;
     const size = Math.min(0.55, 0.18 + Math.min(b.hx, b.hy, b.hz) * 0.15);
     const splinters = b.mat === 'wood' || b.mat === 'crate' || b.mat === 'trunk' || b.mat === 'fence';
-    const n = scaled(e.chips, L);
+    const n = scaled(Math.round(e.chips * chipShare), L);
     if (n) fx.pieces(splinters ? 'splinter' : 'chip', n, e.chipColor, b.x, b.y, b.z, b.hx, b.hy, b.hz, b.vx, b.vy, b.vz, size, 5);
     const sh = scaled(e.shards, L);
     if (sh) fx.pieces('shard', sh, e.shardColor, b.x, b.y, b.z, b.hx, b.hy, b.hz, b.vx, b.vy, b.vz, 0.45, 6);
@@ -310,7 +344,80 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     fxBudget -= n + sh + lv + st + du * 2;
   }
 
+  function hideBlock(b) {
+    meshes[b.style].setMatrixAt(b.mi, hidden);
+    touch(styleRange[b.style], b.mi);
+    if (b.ri >= 0) {
+      rubble[b.rk].mesh.setMatrixAt(b.ri, hidden);
+      touch(rubble[b.rk], b.ri);
+    }
+  }
+
+  // ---------------------------------------------------------------- pieces
+  function placePiece(s) {
+    const pm = pieceMeshes[pieceKind[s]];
+    const i = pieceInst[s];
+    pos.set(FR.x[s], FR.y[s], FR.z[s]);
+    quat.set(FR.qx[s], FR.qy[s], FR.qz[s], FR.qw[s]);
+    scl.set(FR.hx[s] * 2, FR.hy[s] * 2, FR.hz[s] * 2);
+    pm.mesh.setMatrixAt(i, m4.compose(pos, quat, scl));
+    touch(pm, i);
+  }
+  function dropPiece(s) {
+    const k = pieceKind[s];
+    if (k < 0) return;
+    const pm = pieceMeshes[k];
+    const i = pieceInst[s];
+    const last = pm.mesh.count - 1;
+    if (i !== last) {
+      pm.mesh.getMatrixAt(last, m4b);
+      pm.mesh.setMatrixAt(i, m4b);
+      pm.mesh.getColorAt(last, col);
+      pm.mesh.setColorAt(i, col);
+      const moved = pm.slotOf[last];
+      pm.slotOf[i] = moved;
+      pieceInst[moved] = i;
+      touch(pm, i);
+      pm.colors = true;
+    }
+    pm.mesh.count = last;
+    pieceKind[s] = -1;
+    pieceInst[s] = -1;
+  }
+  function addPiece(s) {
+    const ki = FR.kind[s];
+    const k = pieceBase[ki] + (FR.born[s] % PIECE_SHAPES[ki]);
+    const pm = pieceMeshes[k];
+    const i = pm.mesh.count++;
+    pm.slotOf[i] = s;
+    pieceKind[s] = k;
+    pieceInst[s] = i;
+    pm.mesh.setColorAt(i, col.setHex(FR.color[s]));
+    pm.colors = true;
+    placePiece(s);
+  }
+  function updatePieces() {
+    for (let n = 0; n < FR.spawned.length; n++) {
+      const s = FR.spawned[n];
+      dropPiece(s); // (a reused slot: its old piece goes first)
+      if (FR.state[s] !== 0) addPiece(s);
+    }
+    FR.spawned.length = 0;
+    for (let n = 0; n < FR.nAwake; n++) { const s = FR.awake[n]; if (pieceKind[s] >= 0) placePiece(s); }
+    for (let n = 0; n < FR.settled.length; n++) {
+      const s = FR.settled[n];
+      if (FR.state[s] === 0) dropPiece(s);
+      else if (pieceKind[s] >= 0) placePiece(s);
+    }
+    FR.settled.length = 0;
+    for (const pm of pieceMeshes) {
+      flush(pm);
+      if (pm.colors) { pm.mesh.instanceColor.needsUpdate = true; pm.colors = false; }
+    }
+  }
+
   function writeBlock(b) {
+    if (b.gone) { hideBlock(b); return; }
     if (b.ri >= 0) {
       // rubble: same place and tumble as the physics box, drawn as a heap. Once it comes to rest
       // it lies flat, like the (always upright) box physics keeps for it.
@@ -499,10 +606,21 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     }
     for (let i = 0; i < sim.dirty.length; i++) {
       const d = sim.dirty[i];
-      if (!d.fxd) breakApart(d);
+      if (d.gone) {
+        // shattered: the pieces take over (dust and shards burst out with them, once)
+        if (!d.burst) {
+          d.burst = true;
+          d.fxd = true;
+          hideBlock(d);
+          smashFx(d, 0.45);
+        }
+        continue;
+      }
+      if (!d.fxd || (d.fk && d.ri < 0 && !d.active)) breakApart(d);
       writeBlock(d);
     }
     sim.dirty.length = 0;
+    updatePieces();
     for (const s in styleRange) flush(styleRange[s]);
     for (const k in rubble) flush(rubble[k]);
 
@@ -627,7 +745,12 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
 
   /** Rebuild all block matrices (after the city is reset). */
   function resetBlocks() {
-    for (const b of blocks) { b.ri = -1; b.fxd = false; b.pvy = 0; writeBlock(b); }
+    for (const b of blocks) { b.ri = -1; b.fxd = false; b.burst = false; b.pvy = 0; writeBlock(b); }
+    for (const pm of pieceMeshes) { pm.mesh.count = 0; pm.lo = Infinity; pm.hi = -1; }
+    pieceKind.fill(-1);
+    pieceInst.fill(-1);
+    FR.spawned.length = 0;
+    FR.settled.length = 0;
     for (const s of STYLES) { meshes[s].instanceMatrix.clearUpdateRanges(); meshes[s].instanceMatrix.needsUpdate = true; styleRange[s].lo = Infinity; styleRange[s].hi = -1; }
     for (const k of RUBBLE) { rubble[k].used = 0; rubble[k].mesh.count = 0; rubble[k].lo = Infinity; rubble[k].hi = -1; }
     fx.clear();

@@ -1,9 +1,9 @@
 // What a block turns into when it breaks, and what flies off it. Pure (no three.js), so it is
 // covered by node tests; render.js and fx.js do the drawing.
 //
-// Physics still treats every broken block as one box (sim.js), but chunky boxes are never *drawn*
-// as boxes once they break: they become a clump of rubble (stone chunks, a heap of planks or
-// crumpled metal sheets) in the block's own colour, with chips, glass shards and dust flying off.
+// A chunky block that breaks splits into pieces of its rubble kind (fracture.js: stone chunks,
+// planks, bent sheets) in its rubble colour, with chips, glass shards and dust flying off. When
+// there is no room for more pieces it falls as one box and is drawn as a heap of the same rubble.
 
 /** Rubble look for a block once it breaks: 'stone' | 'wood' | 'metal', or null (drawn as before). */
 export function rubbleKind(b, style) {

@@ -6,6 +6,9 @@
 
 import { TUNING as T, MATERIALS, POINTS } from './tuning.js';
 import { CELL, LANE, ROADS, SPACING, cellKey, mulberry32, rampHeight } from './world.js';
+import { createFragments, shatter, stepFragments, clearFragments, restTop } from './fracture.js';
+import { rubbleKind, rubbleColor } from './rubble.js';
+import { styleOf, houseIds } from './styles.js';
 
 const DX = [1, 0, -1, 0];
 const DZ = [0, 1, 0, -1];
@@ -34,6 +37,16 @@ export function createSim(world, seed = 1, players = 1) {
     // which are sent to the other players; theirs come back through applyRemoteBreak.
     breakLog: null,
     quiet: false, // applying another player's break: no points, stats or smash events here
+    // pieces chunky blocks shatter into (fracture.js); stepped at half the physics rate
+    frags: createFragments(4000, seed + 7),
+    fragTick: 0,
+    fragEnv: null,
+  };
+  sim.fragEnv = {
+    gravity: T.gravity,
+    groundAt: (x, z) => rampHeight(world, x, z),
+    forBlocksNear: (x, z, r, fn) => forBlocksNear(sim, x, z, r, fn),
+    kickers: [],
   };
   // single-player code (and the tests) can keep saying sim.car
   Object.defineProperty(sim, 'car', { get: () => sim.cars[0] });
@@ -107,8 +120,9 @@ export function rebuildWorld(sim) {
     b.x = b.x0; b.y = b.y0; b.z = b.z0;
     b.rx = b.ry = b.rz = 0;
     b.vx = b.vy = b.vz = b.wx = b.wy = b.wz = 0;
-    b.alive = true; b.active = false; b.delay = 0; b.sleepT = 0; b.cell = -1;
+    b.alive = true; b.active = false; b.delay = 0; b.sleepT = 0; b.cell = -1; b.gone = false; b.crumbled = false;
   }
+  clearFragments(sim.frags);
   for (const bd of sim.world.buildings) { bd.groundAlive = bd.groundTotal; bd.collapsed = false; }
   sim.debris.length = 0;
   sim.broken.length = 0;
@@ -140,8 +154,50 @@ export function step(sim, inputs, dt = T.dt) {
   stepBalloons(sim, dt);
   sim.actor = -1;
   stepDebris(sim, dt);
+  sim.fragTick ^= 1;
+  if (sim.fragTick) {
+    gatherKickers(sim);
+    stepFragments(sim.frags, dt * 2, sim.fragEnv);
+  }
 }
 const NO_INPUT = {};
+
+// Everything that ploughs through broken pieces: each Roadster (front and back), and traffic.
+const kickPool = [];
+function gatherKickers(sim) {
+  const list = sim.fragEnv.kickers;
+  list.length = 0;
+  if (sim.frags.nAwake === 0 && sim.frags.used === 0) return;
+  let n = 0;
+  const take = () => {
+    if (!kickPool[n]) kickPool[n] = { x: 0, z: 0, y: 0, h: 0, vx: 0, vz: 0, r: 0, mass: 0, car: null, onKick: null };
+    return kickPool[n++];
+  };
+  for (const c of sim.cars) {
+    const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
+    for (const side of [1, -1]) {
+      const k = take();
+      k.x = c.x + fx * T.carCircleOffset * side; k.z = c.z + fz * T.carCircleOffset * side;
+      k.y = c.y; k.h = T.carHeight; k.vx = c.vx; k.vz = c.vz; k.r = T.carRadius; k.mass = T.carMass;
+      k.car = c;
+      // only this device's own cars feel the drag (another player's device moves theirs)
+      k.onKick = c.remote ? null : slowCar;
+      list.push(k);
+    }
+  }
+  for (const t of sim.traffic) {
+    const k = take();
+    k.x = t.x; k.z = t.z; k.y = t.y; k.h = 1.4; k.vx = t.vx; k.vz = t.vz; k.r = T.trafficRadius; k.mass = T.trafficMass;
+    k.car = null; k.onKick = null;
+    list.push(k);
+  }
+}
+function slowCar(share) {
+  // `this` is the kicker
+  const c = this.car;
+  const k = 1 - Math.min(0.03, share);
+  c.vx *= k; c.vz *= k;
+}
 
 // Roadsters bump off each other (nobody gets hurt: they're invincible). A remote car is moved by
 // its own device, so only the local car takes the push (the other device does the same).
@@ -426,17 +482,24 @@ export function collideCircleBlocks(sim, body, cx, cz, r, yLo, yHi, mass, isPlay
 /** Turn a block into flying debris. Blocks resting on it start to fall; buildings may collapse. */
 export function breakBlock(sim, b, vx, vy, vz, delay = 0) {
   if (!b.alive) return;
+  shatterKind(sim, b);
   // first-hand breaks are shared in an online party; what falls because of them follows by itself
   if (sim.breakLog && !sim.quiet && !cascading) sim.breakLog.push(b.i, round2(vx), round2(vy), round2(vz));
   b.alive = false;
-  b.active = true;
   b.vx = vx; b.vy = vy; b.vz = vz;
-  const spin = 2 + Math.hypot(vx, vz) * 0.15;
-  b.wx = (sim.rnd() - 0.5) * spin; b.wy = (sim.rnd() - 0.5) * spin; b.wz = (sim.rnd() - 0.5) * spin;
-  b.delay = delay;
-  b.sleepT = 0;
-  sim.debris.push(b);
-  sim.broken.push(b);
+  // a chunky block hit first-hand shatters on the spot; one that loses its support falls whole
+  // and shatters when it lands (stepDebris)
+  if (!cascading && delay <= 0 && shatterBlock(sim, b, vx, vy, vz, Math.hypot(vx, vy, vz))) {
+    // (gone: drawn as its pieces from now on)
+  } else {
+    b.active = true;
+    const spin = 2 + Math.hypot(vx, vz) * 0.15;
+    b.wx = (sim.rnd() - 0.5) * spin; b.wy = (sim.rnd() - 0.5) * spin; b.wz = (sim.rnd() - 0.5) * spin;
+    b.delay = delay;
+    b.sleepT = 0;
+    sim.debris.push(b);
+    sim.broken.push(b);
+  }
   if (!sim.quiet) {
     sim.stats.smashed += 1;
     addPoints(sim, pointsFor(b));
@@ -464,6 +527,27 @@ export function breakBlock(sim, b, vx, vy, vz, delay = 0) {
   cascading -= 1;
 }
 let cascading = 0; // > 0 while breakBlock is knocking down what rested on a block
+
+/** What a block shatters into ('stone' | 'wood' | 'metal', or null: it stays whole). Worked out once. */
+function shatterKind(sim, b) {
+  if (b.fk === undefined) {
+    if (!sim.houses) sim.houses = houseIds(sim.world);
+    b.fk = rubbleKind(b, styleOf(b, sim.houses));
+    b.fcol = b.fk ? rubbleColor(b, b.fk) : 0;
+  }
+  return b.fk;
+}
+
+/** Turn block b into flying pieces. False if it doesn't shatter (or there's no room for pieces). */
+function shatterBlock(sim, b, vx, vy, vz, impact) {
+  const kind = shatterKind(sim, b);
+  if (!kind) return false;
+  if (!shatter(sim.frags, b, kind, b.fcol, vx, vy, vz, impact)) return false;
+  b.active = false;
+  b.gone = true;
+  sim.dirty.push(b); // the renderer hides it
+  return true;
+}
 const round2 = (v) => Math.round(v * 100) / 100;
 
 // a block that loses its support: falls with a little wobble, no extra score burst
@@ -501,6 +585,12 @@ function stepDebris(sim, dt) {
   for (let i = list.length - 1; i >= 0; i--) {
     const d = list[i];
     if (d.delay > 0) { d.delay -= dt; continue; }
+    // a chunky storey crumbles the moment it starts to fall (if there's room for more pieces;
+    // otherwise it falls whole and bursts where it lands, below)
+    if (d.fk && !d.crumbled) {
+      d.crumbled = true;
+      if (shatterBlock(sim, d, d.vx, d.vy, d.vz, 1)) { list.splice(i, 1); continue; }
+    }
     d.vy -= T.gravity * dt;
     d.x += d.vx * dt;
     d.y += d.vy * dt;
@@ -512,6 +602,14 @@ function stepDebris(sim, dt) {
     const g = rampHeight(sim.world, d.x, d.z);
     const half = Math.min(d.hx, d.hy, d.hz);
     const bottomHalf = d.hy * 0.6 + half * 0.4; // rough: rotated boxes sit a bit lower than upright ones
+    // a chunky piece bursts into pieces the moment it lands on anything (ground, a roof, a pile)
+    if (d.fk !== null && d.vy <= 0) {
+      const under = Math.max(g, restTop(sim.frags, d.x, d.z, Math.max(d.hx, d.hz) * 0.8), supportHeight(sim, d.x, d.z, d.y));
+      if (d.y - bottomHalf <= under + 0.05 && shatterBlock(sim, d, d.vx, Math.min(3, -d.vy * 0.2), d.vz, Math.hypot(d.vx, d.vy, d.vz))) {
+        list.splice(i, 1);
+        continue;
+      }
+    }
     if (d.y - bottomHalf < g) {
       d.y = g + bottomHalf;
       if (d.vy < 0) d.vy = -d.vy * T.debrisBounce;
@@ -637,7 +735,7 @@ function kickDebris(sim, c) {
   const speed = Math.hypot(c.vx, c.vz);
   for (let i = 0; i < list.length; i++) {
     const d = list[i];
-    if (d.delay > 0) continue;
+    if (d.delay > 0 || d.gone) continue;
     const dx = d.x - c.x, dz = d.z - c.z;
     if (dx * dx + dz * dz > (reach + d.hx) * (reach + d.hx)) continue;
     if (d.y - d.hy > c.y + T.carHeight || d.y + d.hy < c.y) continue;
