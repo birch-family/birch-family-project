@@ -1,5 +1,8 @@
 import { createGamepadMenuNav } from './shared/gamepad-nav.js';
 import { createPullTracker } from './shared/pull-refresh-core.js';
+import { applyVersionPills } from './shared/version.js';
+
+applyVersionPills();
 
 const padBadge = document.getElementById('hubPadBadge');
 
@@ -32,7 +35,7 @@ document.documentElement.classList.toggle('is-app', isApp);
 const refreshBtn = document.getElementById('refreshBtn');
 const indicator = document.getElementById('pullIndicator');
 const pullText = document.getElementById('pullText');
-const HUB_FILES = ['./index.html', './hub.js', './style.css', './shared/gamepad-nav.js', './shared/gamepad-nav-core.js', './shared/pull-refresh-core.js'];
+const HUB_FILES = ['./index.html', './hub.js', './style.css', './shared/gamepad-nav.js', './shared/gamepad-nav-core.js', './shared/pull-refresh-core.js', './shared/version.js'];
 let refreshing = false;
 
 function showIndicator(state, text, distance = 0) {

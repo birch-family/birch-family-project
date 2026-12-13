@@ -12,6 +12,9 @@ import { h, btn, fill, portrait, healthBar, manaPips, scheduler, modText, keepAw
 import { createRollPad, prettyDice, autoRoll, setAutoRoll, preloadDice } from './rollpad.js';
 import { unlock, play } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { REPO_VERSION, applyVersionPills } from '../../shared/version.js';
+
+applyVersionPills();
 import { createBoardView, CRAWLER_COLORS } from './boardview.js';
 import { showMs, showsInFight, paceSpeed } from './showtime.js';
 import { attackRange, rangeText, howToReach } from './range.js';
@@ -257,7 +260,12 @@ nowEl.addEventListener('click', () => { const c = mine(); const st = c && myStat
 
 function renderTop(c) {
   if (!c) {
-    fill(topEl, h('span', { class: `status-dot${online ? ' online' : ''}`, id: 'dot' }), h('div', { class: 'who' }, h('b', null, view?.packTitle || 'Crawl Night'), h('span', { class: 'muted small' }, online ? 'Pick your crawler' : 'Connecting…')));
+    fill(
+      topEl,
+      h('span', { class: `status-dot${online ? ' online' : ''}`, id: 'dot' }),
+      h('div', { class: 'who' }, h('b', null, view?.packTitle || 'Crawl Night'), h('span', { class: 'muted small' }, online ? 'Pick your crawler' : 'Connecting…')),
+      h('span', { class: 'pill version-pill', 'data-repo-version': '', title: 'Birch Family Hub build version' }, REPO_VERSION),
+    );
     return;
   }
   fill(topEl,

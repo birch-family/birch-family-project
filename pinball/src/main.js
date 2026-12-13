@@ -13,6 +13,9 @@ import { THEMES, TABLE_ORDER } from './themes.js';
 import { createLeaderboard, demoServer } from './leaderboard.js';
 import { LEADERBOARD_DB } from './leaderboard-config.js';
 import { createGamepadMenuNav, isDualSenseId, selectActiveGamepad } from '../../shared/gamepad-nav.js';
+import { applyVersionPills } from '../../shared/version.js';
+
+applyVersionPills();
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);

@@ -11,6 +11,7 @@ import {
   sanitizeInputPacket,
 } from '../js/net-protocol.js';
 import { APP_VERSION, normalizeDbUrl } from '../js/net-config.js';
+import { REPO_VERSION } from '../../shared/version.js';
 import { NetDebugLog } from '../js/net-debug.js';
 import { applyTreeMutation } from '../js/net-transport.js';
 import {
@@ -39,7 +40,7 @@ test('room code generation and normalization', () => {
 });
 
 test('Firebase RTDB URL normalization and app version', () => {
-  assert.equal(APP_VERSION, 'v0.3.1');
+  assert.equal(APP_VERSION, REPO_VERSION);
   assert.equal(
     normalizeDbUrl('https://my-family-rtdb.firebaseio.com/'),
     'https://my-family-rtdb.firebaseio.com'
@@ -298,9 +299,10 @@ test('all HTML pages, scripts, CSS, and importmaps stay version-synced to preven
   const bareVer = APP_VERSION.replace(/^v/i, '');
   const expectedQs = `?v=${bareVer}`;
 
-  // constants.js matches net-config.js APP_VERSION
-  const constantsSrc = readFileSync(join(appDir, 'js', 'constants.js'), 'utf8');
-  assert.match(constantsSrc, new RegExp(`window\\.NERF\\.VERSION\\s*=\\s*'${APP_VERSION.replace(/\./g, '\\.')}'`));
+  // zones-bridge.js sets window.NERF.VERSION from the master shared/version.js
+  const bridgeSrc = readFileSync(join(appDir, 'js', 'zones-bridge.js'), 'utf8');
+  assert.match(bridgeSrc, /from\s+['"]\.\.\/\.\.\/shared\/version\.js['"]/);
+  assert.match(bridgeSrc, /window\.NERF\.VERSION\s*=\s*REPO_VERSION/);
 
   // Helper to collect transitive relative JS imports starting from a js/<entry>
   const collectImports = (entryRel, seen = new Set()) => {
@@ -338,10 +340,15 @@ test('all HTML pages, scripts, CSS, and importmaps stay version-synced to preven
       assert.ok(m[1].endsWith(expectedQs), `${page} script ${m[1]} must end with ${expectedQs}`);
     }
 
-    // Importmap covers every transitive ES module imported by this page's entry modules
+    // Importmap covers shared/version.js and every transitive ES module imported by this page's entry modules
     const mapMatch = html.match(/<script\s+type="importmap">\s*([\s\S]*?)\s*<\/script>/);
     assert.ok(mapMatch, `${page} must include a <script type="importmap">`);
     const importMap = JSON.parse(mapMatch[1]);
+    assert.equal(
+      importMap.imports?.['../shared/version.js'],
+      `../shared/version.js${expectedQs}`,
+      `${page} importmap must map ../shared/version.js -> ../shared/version.js${expectedQs}`
+    );
     for (const entry of entryModules) {
       for (const modKey of collectImports(entry)) {
         assert.equal(

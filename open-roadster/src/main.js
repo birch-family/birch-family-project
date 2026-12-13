@@ -10,6 +10,9 @@ import { setFragmentLevel } from './fracture.js';
 import { TUNING as T, mph } from './tuning.js';
 import { createMissions, updateMissions, cancelChallenge, saveData, CHALLENGES } from './missions.js';
 import { createGamepadMenuNav, isDualSenseId } from '../../shared/gamepad-nav.js';
+import { applyVersionPills } from '../../shared/version.js';
+
+applyVersionPills();
 import { createPartySession } from './party-session.js';
 import { normalizeRoomCode } from './party.js';
 

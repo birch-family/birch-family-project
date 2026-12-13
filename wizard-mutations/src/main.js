@@ -16,6 +16,9 @@ import {
 import { isMuted, playSound, toggleMute } from './sound.js';
 import { renderHeroSvg, renderMonsterSvg } from './svg.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { applyVersionPills } from '../../shared/version.js';
+
+applyVersionPills();
 
 const STORAGE_KEY = 'wizard-mutations-records-v1';
 

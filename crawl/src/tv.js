@@ -12,6 +12,9 @@ import { createRollShow } from './rollshow.js';
 import { createBoardView } from './boardview.js';
 import { unlock, play } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { applyVersionPills } from '../../shared/version.js';
+
+applyVersionPills();
 import { startLog, log } from './log.js';
 import { wordRanges, estimateChar } from './narration.js';
 import { roomStatus, toneOf } from './status.js';
