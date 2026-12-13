@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAuto } from '../src/quality.js';
+import { createAuto, startLevels, TIERS } from '../src/quality.js';
 
 const feed = (a, fps, n) => { let changed = 0; for (let i = 0; i < n; i++) if (a.sample(fps)) changed += 1; return changed; };
 
@@ -43,4 +43,19 @@ test('each level costs at least as much as the one below it', async () => {
   }
   assert.equal(TIERS[0].shadows, 0, 'the lowest level has no shadows');
   for (const t of TIERS) assert.ok(t.fx > 0 && t.fx <= 1);
+});
+
+test('starting level: Fire tablets start on Smooth; phones and laptops on Balanced', () => {
+  assert.deepEqual(startLevels('Mozilla/5.0 (Linux; Android 11; KFTRWI) AppleWebKit/537.36 (KHTML, like Gecko) Silk/120.4.1 like Chrome/120.0 Safari/537.36'), { start: 0, ceiling: 1 });
+  assert.deepEqual(startLevels('Mozilla/5.0 (Linux; Android 6.0; Nexus 5) AppleWebKit/537.36'), { start: 0, ceiling: 1 });
+  assert.deepEqual(startLevels('Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'), { start: 1, ceiling: 2 });
+  assert.deepEqual(startLevels('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15'), { start: 1, ceiling: 2 });
+});
+
+test('every level breaks blocks into more pieces than the one below, and keeps more around', () => {
+  for (let i = 1; i < TIERS.length; i++) {
+    const a = TIERS[i - 1].pieces, b = TIERS[i].pieces;
+    assert.ok(b.perBlock > a.perBlock && b.awake > a.awake && b.cap > a.cap);
+  }
+  assert.ok(TIERS[0].pixelRatio >= 1, 'Smooth is not drawn at a blurry fraction of the screen');
 });

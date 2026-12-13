@@ -143,10 +143,16 @@ test('taking out most of the ground floor brings the whole building down', () =>
   assert.equal(blocks.filter((b) => b.alive).length, 0, 'every block is debris');
   assert.ok(sim.events.some((e) => e.type === 'collapse'));
   run(sim, {}, 8);
-  assert.equal(sim.debris.length, 0, 'all debris settles and sleeps');
-  const maxY = Math.max(...blocks.map((b) => b.y));
+  assert.equal(sim.debris.length, 0, 'every storey landed (and burst into pieces)');
+  assert.ok(blocks.every((b) => b.gone), 'no storey is left lying whole');
+  const F = sim.frags;
+  assert.equal(F.nAwake, 0, 'all the pieces settle and sleep');
+  const tops = [];
+  for (let s = 0; s < F.used; s++) if (F.state[s] === 2) tops.push(F.y[s] + F.ey[s]);
+  assert.ok(tops.length > blocks.length * 3, `a storey breaks into several pieces (${tops.length} from ${blocks.length})`);
+  const maxY = Math.max(...tops);
   assert.ok(maxY < 12, `rubble piles up but stays low (top ${maxY.toFixed(1)} m)`);
-  assert.ok(Math.max(...blocks.map((b) => b.y)) > 2, 'pieces pile on each other instead of all sinking flat');
+  assert.ok(maxY > 1.5, `pieces pile on each other instead of all lying flat (top ${maxY.toFixed(1)} m)`);
 });
 
 test('a hard landing on a roof crashes through it; a soft one parks on top', () => {
@@ -200,10 +206,25 @@ test('driving into rubble shoves it out of the way', () => {
   const sim = quietSim(testWorld({ blocks }));
   breakBlock(sim, blocks[0], 0, 0, 0);
   run(sim, {}, 2);
-  assert.equal(sim.debris.length, 0, 'crate came to rest');
+  const F = sim.frags;
+  assert.ok(blocks[0].gone && F.used >= 2, 'the crate broke into planks');
+  assert.equal(F.nAwake, 0, 'the planks came to rest');
+  const before = [];
+  for (let s = 0; s < F.used; s++) before.push(F.z[s]);
   sim.car.vz = 20;
-  run(sim, { throttle: 1 }, 1);
-  assert.ok(blocks[0].z > 25 || blocks[0].active, 'crate got pushed');
+  run(sim, { throttle: 1 }, 1.2);
+  let pushed = 0;
+  for (let s = 0; s < F.used; s++) if (F.z[s] > before[s] + 3) pushed += 1;
+  assert.ok(pushed >= Math.ceil(F.used / 2), `planks got shoved ahead (${pushed} of ${F.used})`);
+});
+
+test('a lamp post (thin, round) still falls whole; a storey hit by the car bursts on the spot', () => {
+  const blocks = [block(0, 2, 15, 0.15, 'metal', { hy: 2, shape: 'cyl' }), block(6, 1.75, 15, 1.75, 'brick', { building: -1 })];
+  const sim = quietSim(testWorld({ blocks }));
+  breakBlock(sim, blocks[0], 0, 0, 5);
+  breakBlock(sim, blocks[1], 0, 1, 20);
+  assert.ok(!blocks[0].gone && sim.debris.includes(blocks[0]), 'lamp post flies as one piece');
+  assert.ok(blocks[1].gone && sim.frags.nAwake >= 4, `storey burst (${sim.frags.nAwake} pieces)`);
 });
 
 test('rebuilding the city puts every block back', () => {
