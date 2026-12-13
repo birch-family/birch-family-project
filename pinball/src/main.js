@@ -11,7 +11,7 @@ import { DMD } from './ui/dmd.js';
 import { BonusTutorial } from './ui/tutorial.js';
 import { THEMES, TABLE_ORDER } from './themes.js';
 import { createLeaderboard, demoServer } from './leaderboard.js';
-import { LEADERBOARD_URL } from './leaderboard-config.js';
+import { LEADERBOARD_DB } from './leaderboard-config.js';
 import { createGamepadMenuNav, isDualSenseId, selectActiveGamepad } from '../../shared/gamepad-nav.js';
 
 const $ = (id) => document.getElementById(id);
@@ -35,13 +35,13 @@ const saveSettings = () => localStorage.setItem(`${STORE}-settings`, JSON.string
 
 // ---------------------------------------------------------------- high scores
 // Saved on this device, and shared with the family once connected (see leaderboard.js).
-// ?lb=demo previews the shared board against a built-in fake server (passcode: demo).
+// ?lb=demo previews the shared board against a built-in fake database (passcode: demo).
 const lbDemo = params.get('lb') === 'demo';
 const lb = createLeaderboard({
-  game: 'pinball',
-  url: lbDemo ? 'https://demo.invalid/exec' : LEADERBOARD_URL,
+  dbUrl: lbDemo ? 'https://demo.invalid' : LEADERBOARD_DB,
+  boards: TABLE_ORDER,
   storage: localStorage,
-  fetchFn: lbDemo ? demoServer() : (...a) => fetch(...a),
+  fetchFn: lbDemo ? demoServer({ boards: TABLE_ORDER }) : (...a) => fetch(...a),
   prefix: lbDemo ? `${STORE}-demo` : STORE,
 });
 const topScores = (id, n = 5) => lb.top(id, n);
@@ -679,10 +679,10 @@ function renderLbStatus() {
     stale: 'Family leaderboard · syncing…',
     offline: 'Family leaderboard · offline, scores will upload later',
     error: 'Family leaderboard · couldn\u2019t reach it, will retry',
-    'bad-passcode': 'Family passcode changed · reconnect',
+    'bad-passcode': 'Family board not found · join again',
   }[lb.status] || '';
   el.querySelector('span').textContent = msg;
-  el.querySelector('button').textContent = lb.connected ? (lb.status === 'bad-passcode' ? 'Reconnect' : 'Settings') : 'Join family board';
+  el.querySelector('button').textContent = lb.connected ? (lb.status === 'bad-passcode' ? 'Join again' : 'Settings') : 'Join family board';
 }
 let lastSync = 0;
 function refreshScores(force = false) {
@@ -707,6 +707,7 @@ function openFamily() {
   const dlg = $('familyDlg');
   $('famMsg').textContent = '';
   $('famPass').value = '';
+  $('famNew').hidden = true;
   $('famJoin').hidden = lb.connected && lb.status !== 'bad-passcode';
   $('famJoined').hidden = !$('famJoin').hidden;
   if (lbDemo) $('famMsg').textContent = 'Preview mode: the passcode is "demo".';
@@ -729,28 +730,49 @@ $('famLeave').addEventListener('click', () => {
   menuNav.consumeCurrentButtons();
   menuNav.refresh(true);
 });
-$('famForm').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
+// A passcode no board uses yet is most likely a typo, so starting a new board takes a second,
+// deliberate press (famNew).
+async function joinFamily(create) {
   const pass = $('famPass').value.trim();
   if (!pass) return;
   $('famGo').disabled = true;
-  $('famMsg').textContent = 'Checking…';
-  const r = await lb.connect(pass);
+  $('famNew').disabled = true;
+  $('famMsg').textContent = create ? 'Starting the family board…' : 'Checking…';
+  const r = await lb.connect(pass, { create });
   $('famGo').disabled = false;
+  $('famNew').disabled = false;
+  const showNew = !r.ok && r.error === 'no-board';
+  if ($('famNew').hidden !== !showNew) {
+    $('famNew').hidden = !showNew;
+    menuNav.refresh(true);
+  }
   if (r.ok) {
     $('familyDlg').hidden = true;
     lastSync = performance.now();
     renderAttractScores();
     buildMenuBests();
-    flashToast('Joined the family leaderboard');
+    flashToast(create ? 'Started the family leaderboard' : 'Joined the family leaderboard');
+    menuNav.consumeCurrentButtons();
+    menuNav.refresh(true);
   } else {
     $('famMsg').textContent = {
-      'bad-passcode': 'That passcode didn\u2019t work.',
+      'no-board': 'No family board uses that passcode. Check it, or start a new board with it.',
       offline: 'Couldn\u2019t reach the leaderboard. Check the connection and try again.',
-      locked: 'Too many wrong tries. Wait 10 minutes and try again.',
-      'not-configured': 'The leaderboard script isn\u2019t finished setting up yet.',
+      'not-configured': 'The family leaderboard isn\u2019t switched on yet (its database rules need publishing).',
+      'no-crypto': 'This browser can\u2019t join the family board.',
     }[r.error] || `Something went wrong (${r.error}).`;
   }
+}
+$('famForm').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  joinFamily(false);
+});
+$('famNew').addEventListener('click', () => joinFamily(true));
+$('famPass').addEventListener('input', () => {
+  if ($('famNew').hidden) return;
+  $('famNew').hidden = true;
+  $('famMsg').textContent = '';
+  menuNav.refresh(true);
 });
 const fmt = (n) => n.toLocaleString();
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

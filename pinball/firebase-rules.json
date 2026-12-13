@@ -1,0 +1,46 @@
+{
+  "rules": {
+    "pinball": {
+      "fam": {
+        "$fam": {
+          ".read": "$fam.matches(/^[a-f0-9]{48}$/)",
+          "made": {
+            ".write": "!data.exists()",
+            ".validate": "$fam.matches(/^[a-f0-9]{48}$/) && newData.isNumber() && newData.val() <= now && newData.val() >= now - 60000"
+          },
+          "s": {
+            "$board": {
+              ".indexOn": ["s"],
+              "$id": {
+                ".write": "newData.exists() && root.child('pinball').child('fam').child($fam).child('made').exists() && (!data.exists() || (data.child('n').val() === newData.child('n').val() && data.child('s').val() === newData.child('s').val() && data.child('d').val() === newData.child('d').val()))",
+                ".validate": "$board.matches(/^[a-z][a-z0-9]{1,15}$/) && $id.matches(/^[A-Za-z0-9_-]{8,40}$/) && newData.hasChildren(['n', 's', 'd'])",
+                "n": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[A-Z0-9]{1,3}$/)"
+                },
+                "s": {
+                  ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= 5000000000"
+                },
+                "d": {
+                  ".validate": "newData.isNumber() && newData.val() > 0"
+                },
+                "st": {
+                  ".validate": "newData.hasChildren()",
+                  "ramps": { ".validate": "newData.isNumber()" },
+                  "jackpots": { ".validate": "newData.isNumber()" },
+                  "levelUps": { ".validate": "newData.isNumber()" },
+                  "$other": { ".validate": false }
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    }
+  }
+}

@@ -143,11 +143,12 @@
           <p class="eyebrow">Family leaderboard</p>
           <h2>Share high scores</h2>
           <div id="famJoin">
-            <p class="fine-print">Enter the family passcode once on this device. Your scores will show up on everyone's board, and scores you've already set here will be added too.</p>
+            <p class="fine-print">Enter the family passcode once on this device. Your scores will show up on everyone's board, and scores you've already set here will be added too. First time? Pick a passcode and start the board.</p>
             <form id="famForm" class="row" autocomplete="off">
               <input id="famPass" class="text-in" type="password" placeholder="Family passcode" aria-label="Family passcode" autocapitalize="off" spellcheck="false">
               <button id="famGo" class="secondary" type="submit">Join</button>
             </form>
+            <button id="famNew" class="secondary" type="button" hidden>Start a new family board</button>
           </div>
           <div id="famJoined" hidden>
             <p class="fine-print">This device shares its scores with the family board. Leaving keeps your scores on this device.</p>
