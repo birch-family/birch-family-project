@@ -23,6 +23,10 @@ W.__index = function(_, k)
 end
 function W:SetScript(s, fn) self.scripts[s] = fn end
 function W:GetScript(s) return self.scripts[s] end
+function W:HookScript(s, fn)
+  local old = self.scripts[s]
+  self.scripts[s] = old and function(...) old(...); fn(...) end or fn
+end
 function W:RegisterEvent(e) self.events[e] = true end
 function W:RegisterUnitEvent(e) self.events[e] = true end
 function W:UnregisterEvent(e) self.events[e] = nil end
@@ -87,6 +91,7 @@ function GetCursorInfo() if state.cursor then return unpack(state.cursor) end en
 function ClearCursor() state.cursor = nil end
 function GetCursorPosition() return 0, 0 end
 function GetCVarBool() return true end
+function GetCVar(k) if k == "GamePadEnable" then return "1" end end
 function GetBindingKey() return nil end
 local timers = {}
 C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
@@ -130,6 +135,20 @@ title = "Craftsman's Writ - Gyromatic Micro-Adjuster"; fire("QUEST_TURNED_IN", 9
 check(me.ev.q94289 == nil, "nothing is recorded while checklist recording is off")
 WarlockSixtyDB.opt.checklist = true
 
+-- ---------- staying out of Blizzard's UI code ----------
+check(#UISpecialFrames == 0, "the JB menu isn't in Blizzard's close-windows list (gamepad back button / Esc)")
+check(WarlockSixtyDB.diag.gamepad == "1", "diagnostics note that gamepad mode is on")
+fire("ADDON_ACTION_FORBIDDEN", "SomeOtherAddon", "CastSpellByName")
+local before = 0
+for _ in pairs(WarlockSixtyDB.diag.errs) do before = before + 1 end
+fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "SimulatedProtectedCall()")
+local found
+for k in pairs(WarlockSixtyDB.diag.errs) do if k:find("SimulatedProtectedCall", 1, true) then found = k end end
+check(found and found:find("last JB action", 1, true), "a call WoW blocks is saved with the function name and what JB did last")
+local after = 0
+for _ in pairs(WarlockSixtyDB.diag.errs) do after = after + 1 end
+check(after == before + 1, "other addons' blocked calls are ignored")
+
 -- ---------- JB menu and status ----------
 local jb = ns.jb
 local r, g = jb.status()
@@ -148,7 +167,9 @@ check(state.cursor == nil, "a dropped spell is taken off the cursor")
 jb.openPicker("item")
 local cells = {}
 for _, f in ipairs(frames) do if f.entry then cells[#cells + 1] = f end end
-check(#cells == 1 and cells[1].entry.id == 99001, "the bag picker lists only usable items")
+table.sort(cells, function(a, b) return a.entry.dim == b.entry.dim and a.entry.id < b.entry.id or not a.entry.dim end)
+check(#cells == 2 and cells[1].entry.id == 99001 and not cells[1].entry.dim and cells[2].entry.id == 2589 and cells[2].entry.dim,
+  "the bag picker lists every bag item: usable ones first, the rest dimmed")
 cells[1]:Click()
 local picks = WarlockSixtyDB.revive["Testlock - Forever"]
 check(#picks == 2 and picks[1].name == "Sense Demons" and picks[2].name == "Mote Gatherer" and picks[2].use == 99002,
@@ -157,6 +178,31 @@ state.cursor = { "spell", 1, "spell", 5500 }
 jb.minimap.scripts.OnReceiveDrag(jb.minimap)
 check(#picks == 2, "the same pick isn't added twice")
 check(WarlockSixtyDB.diag.features == "checklist on, revive on (2 picks)", "the features are saved for the checklist's diagnostics")
+
+-- the spellbook picker reads both the newer C_SpellBook API and the older one
+jb.picker:Hide()
+local legacy = { GetNumSpellTabs, GetSpellTabInfo, GetSpellBookItemInfo }
+GetNumSpellTabs, GetSpellTabInfo, GetSpellBookItemInfo = nil, nil, nil
+Enum = { SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 1, Flyout = 4 } }
+C_SpellBook = {
+  GetNumSpellBookSkillLines = function() return 1 end,
+  GetSpellBookSkillLineInfo = function() return { itemIndexOffset = 0, numSpellBookItems = 3 } end,
+  GetSpellBookItemInfo = function(i)
+    return ({ { itemType = 1, spellID = 5500 }, { itemType = 1, spellID = 687 }, { itemType = 1, spellID = 687, isPassive = true } })[i]
+  end,
+}
+jb.openPicker("spell")
+local spells = {}
+for _, f in ipairs(frames) do if f.entry and f.entry.k == "spell" and f.shown then spells[#spells + 1] = f.entry.id end end
+table.sort(spells)
+check(#spells == 2 and spells[1] == 687 and spells[2] == 5500 and WarlockSixtyDB.diag.spellbook == "C_SpellBook: 2 spells",
+  "the spellbook picker works with the newer C_SpellBook API")
+jb.picker:Hide()
+C_SpellBook, Enum = nil, nil
+GetNumSpellTabs, GetSpellTabInfo, GetSpellBookItemInfo = legacy[1], legacy[2], legacy[3]
+jb.openPicker("spell")
+check(WarlockSixtyDB.diag.spellbook == "GetSpellTabInfo: 2 spells", "and with the older spellbook API")
+jb.picker:Hide()
 
 -- ---------- revive helper ----------
 local rb = jb.button
@@ -187,6 +233,20 @@ check(rb.shown and rb.attrs.macrotext == "/cast Sense Demons", "picks you don't 
 bags[99001] = 1
 jb.button.close:Click()
 check(not rb.shown, "the button's close box hides it")
+
+-- an item WoW lists no Use: effect for can still be picked; a press drops it
+jb.openPicker("item")
+for _, f in ipairs(frames) do if f.entry and f.entry.id == 2589 and f.shown then f:Click() end end
+jb.picker:Hide()
+check(#picks == 3 and picks[3].name == "Linen Cloth" and picks[3].use == nil, "an item with no listed Use: effect can still be picked")
+state.dead = true; fire("PLAYER_DEAD"); state.dead = false; fire("PLAYER_UNGHOST")
+check(rb.attrs.macrotext == "/cast Sense Demons\n/use Mote Gatherer\n/use Linen Cloth", "it's on the button with the others")
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 5500)
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 99002)
+check(rb.shown and rb.attrs.macrotext == "/use Linen Cloth", "it can't be seen casting, so it waits for a press")
+rb.scripts.PostClick(rb, "LeftButton", true)
+check(not rb.shown, "and goes once the button is pressed")
+jb.removePick(3)
 
 -- revive helper switched off
 WarlockSixtyDB.opt.revive = false

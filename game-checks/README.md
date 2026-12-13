@@ -86,11 +86,21 @@ Clicking it opens the menu:
   checklist page warns you about it.
 - **Revive helper** (on/off) and your **revive picks**. Add up to 6 picks in any of these ways:
   - drag a spell from your spellbook, or an item from your bags, onto the drop box or the JB button;
-  - use **Spellbook...** or **Bags...** to choose from icons (Bags lists only items with a *Use:*
-    effect).
+  - use **Spellbook...** or **Bags...** to choose from icons. The picker opens to the left of
+    the menu. Bags lists everything you carry: items with a *Use:* effect come first, and the rest are
+    greyed out. A greyed item can still be picked; the revive button drops it after one press.
+    Spellbook reads both the newer and older WoW spellbook APIs, and Diagnostics shows which one
+    worked.
 
   **Try it now** shows the revive button without dying. Picks are saved per character.
-- Other commands: `/w60 menu` opens the menu, `/w60 revive` runs a test.
+- Other commands: `/w60 menu` opens or closes the menu, `/w60 revive` runs a test.
+- The menu closes with its X or another click on JB, not with Esc or the gamepad's back button.
+  Joining Blizzard's close-windows list lets an addon taint Blizzard's own code, so it stays out.
+
+If WoW ever shows "WarlockSixty has been blocked from an action only available to the Blizzard UI",
+press **Ignore**; nothing breaks. The addon saves which function was blocked, and what JB did just
+before it, under the checklist's **Diagnostics** after your next `/reload`. Paste that to Claude to get
+it fixed.
 
 **Why it's a button and not fully automatic.** WoW doesn't let any addon cast a spell or use an
 item by itself; those only work from a real click or key press. So when you come back to life
