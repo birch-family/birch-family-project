@@ -93,7 +93,16 @@ Clicking it opens the menu:
     worked.
 
   **Try it now** shows the revive button without dying. Picks are saved per character.
-- Other commands: `/w60 menu` opens or closes the menu, `/w60 revive` runs a test.
+- **Auctionator writ lists:** one button per writ run (**Gadgetzan**, **Deadwind Pass**, **Blasted
+  Lands**). Each makes an Auctionator shopping list called `JB Writs: <place>` with one search per
+  writ item. The search is the item's plain name, so it finds both the item and the writ named after
+  it. Pressing it again rebuilds the list from the checklist, replacing any searches you added by
+  hand. At the Auction House, open Auctionator's **Shopping** tab and pick the list. Hover a button
+  to see its searches. The buttons are greyed out when Auctionator isn't turned on. They use
+  Auctionator's public API (`Auctionator.API.v1.CreateShoppingList`), and if Auctionator refuses,
+  the reason goes to **Diagnostics**.
+- Other commands: `/w60 menu` opens or closes the menu, `/w60 revive` runs a test, `/w60 ah` makes
+  all three Auctionator lists.
 - The menu closes with its X or another click on JB, not with Esc or the gamepad's back button.
   Joining Blizzard's close-windows list lets an addon taint Blizzard's own code, so it stays out.
 
@@ -126,6 +135,9 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
 1. Edit the addon in `addon/WarlockSixty/`:
    - `WarlockSixty.lua` records checklist progress;
    - `JB.lua` is the minimap button, menu and revive helper;
+   - `Shopping.lua` makes the Auctionator writ lists;
+   - `Data.lua` is **generated**: don't edit it. Change `src/items.js` (a writ's `ah` names) and run
+     `node game-checks/tools/addon-data.mjs`;
    - `.toc` and `Bindings.xml`.
 
    You can also edit `addon/sync.sh`. A new addon file goes in the `.toc` and in `DECK_FILES` in
@@ -136,11 +148,11 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
    sha256s).
 4. Run `lua5.1 tools/addon-sim.lua addon/WarlockSixty tests/fixtures/savedvariables.lua` from
    `game-checks/`. It plays the addon through a session against a fake WoW API: writs and kills, the
-   JB menu, dying and coming back, revived in combat, switches off. It stops at the first check that
+   JB menu, dying and coming back, revived in combat, switches off, Auctionator lists. It stops at the first check that
    fails.
 5. Run `node --test game-checks/tests/*.test.js`. It fails if:
    - the versions disagree;
-   - `version.json` is out of date;
+   - `version.json` or `Data.lua` is out of date;
    - the checklist expects an event the addon never records;
    - the simulator fails or the fixture is stale. This check is skipped where Lua 5.1 isn't
      installed.
@@ -191,8 +203,9 @@ Other places to look:
 | `src/model.js` | Reset times, game vs manual ticks, SavedVariables (Lua) parser, diagnostics |
 | `src/sync.js` | Passcode → key, Firebase REST + live stream, demo store |
 | `src/demo.js` | Made-up sample data for `?demo` and tests |
-| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `JB.lua` menu and revive helper, key binding), `sync.sh`, `install-steamdeck.sh`, `version.json` |
+| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator lists, generated `Data.lua`, key binding), `sync.sh`, `install-steamdeck.sh`, `version.json` |
 | `tools/addon-manifest.mjs` | Rebuilds `addon/version.json` |
+| `tools/addon-data.mjs` | Rebuilds `addon/WarlockSixty/Data.lua` from `src/items.js` |
 | `tools/addon-sim.lua` | Plays the addon through a session against a fake WoW API, with checks |
 | `firebase-rules.json` | This app's part of the family database rules |
 

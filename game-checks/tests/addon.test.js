@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildManifest, DECK_FILES } from '../tools/addon-manifest.mjs';
+import { buildData, writLists, placeOf, luaString } from '../tools/addon-data.mjs';
 import { ITEMS } from '../src/items.js';
 import { CHECKLIST_DB } from '../src/config.js';
 import { SALT, ITERATIONS, KEY_LEN, DB_ROOT } from '../src/sync.js';
@@ -33,14 +34,16 @@ test('the addon’s version and interface agree everywhere', () => {
 test('the Deck installs every file it is meant to, and the installer uses the same database and key recipe', () => {
   assert.deepEqual(DECK_FILES.map((f) => f.path).sort(), [
     'addon/WarlockSixty/Bindings.xml',
+    'addon/WarlockSixty/Data.lua',
     'addon/WarlockSixty/JB.lua',
+    'addon/WarlockSixty/Shopping.lua',
     'addon/WarlockSixty/WarlockSixty.lua',
     'addon/WarlockSixty/WarlockSixty.toc',
     'addon/sync.sh',
   ]);
   // Every Lua file the game loads is listed in the .toc, and every one of them ships to the Deck.
   const tocFiles = toc.split('\n').map((l) => l.trim()).filter((l) => /\.lua$/.test(l));
-  assert.deepEqual(tocFiles, ['WarlockSixty.lua', 'JB.lua']);
+  assert.deepEqual(tocFiles, ['Data.lua', 'WarlockSixty.lua', 'Shopping.lua', 'JB.lua']);
   for (const f of tocFiles) assert.ok(DECK_FILES.some((d) => d.path === `addon/WarlockSixty/${f}`), f);
   assert.ok(installer.includes(`DB="${CHECKLIST_DB}"`), 'installer DB matches src/config.js');
   assert.ok(installer.includes(`b"${SALT}", ${ITERATIONS}, dklen=${KEY_LEN / 2}`), 'installer key recipe matches src/sync.js');
@@ -60,6 +63,28 @@ test('every key the checklist listens for is one the addon records', () => {
       }
     }
   }
+});
+
+test('Data.lua is current (run: node game-checks/tools/addon-data.mjs)', () => {
+  assert.equal(read('addon/WarlockSixty/Data.lua'), buildData());
+});
+
+test('every writ run has an Auctionator list: one item name per writ, in checklist order', () => {
+  const writs = ITEMS.filter((i) => /^writ-/.test(i.id));
+  assert.equal(writs.length, 3);
+  for (const i of writs) {
+    assert.ok(Array.isArray(i.ah), `${i.id} has ah names`);
+    assert.equal(i.ah.length, i.ev.length, `${i.id}: one ah name per writ`);
+    assert.equal(i.ah.length, i.w.length, `${i.id}: one ah name per shopping-list line`);
+    i.ah.forEach((name, k) => {
+      assert.match(name, /^[A-Za-z][\w' -]*[a-z]$/, `${i.id}: "${name}" is a plain item name`);
+      assert.ok(i.w[k].startsWith(name), `${i.id}: "${name}" matches line ${k + 1} of the list ("${i.w[k]}")`);
+    });
+  }
+  assert.deepEqual(writLists().map((w) => w.place), ['Gadgetzan', 'Deadwind Pass', 'Blasted Lands']);
+  assert.equal(placeOf('Expert writs: Gadgetzan (4)'), 'Gadgetzan');
+  assert.equal(luaString('Say "hi" \\o/'), '"Say \\"hi\\" \\\\o/"');
+  assert.throws(() => luaString('line\nbreak'));
 });
 
 test('the key binding points at the revive button JB.lua makes', () => {

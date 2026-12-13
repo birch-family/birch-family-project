@@ -660,6 +660,27 @@ local bTry = button("Try it now", 92, function()
 end)
 local bindHelp = text(panel, "GameFontDisableSmall", 12, 0, 276)
 
+-- Auctionator shopping lists for the writ runs (Shopping.lua): one button per run.
+local ahTitle = text(panel, "GameFontNormal", 12, 0)
+ahTitle:SetText("Auctionator writ lists")
+local ahHelp = text(panel, "GameFontDisableSmall", 12, 0, 276)
+local ahButtons = {}
+for i, w in ipairs(ns.WRITS or {}) do
+  local b = button(w.place, i == 1 and 80 or 92, function() ns.shopping.make(w) end)
+  b:SetNormalFontObject("GameFontNormalSmall")
+  b:SetHighlightFontObject("GameFontHighlightSmall")
+  b:SetDisabledFontObject("GameFontDisableSmall")
+  b:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(ns.shopping.listName(w))
+    for _, name in ipairs(w.items) do GameTooltip:AddLine(name, 1, 1, 1) end
+    GameTooltip:AddLine("Makes or refreshes this Auctionator shopping list. Each search finds the item and its writ.", 0.7, 0.7, 0.7, true)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  ahButtons[i] = b
+end
+
 function refresh()
   if not opt then return end
   local r, g, b, s = status()
@@ -689,7 +710,16 @@ function refresh()
   bindHelp:SetPoint("TOPLEFT", 12, y - 72)
   bindHelp:SetText(key and ("Key binding: " .. key .. ". Change it in Key Bindings > AddOns.")
     or "Tip: bind a key (or a Deck button) in Key Bindings > AddOns > Cast my revive picks.")
-  panel:SetHeight(-(y - 72) + 34)
+  local hasAh = ns.shopping.available()
+  ahTitle:SetPoint("TOPLEFT", 12, y - 106)
+  for i, b in ipairs(ahButtons) do
+    if i == 1 then b:SetPoint("TOPLEFT", 12, y - 124) else b:SetPoint("LEFT", ahButtons[i - 1], "RIGHT", 6, 0) end
+    b:SetEnabled(hasAh)
+  end
+  ahHelp:SetPoint("TOPLEFT", 12, y - 154)
+  ahHelp:SetText(hasAh and "Makes or refreshes a shopping list with one search per writ item. Search there at the Auction House."
+    or "Turn on Auctionator (AddOns list at character select) to use these.")
+  panel:SetHeight(-(y - 154) + 40)
 end
 
 local function togglePanel()
@@ -765,17 +795,18 @@ ui.events:SetScript("OnEvent", function(_, event, ...)
   wrapped[event](...)
 end)
 
--- /w60 menu, /w60 revive (a test run), everything else goes to the checklist's /w60.
+-- /w60 menu, /w60 revive (a test run), /w60 ah (Auctionator writ lists), everything else goes to the checklist's /w60.
 local checklistSlash = SlashCmdList.WARLOCKSIXTY
 SlashCmdList.WARLOCKSIXTY = function(msg)
   msg = (msg or ""):lower()
   if msg == "menu" then togglePanel()
   elseif msg == "revive" then arm("test")
+  elseif msg == "ah" then ns.shopping.makeAll()
   elseif checklistSlash then checklistSlash(msg)
   end
 end
 
 -- For tools/addon-sim.lua only.
 ns.jb = { arm = arm, addPick = addPick, removePick = removePick, spellPick = spellPick, itemPick = itemPick, macroFor = macroFor,
-  button = rb, panel = panel, picker = picker, openPicker = openPicker, minimap = mb, status = status,
+  button = rb, panel = panel, ahButtons = ahButtons, picker = picker, openPicker = openPicker, minimap = mb, status = status,
   pending = function() return pending end }

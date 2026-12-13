@@ -1,9 +1,12 @@
 ## Interface: 16001
 ## Title: |cff8788eeJB|r Warlock Sixty
-## Notes: JB's own addon. Records writ turn-ins, boss kills, raid clears and attunements for the level 60 checklist (syncs on log out or /reload), and casts your picked spells and items when you come back to life.
+## Notes: JB's own addon. Records writ turn-ins, boss kills, raid clears and attunements for the level 60 checklist (syncs on log out or /reload), and casts your picked spells and items when you come back to life. Makes Auctionator shopping lists for the writ runs.
 ## Author: Birch family
-## Version: 1.1.1
+## Version: 1.2.0
 ## SavedVariables: WarlockSixtyDB
+## OptionalDeps: Auctionator
 
+Data.lua
 WarlockSixty.lua
+Shopping.lua
 JB.lua
