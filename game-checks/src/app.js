@@ -30,6 +30,8 @@ const ls = {
 };
 const demo = new URLSearchParams(location.search).has('demo');
 const INSTALL = 'bash <(curl -fsSL https://birch-family.github.io/birch-family-project/game-checks/addon/install-steamdeck.sh)';
+// Once the Deck is set up, this is all an update needs: no passcode, no game folder.
+const UPDATE = '~/.config/warlocksixty/sync.sh update; ~/.config/warlocksixty/sync.sh status';
 
 let store = null;
 let checks = {};
@@ -118,7 +120,7 @@ const when = (ms) => {
 
 function renderGame(now) {
   let text;
-  if (!upload) text = 'Steam Deck: not linked yet. Open "Steam Deck setup" below.';
+  if (!upload) text = 'Steam Deck: not linked yet. Open "Steam Deck" below, then "First-time setup".';
   else text = `Steam Deck: ${game ? `${game.name}, saved in game ${when(game.updated * 1000)}` : 'no character yet'} · uploaded ${when(upload.up)}`;
   if (demo) text = `Sample progress, nothing here is saved. ${text}`;
   else if (link) text += ` · ${link}`;
@@ -255,8 +257,10 @@ async function copy(text, btn) {
   try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; } catch { btn.textContent = 'Select and copy it above'; }
   setTimeout(() => { btn.textContent = label; }, 2000);
 }
-$('cmd').textContent = INSTALL;
-$('copyCmd').addEventListener('click', (e) => copy(INSTALL, e.currentTarget));
+$('cmd').textContent = UPDATE;
+$('copyCmd').addEventListener('click', (e) => copy(UPDATE, e.currentTarget));
+$('installCmd').textContent = INSTALL;
+$('copyInstall').addEventListener('click', (e) => copy(INSTALL, e.currentTarget));
 $('copyDiag').addEventListener('click', (e) => copy($('diagText').textContent, e.currentTarget));
 
 $('leave').addEventListener('click', () => {

@@ -5,11 +5,12 @@
 -- Every value is a server timestamp (seconds). The checklist decides what counts
 -- as "today" or "this week", so nothing here needs to know reset times.
 -- VERSION and TOC_INTERFACE must match WarlockSixty.toc and ../version.json
--- (game-checks/tests/addon.test.js checks this). JB.lua adds the minimap button and revive helper.
+-- (game-checks/tests/addon.test.js checks this). JB.lua adds the minimap button and revive helper;
+-- Shopping.lua makes Auctionator writ lists from Data.lua (generated from src/items.js).
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.1.1"
+local VERSION = "1.2.0"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -272,5 +273,5 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
   end
   local n = 0
   for _ in pairs(ev) do n = n + 1 end
-  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 menu opens the JB menu.")
+  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 menu opens the JB menu, /w60 ah makes the Auctionator writ lists.")
 end

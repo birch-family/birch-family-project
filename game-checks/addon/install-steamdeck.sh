@@ -3,10 +3,12 @@
 #
 #   bash <(curl -fsSL https://birch-family.github.io/birch-family-project/game-checks/addon/install-steamdeck.sh)
 #
-# It finds WoW Forever, installs the Warlock Sixty addon, asks for the checklist's family passcode,
+# It finds WoW Forever (on the Deck or an SD card), installs the Warlock Sixty addon, asks for the checklist's family passcode,
 # and sets up a background watcher. After that, play in Game Mode as usual: every time WoW saves
 # (log out or /reload) your progress goes to the checklist, and addon updates install themselves.
-# Safe to run again (to change the passcode or after reinstalling WoW). No sudo needed.
+# Safe to run again (to change the passcode or after reinstalling WoW); it reuses the game folder it
+# found last time. To only update the addon, run:  ~/.config/warlocksixty/sync.sh update
+# No sudo needed.
 set -euo pipefail
 
 SITE="https://birch-family.github.io/birch-family-project/game-checks"
@@ -19,8 +21,17 @@ say() { printf '\n\033[1;35m==>\033[0m %s\n' "$*"; }
 # ---------- 1. Find WoW Forever ----------
 say "Looking for World of Warcraft..."
 GAME="${1:-}"
+MEDIA="${W60_MEDIA:-/run/media}" # where SteamOS mounts SD cards and USB drives (overridable for tests)
+# Run again without a folder: reuse the one from last time, if it's still there.
+SAVED="$(cat "$CONF/game-dir" 2>/dev/null || true)"
+if [ -z "$GAME" ] && [ -n "$SAVED" ] && [ -d "$SAVED" ]; then GAME="$SAVED"; fi
 if [ -z "$GAME" ]; then
-  mapfile -t FOUND < <(find "$HOME" /run/media -xdev -type d -path "*World of Warcraft/_*_" -prune 2>/dev/null | sort)
+  # Home stays on its own drive (-xdev). An SD card is a separate drive mounted under $MEDIA, so that
+  # search must cross into it (no -xdev); the depth limit keeps a big Steam library quick to scan.
+  mapfile -t FOUND < <({
+    find "$HOME" -xdev -type d -path "*World of Warcraft/_*_" -prune 2>/dev/null
+    find "$MEDIA" -maxdepth 14 -type d -path "*World of Warcraft/_*_" -prune 2>/dev/null
+  } | sort -u)
   for g in "${FOUND[@]}"; do case "$(basename "$g")" in *forever*) GAME="$g";; esac; done
   if [ -z "$GAME" ]; then
     echo "Couldn't find a WoW Forever folder. Game folders found:"

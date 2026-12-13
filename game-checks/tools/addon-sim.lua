@@ -36,6 +36,8 @@ function W:Show() self.shown = true end
 function W:Hide() self.shown = false end
 function W:SetShown(v) self.shown = not not v end
 function W:IsShown() return self.shown end
+function W:SetEnabled(v) self.enabled = not not v end
+function W:IsEnabled() return self.enabled ~= false end
 function W:SetChecked(v) self.checked = not not v end
 function W:GetChecked() return self.checked end
 function W:SetText(t) self.text = t end
@@ -256,6 +258,57 @@ WarlockSixtyDB.opt.revive = true
 SlashCmdList.WARLOCKSIXTY("revive")
 check(rb.shown, "/w60 revive shows a test run")
 jb.button.close:Click()
+
+-- ---------- Auctionator writ lists ----------
+local chat = {}
+local realChat = DEFAULT_CHAT_FRAME.AddMessage
+DEFAULT_CHAT_FRAME.AddMessage = function(self, m) chat[#chat + 1] = m; realChat(self, m) end
+local function openMenu() if jb.panel.shown then SlashCmdList.WARLOCKSIXTY("menu") end; SlashCmdList.WARLOCKSIXTY("menu") end
+openMenu()
+local ab = jb.ahButtons
+check(#ab == 3 and ab[1].text == "Gadgetzan" and ab[2].text == "Deadwind Pass" and ab[3].text == "Blasted Lands",
+  "the JB menu has an Auctionator button for each writ run")
+check(not ab[1]:IsEnabled() and not ab[3]:IsEnabled(), "they're greyed out while Auctionator isn't loaded")
+SlashCmdList.WARLOCKSIXTY("ah")
+check(chat[#chat]:find("Auctionator isn't loaded", 1, true), "/w60 ah without Auctionator explains instead of failing")
+
+-- right after an update adds Shopping.lua, a /reload runs the new JB.lua without it (WoW reads a
+-- new .toc file list only at start-up): the menu must still open and say to restart
+local shoppingModule = ns.shopping
+ns.shopping = nil
+openMenu()
+check(jb.ahHelp.text:find("Restart WoW", 1, true) and not ab[1]:IsEnabled(), "after a /reload that missed the new files, the menu says to restart WoW")
+SlashCmdList.WARLOCKSIXTY("ah")
+check(chat[#chat]:find("Restart WoW", 1, true), "and so does /w60 ah")
+ns.shopping = shoppingModule
+
+local lists, callers = {}, {}
+Auctionator = { API = { v1 = { CreateShoppingList = function(caller, name, terms)
+  assert(type(caller) == "string" and caller ~= "" and type(name) == "string" and type(terms) == "table")
+  callers[caller] = true
+  lists[name] = terms -- Auctionator replaces a list that has the same name
+end } } }
+openMenu()
+check(ab[1]:IsEnabled() and ab[2]:IsEnabled() and ab[3]:IsEnabled(), "with Auctionator loaded the buttons work")
+lists["JB Writs: Gadgetzan"] = { "an old search" }
+ab[1]:Click()
+local gz = lists["JB Writs: Gadgetzan"]
+check(gz and #gz == 4 and gz[1] == "Goblin Rocket Fuel" and gz[2] == "Gyromatic Micro-Adjustor" and gz[4] == "Truesilver Rod",
+  "Gadgetzan's list is remade with one plain name search per writ item")
+check(callers.WarlockSixty and chat[#chat]:find('"JB Writs: Gadgetzan" is ready: 4 searches', 1, true), "and the chat says where to find it")
+SlashCmdList.WARLOCKSIXTY("ah")
+local dw, bl = lists["JB Writs: Deadwind Pass"], lists["JB Writs: Blasted Lands"]
+check(dw and #dw == 5 and dw[5] == "Mithril Spurs" and bl and #bl == 4 and bl[4] == "Green Lens", "/w60 ah makes all three lists")
+
+-- an Auctionator error is reported and saved for Diagnostics, without breaking the menu
+Auctionator.API.v1.CreateShoppingList = function() error("simulated Auctionator change", 0) end
+ab[3]:Click()
+local ahErr
+for k in pairs(WarlockSixtyDB.diag.errs) do if k:find("simulated Auctionator change", 1, true) then ahErr = k end end
+check(ahErr and chat[#chat]:find("couldn't make the list", 1, true), "an Auctionator error is shown and saved for Diagnostics")
+WarlockSixtyDB.diag.errs[ahErr] = nil -- keep the fixture's error list to the ones the page tests expect
+Auctionator = nil
+SlashCmdList.WARLOCKSIXTY("menu")
 
 -- ---------- write SavedVariables like WoW ----------
 local function ser(v, ind)

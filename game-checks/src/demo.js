@@ -20,7 +20,7 @@ export function demoSavedVariables(now = Date.now()) {
   const ago = (min) => s - min * 60;
   const db = {
     v: 1,
-    diag: { addon: '1.1.1', toc: 16001, iface: 16001, build: '1.60.1.71346', errsFor: '1.1.1', errs: {}, features: 'checklist on, revive on (2 picks)' },
+    diag: { addon: '1.2.0', toc: 16001, iface: 16001, build: '1.60.1.71346', errsFor: '1.2.0', errs: {}, features: 'checklist on, revive on (2 picks)' },
     chars: {
       'Demolock - Sample': {
         class: 'WARLOCK',
