@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import vm from 'node:vm';
-import { createLeaderboard, demoServer, mergeBoards, cleanName } from '../src/leaderboard.js';
+import {
+  createLeaderboard, demoServer, mergeBoards, cleanName, familyKey, toRecord, fromRecords, KEY_LEN, MAX_SCORE, DB_ROOT,
+} from '../src/leaderboard.js';
+import { TABLE_ORDER } from '../src/themes.js';
+import { combinedRules } from '../../nerf-gun-fight/tools/firebase-rules.mjs';
 
 function memStorage() {
   const m = new Map();
@@ -10,10 +13,16 @@ function memStorage() {
 }
 let seed = 1;
 const rng = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+// the real key derivation, made quick for tests
+const quickKey = (p) => familyKey(p, { iterations: 10 });
+const boards = ['cyber', 'pirate', 'lodge'];
+const DB = 'https://demo.invalid';
+const make = (st, fetchFn, extra = {}) => createLeaderboard({ dbUrl: DB, boards, storage: st, fetchFn, prefix: 't', rng, deriveKey: quickKey, ...extra });
+const server = (o = {}) => demoServer({ latency: 0, deriveKey: quickKey, ...o });
 
 // ---------------------------------------------------------------- client
 test('local only: scores save on the device and rank highest first', () => {
-  const lb = createLeaderboard({ url: '', storage: memStorage(), fetchFn: null, prefix: 't', rng });
+  const lb = createLeaderboard({ dbUrl: '', storage: memStorage(), fetchFn: null, prefix: 't', rng });
   assert.equal(lb.available, false);
   lb.add('cyber', 'abc', 500);
   lb.add('cyber', 'z!z', 900);
@@ -26,36 +35,61 @@ test('local only: scores save on the device and rank highest first', () => {
 test('older saves (no ids) are kept and given ids', () => {
   const st = memStorage();
   st.setItem('t-scores', JSON.stringify({ lodge: [{ name: 'OLD', score: 1234, date: 1 }] }));
-  const lb = createLeaderboard({ url: '', storage: st, fetchFn: null, prefix: 't', rng });
+  const lb = createLeaderboard({ dbUrl: '', storage: st, fetchFn: null, prefix: 't', rng });
   const [e] = lb.top('lodge');
   assert.equal(e.name, 'OLD');
   assert.ok(e.id && e.id.length >= 8);
 });
 
+test('the family key: same for the same passcode (case and spaces forgiven), different otherwise', async () => {
+  const a = await familyKey('Birch Rocks');
+  assert.equal(a.length, KEY_LEN);
+  assert.match(a, /^[a-f0-9]+$/);
+  assert.equal(await familyKey('  birch rocks '), a);
+  assert.notEqual(await familyKey('birch rock'), a);
+});
+
 test('joining the family board uploads this device’s scores and shows the merged board', async () => {
   const st = memStorage();
   st.setItem('t-scores', JSON.stringify({ cyber: [{ name: 'OLD', score: 9999999, date: 1 }] }));
-  const lb = createLeaderboard({ url: 'https://x/exec', storage: st, fetchFn: demoServer({ latency: 0 }), prefix: 't', rng });
-  assert.equal((await lb.connect('nope')).error, 'bad-passcode');
+  const lb = make(st, server());
+  assert.equal((await lb.connect('nope')).error, 'no-board', 'a typo doesn’t quietly start a new board');
   assert.equal(lb.connected, false);
-  assert.ok((await lb.connect('demo')).ok);
+  assert.ok((await lb.connect('DEMO')).ok);
   assert.equal(lb.status, 'synced');
   const top = lb.top('cyber');
   assert.equal(top[0].name, 'OLD', 'device score uploaded and on top');
   assert.equal(top.length, 7, '6 sample scores + ours');
+  assert.ok(!st.m.get('t-family').includes('demo'), 'the passcode itself is not stored');
+});
+
+test('starting a new board: a second device with the same passcode sees the first one’s scores', async () => {
+  const fetchFn = server();
+  const a = make(memStorage(), fetchFn);
+  assert.equal((await a.connect('pickles')).error, 'no-board');
+  assert.ok((await a.connect('pickles', { create: true })).ok);
+  assert.deepEqual(a.top('cyber'), [], 'a new board starts empty');
+  a.add('cyber', 'DAD', 123456);
+  assert.equal(await a.sync(), 'synced');
+  const b = make(memStorage(), fetchFn);
+  assert.ok((await b.connect('Pickles')).ok);
+  assert.deepEqual(b.top('cyber').map((e) => [e.name, e.score]), [['DAD', 123456]]);
+  // starting the same board again just joins it
+  assert.ok((await make(memStorage(), fetchFn).connect('pickles', { create: true })).ok);
+  assert.equal(make(memStorage(), fetchFn).top('cyber').length, 0, 'other families’ boards are untouched');
 });
 
 test('offline: a score is saved locally, shown, and uploaded exactly once when back online', async () => {
   let online = false;
-  const server = demoServer({ latency: 0 });
-  let submits = 0;
-  const fetchFn = async (u, o) => {
+  const srv = server();
+  let uploads = 0;
+  const fetchFn = async (u, o = {}) => {
     if (!online) throw new TypeError('Failed to fetch');
-    if (o.method === 'POST') submits += 1;
-    return server(u, o);
+    if (o.method === 'PATCH') uploads += 1;
+    return srv(u, o);
   };
   const st = memStorage();
-  const lb = createLeaderboard({ url: 'https://x/exec', storage: st, fetchFn, prefix: 't', rng });
+  const lb = make(st, fetchFn);
   online = true;
   await lb.connect('demo');
   online = false;
@@ -65,10 +99,10 @@ test('offline: a score is saved locally, shown, and uploaded exactly once when b
   online = true;
   assert.equal(await lb.sync(), 'synced');
   assert.equal(await lb.sync(), 'synced');
-  assert.equal(submits, 1, 'uploaded once');
+  assert.equal(uploads, 1, 'uploaded once');
   assert.equal(lb.top('pirate').filter((x) => x.id === e.id).length, 1);
   // a fresh client on the same storage remembers the connection and the board
-  const lb2 = createLeaderboard({ url: 'https://x/exec', storage: st, fetchFn, prefix: 't', rng });
+  const lb2 = make(st, fetchFn);
   assert.ok(lb2.connected);
   assert.equal(lb2.top('pirate')[0].id, e.id);
   lb2.disconnect();
@@ -76,12 +110,53 @@ test('offline: a score is saved locally, shown, and uploaded exactly once when b
   assert.equal(lb2.top('pirate')[0].id, e.id, 'leaving keeps this device’s scores');
 });
 
-test('a changed passcode is reported, not silently ignored', async () => {
-  const st = memStorage();
-  const lb = createLeaderboard({ url: 'https://x/exec', storage: st, fetchFn: demoServer({ latency: 0 }), prefix: 't', rng });
+test('an upload whose answer was lost can be sent again without counting twice', async () => {
+  const srv = server();
+  let dropNext = false;
+  const fetchFn = async (u, o = {}) => {
+    const r = await srv(u, o);
+    if (o.method === 'PATCH' && dropNext) { dropNext = false; throw new TypeError('connection reset'); }
+    return r;
+  };
+  const lb = make(memStorage(), fetchFn);
   await lb.connect('demo');
-  const lb2 = createLeaderboard({ url: 'https://x/exec', storage: st, fetchFn: demoServer({ latency: 0, passcode: 'new' }), prefix: 't', rng });
+  const e = lb.add('lodge', 'RET', 7777777);
+  dropNext = true;
+  assert.equal(await lb.sync(), 'offline');
+  assert.equal(await lb.sync(), 'synced', 'the identical re-send is accepted');
+  const b = make(memStorage(), srv);
+  await b.connect('demo');
+  assert.equal(b.top('lodge').filter((x) => x.id === e.id).length, 1);
+});
+
+test('a board that disappears is reported, not silently ignored', async () => {
+  const st = memStorage();
+  await make(st, server()).connect('demo');
+  // another database without that board (e.g. it was deleted in the console)
+  const lb2 = make(st, server({ passcode: 'other' }));
+  lb2.add('cyber', 'X', 5);
   assert.equal(await lb2.sync(), 'bad-passcode');
+});
+
+test('database records: short, clean, and read back safely', () => {
+  assert.deepEqual(toRecord({ name: 'a<b', score: 12.7, date: 5, stats: { ramps: 3, jackpots: 1, levelUps: 0, junk: 'x' } }), { n: 'AB', s: 12, d: 5, st: { ramps: 3, jackpots: 1, levelUps: 0 } });
+  assert.equal(toRecord({ name: 'A', score: 9e12, date: 1 }).s, MAX_SCORE);
+  const list = fromRecords({ id1: { n: 'A', s: 5, d: 1 }, id2: { n: 'B', s: 9, d: 2 }, bad: { s: 'x' }, worse: null });
+  assert.deepEqual(list.map((e) => e.id), ['id2', 'id1']);
+  assert.deepEqual(fromRecords(null), []);
+});
+
+test('top 10 per table: only the best ten are downloaded and shown', async () => {
+  const fetchFn = server();
+  const lb = make(memStorage(), fetchFn);
+  await lb.connect('fresh', { create: true });
+  for (let i = 0; i < 24; i += 1) lb.add('pirate', `P${i}`, 1000 * (i + 1));
+  await lb.sync(); // 20 at a time
+  assert.equal(lb.status, 'stale');
+  assert.equal(await lb.sync(), 'synced');
+  const top = lb.top('pirate');
+  assert.equal(top.length, 10);
+  assert.equal(top[0].score, 24000);
 });
 
 test('mergeBoards de-duplicates by id and keeps the top 10', () => {
@@ -92,87 +167,21 @@ test('mergeBoards de-duplicates by id and keeps the top 10', () => {
   assert.equal(m.filter((e) => e.id === 'r11').length, 1);
 });
 
-// ---------------------------------------------------------------- Apps Script (mocked Google services)
-function loadScript(props = { FAMILY_PASSCODE: 'secret', SHEET_ID: 'sheet' }) {
-  const rows = [];
-  const sheet = {
-    getLastRow: () => rows.length,
-    appendRow: (r) => rows.push(r),
-    setFrozenRows() {},
-    deleteRow: (i) => rows.splice(i - 1, 1),
-    getRange: (r, c, nr, nc) => ({
-      getValues: () => rows.slice(r - 1, r - 1 + nr).map((row) => row.slice(c - 1, c - 1 + nc)),
-      setValues: (vals) => vals.forEach((v, k) => { rows[r - 1 + k] = v; }),
-    }),
-  };
-  const cache = new Map();
-  const ctx = {
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
-    SpreadsheetApp: { openById: () => ({ getSheetByName: () => sheet, insertSheet: () => sheet }) },
-    CacheService: { getScriptCache: () => ({ get: (k) => cache.get(k) ?? null, put: (k, v) => cache.set(k, v), remove: (k) => cache.delete(k), removeAll: (ks) => ks.forEach((k) => cache.delete(k)) }) },
-    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) },
-    Logger: { log() {} },
-    Date, JSON, Math, Number, String, Object, Array, isFinite,
-  };
-  vm.createContext(ctx);
-  vm.runInContext(readFileSync(new URL('../apps-script/Code.js', import.meta.url), 'utf8'), ctx);
-  sheet.appendRow(['timestamp', 'game', 'board', 'name', 'score', 'entryId', 'stats']);
-  const get = (p) => JSON.parse(ctx.doGet({ parameter: p }).text);
-  const post = (b) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(b) } }).text);
-  return { ctx, rows, get, post, cache };
-}
+// ---------------------------------------------------------------- database rules
+const own = JSON.parse(readFileSync(new URL('../firebase-rules.json', import.meta.url), 'utf8')).rules;
+const fam = own.pinball.fam.$fam;
+const entry = fam.s.$board.$id;
 
-test('Apps Script: passcode is required and checked', () => {
-  const s = loadScript();
-  assert.equal(s.get({ action: 'ping', passcode: 'wrong' }).error, 'bad-passcode');
-  assert.equal(s.get({ action: 'ping', passcode: 'secret' }).ok, true);
-  assert.equal(loadScript({ SHEET_ID: 'x' }).get({ action: 'ping', passcode: '' }).error, 'not-configured');
-  assert.equal(s.get({ action: 'submit', passcode: 'secret' }).error, 'bad-action', 'writes only via POST');
+test('the rules guard the place the game writes to', () => {
+  assert.equal(DB_ROOT, 'pinball/fam');
+  assert.match(fam['.read'], new RegExp(`\\{${KEY_LEN}\\}`), 'key length matches');
+  assert.match(entry.s['.validate'], new RegExp(`<= ${MAX_SCORE}\\b`), 'score cap matches');
+  assert.deepEqual(fam.s.$board['.indexOn'], ['s'], 'top-10 queries are indexed');
+  for (const t of TABLE_ORDER) assert.match(t, /^[a-z][a-z0-9]{1,15}$/, `table id ${t} passes the rules`);
+  assert.deepEqual(Object.keys(toRecord({ name: 'A', score: 1, date: 1, stats: { ramps: 1, jackpots: 1, levelUps: 1 } })).sort(), ['d', 'n', 's', 'st']);
+  for (const k of ['ramps', 'jackpots', 'levelUps']) assert.ok(entry.st[k], `${k} allowed`);
 });
 
-test('Apps Script: submissions are validated, de-duplicated and ranked', () => {
-  const s = loadScript();
-  const entries = [
-    { id: 'aaaaaaaa1', board: 'cyber', name: 'ace', score: 5000, date: 1 },
-    { id: 'aaaaaaaa2', board: 'cyber', name: 'BOB', score: 9000, date: 2 },
-    { id: 'aaaaaaaa3', board: 'nope', name: 'BAD', score: 9000, date: 2 },
-    { id: 'aaaaaaaa4', board: 'cyber', name: 'NEG', score: -5, date: 2 },
-    { id: 'short', board: 'cyber', name: 'IDS', score: 7, date: 2 },
-    { id: 'aaaaaaaa5', board: 'lodge', name: '<b>', score: 100, date: 2 },
-  ];
-  const r = s.post({ action: 'submit', passcode: 'secret', game: 'pinball', entries });
-  assert.equal(r.ok, true);
-  assert.equal(r.accepted, 3);
-  assert.deepEqual(r.boards.cyber.map((e) => [e.name, e.score]), [['BOB', 9000], ['ACE', 5000]]);
-  assert.equal(r.boards.lodge[0].name, 'B', 'names are cleaned to letters/digits');
-  // retrying the same upload adds nothing
-  const again = s.post({ action: 'submit', passcode: 'secret', game: 'pinball', entries });
-  assert.equal(again.accepted, 0);
-  assert.equal(s.rows.length, 4);
-  assert.deepEqual(s.get({ action: 'top', game: 'pinball', passcode: 'secret' }).boards.pirate, []);
-  assert.equal(s.post({ action: 'submit', passcode: 'nope', game: 'pinball', entries }).error, 'bad-passcode');
-});
-
-test('Apps Script: repeated wrong passcodes lock it for a while', () => {
-  const s = loadScript();
-  for (let i = 0; i < 25; i += 1) s.get({ action: 'ping', passcode: 'guess' + i });
-  assert.equal(s.get({ action: 'ping', passcode: 'secret' }).error, 'locked');
-});
-
-test('Apps Script: top 10 per table and the client understand each other', async () => {
-  const s = loadScript();
-  const fetchFn = async (u, o) => {
-    const out = o.method === 'POST' ? s.post(JSON.parse(o.body)) : s.get(Object.fromEntries(new URL(u).searchParams));
-    return { ok: true, status: 200, json: async () => out };
-  };
-  const lb = createLeaderboard({ url: 'https://script.example/exec', storage: memStorage(), fetchFn, prefix: 't', rng });
-  assert.ok((await lb.connect('secret')).ok);
-  for (let i = 0; i < 14; i += 1) lb.add('pirate', 'P' + i, 1000 * (i + 1));
-  await lb.sync();
-  assert.equal(lb.status, 'synced');
-  const top = lb.top('pirate');
-  assert.equal(top.length, 10);
-  assert.equal(top[0].score, 14000);
-  assert.equal(s.rows.length - 1, 14, 'every score is recorded on the sheet');
+test('the database’s complete rules include pinball', () => {
+  assert.deepEqual(combinedRules().rules.pinball, own.pinball);
 });
