@@ -70,12 +70,19 @@
     </form>
 
     <details class="panel" id="deck">
-      <summary>Steam Deck setup</summary>
-      <p>In Desktop Mode, open Konsole, paste this, and type your family passcode when asked:</p>
+      <summary>Steam Deck: update the addon</summary>
+      <p>Addon updates install themselves within a few hours of the Deck being on. To get the latest right now, open Konsole in Desktop Mode and paste:</p>
       <pre id="cmd"></pre>
-      <button type="button" id="copyCmd">Copy command</button>
-      <p>It finds WoW Forever, installs the <b>Warlock Sixty Sync</b> addon, and sets up a background watcher. Then play in Game Mode as usual: each time WoW saves (log out or <code>/reload</code>) this page updates on every device, and addon fixes published here install themselves within a few hours.</p>
-      <p>In game, type <code>/w60</code> to check the addon is running. On the character screen's AddOns list, tick <b>Load out of date AddOns</b> if it's listed as out of date.</p>
+      <button type="button" id="copyCmd">Copy update command</button>
+      <p>It downloads only what changed, then shows the version and the last few sync lines. Then <b>quit and restart WoW</b> if it's running. <code>/reload</code> is enough for most fixes, but an update that adds a new addon file only loads on a restart, and the JB menu says so.</p>
+      <details class="setup" id="deckSetup">
+        <summary>First-time setup or a new passcode</summary>
+        <p>Paste this instead, and type your family passcode when asked:</p>
+        <pre id="installCmd"></pre>
+        <button type="button" id="copyInstall">Copy setup command</button>
+        <p>It finds WoW Forever (on the Deck or an SD card; a re-run reuses the folder from last time), installs the <b>JB Warlock Sixty</b> addon, and sets up a background watcher. If it can't find the game, paste the command again with the game folder in quotes at the end, for example <code>"/run/media/deck/SD/…/World of Warcraft/_forever_"</code>.</p>
+        <p>In game, type <code>/w60</code> to check the addon is running. On the character screen's AddOns list, tick <b>Load out of date AddOns</b> if it's listed as out of date.</p>
+      </details>
     </details>
 
     <details class="panel" id="diag">

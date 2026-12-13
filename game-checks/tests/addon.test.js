@@ -65,6 +65,23 @@ test('every key the checklist listens for is one the addon records', () => {
   }
 });
 
+test('the page’s update command runs the sync script the installer set up; setup finds WoW on an SD card', () => {
+  const app = read('src/app.js');
+  const update = /const UPDATE = '([^']+)'/.exec(app);
+  assert.ok(update, 'src/app.js has an UPDATE command');
+  assert.equal(update[1], '~/.config/warlocksixty/sync.sh update; ~/.config/warlocksixty/sync.sh status');
+  assert.match(installer, /^CONF="\$HOME\/\.config\/warlocksixty"$/m, 'the installer keeps sync.sh where the update command looks');
+  assert.match(sync, /^ {2}update\) update force ;;$/m, 'sync.sh update forces a check');
+  assert.match(sync, /^ {2}status\) status ;;$/m);
+  // SD cards are separate drives under /run/media: that search must not stop at drive boundaries.
+  const media = installer.split('\n').find((l) => /find "\$MEDIA"/.test(l));
+  assert.ok(media && !/-xdev/.test(media), 'the SD card search crosses into mounted drives');
+  assert.match(installer, /MEDIA="\$\{W60_MEDIA:-\/run\/media\}"/);
+  assert.match(installer, /SAVED="\$\(cat "\$CONF\/game-dir"/, 'a re-run reuses the saved game folder');
+  const html = read('index.html');
+  assert.ok(html.includes('id="copyCmd">Copy update command') && html.includes('id="copyInstall">Copy setup command'));
+});
+
 test('Data.lua is current (run: node game-checks/tools/addon-data.mjs)', () => {
   assert.equal(read('addon/WarlockSixty/Data.lua'), buildData());
 });

@@ -272,6 +272,16 @@ check(not ab[1]:IsEnabled() and not ab[3]:IsEnabled(), "they're greyed out while
 SlashCmdList.WARLOCKSIXTY("ah")
 check(chat[#chat]:find("Auctionator isn't loaded", 1, true), "/w60 ah without Auctionator explains instead of failing")
 
+-- right after an update adds Shopping.lua, a /reload runs the new JB.lua without it (WoW reads a
+-- new .toc file list only at start-up): the menu must still open and say to restart
+local shoppingModule = ns.shopping
+ns.shopping = nil
+openMenu()
+check(jb.ahHelp.text:find("Restart WoW", 1, true) and not ab[1]:IsEnabled(), "after a /reload that missed the new files, the menu says to restart WoW")
+SlashCmdList.WARLOCKSIXTY("ah")
+check(chat[#chat]:find("Restart WoW", 1, true), "and so does /w60 ah")
+ns.shopping = shoppingModule
+
 local lists, callers = {}, {}
 Auctionator = { API = { v1 = { CreateShoppingList = function(caller, name, terms)
   assert(type(caller) == "string" and caller ~= "" and type(name) == "string" and type(terms) == "table")

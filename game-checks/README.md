@@ -47,19 +47,29 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
 2. **Start the checklist.** Open `/game-checks/` on your phone, type a family passcode and press
    **Start a new checklist**. Every other device just types the same passcode.
 3. **Set up the Steam Deck.** Switch to Desktop Mode, open Konsole and paste the command from the
-   page's **Steam Deck setup** panel:
+   page's **Steam Deck: update the addon** panel, under **First-time setup or a new passcode**:
 
    ```bash
    bash <(curl -fsSL https://birch-family.github.io/birch-family-project/game-checks/addon/install-steamdeck.sh)
    ```
 
    The installer:
-   - finds the `_forever_` game folder (or takes the folder as an argument);
+   - finds the `_forever_` game folder, on the Deck or an SD card (`/run/media/…`). A re-run reuses the
+     folder it found last time, and you can also give the folder as an argument;
    - asks for the passcode;
    - installs the addon and `~/.config/warlocksixty/sync.sh`;
    - turns on a systemd **user** watcher (`warlocksixty-sync.path` and `.timer`).
 
    It needs no sudo, and it is safe to run again.
+   After that, updates need no passcode or folder. They install themselves within a few hours, or
+   right away with the panel's main command:
+
+   ```bash
+   ~/.config/warlocksixty/sync.sh update; ~/.config/warlocksixty/sync.sh status
+   ```
+
+   Then restart WoW if it's running. An update that adds an addon file (1.2.0 added `Data.lua` and
+   `Shopping.lua`) only loads when WoW starts; after a plain `/reload` the JB menu says to restart.
 4. Go back to Game Mode and play. In game, a round **JB** button sits on the minimap edge, and
    `/w60` also shows the addon is running.
 
