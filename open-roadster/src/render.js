@@ -1,21 +1,29 @@
 // Draws the world with three.js. Built once; per frame it only moves things (no allocations, no
-// DOM reads). Blocks and debris are drawn by style (glass tower, brick, concrete, shopfront, house,
-// corrugated metal, planks, plain box, cylinder, round blob, roof: see styles.js and facades.js),
+// DOM reads). Blocks are drawn by style (glass tower, brick, concrete, shopfront, house,
+// corrugated metal, planks, plain box, cylinder, tree top, roof: see styles.js and facades.js),
 // one instanced mesh per style, and traffic by vehicle type (vehicles.js), so the whole city is a
-// couple of dozen draw calls. Two players get a split screen: the scene is drawn once per viewport.
+// couple of dozen draw calls. Once a chunky block breaks it is drawn as rubble instead (stone,
+// timber or crumpled metal, rubble.js + shapes.js), with chips, shards and dust flying off (fx.js).
+// The sun casts shadows around each player (Graphics setting), and glass and paint reflect the sky.
+// Two players get a split screen: the scene is drawn once per viewport.
 
 import * as THREE from '../vendor/three.module.min.js';
 import { SPACING, ROADS, ROAD_HALF, CITY, BOUNDS, rampHeight } from './world.js';
-import { solidAt } from './sim.js';
+import { solidAt, supportHeight } from './sim.js';
 import { STYLES, FACADES, styleOf, houseIds } from './styles.js';
 import { facadeBoxGeometry, facadeMaterial } from './facades.js';
 import { buildVehicle, sideExtrudeGeometry, PAINT, TAXI_YELLOW, TYPE_SEQUENCE } from './vehicles.js';
+import { rubbleKind, rubbleColor, smashEffect, scaled } from './rubble.js';
+import { stoneClump, woodClump, metalClump, canopyGeometry } from './shapes.js';
+import { grassTexture, asphaltTexture, pavementTexture, plazaTexture, rubbleTexture } from './textures.js';
+import { createFx } from './fx.js';
 
 // `sky` is the horizon (and the fog), `zenith` the top of the sky dome.
 const SKY = {
-  light: { sky: 0xcfe6f8, zenith: 0x4f9be0, hemiTop: 0xddeeff, hemiBottom: 0x5a7a45, hemi: 1.0, sun: 1.6, sunColor: 0xfff1d6 },
-  dark: { sky: 0x3b4766, zenith: 0x141a30, hemiTop: 0x8090c0, hemiBottom: 0x30402a, hemi: 0.75, sun: 0.9, sunColor: 0xffc890 },
+  light: { sky: 0xcfe6f8, zenith: 0x4f9be0, hemiTop: 0xddeeff, hemiBottom: 0x5a7a45, hemi: 1.0, sun: 1.6, sunColor: 0xfff1d6, ground: 0x6f8f5a, dust: 1 },
+  dark: { sky: 0x3b4766, zenith: 0x141a30, hemiTop: 0x8090c0, hemiBottom: 0x30402a, hemi: 0.75, sun: 0.9, sunColor: 0xffc890, ground: 0x2a3326, dust: 0.55 },
 };
+const SUN_DIR = new THREE.Vector3(0.5, 1, 0.3).normalize();
 const PLAYER_COLORS = [0xc8141e, 0x1f6fe0];
 const MEDAL_COLORS = { none: 0x52e0ff, bronze: 0xd08a4a, silver: 0xdfe6ee, gold: 0xffcf3a };
 
@@ -23,14 +31,63 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias, powerPreference: 'high-performance' });
   renderer.setClearColor(SKY.light.sky);
   renderer.setScissorTest(false);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const aniso = 1; // texture filtering for the ground, set by the Graphics level (setQuality)
+  const groundMaps = [];
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(SKY.light.sky, 150, 450);
 
   const hemi = new THREE.HemisphereLight(SKY.light.hemiTop, SKY.light.hemiBottom, SKY.light.hemi);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(SKY.light.sunColor, SKY.light.sun);
-  sun.position.set(0.5, 1, 0.3);
-  scene.add(sun);
+  sun.position.copy(SUN_DIR);
+  scene.add(sun, sun.target);
+  // Shadows cover a square around the player (the Graphics setting picks the size, or none).
+  // The square moves in whole shadow-map texels so shadow edges don't crawl as you drive.
+  let shadowExtent = 70;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.04;
+  const sunRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
+  const sunUp = new THREE.Vector3().crossVectors(SUN_DIR, sunRight);
+  const focus = new THREE.Vector3();
+  function aimSun(x, y, z) {
+    if (!sun.castShadow) return;
+    const texel = (shadowExtent * 2) / sun.shadow.mapSize.x;
+    focus.set(x, y, z);
+    const a = Math.round(focus.dot(sunRight) / texel) * texel;
+    const b = Math.round(focus.dot(sunUp) / texel) * texel;
+    const c = focus.dot(SUN_DIR);
+    focus.copy(sunRight).multiplyScalar(a).addScaledVector(sunUp, b).addScaledVector(SUN_DIR, c);
+    sun.target.position.copy(focus);
+    sun.position.copy(focus).addScaledVector(SUN_DIR, 200);
+    sun.target.updateMatrixWorld();
+  }
+
+  // Sky reflections for glass and paint: a blurred copy of the sky above a plain ground, made once
+  // for each colour scheme.
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envs = { light: envMapFor(SKY.light), dark: envMapFor(SKY.dark) };
+  pmrem.dispose();
+  function envMapFor(s) {
+    const g = new THREE.SphereGeometry(1, 32, 16);
+    const c = new Float32Array(g.attributes.position.count * 3);
+    const top = new THREE.Color(s.zenith), low = new THREE.Color(s.sky), ground = new THREE.Color(s.ground), k = new THREE.Color();
+    for (let i = 0; i < g.attributes.position.count; i++) {
+      const y = g.attributes.position.getY(i);
+      if (y >= 0) k.copy(low).lerp(top, Math.pow(y, 0.6));
+      else k.copy(low).lerp(ground, Math.min(1, -y * 6));
+      c[i * 3] = k.r; c[i * 3 + 1] = k.g; c[i * 3 + 2] = k.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    const envScene = new THREE.Scene();
+    envScene.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+    const tex = pmrem.fromScene(envScene, 0.04).texture;
+    g.dispose();
+    return tex;
+  }
+  const shiny = []; // materials that reflect the sky (swapped with the colour scheme)
 
   // sky dome: a gradient from the horizon (same colour as the fog) up to a deeper blue.
   // It follows the camera and sits just inside the far plane, drawn first behind everything.
@@ -58,8 +115,13 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   // ---------------------------------------------------------------- ground, roads, ramps
   // The ground is several flat layers (grass, paving, roads, lane lines). Instead of lifting each
   // a few cm (which flickers from far away), they sit almost flat and a depth offset decides who wins.
-  const grass = new THREE.Mesh(new THREE.PlaneGeometry(BOUNDS * 2 + 1400, BOUNDS * 2 + 1400), new THREE.MeshLambertMaterial({ color: 0x6aa84f }));
+  const grassSize = BOUNDS * 2 + 1400;
+  const grassMap = grassTexture(aniso);
+  groundMaps.push(grassMap);
+  grassMap.repeat.set(grassSize / 14, grassSize / 14);
+  const grass = new THREE.Mesh(new THREE.PlaneGeometry(grassSize, grassSize), new THREE.MeshLambertMaterial({ map: grassMap }));
   grass.rotation.x = -Math.PI / 2;
+  grass.receiveShadow = true;
   scene.add(grass);
   const paved = [];
   const plazas = [];
@@ -72,12 +134,15 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     }
   }
   for (const p of world.parks) if (p.kind === 'plaza') plazas.push([p.x - p.half, p.z - p.half, p.x + p.half, p.z + p.half]);
-  scene.add(flatQuads(paved, 0.005, 0xa7a9ac, 1));
-  scene.add(flatQuads(plazas, 0.006, 0xd9cfb8, 2));
+  const pavedMap = pavementTexture(aniso), plazaMap = plazaTexture(aniso), roadMap = asphaltTexture(aniso);
+  groundMaps.push(pavedMap, plazaMap, roadMap);
+  scene.add(flatQuads(paved, 0.005, 0xffffff, 1, pavedMap, 8));
+  scene.add(flatQuads(plazas, 0.006, 0xffffff, 2, plazaMap, 8));
 
   const roadLen = ROADS * SPACING * 2 + ROAD_HALF * 2;
   const roadQuads = [];
   const dashQuads = [];
+  const edgeQuads = [];
   for (let i = -ROADS; i <= ROADS; i++) {
     const c = i * SPACING;
     roadQuads.push([c - ROAD_HALF, -roadLen / 2, c + ROAD_HALF, roadLen / 2]); // along z
@@ -88,11 +153,22 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
       dashQuads.push([c - 0.15, s, c + 0.15, s + 4]);
       dashQuads.push([s, c - 0.15, s + 4, c + 0.15]);
     }
+    // solid white edge lines, broken at the crossings
+    for (let k = -ROADS; k < ROADS; k++) {
+      const a = k * SPACING + ROAD_HALF, b = (k + 1) * SPACING - ROAD_HALF;
+      for (const e of [-1, 1]) {
+        const o = c + e * (ROAD_HALF - 0.45);
+        edgeQuads.push([o - 0.1, a, o + 0.1, b]);
+        edgeQuads.push([a, o - 0.1, b, o + 0.1]);
+      }
+    }
   }
-  scene.add(flatQuads(roadQuads, 0.01, 0x3b3f45, 3));
+  scene.add(flatQuads(roadQuads, 0.01, 0xffffff, 3, roadMap, 10));
   scene.add(flatQuads(dashQuads, 0.012, 0xf2d15c, 4));
+  scene.add(flatQuads(edgeQuads, 0.012, 0xeeeeea, 4));
 
   const rampMesh = new THREE.Mesh(rampGeometry(world.ramps), new THREE.MeshLambertMaterial({ color: 0xe0a030 }));
+  rampMesh.castShadow = rampMesh.receiveShadow = true;
   scene.add(rampMesh);
 
   // distant hills so the edge of the map isn't a cliff into the sky
@@ -113,40 +189,140 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   const geos = {
     box: new THREE.BoxGeometry(1, 1, 1),
     cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 14),
-    blob: new THREE.IcosahedronGeometry(0.62, 1),
+    blob: canopyGeometry(),
     roof: roofGeometry(),
   };
   const mats = {
     box: new THREE.MeshLambertMaterial(),
     cyl: new THREE.MeshLambertMaterial(),
-    blob: new THREE.MeshLambertMaterial({ flatShading: true }),
+    blob: new THREE.MeshLambertMaterial({ flatShading: true, vertexColors: true }),
     roof: new THREE.MeshLambertMaterial({ flatShading: true }),
   };
-  for (const f of FACADES) { geos[f] = facadeGeo; mats[f] = facadeMaterial(f); }
+  for (const f of FACADES) {
+    geos[f] = facadeGeo;
+    mats[f] = facadeMaterial(f);
+    mats[f].envMap = envs.light; // glass reflects the sky (the facade's gloss map says where)
+    shiny.push(mats[f]);
+  }
   const houses = houseIds(world);
   const counts = Object.fromEntries(STYLES.map((s) => [s, 0]));
-  for (const b of blocks) { b.style = styleOf(b, houses); b.mi = counts[b.style]; counts[b.style] += 1; }
+  // rubble: what each chunky block is drawn as once it breaks, one instanced mesh per kind
+  const RUBBLE = ['stone', 'wood', 'metal'];
+  const rubbleCap = { stone: 0, wood: 0, metal: 0 };
+  blocks.forEach((b, i) => {
+    b.style = styleOf(b, houses);
+    b.mi = counts[b.style];
+    counts[b.style] += 1;
+    b.rk = rubbleKind(b, b.style);
+    if (b.rk) rubbleCap[b.rk] += 1;
+    b.ri = -1; // rubble slot, once broken
+    b.fxd = false; // smash effects done
+    b.pvy = 0; // last vertical speed seen (for landing dust)
+    // a quarter turn (or half turn, for long blocks) so neighbouring heaps don't look the same
+    b.ryo = (Math.abs(b.hx - b.hz) < 0.05 ? (i % 4) : (i % 2) * 2) * (Math.PI / 2);
+  });
   const meshes = {};
+  const styleRange = {};
   for (const s of STYLES) {
     const mesh = new THREE.InstancedMesh(geos[s], mats[s], Math.max(1, counts[s]));
     mesh.count = counts[s];
     mesh.frustumCulled = false;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.castShadow = true;
+    mesh.receiveShadow = s !== 'blob';
     meshes[s] = mesh;
+    styleRange[s] = { mesh, lo: Infinity, hi: -1 };
+    scene.add(mesh);
+  }
+  const rubbleGeo = { stone: stoneClump(), wood: woodClump(), metal: metalClump() };
+  const rubble = {};
+  for (const k of RUBBLE) {
+    const mat = new THREE.MeshLambertMaterial({ map: rubbleTexture(k, aniso), vertexColors: true, side: k === 'metal' ? THREE.DoubleSide : THREE.FrontSide });
+    const mesh = new THREE.InstancedMesh(rubbleGeo[k], mat, Math.max(1, rubbleCap[k]));
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.setColorAt(0, new THREE.Color(1, 1, 1));
+    rubble[k] = { mesh, used: 0, lo: Infinity, hi: -1 };
     scene.add(mesh);
   }
   const m4 = new THREE.Matrix4();
   const pos = new THREE.Vector3();
   const quat = new THREE.Quaternion();
+  const turn = new THREE.Quaternion();
   const euler = new THREE.Euler();
   const scl = new THREE.Vector3();
   const col = new THREE.Color();
+  const yAxis = new THREE.Vector3(0, 1, 0);
+  const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
   for (const b of blocks) {
     writeBlock(b);
     meshes[b.style].setColorAt(b.mi, col.setHex(b.color));
   }
 
+  function touch(r, i) {
+    if (i < r.lo) r.lo = i;
+    if (i > r.hi) r.hi = i;
+  }
+  function flush(r) {
+    if (r.hi < 0) return;
+    const attr = r.mesh.instanceMatrix;
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(r.lo * 16, (r.hi - r.lo + 1) * 16);
+    attr.needsUpdate = true;
+    r.lo = Infinity;
+    r.hi = -1;
+  }
+
+  // A block has just started to fall or fly: throw chips, shards and dust, and swap a chunky one
+  // for a heap of rubble. `budget` keeps a whole tower coming down from flooding the effects.
+  let fxBudget = 0;
+  function breakApart(b) {
+    b.fxd = true;
+    if (b.rk) {
+      const r = rubble[b.rk];
+      b.ri = r.used++;
+      r.mesh.count = r.used;
+      r.mesh.setColorAt(b.ri, col.setHex(rubbleColor(b, b.rk)));
+      r.mesh.instanceColor.needsUpdate = true;
+      meshes[b.style].setMatrixAt(b.mi, hidden);
+      touch(styleRange[b.style], b.mi);
+    }
+    if (fxBudget <= 0) return;
+    const e = smashEffect(b, b.style);
+    const L = fx.level;
+    const size = Math.min(0.55, 0.18 + Math.min(b.hx, b.hy, b.hz) * 0.15);
+    const splinters = b.mat === 'wood' || b.mat === 'crate' || b.mat === 'trunk' || b.mat === 'fence';
+    const n = scaled(e.chips, L);
+    if (n) fx.pieces(splinters ? 'splinter' : 'chip', n, e.chipColor, b.x, b.y, b.z, b.hx, b.hy, b.hz, b.vx, b.vy, b.vz, size, 5);
+    const sh = scaled(e.shards, L);
+    if (sh) fx.pieces('shard', sh, e.shardColor, b.x, b.y, b.z, b.hx, b.hy, b.hz, b.vx, b.vy, b.vz, 0.45, 6);
+    const lv = scaled(e.leaves, L);
+    if (lv) fx.pieces('leaf', lv, e.leafColor, b.x, b.y, b.z, b.hx, b.hy, b.hz, b.vx, b.vy, b.vz, 0.5, 4);
+    const st = scaled(e.straw, L);
+    if (st) fx.pieces('straw', st, 0xe8cf6a, b.x, b.y, b.z, b.hx, b.hy, b.hz, b.vx, b.vy, b.vz, 0.6, 4);
+    const du = scaled(e.dust, L);
+    if (du) fx.dust(du, e.dustColor, b.x, b.y, b.z, b.hx, b.hy, b.hz, b.vx, b.vz, 1.5 + b.hy * 1.4);
+    const sp = scaled(e.sparks, L);
+    if (sp) fx.sparks(sp, 0xffd27a, b.x, b.y, b.z, 9, 0.3);
+    fxBudget -= n + sh + lv + st + du * 2;
+  }
+
   function writeBlock(b) {
+    if (b.ri >= 0) {
+      // rubble: same place and tumble as the physics box, drawn as a heap. Once it comes to rest
+      // it lies flat, like the (always upright) box physics keeps for it.
+      pos.set(b.x, b.y, b.z);
+      if (b.active) quat.setFromEuler(euler.set(b.rx, b.ry, b.rz));
+      else quat.setFromEuler(euler.set(0, b.ry, 0));
+      quat.multiply(turn.setFromAxisAngle(yAxis, b.ryo));
+      scl.set(b.hx * 2, b.hy * 2, b.hz * 2);
+      const r = rubble[b.rk];
+      r.mesh.setMatrixAt(b.ri, m4.compose(pos, quat, scl));
+      touch(r, b.ri);
+      return;
+    }
     pos.set(b.x, b.y, b.z);
     if (b.shape === 'roof' && b.hz > b.hx) {
       // roof ridges run along the long side of the house
@@ -158,6 +334,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     }
     m4.compose(pos, quat, scl);
     meshes[b.style].setMatrixAt(b.mi, m4);
+    touch(styleRange[b.style], b.mi);
   }
 
   // ---------------------------------------------------------------- traffic
@@ -172,8 +349,9 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     carSlot.push(perType[type] || 0);
     perType[type] = (perType[type] || 0) + 1;
   }
-  const paintMat = new THREE.MeshPhongMaterial({ shininess: 70, specular: 0x3a3a3a });
-  const trimMat = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 90, specular: 0x444444 });
+  const paintMat = new THREE.MeshPhongMaterial({ shininess: 70, specular: 0x3a3a3a, envMap: envs.light, combine: THREE.MixOperation, reflectivity: 0.16 });
+  const trimMat = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 90, specular: 0x444444, envMap: envs.light, combine: THREE.MixOperation, reflectivity: 0.1 });
+  shiny.push(paintMat, trimMat);
   const vehicleMeshes = {};
   for (const type of Object.keys(perType)) {
     const geo = buildVehicle(type);
@@ -182,6 +360,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     for (const m of [paint, trim]) {
       m.frustumCulled = false;
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.castShadow = true;
       scene.add(m);
     }
     vehicleMeshes[type] = { paint, trim };
@@ -226,60 +405,28 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   beacon.visible = false;
   scene.add(beacon);
 
-  // ---------------------------------------------------------------- dust and sparks
-  const MAXP = 400;
-  const pPos = new Float32Array(MAXP * 3);
-  const pCol = new Float32Array(MAXP * 3);
-  const pVel = new Float32Array(MAXP * 3);
-  const pLife = new Float32Array(MAXP);
-  const pGeo = new THREE.BufferGeometry();
-  pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3).setUsage(THREE.DynamicDrawUsage));
-  pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3).setUsage(THREE.DynamicDrawUsage));
-  const points = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.9, vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false }));
-  points.frustumCulled = false;
-  scene.add(points);
-  let pNext = 0;
-  let pAlive = 0;
-  for (let i = 0; i < MAXP; i++) pPos[i * 3 + 1] = -1000;
+  // ---------------------------------------------------------------- chips, shards, dust and sparks
+  const fx = createFx(scene, (x, z, y) => supportHeight(sim, x, z, y), envs.light);
+  fx.setMaxPointSize(renderer.getContext().getParameter(renderer.getContext().ALIASED_POINT_SIZE_RANGE)[1] || 64);
 
-  /** A puff of dust (or sparks/confetti) at a point. */
+  /** A puff of sparks, glitter or confetti at a point (collectibles, balloons, wrecks). */
   function burst(x, y, z, count, hex, speed = 6) {
-    col.setHex(hex);
-    for (let k = 0; k < count; k++) {
-      const i = pNext;
-      pNext = (pNext + 1) % MAXP;
-      pPos[i * 3] = x; pPos[i * 3 + 1] = y; pPos[i * 3 + 2] = z;
-      pVel[i * 3] = (Math.random() - 0.5) * speed;
-      pVel[i * 3 + 1] = Math.random() * speed * 0.8;
-      pVel[i * 3 + 2] = (Math.random() - 0.5) * speed;
-      const v = 0.85 + Math.random() * 0.3;
-      pCol[i * 3] = col.r * v; pCol[i * 3 + 1] = col.g * v; pCol[i * 3 + 2] = col.b * v;
-      pLife[i] = 0.6 + Math.random() * 0.8;
-    }
-    pAlive = MAXP;
-    pGeo.attributes.color.needsUpdate = true;
+    fx.sparks(Math.max(1, Math.round(count * Math.max(0.5, fx.level))), hex, x, y, z, speed, 0.45);
   }
 
-  function stepParticles(dt) {
-    if (!pAlive) return;
-    let alive = 0;
-    for (let i = 0; i < MAXP; i++) {
-      if (pLife[i] <= 0) continue;
-      pLife[i] -= dt;
-      if (pLife[i] <= 0) { pPos[i * 3 + 1] = -1000; continue; }
-      alive += 1;
-      pVel[i * 3 + 1] -= 9 * dt;
-      pPos[i * 3] += pVel[i * 3] * dt;
-      pPos[i * 3 + 1] = Math.max(0.1, pPos[i * 3 + 1] + pVel[i * 3 + 1] * dt);
-      pPos[i * 3 + 2] += pVel[i * 3 + 2] * dt;
-    }
-    pAlive = alive;
-    pGeo.attributes.position.needsUpdate = true;
+  /** Dust rolling out from a building coming down. */
+  function collapseDust(buildingId) {
+    const bd = world.buildings[buildingId];
+    if (!bd) return;
+    const r = Math.sqrt(bd.groundTotal) * 1.75 + 2;
+    fx.dustRing(bd.cx, bd.cz, r, 0xc9c2b4, scaled(28, fx.level));
   }
 
   // ---------------------------------------------------------------- the Roadsters
   const models = PLAYER_COLORS.map((c) => {
-    const r = buildRoadster(c);
+    const r = buildRoadster(c, envs.light);
+    r.group.traverse((o) => { if (o.isMesh && !o.material.transparent) o.castShadow = true; });
+    shiny.push(...r.shiny);
     scene.add(r.group);
     const shadow = new THREE.Mesh(new THREE.CircleGeometry(1, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 }));
     shadow.rotation.x = -Math.PI / 2;
@@ -332,22 +479,29 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
       vehicleMeshes[type].trim.instanceMatrix.needsUpdate = true;
     }
 
-    // debris: only the pieces that moved
-    const lo = {}, hi = {};
-    const mark = (d) => {
+    // debris: only the pieces that moved. A piece breaks apart (rubble, chips, dust) once it
+    // actually starts moving: in a collapse the upper floors wait their turn.
+    fxBudget = 50 * fx.level;
+    const debris = sim.debris;
+    for (let i = 0; i < debris.length; i++) {
+      const d = debris[i];
+      if (!d.fxd && d.delay <= 0) breakApart(d);
+      // a heavy piece hitting the ground kicks up dust
+      if (d.pvy < -9 && d.vy > -1 && d.hy > 0.9 && fxBudget > 0) {
+        fx.dust(1, 0xc9c2b4, d.x, d.y - d.hy * 0.6, d.z, d.hx, 0.2, d.hz, d.vx, d.vz, 2 + d.hy);
+        fxBudget -= 2;
+      }
+      d.pvy = d.delay > 0 ? 0 : d.vy;
       writeBlock(d);
-      if (!(d.style in lo) || d.mi < lo[d.style]) lo[d.style] = d.mi;
-      if (!(d.style in hi) || d.mi > hi[d.style]) hi[d.style] = d.mi;
-    };
-    for (const d of sim.debris) mark(d);
-    for (const d of sim.dirty) mark(d);
-    sim.dirty.length = 0;
-    for (const s in hi) {
-      const attr = meshes[s].instanceMatrix;
-      attr.clearUpdateRanges();
-      attr.addUpdateRange(lo[s] * 16, (hi[s] - lo[s] + 1) * 16);
-      attr.needsUpdate = true;
     }
+    for (let i = 0; i < sim.dirty.length; i++) {
+      const d = sim.dirty[i];
+      if (!d.fxd) breakApart(d);
+      writeBlock(d);
+    }
+    sim.dirty.length = 0;
+    for (const s in styleRange) flush(styleRange[s]);
+    for (const k in rubble) flush(rubble[k]);
 
     // collectibles spin and bob; balloons drift
     const tNow = sim.time;
@@ -377,7 +531,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
       padMeshes[i].glow.material.opacity = inside ? 0.03 : 0.14 + Math.sin(tNow * 3) * 0.05;
     }
 
-    stepParticles(dt);
+    fx.update(dt);
 
     // draw: menu = one slow orbit; play = one view per player
     if (menu) {
@@ -389,6 +543,8 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
       menuCam.aspect = width / height;
       menuCam.updateProjectionMatrix();
       placeSky(menuCam);
+      aimSun(0, 0, 0);
+      fx.setView(menuCam, height * renderer.getPixelRatio());
       renderer.render(scene, menuCam);
       return;
     }
@@ -400,6 +556,9 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
       renderer.setViewport(v.x, v.y, v.w, v.h);
       renderer.setScissor(v.x, v.y, v.w, v.h);
       placeSky(cams[i].camera);
+      // shadows cover the ground just ahead of the car, where you're looking
+      aimSun(c.x + Math.sin(c.yaw) * shadowExtent * 0.4, 0, c.z + Math.cos(c.yaw) * shadowExtent * 0.4);
+      fx.setView(cams[i].camera, v.h * renderer.getPixelRatio());
       renderer.render(scene, cams[i].camera);
     });
   }
@@ -462,8 +621,30 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
 
   /** Rebuild all block matrices (after the city is reset). */
   function resetBlocks() {
-    for (const b of blocks) writeBlock(b);
-    for (const s of STYLES) { meshes[s].instanceMatrix.clearUpdateRanges(); meshes[s].instanceMatrix.needsUpdate = true; }
+    for (const b of blocks) { b.ri = -1; b.fxd = false; b.pvy = 0; writeBlock(b); }
+    for (const s of STYLES) { meshes[s].instanceMatrix.clearUpdateRanges(); meshes[s].instanceMatrix.needsUpdate = true; styleRange[s].lo = Infinity; styleRange[s].hi = -1; }
+    for (const k of RUBBLE) { rubble[k].used = 0; rubble[k].mesh.count = 0; rubble[k].lo = Infinity; rubble[k].hi = -1; }
+    fx.clear();
+  }
+
+  /** Graphics level: shadow map size (0 = no shadows) and how many chips and dust clouds fly. */
+  function setQuality({ shadows = 0, fx: level = 1, aniso: a = 1 } = {}) {
+    fx.setLevel(level);
+    const an = Math.max(1, Math.min(a, maxAniso));
+    for (const t of groundMaps) if (t.anisotropy !== an) { t.anisotropy = an; t.needsUpdate = true; }
+    const on = shadows > 0;
+    if (on && sun.shadow.mapSize.x !== shadows) {
+      sun.shadow.mapSize.set(shadows, shadows);
+      if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+    }
+    shadowExtent = shadows >= 2048 ? 90 : 65;
+    const cam = sun.shadow.camera;
+    cam.left = cam.bottom = -shadowExtent;
+    cam.right = cam.top = shadowExtent;
+    cam.near = 50;
+    cam.far = 400;
+    cam.updateProjectionMatrix();
+    sun.castShadow = on;
   }
 
   function resize(w, h, pixelRatio) {
@@ -486,6 +667,8 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     paintSky(s);
     hemi.color.setHex(s.hemiTop); hemi.groundColor.setHex(s.hemiBottom); hemi.intensity = s.hemi;
     sun.color.setHex(s.sunColor); sun.intensity = s.sun;
+    for (const m of shiny) m.envMap = dark ? envs.dark : envs.light;
+    fx.setLight(s.dust);
   }
 
   function setPadMedal(idx, medal) {
@@ -503,7 +686,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   }
 
   return {
-    update, resize, setDrawDistance, setScheme, snapCamera, resetBlocks, burst, setPadMedal, setBeacon,
+    update, resize, setDrawDistance, setScheme, setQuality, snapCamera, resetBlocks, burst, collapseDust, setPadMedal, setBeacon,
     hideCollectible: (id) => coinHidden.add(id),
     balloonColor: (i) => balloonColors[i % balloonColors.length],
     showAllCollectibles: () => coinHidden.clear(),
@@ -513,23 +696,30 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     toggleCamera: (player = 0) => { cams[player].mode = (cams[player].mode + 1) % 2; },
     get far() { return farDist; },
     renderer,
+    scene, // for debugging and automated checks
   };
 }
 
 // One flat mesh from a list of [x0, z0, x1, z1] rectangles. `layer` orders coplanar ground layers.
-function flatQuads(quads, y, color, layer = 0) {
+// With a texture, it repeats every `tile` metres in world space.
+function flatQuads(quads, y, color, layer = 0, map = null, tile = 1) {
   const p = new Float32Array(quads.length * 18);
-  let o = 0;
+  const uv = new Float32Array(quads.length * 12);
+  let o = 0, u = 0;
   for (const [x0, z0, x1, z1] of quads) {
     for (const [x, z] of [[x0, z0], [x0, z1], [x1, z1], [x0, z0], [x1, z1], [x1, z0]]) {
       p[o++] = x; p[o++] = y; p[o++] = z;
+      uv[u++] = x / tile; uv[u++] = z / tile;
     }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  if (map) geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.computeVertexNormals();
-  const mat = new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -layer, polygonOffsetUnits: -layer * 2 });
-  return new THREE.Mesh(geo, mat);
+  const mat = new THREE.MeshLambertMaterial({ color, map, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -layer, polygonOffsetUnits: -layer * 2 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  return mesh;
 }
 
 // Wedge ramps (sloped top, two triangle sides, a tall back face).
@@ -578,13 +768,15 @@ function roofGeometry() {
 
 // A low, wide two-seat electric roadster, with booster nozzles at the back and lift jets
 // underneath. Built from a few extruded side profiles, so it stays cheap to draw.
-// Exported for the hub thumbnail (scripts/thumbnails.mjs).
-export function buildRoadster(color) {
+// Exported for the hub thumbnail (scripts/thumbnails.mjs). `envMap` (optional) gives the paint,
+// glass and wheels sky reflections; `shiny` lists those materials so the colour scheme can swap it.
+export function buildRoadster(color, envMap = null) {
   const group = new THREE.Group();
-  const paint = new THREE.MeshLambertMaterial({ color });
-  const glass = new THREE.MeshLambertMaterial({ color: 0x141a24 });
+  const paint = new THREE.MeshPhongMaterial({ color, shininess: 110, specular: 0x666666, envMap, combine: THREE.MixOperation, reflectivity: 0.22 });
+  const glass = new THREE.MeshPhongMaterial({ color: 0x141a24, shininess: 140, specular: 0x999999, envMap, combine: THREE.MixOperation, reflectivity: 0.35 });
   const dark = new THREE.MeshLambertMaterial({ color: 0x1a1a1a });
-  const rim = new THREE.MeshLambertMaterial({ color: 0xb8bcc4 });
+  const rim = new THREE.MeshPhongMaterial({ color: 0xb8bcc4, shininess: 80, specular: 0x777777, envMap, combine: THREE.MixOperation, reflectivity: 0.4 });
+  const shiny = [paint, glass, rim];
 
   const body = new THREE.Shape();
   body.moveTo(-2.2, 0.3);
@@ -653,5 +845,5 @@ export function buildRoadster(color) {
     group.add(f);
     liftFlames.push(f);
   }
-  return { group, wheels, boostFlames, liftFlames };
+  return { group, wheels, boostFlames, liftFlames, shiny };
 }

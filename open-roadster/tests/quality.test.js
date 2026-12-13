@@ -35,3 +35,12 @@ test('a level that holds is kept', () => {
   feed(a, 60, 20);
   assert.equal(a.tier, 1, 'stays at its ceiling');
 });
+
+test('each level costs at least as much as the one below it', async () => {
+  const { TIERS } = await import('../src/quality.js');
+  for (let i = 1; i < TIERS.length; i++) {
+    for (const k of ['pixelRatio', 'far', 'shadows', 'fx', 'aniso']) assert.ok(TIERS[i][k] >= TIERS[i - 1][k], `${TIERS[i].id}.${k}`);
+  }
+  assert.equal(TIERS[0].shadows, 0, 'the lowest level has no shadows');
+  for (const t of TIERS) assert.ok(t.fx > 0 && t.fx <= 1);
+});

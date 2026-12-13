@@ -45,6 +45,7 @@ if (tier < 0) tier = autoStart;
 function applyTier() {
   const t = TIERS[tier];
   view.setDrawDistance(t.far);
+  view.setQuality(t);
   resize();
   syncGfx();
 }
@@ -441,24 +442,23 @@ function gatherInput() {
 }
 
 // ---------------------------------------------------------------- what happened this frame
-const SMASH_DUST = { wood: 0xb58a5a, brick: 0xb5523b, concrete: 0xc8c8c8, glass: 0x9fd8ff, metal: 0x9aa3ad, hay: 0xe8cf6a, leaves: 0x4f9a3a };
 function handleEvents() {
   let smashPower = 0, smashPlayer = -1;
   for (const e of sim.events) {
     if (e.type === 'smash') {
+      // chips, shards and dust come from render.js as each piece breaks away
       if (e.power > smashPower) { smashPower = e.power; smashPlayer = e.player; }
-      view.burst(e.x, e.y, e.z, 4, SMASH_DUST[e.mat] || 0xbbbbbb, 5);
     } else if (e.type === 'bump' && e.power > 3) {
       audio.crash(e.power * 0.5);
       view.shake(Math.min(0.3, e.power * 0.02), e.player);
     } else if (e.type === 'wreck') {
       audio.crash(e.power, true);
-      view.burst(e.x, e.y + 0.5, e.z, 14, 0x777777, 7);
+      view.burst(e.x, e.y + 0.5, e.z, 14, 0xffc870, 8);
       if (e.byPlayer) { view.shake(0.6, e.player); rumble(0.6, 0.9, 250, e.player); toast(`${who(e.player)}+${e.points} CAR WRECKED!`); }
     } else if (e.type === 'collapse') {
       audio.crash(30, true);
       view.shake(1.2);
-      view.burst(e.x, 4, e.z, 60, 0xb9b2a5, 14);
+      view.collapseDust(e.building);
       rumble(1, 1, 600);
       toast(`${who(e.player)}+${e.points} BUILDING DOWN!`, 2);
     } else if (e.type === 'air') toast(`${who(e.player)}+${e.points} BIG AIR ${e.power.toFixed(1)}s`);

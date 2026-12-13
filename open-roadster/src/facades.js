@@ -3,6 +3,7 @@
 // building's own colour tints the texture (walls, bricks, siding); where it is 0 the texture keeps
 // its own colour (glass, white window frames, dark mullions), so windows look like glass on every
 // building. The top and bottom faces of each block sample a plain grey corner: gravel roofs.
+// A second "gloss" texture marks the glass, which reflects the sky (render.js gives it the sky).
 
 import * as THREE from '../vendor/three.module.min.js';
 
@@ -20,7 +21,9 @@ export function facadeBoxGeometry() {
 
 /** Lambert material whose texture alpha says how much the instance colour tints it. */
 export function facadeMaterial(style) {
-  const m = new THREE.MeshLambertMaterial({ map: facadeTexture(style) });
+  const { map, gloss } = facadeTexture(style);
+  // with an envMap, glass (gloss = 1) mixes in that much of the reflected sky
+  const m = new THREE.MeshLambertMaterial({ map, specularMap: gloss, combine: THREE.MixOperation, reflectivity: 0.5 });
   m.onBeforeCompile = (sh) => {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <map_fragment>', '#include <map_fragment>\nfloat paintMask = 1.0;\n#ifdef USE_MAP\n\tpaintMask = sampledDiffuseColor.a;\n#endif')
@@ -33,28 +36,41 @@ export function facadeMaterial(style) {
 function facadeTexture(style) {
   const colour = document.createElement('canvas');
   const mask = document.createElement('canvas');
-  colour.width = colour.height = mask.width = mask.height = S;
+  const shine = document.createElement('canvas');
+  colour.width = colour.height = mask.width = mask.height = shine.width = shine.height = S;
   const g = colour.getContext('2d');
   const m = mask.getContext('2d');
-  // fill a rectangle in colour, and mark it painted (1) or not (0) in the mask
+  const sh = shine.getContext('2d');
+  sh.fillStyle = '#000';
+  sh.fillRect(0, 0, S, S);
+  // fill a rectangle in colour, and mark it painted (1) or not (0) in the mask; it isn't glass
   const rect = (x, y, w, h, fill, painted) => {
     g.fillStyle = fill;
     g.fillRect(x, y, w, h);
     m.fillStyle = painted ? '#fff' : '#000';
     m.fillRect(x, y, w, h);
+    sh.fillStyle = '#000';
+    sh.fillRect(x, y, w, h);
+  };
+  // mark a rectangle as glass (reflects the sky)
+  const glossy = (x, y, w, h, amount = 1) => {
+    const v = Math.round(amount * 255);
+    sh.fillStyle = `rgb(${v},${v},${v})`;
+    sh.fillRect(x, y, w, h);
   };
   const glass = (x, y, w, h, top = '#7d93a8', bottom = '#24313e') => {
     const gr = g.createLinearGradient(x, y, x + w * 0.3, y + h);
     gr.addColorStop(0, top);
     gr.addColorStop(1, bottom);
     rect(x, y, w, h, gr, false);
+    glossy(x, y, w, h);
     // a soft sky reflection across the pane
     g.fillStyle = 'rgba(255, 255, 255, 0.12)';
     g.beginPath();
     g.moveTo(x, y + h * 0.55); g.lineTo(x + w * 0.55, y); g.lineTo(x + w * 0.8, y); g.lineTo(x, y + h * 0.85);
     g.fill();
   };
-  DRAW[style](rect, glass, g, m);
+  DRAW[style](rect, glass, g, glossy);
   rect(0, 0, 8, 8, '#8d8c87', false); // roof gravel corner
   // combine into RGBA with the mask as alpha (a DataTexture, so the colour under alpha 0 survives)
   const c = g.getImageData(0, 0, S, S).data;
@@ -77,17 +93,30 @@ function facadeTexture(style) {
   t.generateMipmaps = true;
   t.anisotropy = 4;
   t.needsUpdate = true;
-  return t;
+  // gloss: the specular map's red channel says how much sky each texel reflects
+  const s = sh.getImageData(0, 0, S, S).data;
+  const gd = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y++) {
+    const src = y * S * 4, dst = (S - 1 - y) * S * 4;
+    for (let x = 0; x < S * 4; x += 4) { gd[dst + x] = gd[dst + x + 1] = gd[dst + x + 2] = s[src + x]; gd[dst + x + 3] = 255; }
+  }
+  const gloss = new THREE.DataTexture(gd, S, S, THREE.RGBAFormat);
+  gloss.magFilter = THREE.LinearFilter;
+  gloss.minFilter = THREE.LinearMipmapLinearFilter;
+  gloss.generateMipmaps = true;
+  gloss.needsUpdate = true;
+  return { map: t, gloss };
 }
 
 // Each style: draw one storey. Painted areas use light neutral colours so the building colour shows.
 const DRAW = {
-  glass(rect, glass, g) {
+  glass(rect, glass, g, glossy) {
     // curtain wall: tall panes between thin dark mullions, a painted spandrel at the floor line
     const pane = g.createLinearGradient(0, 0, 0, S);
     pane.addColorStop(0, '#f0f6fb');
     pane.addColorStop(1, '#b9c9d6');
     rect(0, 0, S, S, pane, true);
+    glossy(0, 0, S, S, 0.75); // tinted glass: the building's colour, and the sky in it
     g.fillStyle = 'rgba(255, 255, 255, 0.18)';
     for (const [x, w] of [[0, 64], [128, 64]]) g.fillRect(x, 30, w, S - 30);
     rect(0, 0, S, 26, '#d9dde1', true); // spandrel (slab edge)
