@@ -21,7 +21,7 @@ Top-down tactical Nerf blaster arena (`2640×1760` expanded arenas) for solo pla
 
 - **Live Multiplayer (GitHub Pages, zero local server):**
   1. `js/net-config.js` already points to the family Firebase Realtime Database (`https://rpg-gamemaster-default-rtdb.firebaseio.com`) under its own `/nerf/rooms/<CODE>` namespace (separate from Crawl Night's `/gms`, `/logs`, and `/rooms`).
-  2. Run `node nerf-gun-fight/tools/firebase-rules.mjs`: it prints the database's **complete** rules (Crawl Night's plus Foam Blitz's `"nerf"` block). Paste all of it into Firebase Console → **Realtime Database** → **Rules** and click **Publish**. Do this again whenever either app's `firebase-rules.json` changes. v0.3.0 needs the new rules: with the old ones the TV can't open a room.
+  2. Run `node nerf-gun-fight/tools/firebase-rules.mjs`: it prints the database's **complete** rules (Crawl Night's plus Foam Blitz's `"nerf"` block and Open Roadster's `"roadster"` block; the same text is committed as `firebase-database.rules.json` at the repo root). Paste all of it into Firebase Console → **Realtime Database** → **Rules** and click **Publish**. Do this again whenever either app's `firebase-rules.json` changes. v0.3.0 needs the new rules: with the old ones the TV can't open a room.
   3. Phones connect via Firebase RTDB REST/SSE (zero CDN/SDK) and automatically upgrade to direct **WebRTC DataChannels** (~5 ms latency on home Wi-Fi), falling back cleanly to RTDB if a network blocks P2P.
 
 ### Staying inside Firebase's free plan

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Print the family database's complete rules: Crawl Night's (crawl/firebase-rules.json) with Foam
-// Blitz's "nerf" block (nerf-gun-fight/firebase-rules.json) added. Both apps share one Firebase
-// Realtime Database, and the console holds a single rules document, so paste this whole output into
+// Blitz's "nerf" block (nerf-gun-fight/firebase-rules.json) and Open Roadster's "roadster" block
+// (open-roadster/firebase-rules.json) added. The apps share one Firebase Realtime Database, and the console holds a single rules document, so paste this whole output into
 // Firebase console -> Realtime Database -> Rules and press Publish.
 //
 //   node nerf-gun-fight/tools/firebase-rules.mjs            print to the terminal
@@ -17,8 +17,11 @@ const read = (p) => JSON.parse(readFileSync(join(root, p), 'utf8'));
 export function combinedRules() {
   const crawl = read('crawl/firebase-rules.json');
   const nerf = read('nerf-gun-fight/firebase-rules.json');
-  if (crawl.rules.nerf) throw new Error('crawl/firebase-rules.json already has a "nerf" block');
-  return { rules: { ...crawl.rules, nerf: nerf.rules.nerf } };
+  const roadster = read('open-roadster/firebase-rules.json');
+  for (const key of ['nerf', 'roadster']) {
+    if (crawl.rules[key]) throw new Error(`crawl/firebase-rules.json already has a "${key}" block`);
+  }
+  return { rules: { ...crawl.rules, nerf: nerf.rules.nerf, roadster: roadster.rules.roadster } };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
