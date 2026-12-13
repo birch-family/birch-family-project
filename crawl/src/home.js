@@ -1,5 +1,8 @@
 import { MODE } from './mode.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { applyVersionPills } from '../../shared/version.js';
+
+applyVersionPills();
 
 const pill = document.getElementById('modePill');
 const note = document.getElementById('modeNote');

@@ -16,6 +16,9 @@ import { SEALED, openGmList, openSealedJson, loadPictures, loadClips } from './v
 import { gmSealKey, forgetGmSealKey, relayConfig } from './cloud-config.js';
 import { unlock, play, setSound } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { applyVersionPills } from '../../shared/version.js';
+
+applyVersionPills();
 import { startLog, log, logError, logBug, setLogSink, flushLog } from './log.js';
 import { createNightLog } from './nightlog.js';
 import { summarizeChange } from './logcore.js';

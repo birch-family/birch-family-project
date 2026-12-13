@@ -84,7 +84,7 @@ A change is not done until all of these are true. CI (`.github/workflows/checks.
 ## 6. Scope rules (where most regressions come from)
 
 - **One feature per PR. Stay inside the app folder you were asked about.** "While I was there" changes to other apps are how unrelated things break.
-- **Shared code has many users.** `shared/gamepad-nav.js` and `shared/gamepad-nav-core.js` are used by the hub (`hub.js`), `pinball/`, `nerf-gun-fight/` and `wizard-mutations/`. If you change anything in `shared/`, the root `index.html`, `style.css` or `hub.js`:
+- **Shared code has many users.** `shared/gamepad-nav.js`, `shared/gamepad-nav-core.js`, and `shared/version.js` are used by the hub (`hub.js`) and all apps. `shared/version.js` is the single master version for the entire repository—never add a separate per-app version; bump it with `node scripts/bump-version.mjs vX.Y.Z` so every pill and cache-buster stays in sync. If you change anything in `shared/`, the root `index.html`, `style.css` or `hub.js`:
   - call it out in the PR;
   - add or extend tests in `shared/tests/`;
   - run the smoke test across **all** apps.

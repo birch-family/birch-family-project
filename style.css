@@ -99,13 +99,37 @@ body {
   font-weight: 700;
 }
 
-.eyebrow {
+.eyebrow-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.6rem;
   margin: 0 0 0.35rem;
+}
+
+.eyebrow {
+  margin: 0;
   font-size: 0.78rem;
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--berry);
+}
+
+.version-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  background: var(--surface);
+  color: var(--pine);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 2px rgba(27, 67, 50, 0.08);
 }
 
 h1 {

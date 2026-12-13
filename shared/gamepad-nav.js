@@ -381,6 +381,7 @@ export function createGamepadMenuNav(options = {}) {
     if (e && e.gamepad && preferredPadIndex === null) {
       preferredPadIndex = e.gamepad.index;
     }
+    step();
     startLoop();
   }
 

@@ -6,6 +6,9 @@ import { h, btn, fill, portrait, healthBar, scheduler, keepAwake } from './ui.js
 import { createStage } from './stagefx.js';
 import { unlock } from './sound.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { applyVersionPills } from '../../shared/version.js';
+
+applyVersionPills();
 import { startLog, log } from './log.js';
 import { roomStatus, toneOf } from './status.js';
 

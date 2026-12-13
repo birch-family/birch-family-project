@@ -10,7 +10,7 @@
 //
 // Leave DEFAULT_DB_URL empty to default to Same-Browser Demo Mode (BroadcastChannel).
 
-export const APP_VERSION = 'v0.3.1';
+export { REPO_VERSION as APP_VERSION } from '../../shared/version.js';
 
 export const DEFAULT_DB_URL = 'https://rpg-gamemaster-default-rtdb.firebaseio.com';
 
