@@ -337,10 +337,13 @@ test('createGamepadMenuNav moves focus, skips disabled items, clicks on confirm,
     assert.equal(reads, 0, 'should not read gamepads before one connects');
     assert.equal(nav.hasGamepad(), false);
 
-    // Connect pad while Confirm is already held -> must NOT click on frame 1!
+    // Connect pad while Confirm is already held -> highlights immediately, must NOT click on frame 1!
     currentPads = [makePad({ pressedButtons: [0] })];
     for (const fn of listeners.get('gamepadconnected') || []) fn({ gamepad: currentPads[0] });
     assert.equal(nav.hasGamepad(), true);
+    assert.equal(nav.isConnected(), true);
+    assert.equal(btnA.classList.contains('gp-focus'), true);
+    assert.equal(btnA.clicked, 0);
     nav.step(200);
     assert.equal(nav.isConnected(), true);
     assert.equal(connStatus.isDualSense, true);
