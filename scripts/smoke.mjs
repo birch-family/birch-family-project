@@ -33,6 +33,8 @@ const PAGES = [
   { name: 'crawl-play', path: '/crawl/play.html' },
   { name: 'crawl-tv', path: '/crawl/tv.html' },
   { name: 'crawl-table', path: '/crawl/table.html' },
+  { name: 'game-checks', path: '/game-checks/' },
+  { name: 'game-checks-demo', path: '/game-checks/?demo' },
 ];
 const VIEWPORTS = [
   { name: 'phone', width: 390, height: 844, isMobile: true, hasTouch: true },

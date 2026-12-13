@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+// Writes game-checks/addon/version.json: the addon version plus a sha256 for every file the
+// Steam Deck installs. The Deck's sync script downloads whatever differs, checking each checksum,
+// so publishing an addon fix is: change the files, run this, merge. A test fails if you forget.
+//
+//   node game-checks/tools/addon-manifest.mjs          rewrite version.json
+//   node game-checks/tools/addon-manifest.mjs --print  print it instead
+
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const app = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Files the Deck keeps in step with the hub, and where each goes ("addon": AddOns folder, "sync": the sync script). */
+export const DECK_FILES = [
+  { path: 'addon/WarlockSixty/WarlockSixty.toc', to: 'addon' },
+  { path: 'addon/WarlockSixty/WarlockSixty.lua', to: 'addon' },
+  { path: 'addon/WarlockSixty/JB.lua', to: 'addon' },
+  { path: 'addon/WarlockSixty/Bindings.xml', to: 'addon' },
+  { path: 'addon/sync.sh', to: 'sync' },
+];
+
+export function addonVersion() {
+  const m = /^local VERSION = "([\d.]+)"/m.exec(readFileSync(join(app, 'addon/WarlockSixty/WarlockSixty.lua'), 'utf8'));
+  if (!m) throw new Error('VERSION not found in WarlockSixty.lua');
+  return m[1];
+}
+
+export function buildManifest() {
+  return {
+    addon: addonVersion(),
+    files: DECK_FILES.map((f) => ({
+      ...f,
+      sha256: createHash('sha256').update(readFileSync(join(app, f.path))).digest('hex'),
+    })),
+  };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const text = `${JSON.stringify(buildManifest(), null, 2)}\n`;
+  if (process.argv.includes('--print')) process.stdout.write(text);
+  else writeFileSync(join(app, 'addon/version.json'), text);
+}

@@ -1,0 +1,336 @@
+// Game checks: the page. Wires the checklist (items.js, model.js) to the family database (sync.js).
+// The board streams live, so a tick on the phone or an upload from the Steam Deck shows up on
+// every open device within a second or two.
+
+import { applyVersionPills } from '../../shared/version.js';
+import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { SECS, GROUPS, ITEMS, DEFAULT_DONE } from './items.js';
+import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText } from './model.js';
+import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, SECTIONS } from './sync.js';
+import { CHECKLIST_DB } from './config.js';
+import { demoTree } from './demo.js';
+
+applyVersionPills();
+
+// Controller support (Steam Deck browser, Fire TV pads): move between every visible
+// control; A/✕ presses it, which ticks a checkbox or opens a section. The shared
+// helper skips hidden ones and only polls while a controller is connected.
+createGamepadMenuNav({
+  getItems: () => Array.from(document.querySelectorAll('header a, header button, header input, main summary, main input, main button')),
+  getInitialItem: (items) => items.find((el) => el.matches('#pass, .ck')) || items[0] || null,
+  wrapRow: true,
+  wrapColumn: false,
+});
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ls = {
+  get: (k) => { try { return localStorage.getItem(`gamechecks-${k}`); } catch { return null; } },
+  set: (k, v) => { try { if (v == null) localStorage.removeItem(`gamechecks-${k}`); else localStorage.setItem(`gamechecks-${k}`, v); } catch { /* private mode */ } },
+};
+const demo = new URLSearchParams(location.search).has('demo');
+const INSTALL = 'bash <(curl -fsSL https://birch-family.github.io/birch-family-project/game-checks/addon/install-steamdeck.sh)';
+
+let store = null;
+let checks = {};
+let custom = [];
+let game = null;
+let gameErr = '';
+let upload = null;
+let lastSv = null;
+let latest = null;
+let link = '';
+let last = null;
+let nextReset = 0;
+const pending = {};
+let closed = new Set();
+try { closed = new Set(JSON.parse(ls.get('closed') || '[]')); } catch { /* ignore */ }
+
+// ---------- state from the database ----------
+function applyTree(tree) {
+  const t = tree || {};
+  checks = {};
+  for (const [id, v] of Object.entries(t.checks || {})) if (v && typeof v === 'object') checks[id] = { d: !!v.d, a: Number(v.a) || 0 };
+  Object.assign(checks, pending);
+  custom = Object.entries(t.custom || {})
+    .filter(([, v]) => v && typeof v === 'object')
+    .map(([id, v]) => ({ id, t: String(v.t || ''), s: SECTIONS.includes(v.s) ? v.s : 'once', a: Number(v.a) || 0, mine: true }))
+    .sort((a, b) => a.a - b.a);
+  const g = t.game;
+  upload = g && typeof g === 'object' ? { up: Number(g.up) || 0, dv: String(g.dv || '') } : null;
+  if (g && typeof g.sv === 'string' && g.sv !== lastSv) {
+    lastSv = g.sv;
+    try { game = readGame(parseSavedVariables(g.sv)); gameErr = ''; } catch (e) { gameErr = e.message; }
+  }
+  if (!demo) ls.set('cache', JSON.stringify(t));
+  render();
+}
+
+const recFor = (id) => checks[id] || (DEFAULT_DONE[id] ? { d: true, a: 1 } : undefined);
+const allItems = () => ITEMS.concat(custom);
+const done = (i, now) => isDone(i, recFor(i.id), game && game.ev, now);
+
+// ---------- rendering ----------
+function row(i, now) {
+  const d = done(i, now);
+  const id = esc(i.id);
+  const ev = game && game.ev;
+  const from = since(i, now);
+  const tags = (i.v ? '<span class="tag v">verify</span>' : '') + (i.h ? '<span class="tag h">habit</span>' : '') + (autoAt(i, ev, now) ? '<span class="tag g">from game</span>' : '');
+  const list = i.w ? `<span class="wl">${i.w.map((x, k) => `<span${i.ev && evAt(ev, i.ev[k], from) ? ' class="got"' : ''}>${esc(x)}</span>`).join('')}</span>` : '';
+  const del = i.mine ? `<button type="button" class="del" data-del="${id}" aria-label="Delete ${esc(i.t)}">×</button>` : '<span></span>';
+  return `<li class="${d ? 'done' : ''}"><input class="ck" type="checkbox" id="c-${id}" data-id="${id}"${d ? ' checked' : ''}><label for="c-${id}"><span class="t">${esc(i.t)}</span>${tags}${i.n ? `<span class="n">${esc(i.n)}</span>` : ''}${list}</label>${del}</li>`;
+}
+
+function render() {
+  const now = Date.now();
+  const items = allItems();
+  const counts = {};
+  $('list').innerHTML = SECS.map((sec) => {
+    const its = items.filter((i) => i.s === sec.id);
+    const d = its.filter((i) => done(i, now)).length;
+    counts[sec.id] = [d, its.length];
+    let body;
+    if (sec.id === 'once') {
+      const groups = GROUPS.map((g, k) => {
+        const gi = its.filter((i) => !i.mine && i.g === k);
+        return gi.length ? `<div class="grp"><h4>${esc(g)}</h4><ul>${gi.map((i) => row(i, now)).join('')}</ul></div>` : '';
+      });
+      const mine = its.filter((i) => i.mine);
+      if (mine.length) groups.push(`<div class="grp"><h4>My tasks</h4><ul>${mine.map((i) => row(i, now)).join('')}</ul></div>`);
+      body = `<div class="groups">${groups.join('')}</div>`;
+    } else body = `<ul>${its.map((i) => row(i, now)).join('')}</ul>`;
+    return `<section id="${sec.id}" class="${sec.id}"><details data-sec="${sec.id}"${closed.has(sec.id) ? '' : ' open'}><summary><h2>${esc(sec.name)}<span>${d}/${its.length}</span></h2></summary><p class="sub">${esc(sec.sub)}</p>${body}</details></section>`;
+  }).join('');
+  for (const [k, el, bar] of [['daily', 'sDaily', 'bDaily'], ['weekly', 'sWeekly', 'bWeekly'], ['once', 'sOnce', 'bOnce']]) {
+    const [d, t] = counts[k];
+    $(el).innerHTML = `${d}<small>/${t}</small>`;
+    $(bar).style.width = `${t ? (d / t) * 100 : 0}%`;
+  }
+  renderGame(now);
+  tick();
+}
+
+const when = (ms) => {
+  const d = new Date(ms);
+  return `${d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+};
+
+function renderGame(now) {
+  let text;
+  if (!upload) text = 'Steam Deck: not linked yet. Open "Steam Deck setup" below.';
+  else text = `Steam Deck: ${game ? `${game.name}, saved in game ${when(game.updated * 1000)}` : 'no character yet'} · uploaded ${when(upload.up)}`;
+  if (demo) text = `Sample progress, nothing here is saved. ${text}`;
+  else if (link) text += ` · ${link}`;
+  $('gstat').textContent = text;
+
+  const warn = [];
+  const diag = (game && game.diag) || {};
+  if (gameErr) warn.push(`Couldn't read the game data the Deck uploaded (${gameErr}).`);
+  if (latest && diag.addon && diag.addon !== latest) warn.push(`Addon ${latest} is published; the Deck has ${diag.addon}. It updates itself within a few hours of the Deck being on.`);
+  if (diag.iface && diag.toc && Number(diag.iface) !== Number(diag.toc)) warn.push(`WoW is now on interface ${diag.iface}, but the addon was built for ${diag.toc}. Tick "Load out of date AddOns" in game, and ask Claude to update it.`);
+  if (/^checklist off/.test(diag.features || '')) warn.push('Checklist recording is switched off in the JB minimap menu in game, so nothing new will tick from the game.');
+  const errs = Object.keys(diag.errs || {}).length;
+  if (errs) warn.push(`The addon reported ${errs} error${errs > 1 ? 's' : ''}. Open Diagnostics below.`);
+  $('gwarn').hidden = !warn.length;
+  $('gwarn').textContent = warn.join(' ');
+  $('diagText').textContent = diagnosticsText({ game, upload, latest, now });
+}
+
+function tick() {
+  const now = Date.now();
+  const nd = nextDaily(now);
+  const nw = nextWeekly(now);
+  if (nextReset && now >= nextReset) { nextReset = nd; render(); return; }
+  nextReset = nd;
+  const tf = { hour: 'numeric', minute: '2-digit' };
+  $('rDaily').innerHTML = `Resets <strong>${esc(new Date(nd).toLocaleTimeString([], tf))}</strong> · in ${untilText(nd - now)}`;
+  $('rWeekly').innerHTML = `Resets <strong>${esc(new Date(nw).toLocaleDateString([], { weekday: 'short' }))} ${esc(new Date(nw).toLocaleTimeString([], tf))}</strong> · in ${untilText(nw - now)}`;
+}
+setInterval(tick, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && store) render(); });
+
+// ---------- writes ----------
+const setStatus = (t) => { $('status').textContent = t; };
+
+async function saveCheck(id, rec) {
+  if (rec) checks[id] = rec; else delete checks[id];
+  render();
+  if (!rec) return;
+  try {
+    await store.setCheck(id, rec);
+    delete pending[id];
+  } catch {
+    pending[id] = rec;
+    setStatus("Couldn't save; it'll retry when you're back online.");
+  }
+}
+
+async function flushPending() {
+  for (const [id, rec] of Object.entries(pending)) {
+    try { await store.setCheck(id, rec); delete pending[id]; } catch { return; }
+  }
+  setStatus('');
+}
+window.addEventListener('online', () => { if (store) flushPending(); });
+
+function remember(entry) { last = entry; $('undo').disabled = false; }
+
+$('list').addEventListener('change', (e) => {
+  const id = e.target.dataset && e.target.dataset.id;
+  if (!id) return;
+  const item = allItems().find((i) => i.id === id);
+  remember({ kind: 'check', id, was: !!(item && done(item, Date.now())) });
+  saveCheck(id, { d: e.target.checked, a: Date.now() });
+});
+
+$('list').addEventListener('click', async (e) => {
+  const id = e.target.dataset && e.target.dataset.del;
+  if (!id) return;
+  const c = custom.find((x) => x.id === id);
+  if (!c) return;
+  remember({ kind: 'del', c: { ...c }, prev: checks[id] ? { ...checks[id] } : null });
+  custom = custom.filter((x) => x.id !== id);
+  render();
+  try { await store.deleteCustom(id); } catch { setStatus("Couldn't delete; try again."); }
+});
+
+$('list').addEventListener('toggle', (e) => {
+  const k = e.target.dataset && e.target.dataset.sec;
+  if (!k) return;
+  if (e.target.open) closed.delete(k); else closed.add(k);
+  ls.set('closed', JSON.stringify([...closed]));
+}, true);
+
+document.querySelectorAll('.stat').forEach((a) => a.addEventListener('click', () => {
+  const dt = document.querySelector(`details[data-sec="${a.getAttribute('href').slice(1)}"]`);
+  if (dt) dt.open = true;
+}));
+
+$('hide').addEventListener('click', (e) => {
+  const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+  e.currentTarget.setAttribute('aria-pressed', String(on));
+  document.body.classList.toggle('hide', on);
+  ls.set('hide', on ? '1' : null);
+});
+if (ls.get('hide')) { $('hide').setAttribute('aria-pressed', 'true'); document.body.classList.add('hide'); }
+
+$('undo').addEventListener('click', async () => {
+  if (!last) return;
+  const l = last;
+  last = null;
+  $('undo').disabled = true;
+  if (l.kind === 'check') {
+    // Put back what was showing, as a new manual record so it outranks the game's record either way.
+    await saveCheck(l.id, { d: l.was, a: Date.now() });
+  } else {
+    custom.push(l.c);
+    render();
+    try { await store.setCustom(l.c.id, l.c); if (l.prev) await store.setCheck(l.c.id, l.prev); } catch { setStatus("Couldn't restore; try again."); }
+  }
+});
+
+$('add').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const t = $('addText').value.trim();
+  if (!t) return;
+  const c = { id: makeCustomId(), t, s: $('addSec').value, a: Date.now(), mine: true };
+  custom.push(c);
+  render();
+  $('addText').value = '';
+  $('addText').focus();
+  try { await store.setCustom(c.id, c); } catch { setStatus("Couldn't save that task; try again."); }
+});
+
+async function copy(text, btn) {
+  const label = btn.textContent;
+  try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; } catch { btn.textContent = 'Select and copy it above'; }
+  setTimeout(() => { btn.textContent = label; }, 2000);
+}
+$('cmd').textContent = INSTALL;
+$('copyCmd').addEventListener('click', (e) => copy(INSTALL, e.currentTarget));
+$('copyDiag').addEventListener('click', (e) => copy($('diagText').textContent, e.currentTarget));
+
+$('leave').addEventListener('click', () => {
+  ls.set('key', null);
+  ls.set('cache', null);
+  location.href = './';
+});
+
+// ---------- joining and starting ----------
+function start() {
+  $('setup').hidden = true;
+  $('board').hidden = false;
+  $('main').hidden = false;
+  if (!demo) {
+    try { const cached = JSON.parse(ls.get('cache') || 'null'); if (cached) applyTree(cached); else render(); } catch { render(); }
+  }
+  store.watch(applyTree, (s) => {
+    link = { live: 'live', reconnecting: 'reconnecting…', denied: "database rules aren't published yet", 'no-stream': 'refresh to update' }[s] || '';
+    if (s === 'live') flushPending();
+    renderGame(Date.now());
+  });
+  fetch('addon/version.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => {
+    if (j && j.addon) { latest = String(j.addon); renderGame(Date.now()); }
+  }).catch(() => {});
+}
+
+function showSetup(msg) {
+  $('setup').hidden = false;
+  $('board').hidden = true;
+  $('main').hidden = true;
+  if (msg) $('joinMsg').textContent = msg;
+}
+
+let candidate = null;
+$('join').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('startBtn').hidden = true;
+  $('joinBtn').disabled = true;
+  $('joinMsg').textContent = 'Checking…';
+  try {
+    const key = await checklistKey($('pass').value);
+    const s = createStore({ db: CHECKLIST_DB, key });
+    if (await s.exists()) {
+      ls.set('key', key);
+      store = s;
+      start();
+    } else {
+      candidate = { key, s };
+      $('joinMsg').textContent = 'No checklist uses this passcode yet. Check the spelling, or start a new one.';
+      $('startBtn').hidden = false;
+    }
+  } catch (err) {
+    $('joinMsg').textContent = err.message === 'denied'
+      ? "The checklist isn't switched on yet: its database rules need publishing (see game-checks/README.md)."
+      : "Couldn't reach the family database. Check your connection and try again.";
+  } finally {
+    $('joinBtn').disabled = false;
+  }
+});
+
+$('startBtn').addEventListener('click', async () => {
+  if (!candidate) return;
+  try {
+    await candidate.s.create();
+    ls.set('key', candidate.key);
+    store = candidate.s;
+    start();
+  } catch (err) {
+    $('joinMsg').textContent = err.message === 'denied'
+      ? "The checklist isn't switched on yet: its database rules need publishing (see game-checks/README.md)."
+      : "Couldn't start it. Check your connection and try again.";
+  }
+});
+
+if (demo) {
+  store = createDemoStore(demoTree());
+  $('leave').textContent = 'Leave the preview';
+  start();
+} else {
+  const key = ls.get('key');
+  if (isKey(key)) {
+    store = createStore({ db: CHECKLIST_DB, key });
+    start();
+  } else showSetup();
+}

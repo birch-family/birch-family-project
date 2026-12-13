@@ -1,0 +1,185 @@
+// Checklist rules: reset times, what counts as done, and reading the addon's saved file.
+// Pure module (no DOM, no network) so it runs and is tested under node.
+
+const DAY = 864e5;
+
+/** US realms reset at 15:00 UTC: 7 AM Pacific in winter, 8 AM in summer. */
+export function lastDaily(now) {
+  const d = new Date(now);
+  d.setUTCHours(15, 0, 0, 0);
+  if (d.getTime() > now) d.setUTCDate(d.getUTCDate() - 1);
+  return d.getTime();
+}
+
+/** Weekly reset: Tuesday 15:00 UTC. */
+export function lastWeekly(now) {
+  const d = new Date(lastDaily(now));
+  while (d.getUTCDay() !== 2) d.setUTCDate(d.getUTCDate() - 1);
+  return d.getTime();
+}
+
+export const nextDaily = (now) => lastDaily(now) + DAY;
+export const nextWeekly = (now) => lastWeekly(now) + 7 * DAY;
+
+/** Start of the period an item belongs to: today, this week, or forever (0). */
+export function since(item, now) {
+  if (item.s === 'daily') return lastDaily(now);
+  if (item.s === 'weekly') return lastWeekly(now);
+  return 0;
+}
+
+/** When the game recorded `key` (ms), if that was inside the period starting `from`; else 0. */
+export function evAt(ev, key, from) {
+  const t = (Number(ev && ev[key]) || 0) * 1000;
+  return t && t >= from ? t : 0;
+}
+
+/** When the game says the item was finished this period (ms), or 0. Every ev key must be done. */
+export function autoAt(item, ev, now) {
+  if (!item.ev || !ev) return 0;
+  const from = since(item, now);
+  let latest = 0;
+  for (const k of item.ev) {
+    const t = evAt(ev, k, from);
+    if (!t) return 0;
+    if (t > latest) latest = t;
+  }
+  return latest;
+}
+
+/**
+ * Is the item done? A manual tick or untick made after the game's record wins; otherwise the
+ * game's record counts. rec = { d: done, a: when (ms) } or undefined.
+ */
+export function isDone(item, rec, ev, now) {
+  const auto = autoAt(item, ev, now);
+  if (rec && (rec.a || 0) >= auto) return !!rec.d && (rec.a || 0) >= since(item, now);
+  return auto > 0;
+}
+
+export function untilText(ms) {
+  const m = Math.max(0, Math.round(ms / 6e4));
+  const d = Math.floor(m / 1440);
+  const h = Math.floor((m % 1440) / 60);
+  if (d) return `${d}d ${h}h`;
+  return h ? `${h}h ${m % 60}m` : `${m % 60}m`;
+}
+
+/**
+ * Parse a WoW SavedVariables file (a Lua table literal) and return the table assigned to `name`.
+ * Handles what WoW writes: nested tables, ["key"] and [1] keys, strings with escapes, numbers,
+ * booleans and nil. Throws on anything else.
+ */
+export function parseSavedVariables(src, name = 'WarlockSixtyDB') {
+  const at = new RegExp(`(^|\\n)\\s*${name}\\s*=`).exec(src);
+  if (!at) throw new Error(`no ${name} in file`);
+  let p = at.index + at[0].length;
+  const ws = () => {
+    for (;;) {
+      while (p < src.length && /\s/.test(src[p])) p++;
+      if (src.startsWith('--', p)) while (p < src.length && src[p] !== '\n') p++;
+      else return;
+    }
+  };
+  const str = () => {
+    const q = src[p++];
+    let out = '';
+    while (p < src.length && src[p] !== q) {
+      let c = src[p++];
+      if (c === '\\') {
+        c = src[p++];
+        if (c === 'n') c = '\n';
+        else if (c === 't') c = '\t';
+        else if (/\d/.test(c)) {
+          let digits = c;
+          while (digits.length < 3 && /\d/.test(src[p])) digits += src[p++];
+          c = String.fromCharCode(Number(digits));
+        }
+      }
+      out += c;
+    }
+    if (p >= src.length) throw new Error('unterminated string');
+    p++;
+    return out;
+  };
+  const val = () => {
+    ws();
+    const c = src[p];
+    if (c === '{') {
+      p++;
+      const t = {};
+      let n = 1;
+      for (;;) {
+        ws();
+        if (p >= src.length) throw new Error('unterminated table');
+        if (src[p] === '}') { p++; return t; }
+        let k;
+        if (src[p] === '[') {
+          p++;
+          k = val();
+          ws();
+          if (src[p] !== ']') throw new Error(`expected ] at ${p}`);
+          p++;
+          ws();
+          if (src[p] !== '=') throw new Error(`expected = at ${p}`);
+          p++;
+        } else {
+          const m = /^([A-Za-z_]\w*)\s*=(?!=)/.exec(src.slice(p, p + 80));
+          if (m) { k = m[1]; p += m[0].length; } else k = n++;
+        }
+        t[k] = val();
+        ws();
+        if (src[p] === ',' || src[p] === ';') p++;
+      }
+    }
+    if (c === '"' || c === "'") return str();
+    const m = /^(true|false|nil|-?0x[\da-f]+|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/i.exec(src.slice(p, p + 40));
+    if (!m) throw new Error(`unexpected value at ${p}`);
+    p += m[0].length;
+    if (m[0] === 'true') return true;
+    if (m[0] === 'false') return false;
+    if (m[0] === 'nil') return null;
+    return Number(m[0]);
+  };
+  return val();
+}
+
+/**
+ * The character the checklist follows, from the addon's saved data: the most recently played
+ * Warlock (or most recent character if there's no Warlock). Returns null if there is none.
+ * { name, updated (s), ev: { key: seconds }, log: [...], diag: {...} }
+ */
+export function readGame(db) {
+  const chars = Object.entries((db && db.chars) || {}).filter(([, c]) => c && typeof c === 'object');
+  if (!chars.length) return null;
+  const locks = chars.filter(([, c]) => c.class === 'WARLOCK');
+  const [key, c] = (locks.length ? locks : chars).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0))[0];
+  const ev = {};
+  for (const [k, v] of Object.entries(c.ev || {})) if (typeof v === 'number' && v > 0) ev[String(k)] = v;
+  const log = Object.values(c.log || {}).filter((e) => e && typeof e === 'object').slice(0, 40);
+  return { name: String(key).split(' - ')[0], updated: Number(c.updated) || 0, ev, log, diag: (db && db.diag) || {} };
+}
+
+/** Plain-text diagnostics to paste into a chat when something stops ticking. */
+export function diagnosticsText({ game, upload, latest, now }) {
+  const d = (game && game.diag) || {};
+  const lines = [
+    `Checklist build: addon ${latest || '?'} published`,
+    `Addon on Steam Deck: ${d.addon || 'unknown'}`,
+    `Game build: ${d.build || '?'} (interface ${d.iface || '?'}, addon TOC ${d.toc || '?'})`,
+    `Addon features: ${d.features || 'unknown'}`,
+    `Deck sync script: ${(upload && upload.dv) || '?'}`,
+    `Last upload: ${upload && upload.up ? new Date(upload.up).toISOString() : 'never'}`,
+    `Character: ${game ? game.name : 'none'}, last saved ${game && game.updated ? new Date(game.updated * 1000).toISOString() : 'never'}`,
+    `Now: ${new Date(now).toISOString()}`,
+  ];
+  const errs = Object.values(d.errs || {});
+  lines.push(errs.length ? 'Addon errors:' : 'Addon errors: none');
+  for (const e of errs.slice(0, 10)) lines.push(`  - ${e.n || 1}x ${e.msg || e}`);
+  const log = (game && game.log) || [];
+  lines.push(log.length ? 'Recent quest turn-ins:' : 'Recent quest turn-ins: none');
+  for (const e of log.slice(0, 10)) lines.push(`  - ${e.q} ${e.title || ''}`);
+  const keys = Object.keys((game && game.ev) || {}).sort();
+  lines.push(`Recorded keys: ${keys.join(', ') || 'none'}`);
+  return lines.join('\n');
+}

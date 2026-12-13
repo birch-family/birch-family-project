@@ -613,6 +613,69 @@
           }
         }
       }
+    },
+    "gamechecks": {
+      "k": {
+        "$k": {
+          ".read": "$k.matches(/^[a-f0-9]{48}$/)",
+          "made": {
+            ".write": "!data.exists()",
+            ".validate": "$k.matches(/^[a-f0-9]{48}$/) && newData.isNumber() && newData.val() <= now && newData.val() >= now - 60000"
+          },
+          "checks": {
+            "$id": {
+              ".write": "root.child('gamechecks').child('k').child($k).child('made').exists()",
+              ".validate": "$id.matches(/^[a-z0-9-]{1,40}$/) && newData.hasChildren(['d', 'a'])",
+              "d": {
+                ".validate": "newData.isBoolean()"
+              },
+              "a": {
+                ".validate": "newData.isNumber() && newData.val() > 0"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "custom": {
+            "$id": {
+              ".write": "root.child('gamechecks').child('k').child($k).child('made').exists()",
+              ".validate": "$id.matches(/^m[a-z0-9]{6,40}$/) && newData.hasChildren(['t', 's', 'a'])",
+              "t": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 140"
+              },
+              "s": {
+                ".validate": "newData.isString() && newData.val().matches(/^(once|weekly|daily)$/)"
+              },
+              "a": {
+                ".validate": "newData.isNumber() && newData.val() > 0"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "game": {
+            ".write": "root.child('gamechecks').child('k').child($k).child('made').exists()",
+            ".validate": "newData.hasChildren(['sv', 'up'])",
+            "sv": {
+              ".validate": "newData.isString() && newData.val().length <= 60000"
+            },
+            "up": {
+              ".validate": "newData.isNumber() && newData.val() <= now && newData.val() >= now - 60000"
+            },
+            "dv": {
+              ".validate": "newData.isString() && newData.val().length <= 20"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
     }
   }
 }
