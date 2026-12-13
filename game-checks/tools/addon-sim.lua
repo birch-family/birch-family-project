@@ -87,6 +87,7 @@ function GetCursorInfo() if state.cursor then return unpack(state.cursor) end en
 function ClearCursor() state.cursor = nil end
 function GetCursorPosition() return 0, 0 end
 function GetCVarBool() return true end
+function GetCVar(k) if k == "GamePadEnable" then return "1" end end
 function GetBindingKey() return nil end
 local timers = {}
 C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
@@ -129,6 +130,20 @@ WarlockSixtyDB.opt.checklist = false
 title = "Craftsman's Writ - Gyromatic Micro-Adjuster"; fire("QUEST_TURNED_IN", 94289)
 check(me.ev.q94289 == nil, "nothing is recorded while checklist recording is off")
 WarlockSixtyDB.opt.checklist = true
+
+-- ---------- staying out of Blizzard's UI code ----------
+check(#UISpecialFrames == 0, "the JB menu isn't in Blizzard's close-windows list (gamepad back button / Esc)")
+check(WarlockSixtyDB.diag.gamepad == "1", "diagnostics note that gamepad mode is on")
+fire("ADDON_ACTION_FORBIDDEN", "SomeOtherAddon", "CastSpellByName")
+local before = 0
+for _ in pairs(WarlockSixtyDB.diag.errs) do before = before + 1 end
+fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "SimulatedProtectedCall()")
+local found
+for k in pairs(WarlockSixtyDB.diag.errs) do if k:find("SimulatedProtectedCall", 1, true) then found = k end end
+check(found and found:find("last JB action", 1, true), "a call WoW blocks is saved with the function name and what JB did last")
+local after = 0
+for _ in pairs(WarlockSixtyDB.diag.errs) do after = after + 1 end
+check(after == before + 1, "other addons' blocked calls are ignored")
 
 -- ---------- JB menu and status ----------
 local jb = ns.jb

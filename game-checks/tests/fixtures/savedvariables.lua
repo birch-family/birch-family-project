@@ -31,7 +31,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.1.0",
+		["addon"] = "1.1.1",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -39,9 +39,15 @@ WarlockSixtyDB = {
 				["n"] = 1,
 				["t"] = 1797300061,
 			},
+			["blocked by WoW: SimulatedProtectedCall() (last JB action: PLAYER_ENTERING_WORLD, 61s earlier)"] = {
+				["msg"] = "blocked by WoW: SimulatedProtectedCall() (last JB action: PLAYER_ENTERING_WORLD, 61s earlier)",
+				["n"] = 1,
+				["t"] = 1797300061,
+			},
 		},
-		["errsFor"] = "1.1.0",
+		["errsFor"] = "1.1.1",
 		["features"] = "checklist on, revive on (2 picks)",
+		["gamepad"] = "1",
 		["iface"] = 16001,
 		["toc"] = 16001,
 	},

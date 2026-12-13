@@ -28,8 +28,15 @@ local function say(m)
   if ns.say then ns.say(m) else DEFAULT_CHAT_FRAME:AddMessage("|cff8788eeJB:|r " .. m) end
 end
 
+-- The last thing JB did, so a "blocked from an action" report can say what led up to it.
+local lastDone, lastAt = "nothing yet", 0
+ns.lastAction = function()
+  return ("last JB action: %s, %ds earlier"):format(lastDone, math.floor((GetTime() - lastAt) + 0.5))
+end
+
 local function safe(where, fn)
   return function(...)
+    lastDone, lastAt = where, GetTime()
     local ok, err = pcall(fn, ...)
     if not ok then
       if ns.noteError then ns.noteError("JB " .. where, err) end
@@ -327,7 +334,10 @@ local function status()
 end
 
 -- ---------- minimap button ----------
-local mb = CreateFrame("Button", "JBMinimapButton", Minimap)
+-- Parented to UIParent, not Minimap: in the modern UI Blizzard's own code manages the minimap and
+-- its children (Edit Mode, gamepad mode), and an addon frame in there can taint that code. It is
+-- only anchored to the minimap, so it still sits on the minimap's edge.
+local mb = CreateFrame("Button", "JBMinimapButton", UIParent)
 mb:SetSize(31, 31)
 mb:SetFrameStrata("MEDIUM")
 mb:SetFrameLevel(8)
@@ -349,7 +359,7 @@ mbBorder:SetPoint("TOPLEFT")
 
 local function placeMinimap()
   local a = math.rad(opt.mm or 200)
-  local r = Minimap:GetWidth() / 2 + 10
+  local r = (Minimap:GetWidth() / 2 + 10) * Minimap:GetEffectiveScale() / mb:GetEffectiveScale()
   mb:ClearAllPoints()
   mb:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
 end
@@ -358,6 +368,7 @@ local function dragMinimap()
   local mx, my = Minimap:GetCenter()
   local px, py = GetCursorPosition()
   local s = Minimap:GetEffectiveScale()
+  if not Minimap:IsShown() then return end
   opt.mm = math.deg(math.atan2(py / s - my, px / s - mx)) % 360
   placeMinimap()
 end
@@ -384,7 +395,9 @@ panel:SetFrameStrata("DIALOG")
 panel:SetClampedToScreen(true)
 panel:EnableMouse(true)
 panel:Hide()
-table.insert(UISpecialFrames, "JBPanel") -- Esc closes it
+-- Not added to UISpecialFrames (Blizzard's list of windows that Esc, or the gamepad's back button,
+-- closes): that list is walked by Blizzard's own code, so an addon entry can taint it. The menu
+-- closes with its X, a second click on JB, or /w60 menu.
 local pbg = panel:CreateTexture(nil, "BACKGROUND")
 pbg:SetAllPoints()
 pbg:SetColorTexture(0.06, 0.04, 0.10, 0.95)

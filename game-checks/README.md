@@ -90,7 +90,14 @@ Clicking it opens the menu:
     effect).
 
   **Try it now** shows the revive button without dying. Picks are saved per character.
-- Other commands: `/w60 menu` opens the menu, `/w60 revive` runs a test.
+- Other commands: `/w60 menu` opens or closes the menu, `/w60 revive` runs a test.
+- The menu closes with its X or another click on JB, not with Esc or the gamepad's back button.
+  Joining Blizzard's close-windows list lets an addon taint Blizzard's own code, so it stays out.
+
+If WoW ever shows "WarlockSixty has been blocked from an action only available to the Blizzard UI",
+press **Ignore**; nothing breaks. The addon saves which function was blocked, and what JB did just
+before it, under the checklist's **Diagnostics** after your next `/reload`. Paste that to Claude to get
+it fixed.
 
 **Why it's a button and not fully automatic.** WoW doesn't let any addon cast a spell or use an
 item by itself; those only work from a real click or key press. So when you come back to life
