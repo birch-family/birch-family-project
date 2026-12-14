@@ -137,6 +137,59 @@ html, body {
   .dmd { width: 100%; }
 }
 
+/* Widescreen: the HUD becomes a backbox column on the left so the table gets the full height.
+   A matching empty panel on the right keeps the table centred on the screen. Both are as wide as
+   the room beside a full-height table (about 0.84 x height wide) allows. */
+@media (min-aspect-ratio: 5/4) {
+  :root { --side: clamp(150px, calc(50vw - 42vh), 340px); }
+  .app { flex-direction: row; }
+  .app::after {
+    content: '';
+    flex: 0 0 var(--side);
+    box-sizing: border-box;
+    position: relative;
+    z-index: 5;
+    border-left: 2px solid transparent;
+    border-image: linear-gradient(180deg, transparent, var(--accent) 18%, var(--accent2) 50%, var(--accent) 82%, transparent) 1;
+    background:
+      radial-gradient(140% 50% at 100% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+      radial-gradient(120% 30% at 0% 50%, color-mix(in srgb, var(--accent2) 10%, transparent), transparent 70%),
+      repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.018) 0 2px, transparent 2px 6px),
+      linear-gradient(270deg, #1b1932 0%, #0d0c1c 60%, #08070f 100%);
+    box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.08), -6px 0 18px rgba(0, 0, 0, 0.45);
+  }
+  .hud {
+    flex: 0 0 var(--side);
+    width: var(--side);
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto auto;
+    align-content: start;
+    gap: 16px;
+    padding: calc(10px + var(--safe-t)) 12px calc(10px + var(--safe-b)) calc(12px + env(safe-area-inset-left, 0px));
+    overflow-y: auto;
+    background:
+      radial-gradient(140% 50% at 0% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+      radial-gradient(120% 30% at 100% 50%, color-mix(in srgb, var(--accent2) 10%, transparent), transparent 70%),
+      repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.018) 0 2px, transparent 2px 6px),
+      linear-gradient(90deg, #1b1932 0%, #0d0c1c 60%, #08070f 100%);
+    box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.08), 6px 0 18px rgba(0, 0, 0, 0.45);
+  }
+  /* neon trim moves to the right edge */
+  .hud::after {
+    left: auto;
+    right: -1px;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    height: auto;
+    background: linear-gradient(180deg, transparent, var(--accent) 18%, var(--accent2) 50%, var(--accent) 82%, transparent);
+  }
+  .hud .hub { justify-self: start; }
+  .dmd-wrap { grid-column: 1; grid-row: auto; }
+  .dmd { width: 100%; }
+  .hud-actions { justify-self: stretch; flex-wrap: wrap; justify-content: center; gap: 6px; }
+}
+
 /* ---------------------------------------------------------------- stage */
 .stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; background: #05040f; }
 #gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -540,6 +593,20 @@ kbd { font: 700 11px/1 ui-monospace, monospace; padding: 2px 5px; border-radius:
 }
 @media (min-aspect-ratio: 1/1) {
   .tut-peek { left: calc(min(34%, 380px) + 24px); }
+}
+/* widescreen side HUD: the card sits over the bottom of the side column, off the table */
+@media (min-aspect-ratio: 5/4) {
+  .tut-card {
+    position: fixed;
+    left: calc(8px + env(safe-area-inset-left, 0px));
+    top: auto;
+    bottom: calc(8px + var(--safe-b));
+    transform: none;
+    width: max(calc(var(--side) - 16px), 260px);
+    max-height: calc(100% - 16px - var(--safe-b));
+    overflow-y: auto;
+  }
+  .tut-peek { left: 0; }
 }
 
 /* Gamepad controller focus highlight */
