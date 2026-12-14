@@ -7,7 +7,7 @@ This repository (`birch-family/birch-family-project`) is the home for family web
 - **Google account (Sheets + Apps Script / `clasp`):** `jaybeecpsu@gmail.com`.
 
 > **Every agent (Claude, Gemini, Codex, Copilot, …) follows this whole file, sections 5–8 included.**
-> Short version: **`node scripts/check.mjs` and `node scripts/smoke.mjs` must pass, stay inside the app you were asked about, keep frame loops lean, and never merge without the user's go-ahead and green CI.**
+> Short version: **`node scripts/check.mjs` and `node scripts/smoke.mjs` must pass, bump the master version pill with `node scripts/bump-version.mjs` on every user-facing PR, stay inside the app you were asked about, keep frame loops lean, and never merge without the user's go-ahead and green CI.**
 
 ---
 
@@ -75,16 +75,20 @@ A change is not done until all of these are true. CI (`.github/workflows/checks.
 2. **`node scripts/smoke.mjs` passes for any UI change.** It needs Playwright (`npm i --no-save playwright`). It loads every app at iPhone (390px) and laptop (1280px) sizes, in light and dark mode. It fails on console errors, 404s, per-frame layout reads while idle, gamepad polling with no controller, and broken controller navigation.
 3. **Look at the screenshots** it writes to `scripts/.smoke/` for the app you changed. "No errors" does not mean "looks right".
 4. **Logic gets tests.** New rules, scoring, parsing or date math goes in a pure module with a `node --test` file in `<app>/tests/`. Fix a bug with a test that fails before the fix.
-5. **The PR description says:** what changed and why, every file touched outside the app's folder, how you verified it (commands and their results), and **anything you did not verify**. Never claim something works unless you ran it.
-6. **Never** skip, delete or weaken a test or check to get green. If a check is wrong, say so in the PR and fix the check in its own commit.
-7. **Merge only when the user says so**, and only with CI green.
+5. **Bump the master repo version on every user-facing PR** with `node scripts/bump-version.mjs vX.Y.Z` so users can tell from the version pill (and busted caches) that they have the latest build:
+   - **Patch (`vX.Y.(Z+1)`)**: bug fixes, copy/doc tweaks, styling polish, performance or config fixes.
+   - **Minor (`vX.(Y+1).0`)**: new apps, new user-facing features, or meaningful gameplay/UI additions.
+   - Skip the bump only for purely internal/CI/docs-only PRs that don't change anything served to users. If another PR merged to `main` first and claimed that version number, merge `main` in and re-run `bump-version.mjs` to the next number before merging.
+6. **The PR description says:** what changed and why, every file touched outside the app's folder, how you verified it (commands and their results), and **anything you did not verify**. Never claim something works unless you ran it.
+7. **Never** skip, delete or weaken a test or check to get green. If a check is wrong, say so in the PR and fix the check in its own commit.
+8. **Merge only when the user says so**, and only with CI green.
 
 ---
 
 ## 6. Scope rules (where most regressions come from)
 
 - **One feature per PR. Stay inside the app folder you were asked about.** "While I was there" changes to other apps are how unrelated things break.
-- **Shared code has many users.** `shared/gamepad-nav.js`, `shared/gamepad-nav-core.js`, and `shared/version.js` are used by the hub (`hub.js`) and all apps. `shared/version.js` is the single master version for the entire repository—never add a separate per-app version; bump it with `node scripts/bump-version.mjs vX.Y.Z` so every pill and cache-buster stays in sync. If you change anything in `shared/`, the root `index.html`, `style.css` or `hub.js`:
+- **Shared code has many users.** `shared/gamepad-nav.js`, `shared/gamepad-nav-core.js`, and `shared/version.js` are used by the hub (`hub.js`) and all apps. `shared/version.js` is the single master version for the entire repository—never add a separate per-app version; bump it with `node scripts/bump-version.mjs vX.Y.Z` on every user-facing PR (§5.5) so every pill and `?v=` cache-buster stays in sync. Version-pill and `?v=` updates written by `bump-version.mjs` are the expected exception to "stay inside the app folder" (and don't by themselves require re-smoking unrelated apps). If you change any *logic* in `shared/`, the root `index.html`, `style.css` or `hub.js`:
   - call it out in the PR;
   - add or extend tests in `shared/tests/`;
   - run the smoke test across **all** apps.
