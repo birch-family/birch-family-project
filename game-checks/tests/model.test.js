@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lastDaily, lastWeekly, nextDaily, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, validRec, compareSemver, deckReportedAddon, deckVersionState, moonclothState, formatCopper } from '../src/model.js';
+import { lastDaily, lastWeekly, nextDaily, dailyKey, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, validRec, compareSemver, deckReportedAddon, deckVersionState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut } from '../src/model.js';
 import { ITEMS, SECS, GROUPS, DEFAULT_DONE } from '../src/items.js';
 import { demoSavedVariables, demoTree } from '../src/demo.js';
 
@@ -118,7 +118,7 @@ test('demo data round-trips through the parser and ticks writs done today', () =
 test('diagnostics text names versions, errors and recent turn-ins', () => {
   const g = readGame(parseSavedVariables(fixture));
   const text = diagnosticsText({ game: g, upload: { up: 1797300100000, dv: '1' }, latest: '1.0.0', now: 1797300200000 });
-  assert.match(text, /Addon on Steam Deck: 1\.7\.4/);
+  assert.match(text, /Addon on Steam Deck: 1\.8\.0/);
   assert.match(text, /interface 16001, addon TOC 16001/);
   assert.match(text, /Addon features: checklist on, revive on \(2 picks\)/);
   assert.match(text, /Gamepad mode: on/);
@@ -226,6 +226,68 @@ test('moonclothState hides when >4h left, pops up with heads-up within 4h, and s
   assert.equal(formatCopper(30000), '3g');
   assert.equal(formatCopper(8500), '85s');
   assert.equal(formatCopper(45), '45c');
+});
+
+test('dailyKey, itemAhMetrics, undercutItems, and profitSummary align with 15:00 UTC reset and fixture data', () => {
+  assert.equal(dailyKey(iso('2026-12-14T16:00:00Z')), '2026-12-14');
+  assert.equal(dailyKey(iso('2026-12-14T14:59:59Z')), '2026-12-13');
+  assert.equal(dailyKey(iso('2026-03-01T15:00:00Z')), '2026-03-01');
+  assert.equal(dailyKey(iso('2024-02-29T16:00:00Z')), '2024-02-29');
+
+  // Parse the simulator's saved fixture and verify AH ledger + undercut parsing end-to-end
+  const g = readGame(parseSavedVariables(fixture));
+  assert.equal(g.profits.length, 3);
+  assert.equal(g.profits[0].id, 'profit-15993');
+  assert.equal(g.profits[0].itemId, 15993);
+
+  const simDayMs = iso('2026-12-14T20:00:00Z');
+  const nextDayMs = iso('2026-12-15T16:00:00Z');
+  const mGren = itemAhMetrics(g.ahItems, 15993, simDayMs);
+  assert.equal(mGren.active, 2);
+  assert.equal(mGren.sold, 1);
+  assert.equal(mGren.rev, 192000);
+  assert.equal(mGren.cost, 36000);
+  assert.equal(mGren.profit, 156000);
+  assert.equal(mGren.undercutQty, 1);
+  assert.equal(mGren.undercutBy, 1);
+
+  // After daily reset, active auctions & undercut flags persist while today's sold/rev/profit reset to 0
+  const mGrenNext = itemAhMetrics(g.ahItems, 15993, nextDayMs);
+  assert.equal(mGrenNext.active, 2);
+  assert.equal(mGrenNext.sold, 0);
+  assert.equal(mGrenNext.profit, 0);
+  assert.equal(mGrenNext.undercutQty, 1);
+  assert.equal(mGrenNext.undercutBy, 1);
+
+  // Undercut items sorted by impact (20 Alarm-o-Bots * 1g beats 1 Thorium Grenade * 1c)
+  const ucs = undercutItems(g.ahItems);
+  assert.equal(ucs.length, 2);
+  assert.equal(ucs[0].name, 'Gnomish Alarm-o-Bot');
+  assert.equal(ucs[0].undercutQty, 20);
+  assert.equal(ucs[0].undercutBy, 10000);
+  assert.equal(ucs[0].lowestPrice, 40000);
+  assert.equal(formatUndercut(ucs[0].undercutQty, ucs[0].undercutBy), '20 items (-1g)');
+  assert.equal(formatUndercut(ucs[1].undercutQty, ucs[1].undercutBy), '1 item (-1c)');
+  assert.equal(formatUndercut(0, 10000), '-1g');
+
+  // Profit summary aggregates today, 7d, and all tracked days (including negative net days)
+  const sum = profitSummary([
+    { day: '2026-12-12', spent: 400000, made: 150000, profit: -250000, sold: 2 },
+    { day: '2026-12-13', spent: 100000, made: 500000, profit: 400000, sold: 5 },
+    { day: '2026-12-14', spent: 35000, made: 287000, profit: 252000, sold: 2 },
+  ], simDayMs);
+  assert.equal(sum.todayKey, '2026-12-14');
+  assert.equal(sum.today.profit, 252000);
+  assert.equal(sum.all.spent, 535000);
+  assert.equal(sum.all.made, 937000);
+  assert.equal(sum.all.profit, 402000);
+  assert.equal(sum.all.sold, 9);
+
+  // Demo data includes 6 profit items (5 open + 1 checked), undercut flags, and 7 days of daily history
+  const dg = readGame(parseSavedVariables(demoSavedVariables(simDayMs)));
+  assert.equal(dg.profits.length, 6);
+  assert.equal(dg.ahDays.length, 7);
+  assert.equal(undercutItems(dg.ahItems).length, 2);
 });
 
 test('every item is well formed', () => {

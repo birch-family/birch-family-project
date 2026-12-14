@@ -7,7 +7,7 @@ import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { navigateSafely, registerPageCleanup } from '../../shared/page-nav.js';
 import { createPullTracker } from '../../shared/pull-refresh-core.js';
 import { SECS, GROUPS, ITEMS, DEFAULT_DONE } from './items.js';
-import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, deckVersionState, moonclothState, formatCopper } from './model.js';
+import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, deckVersionState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut } from './model.js';
 import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, cleanCustom, parseAhList, SECTIONS } from './sync.js';
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
@@ -26,7 +26,11 @@ applyVersionPills();
 // control; A/✕ presses it, which ticks a checkbox or opens a section. The shared
 // helper skips hidden ones and only polls while a controller is connected.
 const nav = createGamepadMenuNav({
-  getItems: () => Array.from(document.querySelectorAll('header a, header button, header input, main summary, main input, main textarea, main select, main button, main a')),
+  getItems: () => {
+    const modal = document.getElementById('profitModal');
+    if (modal && !modal.hidden) return Array.from(modal.querySelectorAll('button, a'));
+    return Array.from(document.querySelectorAll('header a, header button, header input, main summary, main input, main textarea, main select, main button, main a'));
+  },
   getInitialItem: (items) => items.find((el) => el.matches('#pass, .ck')) || items[0] || null,
   wrapRow: true,
   wrapColumn: false,
@@ -92,9 +96,11 @@ function applyTree(tree) {
 const recFor = (id) => pickRec(checks[id], game && game.checks && game.checks[id], DEFAULT_DONE[id]);
 const profitItems = () => ((game && game.profits) || []).map((p) => ({
   id: p.id,
+  itemId: p.itemId,
+  profitItem: true,
   s: 'daily',
   t: `Craft: ${p.name} (+${formatCopper(p.profit)})`,
-  n: `${p.prof}${p.demand ? ` · ${p.demand}` : ''} · Sell ${formatCopper(p.sell)} · Mats ${formatCopper(p.cost)} (from latest Auctionator scan)`,
+  n: `${p.prof}${p.demand ? ` · ${p.demand}` : ''} · Sell ${formatCopper(p.sell)} · Mats ${formatCopper(p.cost)} (from latest Auctionator Full Scan)`,
   ah: p.ah,
   w: p.mats.length ? p.mats : p.ah,
 }));
@@ -126,7 +132,144 @@ function row(i, now) {
   const sub = i.w && i.w.length ? i.w : (i.ah && i.ah.length ? i.ah : null);
   const list = sub ? `<span class="wl">${sub.map((x, k) => `<span${i.ev && evAt(ev, i.ev[k], from) ? ' class="got"' : ''}>${esc(x)}</span>`).join('')}</span>` : '';
   const del = i.mine ? `<button type="button" class="del" data-del="${id}" aria-label="Delete ${esc(i.t)}">×</button>` : '<span></span>';
-  return `<li class="${d ? 'done' : ''}"><input class="ck" type="checkbox" id="c-${id}" data-id="${id}"${d ? ' checked' : ''}><label for="c-${id}"><span class="t">${esc(i.t)}</span>${tags}${i.n ? `<span class="n">${esc(i.n)}</span>` : ''}${list}</label>${del}</li>`;
+  let metrics = '';
+  if (i.profitItem) {
+    const m = itemAhMetrics(game && game.ahItems, i.itemId, now);
+    const pCls = m.profit > 0 ? 'm-pos' : m.profit < 0 ? 'm-neg' : '';
+    const pTxt = m.profit > 0 ? `+${formatCopper(m.profit)}` : m.profit < 0 ? formatCopper(m.profit) : '0g';
+    const ucPill = m.undercutBy > 0
+      ? `<span class="m-pill m-undercut" title="Yours: ${esc(formatCopper(m.myPrice))} · Lowest: ${esc(formatCopper(Math.max(0, m.myPrice - m.undercutBy)))}">Undercut <b>${esc(formatUndercut(m.undercutQty, m.undercutBy))}</b></span>`
+      : '';
+    metrics = `<span class="ah-metrics" title="My AH today: ${m.active} active, ${m.sold} sold, Made ${esc(formatCopper(m.rev))}, Est. cost ${esc(formatCopper(m.cost))}">`
+      + `<span class="m-pill${m.active > 0 ? ' m-active' : ''}">Active <b>${m.active}</b></span>`
+      + `<span class="m-pill">Sold today <b>${m.sold}</b></span>`
+      + `<span class="m-pill ${pCls}">Profit <b>${esc(pTxt)}</b></span>`
+      + ucPill
+      + '</span>';
+  }
+  return `<li class="${d ? 'done' : ''}"><input class="ck" type="checkbox" id="c-${id}" data-id="${id}"${d ? ' checked' : ''}><label for="c-${id}"><span class="t">${esc(i.t)}</span>${tags}${metrics}${i.n ? `<span class="n">${esc(i.n)}</span>` : ''}${list}</label>${del}</li>`;
+}
+
+function shortDay(dayKey, todayKey) {
+  if (dayKey === todayKey) return 'Today';
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(dayKey);
+  return m ? `${Number(m[1])}/${Number(m[2])}` : dayKey.slice(-5);
+}
+
+function signedCopper(c) {
+  const n = Number(c) || 0;
+  if (n > 0) return `+${formatCopper(n)}`;
+  if (n < 0) return formatCopper(n);
+  return '0g';
+}
+
+function renderProfitChartSvg(days, todayKey) {
+  if (!days.length || days.every((d) => d.spent === 0 && d.made === 0)) {
+    return '<p class="profit-empty">No AH activity tracked yet. Buy mats, post auctions, or loot AH sales in game, then /reload to sync your daily profit chart.</p>';
+  }
+  const W = 680;
+  const H = 230;
+  const padL = 62;
+  const padR = 14;
+  const padT = 16;
+  const padB = 34;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  let maxPos = 0;
+  let maxNeg = 0;
+  for (const d of days) {
+    if (d.spent > maxPos) maxPos = d.spent;
+    if (d.made > maxPos) maxPos = d.made;
+    if (d.profit > maxPos) maxPos = d.profit;
+    if (d.profit < 0 && -d.profit > maxNeg) maxNeg = -d.profit;
+  }
+  const span = Math.max(10000, maxPos + maxNeg);
+  const posH = maxNeg > 0 ? Math.max(28, Math.round(plotH * (maxPos / span))) : plotH;
+  const negH = plotH - posH;
+  const zeroY = padT + posH;
+  const slotW = plotW / days.length;
+  const barW = Math.max(6, Math.min(18, Math.floor((slotW - 12) / 3)));
+  const groupW = barW * 3 + 4;
+
+  const bars = days.map((d, idx) => {
+    const sx = padL + idx * slotW;
+    const bx = sx + (slotW - groupW) / 2;
+    const bar = (x, val, fill, label) => {
+      if (!val) return '';
+      if (val > 0) {
+        const h = Math.max(2, Math.round((val / Math.max(1, maxPos)) * posH));
+        return `<rect x="${x.toFixed(1)}" y="${(zeroY - h).toFixed(1)}" width="${barW}" height="${h}" rx="2" fill="${fill}"><title>${esc(d.day)} · ${label}: ${esc(formatCopper(val))}</title></rect>`;
+      }
+      const h = Math.max(2, Math.round(((-val) / Math.max(1, maxNeg)) * Math.max(1, negH)));
+      return `<rect x="${x.toFixed(1)}" y="${zeroY.toFixed(1)}" width="${barW}" height="${h}" rx="2" fill="${fill}"><title>${esc(d.day)} · ${label}: ${esc(formatCopper(val))}</title></rect>`;
+    };
+    const pFill = d.profit >= 0 ? 'var(--fel)' : 'var(--red)';
+    const lbl = shortDay(d.day, todayKey);
+    return bar(bx, d.spent, 'var(--spent)', 'Spent')
+      + bar(bx + barW + 2, d.made, 'var(--made)', 'Made')
+      + bar(bx + (barW + 2) * 2, d.profit, pFill, 'Net Profit')
+      + `<text x="${(sx + slotW / 2).toFixed(1)}" y="${H - 10}" text-anchor="middle">${esc(lbl)}</text>`;
+  }).join('');
+
+  const minLbl = maxNeg > 0 ? `<text x="${padL - 8}" y="${padT + plotH + 4}" text-anchor="end">-${esc(formatCopper(maxNeg))}</text>` : '';
+  return `<svg class="profit-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily AH gold spent, made, and net profit bar chart">`
+    + `<line class="axis-line" x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" />`
+    + `<line class="zero-line" x1="${padL}" y1="${zeroY}" x2="${W - padR}" y2="${zeroY}" />`
+    + `<text x="${padL - 8}" y="${padT + 4}" text-anchor="end">${esc(formatCopper(maxPos))}</text>`
+    + `<text x="${padL - 8}" y="${zeroY + 4}" text-anchor="end">0g</text>`
+    + minLbl + bars + '</svg>';
+}
+
+function renderUndercutBanner(ahItems) {
+  const list = undercutItems(ahItems);
+  if (!list.length) return '';
+  const rowsHtml = list.map((u) => `<li><span><b>${esc(u.name)}</b> <span class="uc-prices">(${u.active} active · Yours ${esc(formatCopper(u.myPrice))} vs Low ${esc(formatCopper(u.lowestPrice))})</span></span><span class="uc-amt">${esc(formatUndercut(u.undercutQty, u.undercutBy))}</span></li>`).join('');
+  return `<div class="undercut-banner" role="status"><div class="undercut-banner-title">Undercut active auctions (${list.length})</div><ul class="undercut-list">${rowsHtml}</ul></div>`;
+}
+
+function renderProfitModal(now = Date.now()) {
+  const modal = $('profitModal');
+  if (!modal || modal.hidden) return;
+  const sum = profitSummary(game && game.ahDays, now, 14);
+  const kpi = (title, s) => {
+    const cls = s.profit > 0 ? 'pos' : s.profit < 0 ? 'neg' : '';
+    return `<div class="profit-kpi"><h3>${esc(title)}</h3><div class="kpi-net ${cls}">${esc(signedCopper(s.profit))}</div>`
+      + `<p class="kpi-sub">Spent ${esc(formatCopper(s.spent))} · Made ${esc(formatCopper(s.made))} · ${s.sold} sold</p></div>`;
+  };
+  $('profitKpis').innerHTML = kpi(`Today (${sum.todayKey})`, sum.today)
+    + kpi('Last 7 days', sum.last7)
+    + kpi(`All tracked (${sum.days.length}d)`, sum.all);
+  $('profitChart').innerHTML = renderProfitChartSvg(sum.days, sum.todayKey);
+  if (!sum.days.length) {
+    $('profitTable').innerHTML = '';
+    return;
+  }
+  const rowsHtml = [...sum.days].reverse().map((d) => {
+    const pCls = d.profit > 0 ? 'c-pos' : d.profit < 0 ? 'c-neg' : '';
+    return `<tr><td>${esc(d.day === sum.todayKey ? `${d.day} (Today)` : d.day)}</td>`
+      + `<td class="c-spent">${esc(formatCopper(d.spent))}</td>`
+      + `<td class="c-made">${esc(formatCopper(d.made))}</td>`
+      + `<td class="${pCls}">${esc(signedCopper(d.profit))}</td>`
+      + `<td>${d.sold}</td></tr>`;
+  }).join('');
+  $('profitTable').innerHTML = renderUndercutBanner(game && game.ahItems)
+    + `<table class="profit-table"><thead><tr><th>Day</th><th>Spent</th><th>Made</th><th>Profit</th><th>Sold</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+}
+
+function openProfitModal() {
+  const modal = $('profitModal');
+  if (!modal) return;
+  modal.hidden = false;
+  renderProfitModal();
+  if ($('closeProfitModal')) $('closeProfitModal').focus();
+}
+
+function closeProfitModal() {
+  const modal = $('profitModal');
+  if (!modal || modal.hidden) return;
+  modal.hidden = true;
+  const btn = $('profitTrackerBtn');
+  if (btn) btn.focus();
 }
 
 function render() {
@@ -146,6 +289,19 @@ function render() {
       const mine = its.filter((i) => i.mine);
       if (mine.length) groups.push(`<div class="grp"><h4>My tasks</h4><ul>${mine.map((i) => row(i, now)).join('')}</ul></div>`);
       body = `<div class="groups">${groups.join('')}</div>`;
+    } else if (sec.id === 'daily') {
+      const regular = its.filter((i) => !i.profitItem);
+      const pOpen = its.filter((i) => i.profitItem && !done(i, now));
+      const pDone = its.filter((i) => i.profitItem && done(i, now));
+      const pTotal = pOpen.length + pDone.length;
+      const pCount = pTotal ? `<span>${pOpen.length} open · ${pDone.length} done</span>` : '';
+      const pList = pTotal
+        ? `<ul>${pOpen.concat(pDone).map((i) => row(i, now)).join('')}</ul>`
+        : '<p class="profit-empty">Run an Auctionator Full Scan in game to populate your top 5 crafts.</p>';
+      body = `<ul>${regular.map((i) => row(i, now)).join('')}</ul>`
+        + `<div class="profit-head"><h4>AH Craft Profits${pCount}</h4><button type="button" id="profitTrackerBtn" class="profit-btn">Profit tracker</button></div>`
+        + renderUndercutBanner(game && game.ahItems)
+        + pList;
     } else body = `<ul>${its.map((i) => row(i, now)).join('')}</ul>`;
     return `<section id="${sec.id}" class="${sec.id}"><details data-sec="${sec.id}"${closed.has(sec.id) ? '' : ' open'}><summary><h2>${esc(sec.name)}<span>${d}/${its.length}</span></h2></summary><p class="sub">${esc(sec.sub)}</p>${body}</details></section>`;
   }).join('');
@@ -156,6 +312,7 @@ function render() {
   }
   renderGame(now);
   renderDeck(now);
+  renderProfitModal(now);
   tick();
 }
 
@@ -329,6 +486,7 @@ $('list').addEventListener('change', (e) => {
 });
 
 $('list').addEventListener('click', async (e) => {
+  if (e.target && e.target.id === 'profitTrackerBtn') { openProfitModal(); return; }
   const id = e.target.dataset && e.target.dataset.del;
   if (!id) return;
   const c = custom.find((x) => x.id === id);
@@ -337,6 +495,16 @@ $('list').addEventListener('click', async (e) => {
   custom = custom.filter((x) => x.id !== id);
   render();
   try { await store.deleteCustom(id); } catch { setStatus("Couldn't delete; try again."); }
+});
+
+if ($('closeProfitModal')) $('closeProfitModal').addEventListener('click', closeProfitModal);
+if ($('profitModal')) {
+  $('profitModal').addEventListener('click', (e) => {
+    if (e.target && e.target.hasAttribute('data-close-profit')) closeProfitModal();
+  });
+}
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('profitModal') && !$('profitModal').hidden) closeProfitModal();
 });
 
 $('list').addEventListener('toggle', (e) => {

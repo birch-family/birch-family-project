@@ -4,6 +4,54 @@ WarlockSixtyDB = {
 		["Testlock - Forever"] = {
 			["activeWeekly"] = {
 			},
+			["ahDays"] = {
+				["2026-12-14"] = {
+					["m"] = 287000,
+					["n"] = 2,
+					["s"] = 35000,
+				},
+			},
+			["ahItems"] = {
+				["14156"] = {
+					["a"] = 1,
+					["c"] = 45000,
+					["d"] = "2026-12-14",
+					["n"] = "Runecloth Bag",
+					["p"] = 100000,
+					["r"] = 95000,
+					["s"] = 1,
+					["ub"] = 0,
+					["uq"] = 0,
+				},
+				["15993"] = {
+					["a"] = 2,
+					["c"] = 36000,
+					["d"] = "2026-12-14",
+					["n"] = "Thorium Grenade",
+					["p"] = 200000,
+					["r"] = 192000,
+					["s"] = 1,
+					["ub"] = 1,
+					["uq"] = 1,
+				},
+				["18645"] = {
+					["a"] = 1,
+					["c"] = 0,
+					["d"] = "2026-12-14",
+					["n"] = "Gnomish Alarm-o-Bot",
+					["p"] = 50000,
+					["r"] = 0,
+					["s"] = 0,
+					["ub"] = 10000,
+					["uq"] = 20,
+				},
+			},
+			["ahPaid"] = {
+				["12359"] = 10000,
+				["14341"] = 5000,
+			},
+			["ahPending"] = {
+			},
 			["class"] = "WARLOCK",
 			["ev"] = {
 				["dungeon"] = 1797300121,
@@ -30,9 +78,9 @@ WarlockSixtyDB = {
 				},
 			},
 			["mooncloth"] = {
-				["checkedAt"] = 1797300219,
+				["checkedAt"] = 1797300239,
 				["known"] = true,
-				["readyAt"] = 1797309219,
+				["readyAt"] = 1797309239,
 			},
 			["profits"] = {
 				[1] = {
@@ -42,7 +90,7 @@ WarlockSixtyDB = {
 					},
 					["cost"] = 36000,
 					["demand"] = "High demand (~29/day, 5d)",
-					["id"] = "profit-1",
+					["id"] = "profit-15993",
 					["itemId"] = 15993,
 					["mats"] = {
 						[1] = "Thorium Bar x3",
@@ -52,6 +100,7 @@ WarlockSixtyDB = {
 					["prof"] = "Engineering",
 					["profit"] = 154000,
 					["sell"] = 200000,
+					["yield"] = 1,
 				},
 				[2] = {
 					["ah"] = {
@@ -60,7 +109,7 @@ WarlockSixtyDB = {
 					},
 					["cost"] = 45000,
 					["demand"] = "High demand (~21/day, 5d)",
-					["id"] = "profit-2",
+					["id"] = "profit-14156",
 					["itemId"] = 14156,
 					["mats"] = {
 						[1] = "Runecloth x20",
@@ -71,6 +120,7 @@ WarlockSixtyDB = {
 					["prof"] = "Tailoring",
 					["profit"] = 50000,
 					["sell"] = 100000,
+					["yield"] = 1,
 				},
 				[3] = {
 					["ah"] = {
@@ -79,7 +129,7 @@ WarlockSixtyDB = {
 					},
 					["cost"] = 130000,
 					["demand"] = "High demand (~14/day, 5d)",
-					["id"] = "profit-3",
+					["id"] = "profit-16040",
 					["itemId"] = 16040,
 					["mats"] = {
 						[1] = "Arcanite Bar x1",
@@ -89,9 +139,10 @@ WarlockSixtyDB = {
 					["prof"] = "Engineering",
 					["profit"] = 41000,
 					["sell"] = 180000,
+					["yield"] = 3,
 				},
 			},
-			["profitsAt"] = 1797300211,
+			["profitsAt"] = 1797300231,
 			["profs"] = {
 				[1] = {
 					["max"] = 300,
@@ -108,13 +159,13 @@ WarlockSixtyDB = {
 				["barrow"] = {
 					["locked"] = true,
 					["progress"] = 2,
-					["resetAt"] = 1797700219,
+					["resetAt"] = 1797700239,
 					["total"] = 5,
 				},
 				["onyraid"] = {
 					["locked"] = true,
 					["progress"] = 1,
-					["resetAt"] = 1797700219,
+					["resetAt"] = 1797700239,
 					["total"] = 1,
 				},
 			},
@@ -162,7 +213,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.7.4",
+		["addon"] = "1.8.0",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -176,12 +227,13 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.7.4",
+		["errsFor"] = "1.8.0",
 		["features"] = "checklist on, revive on (2 picks)",
+		["fullScan"] = "ran via DBUpdate (REPLICATE_ITEM_LIST_UPDATE)",
 		["gamepad"] = "1",
 		["iface"] = 16001,
 		["profUI"] = "ProfessionsFrame: Thorium Grenade (2 mats, anchor=region)",
-		["profit"] = "T=0 E=0 auc=missing",
+		["profit"] = "T=1 E=2 sell=3 excl=0 stale=0 matMiss=0 prof=3 top=3 checked=0",
 		["spellbook"] = "GetSpellTabInfo: 2 spells",
 		["toc"] = 16001,
 	},

@@ -155,10 +155,17 @@ Deck without scrolling: the same items, notes and tags, **Daily** and **Weekly**
 top, and **One-time** groups balanced across both columns below (click any heading to fold it; it
 stays folded), with done counts, reset countdowns, and live in-game status badges (reputation
 standing `X/Y`, Engineering/Tailoring profession skill levels, Mooncloth 4-day cooldown with `<4h`
-heads-up badge, top 5 most profitable Tailoring/Engineering crafts on the Daily tab (auto-refreshed
-after every Auctionator full scan; excludes Mooncloth, dimensional transporters, BoP/long-CD, and
-stale listings, weighting net profit by Auctionator scan history volume/turnover and fast-mover
-velocity, each with a component **AH list** button), Seal of Ascension
+heads-up badge, **AH Craft Profits** on the Daily tab — strictly recalculated **only** when you run
+an Auctionator **Full Scan** (never on opening/browsing the AH, keeping CPU and server load zero),
+picking up to **5 unchecked** profitable Tailoring/Engineering crafts (excluding Mooncloth,
+dimensional transporters, BoP/long-CD, stale listings, and any profit items you manually checked
+today so a new Full Scan refills you back to 5 unchecked crafts while keeping checked items out of
+the unchecked pool), displaying **live personal AH metrics** next to every checked or unchecked
+profit item (active auctions, # sold today, today's gold profit from tracked AH/vendor mat spend and
+reconciled sale mail revenue), flagging **any active auctions undercut** after a Full Scan with the
+exact competitor item count and copper amount (e.g. `1 item (-1c)` vs `20 items (-1g)`), and a
+**Profit tracker** button right above the profit list that opens a **Daily AH Profit Tracker** chart
+(Spent, Made, and Net Profit by day, in game via `/w60 chart` and on the web app), Seal of Ascension
 gems 1–3 from bags and bank, raid lockout progress in red/green, and already-completed weekly
 quests). Tasks you added on the page sync live via `Board.lua` and show under **My tasks**. Press
 **B** on the Steam Deck controller (or **Esc**) to close any addon window.

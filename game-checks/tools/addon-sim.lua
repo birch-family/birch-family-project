@@ -163,16 +163,27 @@ local ITEMS = {
   [16040] = { "Arcane Bomb", nil, 0, 0, 20 }, -- Consumable stackable (fast mover)
   [10559] = { "Mithril Tube", nil, 0, 7, 20 }, -- Trade good stackable (fast mover)
   [10561] = { "Mithril Casing", nil, 0, 7, 20 }, -- Trade good stackable (fast mover)
+  [18641] = { "Dense Dynamite", nil, 0, 0, 20 }, -- Consumable stackable (6th profitable craft for refill test)
+  [18645] = { "Gnomish Alarm-o-Bot", nil, 0, 0, 10 }, -- Active auction outside top-5 for undercut flag test
   [14047] = { "Runecloth", nil, 0, 7, 20 },
   [8170]  = { "Rugged Leather", nil, 0, 7, 20 },
   [14341] = { "Rune Thread", nil, 0, 7, 20 },
   [12359] = { "Thorium Bar", nil, 0, 7, 20 },
   [15992] = { "Dense Blasting Powder", nil, 0, 7, 20 },
   [12360] = { "Arcanite Bar", nil, 0, 7, 20 },
+  [159]   = { "Refreshing Spring Water", nil, 0, 0, 20 }, -- non-reagent vendor item (ignored by AH spend)
 }
 function GetItemInfo(id)
+  if type(id) == "string" then
+    for k, v in pairs(ITEMS) do
+      if v[1] == id then
+        return v[1], "|cffffffff|Hitem:" .. k .. ":0:0:0|h[" .. v[1] .. "]|h|r", 1, 1, 1, "", "", v[5] or 1, "", 134000 + k, 0, v[4] or 0, 0, v[3] or 0
+      end
+    end
+    return nil
+  end
   local i = ITEMS[id]
-  if i then return i[1], nil, 1, 1, 1, "", "", i[5] or 1, "", 134000 + id, 0, i[4] or 0, 0, i[3] or 0 end
+  if i then return i[1], "|cffffffff|Hitem:" .. id .. ":0:0:0|h[" .. i[1] .. "]|h|r", 1, 1, 1, "", "", i[5] or 1, "", 134000 + id, 0, i[4] or 0, 0, i[3] or 0 end
 end
 function GetItemSpell(id) local i = ITEMS[id]; if i and i[2] then return "Gather", i[2] end end
 C_Container = {
@@ -222,6 +233,7 @@ local tradeRecipes = {
     { name = "Arcane Bomb", kind = "optimal", outId = 16040, yield = 3, mats = { { 12360, 1, "Arcanite Bar" }, { 12359, 3, "Thorium Bar" } } },
     { name = "Mithril Tube", kind = "optimal", outId = 10559, yield = 1, mats = { { 12359, 1, "Thorium Bar" } } },
     { name = "Mithril Casing", kind = "optimal", outId = 10561, yield = 1, mats = { { 12359, 1, "Thorium Bar" } } },
+    { name = "Dense Dynamite", kind = "optimal", outId = 18641, yield = 2, mats = { { 15992, 2, "Dense Blasting Powder" }, { 14047, 3, "Runecloth" } } },
     { name = "Dimensional Ripper - Everlook", kind = "optimal", outId = 18984, yield = 1, mats = { { 12359, 2, "Thorium Bar" } } },
     { name = "Ultrasafe Transporter: Gadgetzan", kind = "optimal", outId = 18986, yield = 1, mats = { { 12359, 2, "Thorium Bar" } } },
   },
@@ -280,6 +292,55 @@ local timers = {}
 C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
 SOUNDKIT = { READY_CHECK = 8960 }
 function PlaySound() end
+local playerMoney = 5000000 -- 500g
+function GetMoney() return playerMoney end
+local ownedAuctions = {}
+local replicateItems = {}
+C_AuctionHouse = {
+  ReplicateItems = function() end,
+  GetNumReplicateItems = function() return #replicateItems end,
+  GetReplicateItemInfo = function(i)
+    local r = replicateItems[i + 1] -- 0-indexed like WoW C_AuctionHouse.GetReplicateItemInfo
+    if r then
+      return r.name, 134000, r.count or 1, 1, true, 1, 0, r.buyout or 0, 1, r.buyout or 0, 0, nil, nil, r.owner, nil, r.saleStatus or 0, r.itemId, true
+    end
+  end,
+  QueryOwnedAuctions = function() end,
+  GetNumOwnedAuctions = function() return #ownedAuctions end,
+  GetOwnedAuctionInfo = function(i) return ownedAuctions[i] end,
+  PlaceBid = function() end,
+  ConfirmCommoditiesPurchase = function() end,
+}
+local merchantItems = {
+  [1] = { id = 14341, name = "Rune Thread", price = 5000, stack = 1 },
+  [2] = { id = 159, name = "Refreshing Spring Water", price = 500, stack = 5 },
+}
+function GetMerchantItemInfo(i)
+  local m = merchantItems[i]
+  if m then return m.name, 134000, m.price, m.stack end
+end
+function GetMerchantItemLink(i)
+  local m = merchantItems[i]
+  if m then return "|cffffffff|Hitem:" .. m.id .. ":0:0:0|h[" .. m.name .. "]|h|r" end
+end
+function BuyMerchantItem() end
+local inboxMails = {}
+function GetInboxNumItems() return #inboxMails end
+function GetInboxHeaderInfo(i)
+  local m = inboxMails[i]
+  if m then return nil, nil, m.sender or "Auction House", m.subject or "", m.money or 0, 0, m.daysLeft or 29.9 end
+end
+function GetInboxInvoiceInfo(i)
+  local m = inboxMails[i]
+  if m then return m.invoiceType, m.itemName, m.playerName or "Buyer", m.bid or 0, m.buyout or 0, m.deposit or 0, m.consignment or 0, 0, 0, 0, m.count or 1 end
+end
+function TakeInboxMoney(i)
+  if inboxMails[i] then inboxMails[i].money = 0 end
+end
+function AutoLootMailItem(i)
+  if inboxMails[i] then inboxMails[i].money = 0 end
+end
+ERR_AUCTION_SOLD_S = "A buyer has been found for your auction of %s."
 SlashCmdList = {}
 
 -- What the Deck's sync script writes into the saved file while WoW is closed: the page's ticks
@@ -617,7 +678,7 @@ for k in pairs(WarlockSixtyDB.diag.errs) do if k:find("simulated Auctionator cha
 check(ahErr and chat[#chat]:find("couldn't make the list", 1, true), "an Auctionator error is shown and saved for Diagnostics")
 WarlockSixtyDB.diag.errs[ahErr] = nil -- keep the fixture's error list to the ones the page tests expect
 
--- ---------- Auctionator top-3 craft profit tracker (Tailoring + Engineering -> Daily tab + AH lists) ----------
+-- ---------- Auctionator top-5 craft profit tracker (Full-Scan-only, checked exclusions, AH ledger & chart) ----------
 local aucPrices = {
   [14342] = 500000, -- Mooncloth 50g: huge paper profit, but MUST be excluded (4-day CD)
   [18984] = 600000, -- Dimensional Ripper - Everlook 60g: MUST be excluded
@@ -629,6 +690,7 @@ local aucPrices = {
   [16040] = 60000,  -- Arcane Bomb (yield 3) sells 18g -> 17g10s; mats 1*10g + 3*1g = 13g -> +4g10s profit
   [10559] = 35000,  -- Mithril Tube sells 3g50s -> 3g32s; mats 1g -> +2g32s profit
   [10561] = 30000,  -- Mithril Casing sells 3g -> 2g85s; mats 1g -> +1g85s profit
+  [18641] = 11000,  -- Dense Dynamite (yield 2) sells 2g20s -> 2g09s; mats 2*20s + 3*15s = 85s -> +1g24s profit (#6 backup)
   [14047] = 1500,   -- Runecloth 15s
   [8170]  = 5000,   -- Rugged Leather 50s
   [14341] = 8000,   -- Rune Thread 80s on AH (vendor is 50s -> should use vendor price & exclude from AH list)
@@ -681,6 +743,13 @@ local aucHistory = {
     { rawDay = 4, minSeen = 30000, available = 14 },
     { rawDay = 5, minSeen = 29800, available = 13 },
   },
+  ["18641"] = {
+    { rawDay = 1, minSeen = 10800, available = 14 },
+    { rawDay = 2, minSeen = 11000, available = 16 },
+    { rawDay = 3, minSeen = 11200, available = 13 },
+    { rawDay = 4, minSeen = 11000, available = 15 },
+    { rawDay = 5, minSeen = 10900, available = 14 },
+  },
 }
 local vendorPrices = { [14341] = 5000 } -- Rune Thread 50s from vendor
 local aucDbCbs = {}
@@ -697,27 +766,47 @@ Auctionator = {
     GetPriceHistory = function(_, key) return aucHistory[tostring(key)] end,
   },
 }
--- Open Tailoring and Engineering once to cache known sellable recipes
+-- Open Tailoring and Engineering once to cache known sellable recipes (must NOT run profit recalc yet!)
 tradeProf = "Tailoring"; fire("TRADE_SKILL_SHOW")
 tradeProf = "Engineering"; fire("TRADE_SKILL_SHOW")
-ns.refreshLive() -- hooks Auctionator RegisterForDBUpdate and ranks top 3
-check(rows["profit-1"] and rows["profit-2"] and rows["profit-3"] and rows["profit-4"] and rows["profit-5"],
-  "top 5 profitable Tailoring/Engineering crafts are added as Daily checklist rows")
-check(rows["profit-1"].item.t:find("Runecloth Bag (+5g)", 1, true)
-  and rows["profit-2"].item.t:find("Thorium Grenade (+4g)", 1, true)
-  and rows["profit-3"].item.t:find("Arcane Bomb (+4g 10s)", 1, true)
-  and rows["profit-4"].item.t:find("Mithril Tube", 1, true)
-  and rows["profit-5"].item.t:find("Mithril Casing", 1, true),
+ns.refreshLive()
+check(me.profits == nil, "opening professions or checklist does NOT trigger craft profit calculation")
+-- Normal AH browsing fires RegisterForDBUpdate without arming Full Scan: must be ignored!
+check(#aucDbCbs == 1 and not ns.isFullScanArmed(), "addon registered for Auctionator DB updates and starts disarmed")
+timers = {}
+aucDbCbs[1]()
+for _, fn in ipairs(timers) do fn() end
+check(me.profits == nil, "browsing the AH (DBUpdate without Full Scan) does NOT trigger craft profit calculation")
+
+-- Trigger a real Auctionator Full Scan (REPLICATE_ITEM_LIST_UPDATE -> 100% DBUpdate)
+fire("REPLICATE_ITEM_LIST_UPDATE")
+check(ns.isFullScanArmed(), "REPLICATE_ITEM_LIST_UPDATE arms the full-scan profit gate")
+timers = {}
+aucDbCbs[1]()
+for _, fn in ipairs(timers) do fn() end
+check(not ns.isFullScanArmed(), "full-scan gate immediately disarms after running once")
+check(rows["profit-14156"] and rows["profit-15993"] and rows["profit-16040"] and rows["profit-10559"] and rows["profit-10561"],
+  "top 5 profitable Tailoring/Engineering crafts are added as Daily checklist rows with stable item-ID keys")
+check(rows["profit-14156"].item.t:find("Runecloth Bag (+5g)", 1, true)
+  and rows["profit-15993"].item.t:find("Thorium Grenade (+4g)", 1, true)
+  and rows["profit-16040"].item.t:find("Arcane Bomb (+4g 10s)", 1, true)
+  and rows["profit-10559"].item.t:find("Mithril Tube", 1, true)
+  and rows["profit-10561"].item.t:find("Mithril Casing", 1, true),
   "top 5 crafts prioritize high-volume active crafts (skipping Mooncloth, Dimensional Transporters, BoP, and stagnant armor bait)")
-check(me.profits[1].demand and me.profits[1].demand:find("High demand", 1, true) and rows["profit-1"].detail.text:find("High demand", 1, true),
+check(me.profits[1].demand and me.profits[1].demand:find("High demand", 1, true) and rows["profit-14156"].detail.text:find("High demand", 1, true),
   "craft profit rows show AH demand & history summary")
-check(not done("profit-1"), "craft profit items stay unchecked until manually ticked")
-rows["profit-1"].ah:Click()
+check(not done("profit-14156"), "craft profit items stay unchecked until manually ticked")
+rows["profit-14156"].ah:Click()
 local bagMats = lists["JB: Craft Runecloth Bag"]
 check(bagMats and #bagMats == 2 and bagMats[1] == "Runecloth 20" and bagMats[2] == "Rugged Leather 2",
   "clicking AH list on a profitable craft includes purchase quantities in each search term (skipping cheaper vendor mats)")
--- Simulate an Auctionator full scan changing prices & history: Thorium Grenade jumps to #1!
-aucPrices[15993] = 200000 -- Thorium Grenade now sells 20g -> +15g 40s profit!
+
+-- Check off Runecloth Bag, raise Thorium Grenade price, verify browsing does NOT recalc, then run a NEW Full Scan:
+-- Runecloth Bag stays excluded/checked, and unchecked crafts refill back to 5 (pulling in Dense Dynamite #6)!
+T = T + 10; t = GetServerTime()
+rows["profit-14156"].cb:SetChecked(true); rows["profit-14156"].cb:Click()
+check(done("profit-14156"), "checking off a profit item marks it done today")
+aucPrices[15993] = 200000 -- Thorium Grenade jumps to 20g (+15g 40s profit)
 aucHistory["15993"] = {
   { rawDay = 1, minSeen = 195000, available = 25 },
   { rawDay = 2, minSeen = 200000, available = 30 },
@@ -725,12 +814,147 @@ aucHistory["15993"] = {
   { rawDay = 4, minSeen = 202000, available = 32 },
   { rawDay = 5, minSeen = 200000, available = 29 },
 }
-check(#aucDbCbs == 1, "addon registered for Auctionator DB updates (full scan auto-refresh)")
+timers = {}
+aucDbCbs[1]() -- browsing while disarmed
+for _, fn in ipairs(timers) do fn() end
+check(me.profits[1].itemId == 14156, "browsing after a Full Scan never overwrites profits")
+
+-- Now run a real second Full Scan: must bring unchecked back to 5 while excluding checked Runecloth Bag!
+C_AuctionHouse.ReplicateItems()
 timers = {}
 aucDbCbs[1]()
 for _, fn in ipairs(timers) do fn() end
-check(rows["profit-1"].item.t:find("Thorium Grenade (+15g 40s)", 1, true),
-  "an Auctionator full scan automatically refreshes the top 3 profitable crafts on the Daily tab")
+local uncheckedIds, checkedIds = {}, {}
+for _, p in ipairs(me.profits) do
+  if cl.isDone({ id = p.id, s = "daily" }, GetServerTime()) then
+    checkedIds[#checkedIds + 1] = p.itemId
+  else
+    uncheckedIds[#uncheckedIds + 1] = p.itemId
+  end
+end
+check(#uncheckedIds == 5 and #checkedIds == 1 and checkedIds[1] == 14156,
+  "new Full Scan brings unchecked AH crafts back to 5 while leaving checked items excluded")
+check(uncheckedIds[1] == 15993 and rows["profit-18641"] and rows["profit-18641"].shown,
+  "new Full Scan ranks refreshed #1 (Thorium Grenade) and pulls in #6 (Dense Dynamite) to restore 5 unchecked items")
+local checkedInUnchecked = false
+for _, id in ipairs(uncheckedIds) do if id == 14156 then checkedInUnchecked = true end end
+check(not checkedInUnchecked, "manually checked Runecloth Bag cannot appear among the 5 unchecked items")
+
+-- ---------- Personal AH ledger: active auctions, spend, sales, reconciliation & Daily Profit Chart ----------
+ownedAuctions = {
+  { itemKey = { itemID = 15993 }, buyoutAmount = 200000, quantity = 1, status = 0 },
+  { itemKey = { itemID = 15993 }, buyoutAmount = 200000, quantity = 1, status = 0 },
+  { itemKey = { itemID = 15993 }, buyoutAmount = 200000, quantity = 1, status = 0 },
+  { itemKey = { itemID = 14156 }, buyoutAmount = 100000, quantity = 1, status = 0 },
+  { itemKey = { itemID = 18645 }, buyoutAmount = 50000, quantity = 1, status = 0 }, -- Gnomish Alarm-o-Bot at 5g (not in top-5)
+}
+fire("AUCTION_HOUSE_SHOW")
+fire("OWNED_AUCTIONS_UPDATED")
+check(ns.itemAhMetrics(15993, T).active == 3 and ns.itemAhMetrics(14156, T).active == 1 and ns.itemAhMetrics(18645, T).myPrice == 50000,
+  "owned auctions update tracks current active listings and lowest active unit price per item")
+
+-- Full scan detects undercuts on ANY active auction:
+--  1) Thorium Grenade undercut by 1 item at -1c (19g 99s 99c vs our 20g)
+--  2) Gnomish Alarm-o-Bot undercut by 20 items at -1g (4g vs our 5g; 2 stacks of 10)
+--  3) Runecloth Bag NOT undercut (only our own listing + a more expensive competitor)
+T = T + 10; t = GetServerTime()
+replicateItems = {
+  { itemId = 15993, name = "Thorium Grenade", count = 1, buyout = 199999, owner = "RivalGoblin" }, -- 1 item, -1c
+  { itemId = 15993, name = "Thorium Grenade", count = 1, buyout = 200000, owner = "Testlock" },    -- our own
+  { itemId = 18645, name = "Gnomish Alarm-o-Bot", count = 10, buyout = 400000, owner = "MegaSeller" }, -- 10 at 4g each (-1g)
+  { itemId = 18645, name = "Gnomish Alarm-o-Bot", count = 10, buyout = 450000, owner = "OtherSeller" }, -- 10 at 4g50s each (also < 5g!)
+  { itemId = 14156, name = "Runecloth Bag", count = 1, buyout = 105000, owner = "ExpensiveGuy" }, -- higher than our 10g -> NOT undercut
+}
+fire("REPLICATE_ITEM_LIST_UPDATE")
+timers = {}
+aucDbCbs[1]()
+for _, fn in ipairs(timers) do fn() end
+local uList = ns.undercutItems()
+check(#uList == 2 and uList[1].itemId == 18645 and uList[1].undercutQty == 20 and uList[1].undercutBy == 10000
+  and uList[2].itemId == 15993 and uList[2].undercutQty == 1 and uList[2].undercutBy == 1,
+  "Full Scan detects exact undercut item count and copper amount (20 Alarm-o-Bots by -1g, 1 Thorium Grenade by -1c, Runecloth Bag clear)")
+check(chat[#chat]:find("Undercut on 2 active auctions", 1, true)
+  and chat[#chat]:find("Gnomish Alarm-o-Bot (20 items, -1g)", 1, true)
+  and chat[#chat]:find("Thorium Grenade (1 item, -1c)", 1, true),
+  "Full Scan announces undercut active auctions in chat with counts and amounts")
+cl.refresh()
+check(rows["profit-15993"].title.text:find("!UNDERCUT", 1, true)
+  and rows["profit-15993"].detail.text:find("Undercut: 1 item (-1c)", 1, true)
+  and not rows["profit-14156"].title.text:find("!UNDERCUT", 1, true),
+  "undercut profit rows show !UNDERCUT tag and exact undercut metric while non-undercut rows stay clean")
+check(ui.undercutStrip and ui.undercutStrip.shown
+  and ui.undercutText.text:find("Gnomish Alarm-o-Bot 20 items (-1g)", 1, true)
+  and ui.undercutText.text:find("Thorium Grenade 1 item (-1c)", 1, true),
+  "undercut alert strip flags ALL undercut active auctions (including non-top-5 items like Alarm-o-Bot)")
+ui.undercutStrip.scripts.OnEnter(ui.undercutStrip)
+check(table.concat(GameTooltip.lines, "\n"):find("Yours 5g", 1, true) and table.concat(GameTooltip.lines, "\n"):find("Low 4g", 1, true),
+  "hovering undercut strip shows your price vs lowest competitor price")
+
+-- Buy 3 Thorium Bars on AH for 3g (30000c) and 1 Rune Thread from vendor for 50s (5000c); non-reagent vendor buy ignored
+C_AuctionHouse.ConfirmCommoditiesPurchase(12359, 3)
+playerMoney = playerMoney - 30000
+fire("PLAYER_MONEY")
+fire("AUCTION_HOUSE_CLOSED")
+fire("MERCHANT_SHOW")
+BuyMerchantItem(1, 1) -- Rune Thread (reagent)
+playerMoney = playerMoney - 5000
+fire("PLAYER_MONEY")
+BuyMerchantItem(2, 5) -- Refreshing Spring Water (not a craft reagent -> ignored!)
+playerMoney = playerMoney - 500
+fire("PLAYER_MONEY")
+fire("MERCHANT_CLOSED")
+local dk = ns.todayKey(T)
+check(me.ahDays[dk] and me.ahDays[dk].s == 35000,
+  "daily spend tracks AH purchases + craft vendor reagents (3g 50s) while ignoring non-reagent vendor buys")
+
+-- Instant AH sale notification for Thorium Grenade -> active drops 3->2, sold 0->1, estimated revenue recorded
+fire("CHAT_MSG_SYSTEM", "A buyer has been found for your auction of Thorium Grenade.")
+local mGren = ns.itemAhMetrics(15993, T)
+check(mGren.active == 2 and mGren.sold == 1 and mGren.rev == 190000 and mGren.profit == 154000,
+  "sale chat message immediately decrements active auctions and tracks sold count & profit")
+
+-- Mail loot reconciles Thorium Grenade to exact invoice copper (192000c) WITHOUT double-counting sold,
+-- AND picks up an offline Runecloth Bag sale (95000c)!
+inboxMails = {
+  { invoiceType = "seller", itemName = "Thorium Grenade", money = 192000, count = 1 },
+  { invoiceType = "seller", itemName = "Runecloth Bag", money = 95000, count = 1 },
+}
+fire("MAIL_SHOW")
+TakeInboxMoney(1)
+TakeInboxMoney(1) -- double-click guard
+TakeInboxMoney(2)
+fire("MAIL_CLOSED")
+mGren = ns.itemAhMetrics(15993, T)
+local mBag = ns.itemAhMetrics(14156, T)
+check(mGren.sold == 1 and mGren.rev == 192000 and mGren.profit == 156000,
+  "looting sale mail reconciles exact revenue without double-counting sold auctions")
+check(mBag.sold == 1 and mBag.rev == 95000 and mBag.profit == 50000,
+  "looting an offline sale mail records sold count, revenue, and profit for checked profit items too")
+check(me.ahDays[dk].m == 287000 and me.ahDays[dk].n == 2 and (me.ahDays[dk].m - me.ahDays[dk].s) == 252000,
+  "overall daily ledger tracks exact total spent (3g 50s), made (28g 70s), and net profit (+25g 20s)")
+
+-- Both checked and unchecked profit rows display per-item AH metrics; Profit tracker button opens chart!
+cl.refresh()
+check(rows["profit-15993"].detail.text:find("2 active", 1, true)
+  and rows["profit-15993"].detail.text:find("1 sold", 1, true)
+  and rows["profit-15993"].detail.text:find("+15g 60s", 1, true),
+  "unchecked profit item displays today's active auctions, sold count, and gold profit")
+check(rows["profit-14156"].detail.text:find("1 active", 1, true)
+  and rows["profit-14156"].detail.text:find("1 sold", 1, true)
+  and rows["profit-14156"].detail.text:find("+5g", 1, true),
+  "checked profit item also displays today's active auctions, sold count, and gold profit")
+check(ui.profitTrackerBtn and ui.profitTrackerBtn.shown,
+  "Profit tracker button sits above the profit checklist items")
+ui.profitTrackerBtn:Click()
+local cui = cl.chartUi()
+check(cui.win and cui.win.shown and not cui.empty.shown and cui.summary.text:find("25g 20s", 1, true) and cui.cols[1].shown,
+  "clicking Profit tracker opens the in-game daily profit chart with bars and today's totals")
+cui.cols[1].scripts.OnEnter(cui.cols[1])
+check(table.concat(GameTooltip.lines, "\n"):find("Net Profit:", 1, true) and table.concat(GameTooltip.lines, "\n"):find("25g 20s", 1, true),
+  "hovering a day column on the chart shows exact Spent, Made, and Net Profit breakdown")
+ui.win.scripts.OnGamePadButtonDown(ui.win, "PAD2")
+check(not cui.win.shown and ui.win.shown, "pressing B closes the profit chart first while keeping the checklist open")
+
 -- Stale items (age > 3 days) are skipped automatically
 aucAges[16040] = 5
 ns.recalcProfits(false)
@@ -738,8 +962,9 @@ local hasArcane = false
 for _, p in ipairs(me.profits or {}) do if p.itemId == 16040 then hasArcane = true end end
 check(not hasArcane, "stale items not seen on the AH in >3 days are skipped")
 aucAges[16040] = 0
+WarlockSixtyDB.checks["profit-14156"] = nil -- keep fixture checks clean (3 core checks)
 ns.recalcProfits(false)
-rows["profit-1"].ah:Click()
+rows["profit-15993"].ah:Click()
 local grenMats = lists["JB: Craft Thorium Grenade"]
 check(grenMats and #grenMats == 2 and grenMats[1] == "Thorium Bar 3" and grenMats[2] == "Dense Blasting Powder 3",
   "the refreshed #1 craft's AH list button immediately targets its new components with quantities")
@@ -864,6 +1089,8 @@ modernProfName = "Classic Engineering"
 fire("TRADE_SKILL_DATA_SOURCE_CHANGED")
 check(type(me.recipes) == "table" and type(me.recipes.T) == "string" and type(me.recipes.E) == "string" and #me.recipes.T < 100,
   "modern C_TradeSkillUI caches learned Tailoring & Engineering recipes in compact string form (staying well under 60KB)")
+check(me.profits == nil, "modern profession window does not trigger craft profit scan before a Full Scan")
+ns.recalcProfits(false)
 check(me.profits and #me.profits == 3 and me.profits[1].name == "Thorium Grenade" and me.profits[2].name == "Runecloth Bag" and me.profits[3].name == "Arcane Bomb",
   "modern C_TradeSkillUI computes top-3 profitable crafts without Classic GetTradeSkill* globals")
 lists = {}

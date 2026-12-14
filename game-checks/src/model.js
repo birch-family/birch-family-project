@@ -21,6 +21,11 @@ export function lastWeekly(now) {
 export const nextDaily = (now) => lastDaily(now) + DAY;
 export const nextWeekly = (now) => lastWeekly(now) + 7 * DAY;
 
+/** YYYY-MM-DD key for the WoW server day (starting at 15:00 UTC daily reset). Matches Rules.lua dailyKey. */
+export function dailyKey(now) {
+  return new Date(lastDaily(now)).toISOString().slice(0, 10);
+}
+
 /** Start of the period an item belongs to: today, this week, or forever (0). */
 export function since(item, now) {
   if (item.s === 'daily') return lastDaily(now);
@@ -188,9 +193,13 @@ export function readGame(db) {
     : null;
   const profits = Object.values(c.profits || {})
     .filter((p) => p && typeof p === 'object' && typeof p.name === 'string' && p.name)
-    .slice(0, 5)
+    .slice(0, 20)
     .map((p, idx) => ({
-      id: typeof p.id === 'string' && /^[a-z0-9-]{1,40}$/.test(p.id) ? p.id : `profit-${idx + 1}`,
+      id: typeof p.id === 'string' && /^[a-z0-9-]{1,40}$/.test(p.id)
+        ? p.id
+        : (Number(p.itemId) ? `profit-${Number(p.itemId)}` : `profit-${idx + 1}`),
+      itemId: Number(p.itemId) || 0,
+      yield: Math.max(1, Number(p.yield) || 1),
       name: String(p.name),
       prof: String(p.prof || 'Craft'),
       profit: Number(p.profit) || 0,
@@ -200,7 +209,93 @@ export function readGame(db) {
       ah: Object.values(p.ah || {}).filter((x) => typeof x === 'string' && x),
       mats: Object.values(p.mats || {}).filter((x) => typeof x === 'string' && x),
     }));
-  return { name: String(key).split(' - ')[0], updated: Number(c.updated) || 0, ev, log, diag: (db && db.diag) || {}, checks, mooncloth: mc, profits };
+  const ahItems = {};
+  for (const [k, v] of Object.entries(c.ahItems || {})) {
+    if (!v || typeof v !== 'object') continue;
+    ahItems[String(k)] = {
+      active: Math.max(0, Number(v.a) || 0),
+      sold: Math.max(0, Number(v.s) || 0),
+      rev: Math.max(0, Number(v.r) || 0),
+      cost: Math.max(0, Number(v.c) || 0),
+      myPrice: Math.max(0, Number(v.p) || 0),
+      undercutQty: Math.max(0, Number(v.uq) || 0),
+      undercutBy: Math.max(0, Number(v.ub) || 0),
+      day: typeof v.d === 'string' ? v.d : '',
+      name: typeof v.n === 'string' ? v.n : '',
+    };
+  }
+  const ahDays = Object.entries(c.ahDays || {})
+    .filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(String(k)) && v && typeof v === 'object')
+    .map(([day, v]) => {
+      const spent = Math.max(0, Number(v.s) || 0);
+      const made = Math.max(0, Number(v.m) || 0);
+      const sold = Math.max(0, Number(v.n) || 0);
+      return { day: String(day), spent, made, profit: made - spent, sold };
+    })
+    .sort((a, b) => a.day.localeCompare(b.day))
+    .slice(-30);
+  return { name: String(key).split(' - ')[0], updated: Number(c.updated) || 0, ev, log, diag: (db && db.diag) || {}, checks, mooncloth: mc, profits, ahItems, ahDays };
+}
+
+/** Per-item AH metrics for today (active listings & undercut status persist across reset; sold/rev/cost/profit reset daily). */
+export function itemAhMetrics(ahItems, itemId, nowMs) {
+  const e = ahItems && itemId ? ahItems[String(itemId)] : null;
+  if (!e) return { active: 0, sold: 0, rev: 0, cost: 0, profit: 0, myPrice: 0, undercutQty: 0, undercutBy: 0 };
+  const active = Math.max(0, Number(e.active) || 0);
+  const myPrice = Math.max(0, Number(e.myPrice) || 0);
+  const undercutQty = active > 0 ? Math.max(0, Number(e.undercutQty) || 0) : 0;
+  const undercutBy = active > 0 ? Math.max(0, Number(e.undercutBy) || 0) : 0;
+  if (e.day !== dailyKey(nowMs)) return { active, sold: 0, rev: 0, cost: 0, profit: 0, myPrice, undercutQty, undercutBy };
+  const sold = Math.max(0, Number(e.sold) || 0);
+  const rev = Math.max(0, Number(e.rev) || 0);
+  const cost = Math.max(0, Number(e.cost) || 0);
+  return { active, sold, rev, cost, profit: rev - cost, myPrice, undercutQty, undercutBy };
+}
+
+/** All active auctions currently flagged as undercut after the latest Full Scan, sorted by undercut impact. */
+export function undercutItems(ahItems) {
+  if (!ahItems || typeof ahItems !== 'object') return [];
+  return Object.entries(ahItems)
+    .filter(([, e]) => e && e.active > 0 && e.undercutBy > 0)
+    .map(([id, e]) => ({
+      itemId: Number(id) || 0,
+      name: e.name || `Item ${id}`,
+      active: e.active,
+      myPrice: e.myPrice || 0,
+      lowestPrice: Math.max(0, (e.myPrice || 0) - e.undercutBy),
+      undercutQty: e.undercutQty || 0,
+      undercutBy: e.undercutBy,
+    }))
+    .sort((a, b) => (b.undercutBy * Math.max(1, b.undercutQty)) - (a.undercutBy * Math.max(1, a.undercutQty)) || a.name.localeCompare(b.name));
+}
+
+/** Format an undercut badge like "20 items (-1g)", "1 item (-1c)", or "-1g" when exact count is unknown. */
+export function formatUndercut(qty, byCopper) {
+  const by = Math.max(0, Number(byCopper) || 0);
+  if (!by) return '';
+  const q = Math.max(0, Number(qty) || 0);
+  if (q > 0) return `${q} ${q === 1 ? 'item' : 'items'} (-${formatCopper(by)})`;
+  return `-${formatCopper(by)}`;
+}
+
+/** Aggregate daily AH profit history into today, last 7 days, all tracked totals, and recent chart days. */
+export function profitSummary(ahDays, nowMs, maxChartDays = 14) {
+  const list = Array.isArray(ahDays) ? ahDays : [];
+  const today = dailyKey(nowMs);
+  const sum = (arr) => arr.reduce((acc, d) => ({
+    spent: acc.spent + (Number(d.spent) || 0),
+    made: acc.made + (Number(d.made) || 0),
+    profit: acc.profit + ((Number(d.made) || 0) - (Number(d.spent) || 0)),
+    sold: acc.sold + (Number(d.sold) || 0),
+  }), { spent: 0, made: 0, profit: 0, sold: 0 });
+  const todayRow = list.find((d) => d.day === today) || { day: today, spent: 0, made: 0, profit: 0, sold: 0 };
+  return {
+    todayKey: today,
+    today: todayRow,
+    last7: sum(list.slice(-7)),
+    all: sum(list),
+    days: list.slice(-maxChartDays),
+  };
 }
 
 /** Format copper as compact WoW gold/silver/copper text (e.g. 48500 -> "4g 85s"). */
@@ -300,6 +395,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     `Gamepad mode: ${{ 1: 'on', 0: 'off' }[d.gamepad] || 'unknown'}`,
     `Spellbook reader: ${d.spellbook || 'not opened yet'}`,
     `Craft profits: ${d.profit || 'not scanned yet'}`,
+    `Full scan gate: ${d.fullScan || 'waiting for full scan'}`,
     `Profession UI: ${d.profUI || 'not opened yet'}`,
     `Deck sync script: ${(upload && upload.dv) || '?'}`,
     `Ticks made in game: ${Object.keys((game && game.checks) || {}).length}`,
