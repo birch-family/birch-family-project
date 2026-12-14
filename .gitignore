@@ -20,3 +20,7 @@ Desktop.ini
 # clasp project binding (per-account script id)
 .clasp.json
 scripts/.smoke/
+
+# Deck Firefox harness output
+tools/deck-harness/.out/
+tools/deck-harness/__pycache__/
