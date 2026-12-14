@@ -80,7 +80,13 @@ local bags = {
   [16309] = 1, [99001] = 1, [2589] = 20,
   [13512] = 2, [9264] = 3, [13603] = 1, [20749] = 2, ["Baked Salmon"] = 5,
 }
-function GetItemCount(id) return bags[id] or 0 end
+local bagCharges = { [20749] = 10 } -- 2 bottles of Brilliant Wizard Oil = 10 total charges
+function GetItemCount(id, _, includeCharges)
+  if includeCharges and bagCharges[id] then return bagCharges[id] end
+  return bags[id] or 0
+end
+local inRaidFlag = false
+function IsInRaid() return inRaidFlag end
 local auras = {}
 function UnitBuff(_, i)
   local a = auras[i]
@@ -429,20 +435,25 @@ local rbUi = rbMod.ui()
 check(rbUi.bar and rbUi.bar.shown and #rbUi.buttons == 7 and rbUi.raidBtn, "the raid buffs bar shows on login with all 7 buff boxes plus the raid-buffs summary")
 local byId = {}
 for _, b in ipairs(rbUi.buttons) do byId[b.slot.id] = b end
-check(byId.flask.count.text == "2" and byId.flask.attrs.macrotext == "/use Flask of Supreme Power",
-  "Flask of Supreme Power shows bag count and clicks to drink")
-check(byId.elixir.count.text == "3" and byId.elixir.attrs.macrotext == "/use Elixir of Shadow Power",
-  "Elixir of Shadow Power shows bag count and clicks to drink")
+check(byId.flask.count.text == "2" and byId.flask.attrs.macrotext == "/use Flask of Supreme Power" and not byId.flask.glow.shown,
+  "Flask of Supreme Power shows bag count, clicks to drink, and does not glow solo/party")
+check(byId.elixir.count.text == "3" and byId.elixir.attrs.macrotext == "/use Elixir of Shadow Power" and not byId.elixir.glow.shown,
+  "Elixir of Shadow Power shows bag count, clicks to drink, and does not glow solo/party")
 check(byId.sacrifice.attrs.macrotext == "/cast Demonic Sacrifice" and byId.sacrifice.glow.shown,
-  "Demonic Sacrifice clicks to cast and glows while missing")
+  "Demonic Sacrifice clicks to cast and glows while missing even solo")
 check(byId.armor.attrs.macrotext == "/cast Demon Armor" and byId.armor.glow.shown,
-  "Demon Armor clicks to cast and glows while missing")
-check(byId.spellstone.count.text == "1" and byId.spellstone.attrs.macrotext == "/use Major Spellstone\n/use 16",
-  "Major Spellstone shows bag count and clicks to apply")
-check(byId.oil.count.text == "2" and byId.oil.attrs.macrotext == "/use Brilliant Wizard Oil\n/use 16",
-  "Wizard Oil shows bag count and clicks to oil main hand")
-check(byId.food.count.text == "5" and byId.food.attrs.macrotext == "/use Baked Salmon",
-  "Food picks Baked Salmon from bags and clicks to eat")
+  "Demon Armor clicks to cast and glows while missing even solo")
+check(byId.spellstone.count.text == "1" and byId.spellstone.attrs.macrotext == "/use Major Spellstone\n/use 16" and byId.spellstone.glow.shown,
+  "Major Spellstone shows bag count, clicks to apply, and glows while missing")
+check(byId.oil.count.text == "10" and byId.oil.attrs.macrotext == "/use Brilliant Wizard Oil\n/use 16" and byId.oil.glow.shown,
+  "Wizard Oil shows total charges across bottles in bags (10) and clicks to oil main hand")
+check(byId.food.count.text == "5" and byId.food.attrs.macrotext == "/use Baked Salmon" and byId.food.icon.texture == "Interface\\Icons\\Spell_Misc_Food" and byId.food.glow.shown,
+  "Food uses the Swiss cheese Well Fed icon, picks Baked Salmon from bags, and glows while missing")
+-- Joining a raid makes missing Flask and Elixir start glowing
+inRaidFlag = true
+fire("GROUP_ROSTER_UPDATE")
+check(byId.flask.glow.shown and byId.elixir.glow.shown,
+  "Flask and Elixir start glowing once in a raid group")
 -- 0/6 raid buffs -> red
 check(rbUi.raidBtn.value.text == "0/6" and rbUi.raidBtn.value.textColor[1] > 0.8 and rbUi.raidBtn.value.textColor[2] < 0.5,
   "raid group buffs box shows 0/6 in red when all are missing")
@@ -468,9 +479,12 @@ check(not byId.armor.glow.shown and byId.armor.timer.text == "20m",
   "active Demon Armor stops glowing and shows countdown")
 check(not byId.oil.glow.shown and byId.oil.timer.text == "25m",
   "active main-hand Wizard Oil stops glowing and shows countdown")
-check(not byId.food.glow.shown and byId.food.timer.text == "15m",
-  "Well Fed stops glowing and shows countdown")
-check(byId.elixir.glow.shown, "still-missing Elixir of Shadow Power keeps glowing")
+check(not byId.food.glow.shown and byId.food.timer.text == "15m" and byId.food.icon.texture == "Interface\\Icons\\Spell_Misc_Food",
+  "Well Fed stops glowing, keeps the Swiss cheese icon, and shows countdown")
+check(byId.elixir.glow.shown, "still-missing Elixir of Shadow Power keeps glowing in raid")
+inRaidFlag = false
+fire("GROUP_ROSTER_UPDATE")
+check(not byId.elixir.glow.shown, "leaving the raid stops missing Elixir from glowing")
 check(rbUi.raidBtn.value.text == "4/6" and rbUi.raidBtn.value.textColor[1] > 0.8 and rbUi.raidBtn.value.textColor[2] > 0.7,
   "4/6 raid buffs (matching Arcane Brilliance, Prayer of Fortitude, Gift of the Wild, Greater Kings) shows yellow")
 rbUi.raidBtn.scripts.OnEnter(rbUi.raidBtn)

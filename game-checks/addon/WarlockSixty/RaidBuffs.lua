@@ -27,12 +27,14 @@ local SLOTS = {
     id = "flask", label = "Flask of Supreme Power", kind = "item",
     items = { { 13512, "Flask of Supreme Power" }, { "Flask of Natural Aggression" } },
     auras = { "supreme power", "natural aggression" },
+    raidOnlyGlow = true,
     icon = "Interface\\Icons\\INV_Potion_41",
   },
   {
     id = "elixir", label = "Elixir of Shadow Power", kind = "item",
     items = { { 9264, "Elixir of Shadow Power" } },
     auras = { "shadow power" },
+    raidOnlyGlow = true,
     icon = "Interface\\Icons\\INV_Potion_46",
   },
   {
@@ -64,6 +66,7 @@ local SLOTS = {
       { 20744, "Minor Wizard Oil" },
     },
     weaponEnchant = true,
+    countCharges = true,
     defaultDur = 1800,
     icon = "Interface\\Icons\\INV_Potion_105",
   },
@@ -81,7 +84,8 @@ local SLOTS = {
       { "Grilled Squid" },
     },
     auras = { "well fed", "runn tum tuber", "mana regeneration", "increased intellect", "increased spell" },
-    icon = "Interface\\Icons\\INV_Misc_Food_64",
+    fixedIcon = true,
+    icon = "Interface\\Icons\\Spell_Misc_Food",
   },
 }
 
@@ -114,10 +118,14 @@ local function say(m)
 end
 
 -- ---------- game API helpers (classic + newer clients) ----------
-local function itemCount(key)
+local function inRaid()
+  return (IsInRaid and IsInRaid()) and true or false
+end
+
+local function itemCount(key, includeCharges)
   local get = (C_Item and C_Item.GetItemCount) or GetItemCount
   if not get then return 0 end
-  local ok, n = pcall(get, key, false)
+  local ok, n = pcall(get, key, false, includeCharges and true or false)
   return (ok and type(n) == "number") and n or 0
 end
 
@@ -205,14 +213,14 @@ local function mainHandText()
   return table.concat(lines, "\n")
 end
 
--- Count items from a priority list; returns total count, best owned item name, and an icon.
-local function scanItems(list)
+-- Count items (or total charges when includeCharges is true) from a priority list; returns total, best owned item name, and an icon.
+local function scanItems(list, includeCharges)
   local total, bestName, bestIcon = 0, nil, nil
   for _, entry in ipairs(list or {}) do
     local id = type(entry[1]) == "number" and entry[1] or nil
     local name = id and entry[2] or entry[1]
-    local n = id and itemCount(id) or 0
-    if n == 0 and name then n = itemCount(name) end
+    local n = id and itemCount(id, includeCharges) or 0
+    if n == 0 and name then n = itemCount(name, includeCharges) end
     if n > 0 then
       total = total + n
       if not bestName then
@@ -261,26 +269,33 @@ end
 
 local function updateTimers(now)
   if not bar or not bar:IsShown() then return end
+  local raid = inRaid()
   for i, slot in ipairs(SLOTS) do
     local b = buttons[i]
     local st = state[slot.id]
     if b and st then
       local rem = (st.active and st.exp and st.exp > 0) and (st.exp - now) or 0
       local low = not st.active or (st.exp and st.exp > 0 and rem <= LOW_SECS)
+      local shouldGlow = low and (not slot.raidOnlyGlow or raid)
       st.rem = rem
       st.low = low
+      st.glow = shouldGlow
       if st.active and rem > 0 then
         b.timer:SetText(fmtTime(rem))
         if rem <= LOW_SECS then b.timer:SetTextColor(1, 0.82, 0.2) else b.timer:SetTextColor(1, 1, 1) end
       else
         b.timer:SetText("")
       end
-      if low then
+      if shouldGlow then
         setBorder(b, 1, 0.78, 0.15, 1)
         b.glow:Show()
         if b.pulse and not b.pulsing then b.pulse:Play(); b.pulsing = true end
-      else
+      elseif st.active then
         setBorder(b, 0.35, 0.90, 0.32, 0.95)
+        b.glow:Hide()
+        if b.pulse and b.pulsing then b.pulse:Stop(); b.pulsing = false end
+      else
+        setBorder(b, 0.35, 0.30, 0.48, 0.9)
         b.glow:Hide()
         if b.pulse and b.pulsing then b.pulse:Stop(); b.pulsing = false end
       end
@@ -310,23 +325,23 @@ local function refresh()
 
     -- Bag count & click macro
     if slot.kind == "item" then
-      local n, best, ic = scanItems(slot.items)
+      local n, best, ic = scanItems(slot.items, slot.countCharges)
       st.count, st.bestName = n, best
-      st.icon = ic or slot.icon
+      st.icon = (not slot.fixedIcon and ic) or slot.icon
       if best then st.macro = "/use " .. best end
     elseif slot.kind == "oil" then
-      local n, best, ic = scanItems(slot.items)
+      local n, best, ic = scanItems(slot.items, slot.countCharges)
       st.count, st.bestName = n, best
-      st.icon = ic or slot.icon
+      st.icon = (not slot.fixedIcon and ic) or slot.icon
       if best then st.macro = "/use " .. best .. "\n/use 16" end
     elseif slot.kind == "spellstone" then
-      local n, best, ic = scanItems(slot.items)
+      local n, best, ic = scanItems(slot.items, slot.countCharges)
       st.count, st.bestName = n, best
-      st.icon = ic or slot.icon
+      st.icon = (not slot.fixedIcon and ic) or slot.icon
       if best then st.macro = "/use " .. best .. "\n/use 16"
       elseif slot.fallbackSpell then st.macro = "/cast " .. slot.fallbackSpell end
     elseif slot.kind == "spell" then
-      st.icon = spellIcon(slot.spellID, slot.spell) or slot.icon
+      st.icon = (not slot.fixedIcon and spellIcon(slot.spellID, slot.spell)) or slot.icon
       st.macro = "/cast " .. slot.spell
     end
 
@@ -337,7 +352,7 @@ local function refresh()
       st.exp = hit.exp
       st.dur = hit.dur
       st.matched = hit.name
-      if hit.icon then st.icon = hit.icon end
+      if hit.icon and not slot.fixedIcon then st.icon = hit.icon end
     elseif slot.weaponMatch and hasMH and mhText:find(slot.weaponMatch, 1, true) then
       local rem = (mhExpMs or 0) / 1000
       st.active = rem > 0
@@ -476,13 +491,14 @@ local function showSlotTooltip(self, slot)
     local who = st.matched and st.matched ~= slot.label and (" (" .. st.matched .. ")") or ""
     GameTooltip:AddLine("Active" .. who .. ": " .. rem .. " remaining", 0.35, 1, 0.45)
   else
-    GameTooltip:AddLine("Missing!", 1, 0.35, 0.35)
+    GameTooltip:AddLine(slot.raidOnlyGlow and not inRaid() and "Not active (glows in raid)" or "Missing!", 1, 0.35, 0.35)
   end
   if st.count ~= nil then
+    local what = slot.countCharges and "Charges in bags" or "In bags"
     if st.count > 0 then
-      GameTooltip:AddLine(("In bags: %d (%s)"):format(st.count, st.bestName or slot.label), 1, 1, 1)
+      GameTooltip:AddLine(("%s: %d (%s)"):format(what, st.count, st.bestName or slot.label), 1, 1, 1)
     else
-      GameTooltip:AddLine("In bags: 0", 1, 0.45, 0.45)
+      GameTooltip:AddLine(what .. ": 0", 1, 0.45, 0.45)
     end
   end
   if st.macro and st.macro ~= "" then

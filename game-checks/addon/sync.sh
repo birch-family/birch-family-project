@@ -11,7 +11,7 @@
 # Manual use:  ~/.config/warlocksixty/sync.sh [upload|update|status|board]
 # Log: ~/.config/warlocksixty/sync.log
 set -u
-SYNC_VERSION="3"
+SYNC_VERSION="4"
 CONF="$HOME/.config/warlocksixty"
 SITE="$(cat "$CONF/site" 2>/dev/null || echo https://birch-family.github.io/birch-family-project/game-checks)"
 DB="$(cat "$CONF/db" 2>/dev/null)"
@@ -149,7 +149,7 @@ PY
 )"
   rm -rf "$tmp"
   case "$out" in
-    saved*) log "board: $out for the next login" ;;
+    saved*) touch -r "$f" "$CONF/uploaded" 2>/dev/null || true; log "board: $out for the next login" ;;
     same) ;;
     *) log "board: FAILED ($out)"; return 1 ;;
   esac
@@ -236,6 +236,7 @@ remote_update() {
   before="$(sha256sum "$CONF/sync.sh" 2>/dev/null)"
   log "update: asked for from the checklist page"
   update force
+  board_soon
   ensure_units
   report "${UPDATE_MSG:-Checked for updates.}"
   after="$(sha256sum "$CONF/sync.sh" 2>/dev/null)"

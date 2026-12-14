@@ -283,7 +283,7 @@ test('"Update the Deck now": the Deck acts on a new request once, not on an old 
     assert.equal(code, 0);
     assert.equal(readFileSync(join(d.conf, 'cmd-seen'), 'utf8'), '200');
     const answer = JSON.parse(readFileSync(join(d.dir, 'srv/put-deck.json'), 'utf8'));
-    assert.deepEqual(answer, { at: { '.sv': 'timestamp' }, msg: 'Already up to date: addon 9.9.9.', v: '3' });
+    assert.deepEqual(answer, { at: { '.sv': 'timestamp' }, msg: 'Already up to date: addon 9.9.9.', v: '4' });
     const asked = readFileSync(join(d.conf, 'sync.log'), 'utf8').match(/asked for from the checklist page/g) || [];
     assert.equal(asked.length, 1, 'one press, one update');
   } finally {
