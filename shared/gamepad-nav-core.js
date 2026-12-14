@@ -14,8 +14,17 @@ export function isDualSenseId(id) {
 export function padHasActivity(pad) {
   if (!pad || !pad.connected) return false;
   if (pad.axes) {
-    for (let i = 0; i < Math.min(4, pad.axes.length); i += 1) {
-      if (Math.abs(pad.axes[i] || 0) > 0.28) return true;
+    const isStd = pad.mapping === 'standard';
+    const isDualSense = isDualSenseId(pad.id);
+    const evdevHat = readEvdevDpadAxes(pad, isStd, isDualSense);
+    if (evdevHat.up || evdevHat.down || evdevHat.left || evdevHat.right) return true;
+    // On raw 8-axis Linux evdev pads (xpad / Steam Virtual Gamepad), axis 2 is LT resting at -1;
+    // sticks are axes [0, 1] and [3, 4]. Standard pads use axes [0..3] for both sticks.
+    const stickAxes = !isStd && !isDualSense && pad.axes.length >= 8 && pad.axes.length < 10
+      ? [0, 1, 3, 4]
+      : [0, 1, 2, 3];
+    for (const i of stickAxes) {
+      if (i < pad.axes.length && Math.abs(pad.axes[i] || 0) > 0.28) return true;
     }
   }
   if (pad.buttons) {
@@ -85,9 +94,27 @@ function readHatSwitch(pad) {
 }
 
 /**
+ * Decode Linux evdev D-pad axes (ABS_HAT0X = axis 6, ABS_HAT0Y = axis 7) reported by Firefox on
+ * Linux/SteamOS when an Xbox 360 or Steam Virtual Gamepad falls back to mapping "".
+ */
+function readEvdevDpadAxes(pad, isStd, isDualSense) {
+  if (!pad || isStd || isDualSense || !pad.axes || pad.axes.length < 8 || pad.axes.length >= 10) {
+    return { up: false, down: false, left: false, right: false };
+  }
+  const hx = pad.axes[6] || 0;
+  const hy = pad.axes[7] || 0;
+  return {
+    left: hx <= -0.5,
+    right: hx >= 0.5,
+    up: hy <= -0.5,
+    down: hy >= 0.5,
+  };
+}
+
+/**
  * Normalize a raw Gamepad object into menu-navigation controls.
- * Supports standard mapping (Xbox, PS5 DualSense, Switch Pro, generic USB/BT)
- * and common non-standard raw DualSense mappings.
+ * Supports standard mapping (Xbox, Steam Deck / Steam Virtual Gamepad, PS5 DualSense, Switch Pro,
+ * generic USB/BT), raw Linux evdev Xbox/Steam pads, and raw non-standard DualSense HID mappings.
  */
 export function readMenuPadState(pad, prevStickDir = { x: 0, y: 0 }) {
   if (!pad || !pad.connected) {
@@ -108,12 +135,15 @@ export function readMenuPadState(pad, prevStickDir = { x: 0, y: 0 }) {
   }
 
   const isStd = pad.mapping === 'standard';
+  const isDualSense = isDualSenseId(pad.id);
+  const rawDualSense = !isStd && isDualSense;
   const hat = readHatSwitch(pad);
+  const evdevHat = readEvdevDpadAxes(pad, isStd, isDualSense);
 
-  const dpadUp = readButton(pad, 12) || hat.up;
-  const dpadDown = readButton(pad, 13) || hat.down;
-  const dpadLeft = readButton(pad, 14) || hat.left;
-  const dpadRight = readButton(pad, 15) || hat.right;
+  const dpadUp = readButton(pad, 12) || hat.up || evdevHat.up;
+  const dpadDown = readButton(pad, 13) || hat.down || evdevHat.down;
+  const dpadLeft = readButton(pad, 14) || hat.left || evdevHat.left;
+  const dpadRight = readButton(pad, 15) || hat.right || evdevHat.right;
 
   const axX = (pad.axes && pad.axes[0]) || 0;
   const axY = (pad.axes && pad.axes[1]) || 0;
@@ -146,9 +176,9 @@ export function readMenuPadState(pad, prevStickDir = { x: 0, y: 0 }) {
     }
   }
 
-  const confirm = readButton(pad, isStd ? 0 : 1);
-  const back = readButton(pad, isStd ? 1 : 2);
-  const start = readButton(pad, 9);
+  const confirm = readButton(pad, rawDualSense ? 1 : 0);
+  const back = readButton(pad, rawDualSense ? 2 : 1);
+  const start = readButton(pad, isStd || isDualSense ? 9 : 7);
   const prevShoulder = readButton(pad, 4);
   const nextShoulder = readButton(pad, 5);
 
@@ -160,7 +190,7 @@ export function readMenuPadState(pad, prevStickDir = { x: 0, y: 0 }) {
     connected: true,
     index: pad.index,
     name: pad.id || 'Game Controller',
-    isDualSense: isDualSenseId(pad.id),
+    isDualSense,
     dir,
     stickDir: { x: sx, y: sy },
     confirm,
