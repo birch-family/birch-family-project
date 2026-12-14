@@ -540,6 +540,15 @@ check(byId.soulstone.count.text == "1" and byId.soulstone.attrs.macrotext == "/u
 fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 20765)
 check(not byId.soulstone.glow.shown and byId.soulstone.timer.text == "30m",
   "casting Soulstone starts 30m cooldown countdown and clears glow")
+-- A fresher 30m Soulstone Resurrection buff beats an older 20m-remaining saved ssCast
+WarlockSixtyDB.opt.ssCast = { at = GetServerTime() - 600, dur = 1800, target = "Healer" }
+auras = { { name = "Soulstone Resurrection", dur = 1800, exp = T + 1800 } }
+fire("UNIT_AURA", "player")
+check(byId.soulstone.timer.text == "30m",
+  "a fresher 30m Soulstone buff is not masked down to 20m by an older saved ssCast")
+auras = {}
+WarlockSixtyDB.opt.ssCast = { at = GetServerTime(), dur = 1800, target = "Healer" }
+fire("UNIT_AURA", "player")
 byId.soulstone.scripts.OnEnter(byId.soulstone)
 check(table.concat(GameTooltip.lines, "\n"):find("Soulstone cast on Healer", 1, true),
   "Soulstone tooltip shows who it was cast on and remaining cooldown")
