@@ -2,11 +2,12 @@
 ## Title: |cff8788eeJB|r Warlock Sixty
 ## Notes: JB's own addon. The level 60 checklist in game (click the JB minimap button). Records writ turn-ins, boss kills, raid clears and attunements for the level 60 checklist (syncs on log out or /reload), and casts your picked spells and items when you come back to life. Makes Auctionator shopping lists for checklist items that have one.
 ## Author: Birch family
-## Version: 1.6.5
+## Version: 1.6.6
 ## SavedVariables: WarlockSixtyDB, WarlockSixtyBoard
 ## OptionalDeps: Auctionator
 
 Data.lua
+Board.lua
 Rules.lua
 WarlockSixty.lua
 Shopping.lua

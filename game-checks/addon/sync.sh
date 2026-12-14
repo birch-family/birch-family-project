@@ -11,7 +11,7 @@
 # Manual use:  ~/.config/warlocksixty/sync.sh [upload|update|status|board]
 # Log: ~/.config/warlocksixty/sync.log
 set -u
-SYNC_VERSION="5"
+SYNC_VERSION="6"
 CONF="$HOME/.config/warlocksixty"
 SITE="$(cat "$CONF/site" 2>/dev/null || echo https://birch-family.github.io/birch-family-project/game-checks)"
 DB="$(cat "$CONF/db" 2>/dev/null)"
@@ -19,6 +19,7 @@ KEY="$(cat "$CONF/key" 2>/dev/null)"
 GAME="$(cat "$CONF/game-dir" 2>/dev/null)"
 ROOT="$DB/gamechecks/k/$KEY"
 UPDATE_MSG=""
+UPDATE_CHANGED=0
 BOARD_MSG=""
 
 log() {
@@ -33,6 +34,11 @@ newest_saved() {
 # Is WoW running? (Under Proton its command line names the Windows .exe.)
 wow_running() {
   pgrep -fi 'wow[a-z_-]*\.exe' >/dev/null 2>&1
+}
+
+# Read the addon version actually installed on disk (even before WoW reloads and saves it).
+installed_addon() {
+  sed -n 's/^##[[:space:]]*Version:[[:space:]]*//p' "$GAME/Interface/AddOns/WarlockSixty/WarlockSixty.toc" 2>/dev/null | tr -d '\r' | head -n1
 }
 
 upload() {
@@ -54,21 +60,27 @@ PY
   fi
 }
 
-# Write the page's ticks and tasks into the addon's saved file as WarlockSixtyBoard, which the
-# addon reads at the next login. Only while WoW is closed: WoW rewrites the file when it saves.
+# Write the page's ticks and tasks into AddOns/WarlockSixty/Board.lua immediately (safe even while
+# WoW is running: WoW never overwrites AddOns/ files, so a plain /reload picks them up). When WoW
+# is closed, also update WarlockSixtyBoard in SavedVariables/WarlockSixty.lua as a fallback.
 board() {
-  local f tmp out
+  local f sv_arg board_lua running tmp out
   BOARD_MSG=""
   f="$(newest_saved)"
-  [ -n "$f" ] || { BOARD_MSG="Board: no SavedVariables file yet."; return 0; }
-  if wow_running; then log "board: WoW is running; the page's ticks wait until it closes"; BOARD_MSG="Board: waiting for WoW to close."; return 0; fi
+  running=0
+  if wow_running; then running=1; fi
+  sv_arg=""
+  if [ "$running" -eq 0 ] && [ -n "$f" ]; then sv_arg="$f"; fi
+  board_lua=""
+  if [ -n "$GAME" ]; then board_lua="$GAME/Interface/AddOns/WarlockSixty/Board.lua"; fi
+  if [ -z "$sv_arg" ] && [ -z "$board_lua" ]; then BOARD_MSG="Board: game folder not configured yet."; return 0; fi
   tmp="$(mktemp -d)"
   if ! curl -fsS -m 30 -o "$tmp/checks.json" "$ROOT/checks.json" || ! curl -fsS -m 30 -o "$tmp/custom.json" "$ROOT/custom.json"; then
     log "board: couldn't read the checklist (offline?)"; BOARD_MSG="Board: couldn't reach Firebase."; rm -rf "$tmp"; return 1
   fi
-  out="$(python3 - "$f" "$tmp/checks.json" "$tmp/custom.json" <<'PY'
+  out="$(python3 - "$sv_arg" "$board_lua" "$tmp/checks.json" "$tmp/custom.json" <<'PY'
 import json, os, re, sys, tempfile
-sv, checks_file, custom_file = sys.argv[1:4]
+sv, board_lua, checks_file, custom_file = sys.argv[1:5]
 
 def load(path):
     try:
@@ -133,36 +145,69 @@ def lua(v, ind=""):
     inner = ind + "\t"
     return "{\n" + "".join("%s[%s] = %s,\n" % (inner, lua_str(k), lua(v[k], inner)) for k in sorted(v)) + ind + "}"
 
-block = "WarlockSixtyBoard = " + lua({"checks": checks, "custom": custom}) + "\n"
-text = open(sv, encoding="utf-8", errors="surrogateescape").read()
-# Drop the board WoW saved back (or one written earlier), then add the new one at the end.
-# Anchor `^\}[ \t]*$` so 0-indent WoW Forever SavedVariables (`},` at column 0) aren't truncated.
-rest = re.sub(r"(?ms)^WarlockSixtyBoard = (?:nil|\{.*?^\}[ \t]*$)[ \t]*\r?\n?", "", text)
-new = rest.rstrip("\n") + "\n" + block
-if new == text:
+table_lua = lua({"checks": checks, "custom": custom})
+changed_any = False
+
+if board_lua:
+    addon_src = (
+        "-- Synced checklist ticks and custom tasks from the web app (written by sync.sh).\n"
+        "local _, ns = ...\n"
+        "ns = ns or {}\n"
+        "ns.boardLoaded = true\n"
+        "ns.board = " + table_lua + "\n"
+    )
+    os.makedirs(os.path.dirname(board_lua), exist_ok=True)
+    old_addon = open(board_lua, encoding="utf-8", errors="replace").read() if os.path.exists(board_lua) else ""
+    if addon_src != old_addon:
+        fd, tmp_b = tempfile.mkstemp(dir=os.path.dirname(board_lua), prefix=".Board.")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(addon_src)
+        os.chmod(tmp_b, 0o644)
+        os.replace(tmp_b, board_lua)
+        changed_any = True
+
+if sv and os.path.exists(sv):
+    block = "WarlockSixtyBoard = " + table_lua + "\n"
+    text = open(sv, encoding="utf-8", errors="surrogateescape").read()
+    # Drop the board WoW saved back (or one written earlier), then add the new one at the end.
+    # Anchor `^\}[ \t]*$` so 0-indent WoW Forever SavedVariables (`},` at column 0) aren't truncated.
+    rest = re.sub(r"(?ms)^WarlockSixtyBoard = (?:nil|\{.*?^\}[ \t]*$)[ \t]*\r?\n?", "", text)
+    new = rest.rstrip("\n") + "\n" + block
+    if new != text:
+        fd, tmp_s = tempfile.mkstemp(dir=os.path.dirname(sv), prefix=".WarlockSixty.")
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as fh:
+            fh.write(new)
+        os.chmod(tmp_s, os.stat(sv).st_mode & 0o777)
+        os.replace(tmp_s, sv)
+        changed_any = True
+
+if changed_any:
+    print("saved %d ticks, %d tasks" % (len(checks), len(custom)))
+else:
     print("same (%d ticks, %d tasks)" % (len(checks), len(custom)))
-    sys.exit(0)
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(sv), prefix=".WarlockSixty.")
-with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as fh:
-    fh.write(new)
-os.chmod(tmp, os.stat(sv).st_mode & 0o777)
-os.replace(tmp, sv)
-print("saved %d ticks, %d tasks" % (len(checks), len(custom)))
 PY
 )"
   rm -rf "$tmp"
   case "$out" in
-    saved*) touch -r "$f" "$CONF/uploaded" 2>/dev/null || true; log "board: $out for the next login"; BOARD_MSG="Board: $out." ;;
+    saved*)
+      [ "$running" -eq 0 ] && [ -n "$f" ] && touch -r "$f" "$CONF/uploaded" 2>/dev/null || true
+      log "board: $out"
+      if [ "$running" -eq 1 ]; then
+        BOARD_MSG="Board: $out (/reload in WoW)."
+      else
+        BOARD_MSG="Board: $out."
+      fi
+      ;;
     same*) BOARD_MSG="Board: up to date ($out)." ;;
     *) log "board: FAILED ($out)"; BOARD_MSG="Board: failed ($out)."; return 1 ;;
   esac
 }
 
-# After a save: write the board now if WoW has closed; otherwise check every 3 seconds for up to
-# 5 minutes (a quit), in the background so uploads aren't held up.
+# Sync Board.lua immediately (even while WoW is running), and if WoW is open also update
+# SavedVariables once WoW exits so older sessions pick it up too.
 board_soon() {
-  if ! wow_running; then board; return; fi
-  BOARD_MSG="Board: waiting for WoW to close (quit WoW, then relaunch)."
+  board || true
+  if ! wow_running; then return 0; fi
   command -v systemd-run >/dev/null 2>&1 || return 0
   systemctl --user stop warlocksixty-board.service >/dev/null 2>&1 || true
   systemd-run --user --quiet --collect --unit=warlocksixty-board "$CONF/sync.sh" board-wait >/dev/null 2>&1 || true
@@ -180,10 +225,12 @@ board_wait() {
 # Sets UPDATE_MSG to a one-line result for the checklist page.
 update() {
   local force="${1:-}" stamp="$CONF/update-checked" tmp addon
+  UPDATE_MSG=""
+  UPDATE_CHANGED=0
   if [ -z "$force" ] && [ -f "$stamp" ] && [ -n "$(find "$stamp" -mmin -300 2>/dev/null)" ]; then return 0; fi
   touch "$stamp"
   tmp="$(mktemp -d)"
-  if ! curl -fsS -m 30 -o "$tmp/version.json" "$SITE/addon/version.json"; then
+  if ! curl -fsS -m 30 -H "Cache-Control: no-cache" -o "$tmp/version.json" "$SITE/addon/version.json?t=$(date +%s)"; then
     log "update: couldn't reach $SITE"; UPDATE_MSG="Couldn't reach the Birch hub. Is the Deck online?"; rm -rf "$tmp"; return 1
   fi
   addon="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["addon"])' "$tmp/version.json" 2>/dev/null)"
@@ -193,6 +240,9 @@ manifest, game, conf = sys.argv[1:4]
 for f in json.load(open(manifest))["files"]:
     if f["to"] == "addon":
         dest = os.path.join(game, "Interface", "AddOns", f["path"].split("addon/", 1)[1])
+        # Board.lua is written live by sync.sh; only install the starter stub if missing.
+        if f["path"].endswith("/Board.lua") and os.path.exists(dest):
+            continue
     elif f["to"] == "sync":
         dest = os.path.join(conf, "sync.sh")
     else:
@@ -217,6 +267,7 @@ PY
     changed=$((changed + 1))
     log "update: installed $path"
   done < "$tmp/plan"
+  UPDATE_CHANGED="$changed"
   if [ "$changed" -gt 0 ]; then
     log "update: $changed file(s) updated to addon $addon"
     UPDATE_MSG="Installed addon $addon ($changed file$([ "$changed" -gt 1 ] && echo s)). Restart WoW if it's running."
@@ -227,12 +278,32 @@ PY
   return 0
 }
 
-# Tell the checklist page how an "Update the Deck now" went.
+# Tell the checklist page how an "Update the Deck now" (or installed addon version) went.
 report() {
-  python3 - "$1" "$SYNC_VERSION" <<'PY' | curl -fsS -m 30 -X PUT --data-binary @- "$ROOT/deck.json" >/dev/null || log "report: couldn't reach the checklist"
+  if python3 - "$1" "$SYNC_VERSION" <<'PY' | curl -fsS -m 30 -X PUT --data-binary @- "$ROOT/deck.json" >/dev/null
 import json, sys
 print(json.dumps({"at": {".sv": "timestamp"}, "msg": sys.argv[1][:200], "v": sys.argv[2]}))
 PY
+  then
+    local inst
+    inst="$(installed_addon)"
+    if [ -n "$inst" ]; then printf '%s\n' "$inst" > "$CONF/reported-addon"; fi
+  else
+    log "report: couldn't reach the checklist"
+    return 1
+  fi
+}
+
+# Report the on-disk TOC version whenever it changes (e.g. after a background or Konsole update),
+# so the checklist page doesn't stay stuck on the unloading /reload session's old SavedVariables.
+report_installed_if_changed() {
+  local inst prev
+  inst="$(installed_addon)"
+  [ -n "$inst" ] || return 0
+  prev="$(cat "$CONF/reported-addon" 2>/dev/null || true)"
+  if [ "$inst" != "$prev" ]; then
+    report "Deck addon $inst is installed." || true
+  fi
 }
 
 remote_update() {
@@ -257,6 +328,8 @@ remote_update() {
 # trouble; systemd starts it again 2 minutes later.
 listen() {
   [ -n "$KEY" ] && [ -n "$DB" ] || { log "listen: not set up"; sleep 600; return 1; }
+  # Populate Board.lua right away on listener start (e.g. immediately after upgrading from sync v5).
+  [ -n "$GAME" ] && [ -d "$GAME/Interface/AddOns/WarlockSixty" ] && board >/dev/null 2>&1 || true
   python3 - "$ROOT/cmd.json" "$CONF/cmd-seen" "$CONF/sync.sh" <<'PY'
 import json, subprocess, sys, urllib.request
 url, seen_file, script = sys.argv[1:4]
@@ -331,13 +404,13 @@ status() {
 }
 
 case "${1:-auto}" in
-  upload) upload ;;
-  update) update force; ensure_units; [ -n "$UPDATE_MSG" ] && echo "$UPDATE_MSG" ;;
+  upload) upload; report_installed_if_changed ;;
+  update) update force; ensure_units; [ -n "$UPDATE_MSG" ] && { echo "$UPDATE_MSG"; report "$UPDATE_MSG" || true; } ;;
   status) status ;;
   board) board ;;
   board-wait) board_wait ;;
   remote-update) remote_update ;;
   listen) listen ;;
-  auto) sleep 3; upload; board_soon; update; ensure_units ;;
+  auto) sleep 3; upload; board_soon; update; ensure_units; if [ "$UPDATE_CHANGED" -gt 0 ]; then report "$UPDATE_MSG"; else report_installed_if_changed; fi ;;
   *) echo "usage: $0 [upload|update|status|board]"; exit 2 ;;
 esac

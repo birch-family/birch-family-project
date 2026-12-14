@@ -186,12 +186,65 @@ export function readGame(db) {
   return { name: String(key).split(' - ')[0], updated: Number(c.updated) || 0, ev, log, diag: (db && db.diag) || {}, checks };
 }
 
+/** Compare two dotted numeric versions ("1.6.4" vs "1.6.10"). Returns -1, 0, 1, or null if invalid. */
+export function compareSemver(a, b) {
+  const parse = (s) => {
+    const m = /^v?(\d+)\.(\d+)(?:\.(\d+))?$/.exec(String(s || '').trim());
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3] || 0)] : null;
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  if (!pa || !pb) return null;
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+  }
+  return 0;
+}
+
+/** Extract the addon version the Deck's sync script confirmed is installed on disk, or ''. */
+export function deckReportedAddon(deckAnswer) {
+  const msg = deckAnswer && typeof deckAnswer.msg === 'string' ? deckAnswer.msg : '';
+  const m = /(?:Installed addon|Already up to date:\s*addon|Deck addon)\s+v?(\d+\.\d+(?:\.\d+)?)/i.exec(msg);
+  return m ? m[1] : '';
+}
+
+/**
+ * Determine the Steam Deck's real installed addon version by combining:
+ *  - `deckAnswer` (written by sync.sh right when files are installed/verified on disk), and
+ *  - `game.diag.addon` (written by WoW when it saves SavedVariables on /reload or logout —
+ *    which during a /reload still holds the unloading session's previous version).
+ */
+export function deckVersionState({ latest, game, deckAnswer } = {}) {
+  const pub = latest ? String(latest).replace(/^v/i, '').trim() : '';
+  const savedAddon = game && game.diag && game.diag.addon ? String(game.diag.addon).replace(/^v/i, '').trim() : '';
+  const diskAddon = deckReportedAddon(deckAnswer);
+  let installed = '';
+  if (diskAddon && savedAddon) {
+    const cmp = compareSemver(diskAddon, savedAddon);
+    installed = (cmp === null || cmp >= 0) ? diskAddon : savedAddon;
+  } else {
+    installed = diskAddon || savedAddon;
+  }
+  const cmpLatest = pub && installed ? compareSemver(installed, pub) : null;
+  const needsUpdate = cmpLatest !== null ? cmpLatest < 0 : Boolean(pub && installed && installed !== pub);
+  const upToDate = cmpLatest !== null ? cmpLatest >= 0 : Boolean(pub && installed && installed === pub);
+  const cmpSaved = installed && savedAddon ? compareSemver(savedAddon, installed) : null;
+  const reloadPending = Boolean(upToDate && savedAddon && cmpSaved !== null && cmpSaved < 0);
+  return { latest: pub, installed, diskAddon, savedAddon, needsUpdate, upToDate, reloadPending };
+}
+
 /** Plain-text diagnostics to paste into a chat when something stops ticking. */
-export function diagnosticsText({ game, upload, latest, now }) {
+export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
   const d = (game && game.diag) || {};
+  const dv = deckVersionState({ latest, game, deckAnswer });
+  const addonLine = dv.installed
+    ? (dv.savedAddon && dv.savedAddon !== dv.installed
+      ? `${dv.installed} (last WoW save: ${dv.savedAddon})`
+      : dv.installed)
+    : 'unknown';
   const lines = [
     `Checklist build: addon ${latest || '?'} published`,
-    `Addon on Steam Deck: ${d.addon || 'unknown'}`,
+    `Addon on Steam Deck: ${addonLine}`,
     `Game build: ${d.build || '?'} (interface ${d.iface || '?'}, addon TOC ${d.toc || '?'})`,
     `Addon features: ${d.features || 'unknown'}`,
     `Gamepad mode: ${{ 1: 'on', 0: 'off' }[d.gamepad] || 'unknown'}`,

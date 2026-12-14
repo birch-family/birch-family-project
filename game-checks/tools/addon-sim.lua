@@ -352,9 +352,16 @@ local chat = {}
 local realChat = DEFAULT_CHAT_FRAME.AddMessage
 DEFAULT_CHAT_FRAME.AddMessage = function(self, m) chat[#chat + 1] = m; realChat(self, m) end
 local cl = ns.checklist
+check(ns.boardLoaded == true, "Board.lua loads from the .toc so live-synced tasks work on /reload")
 check(cl.ui().win == nil, "the checklist window isn't built until it's first opened")
+-- Also verify Board.lua (ns.board) wins even when SavedVariables WarlockSixtyBoard is empty.
+local savedBoardVar = WarlockSixtyBoard
+WarlockSixtyBoard = { checks = {}, custom = {} }
+ns.board = savedBoardVar
 jb.minimap:Click() -- a left-click
 local ui = cl.ui()
+WarlockSixtyBoard = savedBoardVar
+ns.board = nil
 check(ui.win and ui.win.shown and not jb.panel.shown, "clicking JB opens the checklist")
 local rows = ui.rows
 local n = 0
