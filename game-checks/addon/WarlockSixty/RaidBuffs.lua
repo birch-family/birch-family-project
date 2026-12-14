@@ -8,7 +8,7 @@
 --   6. Wizard Oil                  (bag count, click to apply to main hand, countdown + glow)
 --   7. Food (Well Fed)             (bag count, click to eat, countdown + glow)
 --   8. Soulstone                   (tracks cast/target + 30m cooldown; click to use or create)
---   9. Raid group buffs (X/Y)      (green/yellow/red summary; hover to see which buffs are missing)
+--   9. Raid group buffs (X/Y)      (green/yellow/red summary; hover for missing list, click to post to /p & /ra)
 --
 -- Clickable boxes use Blizzard's SecureActionButtonTemplate so clicking never taints the UI.
 -- Secure macro attributes only update out of combat; timers, counts and glows update anytime.
@@ -104,14 +104,38 @@ local SOULSTONE_SPELLS = {
 }
 local SOULSTONE_CD = 1800 -- 30-minute Soulstone cooldown
 
--- Universal Horde / Forever caster raid buffs, matching single-target, group-wide and variant names.
+-- Universal Horde / Forever caster raid buffs, matching single-target, group-wide and variant names + spell IDs.
 local RAID_BUFFS = {
-  { name = "Arcane Intellect",    match = { "arcane intellect", "arcane brilliance", "dalaran intellect", "dalaran brilliance" } },
-  { name = "Power Word: Fortitude", match = { "power word: fortitude", "prayer of fortitude", "fortitude" } },
-  { name = "Mark of the Wild",    match = { "mark of the wild", "gift of the wild" } },
-  { name = "Divine Spirit",       match = { "divine spirit", "prayer of spirit" } },
-  { name = "Blessing of Kings",   match = { "blessing of kings", "greater blessing of kings" } },
-  { name = "Blessing of Wisdom",  match = { "blessing of wisdom", "greater blessing of wisdom", "blessing of salvation", "greater blessing of salvation" } },
+  {
+    name = "Arcane Intellect",
+    match = { "arcane intellect", "arcane brilliance", "dalaran intellect", "dalaran brilliance" },
+    spellIDs = { 1459, 1460, 1461, 10156, 10157, 23028, 27126, 27127, 42995, 43002, 61024, 61316 },
+  },
+  {
+    name = "Power Word: Fortitude",
+    match = { "power word: fortitude", "prayer of fortitude", "fortitude" },
+    spellIDs = { 1243, 1244, 1245, 2791, 10937, 10938, 21562, 21564, 25389, 25392, 48161, 48162 },
+  },
+  {
+    name = "Mark of the Wild",
+    match = { "mark of the wild", "gift of the wild" },
+    spellIDs = { 1126, 5232, 6756, 5234, 8907, 9884, 9885, 21849, 21850, 26990, 26991, 48469, 48470 },
+  },
+  {
+    name = "Divine Spirit",
+    match = { "divine spirit", "prayer of spirit" },
+    spellIDs = { 14752, 14818, 14819, 27841, 27681, 25312, 32999, 48073, 48074 },
+  },
+  {
+    name = "Blessing of Kings",
+    match = { "blessing of kings", "greater blessing of kings" },
+    spellIDs = { 20217, 25898 },
+  },
+  {
+    name = "Blessing of Wisdom",
+    match = { "blessing of wisdom", "greater blessing of wisdom", "blessing of salvation", "greater blessing of salvation" },
+    spellIDs = { 19742, 19850, 19852, 19853, 19854, 25290, 25894, 25918, 1038, 25895, 27142, 27143, 48936, 48938 },
+  },
 }
 
 local bar, raidBtn
@@ -135,6 +159,20 @@ end
 -- ---------- game API helpers (classic + newer clients) ----------
 local function inRaid()
   return (IsInRaid and IsInRaid()) and true or false
+end
+
+local function inGroup()
+  if IsInGroup and IsInGroup() then return true end
+  if GetNumGroupMembers and (GetNumGroupMembers() or 0) > 1 then return true end
+  if GetNumPartyMembers and (GetNumPartyMembers() or 0) > 0 then return true end
+  return false
+end
+
+local function sendChat(msg, channel)
+  local fn = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+  if not fn then return false end
+  local ok = pcall(fn, msg, channel)
+  return ok
 end
 
 local function itemCount(key, includeCharges)
@@ -205,17 +243,17 @@ local function readUnitAuras(unit)
       if not ok then hadSecret = true; break end
       if not a then break end
       local name, lower = safeStr(a.name)
-      if name then
+      local sid = safeNum(a.spellId)
+      if name or sid > 0 then
         out[#out + 1] = {
-          name = name, lower = lower,
+          name = name or "", lower = lower or "",
           icon = (not isSecret(a.icon)) and a.icon or nil,
           dur = safeNum(a.duration),
           exp = safeNum(a.expirationTime),
-          spellId = safeNum(a.spellId),
+          spellId = sid,
         }
-      else
-        hadSecret = true
       end
+      if not name then hadSecret = true end
     end
   elseif UnitBuff then
     for i = 1, 60 do
@@ -223,17 +261,17 @@ local function readUnitAuras(unit)
       if not ok then hadSecret = true; break end
       if rawName == nil then break end
       local name, lower = safeStr(rawName)
-      if name then
+      local sid = safeNum(rawSpellId)
+      if name or sid > 0 then
         out[#out + 1] = {
-          name = name, lower = lower,
+          name = name or "", lower = lower or "",
           icon = (not isSecret(rawIcon)) and rawIcon or nil,
           dur = safeNum(rawDur),
           exp = safeNum(rawExp),
-          spellId = safeNum(rawSpellId),
+          spellId = sid,
         }
-      else
-        hadSecret = true
       end
+      if not name then hadSecret = true end
     end
   end
   return out, hadSecret
@@ -511,11 +549,11 @@ local function refresh()
       local hit = findAura(auras, slot.auras, slot.spellIDs)
       if hit then
         st.active = true
-        st.exp = hit.exp
-        st.dur = hit.dur
-        st.matched = hit.name ~= "" and hit.name or slot.label
+        st.exp = (hit.exp and hit.exp > 0) and hit.exp or (prevExp > now and prevExp or 0)
+        st.dur = (hit.dur and hit.dur > 0) and hit.dur or (prevExp > now and prevDur or 0)
+        st.matched = hit.name ~= "" and hit.name or prevMatched or slot.label
         if hit.icon and not slot.fixedIcon then st.icon = hit.icon end
-      elseif (inCombat or hadSecret) and wasActive and prevExp > now and slot.auras then
+      elseif (inCombat or hadSecret) and wasActive and (prevExp == 0 or prevExp > now) and slot.auras then
         -- Prevent combat secret/partial aura scans from flickering an active long buff to missing.
         st.active = true
         st.exp = prevExp
@@ -571,18 +609,37 @@ local function refresh()
     end
   end
 
-  -- Raid group buffs summary (flexible alias matching)
+  -- Raid group buffs summary (flexible alias + spell ID matching, combat/secret-aura protected)
   local have = 0
   local list = {}
   for i, rb in ipairs(RAID_BUFFS) do
-    local hit = findAura(auras, rb.match)
-    if hit then have = have + 1 end
-    list[i] = {
-      name = rb.name,
-      have = hit ~= nil,
-      matched = hit and hit.name or nil,
-      exp = hit and hit.exp or 0,
-    }
+    local prev = raidState.list[i]
+    local hit = findAura(auras, rb.match, rb.spellIDs)
+    if hit then
+      have = have + 1
+      list[i] = {
+        name = rb.name,
+        have = true,
+        matched = (hit.name ~= "" and hit.name) or (prev and prev.matched) or rb.name,
+        exp = (hit.exp and hit.exp > 0) and hit.exp or (prev and prev.exp or 0),
+      }
+    elseif (inCombat or hadSecret) and prev and prev.have and (prev.exp == 0 or prev.exp > now) then
+      -- Prevent combat secret/partial aura scans from flickering X/6 raid buffs down to 0/6.
+      have = have + 1
+      list[i] = {
+        name = rb.name,
+        have = true,
+        matched = prev.matched,
+        exp = prev.exp,
+      }
+    else
+      list[i] = {
+        name = rb.name,
+        have = false,
+        matched = nil,
+        exp = 0,
+      }
+    end
   end
   raidState.have = have
   raidState.total = #RAID_BUFFS
@@ -689,6 +746,30 @@ local function showSlotTooltip(self, slot)
   GameTooltip:Show()
 end
 
+local lastAnnounce = 0
+local function announceMissingRaidBuffs()
+  local missing = {}
+  for _, entry in ipairs(raidState.list) do
+    if not entry.have then missing[#missing + 1] = entry.name end
+  end
+  if #missing == 0 then
+    say(("All %d/%d raid buffs are active!"):format(raidState.have, raidState.total))
+    return
+  end
+  local now = (GetTime and GetTime()) or 0
+  if lastAnnounce > 0 and (now - lastAnnounce) < 3 then return end
+  lastAnnounce = now
+  local msg = "Missing buffs: " .. table.concat(missing, ", ")
+  if inRaid() then
+    sendChat(msg, "PARTY")
+    sendChat(msg, "RAID")
+  elseif inGroup() then
+    sendChat(msg, "PARTY")
+  else
+    say(msg .. " (not in a party or raid)")
+  end
+end
+
 local function showRaidTooltip(self)
   local now = (GetTime and GetTime()) or 0
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -701,6 +782,11 @@ local function showRaidTooltip(self)
     else
       GameTooltip:AddLine("  - " .. entry.name .. " (missing)", 1, 0.38, 0.38)
     end
+  end
+  if raidState.have < raidState.total then
+    GameTooltip:AddLine("Click to post missing buffs to /p & /ra", 0.7, 0.9, 1)
+  else
+    GameTooltip:AddLine("All raid buffs active!", 0.35, 1, 0.45)
   end
   GameTooltip:AddLine("Right-drag bar to move · /w60 buffs to hide", 0.65, 0.65, 0.65)
   GameTooltip:Show()
@@ -797,12 +883,14 @@ local function build()
     buttons[i] = b
   end
 
-  -- Final box: Raid group buffs summary (X/Y, green/yellow/red, hover to expand missing list).
+  -- Final box: Raid group buffs summary (X/Y, green/yellow/red, hover to expand missing list, click to post to /p & /ra).
   local ry = -(PAD + HEAD + #SLOTS * (SIZE + GAP))
-  raidBtn = CreateFrame("Frame", "JBRaidBuffsGroupBox", bar)
+  raidBtn = CreateFrame("Button", "JBRaidBuffsGroupBox", bar)
   raidBtn:SetSize(SIZE, SIZE)
   raidBtn:SetPoint("TOPLEFT", PAD, ry)
   raidBtn:EnableMouse(true)
+  raidBtn:RegisterForClicks("LeftButtonUp")
+  raidBtn:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
   attachDrag(raidBtn)
 
   raidBtn.bg = raidBtn:CreateTexture(nil, "BACKGROUND")
@@ -821,6 +909,7 @@ local function build()
   raidBtn.value:SetPoint("CENTER", 0, -4)
   raidBtn.value:SetText("0/" .. #RAID_BUFFS)
 
+  raidBtn:SetScript("OnClick", announceMissingRaidBuffs)
   raidBtn:SetScript("OnEnter", showRaidTooltip)
   raidBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 

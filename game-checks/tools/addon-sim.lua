@@ -97,7 +97,12 @@ function GetItemCooldown(id)
   return 0, 0, 1
 end
 local inRaidFlag = false
+local inGroupFlag = false
 function IsInRaid() return inRaidFlag end
+function IsInGroup() return inRaidFlag or inGroupFlag end
+function GetNumGroupMembers() return inRaidFlag and 40 or (inGroupFlag and 5 or 0) end
+local sentChat = {}
+function SendChatMessage(msg, channel) sentChat[#sentChat + 1] = { msg = msg, channel = channel } end
 local targetingFlag = false
 function SpellIsTargeting() return targetingFlag end
 CharacterFrame = widget("CharacterFrame")
@@ -531,12 +536,54 @@ local tipText = table.concat(GameTooltip.lines, "\n")
 check(tipText:find("Arcane Brilliance", 1, true) and tipText:find("Divine Spirit (missing)", 1, true) and tipText:find("Blessing of Wisdom (missing)", 1, true),
   "hovering the raid buffs box expands present variant names and missing buffs")
 
--- 6/6 raid buffs -> green
+-- clicking raid X/6 box posts missing buffs: /p in a party, /p + /ra in a raid, debounced
+sentChat = {}
+inGroupFlag = true
+rbUi.raidBtn:Click()
+check(#sentChat == 1 and sentChat[1].channel == "PARTY" and sentChat[1].msg == "Missing buffs: Divine Spirit, Blessing of Wisdom",
+  "clicking the raid buffs box in a party posts missing buffs to /p")
+rbUi.raidBtn:Click()
+check(#sentChat == 1, "rapid double-click on the raid buffs box is debounced")
+T = T + 4
+inRaidFlag = true
+rbUi.raidBtn:Click()
+check(#sentChat == 3 and sentChat[2].channel == "PARTY" and sentChat[3].channel == "RAID" and sentChat[3].msg == "Missing buffs: Divine Spirit, Blessing of Wisdom",
+  "clicking the raid buffs box in a raid posts missing buffs to both /p and /ra")
+inRaidFlag = false
+inGroupFlag = false
+
+-- combat partial/empty aura scan AND out-of-combat secret-aura scan must NOT flash 4/6 yellow down to 0/6 red
+state.combat = true
+inRaidFlag = true
+local savedAuras4 = auras
+auras = {}
+fire("UNIT_AURA", "player")
+check(rbUi.raidBtn.value.text == "4/6" and rbUi.raidBtn.value.textColor[1] > 0.8 and rbUi.raidBtn.value.textColor[2] > 0.7,
+  "4/6 raid buffs stays yellow (does not flash to 0/6 red) when a combat aura scan drops auras")
+state.combat = false
+issecretvalue = function(v) return v == "__secret__" end
+auras = { { name = "__secret__", dur = 0, exp = 0, spellId = 0 } }
+fire("UNIT_AURA", "player")
+check(rbUi.raidBtn.value.text == "4/6" and rbUi.raidBtn.value.textColor[1] > 0.8 and rbUi.raidBtn.value.textColor[2] > 0.7,
+  "4/6 raid buffs stays yellow even out of combat when WoW returns secret aura values")
+issecretvalue = nil
+auras = savedAuras4
+inRaidFlag = false
+fire("UNIT_AURA", "player")
+
+-- 6/6 raid buffs -> green, clicking does not spam chat
 auras[#auras + 1] = { name = "Prayer of Spirit", dur = 3600, exp = T + 2500 }
 auras[#auras + 1] = { name = "Greater Blessing of Wisdom", dur = 1800, exp = T + 1500 }
 fire("UNIT_AURA", "player")
 check(rbUi.raidBtn.value.text == "6/6" and rbUi.raidBtn.value.textColor[2] > 0.8 and rbUi.raidBtn.value.textColor[1] < 0.5,
   "6/6 raid buffs turns green")
+T = T + 4
+sentChat = {}
+inRaidFlag = true
+rbUi.raidBtn:Click()
+check(#sentChat == 0 and chat[#chat]:find("All 6/6 raid buffs are active", 1, true),
+  "clicking the raid buffs box at 6/6 prints locally instead of spamming chat")
+inRaidFlag = false
 
 -- combat safety + partial/secret combat aura stability + /w60 buffs toggle
 state.combat = true
@@ -544,8 +591,8 @@ inRaidFlag = true
 local savedAuras = auras
 auras = {} -- simulate partial/restricted combat aura read
 fire("UNIT_AURA", "player")
-check(not byId.flask.glow.shown and byId.flask.timer.text == "1h45",
-  "active Flask does not flicker to glowing if a combat aura scan drops it")
+check(not byId.flask.glow.shown and byId.flask.timer.text == "1h44" and rbUi.raidBtn.value.text == "6/6",
+  "active Flask and 6/6 raid summary do not flicker if a combat aura scan drops them")
 auras = savedAuras
 inRaidFlag = false
 SlashCmdList.WARLOCKSIXTY("buffs")
