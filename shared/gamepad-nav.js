@@ -76,6 +76,7 @@ export function createGamepadMenuNav(options = {}) {
   let wasMenuActive = false;
   let rafId = null;
   let destroyed = false;
+  let paused = false;
   let lastFocusCheck = 0;
 
   // The Gamepad API has no button events, so buttons have to be read every frame, but only
@@ -255,7 +256,7 @@ export function createGamepadMenuNav(options = {}) {
    * Safe to call manually inside an existing requestAnimationFrame loop when autoPoll is false.
    */
   function step(nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()) {
-    if (destroyed) return null;
+    if (destroyed || paused) return null;
     if (!padCount) {
       if (connectedInfo) {
         setConnected(null);
@@ -392,22 +393,39 @@ export function createGamepadMenuNav(options = {}) {
     }
   }
 
+  function handlePageHide() {
+    paused = true;
+    if (rafId !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  function handlePageShow(e) {
+    if (destroyed || (!paused && !(e && e.persisted))) return;
+    paused = false;
+    padCount = countPads();
+    if (padCount) startLoop();
+  }
+
   if (typeof window !== 'undefined') {
     window.addEventListener('pointerdown', handlePointerDown, { passive: true });
     window.addEventListener('gamepadconnected', handleGamepadConnected);
     window.addEventListener('gamepaddisconnected', handleGamepadDisconnected);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
   }
 
   function loop(now) {
     rafId = null;
-    if (destroyed) return;
+    if (destroyed || paused) return;
     step(now);
     // sleep once the last controller is gone (step has already cleared the focus ring)
-    if (padCount) rafId = window.requestAnimationFrame(loop);
+    if (padCount && !paused) rafId = window.requestAnimationFrame(loop);
   }
 
   function startLoop() {
-    if (!autoPoll || destroyed || rafId !== null) return;
+    if (!autoPoll || destroyed || paused || rafId !== null) return;
     if (typeof window === 'undefined' || !window.requestAnimationFrame) return;
     rafId = window.requestAnimationFrame(loop);
   }
@@ -416,6 +434,7 @@ export function createGamepadMenuNav(options = {}) {
 
   function destroy() {
     destroyed = true;
+    paused = true;
     if (rafId !== null && typeof window !== 'undefined') {
       window.cancelAnimationFrame(rafId);
       rafId = null;
@@ -425,6 +444,8 @@ export function createGamepadMenuNav(options = {}) {
       window.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('gamepadconnected', handleGamepadConnected);
       window.removeEventListener('gamepaddisconnected', handleGamepadDisconnected);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
     }
   }
 

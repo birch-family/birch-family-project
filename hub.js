@@ -6,7 +6,7 @@ applyVersionPills();
 
 const padBadge = document.getElementById('hubPadBadge');
 
-createGamepadMenuNav({
+const nav = createGamepadMenuNav({
   getItems: () => Array.from(document.querySelectorAll('main .card-link, #refreshBtn')),
   getInitialItem: (items) => items.find((el) => el.classList.contains('card-link')) || items[0] || null,
   wrapRow: true,
@@ -22,6 +22,11 @@ createGamepadMenuNav({
     }
   },
 });
+
+document.querySelectorAll('main .card-link').forEach((link) => {
+  link.addEventListener('click', () => nav.destroy());
+});
+window.addEventListener('beforeunload', () => nav.destroy());
 
 // ---------------------------------------------------------------- refresh (Home Screen app)
 // Opened from the Home Screen, the hub has no reload button and iOS may keep showing an old copy.
