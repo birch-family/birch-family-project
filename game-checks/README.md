@@ -128,8 +128,10 @@ Nothing polls. The addon and the sync script only do work when something happens
 
 The page header shows two pills:
 - **Hub vX.Y.Z** is the Birch hub's shared version (`shared/version.js`), the same on every app.
-  It bumps on every user-facing merge via `node scripts/bump-version.mjs` (patch for fixes/tweaks,
-  minor for new features) so you can tell from the pill when the browser has the latest build.
+  It bumps on every user-facing merge via `node scripts/bump-version.mjs` (defaulting to patch
+  `+0.0.1`, reserving minor `+0.1.0` for significant new features) so you can tell from the pill
+  when the browser has the latest build. Tap **↻ Refresh** (or pull to refresh on touch screens) to
+  force-reload past the browser cache in Steam Deck Gaming Mode or Home Screen mode.
 - **Deck addon vX.Y.Z** is the newest addon published here (`addon/version.json`). It's the number
   the JB minimap button should show in game:
   - it gets a ✓ and turns green once the Deck reports that same version;
