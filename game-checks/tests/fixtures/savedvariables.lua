@@ -159,7 +159,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.7.2",
+		["addon"] = "1.7.3",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -173,10 +173,12 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.7.2",
+		["errsFor"] = "1.7.3",
 		["features"] = "checklist on, revive on (2 picks)",
 		["gamepad"] = "1",
 		["iface"] = 16001,
+		["profUI"] = "ProfessionsFrame: Thorium Grenade (2 mats, anchor=region)",
+		["profit"] = "T=0 E=0 auc=missing",
 		["spellbook"] = "GetSpellTabInfo: 2 spells",
 		["toc"] = 16001,
 	},

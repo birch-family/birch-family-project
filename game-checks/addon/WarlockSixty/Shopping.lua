@@ -64,13 +64,13 @@ local function makeAll(isDone)
 end
 
 -- ---------- embedded "AH list" button inside the profession window (below Auctionator's Profit: line) ----------
-local tsBtn, craftBtn
-local hookedTS, hookedCraft = false, false
-local pendingTS, pendingCraft = false, false
+local tsBtn, craftBtn, profBtn
+local hookedTS, hookedCraft, hookedProf = false, false, false
+local pendingTS, pendingCraft, pendingProf = false, false, false
 
 -- Find Auctionator's "Profit: ..." FontString (or CraftingInfo container) inside a profession frame.
 local function findProfitAnchor(root, depth)
-  if not root or (depth or 0) > 3 then return nil end
+  if not root or (depth or 0) > 4 then return nil end
   if root.GetRegions then
     local ok, regions = pcall(function() return { root:GetRegions() } end)
     if ok and regions then
@@ -88,7 +88,7 @@ local function findProfitAnchor(root, depth)
     local ok, children = pcall(function() return { root:GetChildren() } end)
     if ok and children then
       for _, child in ipairs(children) do
-        if child and child ~= tsBtn and child ~= craftBtn and (not child.IsShown or child:IsShown()) then
+        if child and child ~= tsBtn and child ~= craftBtn and child ~= profBtn and (not child.IsShown or child:IsShown()) then
           local hit = findProfitAnchor(child, (depth or 0) + 1)
           if hit then return hit end
           if child.GetName then
@@ -118,6 +118,99 @@ local function isDescendantOf(obj, ancestor)
     cur = p
   end
   return false
+end
+
+local function itemName(id)
+  if not id then return nil end
+  if C_Item and C_Item.GetItemNameByID then
+    local ok, n = pcall(C_Item.GetItemNameByID, id)
+    if ok and type(n) == "string" and n ~= "" then return n end
+  end
+  local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  if get then
+    local ok, n = pcall(get, id)
+    if ok and type(n) == "string" and n ~= "" then return n end
+  end
+  if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+  return nil
+end
+
+local function isBasicSlot(slot)
+  if type(slot) ~= "table" then return false end
+  if slot.required == false then return false end
+  if slot.reagentType ~= nil then
+    local basic = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
+    if basic ~= nil then
+      if slot.reagentType ~= basic then return false end
+    elseif slot.reagentType ~= 1 then
+      return false
+    end
+  end
+  return true
+end
+
+local function readModernRecipeById(recipeID, fallbackName)
+  if not recipeID or not C_TradeSkillUI then return nil end
+  local rName = fallbackName
+  local terms, lines, seen = {}, {}, {}
+  local function addMat(mName, qty)
+    if type(mName) ~= "string" or mName == "" then return end
+    local q = math.max(1, tonumber(qty) or 1)
+    lines[#lines + 1] = mName .. " x" .. q
+    if not seen[mName] then
+      seen[mName] = true
+      terms[#terms + 1] = mName
+    end
+  end
+  if C_TradeSkillUI.GetRecipeSchematic then
+    local okS, schem = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
+    if okS and type(schem) == "table" then
+      if type(schem.name) == "string" and schem.name ~= "" then rName = schem.name end
+      if type(schem.reagentSlotSchematics) == "table" then
+        for _, slot in ipairs(schem.reagentSlotSchematics) do
+          if isBasicSlot(slot) and type(slot.reagents) == "table" then
+            local mid
+            for _, rg in ipairs(slot.reagents) do
+              if type(rg) == "table" and tonumber(rg.itemID) then mid = tonumber(rg.itemID); break end
+            end
+            local mName = (mid and itemName(mid)) or (slot.slotInfo and slot.slotInfo.slotText)
+            addMat(mName, slot.quantityRequired)
+          end
+        end
+      end
+    end
+  end
+  if #terms == 0 and C_TradeSkillUI.GetRecipeNumReagents and C_TradeSkillUI.GetRecipeReagentInfo then
+    local okN, num = pcall(C_TradeSkillUI.GetRecipeNumReagents, recipeID)
+    if okN and type(num) == "number" and num > 0 then
+      for r = 1, num do
+        local okR, mName, _, mQty = pcall(C_TradeSkillUI.GetRecipeReagentInfo, recipeID, r)
+        if okR then addMat(mName, mQty) end
+      end
+    end
+  end
+  if #terms == 0 then return nil end
+  if (not rName or rName == "") and C_TradeSkillUI.GetRecipeInfo then
+    local okI, info = pcall(C_TradeSkillUI.GetRecipeInfo, recipeID)
+    if okI and type(info) == "table" then rName = info.name end
+  end
+  rName = (type(rName) == "string" and rName ~= "") and rName or ("Recipe " .. tostring(recipeID))
+  return { t = rName, ah = terms, ahn = "JB: Craft " .. rName, lines = lines }
+end
+
+local function readProfessionsRecipe()
+  local page = type(ProfessionsFrame) == "table" and type(ProfessionsFrame.CraftingPage) == "table" and ProfessionsFrame.CraftingPage or nil
+  local form = page and type(page.SchematicForm) == "table" and page.SchematicForm or nil
+  if not form then return nil end
+  local info
+  if form.GetRecipeInfo then
+    local ok, r = pcall(form.GetRecipeInfo, form)
+    if ok and type(r) == "table" then info = r end
+  end
+  if not info and type(form.currentRecipeInfo) == "table" then info = form.currentRecipeInfo end
+  local rid = info and tonumber(info.recipeID)
+  if not rid then return nil end
+  return readModernRecipeById(rid, info.name)
 end
 
 local function lastVisibleReagent(prefix)
@@ -153,6 +246,11 @@ local function makeProfButton(name, parent)
 end
 
 local function readTradeSkillRecipe()
+  local det = type(TradeSkillFrame) == "table" and type(TradeSkillFrame.DetailsFrame) == "table" and TradeSkillFrame.DetailsFrame or nil
+  if det and tonumber(det.selectedRecipeID) then
+    local rec = readModernRecipeById(tonumber(det.selectedRecipeID))
+    if rec then return rec end
+  end
   if not GetTradeSkillSelectionIndex or not GetTradeSkillInfo or not GetTradeSkillNumReagents or not GetTradeSkillReagentInfo then
     return nil
   end
@@ -226,19 +324,48 @@ local function attachProfButton(btn, anchor, scrollChild, mainFrame)
   btn:Show()
 end
 
+local function noteProfDiag(msg)
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if diag then diag.profUI = tostring(msg):sub(1, 200) end
+end
+
+local function updateProfessionsBtn()
+  local page = type(ProfessionsFrame) == "table" and type(ProfessionsFrame.CraftingPage) == "table" and ProfessionsFrame.CraftingPage or nil
+  local form = page and type(page.SchematicForm) == "table" and page.SchematicForm or nil
+  if not form then return end
+  if not profBtn then profBtn = makeProfButton("JBProfessionsAHListButton", form) end
+  local recipe = readProfessionsRecipe()
+  profBtn.recipe = recipe
+  if not recipe then
+    profBtn:Hide()
+    noteProfDiag("ProfessionsFrame: no recipe selected")
+    return
+  end
+  local anchor = findProfitAnchor(form)
+    or findProfitAnchor(page)
+    or (type(form.Reagents) == "table" and form.Reagents)
+    or (type(form.OutputIcon) == "table" and form.OutputIcon)
+  attachProfButton(profBtn, anchor, form, page)
+  noteProfDiag(("ProfessionsFrame: %s (%d mats, anchor=%s)"):format(
+    recipe.t, #recipe.ah, anchor and (anchor.GetName and anchor:GetName() or "region") or "fallback"))
+end
+
 local function updateTradeSkillBtn()
-  local parent = TradeSkillDetailScrollChildFrame or TradeSkillFrame
+  local det = type(TradeSkillFrame) == "table" and type(TradeSkillFrame.DetailsFrame) == "table" and TradeSkillFrame.DetailsFrame or nil
+  local parent = TradeSkillDetailScrollChildFrame or det or TradeSkillFrame
   if not parent then return end
   if not tsBtn then tsBtn = makeProfButton("JBTradeSkillAHListButton", parent) end
   local recipe = readTradeSkillRecipe()
   tsBtn.recipe = recipe
   if not recipe then tsBtn:Hide(); return end
   local anchor = findProfitAnchor(TradeSkillDetailScrollChildFrame)
+    or findProfitAnchor(det)
     or findProfitAnchor(TradeSkillFrame)
     or lastVisibleReagent("TradeSkillReagent")
     or TradeSkillReagentLabel
     or TradeSkillDescription
-  attachProfButton(tsBtn, anchor, TradeSkillDetailScrollChildFrame, TradeSkillFrame)
+  attachProfButton(tsBtn, anchor, TradeSkillDetailScrollChildFrame or det, TradeSkillFrame)
+  noteProfDiag(("TradeSkillFrame: %s (%d mats)"):format(recipe.t, #recipe.ah))
 end
 
 local function updateCraftBtn()
@@ -253,6 +380,20 @@ local function updateCraftBtn()
     or lastVisibleReagent("CraftReagent")
     or CraftReagentLabel
   attachProfButton(craftBtn, anchor, CraftDetailScrollChildFrame, CraftFrame)
+end
+
+local function scheduleProf()
+  updateProfessionsBtn()
+  if not pendingProf and C_Timer and C_Timer.After then
+    pendingProf = true
+    C_Timer.After(0, function()
+      pcall(updateProfessionsBtn)
+      C_Timer.After(0.15, function()
+        pendingProf = false
+        pcall(updateProfessionsBtn)
+      end)
+    end)
+  end
 end
 
 local function scheduleTS()
@@ -279,9 +420,28 @@ local function scheduleCraft()
 end
 
 local function ensureHooks()
-  if not hookedTS and hooksecurefunc and type(TradeSkillFrame_SetSelection) == "function" then
-    hooksecurefunc("TradeSkillFrame_SetSelection", scheduleTS)
-    hookedTS = true
+  local page = type(ProfessionsFrame) == "table" and type(ProfessionsFrame.CraftingPage) == "table" and ProfessionsFrame.CraftingPage or nil
+  local form = page and type(page.SchematicForm) == "table" and page.SchematicForm or nil
+  if not hookedProf and form then
+    if hooksecurefunc and type(form.Init) == "function" then
+      hooksecurefunc(form, "Init", scheduleProf)
+      hookedProf = true
+    end
+    if ProfessionsFrame.HookScript then pcall(ProfessionsFrame.HookScript, ProfessionsFrame, "OnShow", scheduleProf) end
+    if form.HookScript then pcall(form.HookScript, form, "OnShow", scheduleProf) end
+  end
+  local det = type(TradeSkillFrame) == "table" and type(TradeSkillFrame.DetailsFrame) == "table" and TradeSkillFrame.DetailsFrame or nil
+  if not hookedTS then
+    if hooksecurefunc and type(TradeSkillFrame_SetSelection) == "function" then
+      hooksecurefunc("TradeSkillFrame_SetSelection", scheduleTS)
+      hookedTS = true
+    elseif hooksecurefunc and det and type(det.RefreshDisplay) == "function" then
+      hooksecurefunc(det, "RefreshDisplay", scheduleTS)
+      hookedTS = true
+    end
+    if hookedTS and TradeSkillFrame and TradeSkillFrame.HookScript then
+      pcall(TradeSkillFrame.HookScript, TradeSkillFrame, "OnShow", scheduleTS)
+    end
   end
   if not hookedCraft and hooksecurefunc and type(CraftFrame_SetSelection) == "function" then
     hooksecurefunc("CraftFrame_SetSelection", scheduleCraft)
@@ -292,13 +452,21 @@ end
 local ev = CreateFrame("Frame")
 ev:SetScript("OnEvent", function(_, event)
   ensureHooks()
-  if event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE" then
+  if event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE"
+    or event == "TRADE_SKILL_DATA_SOURCE_READY" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED"
+    or event == "TRADE_SKILL_LIST_UPDATE" then
+    pcall(scheduleProf)
     pcall(scheduleTS)
   elseif event == "CRAFT_SHOW" or event == "CRAFT_UPDATE" then
     pcall(scheduleCraft)
   end
 end)
-for _, e in ipairs({ "ADDON_LOADED", "TRADE_SKILL_SHOW", "TRADE_SKILL_UPDATE", "CRAFT_SHOW", "CRAFT_UPDATE" }) do
+for _, e in ipairs({
+  "ADDON_LOADED",
+  "TRADE_SKILL_SHOW", "TRADE_SKILL_UPDATE",
+  "TRADE_SKILL_DATA_SOURCE_READY", "TRADE_SKILL_DATA_SOURCE_CHANGED", "TRADE_SKILL_LIST_UPDATE",
+  "CRAFT_SHOW", "CRAFT_UPDATE",
+}) do
   pcall(ev.RegisterEvent, ev, e)
 end
 
@@ -310,5 +478,7 @@ ns.shopping = {
   listName = listName,
   -- for tools/addon-sim.lua
   tsButton = function() return tsBtn end,
+  profButton = function() return profBtn end,
   updateTradeSkill = updateTradeSkillBtn,
+  updateProfessions = updateProfessionsBtn,
 }
