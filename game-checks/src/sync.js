@@ -40,13 +40,50 @@ export function makeCustomId(now = Date.now(), rng = Math.random) {
   return s;
 }
 
-/** A custom task as stored; null if it isn't valid. */
+export const MAX_CUSTOM_LIST = 15;
+
+function toStringList(v, maxLen, pattern = null) {
+  let raw = [];
+  if (typeof v === 'string') raw = v.split(/[\r\n,]+/);
+  else if (Array.isArray(v)) raw = v;
+  else if (v && typeof v === 'object') {
+    raw = Object.keys(v)
+      .filter((k) => /^\d+$/.test(k))
+      .sort((a, b) => Number(a) - Number(b))
+      .map((k) => v[k]);
+  }
+  const out = [];
+  for (const entry of raw) {
+    const s = String(entry == null ? '' : entry).replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, maxLen);
+    if (!s) continue;
+    if (pattern && !pattern.test(s)) continue;
+    out.push(s);
+    if (out.length >= MAX_CUSTOM_LIST) break;
+  }
+  return out;
+}
+
+/** Parse comma- or newline-separated Auctionator item names (or an array) into up to 15 clean strings. */
+export function parseAhList(input) {
+  return toStringList(input, 80);
+}
+
+/** A custom task as stored; null if it isn't valid. Optional fields: n (note), ah (Auctionator searches), w (sub-list), ev (game event keys). */
 export function cleanCustom(c) {
-  const t = String((c && c.t) || '').trim().slice(0, 140);
+  const t = String((c && c.t) || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 140);
   if (!t) return null;
   const s = SECTIONS.includes(c.s) ? c.s : 'once';
   const a = Number(c.a) > 0 ? Math.floor(Number(c.a)) : Date.now();
-  return { t, s, a };
+  const out = { t, s, a };
+  const n = String((c && c.n) || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 400);
+  if (n) out.n = n;
+  const ah = parseAhList(c && c.ah);
+  if (ah.length) out.ah = ah;
+  const w = toStringList(c && c.w, 140);
+  if (w.length) out.w = w;
+  const ev = toStringList(c && c.ev, 30, /^[a-z0-9:_-]{1,30}$/);
+  if (ev.length) out.ev = ev;
+  return out;
 }
 
 /**

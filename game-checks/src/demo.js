@@ -22,7 +22,7 @@ export function demoSavedVariables(now = Date.now()) {
     v: 1,
     // Ticked in the in-game window.
     checks: { shards: { d: true, a: now - 4 * 6e4 } },
-    diag: { addon: '1.4.0', toc: 16001, iface: 16001, build: '1.60.1.71346', errsFor: '1.4.0', errs: {}, features: 'checklist on, revive on (2 picks)' },
+    diag: { addon: '1.5.0', toc: 16001, iface: 16001, build: '1.60.1.71346', errsFor: '1.5.0', errs: {}, features: 'checklist on, revive on (2 picks)' },
     chars: {
       'Demolock - Sample': {
         class: 'WARLOCK',
@@ -48,7 +48,10 @@ export function demoTree(now = Date.now()) {
   return {
     made: now - 864e5 * 30,
     checks: { legacy: { d: true, a: now - 864e5 * 20 }, bg: { d: true, a: now - 6e5 } },
-    custom: { m0demo0001: { t: 'Farm Major Healing Potions', s: 'weekly', a: now - 864e5 } },
+    custom: {
+      m0demo0001: { t: 'Farm Major Healing Potions', s: 'weekly', a: now - 864e5 },
+      m0demo0002: { t: 'Raid consumables', s: 'once', a: now - 432e5, n: 'Stock up before Hyjal.', ah: ['Major Mana Potion', 'Flask of Supreme Power'] },
+    },
     game: { sv: demoSavedVariables(now), up: now - 6e5, dv: '1' },
   };
 }

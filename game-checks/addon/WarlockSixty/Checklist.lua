@@ -44,6 +44,19 @@ local function isDone(item, t)
   return R.isDone(item, recFor(item.id), ns.ev and ns.ev() or nil, t)
 end
 
+local function listOf(t)
+  if type(t) ~= "table" then return nil end
+  local out = {}
+  for i = 1, #t do
+    if type(t[i]) == "string" and t[i] ~= "" then out[#out + 1] = t[i] end
+  end
+  return #out > 0 and out or nil
+end
+
+local function ahListName(title)
+  return "JB: " .. tostring(title):gsub("%s*%(%d+%)$", "")
+end
+
 -- The checklist's items plus the tasks added on the page ("My tasks"), as the Deck last saw them.
 local function loadItems()
   items = {}
@@ -52,7 +65,15 @@ local function loadItems()
   if type(board().custom) == "table" then
     for id, c in pairs(board().custom) do
       if type(c) == "table" and type(c.t) == "string" and (c.s == "once" or c.s == "weekly" or c.s == "daily") then
-        mine[#mine + 1] = { id = id, t = c.t, s = c.s, mine = true, a = tonumber(c.a) or 0 }
+        local item = { id = id, t = c.t, s = c.s, mine = true, a = tonumber(c.a) or 0 }
+        if type(c.n) == "string" and c.n ~= "" then item.n = c.n end
+        local ah = listOf(c.ah)
+        if ah then item.ah = ah; item.ahn = ahListName(c.t) end
+        local w = listOf(c.w)
+        if w then item.w = w elseif ah then item.w = ah end
+        local ev = listOf(c.ev)
+        if ev then item.ev = ev end
+        mine[#mine + 1] = item
       end
     end
   end
@@ -342,5 +363,6 @@ ns.changed = function() if win and win:IsShown() then refresh() end end
 function JBChecklist_Toggle() toggle() end
 
 ns.checklist = { toggle = toggle, refresh = refresh, isDone = isDone, recFor = recFor,
+  allItems = function() if #items == 0 then loadItems() end; return items end,
   -- for tools/addon-sim.lua
   ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot } end }

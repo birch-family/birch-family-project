@@ -113,7 +113,18 @@ WarlockSixtyBoard = {
     legacy = { d = false, a = (T - 2 * 86400) * 1000 }, -- unticked on the phone (it starts ticked)
     shards = "not a record",                            -- junk is ignored
   },
-  custom = { m0sim00001 = { t = "Farm Major Healing Potions", s = "weekly", a = 5 } },
+  custom = {
+    m0sim00001 = { t = "Farm Major Healing Potions", s = "weekly", a = 5 },
+    m0sim00002 = {
+      t = "Custom AH writs (2)",
+      s = "once",
+      a = 6,
+      n = "Added directly on the checklist page.",
+      ah = { "Wicked Leather Bracers", "Gift of Arthas" },
+      w = { "Wicked Leather Bracers: Miranda (EPL)", "Gift of Arthas: Adon (EPL)" },
+      ev = { "q94347", "q94320" },
+    },
+  },
 }
 
 -- ---------- load the addon the way WoW does: every file in the .toc, sharing one table ----------
@@ -300,8 +311,8 @@ check(ui.win and ui.win.shown and not jb.panel.shown, "clicking JB opens the che
 local rows = ui.rows
 local n = 0
 for _ in pairs(rows) do n = n + 1 end
-check(n == #ns.ITEMS + 1 and rows.m0sim00001 and rows.m0sim00001.item.t == "Farm Major Healing Potions",
-  "it lists every checklist item plus the task added on the page")
+check(n == #ns.ITEMS + 2 and rows.m0sim00001 and rows.m0sim00001.item.t == "Farm Major Healing Potions" and rows.m0sim00002 and rows.m0sim00002.item.ah,
+  "it lists every checklist item plus the tasks added on the page")
 local t = GetServerTime()
 local function done(id) return cl.isDone(rows[id].item, t) end
 check(done("dreadsteed") and done("ony"), "items the game recorded, or that start ticked, are done")
@@ -343,8 +354,8 @@ for id, r in pairs(rows) do
   if has then withAh = withAh + 1 end
   if has ~= (r.ah ~= nil) then buttonsOk = false end
 end
-check(buttonsOk and withAh == 3 and rows["writ-dw"].ah and rows["writ-bl"].ah and not rows.legacy.ah,
-  "an AH list button on every item with searches (all three writ runs), and on nothing else")
+check(buttonsOk and withAh == 4 and rows["writ-dw"].ah and rows["writ-bl"].ah and rows.m0sim00002.ah and not rows.m0sim00001.ah and not rows.legacy.ah,
+  "an AH list button on every item with searches (built-in writ runs and custom AH tasks), and on nothing else")
 check(rows["writ-gz"].ah.shown and rows["writ-gz"].title.width < rows.legacy.title.width,
   "an unfinished item shows it, and its text leaves room for it")
 local ahb = rows["writ-gz"].ah
@@ -363,10 +374,14 @@ check(gz and #gz == 4 and gz[1] == "Goblin Rocket Fuel" and gz[4] == "Truesilver
 rows["writ-dw"].ah:Click()
 local dw = lists["JB: Artisan writs: Deadwind Pass"]
 check(dw and #dw == 5 and dw[5] == "Mithril Spurs", "the Deadwind Pass row makes its own list from its own searches")
+rows.m0sim00002.ah:Click()
+local customList = lists["JB: Custom AH writs"]
+check(customList and #customList == 2 and customList[1] == "Wicked Leather Bracers" and customList[2] == "Gift of Arthas",
+  "a custom task with ah makes its own Auctionator list")
 lists = {}
 SlashCmdList.WARLOCKSIXTY("ah")
-check(lists["JB: Expert writs: Gadgetzan"] and lists["JB: Artisan writs: Deadwind Pass"] and lists["JB: Artisan writs: Blasted Lands"],
-  "/w60 ah makes every unfinished item's list")
+check(lists["JB: Expert writs: Gadgetzan"] and lists["JB: Artisan writs: Deadwind Pass"] and lists["JB: Artisan writs: Blasted Lands"] and lists["JB: Custom AH writs"],
+  "/w60 ah makes every unfinished item's list, including custom AH tasks")
 
 -- once an item is done, its button goes and /w60 ah skips it
 T = T + 30; t = GetServerTime()

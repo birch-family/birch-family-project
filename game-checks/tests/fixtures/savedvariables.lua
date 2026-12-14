@@ -45,7 +45,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.4.0",
+		["addon"] = "1.5.0",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -59,7 +59,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.4.0",
+		["errsFor"] = "1.5.0",
 		["features"] = "checklist on, revive on (2 picks)",
 		["gamepad"] = "1",
 		["iface"] = 16001,
@@ -109,6 +109,24 @@ WarlockSixtyBoard = {
 			["a"] = 5,
 			["s"] = "weekly",
 			["t"] = "Farm Major Healing Potions",
+		},
+		["m0sim00002"] = {
+			["a"] = 6,
+			["ah"] = {
+				[1] = "Wicked Leather Bracers",
+				[2] = "Gift of Arthas",
+			},
+			["ev"] = {
+				[1] = "q94347",
+				[2] = "q94320",
+			},
+			["n"] = "Added directly on the checklist page.",
+			["s"] = "once",
+			["t"] = "Custom AH writs (2)",
+			["w"] = {
+				[1] = "Wicked Leather Bracers: Miranda (EPL)",
+				[2] = "Gift of Arthas: Adon (EPL)",
+			},
 		},
 	},
 }

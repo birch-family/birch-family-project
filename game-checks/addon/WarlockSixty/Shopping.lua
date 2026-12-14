@@ -20,7 +20,7 @@ local function api()
 end
 
 local function hasList(item) return type(item.ah) == "table" and #item.ah > 0 end
-local function listName(item) return item.ahn or ("JB: " .. tostring(item.t)) end
+local function listName(item) return item.ahn or ("JB: " .. tostring(item.t):gsub("%s*%(%d+%)$", "")) end
 
 local function create(a, item)
   local terms = {}
@@ -50,7 +50,8 @@ local function makeAll(isDone)
   local a = api()
   if not a then say(NOT_LOADED); return 0 end
   local made, names = 0, {}
-  for _, item in ipairs(ns.ITEMS or {}) do
+  local all = (ns.checklist and ns.checklist.allItems and ns.checklist.allItems()) or ns.ITEMS or {}
+  for _, item in ipairs(all) do
     if hasList(item) and not (isDone and isDone(item)) then
       local ok, err = create(a, item)
       if ok then made = made + 1; names[#names + 1] = listName(item)
