@@ -29,8 +29,23 @@ const SUN_DIR = new THREE.Vector3(0.5, 1, 0.3).normalize();
 const PLAYER_COLORS = [0xc8141e, 0x1f6fe0, 0x5cc428, 0xf27a12, 0x7b3fe4, 0xf2c418];
 const MEDAL_COLORS = { none: 0x52e0ff, bronze: 0xd08a4a, silver: 0xdfe6ee, gold: 0xffcf3a };
 
-export function createView(canvas, world, sim, { antialias = true } = {}) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias, powerPreference: 'high-performance' });
+export function createView(canvas, world, sim, { antialias = true, onContextLost = null, onContextRestored = null } = {}) {
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias, powerPreference: 'high-performance' });
+  } catch {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+  }
+  let contextLost = false;
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    contextLost = true;
+    if (onContextLost) onContextLost();
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    contextLost = false;
+    if (onContextRestored) onContextRestored();
+  });
   renderer.setClearColor(SKY.light.sky);
   renderer.setScissorTest(false);
   renderer.shadowMap.enabled = true;
@@ -67,12 +82,22 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     sun.target.updateMatrixWorld();
   }
 
-  // Sky reflections for glass and paint: a blurred copy of the sky above a plain ground, made once
-  // for each colour scheme.
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envs = { light: envMapFor(SKY.light), dark: envMapFor(SKY.dark) };
-  pmrem.dispose();
-  function envMapFor(s) {
+  // Sky reflections for glass and paint: a blurred copy of the sky above a plain ground, made
+  // lazily on first use for each colour scheme so startup only builds the active scheme once.
+  const envs = { light: undefined, dark: undefined };
+  function getEnvMap(dark) {
+    const key = dark ? 'dark' : 'light';
+    if (envs[key] !== undefined) return envs[key];
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      envs[key] = envMapFor(pmrem, dark ? SKY.dark : SKY.light);
+      pmrem.dispose();
+    } catch {
+      envs[key] = null;
+    }
+    return envs[key];
+  }
+  function envMapFor(pmrem, s) {
     const g = new THREE.SphereGeometry(1, 32, 16);
     const c = new Float32Array(g.attributes.position.count * 3);
     const top = new THREE.Color(s.zenith), low = new THREE.Color(s.sky), ground = new THREE.Color(s.ground), k = new THREE.Color();
@@ -203,7 +228,6 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   for (const f of FACADES) {
     geos[f] = facadeGeo;
     mats[f] = facadeMaterial(f);
-    mats[f].envMap = envs.light; // glass reflects the sky (the facade's gloss map says where)
     shiny.push(mats[f]);
   }
   const houses = houseIds(world);
@@ -457,8 +481,8 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     carSlot.push(perType[type] || 0);
     perType[type] = (perType[type] || 0) + 1;
   }
-  const paintMat = new THREE.MeshPhongMaterial({ shininess: 70, specular: 0x3a3a3a, envMap: envs.light, combine: THREE.MixOperation, reflectivity: 0.16 });
-  const trimMat = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 90, specular: 0x444444, envMap: envs.light, combine: THREE.MixOperation, reflectivity: 0.1 });
+  const paintMat = new THREE.MeshPhongMaterial({ shininess: 70, specular: 0x3a3a3a, envMap: null, combine: THREE.MixOperation, reflectivity: 0.16 });
+  const trimMat = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 90, specular: 0x444444, envMap: null, combine: THREE.MixOperation, reflectivity: 0.1 });
   shiny.push(paintMat, trimMat);
   const vehicleMeshes = {};
   for (const type of Object.keys(perType)) {
@@ -514,8 +538,9 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   scene.add(beacon);
 
   // ---------------------------------------------------------------- chips, shards, dust and sparks
-  const fx = createFx(scene, (x, z, y) => supportHeight(sim, x, z, y), envs.light);
-  fx.setMaxPointSize(renderer.getContext().getParameter(renderer.getContext().ALIASED_POINT_SIZE_RANGE)[1] || 64);
+  const fx = createFx(scene, (x, z, y) => supportHeight(sim, x, z, y), null);
+  const ptRange = renderer.getContext().getParameter(renderer.getContext().ALIASED_POINT_SIZE_RANGE);
+  fx.setMaxPointSize((ptRange && ptRange[1]) || 64);
 
   /** A puff of sparks, glitter or confetti at a point (collectibles, balloons, wrecks). */
   function burst(x, y, z, count, hex, speed = 6) {
@@ -532,7 +557,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
 
   // ---------------------------------------------------------------- the Roadsters
   const models = PLAYER_COLORS.map((c) => {
-    const r = buildRoadster(c, envs.light);
+    const r = buildRoadster(c, null);
     r.group.visible = false;
     r.group.traverse((o) => { if (o.isMesh && !o.material.transparent) o.castShadow = true; });
     shiny.push(...r.shiny);
@@ -556,6 +581,7 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
   let width = 1, height = 1;
 
   function update(dt, { menu = false } = {}) {
+    if (contextLost) return;
     const cars = sim.cars;
     // cars
     models.forEach((md, i) => {
@@ -796,7 +822,8 @@ export function createView(canvas, world, sim, { antialias = true } = {}) {
     paintSky(s);
     hemi.color.setHex(s.hemiTop); hemi.groundColor.setHex(s.hemiBottom); hemi.intensity = s.hemi;
     sun.color.setHex(s.sunColor); sun.intensity = s.sun;
-    for (const m of shiny) m.envMap = dark ? envs.dark : envs.light;
+    const envMap = getEnvMap(dark);
+    for (const m of shiny) { m.envMap = envMap; m.needsUpdate = true; }
     fx.setLight(s.dust);
   }
 
