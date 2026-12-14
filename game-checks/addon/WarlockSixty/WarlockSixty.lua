@@ -1,16 +1,22 @@
--- Warlock Sixty Sync (part of the Birch hub's game-checks app)
+-- JB Warlock Sixty (part of the Birch hub's game-checks app)
 -- Saves what you finish in game to WarlockSixtyDB. WoW writes that file to disk
 -- when you log out or type /reload; the Steam Deck sync script then uploads it,
 -- and the checklist at /game-checks/ ticks the matching items.
 -- Every value is a server timestamp (seconds). The checklist decides what counts
 -- as "today" or "this week", so nothing here needs to know reset times.
 -- VERSION and TOC_INTERFACE must match WarlockSixty.toc and ../version.json
--- (game-checks/tests/addon.test.js checks this). JB.lua adds the minimap button and revive helper;
--- Shopping.lua makes Auctionator writ lists from Data.lua (generated from src/items.js).
+-- (game-checks/tests/addon.test.js checks this). Also in the addon: Data.lua (the checklist,
+-- generated from src/items.js), Rules.lua (reset times, what counts as done), Shopping.lua
+-- (Auctionator writ lists), Checklist.lua (the in-game checklist window) and JB.lua (minimap button,
+-- menu, revive helper).
+--
+-- Ticks made in the in-game window are kept in WarlockSixtyDB.checks (account-wide, like the page's
+-- board) and reach the page with the next upload. WarlockSixtyBoard is written into the saved file
+-- by the Deck's sync script while WoW is closed: the page's ticks and tasks, read at login.
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.2.0"
+local VERSION = "1.3.0"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -67,6 +73,7 @@ local function mark(key, label, quiet)
   if not recording() then return end
   ev[key] = now()
   me.updated = ev[key]
+  if ns.changed then ns.changed() end
   if not quiet then
     say("recorded " .. (label or NAMES[key] or key) .. ". Log out or /reload to sync.")
   end
@@ -117,16 +124,10 @@ local function bossKilled(name)
   if instanceType == "raid" and RequestRaidInfo then RequestRaidInfo() end
 end
 
--- Watch the combat log only inside Blackrock Spire, as a fallback in case
--- the game doesn't fire ENCOUNTER_END for Drakkisath.
-local function updateCombatLog()
-  local name = GetInstanceInfo()
-  if name and name:find("Blackrock Spire") then
-    f:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-  else
-    f:UnregisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-  end
-end
+-- No combat log: newer WoW clients restrict COMBAT_LOG_EVENT_UNFILTERED for addons, and
+-- registering for it on zone changes (as 1.0-1.2 did, as a fallback for Drakkisath) is the likely
+-- cause of the "blocked from an action only available to the Blizzard UI" popup every few minutes.
+-- ENCOUNTER_END and BOSS_KILL report the kill.
 
 local lastKill = 0
 local handlers = {}
@@ -136,6 +137,8 @@ function handlers.ADDON_LOADED(name)
   WarlockSixtyDB = WarlockSixtyDB or {}
   WarlockSixtyDB.v = 1
   WarlockSixtyDB.chars = WarlockSixtyDB.chars or {}
+  if type(WarlockSixtyDB.checks) ~= "table" then WarlockSixtyDB.checks = {} end
+  if type(WarlockSixtyBoard) ~= "table" then WarlockSixtyBoard = nil end
   local diag = WarlockSixtyDB.diag or {}
   WarlockSixtyDB.diag = diag
   local gameVersion, gameBuild, _, iface = GetBuildInfo()
@@ -157,17 +160,16 @@ function handlers.ADDON_LOADED(name)
   local _, class = UnitClass("player")
   c.class = class
   me, ev, log = c, c.ev, c.log
+  ns.charKey = key
   f:UnregisterEvent("ADDON_LOADED")
 end
 
 function handlers.PLAYER_ENTERING_WORLD()
   me.level = UnitLevel("player")
   checkOwned()
-  updateCombatLog()
   if RequestRaidInfo then RequestRaidInfo() end
 end
 
-handlers.ZONE_CHANGED_NEW_AREA = updateCombatLog
 handlers.UPDATE_INSTANCE_INFO = checkRaids
 handlers.BAG_UPDATE_DELAYED = checkOwned
 handlers.SPELLS_CHANGED = checkOwned
@@ -205,14 +207,6 @@ function handlers.BOSS_KILL(_, name)
   if GetTime() - lastKill > 5 then lastKill = GetTime(); bossKilled(name) end
 end
 
-function handlers.COMBAT_LOG_EVENT_UNFILTERED()
-  local _, sub, _, _, _, _, _, _, destName = CombatLogGetCurrentEventInfo()
-  if sub == "UNIT_DIED" and destName == "General Drakkisath" and GetTime() - lastKill > 5 then
-    lastKill = GetTime()
-    bossKilled(destName)
-  end
-end
-
 function handlers.UPDATE_BATTLEFIELD_STATUS()
   if not GetBattlefieldWinner or not GetBattlefieldWinner() then return end
   if not ev.bg or now() - ev.bg > 600 then mark("bg") end
@@ -236,6 +230,8 @@ local function noteError(event, err)
   diag.errs[msg] = { msg = msg, n = 1, t = now() }
 end
 ns.say, ns.noteError = say, noteError
+-- This character's recorded keys, for the checklist window.
+ns.ev = function() return ev end
 
 -- The game blocked one of this addon's calls: the "blocked from an action only available to the
 -- Blizzard UI" popup. Record which function, and what JB did just before, for the checklist's
@@ -245,7 +241,7 @@ local function blocked(kind)
     if addon ~= "WarlockSixty" then return end
     local ctx = ns.lastAction and ns.lastAction() or ""
     noteError(kind, tostring(func) .. (ctx ~= "" and (" (" .. ctx .. ")") or ""))
-    say("WoW blocked " .. tostring(func) .. ". Saved for the checklist's Diagnostics: /reload to send it.")
+    say("WoW blocked " .. tostring(func) .. ". Saved: it reaches the checklist page's Diagnostics (on your phone) when you log out or /reload.")
   end
 end
 handlers.ADDON_ACTION_FORBIDDEN = blocked("blocked by WoW")
@@ -258,9 +254,7 @@ f:SetScript("OnEvent", function(_, event, ...)
   local ok, err = pcall(h, ...)
   if not ok then noteError(event, err) end
 end)
-for event in pairs(handlers) do
-  if event ~= "COMBAT_LOG_EVENT_UNFILTERED" then pcall(f.RegisterEvent, f, event) end
-end
+for event in pairs(handlers) do pcall(f.RegisterEvent, f, event) end
 
 SLASH_WARLOCKSIXTY1 = "/w60"
 SlashCmdList.WARLOCKSIXTY = function(msg)
@@ -273,5 +267,5 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
   end
   local n = 0
   for _ in pairs(ev) do n = n + 1 end
-  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 menu opens the JB menu, /w60 ah makes the Auctionator writ lists.")
+  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator writ list.")
 end

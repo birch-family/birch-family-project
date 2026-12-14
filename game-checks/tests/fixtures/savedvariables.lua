@@ -4,10 +4,10 @@ WarlockSixtyDB = {
 		["Testlock - Forever"] = {
 			["class"] = "WARLOCK",
 			["ev"] = {
-				["dungeon"] = 1797300060,
+				["dungeon"] = 1797300121,
 				["has:drakefire"] = 1797300000,
 				["indemand"] = 1797300000,
-				["kill:drakkisath"] = 1797300060,
+				["kill:drakkisath"] = 1797300061,
 				["q94265"] = 1797300000,
 				["raid:onyxia"] = 1797300000,
 				["spell:dreadsteed"] = 1797300000,
@@ -27,11 +27,25 @@ WarlockSixtyDB = {
 					["title"] = "Craftsman's Writ - Goblin Rocket Fuel",
 				},
 			},
-			["updated"] = 1797300060,
+			["updated"] = 1797300121,
+		},
+	},
+	["checks"] = {
+		["ah"] = {
+			["a"] = 1797300061000,
+			["d"] = true,
+		},
+		["bg"] = {
+			["a"] = 1797300151000,
+			["d"] = false,
+		},
+		["dungeon"] = {
+			["a"] = 1797300091000,
+			["d"] = false,
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.2.0",
+		["addon"] = "1.3.0",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -45,7 +59,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.2.0",
+		["errsFor"] = "1.3.0",
 		["features"] = "checklist on, revive on (2 picks)",
 		["gamepad"] = "1",
 		["iface"] = 16001,
@@ -54,6 +68,8 @@ WarlockSixtyDB = {
 	},
 	["opt"] = {
 		["checklist"] = true,
+		["clClosed"] = {
+		},
 		["mm"] = 200,
 		["revive"] = true,
 	},
@@ -75,4 +91,24 @@ WarlockSixtyDB = {
 		},
 	},
 	["v"] = 1,
+}
+WarlockSixtyBoard = {
+	["checks"] = {
+		["bg"] = {
+			["a"] = 1797299400000,
+			["d"] = true,
+		},
+		["legacy"] = {
+			["a"] = 1797127200000,
+			["d"] = false,
+		},
+		["shards"] = "not a record",
+	},
+	["custom"] = {
+		["m0sim00001"] = {
+			["a"] = 5,
+			["s"] = "weekly",
+			["t"] = "Farm Major Healing Potions",
+		},
+	},
 }

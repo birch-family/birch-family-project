@@ -17,8 +17,10 @@ const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const DECK_FILES = [
   { path: 'addon/WarlockSixty/WarlockSixty.toc', to: 'addon' },
   { path: 'addon/WarlockSixty/Data.lua', to: 'addon' },
+  { path: 'addon/WarlockSixty/Rules.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/WarlockSixty.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/Shopping.lua', to: 'addon' },
+  { path: 'addon/WarlockSixty/Checklist.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/JB.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/Bindings.xml', to: 'addon' },
   { path: 'addon/sync.sh', to: 'sync' },

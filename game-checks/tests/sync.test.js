@@ -44,6 +44,7 @@ test('store talks to the right paths with the right bodies', async () => {
   await s.setCheck('writ-gz', { d: 1, a: 1234.7 });
   await s.setCustom('m0abcdef12', { t: '  Farm  ', s: 'weekly', a: 99 });
   await s.deleteCustom('m0abcdef12');
+  await s.requestUpdate();
   const base = `https://db.invalid/${DB_ROOT}/${key}`;
   assert.deepEqual(calls.map((c) => c.slice(0, 2)), [
     ['GET', `${base}/made.json`],
@@ -51,7 +52,9 @@ test('store talks to the right paths with the right bodies', async () => {
     ['PUT', `${base}/checks/writ-gz.json`],
     ['PUT', `${base}/custom/m0abcdef12.json`],
     ['PATCH', `${base}.json`],
+    ['PUT', `${base}/cmd.json`],
   ]);
+  assert.deepEqual(JSON.parse(calls[5][2]), { update: { '.sv': 'timestamp' } }, 'the update request carries the server time');
   assert.deepEqual(JSON.parse(calls[1][2]), { '.sv': 'timestamp' });
   assert.deepEqual(JSON.parse(calls[2][2]), { d: true, a: 1234 });
   assert.deepEqual(JSON.parse(calls[3][2]), { t: 'Farm', s: 'weekly', a: 99 });
@@ -94,6 +97,25 @@ test('demo store keeps changes in memory', async () => {
   await s.deleteCustom('m0abcdef12');
   assert.deepEqual(latest.checks, { bg: { d: true, a: 5 } });
   assert.equal(latest.custom, undefined);
+});
+
+test('the preview Deck answers an update request', async () => {
+  const s = createDemoStore({});
+  let latest;
+  s.watch((t) => { latest = t; });
+  await s.requestUpdate();
+  assert.ok(latest.cmd.update > 0);
+  await new Promise((r) => setTimeout(r, 1300));
+  assert.ok(latest.deck.at >= latest.cmd.update && /up to date/.test(latest.deck.msg));
+});
+
+test('the rules let the page ask for an update and the Deck answer, and nothing else there', () => {
+  const k = own.gamechecks.k.$k;
+  assert.ok(k.cmd['.write'].includes("child('made').exists()"));
+  assert.match(k.cmd.update['.validate'], /now - 60000/);
+  assert.equal(k.cmd.$other['.validate'], false);
+  assert.deepEqual(Object.keys(k.deck).sort(), ['$other', '.validate', '.write', 'at', 'msg', 'v']);
+  assert.match(k.deck.msg['.validate'], /length <= 200/);
 });
 
 test('ids and custom tasks fit the database rules', () => {

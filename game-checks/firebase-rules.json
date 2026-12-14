@@ -57,6 +57,32 @@
               ".validate": false
             }
           },
+          "cmd": {
+            ".write": "root.child('gamechecks').child('k').child($k).child('made').exists()",
+            ".validate": "newData.hasChildren(['update'])",
+            "update": {
+              ".validate": "newData.isNumber() && newData.val() <= now && newData.val() >= now - 60000"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "deck": {
+            ".write": "root.child('gamechecks').child('k').child($k).child('made').exists()",
+            ".validate": "newData.hasChildren(['at', 'msg'])",
+            "at": {
+              ".validate": "newData.isNumber() && newData.val() <= now && newData.val() >= now - 60000"
+            },
+            "msg": {
+              ".validate": "newData.isString() && newData.val().length <= 200"
+            },
+            "v": {
+              ".validate": "newData.isString() && newData.val().length <= 20"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
           "$other": {
             ".validate": false
           }

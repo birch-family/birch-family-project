@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, chmodSync, statSync } from 'node:fs';
+import { spawnSync, spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,7 @@ import { buildManifest, DECK_FILES } from '../tools/addon-manifest.mjs';
 import { buildData, writLists, placeOf, luaString } from '../tools/addon-data.mjs';
 import { ITEMS } from '../src/items.js';
 import { CHECKLIST_DB } from '../src/config.js';
+import { lastDaily, lastWeekly, isDone, parseSavedVariables } from '../src/model.js';
 import { SALT, ITERATIONS, KEY_LEN, DB_ROOT } from '../src/sync.js';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -27,15 +29,17 @@ test('the addon’s version and interface agree everywhere', () => {
   const iface = /^local TOC_INTERFACE = (\d+)/m.exec(lua)[1];
   assert.equal(/^## Version: (.+)$/m.exec(toc)[1], version);
   assert.equal(/^## Interface: (\d+)$/m.exec(toc)[1], iface);
-  assert.match(toc, /^## SavedVariables: WarlockSixtyDB$/m);
+  assert.match(toc, /^## SavedVariables: WarlockSixtyDB, WarlockSixtyBoard$/m);
   assert.match(toc, /^WarlockSixty\.lua$/m);
 });
 
 test('the Deck installs every file it is meant to, and the installer uses the same database and key recipe', () => {
   assert.deepEqual(DECK_FILES.map((f) => f.path).sort(), [
     'addon/WarlockSixty/Bindings.xml',
+    'addon/WarlockSixty/Checklist.lua',
     'addon/WarlockSixty/Data.lua',
     'addon/WarlockSixty/JB.lua',
+    'addon/WarlockSixty/Rules.lua',
     'addon/WarlockSixty/Shopping.lua',
     'addon/WarlockSixty/WarlockSixty.lua',
     'addon/WarlockSixty/WarlockSixty.toc',
@@ -43,11 +47,11 @@ test('the Deck installs every file it is meant to, and the installer uses the sa
   ]);
   // Every Lua file the game loads is listed in the .toc, and every one of them ships to the Deck.
   const tocFiles = toc.split('\n').map((l) => l.trim()).filter((l) => /\.lua$/.test(l));
-  assert.deepEqual(tocFiles, ['Data.lua', 'WarlockSixty.lua', 'Shopping.lua', 'JB.lua']);
+  assert.deepEqual(tocFiles, ['Data.lua', 'Rules.lua', 'WarlockSixty.lua', 'Shopping.lua', 'Checklist.lua', 'JB.lua']);
   for (const f of tocFiles) assert.ok(DECK_FILES.some((d) => d.path === `addon/WarlockSixty/${f}`), f);
   assert.ok(installer.includes(`DB="${CHECKLIST_DB}"`), 'installer DB matches src/config.js');
   assert.ok(installer.includes(`b"${SALT}", ${ITERATIONS}, dklen=${KEY_LEN / 2}`), 'installer key recipe matches src/sync.js');
-  assert.ok(sync.includes(`$DB/${DB_ROOT}/$KEY/game.json`), 'sync.sh uploads where the page reads');
+  assert.ok(sync.includes(`ROOT="$DB/${DB_ROOT}/$KEY"`) && sync.includes('"$ROOT/game.json"'), 'sync.sh uploads where the page reads');
   assert.match(sync, /^SYNC_VERSION="\d+"$/m);
 });
 
@@ -71,7 +75,7 @@ test('the page’s update command runs the sync script the installer set up; set
   assert.ok(update, 'src/app.js has an UPDATE command');
   assert.equal(update[1], '~/.config/warlocksixty/sync.sh update; ~/.config/warlocksixty/sync.sh status');
   assert.match(installer, /^CONF="\$HOME\/\.config\/warlocksixty"$/m, 'the installer keeps sync.sh where the update command looks');
-  assert.match(sync, /^ {2}update\) update force ;;$/m, 'sync.sh update forces a check');
+  assert.match(sync, /^ {2}update\) update force;/m, 'sync.sh update forces a check');
   assert.match(sync, /^ {2}status\) status ;;$/m);
   // SD cards are separate drives under /run/media: that search must not stop at drive boundaries.
   const media = installer.split('\n').find((l) => /find "\$MEDIA"/.test(l));
@@ -88,7 +92,7 @@ test('Data.lua is current (run: node game-checks/tools/addon-data.mjs)', () => {
 
 test('every writ run has an Auctionator list: one item name per writ, in checklist order', () => {
   const writs = ITEMS.filter((i) => /^writ-/.test(i.id));
-  assert.equal(writs.length, 3);
+  assert.deepEqual(writs.map((i) => i.id), ['writ-gz'], 'only the repeatable Expert writs (the Artisan ones are one-off)');
   for (const i of writs) {
     assert.ok(Array.isArray(i.ah), `${i.id} has ah names`);
     assert.equal(i.ah.length, i.ev.length, `${i.id}: one ah name per writ`);
@@ -98,29 +102,164 @@ test('every writ run has an Auctionator list: one item name per writ, in checkli
       assert.ok(i.w[k].startsWith(name), `${i.id}: "${name}" matches line ${k + 1} of the list ("${i.w[k]}")`);
     });
   }
-  assert.deepEqual(writLists().map((w) => w.place), ['Gadgetzan', 'Deadwind Pass', 'Blasted Lands']);
+  assert.deepEqual(writLists().map((w) => w.place), ['Gadgetzan']);
   assert.equal(placeOf('Expert writs: Gadgetzan (4)'), 'Gadgetzan');
   assert.equal(luaString('Say "hi" \\o/'), '"Say \\"hi\\" \\\\o/"');
+  assert.equal(luaString('59–60'), '"59\\226\\128\\14760"', 'non-ASCII goes in as UTF-8 bytes');
   assert.throws(() => luaString('line\nbreak'));
 });
 
-test('the key binding points at the revive button JB.lua makes', () => {
+test('the key bindings point at the revive button and the checklist window', () => {
   const xml = read('addon/WarlockSixty/Bindings.xml');
   const jb = read('addon/WarlockSixty/JB.lua');
+  assert.match(xml, /<Binding name="JBCHECKLIST">JBChecklist_Toggle\(\)<\/Binding>/);
+  assert.match(read('addon/WarlockSixty/Checklist.lua'), /^function JBChecklist_Toggle\(\)/m);
+  assert.match(jb, /^BINDING_NAME_JBCHECKLIST = /m);
   const name = /<Binding name="CLICK (\w+):LeftButton" header="(\w+)"/.exec(xml);
   assert.ok(name, 'Bindings.xml has a CLICK binding');
   assert.ok(jb.includes(`CreateFrame("Button", "${name[1]}", UIParent, "SecureActionButtonTemplate")`));
   assert.ok(jb.includes(`BINDING_HEADER_${name[2]} =`));
 });
 
+const luaCmd = () => ['lua5.1', 'lua'].find((cmd) => {
+  const v = spawnSync(cmd, ['-v'], { encoding: 'utf8' });
+  return !v.error && /Lua 5\.1/.test(`${v.stdout}${v.stderr}`);
+});
+
+// The in-game window must agree with the page on every reset and every tick.
+test('the addon’s Rules.lua matches the page’s model.js (resets, game records, ticks)', (t) => {
+  const lua = luaCmd();
+  if (!lua) { t.skip('Lua 5.1 is not installed'); return; }
+  const start = Date.parse('2026-12-01T00:00:00Z') / 1000;
+  const times = [];
+  for (let k = 0; k < 400; k++) times.push(start + k * 4357); // every ~73 minutes for 20 days
+  times.push(Date.parse('2026-12-15T15:00:00Z') / 1000, Date.parse('2026-12-15T14:59:59Z') / 1000);
+  const items = [{ id: 'd', s: 'daily', ev: ['x', 'y'] }, { id: 'w', s: 'weekly', ev: ['x'] }, { id: 'o', s: 'once', ev: ['y'] }, { id: 'm', s: 'daily' }];
+  const cases = [];
+  for (const now of times) {
+    for (const [n, item] of items.entries()) {
+      const ev = { x: now - ((n + 1) * 9000), y: now - 86400 * (n % 2) - 600 };
+      const rec = n === 3 ? { d: true, a: (now - 3600) * 1000 } : (n === 1 ? { d: false, a: (now - 4000) * 1000 } : undefined);
+      cases.push({ now, item, ev, rec });
+    }
+  }
+  const script = [
+    'local ns = {}',
+    `assert(loadfile(${JSON.stringify(join(app, 'addon/WarlockSixty/Rules.lua'))}))("x", ns)`,
+    'local R = ns.rules',
+    ...cases.map(({ now, item, ev, rec }) => `print(R.lastDaily(${now}), R.lastWeekly(${now}), R.isDone({ s = "${item.s}"${item.ev ? `, ev = { ${item.ev.map((k) => `"${k}"`).join(', ')} }` : ''} }, ${rec ? `{ d = ${rec.d}, a = ${rec.a} }` : 'nil'}, { x = ${ev.x}, y = ${ev.y} }, ${now}))`),
+  ].join('\n');
+  const r = spawnSync(lua, ['-'], { input: script, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const lines = r.stdout.trim().split('\n');
+  assert.equal(lines.length, cases.length);
+  cases.forEach(({ now, item, ev, rec }, k) => {
+    const want = `${lastDaily(now * 1000) / 1000}\t${lastWeekly(now * 1000) / 1000}\t${isDone(item, rec, ev, now * 1000)}`;
+    assert.equal(lines[k], want, `case ${k} at ${new Date(now * 1000).toISOString()} (${item.s})`);
+  });
+});
+
+// The Deck's sync script, run for real in a scratch home with stand-ins for curl and pgrep.
+function fakeDeck() {
+  const dir = mkdtempSync(join(tmpdir(), 'w60deck-'));
+  const conf = join(dir, 'home/.config/warlocksixty');
+  const saved = join(dir, 'game/WTF/Account/ACC/SavedVariables');
+  mkdirSync(conf, { recursive: true });
+  mkdirSync(saved, { recursive: true });
+  mkdirSync(join(dir, 'bin'));
+  mkdirSync(join(dir, 'srv'));
+  writeFileSync(join(conf, 'sync.sh'), sync);
+  writeFileSync(join(conf, 'game-dir'), `${join(dir, 'game')}\n`);
+  writeFileSync(join(conf, 'key'), 'a'.repeat(48));
+  writeFileSync(join(conf, 'db'), 'https://db.invalid\n');
+  writeFileSync(join(dir, 'bin/curl'), `#!/bin/bash
+out=""; url=""; put=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; -X) [ "$2" = PUT ] && put=1; shift;; http*) url="$1";; esac; shift; done
+b="$(basename "$url")"
+if [ -n "$put" ]; then cat > "${dir}/srv/put-$b"; exit 0; fi
+f="${dir}/srv/$b"; [ -f "$f" ] || exit 22
+if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi
+`);
+  writeFileSync(join(dir, 'bin/pgrep'), `#!/bin/bash\n[ -f "${dir}/wow-running" ]\n`);
+  chmodSync(join(dir, 'bin/curl'), 0o755);
+  chmodSync(join(dir, 'bin/pgrep'), 0o755);
+  const sv = join(saved, 'WarlockSixty.lua');
+  writeFileSync(sv, read('tests/fixtures/savedvariables.lua'));
+  const env = { PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, HOME: join(dir, 'home'), NO_PROXY: '*', no_proxy: '*' };
+  const run = (...args) => spawnSync('bash', [join(conf, 'sync.sh'), ...args], { env, encoding: 'utf8' });
+  return { dir, conf, sv, env, run };
+}
+
+test('the Deck writes the page’s ticks into the saved file for the next login, only while WoW is closed', (t) => {
+  if (spawnSync('python3', ['--version']).error) { t.skip('python3 is not installed'); return; }
+  const d = fakeDeck();
+  try {
+    writeFileSync(join(d.dir, 'srv/checks.json'), JSON.stringify({ bg: { d: true, a: 1797300000000 }, 'BAD ID': { d: true, a: 1 }, ah: { d: 'x', a: 5 } }));
+    writeFileSync(join(d.dir, 'srv/custom.json'), JSON.stringify({ m0abc1234: { t: 'Farm "Major" – ×5 \\o/', s: 'weekly', a: 7 }, mzz: { t: 'bad id', s: 'daily', a: 1 } }));
+    const before = read('tests/fixtures/savedvariables.lua');
+    writeFileSync(join(d.dir, 'wow-running'), '');
+    d.run('board');
+    assert.equal(readFileSync(d.sv, 'utf8'), before, 'nothing is written while WoW is running');
+    rmSync(join(d.dir, 'wow-running'));
+    const mode = statSync(d.sv).mode;
+    assert.equal(d.run('board').status, 0);
+    const after = readFileSync(d.sv, 'utf8');
+    const board = parseSavedVariables(after, 'WarlockSixtyBoard');
+    assert.deepEqual(board.checks, { bg: { d: true, a: 1797300000000 } }, 'only well-formed ticks');
+    assert.deepEqual(board.custom, { m0abc1234: { t: 'Farm "Major" – ×5 \\o/', s: 'weekly', a: 7 } }, 'tasks, text intact');
+    assert.equal(after.match(/^WarlockSixtyBoard = /gm).length, 1, 'the old board is replaced, not added to');
+    assert.deepEqual(Object.keys(parseSavedVariables(after).chars), ['Testlock - Forever'], 'WarlockSixtyDB untouched');
+    assert.equal(statSync(d.sv).mode, mode, 'file permissions kept');
+    const mtime = statSync(d.sv).mtimeMs;
+    d.run('board');
+    assert.equal(statSync(d.sv).mtimeMs, mtime, 'no change, no write (so the file watcher can\'t loop)');
+    const lua = luaCmd();
+    if (lua) {
+      const r = spawnSync(lua, ['-e', `dofile(${JSON.stringify(d.sv)}); print(WarlockSixtyBoard.custom.m0abc1234.t, WarlockSixtyDB.v)`], { encoding: 'utf8' });
+      assert.equal(r.stdout.trim(), 'Farm "Major" – ×5 \\o/\t1', 'WoW (Lua) reads it back exactly');
+    }
+  } finally {
+    rmSync(d.dir, { recursive: true, force: true });
+  }
+});
+
+test('"Update the Deck now": the Deck acts on a new request once, not on an old one, and answers', async (t) => {
+  if (spawnSync('python3', ['--version']).error) { t.skip('python3 is not installed'); return; }
+  const d = fakeDeck();
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const events = [
+      'event: put\ndata: {"path":"/","data":{"update":100}}\n\n', // already there when it connects
+      'event: keep-alive\ndata: null\n\n',
+      'event: put\ndata: {"path":"/update","data":200}\n\n', // pressed
+      'event: put\ndata: {"path":"/update","data":200}\n\n', // the same press again
+    ];
+    let k = 0;
+    const next = () => (k < events.length ? (res.write(events[k++]), setTimeout(next, 100)) : res.end());
+    next();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    writeFileSync(join(d.conf, 'db'), `http://127.0.0.1:${server.address().port}\n`);
+    writeFileSync(join(d.dir, 'srv/version.json'), JSON.stringify({ addon: '9.9.9', files: [] }));
+    const code = await new Promise((r) => spawn('bash', [join(d.conf, 'sync.sh'), 'listen'], { env: d.env, stdio: 'ignore' }).on('exit', r));
+    assert.equal(code, 0);
+    assert.equal(readFileSync(join(d.conf, 'cmd-seen'), 'utf8'), '200');
+    const answer = JSON.parse(readFileSync(join(d.dir, 'srv/put-deck.json'), 'utf8'));
+    assert.deepEqual(answer, { at: { '.sv': 'timestamp' }, msg: 'Already up to date: addon 9.9.9.', v: '2' });
+    const asked = readFileSync(join(d.conf, 'sync.log'), 'utf8').match(/asked for from the checklist page/g) || [];
+    assert.equal(asked.length, 1, 'one press, one update');
+  } finally {
+    server.close();
+    rmSync(d.dir, { recursive: true, force: true });
+  }
+});
+
 // The simulator plays the addon through a session (writs, kills, a death and revive, the JB menu)
 // against a fake WoW API, checks each step and writes the SavedVariables the fixture holds.
 // It needs Lua 5.1 (apt install lua5.1). Where that isn't installed, this test says so and skips.
 test('addon simulator: revive helper and checklist recording behave, and the fixture is current', (t) => {
-  const lua = ['lua5.1', 'lua'].find((cmd) => {
-    const v = spawnSync(cmd, ['-v'], { encoding: 'utf8' });
-    return !v.error && /Lua 5\.1/.test(`${v.stdout}${v.stderr}`);
-  });
+  const lua = luaCmd();
   if (!lua) { t.skip('Lua 5.1 is not installed'); return; }
   const dir = mkdtempSync(join(tmpdir(), 'w60-'));
   try {
