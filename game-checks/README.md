@@ -155,7 +155,7 @@ Deck without scrolling: the same items, notes and tags, **Daily** and **Weekly**
 top, and **One-time** groups balanced across both columns below (click any heading to fold it; it
 stays folded), with done counts, reset countdowns, and live in-game status badges (reputation
 standing `X/Y`, Engineering/Tailoring profession skill levels, Mooncloth 4-day cooldown with `<4h`
-heads-up badge, top 3 most profitable Tailoring/Engineering crafts on the Daily tab (auto-refreshed
+heads-up badge, top 5 most profitable Tailoring/Engineering crafts on the Daily tab (auto-refreshed
 after every Auctionator full scan; excludes Mooncloth, dimensional transporters, BoP/long-CD, and
 stale listings, weighting net profit by Auctionator scan history volume/turnover and fast-mover
 velocity, each with a component **AH list** button), Seal of Ascension

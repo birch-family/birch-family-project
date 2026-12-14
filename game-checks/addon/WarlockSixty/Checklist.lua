@@ -130,12 +130,12 @@ local function loadItems()
   end
   table.sort(mine, function(a, b) return a.a < b.a end)
   for _, i in ipairs(mine) do items[#items + 1] = i end
-  -- Dynamic top-3 most profitable Tailoring / Engineering crafts (from Auctionator scan) on Daily tab.
+  -- Dynamic top-5 most profitable Tailoring / Engineering crafts (from Auctionator scan) on Daily tab.
   local live = ns.live and ns.live() or nil
   local profits = live and type(live.profits) == "table" and live.profits or nil
   if profits then
     local fmt = ns.fmtCopper or function(c) return tostring(c) .. "c" end
-    for idx = 1, math.min(3, #profits) do
+    for idx = 1, math.min(5, #profits) do
       local p = profits[idx]
       if type(p) == "table" and type(p.name) == "string" and p.name ~= "" then
         local ah = listOf(p.ah)

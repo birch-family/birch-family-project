@@ -161,6 +161,8 @@ local ITEMS = {
   [13867] = { "Runecloth Gloves", nil, 2, 4, 1 }, -- Slow armor (non-stackable)
   [15993] = { "Thorium Grenade", nil, 0, 0, 20 }, -- Consumable stackable (fast mover)
   [16040] = { "Arcane Bomb", nil, 0, 0, 20 }, -- Consumable stackable (fast mover)
+  [10559] = { "Mithril Tube", nil, 0, 7, 20 }, -- Trade good stackable (fast mover)
+  [10561] = { "Mithril Casing", nil, 0, 7, 20 }, -- Trade good stackable (fast mover)
   [14047] = { "Runecloth", nil, 0, 7, 20 },
   [8170]  = { "Rugged Leather", nil, 0, 7, 20 },
   [14341] = { "Rune Thread", nil, 0, 7, 20 },
@@ -218,6 +220,8 @@ local tradeRecipes = {
   Engineering = {
     { name = "Thorium Grenade", kind = "optimal", outId = 15993, yield = 1, mats = { { 12359, 3, "Thorium Bar" }, { 15992, 3, "Dense Blasting Powder" } } },
     { name = "Arcane Bomb", kind = "optimal", outId = 16040, yield = 3, mats = { { 12360, 1, "Arcanite Bar" }, { 12359, 3, "Thorium Bar" } } },
+    { name = "Mithril Tube", kind = "optimal", outId = 10559, yield = 1, mats = { { 12359, 1, "Thorium Bar" } } },
+    { name = "Mithril Casing", kind = "optimal", outId = 10561, yield = 1, mats = { { 12359, 1, "Thorium Bar" } } },
     { name = "Dimensional Ripper - Everlook", kind = "optimal", outId = 18984, yield = 1, mats = { { 12359, 2, "Thorium Bar" } } },
     { name = "Ultrasafe Transporter: Gadgetzan", kind = "optimal", outId = 18986, yield = 1, mats = { { 12359, 2, "Thorium Bar" } } },
   },
@@ -623,6 +627,8 @@ local aucPrices = {
   [13867] = 250000, -- Runecloth Gloves spiked to 25g today, but mean is 3g & stagnant 1/day slow armor -> capped + deprioritized!
   [15993] = 80000,  -- Thorium Grenade sells 8g -> 7g60s; mats 3*1g + 3*20s = 3g60s -> +4g profit
   [16040] = 60000,  -- Arcane Bomb (yield 3) sells 18g -> 17g10s; mats 1*10g + 3*1g = 13g -> +4g10s profit
+  [10559] = 35000,  -- Mithril Tube sells 3g50s -> 3g32s; mats 1g -> +2g32s profit
+  [10561] = 30000,  -- Mithril Casing sells 3g -> 2g85s; mats 1g -> +1g85s profit
   [14047] = 1500,   -- Runecloth 15s
   [8170]  = 5000,   -- Rugged Leather 50s
   [14341] = 8000,   -- Rune Thread 80s on AH (vendor is 50s -> should use vendor price & exclude from AH list)
@@ -661,6 +667,20 @@ local aucHistory = {
     { rawDay = 4, minSeen = 30000, available = 1 },
     { rawDay = 5, minSeen = 30000, available = 1 },
   },
+  ["10559"] = {
+    { rawDay = 1, minSeen = 34000, available = 15 },
+    { rawDay = 2, minSeen = 35000, available = 18 },
+    { rawDay = 3, minSeen = 36000, available = 14 },
+    { rawDay = 4, minSeen = 35000, available = 16 },
+    { rawDay = 5, minSeen = 35500, available = 17 },
+  },
+  ["10561"] = {
+    { rawDay = 1, minSeen = 29500, available = 12 },
+    { rawDay = 2, minSeen = 30000, available = 15 },
+    { rawDay = 3, minSeen = 30500, available = 11 },
+    { rawDay = 4, minSeen = 30000, available = 14 },
+    { rawDay = 5, minSeen = 29800, available = 13 },
+  },
 }
 local vendorPrices = { [14341] = 5000 } -- Rune Thread 50s from vendor
 local aucDbCbs = {}
@@ -681,12 +701,14 @@ Auctionator = {
 tradeProf = "Tailoring"; fire("TRADE_SKILL_SHOW")
 tradeProf = "Engineering"; fire("TRADE_SKILL_SHOW")
 ns.refreshLive() -- hooks Auctionator RegisterForDBUpdate and ranks top 3
-check(rows["profit-1"] and rows["profit-2"] and rows["profit-3"],
-  "top 3 profitable Tailoring/Engineering crafts are added as Daily checklist rows")
+check(rows["profit-1"] and rows["profit-2"] and rows["profit-3"] and rows["profit-4"] and rows["profit-5"],
+  "top 5 profitable Tailoring/Engineering crafts are added as Daily checklist rows")
 check(rows["profit-1"].item.t:find("Runecloth Bag (+5g)", 1, true)
   and rows["profit-2"].item.t:find("Thorium Grenade (+4g)", 1, true)
-  and rows["profit-3"].item.t:find("Arcane Bomb (+4g 10s)", 1, true),
-  "top 3 crafts prioritize high-volume active crafts (skipping Mooncloth, Dimensional Transporters, BoP, and stagnant armor bait)")
+  and rows["profit-3"].item.t:find("Arcane Bomb (+4g 10s)", 1, true)
+  and rows["profit-4"].item.t:find("Mithril Tube", 1, true)
+  and rows["profit-5"].item.t:find("Mithril Casing", 1, true),
+  "top 5 crafts prioritize high-volume active crafts (skipping Mooncloth, Dimensional Transporters, BoP, and stagnant armor bait)")
 check(me.profits[1].demand and me.profits[1].demand:find("High demand", 1, true) and rows["profit-1"].detail.text:find("High demand", 1, true),
   "craft profit rows show AH demand & history summary")
 check(not done("profit-1"), "craft profit items stay unchecked until manually ticked")

@@ -283,7 +283,7 @@ local function checkMooncloth()
   end
 end
 
--- ---------- Auctionator craft profit top-3 (Tailoring & Engineering) ----------
+-- ---------- Auctionator craft profit top-5 (Tailoring & Engineering) ----------
 local function fmtCopper(c)
   c = math.floor((tonumber(c) or 0) + 0.5)
   local neg = c < 0
@@ -594,7 +594,7 @@ local function recalcProfits(announce)
               skippedStale = skippedStale + 1
             else
               sellHits = sellHits + 1
-              -- Cap single-scan price spikes to 115% of recent mean so overpriced bait listings don't hijack top 3.
+              -- Cap single-scan price spikes to 115% of recent mean so overpriced bait listings don't hijack top 5.
               local effSell = (hist.meanPrice and hist.daysSeen >= 2)
                 and math.min(sellUnit, math.floor(hist.meanPrice * 1.15 + 0.5))
                 or sellUnit
@@ -672,7 +672,7 @@ local function recalcProfits(announce)
   end)
 
   local top, names = {}, {}
-  for i = 1, math.min(3, #ranked) do
+  for i = 1, math.min(5, #ranked) do
     local r = ranked[i]
     r.id = "profit-" .. i
     r.score = nil -- keep SavedVariables compact
@@ -1287,5 +1287,5 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
   end
   local n = 0
   for _ in pairs(ev) do n = n + 1 end
-  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 profit refreshes top 3 craft profits.")
+  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 profit refreshes top 5 craft profits.")
 end
