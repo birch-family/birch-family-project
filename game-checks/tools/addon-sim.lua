@@ -764,6 +764,7 @@ Auctionator = {
   } },
   Database = {
     GetPriceHistory = function(_, key) return aucHistory[tostring(key)] end,
+    ProcessScan = function() end,
   },
 }
 -- Open Tailoring and Engineering once to cache known sellable recipes (must NOT run profit recalc yet!)
@@ -771,12 +772,13 @@ tradeProf = "Tailoring"; fire("TRADE_SKILL_SHOW")
 tradeProf = "Engineering"; fire("TRADE_SKILL_SHOW")
 ns.refreshLive()
 check(me.profits == nil, "opening professions or checklist does NOT trigger craft profit calculation")
--- Normal AH browsing fires RegisterForDBUpdate without arming Full Scan: must be ignored!
+-- Normal AH browsing fires RegisterForDBUpdate or small ProcessScan without arming Full Scan: must be ignored!
 check(#aucDbCbs == 1 and not ns.isFullScanArmed(), "addon registered for Auctionator DB updates and starts disarmed")
 timers = {}
+Auctionator.Database:ProcessScan({ ["15993"] = { { price = 80000, available = 5 } } })
 aucDbCbs[1]()
 for _, fn in ipairs(timers) do fn() end
-check(me.profits == nil, "browsing the AH (DBUpdate without Full Scan) does NOT trigger craft profit calculation")
+check(me.profits == nil, "browsing the AH (small ProcessScan / DBUpdate without Full Scan) does NOT trigger craft profit calculation")
 
 -- Trigger a real Auctionator Full Scan (REPLICATE_ITEM_LIST_UPDATE -> 100% DBUpdate)
 fire("REPLICATE_ITEM_LIST_UPDATE")
@@ -890,6 +892,22 @@ ui.undercutStrip.scripts.OnEnter(ui.undercutStrip)
 check(table.concat(GameTooltip.lines, "\n"):find("Yours 5g", 1, true) and table.concat(GameTooltip.lines, "\n"):find("Low 4g", 1, true),
   "hovering undercut strip shows your price vs lowest competitor price")
 
+-- Also verify Auctionator.Database:ProcessScan (paginated Full Scan without ReplicateItems!) detects undercuts from priceInfo
+T = T + 10; t = GetServerTime()
+local bigScan = {
+  ["15993"] = { { price = 199999, available = 1 }, { price = 200000, available = 3 } },
+  ["g:18645"] = { { price = 40000, available = 10 }, { price = 45000, available = 10 } },
+  ["14156"] = { { price = 105000, available = 2 } },
+}
+for k = 1, 65 do bigScan[tostring(50000 + k)] = { { price = 1000, available = 1 } } end
+timers = {}
+Auctionator.Database:ProcessScan(bigScan)
+for _, fn in ipairs(timers) do fn() end
+local uList2 = ns.undercutItems()
+check(#uList2 == 2 and uList2[1].itemId == 18645 and uList2[1].undercutQty == 20 and uList2[1].undercutBy == 10000
+  and uList2[2].itemId == 15993 and uList2[2].undercutQty == 1 and uList2[2].undercutBy == 1,
+  "paginated Full Scan via Auctionator.Database:ProcessScan triggers recalc and extracts exact undercut counts from priceInfo")
+
 -- Buy 3 Thorium Bars on AH for 3g (30000c) and 1 Rune Thread from vendor for 50s (5000c); non-reagent vendor buy ignored
 C_AuctionHouse.ConfirmCommoditiesPurchase(12359, 3)
 playerMoney = playerMoney - 30000
@@ -908,28 +926,36 @@ check(me.ahDays[dk] and me.ahDays[dk].s == 35000,
   "daily spend tracks AH purchases + craft vendor reagents (3g 50s) while ignoring non-reagent vendor buys")
 
 -- Instant AH sale notification for Thorium Grenade -> active drops 3->2, sold 0->1, estimated revenue recorded
+ownedAuctions[1].status = 1
+ownedAuctions[1].auctionID = 77701
 fire("CHAT_MSG_SYSTEM", "A buyer has been found for your auction of Thorium Grenade.")
+fire("OWNED_AUCTIONS_UPDATED") -- Blizzard updates owned list with status=Sold; must NOT double-count!
 local mGren = ns.itemAhMetrics(15993, T)
 check(mGren.active == 2 and mGren.sold == 1 and mGren.rev == 190000 and mGren.profit == 154000,
-  "sale chat message immediately decrements active auctions and tracks sold count & profit")
+  "sale chat message + Owned status=Sold immediately decrements active auctions and tracks sold count once")
 
--- Mail loot reconciles Thorium Grenade to exact invoice copper (192000c) WITHOUT double-counting sold,
--- AND picks up an offline Runecloth Bag sale (95000c)!
+-- Opening mailbox IMMEDIATELY records unlooted successful sales (like Arcanite Converter / Runecloth Bag)
+-- AND reconciles Thorium Grenade to exact invoice copper (192000c) WITHOUT waiting for TakeInboxMoney or double-counting!
 inboxMails = {
-  { invoiceType = "seller", itemName = "Thorium Grenade", money = 192000, count = 1 },
-  { invoiceType = "seller", itemName = "Runecloth Bag", money = 95000, count = 1 },
+  { invoiceType = "seller", itemName = "Thorium Grenade", money = 192000, count = 1, daysLeft = 29.99 },
+  { invoiceType = "seller", itemName = "Runecloth Bag", money = 95000, count = 1, daysLeft = 29.95 },
 }
 fire("MAIL_SHOW")
+mGren = ns.itemAhMetrics(15993, T)
+local mBag = ns.itemAhMetrics(14156, T)
+check(mGren.sold == 1 and mGren.rev == 192000 and mBag.sold == 1 and mBag.rev == 95000,
+  "opening mailbox immediately records unlooted successful AH sales and reconciles pending sales before looting")
+fire("MAIL_INBOX_UPDATE")
 TakeInboxMoney(1)
 TakeInboxMoney(1) -- double-click guard
 TakeInboxMoney(2)
 fire("MAIL_CLOSED")
 mGren = ns.itemAhMetrics(15993, T)
-local mBag = ns.itemAhMetrics(14156, T)
+mBag = ns.itemAhMetrics(14156, T)
 check(mGren.sold == 1 and mGren.rev == 192000 and mGren.profit == 156000,
-  "looting sale mail reconciles exact revenue without double-counting sold auctions")
+  "looting sale mail afterwards does not double-count already-seen mailbox sales")
 check(mBag.sold == 1 and mBag.rev == 95000 and mBag.profit == 50000,
-  "looting an offline sale mail records sold count, revenue, and profit for checked profit items too")
+  "unlooted + looted offline sale mail records exact sold count, revenue, and profit once")
 check(me.ahDays[dk].m == 287000 and me.ahDays[dk].n == 2 and (me.ahDays[dk].m - me.ahDays[dk].s) == 252000,
   "overall daily ledger tracks exact total spent (3g 50s), made (28g 70s), and net profit (+25g 20s)")
 
