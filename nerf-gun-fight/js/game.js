@@ -61,7 +61,24 @@
       this._needsIdleRender = true;
 
       this.lastTime = performance.now();
-      requestAnimationFrame((t) => this.loop(t));
+      this._leaving = false;
+      this._rafId = requestAnimationFrame((t) => this.loop(t));
+      const stopLoop = () => {
+        this._leaving = true;
+        if (this._rafId) { cancelAnimationFrame(this._rafId); this._rafId = 0; }
+      };
+      window.addEventListener('pagehide', stopLoop);
+      window.addEventListener('beforeunload', stopLoop);
+      window.addEventListener('pageshow', (e) => {
+        if (e && e.persisted && this._leaving) {
+          this._leaving = false;
+          this.lastTime = performance.now();
+          if (!this._rafId) this._rafId = requestAnimationFrame((t) => this.loop(t));
+        }
+      });
+      document.querySelectorAll('a[href]').forEach((a) => {
+        a.addEventListener('click', () => { stopLoop(); this.menuNav?.destroy(); });
+      });
     }
 
     bindUI() {
@@ -132,7 +149,10 @@
           if (code) qs.set('room', code);
           if (ver) qs.set('v', ver);
           const query = qs.toString();
-          location.href = query ? `play.html?${query}` : 'play.html';
+          this._leaving = true;
+          if (this._rafId) { cancelAnimationFrame(this._rafId); this._rafId = 0; }
+          this.menuNav?.destroy();
+          setTimeout(() => { location.href = query ? `play.html?${query}` : 'play.html'; }, 40);
         };
         quickJoinCode.addEventListener('input', () => {
           quickJoinCode.value = quickJoinCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
@@ -1222,7 +1242,8 @@
         this._needsIdleRender = false;
         this.renderer.render(this);
       }
-      requestAnimationFrame((t) => this.loop(t));
+      if (this._leaving) { this._rafId = 0; return; }
+      this._rafId = requestAnimationFrame((t) => this.loop(t));
     }
 
     update(dt) {
