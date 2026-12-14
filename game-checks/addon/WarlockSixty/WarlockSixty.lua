@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.6.6"
+local VERSION = "1.7.0"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -30,11 +30,27 @@ local TITLES = {
   { "field of honor", "fieldhonor" },
 }
 
--- Raids: saved-instance name -> event key. Recorded on a full clear.
-local RAIDS = {
-  ["Onyxia's Lair"] = "raid:onyxia",
-  ["Hyjal Summit"] = "raid:hyjal",
-  ["Barrow Deeps"] = "raid:barrow",
+-- Raids: lowercase substring match -> checklist item id & full-clear event key.
+local RAID_MATCH = {
+  { id = "onyraid", ev = "raid:onyxia", match = "onyxia" },
+  { id = "hyjal",   ev = "raid:hyjal",  match = "hyjal" },
+  { id = "barrow",  ev = "raid:barrow", match = "barrow deeps" },
+}
+
+-- Reputation checklist items -> lowercase faction name substring.
+local REP_ITEMS = {
+  { id = "watchers",  match = "watchers" },
+  { id = "guardians", match = "guardians of hyjal" },
+  { id = "durotar",   match = "durotar supply" },
+  { id = "frostwolf", match = "frostwolf clan" },
+}
+
+-- Seal of Ascension progress items (checked in both bags and bank via GetItemCount(id, true)).
+local SEAL_PARTS = {
+  { key = "gem1",      id = 12336, label = "Gem 1 (Spirestone)" },
+  { key = "gem2",      id = 12335, label = "Gem 2 (Smolderthorn)" },
+  { key = "gem3",      id = 12337, label = "Gem 3 (Bloodaxe)" },
+  { key = "unadorned", id = 12219, label = "Unadorned Seal" },
 }
 
 -- Things you own: item ID or name -> event key (one-time goals).
@@ -91,30 +107,256 @@ local function addLog(entry)
   while #log > 40 do table.remove(log) end
 end
 
-local function checkOwned()
+local function itemCountWithBank(key)
+  local get = (C_Item and C_Item.GetItemCount) or GetItemCount
+  if not get then return 0 end
+  local ok, n = pcall(get, key, true)
+  return (ok and type(n) == "number") and n or 0
+end
+
+local function checkSeal(atBank)
+  if not me then return end
+  me.seal = me.seal or {}
+  for _, p in ipairs(SEAL_PARTS) do
+    local n = itemCountWithBank(p.id)
+    if n > 0 then
+      me.seal[p.key] = true
+    elseif atBank or me.seal[p.key] == nil then
+      me.seal[p.key] = false
+    end
+  end
+end
+
+local function checkOwned(atBank)
   for _, it in ipairs(ITEMS) do
-    local ok, n = pcall(GetItemCount, it[1], true)
-    if ok and n and n > 0 then markOnce(it[2]) end
+    if itemCountWithBank(it[1]) > 0 then markOnce(it[2]) end
   end
   for _, sp in ipairs(SPELLS) do
     local known = (IsPlayerSpell and IsPlayerSpell(sp[1])) or (IsSpellKnown and IsSpellKnown(sp[1]))
     if not known and GetSpellInfo then known = GetSpellInfo(sp[2]) ~= nil end
     if known then markOnce(sp[3]) end
   end
+  checkSeal(atBank)
+  if ns.changed then ns.changed() end
+end
+
+local function checkReps()
+  if not me then return end
+  local reps = {}
+  local function record(name, reaction, barMin, barMax, barVal)
+    if type(name) ~= "string" or name == "" then return end
+    local lower = name:lower()
+    for _, r in ipairs(REP_ITEMS) do
+      if lower:find(r.match, 1, true) then
+        local st = tonumber(reaction) or 4
+        local mn = tonumber(barMin) or 0
+        local mx = tonumber(barMax) or 0
+        local vl = tonumber(barVal) or 0
+        local cur = math.max(0, vl - mn)
+        local max = math.max(0, mx - mn)
+        if st >= 8 and max == 0 then max = 999 end
+        reps[r.id] = { name = name, standing = st, cur = cur, max = max }
+      end
+    end
+  end
+  if C_Reputation and C_Reputation.GetNumFactions and C_Reputation.GetFactionDataByIndex then
+    local okN, n = pcall(C_Reputation.GetNumFactions)
+    if okN and type(n) == "number" then
+      for i = 1, n do
+        local ok, d = pcall(C_Reputation.GetFactionDataByIndex, i)
+        if ok and type(d) == "table" and (not d.isHeader or d.isHeaderWithRep) then
+          record(d.name, d.reaction, d.currentReactionThreshold, d.nextReactionThreshold, d.currentStanding)
+        end
+      end
+    end
+  elseif GetNumFactions and GetFactionInfo then
+    local okN, n = pcall(GetNumFactions)
+    if okN and type(n) == "number" then
+      for i = 1, n do
+        local ok, name, _, standing, barMin, barMax, barVal, _, _, isHeader, _, hasRep = pcall(GetFactionInfo, i)
+        if ok and name and (not isHeader or hasRep) then
+          record(name, standing, barMin, barMax, barVal)
+        end
+      end
+    end
+  end
+  if next(reps) then me.reps = reps end
+  if ns.changed then ns.changed() end
+end
+
+local function checkProfs()
+  if not me then return end
+  local profs = {}
+  if GetProfessions and GetProfessionInfo then
+    local ok, p1, p2 = pcall(GetProfessions)
+    if ok then
+      for _, idx in ipairs({ p1, p2 }) do
+        if idx then
+          local okI, name, _, rank, maxRank = pcall(GetProfessionInfo, idx)
+          if okI and type(name) == "string" and name ~= "" then
+            profs[#profs + 1] = { name = name, rank = tonumber(rank) or 0, max = tonumber(maxRank) or 300 }
+          end
+        end
+      end
+    end
+  end
+  if #profs == 0 and GetNumSkillLines and GetSkillLineInfo then
+    local okN, n = pcall(GetNumSkillLines)
+    if okN and type(n) == "number" then
+      local inPrimary = false
+      for i = 1, n do
+        local ok, name, isHeader, _, rank, _, _, maxRank = pcall(GetSkillLineInfo, i)
+        if ok and type(name) == "string" then
+          if isHeader then
+            local lower = name:lower()
+            inPrimary = lower:find("profession", 1, true) ~= nil and not lower:find("secondary", 1, true)
+          elseif inPrimary then
+            profs[#profs + 1] = { name = name, rank = tonumber(rank) or 0, max = tonumber(maxRank) or 300 }
+            if #profs >= 2 then break end
+          end
+        end
+      end
+    end
+  end
+  if #profs > 0 then me.profs = profs end
+  if ns.changed then ns.changed() end
+end
+
+local function questCompleted(qid)
+  if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+    local ok, done = pcall(C_QuestLog.IsQuestFlaggedCompleted, qid)
+    if ok then return done and true or false end
+  elseif IsQuestFlaggedCompleted then
+    local ok, done = pcall(IsQuestFlaggedCompleted, qid)
+    if ok then return done and true or false end
+  end
+  return false
+end
+
+local lastWeeklyScan = 0
+local function checkWeeklyQuests(force)
+  if not me then return end
+  local gt = (GetTime and GetTime()) or 0
+  if not force and lastWeeklyScan > 0 and (gt - lastWeeklyScan) < 3 then return end
+  lastWeeklyScan = gt
+
+  -- 1. Check active quest log so we can show "In log: ..." when picked up.
+  local active = {}
+  if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+    local okN, n = pcall(C_QuestLog.GetNumQuestLogEntries)
+    if okN and type(n) == "number" then
+      for i = 1, n do
+        local ok, info = pcall(C_QuestLog.GetInfo, i)
+        if ok and type(info) == "table" and not info.isHeader and type(info.title) == "string" then
+          local lower = info.title:lower()
+          for _, m in ipairs(TITLES) do
+            if lower:find(m[1], 1, true) then active[m[2]] = info.title end
+          end
+        end
+      end
+    end
+  elseif GetNumQuestLogEntries and GetQuestLogTitle then
+    local okN, n = pcall(GetNumQuestLogEntries)
+    if okN and type(n) == "number" then
+      for i = 1, n do
+        local ok, title, _, _, isHeader = pcall(GetQuestLogTitle, i)
+        if ok and not isHeader and type(title) == "string" then
+          local lower = title:lower()
+          for _, m in ipairs(TITLES) do
+            if lower:find(m[1], 1, true) then active[m[2]] = title end
+          end
+        end
+      end
+    end
+  end
+  me.activeWeekly = active
+
+  -- 2. Detect weekly quests already completed this week (even before this addon version was installed).
+  local t = now()
+  local weekStart = (ns.rules and ns.rules.lastWeekly) and ns.rules.lastWeekly(t) or (t - 7 * 86400)
+  local need = {}
+  for _, m in ipairs(TITLES) do
+    if not ev[m[2]] or ev[m[2]] < weekStart then need[m[2]] = m[1] end
+  end
+  if next(need) then
+    WarlockSixtyDB.knownWeekly = WarlockSixtyDB.knownWeekly or {}
+    for qid, key in pairs(WarlockSixtyDB.knownWeekly) do
+      if need[key] and questCompleted(tonumber(qid)) then
+        mark(key, nil, true)
+        need[key] = nil
+      end
+    end
+  end
+  if next(need) and C_QuestLog and C_QuestLog.GetTitleForQuestID then
+    local ids
+    if C_QuestLog.GetAllCompletedQuestIDs then
+      local ok, list = pcall(C_QuestLog.GetAllCompletedQuestIDs)
+      if ok and type(list) == "table" then ids = list end
+    elseif GetQuestsCompleted then
+      local ok, map = pcall(GetQuestsCompleted)
+      if ok and type(map) == "table" then
+        ids = {}
+        for qid, done in pairs(map) do if done then ids[#ids + 1] = qid end end
+      end
+    end
+    if ids then
+      for _, qid in ipairs(ids) do
+        if not next(need) then break end
+        local ok, title = pcall(C_QuestLog.GetTitleForQuestID, qid)
+        if ok and type(title) == "string" and title ~= "" then
+          local lower = title:lower()
+          for key, pat in pairs(need) do
+            if lower:find(pat, 1, true) then
+              WarlockSixtyDB.knownWeekly[qid] = key
+              mark(key, title, true)
+              need[key] = nil
+              break
+            end
+          end
+        end
+      end
+    end
+  end
+  if ns.changed then ns.changed() end
 end
 
 local function checkRaids()
-  if not GetNumSavedInstances then return end
+  if not GetNumSavedInstances or not me then return end
   local t = now()
+  local locks = {}
   for i = 1, GetNumSavedInstances() do
     local name, _, reset, _, locked, _, _, _, _, _, numEnc, progress = GetSavedInstanceInfo(i)
-    local key = name and RAIDS[name]
-    if key and locked and numEnc and numEnc > 0 and progress and progress >= numEnc then
-      -- Keep the first time this lockout was seen fully cleared.
-      local lockStart = t + (reset or 0) - 7 * 86400
-      if not ev[key] or ev[key] < lockStart then mark(key, name .. " full clear") end
+    if type(name) == "string" then
+      local lower = name:lower()
+      for _, r in ipairs(RAID_MATCH) do
+        if lower:find(r.match, 1, true) then
+          if locked and (reset or 0) > 0 then
+            local p = tonumber(progress) or 0
+            local tot = tonumber(numEnc) or 0
+            locks[r.id] = { locked = true, progress = p, total = tot, resetAt = t + reset }
+            if tot > 0 and p >= tot then
+              -- Keep the first time this lockout was seen fully cleared.
+              local lockStart = t + reset - 7 * 86400
+              if not ev[r.ev] or ev[r.ev] < lockStart then mark(r.ev, name .. " full clear") end
+            end
+          end
+          break
+        end
+      end
     end
   end
+  me.raids = locks
+  if ns.changed then ns.changed() end
+end
+
+local function refreshLive()
+  if not me then return end
+  checkOwned(false)
+  checkReps()
+  checkProfs()
+  checkWeeklyQuests(true)
+  if RequestRaidInfo then RequestRaidInfo() end
+  checkRaids()
 end
 
 local function bossKilled(name)
@@ -167,13 +409,20 @@ end
 
 function handlers.PLAYER_ENTERING_WORLD()
   me.level = UnitLevel("player")
-  checkOwned()
-  if RequestRaidInfo then RequestRaidInfo() end
+  refreshLive()
+  if C_Timer and C_Timer.After then
+    C_Timer.After(3, function() pcall(checkWeeklyQuests, true) end)
+  end
 end
 
 handlers.UPDATE_INSTANCE_INFO = checkRaids
-handlers.BAG_UPDATE_DELAYED = checkOwned
-handlers.SPELLS_CHANGED = checkOwned
+handlers.BAG_UPDATE_DELAYED = function() checkOwned(false) end
+handlers.BANKFRAME_OPENED = function() checkOwned(true) end
+handlers.PLAYERBANKSLOTS_CHANGED = function() checkOwned(true) end
+handlers.SPELLS_CHANGED = function() checkOwned(false) end
+handlers.UPDATE_FACTION = checkReps
+handlers.SKILL_LINES_CHANGED = checkProfs
+handlers.QUEST_LOG_UPDATE = function() checkWeeklyQuests(false) end
 
 function handlers.QUEST_COMPLETE()
   pendingTitle = GetTitleText and GetTitleText() or nil
@@ -193,7 +442,11 @@ function handlers.QUEST_TURNED_IN(questID)
   end
   local lower = title:lower()
   for _, m in ipairs(TITLES) do
-    if lower:find(m[1], 1, true) then mark(m[2]) end
+    if lower:find(m[1], 1, true) then
+      WarlockSixtyDB.knownWeekly = WarlockSixtyDB.knownWeekly or {}
+      WarlockSixtyDB.knownWeekly[questID] = m[2]
+      mark(m[2])
+    end
   end
 end
 
@@ -231,8 +484,10 @@ local function noteError(event, err)
   diag.errs[msg] = { msg = msg, n = 1, t = now() }
 end
 ns.say, ns.noteError = say, noteError
--- This character's recorded keys, for the checklist window.
+-- This character's recorded keys and live status (reps, profs, seal gems, raids), for the checklist window.
 ns.ev = function() return ev end
+ns.live = function() return me end
+ns.refreshLive = refreshLive
 
 -- The game blocked one of this addon's calls: the "blocked from an action only available to the
 -- Blizzard UI" popup. Record which function, and what JB did just before, for the checklist's

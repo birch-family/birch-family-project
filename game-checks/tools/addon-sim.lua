@@ -53,6 +53,8 @@ function W:GetHeight() return 100 end
 function W:GetStringHeight() return 14 end
 function W:SetHeight(h) self.height = h end
 function W:SetWidth(w) self.width = w end
+function W:SetSize(w, h) self.width, self.height = w, h end
+function W:SetPoint(_, _, _, x, y) if type(x) == "number" then self.px, self.py = x, y end end
 function W:GetCenter() return 0, 0 end
 function W:GetEffectiveScale() return 1 end
 function W:Click() if self.scripts.OnClick then self.scripts.OnClick(self, "LeftButton") end end
@@ -85,10 +87,13 @@ local bags = {
   [16309] = 1, [99001] = 1, [2589] = 20,
   [13512] = 2, [9264] = 3, [13603] = 1, [20749] = 2, [6887] = 5, [16896] = 1,
 }
+local bank = { [12336] = 1, [12337] = 1 } -- Seal of Ascension Gems 1 (Spirestone) & 3 (Bloodaxe) in bank; missing Gem 2
 local bagCharges = { [20749] = 10 } -- 2 bottles of Brilliant Wizard Oil = 10 total charges
-function GetItemCount(id, _, includeCharges)
+function GetItemCount(id, includeBank, includeCharges)
   if includeCharges and bagCharges[id] then return bagCharges[id] end
-  return bags[id] or 0
+  local n = bags[id] or 0
+  if includeBank and bank[id] then n = n + bank[id] end
+  return n
 end
 local itemCds = {}
 function GetItemCooldown(id)
@@ -133,11 +138,36 @@ function GetSpellTabInfo() return "Demonology", nil, 0, 2 end
 function GetSpellBookItemInfo(i) return "SPELL", ({ 5500, 687 })[i] end
 function IsPassiveSpell() return false end
 function RequestRaidInfo() end
-function GetNumSavedInstances() return 1 end
-function GetSavedInstanceInfo() return "Onyxia's Lair", 1, 400000, 9, true, false, 0, true, 40, "Normal", 1, 1 end
+local savedInstances = {
+  { "Onyxia's Lair", 1, 400000, 9, true, false, 0, true, 40, "Normal", 1, 1 },
+  { "Barrow Deeps",  2, 400000, 9, true, false, 0, true, 10, "Normal", 5, 2 },
+}
+function GetNumSavedInstances() return #savedInstances end
+function GetSavedInstanceInfo(i)
+  local s = savedInstances[i]
+  if s then return unpack(s) end
+end
+C_Reputation = {
+  GetNumFactions = function() return 3 end,
+  GetFactionDataByIndex = function(i)
+    return ({
+      { name = "The Watchers", reaction = 6, currentReactionThreshold = 9000, nextReactionThreshold = 21000, currentStanding = 13200, isHeader = false },
+      { name = "Guardians of Hyjal", reaction = 5, currentReactionThreshold = 3000, nextReactionThreshold = 9000, currentStanding = 4500, isHeader = false },
+      { name = "Frostwolf Clan", reaction = 7, currentReactionThreshold = 21000, nextReactionThreshold = 42000, currentStanding = 29000, isHeader = false },
+    })[i]
+  end,
+}
+function GetProfessions() return 1, 2 end
+function GetProfessionInfo(i)
+  if i == 1 then return "Engineering", 136243, 300, 300 end
+  if i == 2 then return "Tailoring", 136249, 265, 300 end
+end
 local title = "Craftsman's Writ - Goblin Rocket Fuel"
 function GetTitleText() return title end
-C_QuestLog = {}
+C_QuestLog = {
+  GetAllCompletedQuestIDs = function() return { 95002 } end,
+  GetTitleForQuestID = function(qid) if qid == 95002 then return "In Demand - Ancient Elven Curiosities" end end,
+}
 local state = { dead = false, combat = false, cursor = nil }
 function UnitIsDeadOrGhost() return state.dead end
 function InCombatLockdown() return state.combat end
@@ -196,9 +226,10 @@ fire("QUEST_COMPLETE"); fire("QUEST_TURNED_IN", 94265)
 title = "In Demand - Blackrock Legal Records"; fire("QUEST_COMPLETE"); fire("QUEST_TURNED_IN", 95001)
 T = T + 61; fire("ENCOUNTER_END", 1, "General Drakkisath", 1, 5, 1)
 -- a broken game API must be recorded in diag.errs, not stop the addon
+local savedTitleFn = C_QuestLog.GetTitleForQuestID
 C_QuestLog.GetTitleForQuestID = function() error("simulated API change", 0) end
 fire("QUEST_TURNED_IN", 94319)
-C_QuestLog.GetTitleForQuestID = nil
+C_QuestLog.GetTitleForQuestID = savedTitleFn
 SlashCmdList.WARLOCKSIXTY("")
 local me = WarlockSixtyDB.chars["Testlock - Forever"]
 check(me.ev.q94265 and me.ev["kill:drakkisath"] and me.ev.dungeon, "writs and kills are recorded")
@@ -376,6 +407,19 @@ check(done("bg") and rows.bg.cb.checked, "a phone tick from today shows as done"
 check(not done("writ-gz") and rows["writ-gz"].detail.text:find("ReadyCheck%-Ready") and rows["writ-gz"].detail.text:find("ReadyCheck%-Waiting"),
   "a writ run with one of four turned in isn't done, and its list shows which one")
 check(not done("shards") and done("dungeon"), "a junk phone record is ignored; today's dungeon kill counts")
+-- live status badges: reputations, professions, Seal of Ascension gems (bank), weekly quests & raid lockouts, plus 2-column layout
+check(ui.win.width == 780 and ui.heads.daily.px == 0 and ui.heads.weekly.px > 300,
+  "the in-game checklist opens in a wide 2-column window with Daily and Weekly side by side")
+check(rows.watchers.detail.text:find("Honored 4200/12000", 1, true) and rows.guardians.detail.text:find("Friendly 1500/6000", 1, true) and rows.frostwolf.detail.text:find("Revered 8000/21000", 1, true),
+  "reputation rows show live standing name and X/Y progress")
+check(rows.profs.detail.text:find("Engineering 300/300 (done)", 1, true) and rows.profs.detail.text:find("Tailoring 265/300", 1, true),
+  "Professions row shows actual skill levels for both primary professions (marking 300/300 done)")
+check(rows.ubrs.detail.text:find("Gems 2/3", 1, true) and rows.ubrs.detail.text:find("ReadyCheck%-Ready.-1:Spirestone") and rows.ubrs.detail.text:find("ReadyCheck%-NotReady.-2:Smolderthorn") and rows.ubrs.detail.text:find("ReadyCheck%-Ready.-3:Bloodaxe"),
+  "Seal of Ascension shows Gems 1 & 3 owned in bank and Gem 2 missing")
+check(rows.barrow.detail.text:find("|cffff5555Locked (2/5 bosses)", 1, true) and rows.hyjal.detail.text:find("|cff7ee35fUnlocked / Available", 1, true),
+  "Barrow Deeps shows red Locked (2/5 bosses) while Hyjal Summit shows green Unlocked / Available")
+check(done("indemand") and rows.indemand.detail.text:find("Completed this week", 1, true),
+  "already-completed In Demand weekly quest is detected via completed quest IDs")
 
 -- tick and untick in game
 rows.ah.cb:SetChecked(true); rows.ah.cb:Click()
