@@ -102,10 +102,11 @@ to launch when added as a Non-Steam Game because Steam needs a `Type=Application
 Open **Steam Deck: Gaming Mode shortcut** on the checklist page and tap **Save SteamOS shortcut** to
 download `Game Checks.desktop` (built by `src/shortcut.js`), or copy the optional Konsole one-liner
 to write it straight to `~/Desktop` with the checklist's own icon. It runs SteamOS's Flatpak Firefox
-in `--kiosk` mode (`/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/flatpak run
-org.mozilla.firefox --kiosk …`), keeping your saved passcode. Right-click `Game Checks.desktop` →
-**Add to Steam**, then launch it from Gaming Mode (use the **STEAM** button → **Exit Game** to
-close; `Alt+F4` in Desktop Mode).
+in `--kiosk` mode with gamepad access enabled (`/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH
+/usr/bin/flatpak run --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk …`), keeping
+your saved passcode. Right-click `Game Checks.desktop` → **Add to Steam**, ensure its Steam
+controller layout is **Gamepad with Mouse Trackpad** (not Web Browser), and launch it from Gaming
+Mode (use the **STEAM** button → **Exit Game** to close; `Alt+F4` in Desktop Mode).
 
 ## What runs on the Deck (and what doesn't)
 

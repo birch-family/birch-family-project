@@ -30,6 +30,8 @@ export function resolvePageUrl(href) {
  * Build a freedesktop.org Type=Application .desktop file for SteamOS.
  * - Uses /usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH so Steam's runtime variables don't clash
  *   with Flatpak Firefox when launched from Gaming Mode.
+ * - Passes --device=all --filesystem=/run/udev:ro so Flatpak Firefox can see the Steam Deck
+ *   controller (and Xbox/PS5 pads) through the Web Gamepad API without a separate flatpak override.
  * - Keeps Exec= free of quotes and embedded spaces so Steam's "Add to Steam" parses it cleanly.
  */
 export function buildDesktopEntry({
@@ -48,7 +50,7 @@ export function buildDesktopEntry({
     'Type=Application',
     `Name=${cleanName}`,
     `Comment=${cleanComment}`,
-    `Exec=/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/flatpak run org.mozilla.firefox --kiosk ${cleanUrl}`,
+    `Exec=/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/flatpak run --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk ${cleanUrl}`,
     `Icon=${cleanIcon}`,
     'Terminal=false',
     'Categories=Game;Utility;',

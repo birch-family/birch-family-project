@@ -99,6 +99,58 @@ test('readMenuPadState supports non-standard DualSense buttons and hat switch', 
   assert.equal(s2.back, true);
 });
 
+test('readMenuPadState supports Steam Deck / Xbox controllers in both standard and raw Linux evdev mappings', () => {
+  // Standard-mapped Steam Virtual Gamepad / Xbox pad
+  const stdDeck = makePad({
+    id: '28de-11ff-Valve Software Steam Virtual Gamepad',
+    mapping: 'standard',
+    pressedButtons: [0, 12],
+  });
+  const sStd = readMenuPadState(stdDeck);
+  assert.equal(sStd.isDualSense, false);
+  assert.equal(sStd.confirm, true);
+  assert.equal(sStd.dir, 'up');
+
+  // Raw Linux evdev Xbox 360 / Steam Virtual Gamepad (mapping "", 8 axes: HAT0X=6, HAT0Y=7; A=0, B=1, Start=7)
+  const rawDeckA = makePad({
+    id: '045e-028e-Microsoft X-Box 360 pad',
+    mapping: '',
+    axes: [0, 0, -1, 0, 0, -1, 0, 0],
+    pressedButtons: [0],
+  });
+  const sRawA = readMenuPadState(rawDeckA);
+  assert.equal(sRawA.confirm, true, 'A button (0) confirms on raw Xbox/Steam Deck pads');
+  assert.equal(sRawA.back, false);
+  assert.equal(sRawA.dir, null);
+
+  const rawDeckDpad = makePad({
+    id: '28de-11ff-Valve Software Steam Virtual Gamepad',
+    mapping: '',
+    axes: [0, 0, -1, 0, 0, -1, -1, 0],
+    pressedButtons: [1, 7],
+  });
+  const sRawDpad = readMenuPadState(rawDeckDpad);
+  assert.equal(sRawDpad.dir, 'left', 'evdev ABS_HAT0X=-1 maps to D-pad left');
+  assert.equal(sRawDpad.back, true, 'B button (1) maps to back');
+  assert.equal(sRawDpad.start, true, 'Start/Menu button (7) maps to start');
+
+  const rawDeckIdle = makePad({
+    index: 0,
+    id: '28de-11ff-Valve Software Steam Virtual Gamepad',
+    mapping: '',
+    axes: [0, 0, -1, 0, 0, -1, 0, 0],
+  });
+  const rawDeckDown = makePad({
+    index: 1,
+    id: '28de-11ff-Valve Software Steam Virtual Gamepad',
+    mapping: '',
+    axes: [0, 0, -1, 0, 0, -1, 0, 1],
+  });
+  assert.equal(readMenuPadState(rawDeckDown).dir, 'down', 'evdev ABS_HAT0Y=+1 maps to D-pad down');
+  assert.equal(selectActiveGamepad([rawDeckIdle, rawDeckDown], 0), rawDeckDown,
+    'resting LT/RT (-1) is idle, while evdev D-pad axis activity selects the active controller');
+});
+
 test('createMenuInputState enforces edge triggers, repeat cadence, and consumeCurrent guard', () => {
   const input = createMenuInputState({ initialDelayMs: 360, repeatIntervalMs: 140 });
   const downAndConfirm = makePad({ pressedButtons: [0, 13] });
