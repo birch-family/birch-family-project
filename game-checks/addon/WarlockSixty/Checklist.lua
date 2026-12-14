@@ -30,11 +30,28 @@ local function nowS() return GetServerTime() end
 local function opt() return (WarlockSixtyDB and WarlockSixtyDB.opt) or {} end
 
 -- ---------- data: the items, and which tick counts ----------
-local function board() return type(WarlockSixtyBoard) == "table" and WarlockSixtyBoard or {} end
+-- Reads both ns.board (Board.lua, written live by sync.sh even while WoW is running) and
+-- WarlockSixtyBoard (SavedVariables fallback written while WoW is closed).
+local function fileBoard() return type(ns.board) == "table" and ns.board or nil end
+local function svBoard() return type(WarlockSixtyBoard) == "table" and WarlockSixtyBoard or nil end
+
+local function boardCheck(id)
+  local fb, sb = fileBoard(), svBoard()
+  local a = fb and type(fb.checks) == "table" and fb.checks[id] or nil
+  local b = sb and type(sb.checks) == "table" and sb.checks[id] or nil
+  return R.newest(a, b)
+end
+
+local function boardCustom()
+  local fb, sb = fileBoard(), svBoard()
+  if fb and type(fb.custom) == "table" then return fb.custom end
+  if sb and type(sb.custom) == "table" then return sb.custom end
+  return nil
+end
 
 local function recFor(id)
   local mine = WarlockSixtyDB and WarlockSixtyDB.checks and WarlockSixtyDB.checks[id]
-  local phone = type(board().checks) == "table" and board().checks[id] or nil
+  local phone = boardCheck(id)
   local r = R.newest(mine, phone)
   if not r and ns.DEFAULT_DONE and ns.DEFAULT_DONE[id] then r = { d = true, a = 1 } end
   return r
@@ -62,8 +79,9 @@ local function loadItems()
   items = {}
   for _, i in ipairs(ns.ITEMS or {}) do items[#items + 1] = i end
   local mine = {}
-  if type(board().custom) == "table" then
-    for id, c in pairs(board().custom) do
+  local custom = boardCustom()
+  if type(custom) == "table" then
+    for id, c in pairs(custom) do
       if type(c) == "table" and type(c.t) == "string" and (c.s == "once" or c.s == "weekly" or c.s == "daily") then
         local item = { id = id, t = c.t, s = c.s, mine = true, a = tonumber(c.a) or 0 }
         if type(c.n) == "string" and c.n ~= "" then item.n = c.n end
@@ -350,8 +368,13 @@ end
 local function toggle()
   if not win then build() end
   if win:IsShown() then win:Hide(); return end
-  foot:SetText(board().checks and "Ticks from the phone are in. Yours reach it when you log out or /reload."
-    or "Ticks here reach the phone when you log out or /reload.")
+  if not ns.boardLoaded then
+    foot:SetText("Restart WoW once to load synced web tasks (Board.lua).")
+  elseif (fileBoard() and fileBoard().checks) or (svBoard() and svBoard().checks) then
+    foot:SetText("Ticks from the phone are in. Yours reach it when you log out or /reload.")
+  else
+    foot:SetText("Ticks here reach the phone when you log out or /reload.")
+  end
   win:Show()
   refresh()
 end

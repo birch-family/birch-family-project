@@ -50,21 +50,58 @@ export async function checkLiveVersion({ current, url = '../shared/version.js', 
   }
 }
 
+/** Add or update a `_r=<stamp>` cache-busting query param and drop any hash. */
+export function cacheBustUrl(here, stamp = Date.now()) {
+  const u = new URL(String(here || ''));
+  u.hash = '';
+  u.searchParams.set('_r', String(stamp));
+  return u.toString();
+}
+
+/** Remove the temporary `_r` refresh param from a URL, or return '' if not present. */
+export function stripRefreshParam(here) {
+  try {
+    const u = new URL(String(here || ''));
+    if (!u.searchParams.has('_r')) return '';
+    u.searchParams.delete('_r');
+    const qs = u.searchParams.toString().replace(/=(?=&|$)/g, '');
+    return `${u.origin}${u.pathname}${qs ? `?${qs}` : ''}${u.hash}`;
+  } catch {
+    return '';
+  }
+}
+
 /**
- * Re-download the page and its scripts/styles past the browser cache, then reload.
- * Keeps the current page intact (throws) if the network is unreachable.
+ * Re-download the page past the browser cache, run `beforeReload` (to close EventSource /
+ * stop gamepad polling so SteamOS Flatpak Firefox never freezes on unload), then navigate.
+ * Keeps the current page intact (throws) if the network is unreachable or times out.
  */
 export async function hardRefresh({
   here,
   files = APP_FILES,
   fetchFn = fetch,
+  beforeReload = null,
+  reloadDelayMs = 0,
+  timeoutMs = 6000,
   reload = () => location.reload(),
 } = {}) {
   const pageUrl = String(here || '').split('#')[0];
   const targets = pageUrl ? [pageUrl, ...files] : [...files];
-  const results = await Promise.all(targets.map((u) => fetchFn(u, { cache: 'reload' })));
-  if (!results[0] || !results[0].ok) {
-    throw new Error(`page returned ${results[0] ? results[0].status : 'no response'}`);
+  const ac = typeof AbortController === 'function' && timeoutMs > 0 ? new AbortController() : null;
+  const timer = ac ? setTimeout(() => ac.abort(), timeoutMs) : null;
+  const opt = ac ? { cache: 'reload', signal: ac.signal } : { cache: 'reload' };
+  let results;
+  try {
+    results = await Promise.allSettled(targets.map((u) => fetchFn(u, opt)));
+  } finally {
+    if (timer) clearTimeout(timer);
   }
+  const first = results[0];
+  if (!first || first.status !== 'fulfilled' || !first.value || !first.value.ok) {
+    const status = first && first.status === 'fulfilled' && first.value ? first.value.status : 'no response';
+    throw new Error(`page returned ${status}`);
+  }
+  if (typeof beforeReload === 'function') beforeReload();
+  if (reloadDelayMs > 0) await new Promise((r) => setTimeout(r, reloadDelayMs));
   reload();
 }

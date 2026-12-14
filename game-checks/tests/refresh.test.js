@@ -4,7 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPO_VERSION, REPO_VERSION_BARE } from '../../shared/version.js';
-import { APP_FILES, parseRepoVersion, compareVersions, checkLiveVersion, hardRefresh } from '../src/refresh.js';
+import { APP_FILES, parseRepoVersion, compareVersions, checkLiveVersion, hardRefresh, cacheBustUrl, stripRefreshParam } from '../src/refresh.js';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -62,6 +62,43 @@ test('hardRefresh fetches every file with cache: reload before reloading, and st
     /503/,
   );
   assert.equal(reloaded, 0, 'does not reload into an error page when unreachable');
+});
+
+test('hardRefresh runs beforeReload before reload, stays put if offline, and handles cache-bust URLs', async () => {
+  const order = [];
+  await hardRefresh({
+    here: 'https://birch-family.github.io/birch-family-project/game-checks/',
+    files: [],
+    fetchFn: async () => { order.push('fetch'); return { ok: true, status: 200 }; },
+    beforeReload: () => { order.push('beforeReload'); },
+    reloadDelayMs: 5,
+    reload: () => { order.push('reload'); },
+  });
+  assert.deepEqual(order, ['fetch', 'beforeReload', 'reload']);
+
+  let toreDown = 0;
+  await assert.rejects(
+    hardRefresh({
+      here: 'https://birch-family.github.io/birch-family-project/game-checks/',
+      files: [],
+      fetchFn: async () => { throw new Error('offline'); },
+      beforeReload: () => { toreDown += 1; },
+      reload: () => { toreDown += 1; },
+    }),
+    /no response/,
+  );
+  assert.equal(toreDown, 0, 'does not tear down live watchers or reload when offline');
+
+  const busted = cacheBustUrl('https://birch-family.github.io/birch-family-project/game-checks/?demo#daily', 12345);
+  assert.equal(busted, 'https://birch-family.github.io/birch-family-project/game-checks/?demo=&_r=12345');
+  assert.equal(stripRefreshParam(busted), 'https://birch-family.github.io/birch-family-project/game-checks/?demo');
+  assert.equal(stripRefreshParam('https://birch-family.github.io/birch-family-project/game-checks/?_r=12345'), 'https://birch-family.github.io/birch-family-project/game-checks/');
+  assert.equal(stripRefreshParam('https://birch-family.github.io/birch-family-project/game-checks/'), '');
+
+  // Verify app.js tears down EventSource + gamepad-nav before every hard refresh and sign-out.
+  const appSrc = readFileSync(join(app, 'src', 'app.js'), 'utf8');
+  assert.match(appSrc, /beforeReload:\s*cleanupBeforeLeave/, 'doHardRefresh tears down EventSource + gamepad-nav before reloading');
+  assert.match(appSrc, /location\.replace\(nextUrl\)/, 'doHardRefresh uses clean URL navigation instead of location.reload()');
 });
 
 test('every file in APP_FILES exists on disk and game-checks/index.html cache-busts shared/version.js', () => {

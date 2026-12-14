@@ -11,7 +11,13 @@ import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, cleanC
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
 import { downloadDesktopShortcut, buildDesktopInstallCommand } from './shortcut.js';
-import { hardRefresh, checkLiveVersion } from './refresh.js';
+import { hardRefresh, checkLiveVersion, cacheBustUrl, stripRefreshParam } from './refresh.js';
+
+// Clean any temporary cache-buster param left by a one-tap hard refresh.
+const cleanUrl = stripRefreshParam(location.href);
+if (cleanUrl && history && history.replaceState) {
+  try { history.replaceState(null, '', cleanUrl); } catch { /* ignore */ }
+}
 
 applyVersionPills();
 
@@ -406,7 +412,18 @@ async function doHardRefresh() {
   refreshBtn.textContent = '↻ Refreshing…';
   showPull('refreshing', 'Getting the latest…');
   try {
-    await hardRefresh({ here: location.href });
+    // Only pre-check the HTML page (JS/CSS are already version-stamped via ?v=), tear down
+    // EventSource + gamepad-nav before navigating so Steam Deck Flatpak Firefox never freezes,
+    // and navigate with a fresh URL instead of location.reload().
+    const nextUrl = cacheBustUrl(location.href);
+    await hardRefresh({
+      here: location.href,
+      files: [],
+      timeoutMs: 6000,
+      beforeReload: cleanupBeforeLeave,
+      reloadDelayMs: 60,
+      reload: () => location.replace(nextUrl),
+    });
   } catch {
     showPull('refreshing', 'No connection. Try again in a moment');
     setStatus("Couldn't reach the hub to refresh. Check your connection.");
@@ -445,7 +462,8 @@ if (pullIndicator) {
 $('leave').addEventListener('click', () => {
   ls.set('key', null);
   ls.set('cache', null);
-  location.href = './';
+  cleanupBeforeLeave();
+  setTimeout(() => { location.replace('./'); }, 60);
 });
 
 // ---------- joining and starting ----------

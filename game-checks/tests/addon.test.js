@@ -36,6 +36,7 @@ test('the addon’s version and interface agree everywhere', () => {
 test('the Deck installs every file it is meant to, and the installer uses the same database and key recipe', () => {
   assert.deepEqual(DECK_FILES.map((f) => f.path).sort(), [
     'addon/WarlockSixty/Bindings.xml',
+    'addon/WarlockSixty/Board.lua',
     'addon/WarlockSixty/Checklist.lua',
     'addon/WarlockSixty/Data.lua',
     'addon/WarlockSixty/JB.lua',
@@ -48,7 +49,7 @@ test('the Deck installs every file it is meant to, and the installer uses the sa
   ]);
   // Every Lua file the game loads is listed in the .toc, and every one of them ships to the Deck.
   const tocFiles = toc.split('\n').map((l) => l.trim()).filter((l) => /\.lua$/.test(l));
-  assert.deepEqual(tocFiles, ['Data.lua', 'Rules.lua', 'WarlockSixty.lua', 'Shopping.lua', 'Checklist.lua', 'RaidBuffs.lua', 'JB.lua']);
+  assert.deepEqual(tocFiles, ['Data.lua', 'Board.lua', 'Rules.lua', 'WarlockSixty.lua', 'Shopping.lua', 'Checklist.lua', 'RaidBuffs.lua', 'JB.lua']);
   for (const f of tocFiles) assert.ok(DECK_FILES.some((d) => d.path === `addon/WarlockSixty/${f}`), f);
   assert.ok(installer.includes(`DB="${CHECKLIST_DB}"`), 'installer DB matches src/config.js');
   assert.ok(installer.includes(`b"${SALT}", ${ITERATIONS}, dklen=${KEY_LEN / 2}`), 'installer key recipe matches src/sync.js');
@@ -228,7 +229,16 @@ test('the Deck writes the page’s ticks into the saved file for the next login,
     const before = read('tests/fixtures/savedvariables.lua');
     writeFileSync(join(d.dir, 'wow-running'), '');
     d.run('board');
-    assert.equal(readFileSync(d.sv, 'utf8'), before, 'nothing is written while WoW is running');
+    assert.equal(readFileSync(d.sv, 'utf8'), before, 'SavedVariables is untouched while WoW is running');
+    const boardLuaPath = join(d.dir, 'game/Interface/AddOns/WarlockSixty/Board.lua');
+    const boardLua = readFileSync(boardLuaPath, 'utf8');
+    assert.match(boardLua, /ns\.boardLoaded = true/, 'Board.lua is written immediately even while WoW is running');
+    assert.match(boardLua, /Plaguelands writs \(2\)/, 'custom AH tasks are written to Board.lua while WoW is running');
+    if (lua) {
+      const rb = spawnSync(lua, ['-e', `local ns = {}; assert(loadfile(${JSON.stringify(boardLuaPath)}))("x", ns); print(ns.board.custom.m0ah00001.t, ns.board.checks.bg.d)`], { encoding: 'utf8' });
+      assert.equal(rb.status, 0, rb.stderr);
+      assert.equal(rb.stdout.trim(), 'Plaguelands writs (2)\ttrue', 'Board.lua is valid Lua loaded directly by WoW on /reload');
+    }
     rmSync(join(d.dir, 'wow-running'));
     const mode = statSync(d.sv).mode;
     assert.equal(d.run('board').status, 0);
