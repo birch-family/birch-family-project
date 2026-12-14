@@ -187,12 +187,14 @@ under **My tasks**.
 - **Raid buffs bar** (on/off, `/w60 buffs`). A vertical column of clickable boxes on the left edge of
   the screen tuned for an Affliction Warlock in Forever: **Flask of Supreme Power**, **Elixir of
   Shadow Power**, **Demonic Sacrifice**, **Demon Armor**, **Major Spellstone**, **Wizard Oil**
-  (applied straight to main hand), **Food (Well Fed)**, and a color-coded **Raid group buffs**
+  (applied straight to main hand), **Food (Well Fed / Spotted Yellowtail)**, **Soulstone**
+  (tracks target + 30-minute cooldown), and a color-coded **Raid group buffs**
   summary (`X/6`, green/yellow/red; hover to see which raid buffs—including variants like Arcane
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing).
   Consumables show bag counts (total charges across bottles for Wizard Oil), active buffs show
   radial cooldown sweeps + remaining duration, and missing or <5m buffs pulse gold (Flask & Elixir
-  glow only while in a raid group). Right-drag to reposition.
+  glow only while in a raid group). Right-drag to reposition; `/w60 buffs debug` lists active buff
+  names and spell IDs.
 - Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 revive` (a test run), `/w60 ah`
   (the Auctionator lists of every unfinished item that has one), `/w60 buffs` (toggle the raid buffs
   bar).
