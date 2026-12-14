@@ -17,7 +17,7 @@ applyVersionPills();
 // control; A/✕ presses it, which ticks a checkbox or opens a section. The shared
 // helper skips hidden ones and only polls while a controller is connected.
 createGamepadMenuNav({
-  getItems: () => Array.from(document.querySelectorAll('header a, header button, header input, main summary, main input, main button')),
+  getItems: () => Array.from(document.querySelectorAll('header a, header button, header input, main summary, main input, main button, main a')),
   getInitialItem: (items) => items.find((el) => el.matches('#pass, .ck')) || items[0] || null,
   wrapRow: true,
   wrapColumn: false,

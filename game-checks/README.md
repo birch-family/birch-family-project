@@ -106,7 +106,9 @@ in `--kiosk` mode with gamepad access enabled (`/usr/bin/env -u LD_PRELOAD -u LD
 /usr/bin/flatpak run --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk …`), keeping
 your saved passcode. Right-click `Game Checks.desktop` → **Add to Steam**, ensure its Steam
 controller layout is **Gamepad with Mouse Trackpad** (not Web Browser), and launch it from Gaming
-Mode (use the **STEAM** button → **Exit Game** to close; `Alt+F4` in Desktop Mode).
+Mode (use the **STEAM** button → **Exit Game** to close; `Alt+F4` in Desktop Mode). The same panel
+also offers Birch-styled **Steam launcher artwork** (`game-checks/art/`: Tall `600×900`, Wide
+`920×430`, Hero `1920×620`, and transparent Logo `1280×340`) for Big Picture / Gaming Mode.
 
 ## What runs on the Deck (and what doesn't)
 
