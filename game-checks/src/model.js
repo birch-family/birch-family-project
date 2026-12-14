@@ -298,6 +298,8 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     `Addon features: ${d.features || 'unknown'}`,
     `Gamepad mode: ${{ 1: 'on', 0: 'off' }[d.gamepad] || 'unknown'}`,
     `Spellbook reader: ${d.spellbook || 'not opened yet'}`,
+    `Craft profits: ${d.profit || 'not scanned yet'}`,
+    `Profession UI: ${d.profUI || 'not opened yet'}`,
     `Deck sync script: ${(upload && upload.dv) || '?'}`,
     `Ticks made in game: ${Object.keys((game && game.checks) || {}).length}`,
     `Last upload: ${upload && upload.up ? new Date(upload.up).toISOString() : 'never'}`,
