@@ -173,8 +173,11 @@ quests). Tasks you added on the page sync live via `Board.lua` and show under **
   Pressing it again rebuilds the list from the checklist, replacing any searches you added by hand.
   At the Auction House, open Auctionator's **Shopping** tab and pick the list. It uses Auctionator's
   public API (`Auctionator.API.v1.CreateShoppingList`); if Auctionator isn't on, or refuses, it says
-  why in chat and saves the reason for **Diagnostics**. (1.5.0 added custom-task AH shopping lists
-  and optional route notes/writ keys in `firebase-rules.json`, `sync.sh`, and the addon.)
+  why in chat and saves the reason for **Diagnostics**. The same **AH list** button is also embedded
+  directly inside your profession window (`TradeSkillFrame` / `CraftFrame`) right below Auctionator's
+  `Profit:` line so you can build a component shopping list for any craft in one click. (1.5.0 added
+  custom-task AH shopping lists and optional route notes/writ keys in `firebase-rules.json`, `sync.sh`,
+  and the addon.)
 - Open it from the JB button, the menu's **Checklist** button, `/w60 list`, or a key (or Deck
   button) bound under **Key Bindings → AddOns → Open or close the checklist**.
 
