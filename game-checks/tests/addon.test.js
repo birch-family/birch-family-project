@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildManifest, DECK_FILES } from '../tools/addon-manifest.mjs';
-import { buildData, writLists, placeOf, luaString } from '../tools/addon-data.mjs';
+import { buildData, ahListName, luaString } from '../tools/addon-data.mjs';
 import { ITEMS } from '../src/items.js';
 import { CHECKLIST_DB } from '../src/config.js';
 import { lastDaily, lastWeekly, isDone, parseSavedVariables } from '../src/model.js';
@@ -90,20 +90,40 @@ test('Data.lua is current (run: node game-checks/tools/addon-data.mjs)', () => {
   assert.equal(read('addon/WarlockSixty/Data.lua'), buildData());
 });
 
-test('every writ run has an Auctionator list: one item name per writ, in checklist order', () => {
+test('writ runs are one-time, and each has an Auctionator list: one item name per writ, in checklist order', () => {
   const writs = ITEMS.filter((i) => /^writ-/.test(i.id));
-  assert.deepEqual(writs.map((i) => i.id), ['writ-gz'], 'only the repeatable Expert writs (the Artisan ones are one-off)');
+  assert.deepEqual(writs.map((i) => i.id), ['writ-gz', 'writ-dw', 'writ-bl']);
   for (const i of writs) {
+    assert.equal(i.s, 'once', `${i.id}: writs can only be turned in once per character`);
     assert.ok(Array.isArray(i.ah), `${i.id} has ah names`);
     assert.equal(i.ah.length, i.ev.length, `${i.id}: one ah name per writ`);
-    assert.equal(i.ah.length, i.w.length, `${i.id}: one ah name per shopping-list line`);
+  }
+  assert.equal(new Set(writs.flatMap((i) => i.ev)).size, writs.reduce((n, i) => n + i.ev.length, 0), 'no writ quest is in two runs');
+});
+
+test('any item with Auctionator searches gets its own list, made from the checklist data', () => {
+  const withAh = ITEMS.filter((i) => i.ah);
+  assert.ok(withAh.length >= 3);
+  for (const i of withAh) {
+    assert.ok(i.ah.length > 0, `${i.id}: at least one search`);
     i.ah.forEach((name, k) => {
       assert.match(name, /^[A-Za-z][\w' -]*[a-z]$/, `${i.id}: "${name}" is a plain item name`);
-      assert.ok(i.w[k].startsWith(name), `${i.id}: "${name}" matches line ${k + 1} of the list ("${i.w[k]}")`);
+      if (i.w) assert.ok(i.w[k].startsWith(name), `${i.id}: "${name}" matches line ${k + 1} of the list ("${i.w[k]}")`);
     });
+    if (i.w) assert.equal(i.ah.length, i.w.length, `${i.id}: one ah name per shopping-list line`);
   }
-  assert.deepEqual(writLists().map((w) => w.place), ['Gadgetzan']);
-  assert.equal(placeOf('Expert writs: Gadgetzan (4)'), 'Gadgetzan');
+  const names = withAh.map((i) => ahListName(i.t));
+  assert.equal(new Set(names).size, names.length, 'no two items make the same Auctionator list');
+  assert.equal(ahListName('Expert writs: Gadgetzan (4)'), 'JB: Expert writs: Gadgetzan');
+  assert.equal(ahListName('Raid consumables'), 'JB: Raid consumables');
+  // A new item with ah needs nothing else: Data.lua carries its searches and list name, and
+  // Checklist.lua gives every such item the button. No per-item table to keep in step.
+  const data = buildData({ items: [{ id: 'pots', s: 'weekly', t: 'Raid consumables', ah: ['Major Mana Potion', 'Flask of Supreme Power'] }] });
+  assert.match(data, /\{ id = "pots", s = "weekly", t = "Raid consumables", ah = \{ "Major Mana Potion", "Flask of Supreme Power" \}, ahn = "JB: Raid consumables" \}/);
+  assert.doesNotMatch(buildData(), /WRITS/, 'no separate writ table');
+  const checklist = read('addon/WarlockSixty/Checklist.lua');
+  assert.match(checklist, /if hasList\(item\) then\s+r\.ah = CreateFrame/, 'the button comes from the item data');
+  assert.match(checklist, /if done then r\.ah:Hide\(\)/, 'and goes once the item is done');
   assert.equal(luaString('Say "hi" \\o/'), '"Say \\"hi\\" \\\\o/"');
   assert.equal(luaString('59–60'), '"59\\226\\128\\14760"', 'non-ASCII goes in as UTF-8 bytes');
   assert.throws(() => luaString('line\nbreak'));

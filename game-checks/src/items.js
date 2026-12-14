@@ -2,8 +2,10 @@
 // ev: keys the Warlock Sixty addon records (see addon/WarlockSixty/WarlockSixty.lua). An item with
 // ev ticks itself when every key has a time inside the item's period (today, this week, or ever).
 // w: a shopping/turn-in list shown under the item, one entry per ev key in the same order.
-// ah: the item names on that list, for the Auctionator shopping list the addon makes (same order).
-//     A plain name search finds the writ and the item. tools/addon-data.mjs copies them into the addon.
+// ah: Auctionator searches (plain item names). Any item that has them gets an "AH list" button in
+//     the in-game checklist, which makes a shopping list called "JB: <title>". With w, they are the
+//     names on that list in the same order; a plain name search also finds a writ named after the
+//     item. tools/addon-data.mjs copies them into the addon.
 // v: unconfirmed for Forever ("verify" tag). h: a suggested habit, not a game daily.
 
 export const SECS=[
@@ -30,6 +32,9 @@ export const ITEMS=[
  {id:"shaper",s:"once",g:2,t:"First clear: Shaper's Terrace",n:"New dungeon in Un'Goro Crater."},
  {id:"prebis",s:"once",g:2,t:"Pre-raid gear set",n:"Get spell hit first, then spell damage and crit. Pix Xizzix sells pre-raid pieces for Undermine Reals."},
  {id:"shardbag",s:"once",g:2,t:"Big Soul Shard bag",n:"Raids use a lot of shards on Soulstones, Healthstones and Shadowburn.",v:1},
+ {id:"writ-gz",ev:["q94265","q94289","q94313","q94277"],s:"once",g:2,t:"Expert writs: Gadgetzan (4)",n:"Each writ can be turned in once per character. Fly to Gadgetzan. All four NPCs are in town, within a few steps of each other.",w:["Goblin Rocket Fuel: Alchemist Pestlezugg (50.9, 27.0)","Gyromatic Micro-Adjustor: Jhordy Lapforge (52.3, 26.9)","White Bandit Mask: Vizzklick (51.0, 27.4)","Truesilver Rod: Spigot Operator Luglunket (52.4, 28.4)"],ah:["Goblin Rocket Fuel","Gyromatic Micro-Adjustor","White Bandit Mask","Truesilver Rod"]},
+ {id:"writ-dw",ev:["q94319","q94337","q94346","q94355","q94328"],s:"once",g:2,t:"Artisan writs: Deadwind Pass (5)",n:"Each writ can be turned in once per character. Fly to Stonard and ride west. Hastings (47.0, 75.3) takes four. Calliard (48.0, 68.2) is a short ride north. Buy each writ and its item on the AH first.",w:["Draught of Detect Demon: Hastings","Gnomish Alarm-O-Bot: Hastings","Runic Leather Headband: Hastings","Tuxedo Jacket: Hastings","Mithril Spurs: Calliard"],ah:["Draught of Detect Demon","Gnomish Alarm-O-Bot","Runic Leather Headband","Tuxedo Jacket","Mithril Spurs"]},
+ {id:"writ-bl",ev:["q94317","q94326","q94353","q94335"],s:"once",g:2,t:"Artisan writs: Blasted Lands (4)",n:"Each writ can be turned in once per character. Kum'isha the Collector (51.9, 35.5) takes all four. Ride south from Stonard, right after Deadwind Pass.",w:["Dreamless Sleep Potion","Radiant Belt","Runecloth Bag","Green Lens: one source says Hillsbrad instead, so check before buying"],ah:["Dreamless Sleep Potion","Radiant Belt","Runecloth Bag","Green Lens"]},
  {id:"watchers",s:"once",g:3,t:"The Watchers",n:"They sell level 60 rings, and their reputation reforges the Brooch. Most of it comes from Barrow Deeps."},
  {id:"guardians",s:"once",g:3,t:"Guardians of Hyjal",n:"Rousing Seed Pod at Revered, tabard at Exalted."},
  {id:"hyjalzone",s:"once",g:3,t:"Finish the Mount Hyjal zone",n:"Includes \"Top of the Post\", which rewards a Hyjal Postal Satchel and Clasp."},
@@ -46,7 +51,6 @@ export const ITEMS=[
  {id:"hyjal",ev:["raid:hyjal"],s:"weekly",t:"Hyjal Summit",n:"20-player raid, 13 bosses."},
  {id:"onyraid",ev:["raid:onyxia"],s:"weekly",t:"Onyxia's Lair",n:"40-player raid. In Forever it resets weekly, not every 5 days."},
  {id:"rankcap",s:"weekly",t:"Hit the Rank Points cap",n:"Rank Points have a weekly cap.",v:1},
- {id:"writ-gz",ev:["q94265","q94289","q94313","q94277"],s:"daily",t:"Expert writs: Gadgetzan (4)",n:"Fly to Gadgetzan. All four NPCs are in town, within a few steps of each other.",w:["Goblin Rocket Fuel: Alchemist Pestlezugg (50.9, 27.0)","Gyromatic Micro-Adjustor: Jhordy Lapforge (52.3, 26.9)","White Bandit Mask: Vizzklick (51.0, 27.4)","Truesilver Rod: Spigot Operator Luglunket (52.4, 28.4)"],ah:["Goblin Rocket Fuel","Gyromatic Micro-Adjustor","White Bandit Mask","Truesilver Rod"]},
  {id:"dungeon",ev:["dungeon"],s:"daily",t:"Run a level 60 dungeon",n:"For Undermine Reals, pre-raid gear and Watchers or Legacy progress. You can reset dungeons at most 5 times an hour.",h:1},
  {id:"ubrs-run",ev:["kill:drakkisath"],s:"daily",t:"Upper Blackrock Spire run",n:"Farm pre-raid gear and General Drakkisath, who counts toward the Blackrock Legal Records version of the In Demand weekly. Someone in the group needs a Seal of Ascension.",h:1},
  {id:"bg",ev:["bg"],s:"daily",t:"Play a battleground",n:"Earns Honor and Rank Points toward the weekly cap and progresses the Field of Honor quest.",h:1},

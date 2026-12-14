@@ -48,6 +48,7 @@ function W:GetWidth() return 140 end
 function W:GetHeight() return 100 end
 function W:GetStringHeight() return 14 end
 function W:SetHeight(h) self.height = h end
+function W:SetWidth(w) self.width = w end
 function W:GetCenter() return 0, 0 end
 function W:GetEffectiveScale() return 1 end
 function W:Click() if self.scripts.OnClick then self.scripts.OnClick(self, "LeftButton") end end
@@ -327,16 +328,26 @@ check(not done("bg"), "an in-game untick newer than the phone's tick wins")
 
 -- sections fold, done items hide
 ui.heads.daily:Click()
-check(WarlockSixtyDB.opt.clClosed.daily and not rows["writ-gz"].shown and not rows.ah.shown and rows.legacy.shown, "a section folds away and stays folded")
+check(WarlockSixtyDB.opt.clClosed.daily and not rows.dungeon.shown and not rows.ah.shown and rows.legacy.shown and rows["writ-gz"].shown,
+  "a section folds away and stays folded (the writs are one-time now, so they stay)")
 ui.heads.daily:Click()
-check(rows["writ-gz"].shown, "and opens again")
+check(rows.dungeon.shown, "and opens again")
 ui.hideDone:SetChecked(true); ui.hideDone:Click()
 check(not rows.ah.shown and rows.legacy.shown and WarlockSixtyDB.opt.clHide, "Hide done hides what's done")
 ui.hideDone:SetChecked(false); ui.hideDone:Click()
 
--- the Gadgetzan writ row makes its Auctionator list
+-- every item with Auctionator searches gets an AH list button, from the item data
+local withAh, buttonsOk = 0, true
+for id, r in pairs(rows) do
+  local has = type(r.item.ah) == "table" and #r.item.ah > 0
+  if has then withAh = withAh + 1 end
+  if has ~= (r.ah ~= nil) then buttonsOk = false end
+end
+check(buttonsOk and withAh == 3 and rows["writ-dw"].ah and rows["writ-bl"].ah and not rows.legacy.ah,
+  "an AH list button on every item with searches (all three writ runs), and on nothing else")
+check(rows["writ-gz"].ah.shown and rows["writ-gz"].title.width < rows.legacy.title.width,
+  "an unfinished item shows it, and its text leaves room for it")
 local ahb = rows["writ-gz"].ah
-check(ahb and not rows.legacy.ah, "only the writ run has an AH list button")
 ahb:Click()
 check(chat[#chat]:find("Auctionator isn't loaded", 1, true), "without Auctionator it explains instead of failing")
 local lists = {}
@@ -344,14 +355,32 @@ Auctionator = { API = { v1 = { CreateShoppingList = function(caller, name, terms
   assert(type(caller) == "string" and caller ~= "" and type(name) == "string" and type(terms) == "table")
   lists[name] = terms -- Auctionator replaces a list that has the same name
 end } } }
-lists["JB Writs: Gadgetzan"] = { "an old search" }
+lists["JB: Expert writs: Gadgetzan"] = { "an old search" }
 ahb:Click()
-local gz = lists["JB Writs: Gadgetzan"]
+local gz = lists["JB: Expert writs: Gadgetzan"]
 check(gz and #gz == 4 and gz[1] == "Goblin Rocket Fuel" and gz[4] == "Truesilver Rod" and chat[#chat]:find("ready: 4 searches", 1, true),
   "with Auctionator it remakes the Gadgetzan list: one plain name search per writ item")
+rows["writ-dw"].ah:Click()
+local dw = lists["JB: Artisan writs: Deadwind Pass"]
+check(dw and #dw == 5 and dw[5] == "Mithril Spurs", "the Deadwind Pass row makes its own list from its own searches")
 lists = {}
 SlashCmdList.WARLOCKSIXTY("ah")
-check(lists["JB Writs: Gadgetzan"] and not lists["JB Writs: Deadwind Pass"], "/w60 ah makes it too, and the artisan writs are gone")
+check(lists["JB: Expert writs: Gadgetzan"] and lists["JB: Artisan writs: Deadwind Pass"] and lists["JB: Artisan writs: Blasted Lands"],
+  "/w60 ah makes every unfinished item's list")
+
+-- once an item is done, its button goes and /w60 ah skips it
+T = T + 30; t = GetServerTime()
+rows["writ-bl"].cb:SetChecked(true); rows["writ-bl"].cb:Click()
+check(done("writ-bl") and not rows["writ-bl"].ah.shown and rows["writ-bl"].title.width == rows.legacy.title.width and rows["writ-gz"].ah.shown,
+  "ticking the Blasted Lands writs hides their AH list button, and only theirs")
+lists = {}
+SlashCmdList.WARLOCKSIXTY("ah")
+check(lists["JB: Expert writs: Gadgetzan"] and not lists["JB: Artisan writs: Blasted Lands"], "and /w60 ah leaves their list out")
+T = T + 30; t = GetServerTime()
+rows["writ-bl"].cb:SetChecked(false); rows["writ-bl"].cb:Click()
+check(not done("writ-bl") and rows["writ-bl"].ah.shown, "unticking brings the button back")
+WarlockSixtyDB.checks["writ-bl"] = nil -- keep the fixture's in-game ticks to the ones the page tests expect
+cl.refresh()
 Auctionator.API.v1.CreateShoppingList = function() error("simulated Auctionator change", 0) end
 ahb:Click()
 local ahErr

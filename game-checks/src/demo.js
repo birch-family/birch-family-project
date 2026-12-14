@@ -22,7 +22,7 @@ export function demoSavedVariables(now = Date.now()) {
     v: 1,
     // Ticked in the in-game window.
     checks: { shards: { d: true, a: now - 4 * 6e4 } },
-    diag: { addon: '1.3.0', toc: 16001, iface: 16001, build: '1.60.1.71346', errsFor: '1.3.0', errs: {}, features: 'checklist on, revive on (2 picks)' },
+    diag: { addon: '1.4.0', toc: 16001, iface: 16001, build: '1.60.1.71346', errsFor: '1.4.0', errs: {}, features: 'checklist on, revive on (2 picks)' },
     chars: {
       'Demolock - Sample': {
         class: 'WARLOCK',

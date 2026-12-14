@@ -136,9 +136,13 @@ under **My tasks**.
   one wins, and a newer game record (a writ turned in, a boss killed) wins over an older tick.
 - **Hover a row** for its notes. Writ rows list each writ with a ready-check tick once it's turned in.
 - **Hide done** hides what's finished. Drag the window by its edges or title to move it.
-- **AH list** (on the Gadgetzan writ row) makes an Auctionator shopping list called
-  `JB Writs: Gadgetzan` with one search per writ item. Each search is the item's plain name, so it
-  finds both the item and the writ named after it. Pressing it again rebuilds the list from the
+- **AH list** shows on every unfinished item that has Auctionator searches (`ah` in
+  `src/items.js`): today the three writ runs, which are one-time (each writ can be turned in once
+  per character). It makes a shopping list named after the item, for example
+  `JB: Expert writs: Gadgetzan`, with one search per name. Each search is the item's plain name, so
+  for a writ it finds both the item and the writ named after it. Once the item is done (ticked, or
+  every writ turned in) its button goes. To give another item a list, add `ah` to it in
+  `src/items.js`: nothing else needs changing. Pressing it again rebuilds the list from the
   checklist, replacing any searches you added by hand. At the Auction House, open Auctionator's
   **Shopping** tab and pick the list. It uses Auctionator's public API
   (`Auctionator.API.v1.CreateShoppingList`); if Auctionator isn't on, or refuses, it says why in chat
@@ -161,7 +165,7 @@ under **My tasks**.
   **Try it now** shows the revive button without dying. Picks are saved per character.
 - **Checklist** opens the checklist window.
 - Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 revive` (a test run), `/w60 ah`
-  (the Auctionator writ list).
+  (the Auctionator lists of every unfinished item that has one).
 - The menu closes with its X or another click on JB, not with Esc or the gamepad's back button.
   Joining Blizzard's close-windows list lets an addon taint Blizzard's own code, so it stays out.
 
@@ -204,7 +208,7 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
    - `Rules.lua` is the page's reset and tick rules in Lua (a test runs both and compares);
    - `Checklist.lua` is the in-game checklist window;
    - `JB.lua` is the minimap button, menu and revive helper;
-   - `Shopping.lua` makes the Auctionator writ lists;
+   - `Shopping.lua` makes the Auctionator lists for items with `ah`;
    - `Data.lua` is **generated**: don't edit it. Change `src/items.js` and run
      `node game-checks/tools/addon-data.mjs`;
    - `.toc` and `Bindings.xml`.
