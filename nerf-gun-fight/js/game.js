@@ -67,17 +67,23 @@
         this._leaving = true;
         if (this._rafId) { cancelAnimationFrame(this._rafId); this._rafId = 0; }
       };
-      window.addEventListener('pagehide', stopLoop);
-      window.addEventListener('beforeunload', stopLoop);
+      const teardown = () => {
+        stopLoop();
+        this.menuNav?.destroy();
+        this.sound?.close?.();
+      };
+      if (window.BirchPageNav && typeof window.BirchPageNav.registerPageCleanup === 'function') {
+        window.BirchPageNav.registerPageCleanup(teardown);
+      } else {
+        window.addEventListener('pagehide', teardown);
+        window.addEventListener('beforeunload', teardown);
+      }
       window.addEventListener('pageshow', (e) => {
         if (e && e.persisted && this._leaving) {
           this._leaving = false;
           this.lastTime = performance.now();
           if (!this._rafId) this._rafId = requestAnimationFrame((t) => this.loop(t));
         }
-      });
-      document.querySelectorAll('a[href]').forEach((a) => {
-        a.addEventListener('click', () => { stopLoop(); this.menuNav?.destroy(); });
       });
     }
 
@@ -149,10 +155,16 @@
           if (code) qs.set('room', code);
           if (ver) qs.set('v', ver);
           const query = qs.toString();
-          this._leaving = true;
-          if (this._rafId) { cancelAnimationFrame(this._rafId); this._rafId = 0; }
-          this.menuNav?.destroy();
-          setTimeout(() => { location.href = query ? `play.html?${query}` : 'play.html'; }, 40);
+          const dest = query ? `play.html?${query}` : 'play.html';
+          if (window.BirchPageNav && typeof window.BirchPageNav.navigateSafely === 'function') {
+            window.BirchPageNav.navigateSafely(dest);
+          } else {
+            this._leaving = true;
+            if (this._rafId) { cancelAnimationFrame(this._rafId); this._rafId = 0; }
+            this.menuNav?.destroy();
+            this.sound?.close?.();
+            setTimeout(() => { location.href = dest; }, 80);
+          }
         };
         quickJoinCode.addEventListener('input', () => {
           quickJoinCode.value = quickJoinCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);

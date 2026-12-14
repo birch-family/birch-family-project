@@ -12,6 +12,7 @@
 import { MODE, TRANSPORT } from './mode.js';
 import { log } from './log.js';
 import { cloudConnect } from './cloud.js';
+import { registerPageCleanup } from '../../shared/page-nav.js';
 
 export { MODE };
 
@@ -94,8 +95,7 @@ export function connect({ role, onMessage, onStatus = () => {} }) {
     }
     open();
     const closeEs = () => { if (es) { es.close(); es = null; } };
-    window.addEventListener('pagehide', closeEs);
-    window.addEventListener('beforeunload', closeEs);
+    registerPageCleanup(closeEs);
     // Phones drop the connection when the screen locks; come back as soon as it's visible again.
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && es && es.readyState === EventSource.CLOSED) open();

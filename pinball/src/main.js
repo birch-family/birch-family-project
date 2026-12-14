@@ -13,6 +13,7 @@ import { THEMES, TABLE_ORDER } from './themes.js';
 import { createLeaderboard, demoServer } from './leaderboard.js';
 import { LEADERBOARD_DB } from './leaderboard-config.js';
 import { createGamepadMenuNav, isDualSenseId, selectActiveGamepad } from '../../shared/gamepad-nav.js';
+import { disposeWebGLRenderer, registerPageCleanup } from '../../shared/page-nav.js';
 import { applyVersionPills } from '../../shared/version.js';
 
 applyVersionPills();
@@ -981,6 +982,26 @@ function stopLoop() {
   audio.suspend();
 }
 
+function teardownPage() {
+  stopLoop();
+  stopPeek();
+  menuNav.destroy();
+  audio.close();
+  if (post) {
+    try { post.dispose(); } catch { /* ignore */ }
+    post = null;
+  }
+  for (const v of views.values()) {
+    try { v.dispose(); } catch { /* ignore */ }
+  }
+  views.clear();
+  view = null;
+  if (renderer) {
+    disposeWebGLRenderer(renderer);
+    renderer = null;
+  }
+}
+
 function frame(now) {
   if (leaving) { frameRafId = 0; return; }
   frameRafId = requestAnimationFrame(frame);
@@ -1169,8 +1190,7 @@ if (demo === 'levelup') {
 document.body.classList.add('ready');
 frameRafId = requestAnimationFrame(frame);
 
-window.addEventListener('pagehide', stopLoop);
-window.addEventListener('beforeunload', stopLoop);
+registerPageCleanup(teardownPage);
 window.addEventListener('pageshow', (e) => {
   if (e && e.persisted && leaving) {
     leaving = false;
@@ -1179,8 +1199,6 @@ window.addEventListener('pageshow', (e) => {
     if (!frameRafId) frameRafId = requestAnimationFrame(frame);
   }
 });
-const hubLink = document.querySelector('a.hub');
-if (hubLink) hubLink.addEventListener('click', () => { stopLoop(); menuNav.destroy(); });
 
 // Build the WebGL renderer and 3D table after first paint so navigation never stalls on slow/quirky GPUs.
 requestAnimationFrame(() => setTimeout(() => {

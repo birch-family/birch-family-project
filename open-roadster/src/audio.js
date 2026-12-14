@@ -282,9 +282,19 @@ export function createAudio() {
     muted = m;
     if (!ctx) return;
     master.gain.value = m ? 0 : MASTER;
-    if (m) ctx.suspend();
-    else ctx.resume();
+    if (m) ctx.suspend().catch(() => {});
+    else ctx.resume().catch(() => {});
   }
 
-  return { unlock, update, crash, chime, setMuted, get muted() { return muted; } };
+  function close() {
+    const c = ctx;
+    ctx = null;
+    sound = null;
+    master = null;
+    if (c && typeof c.close === 'function') {
+      try { c.close().catch(() => {}); } catch { /* ignore */ }
+    }
+  }
+
+  return { unlock, update, crash, chime, setMuted, close, get muted() { return muted; } };
 }

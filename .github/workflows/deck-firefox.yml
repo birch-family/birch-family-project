@@ -14,6 +14,7 @@ on:
       - 'shared/**'
       - 'game-checks/**'
       - 'open-roadster/**'
+      - 'pinball/**'
       - 'tools/deck-harness/**'
       - '.github/workflows/deck-firefox.yml'
   push:
@@ -26,6 +27,7 @@ on:
       - 'shared/**'
       - 'game-checks/**'
       - 'open-roadster/**'
+      - 'pinball/**'
       - 'tools/deck-harness/**'
       - '.github/workflows/deck-firefox.yml'
 

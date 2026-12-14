@@ -11,6 +11,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { asset } from './ui.js';
+import { disposeWebGLRenderer, registerPageCleanup } from '../../shared/page-nav.js';
 import { center, isOpen, pathBetween } from './board.js';
 import { worldOf, floorSize, frameFight, facing } from './arenalayout.js';
 import { monsterLook } from './look.js';
@@ -157,6 +158,7 @@ export function createArena(container, { gfx = 'auto', onFps = () => {} } = {}) 
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   } catch { return null; }
+  registerPageCleanup(() => { disposeWebGLRenderer(renderer); });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.autoClear = false;
   const canvas = renderer.domElement;

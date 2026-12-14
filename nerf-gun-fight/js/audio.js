@@ -25,6 +25,14 @@
       return this.muted;
     }
 
+    close() {
+      const c = this.ctx;
+      this.ctx = null;
+      if (c && typeof c.close === 'function') {
+        try { c.close().catch(() => {}); } catch { /* ignore */ }
+      }
+    }
+
     playShoot(kind, volumeScale = 1) {
       if (this.muted) return;
       const ctx = this.ensureContext();

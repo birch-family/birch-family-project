@@ -855,6 +855,12 @@ export function createView(canvas, world, sim, { antialias = true, onContextLost
     },
     toggleCamera: (player = 0) => { cams[player].mode = (cams[player].mode + 1) % 2; },
     get far() { return farDist; },
+    dispose: () => {
+      let gl = null;
+      try { gl = renderer.getContext(); } catch { /* ignore */ }
+      try { renderer.dispose(); } catch { /* ignore */ }
+      try { gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* ignore */ }
+    },
     renderer,
     scene, // for debugging and automated checks
   };

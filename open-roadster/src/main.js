@@ -10,6 +10,7 @@ import { setFragmentLevel } from './fracture.js';
 import { TUNING as T, mph } from './tuning.js';
 import { createMissions, updateMissions, cancelChallenge, saveData, CHALLENGES } from './missions.js';
 import { createGamepadMenuNav, isDualSenseId } from '../../shared/gamepad-nav.js';
+import { registerPageCleanup } from '../../shared/page-nav.js';
 import { applyVersionPills } from '../../shared/version.js';
 
 applyVersionPills();
@@ -667,6 +668,18 @@ function stopLoop() {
   }
   keepBest();
 }
+function teardownPage() {
+  stopLoop();
+  menuNav.destroy();
+  audio.close();
+  if (party && typeof party.leave === 'function') {
+    try { party.leave(); } catch { /* ignore */ }
+  }
+  if (realView && typeof realView.dispose === 'function') {
+    try { realView.dispose(); } catch { /* ignore */ }
+    realView = null;
+  }
+}
 function frame(now) {
   if (leaving) { frameRafId = 0; return; }
   frameRafId = requestAnimationFrame(frame);
@@ -755,8 +768,7 @@ showMenu();
 $('playBtn').disabled = true;
 $('playBtn').textContent = 'Loading 3D city…';
 frameRafId = requestAnimationFrame(frame);
-window.addEventListener('pagehide', stopLoop);
-window.addEventListener('beforeunload', stopLoop);
+registerPageCleanup(teardownPage);
 window.addEventListener('pageshow', (e) => {
   if (e && e.persisted && leaving) {
     leaving = false;
@@ -764,8 +776,6 @@ window.addEventListener('pageshow', (e) => {
     if (!frameRafId) frameRafId = requestAnimationFrame(frame);
   }
 });
-const hubLink = document.querySelector('a.hub');
-if (hubLink) hubLink.addEventListener('click', () => { stopLoop(); menuNav.destroy(); });
 
 // for debugging in the console and automated checks
 window.__roadster = { sim, world, view, settings, missions, party, start: startGame, pause, setPlayerCount: (n) => { settings.players = n; syncPlayers(); } };
