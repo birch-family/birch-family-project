@@ -14,7 +14,7 @@ import { lastDaily, lastWeekly, isDone, parseSavedVariables } from '../src/model
 import { SALT, ITERATIONS, KEY_LEN, DB_ROOT } from '../src/sync.js';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
-const read = (p) => readFileSync(join(app, p), 'utf8');
+const read = (p) => readFileSync(join(app, p), 'utf8').replace(/\r\n/g, '\n');
 const lua = read('addon/WarlockSixty/WarlockSixty.lua');
 const toc = read('addon/WarlockSixty/WarlockSixty.toc');
 const installer = read('addon/install-steamdeck.sh');
@@ -171,7 +171,7 @@ test('the addon’s Rules.lua matches the page’s model.js (resets, game record
   ].join('\n');
   const r = spawnSync(lua, ['-'], { input: script, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  const lines = r.stdout.trim().split('\n');
+  const lines = r.stdout.replace(/\r\n/g, '\n').trim().split('\n');
   assert.equal(lines.length, cases.length);
   cases.forEach(({ now, item, ev, rec }, k) => {
     const want = `${lastDaily(now * 1000) / 1000}\t${lastWeekly(now * 1000) / 1000}\t${isDone(item, rec, ev, now * 1000)}`;
@@ -210,8 +210,12 @@ if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi
   return { dir, conf, sv, env, run };
 }
 
+const hasDeckShell = () => process.platform !== 'win32'
+  && spawnSync('python3', ['--version']).status === 0
+  && spawnSync('bash', ['--version']).status === 0;
+
 test('the Deck writes the page’s ticks into the saved file for the next login, only while WoW is closed', (t) => {
-  if (spawnSync('python3', ['--version']).error) { t.skip('python3 is not installed'); return; }
+  if (!hasDeckShell()) { t.skip('POSIX bash + python3 required'); return; }
   const d = fakeDeck();
   try {
     writeFileSync(join(d.dir, 'srv/checks.json'), JSON.stringify({ bg: { d: true, a: 1797300000000 }, 'BAD ID': { d: true, a: 1 }, ah: { d: 'x', a: 5 } }));
@@ -244,7 +248,7 @@ test('the Deck writes the page’s ticks into the saved file for the next login,
 });
 
 test('"Update the Deck now": the Deck acts on a new request once, not on an old one, and answers', async (t) => {
-  if (spawnSync('python3', ['--version']).error) { t.skip('python3 is not installed'); return; }
+  if (!hasDeckShell()) { t.skip('POSIX bash + python3 required'); return; }
   const d = fakeDeck();
   const server = createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -287,7 +291,7 @@ test('addon simulator: revive helper and checklist recording behave, and the fix
     const r = spawnSync(lua, ['tools/addon-sim.lua', 'addon/WarlockSixty', out], { cwd: app, encoding: 'utf8' });
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
     assert.match(r.stdout, /SIM OK/);
-    assert.equal(readFileSync(out, 'utf8'), read('tests/fixtures/savedvariables.lua'),
+    assert.equal(readFileSync(out, 'utf8').replace(/\r\n/g, '\n'), read('tests/fixtures/savedvariables.lua'),
       'fixture is stale: run lua5.1 tools/addon-sim.lua addon/WarlockSixty tests/fixtures/savedvariables.lua');
   } finally {
     rmSync(dir, { recursive: true, force: true });
