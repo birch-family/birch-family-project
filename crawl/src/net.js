@@ -93,6 +93,9 @@ export function connect({ role, onMessage, onStatus = () => {} }) {
       return { send, mode: MODE };
     }
     open();
+    const closeEs = () => { if (es) { es.close(); es = null; } };
+    window.addEventListener('pagehide', closeEs);
+    window.addEventListener('beforeunload', closeEs);
     // Phones drop the connection when the screen locks; come back as soon as it's visible again.
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && es && es.readyState === EventSource.CLOSED) open();
