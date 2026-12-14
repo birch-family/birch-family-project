@@ -92,6 +92,24 @@
       </details>
     </details>
 
+    <details class="panel" id="shortcut">
+      <summary>Steam Deck: Gaming Mode shortcut</summary>
+      <p>Saves a SteamOS launcher (<code>Game Checks.desktop</code>) that opens this checklist fullscreen in Firefox from Gaming Mode. A regular webpage link fails in Steam because it has no launch command; this one runs Firefox's Flatpak in kiosk mode.</p>
+      <button type="button" id="saveShortcut" class="primary">Save SteamOS shortcut</button>
+      <p id="shortcutMsg" class="hint" role="status" aria-live="polite" hidden></p>
+      <ol class="steps">
+        <li>In <b>Desktop Mode</b>, tap <b>Save SteamOS shortcut</b> (move <code>Game Checks.desktop</code> from <code>Downloads</code> to your <b>Desktop</b> if Firefox doesn't ask where to save).</li>
+        <li>Right-click <code>Game Checks.desktop</code> and pick <b>Add to Steam</b> (or in Steam: <b>Games → Add a Non-Steam Game → Browse</b>).</li>
+        <li>Switch to <b>Gaming Mode</b> and launch <b>Game Checks</b>. Press the <b>STEAM</b> button → <b>Exit Game</b> to close it (in Desktop Mode, press <code>Alt+F4</code>).</li>
+      </ol>
+      <details class="setup">
+        <summary>Or save straight to Desktop with the app icon (Konsole)</summary>
+        <p>In Desktop Mode, open Konsole and paste this to write directly to <code>~/Desktop</code> with the Warlock Sixty icon:</p>
+        <pre id="shortcutCmd"></pre>
+        <button type="button" id="copyShortcutCmd">Copy Desktop command</button>
+      </details>
+    </details>
+
     <details class="panel" id="diag">
       <summary>Diagnostics</summary>
       <pre id="diagText"></pre>
