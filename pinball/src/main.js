@@ -89,14 +89,14 @@ let tier = gfx === 'auto' ? autoStart : tierIndex(gfx);
 let texQuality = texFor(gfx);
 
 const canvas = $('gl');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: device === 'low', powerPreference: 'high-performance', stencil: false });
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1;
+// Defer heavy WebGL renderer + scene creation until after first paint so navigating here never
+// freezes the previous page (e.g. Steam Deck Gaming Mode Flatpak Firefox) and ‹ Hub stays live.
+let renderer = null;
 let dpr = 1;
 const camera = new THREE.PerspectiveCamera(40, 1, 10, 20000);
 const director = new Director(camera);
 director.setEnabled(settings.cinema);
-const post = new PostFX(renderer, device);
+let post = null;
 const audio = new AudioEngine();
 const dmd = new DMD($('dmd'));
 
@@ -108,6 +108,7 @@ let view = null;
 const views = new Map();
 const viewKey = (tableId) => `${tableId}:${texQuality}`;
 function viewFor(g) {
+  if (!renderer) return null;
   const key = viewKey(g.tableId);
   let v = views.get(key);
   if (!v) {
@@ -130,15 +131,16 @@ function dropViews(keep) {
 let warmTimer = 0;
 function warmTables() {
   clearTimeout(warmTimer);
-  if (device === 'low') return; // tablets: build on demand, keep memory down
+  if (!renderer || device === 'low') return; // tablets: build on demand, keep memory down
   const todo = TABLE_ORDER.filter((id) => !views.has(viewKey(id)));
   if (!todo.length) return;
   warmTimer = setTimeout(() => {
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1));
     idle(() => {
-      if ($('menu').hidden || !game) return; // only between games
+      if (!renderer || $('menu').hidden || !game) return; // only between games
       const id = todo[0];
       const v = viewFor(new Game(id, {}));
+      if (!v) return;
       v.scene.traverse((o) => {
         const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
         for (const m of ms) for (const k of ['map', 'emissiveMap', 'alphaMap']) if (m[k]) renderer.initTexture(m[k]);
@@ -153,8 +155,10 @@ function newGame(tableId) {
   settings.table = tableId;
   saveSettings();
   game = new Game(tableId, { demo });
-  view = viewFor(game);
-  view.reset();
+  if (renderer) {
+    view = viewFor(game);
+    view?.reset();
+  }
   holdFps();
   const theme = game.theme;
   dmd.setColor(theme.colors.dmd);
@@ -170,14 +174,17 @@ function newGame(tableId) {
 function applyTier() {
   const t = TIERS[tier];
   dpr = Math.min(t.dpr, window.devicePixelRatio || 1);
-  post.configure({ post: t.post, levels: t.levels, samples: t.samples });
+  if (post) post.configure({ post: t.post, levels: t.levels, samples: t.samples });
   resize();
   syncGfx();
 }
 
 function resize() {
+  dmd.resize();
+  if (!renderer || !post) return;
   const stage = $('stage');
   const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h) return;
   renderer.setPixelRatio(dpr);
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
@@ -189,7 +196,6 @@ function resize() {
     peek.d.resize(w, h);
   }
   post.setSize(Math.round(w * dpr), Math.round(h * dpr));
-  dmd.resize();
 }
 window.addEventListener('resize', resize);
 if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
@@ -498,9 +504,11 @@ function setGfx(choice) {
   if (tex !== texQuality) {
     // artwork resolution changed: rebuild this table now, the rest lazily
     texQuality = tex;
-    view = viewFor(game);
-    dropViews(view);
-    warmTables();
+    if (renderer && game) {
+      view = viewFor(game);
+      dropViews(view);
+      warmTables();
+    }
   }
   autoCap = autoCeiling;
   probe = null;
@@ -651,6 +659,7 @@ function showMenu() {
   menuNav.refresh(true);
 }
 function startGame() {
+  if (!renderer || !view) return;
   audio.unlock();
   suppressPlungerUntilRelease = true;
   $('menu').hidden = true;
@@ -958,9 +967,23 @@ function adaptAuto(f) {
   holdFps();
 }
 const rb = [];
+let frameRafId = 0;
+let leaving = false;
+
+function stopLoop() {
+  leaving = true;
+  clearTimeout(warmTimer);
+  if (frameRafId) {
+    cancelAnimationFrame(frameRafId);
+    frameRafId = 0;
+  }
+  releaseAll();
+  audio.suspend();
+}
 
 function frame(now) {
-  requestAnimationFrame(frame);
+  if (leaving) { frameRafId = 0; return; }
+  frameRafId = requestAnimationFrame(frame);
   const realDt = Math.min(0.1, (now - last) / 1000);
   last = now;
   pollPad(now);
@@ -989,17 +1012,21 @@ function frame(now) {
 
     const out = director.update(realDt, game);
     timeScale = out.timeScale;
-    view.update(game, simDt, realDt);
-    post.params.flash = out.flash;
-    post.params.flashColor.copy(out.flashColor);
-    post.params.aberration = out.aberration;
-    post.params.letterbox = 0;
+    if (view) view.update(game, simDt, realDt);
+    if (post) {
+      post.params.flash = out.flash;
+      post.params.flashColor.copy(out.flashColor);
+      post.params.aberration = out.aberration;
+      post.params.letterbox = 0;
+    }
     setLetterbox(out.letterbox, out.caption);
     audio.update(game.renderBalls(rb), timeScale);
     updateHud(realDt);
   }
-  if (peek) framePeek(realDt);
-  else post.render(view.scene, camera);
+  if (renderer && post && view) {
+    if (peek) framePeek(realDt);
+    else post.render(view.scene, camera);
+  }
   tut.update(realDt);
 
   if (toastT > 0) {
@@ -1008,23 +1035,27 @@ function frame(now) {
   }
 
   // frame rate, once a second: shown next to the Graphics choice, and Auto adapts to it
-  fpsT += (now - fpsLast) / 1000;
-  fpsLast = now;
-  fpsN += 1;
-  if (fpsT >= 1) {
-    fps = fpsN / fpsT;
-    fpsT = 0;
-    fpsN = 0;
-    if (holdSecs > 0) holdSecs -= 1;
-    else if (gfx === 'auto') adaptAuto(fps);
-    syncFps();
+  if (renderer) {
+    fpsT += (now - fpsLast) / 1000;
+    fpsLast = now;
+    fpsN += 1;
+    if (fpsT >= 1) {
+      fps = fpsN / fpsT;
+      fpsT = 0;
+      fpsN = 0;
+      if (holdSecs > 0) holdSecs -= 1;
+      else if (gfx === 'auto') adaptAuto(fps);
+      syncFps();
+    }
+  } else {
+    fpsLast = now;
   }
 }
 let fpsLast = performance.now();
 
 function handleEvents() {
   for (const e of game.events) {
-    view.onEvent(e);
+    if (view) view.onEvent(e);
     director.onEvent(e, game);
     audio.onEvent(e);
     switch (e.type) {
@@ -1122,10 +1153,11 @@ function updateHud(dt) {
 
 // ---------------------------------------------------------------- boot
 newGame(THEMES[settings.table] ? settings.table : 'cyber');
-applyTier();
-warmTables();
 buildMenu();
+syncGfx();
 refreshScores(true);
+$('playBtn').disabled = true;
+$('playBtn').textContent = 'Loading 3D table…';
 if (demo === 'levelup') {
   $('menu').hidden = true;
   $('demoHint').hidden = false;
@@ -1135,7 +1167,59 @@ if (demo === 'levelup') {
   });
 }
 document.body.classList.add('ready');
-requestAnimationFrame(frame);
+frameRafId = requestAnimationFrame(frame);
+
+window.addEventListener('pagehide', stopLoop);
+window.addEventListener('beforeunload', stopLoop);
+window.addEventListener('pageshow', (e) => {
+  if (e && e.persisted && leaving) {
+    leaving = false;
+    last = performance.now();
+    fpsLast = last;
+    if (!frameRafId) frameRafId = requestAnimationFrame(frame);
+  }
+});
+const hubLink = document.querySelector('a.hub');
+if (hubLink) hubLink.addEventListener('click', () => { stopLoop(); menuNav.destroy(); });
+
+// Build the WebGL renderer and 3D table after first paint so navigation never stalls on slow/quirky GPUs.
+requestAnimationFrame(() => setTimeout(() => {
+  if (leaving) return;
+  try {
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: device === 'low', powerPreference: 'high-performance', stencil: false });
+    } catch {
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: false, stencil: false });
+    }
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1;
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      if (game && game.phase === 'play' && !paused) togglePause(true);
+      flashToast('Graphics paused — restoring…');
+    });
+    canvas.addEventListener('webglcontextrestored', () => applyTier());
+    post = new PostFX(renderer, device);
+    view = viewFor(game);
+    view?.reset();
+    applyTier();
+    warmTables();
+    $('playBtn').disabled = false;
+    $('playBtn').textContent = 'Play';
+    menuNav.refresh(true);
+    last = performance.now();
+    fpsLast = last;
+  } catch (err) {
+    console.error('Pinball WebGL init failed:', err);
+    renderer = null;
+    post = null;
+    view = null;
+    $('playBtn').disabled = true;
+    $('playBtn').textContent = '3D graphics unavailable';
+    flashToast('3D graphics could not start here — tap ‹ Hub to go back');
+    menuNav.refresh(true);
+  }
+}, 0));
 
 // expose for debugging in the console / automated checks
 window.pinball = { get game() { return game; }, get view() { return view; }, director, audio, startGame };

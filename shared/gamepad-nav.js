@@ -239,8 +239,25 @@ export function createGamepadMenuNav(options = {}) {
     if (typeof onConfirm === 'function') {
       onConfirm(target, info);
     } else {
+      if (isNavLink(target)) handlePageHide();
       target.click();
     }
+  }
+
+  function isNavLink(el) {
+    if (!el || el.tagName !== 'A') return false;
+    const href = el.getAttribute ? (el.getAttribute('href') || '').trim() : '';
+    if (!href || href.startsWith('#') || /^javascript:/i.test(href)) return false;
+    if (el.hasAttribute && el.hasAttribute('download')) return false;
+    const targetAttr = el.getAttribute ? (el.getAttribute('target') || '').trim().toLowerCase() : '';
+    if (targetAttr && targetAttr !== '_self') return false;
+    return true;
+  }
+
+  function handleLinkClick(e) {
+    if (!e || e.defaultPrevented) return;
+    const link = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (isNavLink(link)) handlePageHide();
   }
 
   function getActivePad() {
@@ -413,7 +430,11 @@ export function createGamepadMenuNav(options = {}) {
     window.addEventListener('gamepadconnected', handleGamepadConnected);
     window.addEventListener('gamepaddisconnected', handleGamepadDisconnected);
     window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
     window.addEventListener('pageshow', handlePageShow);
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('click', handleLinkClick);
   }
 
   function loop(now) {
@@ -445,7 +466,11 @@ export function createGamepadMenuNav(options = {}) {
       window.removeEventListener('gamepadconnected', handleGamepadConnected);
       window.removeEventListener('gamepaddisconnected', handleGamepadDisconnected);
       window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
       window.removeEventListener('pageshow', handlePageShow);
+    }
+    if (typeof document !== 'undefined' && document.removeEventListener) {
+      document.removeEventListener('click', handleLinkClick);
     }
   }
 

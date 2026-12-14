@@ -657,8 +657,19 @@ let acc = 0;
 let stepsThisFrame = 0;
 let fpsT = 0, fpsN = 0;
 const mix = { speed: 0, jet: 0, boost: 0, throttle: 0, grounded: false }; // loudest car, for the engine sound
+let frameRafId = 0;
+let leaving = false;
+function stopLoop() {
+  leaving = true;
+  if (frameRafId) {
+    cancelAnimationFrame(frameRafId);
+    frameRafId = 0;
+  }
+  keepBest();
+}
 function frame(now) {
-  requestAnimationFrame(frame);
+  if (leaving) { frameRafId = 0; return; }
+  frameRafId = requestAnimationFrame(frame);
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   pollPad(now);
@@ -743,14 +754,25 @@ syncGfx();
 showMenu();
 $('playBtn').disabled = true;
 $('playBtn').textContent = 'Loading 3D city…';
-requestAnimationFrame(frame);
-window.addEventListener('pagehide', keepBest);
+frameRafId = requestAnimationFrame(frame);
+window.addEventListener('pagehide', stopLoop);
+window.addEventListener('beforeunload', stopLoop);
+window.addEventListener('pageshow', (e) => {
+  if (e && e.persisted && leaving) {
+    leaving = false;
+    last = performance.now();
+    if (!frameRafId) frameRafId = requestAnimationFrame(frame);
+  }
+});
+const hubLink = document.querySelector('a.hub');
+if (hubLink) hubLink.addEventListener('click', () => { stopLoop(); menuNav.destroy(); });
 
 // for debugging in the console and automated checks
 window.__roadster = { sim, world, view, settings, missions, party, start: startGame, pause, setPlayerCount: (n) => { settings.players = n; syncPlayers(); } };
 
 // Build the WebGL view after the title screen paints so navigation never stalls on slow/quirky GPUs.
 requestAnimationFrame(() => setTimeout(() => {
+  if (leaving) return;
   try {
     realView = createView($('view'), world, sim, {
       antialias: !lowDevice,

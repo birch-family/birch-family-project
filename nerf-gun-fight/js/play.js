@@ -152,13 +152,28 @@ class PhoneClientApp {
     if (window.NERF.TouchControls) this.touch = new window.NERF.TouchControls(this);
     this.buildWeaponSlotsUI();
 
+    const stopLoop = () => {
+      this._leaving = true;
+      if (this._rafId) { cancelAnimationFrame(this._rafId); this._rafId = 0; }
+    };
     window.addEventListener('resize', () => this.resize());
     window.addEventListener('orientationchange', () => setTimeout(() => this.resize(), 150));
-    window.addEventListener('beforeunload', () => this.transport?.leave());
-    window.addEventListener('pagehide', (e) => { if (!e.persisted) this.transport?.leave(); });
+    window.addEventListener('beforeunload', () => { stopLoop(); this.transport?.leave(); });
+    window.addEventListener('pagehide', (e) => { stopLoop(); if (!e.persisted) this.transport?.leave(); });
+    window.addEventListener('pageshow', (e) => {
+      if (e && e.persisted && this._leaving) {
+        this._leaving = false;
+        this.lastTime = performance.now();
+        if (!this._rafId) this._rafId = requestAnimationFrame((t) => this.loop(t));
+      }
+    });
+    document.querySelectorAll('a[href]').forEach((a) => {
+      a.addEventListener('click', () => { stopLoop(); this.transport?.leave(); });
+    });
 
     this.lastTime = performance.now();
-    requestAnimationFrame((t) => this.loop(t));
+    this._leaving = false;
+    this._rafId = requestAnimationFrame((t) => this.loop(t));
   }
 
   resize() {
@@ -1193,7 +1208,8 @@ class PhoneClientApp {
       }
     }
 
-    requestAnimationFrame((t) => this.loop(t));
+    if (this._leaving) { this._rafId = 0; return; }
+    this._rafId = requestAnimationFrame((t) => this.loop(t));
   }
 }
 
