@@ -7,7 +7,7 @@ import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { createPullTracker } from '../../shared/pull-refresh-core.js';
 import { SECS, GROUPS, ITEMS, DEFAULT_DONE } from './items.js';
 import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec } from './model.js';
-import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, SECTIONS } from './sync.js';
+import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, cleanCustom, parseAhList, SECTIONS } from './sync.js';
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
 import { downloadDesktopShortcut, buildDesktopInstallCommand } from './shortcut.js';
@@ -19,7 +19,7 @@ applyVersionPills();
 // control; A/✕ presses it, which ticks a checkbox or opens a section. The shared
 // helper skips hidden ones and only polls while a controller is connected.
 createGamepadMenuNav({
-  getItems: () => Array.from(document.querySelectorAll('header a, header button, header input, main summary, main input, main button, main a')),
+  getItems: () => Array.from(document.querySelectorAll('header a, header button, header input, main summary, main input, main textarea, main select, main button, main a')),
   getInitialItem: (items) => items.find((el) => el.matches('#pass, .ck')) || items[0] || null,
   wrapRow: true,
   wrapColumn: false,
@@ -60,8 +60,11 @@ function applyTree(tree) {
   for (const [id, v] of Object.entries(t.checks || {})) if (v && typeof v === 'object') checks[id] = { d: !!v.d, a: Number(v.a) || 0 };
   Object.assign(checks, pending);
   custom = Object.entries(t.custom || {})
-    .filter(([, v]) => v && typeof v === 'object')
-    .map(([id, v]) => ({ id, t: String(v.t || ''), s: SECTIONS.includes(v.s) ? v.s : 'once', a: Number(v.a) || 0, mine: true }))
+    .map(([id, v]) => {
+      const clean = cleanCustom(v);
+      return clean ? { id, ...clean, mine: true } : null;
+    })
+    .filter(Boolean)
     .sort((a, b) => a.a - b.a);
   deckAsk = Number(t.cmd && t.cmd.update) || 0;
   deckAnswer = t.deck && typeof t.deck === 'object' ? { at: Number(t.deck.at) || 0, msg: String(t.deck.msg || ''), v: String(t.deck.v || '') } : null;
@@ -86,8 +89,9 @@ function row(i, now) {
   const id = esc(i.id);
   const ev = game && game.ev;
   const from = since(i, now);
-  const tags = (i.v ? '<span class="tag v">verify</span>' : '') + (i.h ? '<span class="tag h">habit</span>' : '') + (autoAt(i, ev, now) ? '<span class="tag g">from game</span>' : '');
-  const list = i.w ? `<span class="wl">${i.w.map((x, k) => `<span${i.ev && evAt(ev, i.ev[k], from) ? ' class="got"' : ''}>${esc(x)}</span>`).join('')}</span>` : '';
+  const tags = (i.ah && i.ah.length ? '<span class="tag ah">AH list</span>' : '') + (i.v ? '<span class="tag v">verify</span>' : '') + (i.h ? '<span class="tag h">habit</span>' : '') + (autoAt(i, ev, now) ? '<span class="tag g">from game</span>' : '');
+  const sub = i.w && i.w.length ? i.w : (i.ah && i.ah.length ? i.ah : null);
+  const list = sub ? `<span class="wl">${sub.map((x, k) => `<span${i.ev && evAt(ev, i.ev[k], from) ? ' class="got"' : ''}>${esc(x)}</span>`).join('')}</span>` : '';
   const del = i.mine ? `<button type="button" class="del" data-del="${id}" aria-label="Delete ${esc(i.t)}">×</button>` : '<span></span>';
   return `<li class="${d ? 'done' : ''}"><input class="ck" type="checkbox" id="c-${id}" data-id="${id}"${d ? ' checked' : ''}><label for="c-${id}"><span class="t">${esc(i.t)}</span>${tags}${i.n ? `<span class="n">${esc(i.n)}</span>` : ''}${list}</label>${del}</li>`;
 }
@@ -289,10 +293,17 @@ $('add').addEventListener('submit', async (e) => {
   e.preventDefault();
   const t = $('addText').value.trim();
   if (!t) return;
-  const c = { id: makeCustomId(), t, s: $('addSec').value, a: Date.now(), mine: true };
+  const ah = parseAhList($('addAh') ? $('addAh').value : '');
+  const n = $('addNote') ? $('addNote').value.trim() : '';
+  const clean = cleanCustom({ t, s: $('addSec').value, a: Date.now(), n, ah });
+  if (!clean) return;
+  const c = { id: makeCustomId(), ...clean, mine: true };
   custom.push(c);
   render();
   $('addText').value = '';
+  if ($('addAh')) $('addAh').value = '';
+  if ($('addNote')) $('addNote').value = '';
+  if ($('addMore')) $('addMore').open = false;
   $('addText').focus();
   try { await store.setCustom(c.id, c); } catch { setStatus("Couldn't save that task; try again."); }
 });

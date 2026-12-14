@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checklistKey, normalizePasscode, applyStream, createStore, createDemoStore, isKey, isItemId, isCustomId, makeCustomId, cleanCustom, DB_ROOT } from '../src/sync.js';
+import { checklistKey, normalizePasscode, applyStream, createStore, createDemoStore, isKey, isItemId, isCustomId, makeCustomId, cleanCustom, parseAhList, DB_ROOT } from '../src/sync.js';
 import { combinedRules } from '../../nerf-gun-fight/tools/firebase-rules.mjs';
 import { ITEMS } from '../src/items.js';
 
@@ -124,9 +124,16 @@ test('ids and custom tasks fit the database rules', () => {
   assert.equal(cleanCustom({ t: '   ' }), null);
   assert.equal(cleanCustom({ t: 'x', s: 'yearly', a: 1 }).s, 'once');
   assert.equal(cleanCustom({ t: 'y'.repeat(200), s: 'daily', a: 1 }).t.length, 140);
+  assert.deepEqual(parseAhList('Wicked Leather Bracers, Gift of Arthas\nSniper Scope , '), ['Wicked Leather Bracers', 'Gift of Arthas', 'Sniper Scope']);
+  assert.equal(parseAhList(Array.from({ length: 20 }, (_, i) => `Item ${i}`)).length, 15);
+  assert.deepEqual(
+    cleanCustom({ t: 'Plaguelands writs (2)', s: 'once', a: 42, n: '  Ride WPL -> EPL  ', ah: 'Gift of Arthas, Sniper Scope', w: ['Gift of Arthas: Adon'], ev: ['q94320', 'BAD KEY!'] }),
+    { t: 'Plaguelands writs (2)', s: 'once', a: 42, n: 'Ride WPL -> EPL', ah: ['Gift of Arthas', 'Sniper Scope'], w: ['Gift of Arthas: Adon'], ev: ['q94320'] },
+  );
   const rules = own.gamechecks.k.$k;
   assert.equal(rules.checks.$id['.validate'].includes('[a-z0-9-]{1,40}'), true);
   assert.equal(rules.custom.$id['.validate'].includes('m[a-z0-9]{6,40}'), true);
+  assert.ok(rules.custom.$id.ah && rules.custom.$id.w && rules.custom.$id.ev && rules.custom.$id.n, 'custom rules allow optional ah, w, ev and n');
 });
 
 test('the database’s complete rules include the checklist', () => {

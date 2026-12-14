@@ -11,7 +11,7 @@
 # Manual use:  ~/.config/warlocksixty/sync.sh [upload|update|status|board]
 # Log: ~/.config/warlocksixty/sync.log
 set -u
-SYNC_VERSION="2"
+SYNC_VERSION="3"
 CONF="$HOME/.config/warlocksixty"
 SITE="$(cat "$CONF/site" 2>/dev/null || echo https://birch-family.github.io/birch-family-project/game-checks)"
 DB="$(cat "$CONF/db" 2>/dev/null)"
@@ -75,8 +75,24 @@ def load(path):
         return {}
     return v if isinstance(v, dict) else {}
 
-ITEM, CUSTOM = re.compile(r"^[a-z0-9-]{1,40}$"), re.compile(r"^m[a-z0-9]{6,40}$")
+ITEM, CUSTOM, EV = re.compile(r"^[a-z0-9-]{1,40}$"), re.compile(r"^m[a-z0-9]{6,40}$"), re.compile(r"^[a-z0-9:_-]{1,30}$")
 num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+clean_str = lambda s, n: re.sub(r"[\x00-\x1f\x7f]", " ", s).strip()[:n]
+def str_list(v, limit, maxlen, pat=None):
+    if isinstance(v, list):
+        raw = v
+    elif isinstance(v, dict):
+        raw = [v[k] for k in sorted((k for k in v if k.isdigit()), key=int)]
+    else:
+        return []
+    out = []
+    for entry in raw:
+        if not isinstance(entry, str): continue
+        s = clean_str(entry, maxlen)
+        if not s or (pat and not pat.match(s)): continue
+        out.append(s)
+        if len(out) >= limit: break
+    return out
 checks = {}
 for k, v in load(checks_file).items():
     if (ITEM.match(k) or CUSTOM.match(k)) and isinstance(v, dict) and isinstance(v.get("d"), bool) and num(v.get("a")) and v["a"] > 0:
@@ -84,7 +100,19 @@ for k, v in load(checks_file).items():
 custom = {}
 for k, v in load(custom_file).items():
     if CUSTOM.match(k) and isinstance(v, dict) and isinstance(v.get("t"), str) and v.get("s") in ("once", "weekly", "daily"):
-        custom[k] = {"t": v["t"][:140], "s": v["s"], "a": int(v["a"]) if num(v.get("a")) else 0}
+        title = clean_str(v["t"], 140)
+        if not title: continue
+        entry = {"t": title, "s": v["s"], "a": int(v["a"]) if num(v.get("a")) else 0}
+        if isinstance(v.get("n"), str):
+            note = clean_str(v["n"], 400)
+            if note: entry["n"] = note
+        ah = str_list(v.get("ah"), 15, 80)
+        if ah: entry["ah"] = ah
+        w = str_list(v.get("w"), 15, 140)
+        if w: entry["w"] = w
+        ev = str_list(v.get("ev"), 15, 30, EV)
+        if ev: entry["ev"] = ev
+        custom[k] = entry
 
 def lua_str(s):
     out = []
@@ -99,6 +127,7 @@ def lua(v, ind=""):
     if isinstance(v, bool): return "true" if v else "false"
     if isinstance(v, int): return str(v)
     if isinstance(v, str): return lua_str(v)
+    if isinstance(v, list): return "{ " + ", ".join(lua_str(x) for x in v) + " }"
     inner = ind + "\t"
     return "{\n" + "".join("%s[%s] = %s,\n" % (inner, lua_str(k), lua(v[k], inner)) for k in sorted(v)) + ind + "}"
 

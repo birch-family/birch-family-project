@@ -219,7 +219,11 @@ test('the Deck writes the page’s ticks into the saved file for the next login,
   const d = fakeDeck();
   try {
     writeFileSync(join(d.dir, 'srv/checks.json'), JSON.stringify({ bg: { d: true, a: 1797300000000 }, 'BAD ID': { d: true, a: 1 }, ah: { d: 'x', a: 5 } }));
-    writeFileSync(join(d.dir, 'srv/custom.json'), JSON.stringify({ m0abc1234: { t: 'Farm "Major" – ×5 \\o/', s: 'weekly', a: 7 }, mzz: { t: 'bad id', s: 'daily', a: 1 } }));
+    writeFileSync(join(d.dir, 'srv/custom.json'), JSON.stringify({
+      m0abc1234: { t: 'Farm "Major" – ×5 \\o/', s: 'weekly', a: 7 },
+      m0ah00001: { t: 'Plaguelands writs (2)', s: 'once', a: 8, n: 'Ride WPL to EPL', ah: ['Gift of Arthas', 'Sniper Scope'], w: ['Gift of Arthas: Adon', 'Sniper Scope: WPL'], ev: ['q94320', 'q94341'] },
+      mzz: { t: 'bad id', s: 'daily', a: 1 },
+    }));
     const before = read('tests/fixtures/savedvariables.lua');
     writeFileSync(join(d.dir, 'wow-running'), '');
     d.run('board');
@@ -230,7 +234,15 @@ test('the Deck writes the page’s ticks into the saved file for the next login,
     const after = readFileSync(d.sv, 'utf8');
     const board = parseSavedVariables(after, 'WarlockSixtyBoard');
     assert.deepEqual(board.checks, { bg: { d: true, a: 1797300000000 } }, 'only well-formed ticks');
-    assert.deepEqual(board.custom, { m0abc1234: { t: 'Farm "Major" – ×5 \\o/', s: 'weekly', a: 7 } }, 'tasks, text intact');
+    assert.deepEqual(board.custom, {
+      m0abc1234: { t: 'Farm "Major" – ×5 \\o/', s: 'weekly', a: 7 },
+      m0ah00001: {
+        t: 'Plaguelands writs (2)', s: 'once', a: 8, n: 'Ride WPL to EPL',
+        ah: { 1: 'Gift of Arthas', 2: 'Sniper Scope' },
+        w: { 1: 'Gift of Arthas: Adon', 2: 'Sniper Scope: WPL' },
+        ev: { 1: 'q94320', 2: 'q94341' },
+      },
+    }, 'tasks, text and optional AH lists intact');
     assert.equal(after.match(/^WarlockSixtyBoard = /gm).length, 1, 'the old board is replaced, not added to');
     assert.deepEqual(Object.keys(parseSavedVariables(after).chars), ['Testlock - Forever'], 'WarlockSixtyDB untouched');
     assert.equal(statSync(d.sv).mode, mode, 'file permissions kept');
@@ -270,7 +282,7 @@ test('"Update the Deck now": the Deck acts on a new request once, not on an old 
     assert.equal(code, 0);
     assert.equal(readFileSync(join(d.conf, 'cmd-seen'), 'utf8'), '200');
     const answer = JSON.parse(readFileSync(join(d.dir, 'srv/put-deck.json'), 'utf8'));
-    assert.deepEqual(answer, { at: { '.sv': 'timestamp' }, msg: 'Already up to date: addon 9.9.9.', v: '2' });
+    assert.deepEqual(answer, { at: { '.sv': 'timestamp' }, msg: 'Already up to date: addon 9.9.9.', v: '3' });
     const asked = readFileSync(join(d.conf, 'sync.log'), 'utf8').match(/asked for from the checklist page/g) || [];
     assert.equal(asked.length, 1, 'one press, one update');
   } finally {

@@ -157,17 +157,16 @@ under **My tasks**.
   one wins, and a newer game record (a writ turned in, a boss killed) wins over an older tick.
 - **Hover a row** for its notes. Writ rows list each writ with a ready-check tick once it's turned in.
 - **Hide done** hides what's finished. Drag the window by its edges or title to move it.
-- **AH list** shows on every unfinished item that has Auctionator searches (`ah` in
-  `src/items.js`): today the three writ runs, which are one-time (each writ can be turned in once
-  per character). It makes a shopping list named after the item, for example
-  `JB: Expert writs: Gadgetzan`, with one search per name. Each search is the item's plain name, so
-  for a writ it finds both the item and the writ named after it. Once the item is done (ticked, or
-  every writ turned in) its button goes. To give another item a list, add `ah` to it in
-  `src/items.js`: nothing else needs changing. Pressing it again rebuilds the list from the
-  checklist, replacing any searches you added by hand. At the Auction House, open Auctionator's
-  **Shopping** tab and pick the list. It uses Auctionator's public API
-  (`Auctionator.API.v1.CreateShoppingList`); if Auctionator isn't on, or refuses, it says why in chat
-  and saves the reason for **Diagnostics**.
+- **AH list** shows on every unfinished item that has Auctionator searches (`ah` in `src/items.js`,
+  or a custom task added on the checklist page with **Optional: AH shopping list & notes**): it
+  makes a shopping list named after the item, for example `JB: Expert writs: Gadgetzan`, with one
+  search per name. Each search is the item's plain name, so for a writ it finds both the item and
+  the writ named after it. Once the item is done (ticked, or every writ turned in) its button goes.
+  Pressing it again rebuilds the list from the checklist, replacing any searches you added by hand.
+  At the Auction House, open Auctionator's **Shopping** tab and pick the list. It uses Auctionator's
+  public API (`Auctionator.API.v1.CreateShoppingList`); if Auctionator isn't on, or refuses, it says
+  why in chat and saves the reason for **Diagnostics**. (1.5.0 added custom-task AH shopping lists
+  and optional route notes/writ keys in `firebase-rules.json`, `sync.sh`, and the addon.)
 - Open it from the JB button, the menu's **Checklist** button, `/w60 list`, or a key (or Deck
   button) bound under **Key Bindings → AddOns → Open or close the checklist**.
 

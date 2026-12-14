@@ -650,6 +650,24 @@
               "a": {
                 ".validate": "newData.isNumber() && newData.val() > 0"
               },
+              "n": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 400"
+              },
+              "ah": {
+                "$i": {
+                  ".validate": "$i.matches(/^([0-9]|1[0-4])$/) && newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+                }
+              },
+              "w": {
+                "$i": {
+                  ".validate": "$i.matches(/^([0-9]|1[0-4])$/) && newData.isString() && newData.val().length >= 1 && newData.val().length <= 140"
+                }
+              },
+              "ev": {
+                "$i": {
+                  ".validate": "$i.matches(/^([0-9]|1[0-4])$/) && newData.isString() && newData.val().matches(/^[a-z0-9:_-]{1,30}$/)"
+                }
+              },
               "$other": {
                 ".validate": false
               }
