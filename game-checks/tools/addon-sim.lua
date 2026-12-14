@@ -57,8 +57,25 @@ function W:SetSize(w, h) self.width, self.height = w, h end
 function W:SetPoint(_, _, _, x, y) if type(x) == "number" then self.px, self.py = x, y end end
 function W:GetCenter() return 0, 0 end
 function W:GetEffectiveScale() return 1 end
+function W:GetName() return self.name end
+function W:GetParent() return self.parent end
+function W:SetParent(p) self.parent = p end
+function W:GetRegions() return unpack(self.regions or {}) end
+function W:GetChildren() return unpack(self.children or {}) end
+function W:GetFrameLevel() return self.frameLevel or 1 end
+function W:SetFrameLevel(l) self.frameLevel = l end
 function W:Click() if self.scripts.OnClick then self.scripts.OnClick(self, "LeftButton") end end
-function CreateFrame(_, name) return widget(name) end
+function CreateFrame(_, name, parent)
+  local w = widget(name)
+  w.parent = parent
+  return w
+end
+function hooksecurefunc(name, fn)
+  local orig = _G[name]
+  if type(orig) == "function" then
+    _G[name] = function(...) orig(...); fn(...) end
+  end
+end
 UIParent, Minimap, GameTooltip = widget("UIParent"), widget("Minimap"), widget("GameTooltip")
 GameTooltip.lines = {}
 function GameTooltip:SetOwner() self.lines = {} end
@@ -193,6 +210,9 @@ local tradeRecipes = {
     { name = "Arcane Bomb", kind = "optimal", outId = 16040, yield = 3, mats = { { 12360, 1, "Arcanite Bar" }, { 12359, 3, "Thorium Bar" } } },
   },
 }
+local tradeSelected = 2
+function GetTradeSkillSelectionIndex() return tradeSelected end
+function TradeSkillFrame_SetSelection(i) tradeSelected = i end
 function GetTradeSkillLine() return tradeProf, 300, 300 end
 function GetNumTradeSkills() return #(tradeRecipes[tradeProf] or {}) end
 function GetTradeSkillInfo(i)
@@ -631,6 +651,51 @@ rows["profit-1"].ah:Click()
 local grenMats = lists["JB: Craft Thorium Grenade"]
 check(grenMats and #grenMats == 2 and grenMats[1] == "Thorium Bar" and grenMats[2] == "Dense Blasting Powder",
   "the refreshed #1 craft's AH list button immediately targets its new components")
+
+-- ---------- embedded AH list button inside the profession window (below Auctionator's Profit: line) ----------
+TradeSkillFrame = widget("TradeSkillFrame")
+TradeSkillDetailScrollChildFrame = widget("TradeSkillDetailScrollChildFrame")
+TradeSkillDetailScrollChildFrame.parent = TradeSkillFrame
+local aucCraftBox = widget("AuctionatorCraftingInfoProfessionsFrame")
+aucCraftBox.parent = TradeSkillDetailScrollChildFrame
+local profitFS = widget()
+profitFS.parent = aucCraftBox
+profitFS:SetText("Craft cost: 4g 50s\nProfit: +5g 00s")
+aucCraftBox.regions = { profitFS }
+TradeSkillDetailScrollChildFrame.children = { aucCraftBox }
+TradeSkillFrame.children = { TradeSkillDetailScrollChildFrame }
+tradeProf = "Tailoring"
+tradeSelected = 2 -- Runecloth Bag (3 components: Runecloth, Rugged Leather, Rune Thread)
+lists = {}
+timers = {}
+fire("ADDON_LOADED", "Blizzard_TradeSkillUI")
+fire("TRADE_SKILL_SHOW")
+for _, fn in ipairs(timers) do fn() end
+local tsBtn = ns.shopping.tsButton()
+check(tsBtn and tsBtn.shown and tsBtn.anchor == profitFS and tsBtn:GetParent() == TradeSkillDetailScrollChildFrame,
+  "profession window embeds AH list button anchored right below Auctionator's Profit: text")
+tsBtn:Click()
+local tsBag = lists["JB: Craft Runecloth Bag"]
+check(tsBag and #tsBag == 3 and tsBag[1] == "Runecloth" and tsBag[2] == "Rugged Leather" and tsBag[3] == "Rune Thread",
+  "clicking profession AH list adds ALL components of the selected craft to Auctionator")
+tsBtn.scripts.OnEnter(tsBtn)
+check(table.concat(GameTooltip.lines, "\n"):find("Runecloth x20", 1, true) and table.concat(GameTooltip.lines, "\n"):find("Rune Thread x1", 1, true),
+  "profession AH list tooltip lists all components with quantities")
+-- Switching recipe via TradeSkillFrame_SetSelection updates the button to the new craft
+tradeProf = "Engineering"
+timers = {}
+TradeSkillFrame_SetSelection(1) -- Thorium Grenade
+for _, fn in ipairs(timers) do fn() end
+tsBtn:Click()
+local tsGren = lists["JB: Craft Thorium Grenade"]
+check(tsBtn.shown and tsGren and #tsGren == 2 and tsGren[1] == "Thorium Bar" and tsGren[2] == "Dense Blasting Powder",
+  "switching recipe in the profession window updates the embedded AH list button automatically")
+-- Selecting a recipe with no reagents (e.g. Mooncloth mock) hides the button
+tradeProf = "Tailoring"
+TradeSkillFrame_SetSelection(1)
+check(not tsBtn.shown, "embedded AH list button hides when a recipe has no reagents or a header is selected")
+TradeSkillFrame, TradeSkillDetailScrollChildFrame = nil, nil
+
 -- Keep fixture clean of temporary test recipes/profits if needed (leave profits so web model tests can inspect it too!)
 me.recipes = nil
 Auctionator = nil
