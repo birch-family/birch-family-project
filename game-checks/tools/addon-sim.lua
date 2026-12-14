@@ -57,8 +57,25 @@ function W:SetSize(w, h) self.width, self.height = w, h end
 function W:SetPoint(_, _, _, x, y) if type(x) == "number" then self.px, self.py = x, y end end
 function W:GetCenter() return 0, 0 end
 function W:GetEffectiveScale() return 1 end
+function W:GetName() return self.name end
+function W:GetParent() return self.parent end
+function W:SetParent(p) self.parent = p end
+function W:GetRegions() return unpack(self.regions or {}) end
+function W:GetChildren() return unpack(self.children or {}) end
+function W:GetFrameLevel() return self.frameLevel or 1 end
+function W:SetFrameLevel(l) self.frameLevel = l end
 function W:Click() if self.scripts.OnClick then self.scripts.OnClick(self, "LeftButton") end end
-function CreateFrame(_, name) return widget(name) end
+function CreateFrame(_, name, parent)
+  local w = widget(name)
+  w.parent = parent
+  return w
+end
+function hooksecurefunc(name, fn)
+  local orig = _G[name]
+  if type(orig) == "function" then
+    _G[name] = function(...) orig(...); fn(...) end
+  end
+end
 UIParent, Minimap, GameTooltip = widget("UIParent"), widget("Minimap"), widget("GameTooltip")
 GameTooltip.lines = {}
 function GameTooltip:SetOwner() self.lines = {} end
@@ -126,8 +143,25 @@ function GetWeaponEnchantInfo() return unpack(weaponEnchant) end
 local SPELLS = { [23161] = "Summon Dreadsteed", [5500] = "Sense Demons", [687] = "Demon Skin" }
 function IsPlayerSpell(id) return id == 23161 or id == 5500 or id == 687 end
 function GetSpellInfo(id) if type(id) == "number" and SPELLS[id] then return SPELLS[id], nil, 136000 + id end end
-local ITEMS = { [99001] = { "Mote Gatherer", 99002 }, [2589] = { "Linen Cloth" } }
-function GetItemInfo(id) local i = ITEMS[id]; if i then return i[1], nil, 1, 1, 1, "", "", 1, "", 134000 + id end end
+local ITEMS = {
+  [99001] = { "Mote Gatherer", 99002 },
+  [2589]  = { "Linen Cloth" },
+  [14156] = { "Runecloth Bag", nil, 0 },
+  [14152] = { "Robe of the Void", nil, 1 }, -- BoP: must be skipped by craft profit scanner
+  [13867] = { "Runecloth Gloves", nil, 2 },
+  [15993] = { "Thorium Grenade", nil, 0 },
+  [16040] = { "Arcane Bomb", nil, 0 },
+  [14047] = { "Runecloth", nil, 0 },
+  [8170]  = { "Rugged Leather", nil, 0 },
+  [14341] = { "Rune Thread", nil, 0 },
+  [12359] = { "Thorium Bar", nil, 0 },
+  [15992] = { "Dense Blasting Powder", nil, 0 },
+  [12360] = { "Arcanite Bar", nil, 0 },
+}
+function GetItemInfo(id)
+  local i = ITEMS[id]
+  if i then return i[1], nil, 1, 1, 1, "", "", 1, "", 134000 + id, 0, 0, 0, i[3] or 0 end
+end
 function GetItemSpell(id) local i = ITEMS[id]; if i and i[2] then return "Gather", i[2] end end
 C_Container = {
   GetContainerNumSlots = function(bag) return bag == 0 and 2 or 0 end,
@@ -161,6 +195,55 @@ function GetProfessions() return 1, 2 end
 function GetProfessionInfo(i)
   if i == 1 then return "Engineering", 136243, 300, 300 end
   if i == 2 then return "Tailoring", 136249, 265, 300 end
+end
+local moonclothRem = 2 * 3600 + 30 * 60 -- 2h 30m left (inside 4-hour heads-up window)
+local tradeProf = "Tailoring"
+local tradeRecipes = {
+  Tailoring = {
+    { name = "Mooncloth", kind = "optimal", outId = nil, yield = 1, cd = function() return moonclothRem end, mats = {} },
+    { name = "Runecloth Bag", kind = "optimal", outId = 14156, yield = 1, mats = { { 14047, 20, "Runecloth" }, { 8170, 2, "Rugged Leather" }, { 14341, 1, "Rune Thread" } } },
+    { name = "Robe of the Void", kind = "optimal", outId = 14152, yield = 1, mats = { { 14047, 10, "Runecloth" } } }, -- BoP: skipped
+    { name = "Runecloth Gloves", kind = "optimal", outId = 13867, yield = 1, mats = { { 14047, 8, "Runecloth" }, { 14341, 1, "Rune Thread" } } },
+  },
+  Engineering = {
+    { name = "Thorium Grenade", kind = "optimal", outId = 15993, yield = 1, mats = { { 12359, 3, "Thorium Bar" }, { 15992, 3, "Dense Blasting Powder" } } },
+    { name = "Arcane Bomb", kind = "optimal", outId = 16040, yield = 3, mats = { { 12360, 1, "Arcanite Bar" }, { 12359, 3, "Thorium Bar" } } },
+  },
+}
+local tradeSelected = 2
+function GetTradeSkillSelectionIndex() return tradeSelected end
+function TradeSkillFrame_SetSelection(i) tradeSelected = i end
+function GetTradeSkillLine() return tradeProf, 300, 300 end
+function GetNumTradeSkills() return #(tradeRecipes[tradeProf] or {}) end
+function GetTradeSkillInfo(i)
+  local r = (tradeRecipes[tradeProf] or {})[i]
+  if r then return r.name, r.kind end
+end
+function GetTradeSkillCooldown(i)
+  local r = (tradeRecipes[tradeProf] or {})[i]
+  if r and r.cd then return r.cd() end
+end
+function GetTradeSkillItemLink(i)
+  local r = (tradeRecipes[tradeProf] or {})[i]
+  if r and r.outId then return "|cff1eff00|Hitem:" .. r.outId .. ":0:0:0|h[" .. r.name .. "]|h|r" end
+end
+function GetTradeSkillNumMade(i)
+  local r = (tradeRecipes[tradeProf] or {})[i]
+  if r then return r.yield or 1, r.yield or 1 end
+end
+function GetTradeSkillNumReagents(i)
+  local r = (tradeRecipes[tradeProf] or {})[i]
+  return r and #r.mats or 0
+end
+function GetTradeSkillReagentInfo(i, j)
+  local r = (tradeRecipes[tradeProf] or {})[i]
+  local m = r and r.mats[j]
+  if m then return m[3], 134000, m[2], 0 end
+end
+function GetTradeSkillReagentItemLink(i, j)
+  local r = (tradeRecipes[tradeProf] or {})[i]
+  local m = r and r.mats[j]
+  if m then return "|cffffffff|Hitem:" .. m[1] .. ":0:0:0|h[" .. m[3] .. "]|h|r" end
 end
 local title = "Craftsman's Writ - Goblin Rocket Fuel"
 function GetTitleText() return title end
@@ -420,6 +503,22 @@ check(rows.barrow.detail.text:find("|cffff5555Locked (2/5 bosses)", 1, true) and
   "Barrow Deeps shows red Locked (2/5 bosses) while Hyjal Summit shows green Unlocked / Available")
 check(done("indemand") and rows.indemand.detail.text:find("Completed this week", 1, true),
   "already-completed In Demand weekly quest is detected via completed quest IDs")
+-- Mooncloth 4-day cooldown: <=4h pops up undone with gold heads-up; >4h counts as done; 0s pops up READY
+check(not done("mooncloth") and rows.mooncloth.title.text:find("<4h", 1, true) and rows.mooncloth.detail.text:find("Heads up: ready in 2h 30m", 1, true),
+  "Mooncloth within 4 hours pops up undone with a <4h heads-up indicator")
+moonclothRem = 0
+fire("TRADE_SKILL_SHOW")
+cl.refresh()
+check(not done("mooncloth") and rows.mooncloth.title.text:find("READY", 1, true) and rows.mooncloth.detail.text:find("Ready to craft!", 1, true),
+  "Mooncloth at 0s cooldown pops up READY")
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 18560)
+cl.refresh()
+check(done("mooncloth") and rows.mooncloth.detail.text:find("On CD: 4d 0h", 1, true),
+  "crafting Mooncloth starts a 4-day cooldown and marks it done until within 4 hours")
+-- Reset Mooncloth mock back to 2h30m so fixture stays realistic
+moonclothRem = 2 * 3600 + 30 * 60
+fire("TRADE_SKILL_SHOW")
+cl.refresh()
 
 -- tick and untick in game
 rows.ah.cb:SetChecked(true); rows.ah.cb:Click()
@@ -501,6 +600,104 @@ local ahErr
 for k in pairs(WarlockSixtyDB.diag.errs) do if k:find("simulated Auctionator change", 1, true) then ahErr = k end end
 check(ahErr and chat[#chat]:find("couldn't make the list", 1, true), "an Auctionator error is shown and saved for Diagnostics")
 WarlockSixtyDB.diag.errs[ahErr] = nil -- keep the fixture's error list to the ones the page tests expect
+
+-- ---------- Auctionator top-3 craft profit tracker (Tailoring + Engineering -> Daily tab + AH lists) ----------
+local aucPrices = {
+  [14156] = 100000, -- Runecloth Bag sells 10g -> 9g50s after 5% cut; mats 20*15s + 2*50s + 50s vendor = 4g50s -> +5g profit
+  [14152] = 999999, -- Robe of the Void (BoP: must be ignored)
+  [13867] = 30000,  -- Runecloth Gloves sells 3g -> 2g85s; mats 8*15s + 50s = 1g70s -> +1g15s profit
+  [15993] = 80000,  -- Thorium Grenade sells 8g -> 7g60s; mats 3*1g + 3*20s = 3g60s -> +4g profit
+  [16040] = 60000,  -- Arcane Bomb (yield 3) sells 18g -> 17g10s; mats 1*10g + 3*1g = 13g -> +4g10s profit
+  [14047] = 1500,   -- Runecloth 15s
+  [8170]  = 5000,   -- Rugged Leather 50s
+  [14341] = 8000,   -- Rune Thread 80s on AH (vendor is 50s -> should use vendor price & exclude from AH list)
+  [12359] = 10000,  -- Thorium Bar 1g
+  [15992] = 2000,   -- Dense Blasting Powder 20s
+  [12360] = 100000, -- Arcanite Bar 10g
+}
+local vendorPrices = { [14341] = 5000 } -- Rune Thread 50s from vendor
+local aucDbCbs = {}
+lists = {}
+Auctionator = { API = { v1 = {
+  CreateShoppingList = function(_, name, terms) lists[name] = terms end,
+  GetAuctionPriceByItemID = function(_, id) return aucPrices[id] end,
+  GetVendorPriceByItemID = function(_, id) return vendorPrices[id] end,
+  RegisterForDBUpdate = function(_, cb) aucDbCbs[#aucDbCbs + 1] = cb end,
+} } }
+-- Open Tailoring and Engineering once to cache known sellable recipes
+tradeProf = "Tailoring"; fire("TRADE_SKILL_SHOW")
+tradeProf = "Engineering"; fire("TRADE_SKILL_SHOW")
+ns.refreshLive() -- hooks Auctionator RegisterForDBUpdate and ranks top 3
+check(rows["profit-1"] and rows["profit-2"] and rows["profit-3"],
+  "top 3 profitable Tailoring/Engineering crafts are added as Daily checklist rows")
+check(rows["profit-1"].item.t:find("Runecloth Bag (+5g)", 1, true)
+  and rows["profit-2"].item.t:find("Arcane Bomb (+4g 10s)", 1, true)
+  and rows["profit-3"].item.t:find("Thorium Grenade (+4g)", 1, true),
+  "top 3 crafts are sorted by net profit after 5% AH cut (skipping BoP Robe of the Void)")
+check(not done("profit-1"), "craft profit items stay unchecked until manually ticked")
+rows["profit-1"].ah:Click()
+local bagMats = lists["JB: Craft Runecloth Bag"]
+check(bagMats and #bagMats == 2 and bagMats[1] == "Runecloth" and bagMats[2] == "Rugged Leather",
+  "clicking AH list on a profitable craft creates a shopping list of its AH components (skipping cheaper vendor mats)")
+-- Simulate an Auctionator full scan changing prices: Thorium Grenade jumps to #1!
+aucPrices[15993] = 200000 -- Thorium Grenade now sells 20g -> +15g 40s profit!
+check(#aucDbCbs == 1, "addon registered for Auctionator DB updates (full scan auto-refresh)")
+timers = {}
+aucDbCbs[1]()
+for _, fn in ipairs(timers) do fn() end
+check(rows["profit-1"].item.t:find("Thorium Grenade (+15g 40s)", 1, true),
+  "an Auctionator full scan automatically refreshes the top 3 profitable crafts on the Daily tab")
+rows["profit-1"].ah:Click()
+local grenMats = lists["JB: Craft Thorium Grenade"]
+check(grenMats and #grenMats == 2 and grenMats[1] == "Thorium Bar" and grenMats[2] == "Dense Blasting Powder",
+  "the refreshed #1 craft's AH list button immediately targets its new components")
+
+-- ---------- embedded AH list button inside the profession window (below Auctionator's Profit: line) ----------
+TradeSkillFrame = widget("TradeSkillFrame")
+TradeSkillDetailScrollChildFrame = widget("TradeSkillDetailScrollChildFrame")
+TradeSkillDetailScrollChildFrame.parent = TradeSkillFrame
+local aucCraftBox = widget("AuctionatorCraftingInfoProfessionsFrame")
+aucCraftBox.parent = TradeSkillDetailScrollChildFrame
+local profitFS = widget()
+profitFS.parent = aucCraftBox
+profitFS:SetText("Craft cost: 4g 50s\nProfit: +5g 00s")
+aucCraftBox.regions = { profitFS }
+TradeSkillDetailScrollChildFrame.children = { aucCraftBox }
+TradeSkillFrame.children = { TradeSkillDetailScrollChildFrame }
+tradeProf = "Tailoring"
+tradeSelected = 2 -- Runecloth Bag (3 components: Runecloth, Rugged Leather, Rune Thread)
+lists = {}
+timers = {}
+fire("ADDON_LOADED", "Blizzard_TradeSkillUI")
+fire("TRADE_SKILL_SHOW")
+for _, fn in ipairs(timers) do fn() end
+local tsBtn = ns.shopping.tsButton()
+check(tsBtn and tsBtn.shown and tsBtn.anchor == profitFS and tsBtn:GetParent() == TradeSkillDetailScrollChildFrame,
+  "profession window embeds AH list button anchored right below Auctionator's Profit: text")
+tsBtn:Click()
+local tsBag = lists["JB: Craft Runecloth Bag"]
+check(tsBag and #tsBag == 3 and tsBag[1] == "Runecloth" and tsBag[2] == "Rugged Leather" and tsBag[3] == "Rune Thread",
+  "clicking profession AH list adds ALL components of the selected craft to Auctionator")
+tsBtn.scripts.OnEnter(tsBtn)
+check(table.concat(GameTooltip.lines, "\n"):find("Runecloth x20", 1, true) and table.concat(GameTooltip.lines, "\n"):find("Rune Thread x1", 1, true),
+  "profession AH list tooltip lists all components with quantities")
+-- Switching recipe via TradeSkillFrame_SetSelection updates the button to the new craft
+tradeProf = "Engineering"
+timers = {}
+TradeSkillFrame_SetSelection(1) -- Thorium Grenade
+for _, fn in ipairs(timers) do fn() end
+tsBtn:Click()
+local tsGren = lists["JB: Craft Thorium Grenade"]
+check(tsBtn.shown and tsGren and #tsGren == 2 and tsGren[1] == "Thorium Bar" and tsGren[2] == "Dense Blasting Powder",
+  "switching recipe in the profession window updates the embedded AH list button automatically")
+-- Selecting a recipe with no reagents (e.g. Mooncloth mock) hides the button
+tradeProf = "Tailoring"
+TradeSkillFrame_SetSelection(1)
+check(not tsBtn.shown, "embedded AH list button hides when a recipe has no reagents or a header is selected")
+TradeSkillFrame, TradeSkillDetailScrollChildFrame = nil, nil
+
+-- Keep fixture clean of temporary test recipes/profits if needed (leave profits so web model tests can inspect it too!)
+me.recipes = nil
 Auctionator = nil
 
 -- ---------- raid buffs bar ----------
@@ -667,11 +864,24 @@ check(not rbUi.bar.shown and WarlockSixtyDB.opt.raidBuffs == false, "/w60 buffs 
 SlashCmdList.WARLOCKSIXTY("buffs")
 check(rbUi.bar.shown and WarlockSixtyDB.opt.raidBuffs == true, "/w60 buffs shows it again")
 
--- close, right-click for the menu, /w60 list
+-- close, right-click for the menu, /w60 list, and Steam Deck B (PAD2) / Esc window closing
+ui.win.scripts.OnGamePadButtonDown(ui.win, "PAD1")
+check(ui.win.shown, "pressing A (PAD1) does not close the checklist")
+ui.win.scripts.OnGamePadButtonDown(ui.win, "PAD2")
+check(not ui.win.shown, "pressing B (PAD2) closes the checklist window")
 jb.minimap:Click()
-check(not ui.win.shown, "clicking JB again closes it")
+check(ui.win.shown, "re-opening checklist works after B close")
+ui.win.scripts.OnKeyDown(ui.win, "ESCAPE")
+check(not ui.win.shown, "pressing Escape also closes the checklist window")
 jb.minimap.scripts.OnClick(jb.minimap, "RightButton")
 check(jb.panel.shown, "right-clicking JB opens the menu")
+jb.openPicker("item")
+check(jb.picker.shown, "opening bag picker shows it beside the menu")
+jb.panel.scripts.OnGamePadButtonDown(jb.panel, "PAD2")
+check(not jb.picker.shown and jb.panel.shown, "pressing B closes the picker first while keeping the JB menu open")
+jb.panel.scripts.OnGamePadButtonDown(jb.panel, "PAD2")
+check(not jb.panel.shown, "pressing B a second time closes the JB menu")
+jb.minimap.scripts.OnClick(jb.minimap, "RightButton")
 jb.listButton:Click()
 check(ui.win.shown, "the menu's Checklist button opens the checklist")
 SlashCmdList.WARLOCKSIXTY("list")

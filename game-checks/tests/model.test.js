@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lastDaily, lastWeekly, nextDaily, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, validRec, compareSemver, deckReportedAddon, deckVersionState } from '../src/model.js';
+import { lastDaily, lastWeekly, nextDaily, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, validRec, compareSemver, deckReportedAddon, deckVersionState, moonclothState, formatCopper } from '../src/model.js';
 import { ITEMS, SECS, GROUPS, DEFAULT_DONE } from '../src/items.js';
 import { demoSavedVariables, demoTree } from '../src/demo.js';
 
@@ -118,7 +118,7 @@ test('demo data round-trips through the parser and ticks writs done today', () =
 test('diagnostics text names versions, errors and recent turn-ins', () => {
   const g = readGame(parseSavedVariables(fixture));
   const text = diagnosticsText({ game: g, upload: { up: 1797300100000, dv: '1' }, latest: '1.0.0', now: 1797300200000 });
-  assert.match(text, /Addon on Steam Deck: 1\.7\.0/);
+  assert.match(text, /Addon on Steam Deck: 1\.7\.2/);
   assert.match(text, /interface 16001, addon TOC 16001/);
   assert.match(text, /Addon features: checklist on, revive on \(2 picks\)/);
   assert.match(text, /Gamepad mode: on/);
@@ -204,6 +204,28 @@ test('compareSemver, deckReportedAddon and deckVersionState accurately reconcile
     now: 300000,
   });
   assert.match(diag, /Addon on Steam Deck: 1\.6\.4 \(last WoW save: 1\.6\.1\)/);
+});
+
+test('moonclothState hides when >4h left, pops up with heads-up within 4h, and shows ready at 0', () => {
+  const now = iso('2026-12-14T12:00:00Z');
+  const nowS = Math.floor(now / 1000);
+  assert.equal(moonclothState(null, now).status, 'unknown');
+  const onCd = moonclothState({ known: true, readyAt: nowS + 2 * 86400 + 3600 }, now);
+  assert.equal(onCd.status, 'on-cd');
+  assert.equal(onCd.done, true);
+  assert.match(onCd.label, /2d 1h/);
+  const soon = moonclothState({ known: true, readyAt: nowS + 2 * 3600 + 15 * 60 }, now);
+  assert.equal(soon.status, 'soon');
+  assert.equal(soon.done, false);
+  assert.match(soon.label, /Heads up: ready in 2h 15m/);
+  const ready = moonclothState({ known: true, readyAt: nowS - 60 }, now);
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.done, false);
+  assert.match(ready.label, /Ready to craft/);
+  assert.equal(formatCopper(48500), '4g 85s');
+  assert.equal(formatCopper(30000), '3g');
+  assert.equal(formatCopper(8500), '85s');
+  assert.equal(formatCopper(45), '45c');
 });
 
 test('every item is well formed', () => {

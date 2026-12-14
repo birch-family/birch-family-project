@@ -183,7 +183,56 @@ export function readGame(db) {
   const log = Object.values(c.log || {}).filter((e) => e && typeof e === 'object').slice(0, 40);
   const checks = {};
   for (const [id, r] of Object.entries((db && db.checks) || {})) if (validRec(r)) checks[id] = { d: r.d, a: r.a };
-  return { name: String(key).split(' - ')[0], updated: Number(c.updated) || 0, ev, log, diag: (db && db.diag) || {}, checks };
+  const mc = c.mooncloth && typeof c.mooncloth === 'object' && c.mooncloth.known
+    ? { known: true, readyAt: Number(c.mooncloth.readyAt) || 0, checkedAt: Number(c.mooncloth.checkedAt) || 0 }
+    : null;
+  const profits = Object.values(c.profits || {})
+    .filter((p) => p && typeof p === 'object' && typeof p.name === 'string' && p.name)
+    .slice(0, 3)
+    .map((p, idx) => ({
+      id: typeof p.id === 'string' && /^[a-z0-9-]{1,40}$/.test(p.id) ? p.id : `profit-${idx + 1}`,
+      name: String(p.name),
+      prof: String(p.prof || 'Craft'),
+      profit: Number(p.profit) || 0,
+      sell: Number(p.sell) || 0,
+      cost: Number(p.cost) || 0,
+      ah: Object.values(p.ah || {}).filter((x) => typeof x === 'string' && x),
+      mats: Object.values(p.mats || {}).filter((x) => typeof x === 'string' && x),
+    }));
+  return { name: String(key).split(' - ')[0], updated: Number(c.updated) || 0, ev, log, diag: (db && db.diag) || {}, checks, mooncloth: mc, profits };
+}
+
+/** Format copper as compact WoW gold/silver/copper text (e.g. 48500 -> "4g 85s"). */
+export function formatCopper(copper) {
+  const n = Math.round(Math.abs(Number(copper) || 0));
+  const sign = Number(copper) < 0 ? '-' : '';
+  const g = Math.floor(n / 10000);
+  const s = Math.floor((n % 10000) / 100);
+  const c = n % 100;
+  if (g > 0) return `${sign}${g}g${s > 0 ? ` ${s}s` : ''}`;
+  if (s > 0) return `${sign}${s}s`;
+  return `${sign}${c}c`;
+}
+
+export const MOONCLOTH_HEADSUP_MS = 4 * 3600 * 1000;
+
+/**
+ * Evaluate the Tailoring Mooncloth 4-day cooldown from saved addon state.
+ * - > 4h left: `on-cd` (counts as done so it stays tucked away under Hide done)
+ * - <= 4h left: `soon` (pops back up as undone with a heads-up badge)
+ * - <= 0s left: `ready` (pops up as undone & ready to craft)
+ */
+export function moonclothState(mc, nowMs) {
+  if (!mc || !mc.known) return { status: 'unknown', remMs: 0, done: false, label: '' };
+  const readyMs = (Number(mc.readyAt) || 0) * 1000;
+  const remMs = Math.max(0, readyMs - nowMs);
+  if (remMs > MOONCLOTH_HEADSUP_MS) {
+    return { status: 'on-cd', remMs, done: true, label: `On CD: ${untilText(remMs)} left` };
+  }
+  if (remMs > 0) {
+    return { status: 'soon', remMs, done: false, label: `Heads up: ready in ${untilText(remMs)}` };
+  }
+  return { status: 'ready', remMs: 0, done: false, label: 'Ready to craft!' };
 }
 
 /** Compare two dotted numeric versions ("1.6.4" vs "1.6.10"). Returns -1, 0, 1, or null if invalid. */

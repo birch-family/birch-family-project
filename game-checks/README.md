@@ -154,9 +154,12 @@ The page's checklist, in WoW's own fonts in a wide 2-column window so everything
 Deck without scrolling: the same items, notes and tags, **Daily** and **Weekly** side by side at the
 top, and **One-time** groups balanced across both columns below (click any heading to fold it; it
 stays folded), with done counts, reset countdowns, and live in-game status badges (reputation
-standing `X/Y`, Engineering/Tailoring profession skill levels, Seal of Ascension gems 1–3 from bags
-and bank, raid lockout progress in red/green, and already-completed weekly quests). Tasks you added
-on the page sync live via `Board.lua` and show under **My tasks**.
+standing `X/Y`, Engineering/Tailoring profession skill levels, Mooncloth 4-day cooldown with `<4h`
+heads-up badge, top 3 most profitable Tailoring/Engineering crafts on the Daily tab (auto-refreshed
+after every Auctionator full scan, each with a component **AH list** button), Seal of Ascension
+gems 1–3 from bags and bank, raid lockout progress in red/green, and already-completed weekly
+quests). Tasks you added on the page sync live via `Board.lua` and show under **My tasks**. Press
+**B** on the Steam Deck controller (or **Esc**) to close any addon window.
 - **Tick or untick anything.** It's saved straight away and reaches the page when you log out or
   `/reload`. Ticks made on the page show up at your next login. Wherever a tick was made, the newest
   one wins, and a newer game record (a writ turned in, a boss killed) wins over an older tick.
@@ -170,8 +173,11 @@ on the page sync live via `Board.lua` and show under **My tasks**.
   Pressing it again rebuilds the list from the checklist, replacing any searches you added by hand.
   At the Auction House, open Auctionator's **Shopping** tab and pick the list. It uses Auctionator's
   public API (`Auctionator.API.v1.CreateShoppingList`); if Auctionator isn't on, or refuses, it says
-  why in chat and saves the reason for **Diagnostics**. (1.5.0 added custom-task AH shopping lists
-  and optional route notes/writ keys in `firebase-rules.json`, `sync.sh`, and the addon.)
+  why in chat and saves the reason for **Diagnostics**. The same **AH list** button is also embedded
+  directly inside your profession window (`TradeSkillFrame` / `CraftFrame`) right below Auctionator's
+  `Profit:` line so you can build a component shopping list for any craft in one click. (1.5.0 added
+  custom-task AH shopping lists and optional route notes/writ keys in `firebase-rules.json`, `sync.sh`,
+  and the addon.)
 - Open it from the JB button, the menu's **Checklist** button, `/w60 list`, or a key (or Deck
   button) bound under **Key Bindings → AddOns → Open or close the checklist**.
 
@@ -204,8 +210,8 @@ on the page sync live via `Board.lua` and show under **My tasks**.
 - Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 revive` (a test run), `/w60 ah`
   (the Auctionator lists of every unfinished item that has one), `/w60 buffs` (toggle the raid buffs
   bar).
-- The menu closes with its X or another click on JB, not with Esc or the gamepad's back button.
-  Joining Blizzard's close-windows list lets an addon taint Blizzard's own code, so it stays out.
+- Pressing **B** on the Steam Deck (`PAD2`) or **Esc** closes the checklist, JB menu, and picker
+  directly without adding them to Blizzard's `UISpecialFrames` list (keeping zero Blizzard UI taint).
 
 If WoW ever shows "WarlockSixty has been blocked from an action only available to the Blizzard UI",
 press **Ignore**; nothing breaks. The addon saves which function was blocked, and what JB did just

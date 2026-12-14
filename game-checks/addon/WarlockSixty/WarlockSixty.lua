@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.7.0"
+local VERSION = "1.7.2"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -44,6 +44,13 @@ local REP_ITEMS = {
   { id = "durotar",   match = "durotar supply" },
   { id = "frostwolf", match = "frostwolf clan" },
 }
+
+-- Mooncloth (Tailoring 250+, 4-day cooldown = 345600s).
+local MOONCLOTH_SPELL = 18560
+local MOONCLOTH_CD = 4 * 86400
+local PROFIT_PROFS = { Tailoring = "T", Engineering = "E" }
+local PROF_LABELS = { T = "Tailoring", E = "Engineering" }
+local MAX_CACHED_RECIPES = 250
 
 -- Seal of Ascension progress items (checked in both bags and bank via GetItemCount(id, true)).
 local SEAL_PARTS = {
@@ -222,6 +229,260 @@ local function checkProfs()
   if ns.changed then ns.changed() end
 end
 
+local function checkMooncloth()
+  if not me then return end
+  local t = now()
+  local found, rem = false, nil
+  -- 1. Modern TradeSkill API (works anytime once Tailoring recipe data is loaded).
+  if C_TradeSkillUI and C_TradeSkillUI.GetRecipeCooldown then
+    local ok, cd = pcall(C_TradeSkillUI.GetRecipeCooldown, MOONCLOTH_SPELL)
+    if ok and type(cd) == "number" and cd > 0 then
+      found, rem = true, cd
+    end
+  end
+  -- 2. Classic TradeSkill window API (exact cooldown whenever Tailoring is open).
+  if not found and GetNumTradeSkills and GetTradeSkillInfo and GetTradeSkillCooldown then
+    local okN, n = pcall(GetNumTradeSkills)
+    if okN and type(n) == "number" and n > 0 then
+      for i = 1, n do
+        local okI, name, kind = pcall(GetTradeSkillInfo, i)
+        if okI and kind ~= "header" and type(name) == "string" and name:lower():find("mooncloth", 1, true) then
+          local okC, cd = pcall(GetTradeSkillCooldown, i)
+          if okC then
+            found = true
+            rem = (type(cd) == "number" and cd > 0) and cd or 0
+          end
+          break
+        end
+      end
+    end
+  end
+  -- 3. Direct spell cooldown fallback (works without opening Tailoring if the client exposes spell 18560).
+  if not found then
+    local s, d = 0, 0
+    if C_Spell and C_Spell.GetSpellCooldown then
+      local ok, info = pcall(C_Spell.GetSpellCooldown, MOONCLOTH_SPELL)
+      if ok and type(info) == "table" then
+        s, d = tonumber(info.startTime) or 0, tonumber(info.duration) or 0
+      end
+    elseif GetSpellCooldown then
+      local ok, st, du = pcall(GetSpellCooldown, MOONCLOTH_SPELL)
+      if ok then s, d = tonumber(st) or 0, tonumber(du) or 0 end
+    end
+    local gt = (GetTime and GetTime()) or 0
+    if s > 0 and d > 60 and (s + d) > gt then
+      found, rem = true, (s + d) - gt
+    elseif (IsPlayerSpell and IsPlayerSpell(MOONCLOTH_SPELL)) or (IsSpellKnown and IsSpellKnown(MOONCLOTH_SPELL)) then
+      found, rem = true, 0
+    end
+  end
+  if found then
+    local readyAt = (rem and rem > 0) and math.floor(t + rem + 0.5) or 0
+    me.mooncloth = { known = true, readyAt = readyAt, checkedAt = t }
+    if ns.changed then ns.changed() end
+  end
+end
+
+-- ---------- Auctionator craft profit top-3 (Tailoring & Engineering) ----------
+local function fmtCopper(c)
+  c = math.floor((tonumber(c) or 0) + 0.5)
+  local neg = c < 0
+  c = math.abs(c)
+  local g = math.floor(c / 10000)
+  local s = math.floor((c % 10000) / 100)
+  local b = c % 100
+  local out
+  if g > 0 then out = s > 0 and ("%dg %ds"):format(g, s) or (g .. "g")
+  elseif s > 0 then out = s .. "s"
+  else out = b .. "c" end
+  return neg and ("-" .. out) or out
+end
+
+local function itemIdFromLink(link)
+  if type(link) ~= "string" then return nil end
+  return tonumber(link:match("item:(%d+)"))
+end
+
+local function itemNameById(id)
+  local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  if not get or not id then return nil end
+  local ok, name = pcall(get, id)
+  return (ok and type(name) == "string" and name ~= "") and name or nil
+end
+
+local function itemBindType(id)
+  local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  if not get or not id then return nil end
+  local ok, _, _, _, _, _, _, _, _, _, _, _, _, _, bindType = pcall(get, id)
+  return ok and bindType or nil
+end
+
+local function aucApi()
+  local a = Auctionator and Auctionator.API and Auctionator.API.v1
+  if type(a) == "table" and type(a.GetAuctionPriceByItemID) == "function" then return a end
+end
+
+local function recalcProfits(announce)
+  if not me then return false end
+  local api = aucApi()
+  if not api then return false end
+  local cache = me.recipes
+  if type(cache) ~= "table" then return false end
+
+  local function aucPrice(id)
+    local ok, p = pcall(api.GetAuctionPriceByItemID, "WarlockSixty", id)
+    return (ok and type(p) == "number" and p > 0) and p or nil
+  end
+  local function vendPrice(id)
+    if type(api.GetVendorPriceByItemID) ~= "function" then return nil end
+    local ok, p = pcall(api.GetVendorPriceByItemID, "WarlockSixty", id)
+    return (ok and type(p) == "number" and p > 0) and p or nil
+  end
+
+  local ranked = {}
+  for profCode, list in pairs(cache) do
+    if type(list) == "table" then
+      for _, rec in ipairs(list) do
+        if type(rec) == "table" and rec.o and type(rec.m) == "table" and #rec.m > 0 then
+          local sellUnit = aucPrice(rec.o)
+          if sellUnit then
+            local yield = math.max(1, tonumber(rec.y) or 1)
+            local revenue = math.floor(sellUnit * yield * 0.95) -- after 5% AH cut
+            local cost, okMats = 0, true
+            local ahNames, matLines, seen = {}, {}, {}
+            for _, mat in ipairs(rec.m) do
+              local mid, qty = tonumber(mat[1]), math.max(1, tonumber(mat[2]) or 1)
+              local ahP, vP = mid and aucPrice(mid) or nil, mid and vendPrice(mid) or nil
+              local unit = (ahP and vP) and math.min(ahP, vP) or (ahP or vP)
+              if not unit then okMats = false; break end
+              cost = cost + unit * qty
+              local mName = mat[3] or itemNameById(mid)
+              if mName and mName ~= "" then
+                matLines[#matLines + 1] = mName .. " x" .. qty
+                -- Only add AH-sourced components to the AH shopping list (skip purely vendor mats when cheaper at vendor).
+                if (not vP or (ahP and ahP <= vP)) and not seen[mName] then
+                  seen[mName] = true
+                  ahNames[#ahNames + 1] = mName
+                end
+              end
+            end
+            if okMats and revenue > cost then
+              if #ahNames == 0 then
+                for _, mat in ipairs(rec.m) do
+                  local mName = mat[3] or itemNameById(tonumber(mat[1]))
+                  if mName and mName ~= "" and not seen[mName] then seen[mName] = true; ahNames[#ahNames + 1] = mName end
+                end
+              end
+              ranked[#ranked + 1] = {
+                itemId = rec.o,
+                name = rec.n or itemNameById(rec.o) or ("Item " .. rec.o),
+                prof = PROF_LABELS[profCode] or profCode,
+                profit = revenue - cost,
+                sell = sellUnit * yield,
+                cost = cost,
+                ah = ahNames,
+                mats = matLines,
+              }
+            end
+          end
+        end
+      end
+    end
+  end
+
+  table.sort(ranked, function(a, b)
+    if a.profit ~= b.profit then return a.profit > b.profit end
+    return a.name < b.name
+  end)
+
+  local top, names = {}, {}
+  for i = 1, math.min(3, #ranked) do
+    local r = ranked[i]
+    r.id = "profit-" .. i
+    top[i] = r
+    names[i] = r.name .. " (+" .. fmtCopper(r.profit) .. ")"
+  end
+  me.profits = top
+  me.profitsAt = now()
+  if announce and #top > 0 then
+    say("Top craft profits updated: " .. table.concat(names, ", ") .. ".")
+  end
+  if ns.checklist and ns.checklist.reload then ns.checklist.reload() end
+  if ns.changed then ns.changed() end
+  return #top > 0
+end
+
+local function scanTradeSkillRecipes()
+  if not me or not GetTradeSkillLine or not GetNumTradeSkills or not GetTradeSkillInfo then return end
+  local okL, profName = pcall(GetTradeSkillLine)
+  if not okL or type(profName) ~= "string" then return end
+  local code = PROFIT_PROFS[profName]
+  if not code then return end
+  local okN, n = pcall(GetNumTradeSkills)
+  if not okN or type(n) ~= "number" or n <= 0 then return end
+
+  local list = {}
+  for i = 1, n do
+    if #list >= MAX_CACHED_RECIPES then break end
+    local okI, rName, kind = pcall(GetTradeSkillInfo, i)
+    if okI and kind ~= "header" and type(rName) == "string" and rName ~= "" then
+      local okLk, outLink = pcall(GetTradeSkillItemLink, i)
+      local outId = okLk and itemIdFromLink(outLink) or nil
+      -- Skip BoP crafts (bindType == 1) since they can't be sold on the AH.
+      if outId and itemBindType(outId) ~= 1 then
+        local yield = 1
+        if GetTradeSkillNumMade then
+          local okM, lo, hi = pcall(GetTradeSkillNumMade, i)
+          if okM and tonumber(lo) then
+            yield = math.max(1, math.floor(((tonumber(lo) or 1) + (tonumber(hi) or tonumber(lo) or 1)) / 2))
+          end
+        end
+        local mats = {}
+        local okR, numR = pcall(GetTradeSkillNumReagents, i)
+        if okR and type(numR) == "number" and numR > 0 then
+          for r = 1, numR do
+            local okRI, mName, _, mQty = pcall(GetTradeSkillReagentInfo, i, r)
+            local okRL, mLink = pcall(GetTradeSkillReagentItemLink, i, r)
+            local mid = okRL and itemIdFromLink(mLink) or nil
+            if okRI and mid and tonumber(mQty) and tonumber(mQty) > 0 then
+              mats[#mats + 1] = { mid, tonumber(mQty), type(mName) == "string" and mName or nil }
+            end
+          end
+        end
+        if #mats > 0 then
+          list[#list + 1] = { o = outId, n = rName, y = yield, m = mats }
+        end
+      end
+    end
+  end
+  if #list > 0 then
+    me.recipes = me.recipes or {}
+    me.recipes[code] = list
+    recalcProfits(false)
+  end
+end
+
+local aucRegistered, aucPending = false, false
+local function hookAuctionator()
+  if aucRegistered then return end
+  local api = aucApi()
+  if not api or type(api.RegisterForDBUpdate) ~= "function" then return end
+  local ok = pcall(api.RegisterForDBUpdate, "WarlockSixty", function()
+    -- Coalesce rapid updates during a full AH scan into a single profit recalculation.
+    if C_Timer and C_Timer.After then
+      if aucPending then return end
+      aucPending = true
+      C_Timer.After(1, function()
+        aucPending = false
+        pcall(recalcProfits, true)
+      end)
+    else
+      pcall(recalcProfits, true)
+    end
+  end)
+  if ok then aucRegistered = true end
+end
+
 local function questCompleted(qid)
   if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
     local ok, done = pcall(C_QuestLog.IsQuestFlaggedCompleted, qid)
@@ -351,9 +612,12 @@ end
 
 local function refreshLive()
   if not me then return end
+  hookAuctionator()
   checkOwned(false)
   checkReps()
   checkProfs()
+  checkMooncloth()
+  recalcProfits(false)
   checkWeeklyQuests(true)
   if RequestRaidInfo then RequestRaidInfo() end
   checkRaids()
@@ -376,6 +640,7 @@ local lastKill = 0
 local handlers = {}
 
 function handlers.ADDON_LOADED(name)
+  if name == "Auctionator" then hookAuctionator(); if me then recalcProfits(false) end; return end
   if name ~= "WarlockSixty" then return end
   WarlockSixtyDB = WarlockSixtyDB or {}
   WarlockSixtyDB.v = 1
@@ -421,8 +686,33 @@ handlers.BANKFRAME_OPENED = function() checkOwned(true) end
 handlers.PLAYERBANKSLOTS_CHANGED = function() checkOwned(true) end
 handlers.SPELLS_CHANGED = function() checkOwned(false) end
 handlers.UPDATE_FACTION = checkReps
-handlers.SKILL_LINES_CHANGED = checkProfs
+handlers.SKILL_LINES_CHANGED = function() checkProfs(); checkMooncloth() end
+handlers.TRADE_SKILL_SHOW = function() checkMooncloth(); scanTradeSkillRecipes() end
+handlers.TRADE_SKILL_UPDATE = function() checkMooncloth(); scanTradeSkillRecipes() end
+handlers.SPELL_UPDATE_COOLDOWN = checkMooncloth
 handlers.QUEST_LOG_UPDATE = function() checkWeeklyQuests(false) end
+
+function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
+  if unit ~= "player" or not me then return end
+  local isMC = spellID == MOONCLOTH_SPELL
+  if not isMC and spellID then
+    local name
+    if C_Spell and C_Spell.GetSpellInfo then
+      local ok, info = pcall(C_Spell.GetSpellInfo, spellID)
+      if ok and type(info) == "table" then name = info.name end
+    elseif GetSpellInfo then
+      local ok, n = pcall(GetSpellInfo, spellID)
+      if ok then name = n end
+    end
+    if type(name) == "string" and name:lower() == "mooncloth" then isMC = true end
+  end
+  if isMC then
+    local t = now()
+    me.mooncloth = { known = true, readyAt = t + MOONCLOTH_CD, checkedAt = t }
+    say("Mooncloth cooldown started (4 days).")
+    if ns.changed then ns.changed() end
+  end
+end
 
 function handlers.QUEST_COMPLETE()
   pendingTitle = GetTitleText and GetTitleText() or nil
@@ -484,10 +774,43 @@ local function noteError(event, err)
   diag.errs[msg] = { msg = msg, n = 1, t = now() }
 end
 ns.say, ns.noteError = say, noteError
--- This character's recorded keys and live status (reps, profs, seal gems, raids), for the checklist window.
+-- Let Escape or Steam Deck "B" (PAD2) close an addon window without touching UISpecialFrames
+-- (avoiding Blizzard panel-manager taint). Other keys/buttons pass straight through.
+function ns.makeClosable(frame, onClose)
+  if not frame then return end
+  local close = onClose or function(self) self:Hide() end
+  local function setProp(self, val)
+    if self.SetPropagateKeyboardInput and not (InCombatLockdown and InCombatLockdown()) then
+      pcall(self.SetPropagateKeyboardInput, self, val)
+    end
+  end
+  if frame.EnableKeyboard then pcall(frame.EnableKeyboard, frame, true) end
+  if frame.EnableGamePadButton then pcall(frame.EnableGamePadButton, frame, true) end
+  frame:HookScript("OnShow", function(self) setProp(self, true) end)
+  frame:SetScript("OnKeyDown", function(self, key)
+    if key == "ESCAPE" then
+      setProp(self, false)
+      close(self)
+    else
+      setProp(self, true)
+    end
+  end)
+  frame:SetScript("OnGamePadButtonDown", function(self, btn)
+    if btn == "PAD2" then
+      setProp(self, false)
+      close(self)
+    else
+      setProp(self, true)
+    end
+  end)
+end
+
+-- This character's recorded keys and live status (reps, profs, seal gems, raids, mooncloth, profits), for the checklist window.
 ns.ev = function() return ev end
 ns.live = function() return me end
 ns.refreshLive = refreshLive
+ns.fmtCopper = fmtCopper
+ns.recalcProfits = recalcProfits
 
 -- The game blocked one of this addon's calls: the "blocked from an action only available to the
 -- Blizzard UI" popup. Record which function, and what JB did just before, for the checklist's
@@ -521,7 +844,13 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
     end
     return
   end
+  if msg == "profit" or msg == "profits" then
+    if not recalcProfits(true) then
+      say("No profitable Tailoring/Engineering crafts found yet. Open Tailoring & Engineering once, then run an Auctionator full scan.")
+    end
+    return
+  end
   local n = 0
   for _ in pairs(ev) do n = n + 1 end
-  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar.")
+  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 profit refreshes top 3 craft profits.")
 end
