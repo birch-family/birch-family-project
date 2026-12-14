@@ -692,8 +692,8 @@ check(me.profits[1].demand and me.profits[1].demand:find("High demand", 1, true)
 check(not done("profit-1"), "craft profit items stay unchecked until manually ticked")
 rows["profit-1"].ah:Click()
 local bagMats = lists["JB: Craft Runecloth Bag"]
-check(bagMats and #bagMats == 2 and bagMats[1] == "Runecloth" and bagMats[2] == "Rugged Leather",
-  "clicking AH list on a profitable craft creates a shopping list of its AH components (skipping cheaper vendor mats)")
+check(bagMats and #bagMats == 2 and bagMats[1] == "Runecloth 20" and bagMats[2] == "Rugged Leather 2",
+  "clicking AH list on a profitable craft includes purchase quantities in each search term (skipping cheaper vendor mats)")
 -- Simulate an Auctionator full scan changing prices & history: Thorium Grenade jumps to #1!
 aucPrices[15993] = 200000 -- Thorium Grenade now sells 20g -> +15g 40s profit!
 aucHistory["15993"] = {
@@ -719,8 +719,8 @@ aucAges[16040] = 0
 ns.recalcProfits(false)
 rows["profit-1"].ah:Click()
 local grenMats = lists["JB: Craft Thorium Grenade"]
-check(grenMats and #grenMats == 2 and grenMats[1] == "Thorium Bar" and grenMats[2] == "Dense Blasting Powder",
-  "the refreshed #1 craft's AH list button immediately targets its new components")
+check(grenMats and #grenMats == 2 and grenMats[1] == "Thorium Bar 3" and grenMats[2] == "Dense Blasting Powder 3",
+  "the refreshed #1 craft's AH list button immediately targets its new components with quantities")
 
 -- ---------- embedded AH list button inside the profession window (below Auctionator's Profit: line) ----------
 TradeSkillFrame = widget("TradeSkillFrame")
@@ -746,8 +746,8 @@ check(tsBtn and tsBtn.shown and tsBtn.anchor == profitFS and tsBtn:GetParent() =
   "profession window embeds AH list button anchored right below Auctionator's Profit: text")
 tsBtn:Click()
 local tsBag = lists["JB: Craft Runecloth Bag"]
-check(tsBag and #tsBag == 3 and tsBag[1] == "Runecloth" and tsBag[2] == "Rugged Leather" and tsBag[3] == "Rune Thread",
-  "clicking profession AH list adds ALL components of the selected craft to Auctionator")
+check(tsBag and #tsBag == 3 and tsBag[1] == "Runecloth 20" and tsBag[2] == "Rugged Leather 2" and tsBag[3] == "Rune Thread 1",
+  "clicking profession AH list adds ALL components with required quantities to Auctionator")
 tsBtn.scripts.OnEnter(tsBtn)
 check(table.concat(GameTooltip.lines, "\n"):find("Runecloth x20", 1, true) and table.concat(GameTooltip.lines, "\n"):find("Rune Thread x1", 1, true),
   "profession AH list tooltip lists all components with quantities")
@@ -758,7 +758,7 @@ TradeSkillFrame_SetSelection(1) -- Thorium Grenade
 for _, fn in ipairs(timers) do fn() end
 tsBtn:Click()
 local tsGren = lists["JB: Craft Thorium Grenade"]
-check(tsBtn.shown and tsGren and #tsGren == 2 and tsGren[1] == "Thorium Bar" and tsGren[2] == "Dense Blasting Powder",
+check(tsBtn.shown and tsGren and #tsGren == 2 and tsGren[1] == "Thorium Bar 3" and tsGren[2] == "Dense Blasting Powder 3",
   "switching recipe in the profession window updates the embedded AH list button automatically")
 -- Selecting no recipe / a header hides the button
 tradeProf = "Tailoring"
@@ -853,12 +853,12 @@ check(pBtn and pBtn.shown and pBtn.anchor == profProfitFS and pBtn:GetParent() =
   "modern ProfessionsFrame embeds AH list button directly below Auctionator's Profit: line")
 pBtn:Click()
 local modBag = lists["JB: Craft Runecloth Bag"]
-check(modBag and #modBag == 3 and modBag[1] == "Runecloth" and modBag[2] == "Rugged Leather" and modBag[3] == "Rune Thread",
-  "clicking ProfessionsFrame AH list adds all required craft components (skipping optional slots)")
+check(modBag and #modBag == 3 and modBag[1] == "Runecloth 20" and modBag[2] == "Rugged Leather 2" and modBag[3] == "Rune Thread 1",
+  "clicking ProfessionsFrame AH list adds all required craft components with quantities (skipping optional slots)")
 schemForm:Init({ recipeID = 19790, name = "Thorium Grenade" })
 pBtn:Click()
 local modGren = lists["JB: Craft Thorium Grenade"]
-check(modGren and #modGren == 2 and modGren[1] == "Thorium Bar" and modGren[2] == "Dense Blasting Powder",
+check(modGren and #modGren == 2 and modGren[1] == "Thorium Bar 3" and modGren[2] == "Dense Blasting Powder 3",
   "switching recipe in ProfessionsFrame updates the embedded AH list button automatically")
 
 C_TradeSkillUI, ProfessionsFrame = nil, nil

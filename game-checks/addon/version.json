@@ -24,12 +24,12 @@
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "0d05d411e528c396b74a9fed580c3d3250ccf49def3e9dd71814c36083825523"
+      "sha256": "4133031b4e017bce05299fe9cc72f9373b0f7407dd190a6cc28e8bd78b154a7f"
     },
     {
       "path": "addon/WarlockSixty/Shopping.lua",
       "to": "addon",
-      "sha256": "c3b553d3c1c5c3cf66606f09065376263747d712842ee6ef099103dbfd63dd3d"
+      "sha256": "cde639687b67ed9c8f81f38eab749e07abbc3c6340a823c032dbc9086d5ce466"
     },
     {
       "path": "addon/WarlockSixty/Checklist.lua",

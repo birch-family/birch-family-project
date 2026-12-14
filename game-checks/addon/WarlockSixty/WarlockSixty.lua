@@ -601,7 +601,7 @@ local function recalcProfits(announce)
               local yield = math.max(1, tonumber(rec.y) or 1)
               local revenue = math.floor(effSell * yield * 0.95) -- after 5% AH cut
               local cost, okMats = 0, true
-              local ahNames, matLines, seen = {}, {}, {}
+              local ahNames, matLines, ahIdx, ahQty = {}, {}, {}, {}
               for _, mat in ipairs(rec.m) do
                 local mid, qty = tonumber(mat[1]), math.max(1, tonumber(mat[2]) or 1)
                 local ahP, vP = mid and aucPrice(mid) or nil, mid and vendPrice(mid) or nil
@@ -612,9 +612,14 @@ local function recalcProfits(announce)
                 if mName and mName ~= "" then
                   matLines[#matLines + 1] = mName .. " x" .. qty
                   -- Only add AH-sourced components to the AH shopping list (skip purely vendor mats when cheaper at vendor).
-                  if (not vP or (ahP and ahP <= vP)) and not seen[mName] then
-                    seen[mName] = true
-                    ahNames[#ahNames + 1] = mName
+                  if not vP or (ahP and ahP <= vP) then
+                    if not ahIdx[mName] then
+                      ahIdx[mName] = #ahNames + 1
+                      ahNames[ahIdx[mName]] = mName
+                      ahQty[mName] = qty
+                    else
+                      ahQty[mName] = ahQty[mName] + qty
+                    end
                   end
                 end
               end
@@ -622,9 +627,22 @@ local function recalcProfits(announce)
               if okMats and netProfit > 0 then
                 if #ahNames == 0 then
                   for _, mat in ipairs(rec.m) do
+                    local qty = math.max(1, tonumber(mat[2]) or 1)
                     local mName = mat[3] or resolveItemName(tonumber(mat[1]))
-                    if mName and mName ~= "" and not seen[mName] then seen[mName] = true; ahNames[#ahNames + 1] = mName end
+                    if mName and mName ~= "" then
+                      if not ahIdx[mName] then
+                        ahIdx[mName] = #ahNames + 1
+                        ahNames[ahIdx[mName]] = mName
+                        ahQty[mName] = qty
+                      else
+                        ahQty[mName] = ahQty[mName] + qty
+                      end
+                    end
                   end
+                end
+                -- Append required purchase count to each AH search term (e.g. "Mithril Casing 2").
+                for idx, mName in ipairs(ahNames) do
+                  ahNames[idx] = mName .. " " .. (ahQty[mName] or 1)
                 end
                 local liq, demand = scoreLiquidity(hist, classID, stackCount)
                 ranked[#ranked + 1] = {
