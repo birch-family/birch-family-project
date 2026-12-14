@@ -45,7 +45,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.5.0",
+		["addon"] = "1.6.0",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -59,7 +59,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.5.0",
+		["errsFor"] = "1.6.0",
 		["features"] = "checklist on, revive on (2 picks)",
 		["gamepad"] = "1",
 		["iface"] = 16001,
@@ -71,6 +71,7 @@ WarlockSixtyDB = {
 		["clClosed"] = {
 		},
 		["mm"] = 200,
+		["raidBuffs"] = true,
 		["revive"] = true,
 	},
 	["revive"] = {

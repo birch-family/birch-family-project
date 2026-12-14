@@ -184,8 +184,17 @@ under **My tasks**.
 
   **Try it now** shows the revive button without dying. Picks are saved per character.
 - **Checklist** opens the checklist window.
+- **Raid buffs bar** (on/off, `/w60 buffs`). A vertical column of clickable boxes on the left edge of
+  the screen tuned for an Affliction Warlock in Forever: **Flask of Supreme Power**, **Elixir of
+  Shadow Power**, **Demonic Sacrifice**, **Demon Armor**, **Major Spellstone**, **Wizard Oil**
+  (applied straight to main hand), **Food (Well Fed)**, and a color-coded **Raid group buffs**
+  summary (`X/6`, green/yellow/red; hover to see which raid buffs—including variants like Arcane
+  Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing).
+  Consumables show bag counts, active buffs show radial cooldown sweeps + remaining duration, and
+  missing or <5m buffs pulse gold. Right-drag to reposition.
 - Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 revive` (a test run), `/w60 ah`
-  (the Auctionator lists of every unfinished item that has one).
+  (the Auctionator lists of every unfinished item that has one), `/w60 buffs` (toggle the raid buffs
+  bar).
 - The menu closes with its X or another click on JB, not with Esc or the gamepad's back button.
   Joining Blizzard's close-windows list lets an addon taint Blizzard's own code, so it stays out.
 
@@ -227,6 +236,7 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
    - `WarlockSixty.lua` records checklist progress;
    - `Rules.lua` is the page's reset and tick rules in Lua (a test runs both and compares);
    - `Checklist.lua` is the in-game checklist window;
+   - `RaidBuffs.lua` is the vertical Affliction Warlock raid buffs bar (`/w60 buffs`);
    - `JB.lua` is the minimap button, menu and revive helper;
    - `Shopping.lua` makes the Auctionator lists for items with `ah`;
    - `Data.lua` is **generated**: don't edit it. Change `src/items.js` and run

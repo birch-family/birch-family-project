@@ -448,6 +448,7 @@ local function checkbox(y, label, sub, key)
     opt[key] = self:GetChecked() and true or false
     saveFeatures()
     if key == "revive" and not opt.revive and pending then hideRevive() end
+    if key == "raidBuffs" and ns.raidBuffs then ns.raidBuffs.setVisible(opt.raidBuffs) end
     refresh()
   end))
   return cb
@@ -455,15 +456,16 @@ end
 
 local cbChecklist = checkbox(-66, "Record checklist progress", "Writs, kills, raids. Syncs on log out or /reload.", "checklist")
 local cbRevive = checkbox(-104, "Revive helper", "When you come back to life, pop up a button that casts your picks.", "revive")
+local cbRaidBuffs = checkbox(-142, "Raid buffs bar", "Vertical Affliction buff & consume tracker (/w60 buffs).", "raidBuffs")
 
-local picksTitle = text(panel, "GameFontNormal", 12, -148)
+local picksTitle = text(panel, "GameFontNormal", 12, -186)
 picksTitle:SetText("Revive picks")
 
 local rows = {}
 for i = 1, MAX_PICKS do
   local row = CreateFrame("Frame", nil, panel)
   row:SetSize(276, 24)
-  row:SetPoint("TOPLEFT", 12, -166 - (i - 1) * 26)
+  row:SetPoint("TOPLEFT", 12, -204 - (i - 1) * 26)
   row.icon = row:CreateTexture(nil, "ARTWORK")
   row.icon:SetSize(22, 22)
   row.icon:SetPoint("LEFT")
@@ -682,6 +684,7 @@ function refresh()
   mbText:SetTextColor(r, g, b)
   cbChecklist:SetChecked(opt.checklist)
   cbRevive:SetChecked(opt.revive)
+  cbRaidBuffs:SetChecked(opt.raidBuffs ~= false)
   for i, row in ipairs(rows) do
     local p = picks[i]
     if p then
@@ -693,7 +696,7 @@ function refresh()
     end
   end
   -- The drop box and buttons sit right under the last pick.
-  local y = -166 - #picks * 26 - 4
+  local y = -204 - #picks * 26 - 4
   drop:SetPoint("TOPLEFT", 12, y)
   drop:SetShown(#picks < MAX_PICKS)
   bSpells:SetPoint("TOPLEFT", 12, y - 40)
@@ -729,6 +732,7 @@ function handlers.PLAYER_LOGIN()
   local o = WarlockSixtyDB.opt or {}
   if o.checklist == nil then o.checklist = true end
   if o.revive == nil then o.revive = true end
+  if o.raidBuffs == nil then o.raidBuffs = true end
   o.mm = o.mm or 200
   WarlockSixtyDB.opt = o
   opt = o
@@ -781,13 +785,16 @@ ui.events:SetScript("OnEvent", function(_, event, ...)
   wrapped[event](...)
 end)
 
--- /w60 list (checklist), /w60 menu, /w60 revive (a test run), /w60 ah (Auctionator lists for unfinished items), everything else goes to the checklist's /w60.
+-- /w60 list (checklist), /w60 menu, /w60 revive (a test run), /w60 ah (Auctionator lists), /w60 buffs (raid buffs bar), everything else goes to the checklist's /w60.
 local checklistSlash = SlashCmdList.WARLOCKSIXTY
 SlashCmdList.WARLOCKSIXTY = function(msg)
   msg = (msg or ""):lower()
   if msg == "menu" then togglePanel()
   elseif msg == "revive" then arm("test")
   elseif msg == "list" then openChecklist()
+  elseif msg == "buffs" or msg == "raid-buffs" or msg == "raidbuffs" then
+    local rb = need("raidBuffs")
+    if rb then rb.toggle(); refresh() end
   elseif msg == "ah" then
     local s = need("shopping")
     local cl = ns.checklist
