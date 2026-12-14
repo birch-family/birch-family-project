@@ -29,7 +29,8 @@ function W:HookScript(s, fn)
 end
 function W:RegisterEvent(e) self.events[e] = true end
 function W:RegisterUnitEvent(e) self.events[e] = true end
-function W:UnregisterEvent(e) self.events[e] = nil end
+unregs = {} -- every UnregisterEvent call, in order
+function W:UnregisterEvent(e) unregs[#unregs + 1] = e; self.events[e] = nil end
 function W:SetAttribute(k, v) self.attrs[k] = v end
 function W:GetAttribute(k) return self.attrs[k] end
 function W:Show() self.shown = true end
@@ -152,7 +153,19 @@ WarlockSixtyDB.opt.checklist = true
 -- ---------- staying out of Blizzard's UI code ----------
 local cleu = false
 for _, f in ipairs(frames) do if f.events.COMBAT_LOG_EVENT_UNFILTERED or f.events.ZONE_CHANGED_NEW_AREA then cleu = true end end
-check(not cleu, "nothing listens to the combat log or zone changes (the likely cause of the blocked-action popup)")
+check(not cleu, "nothing listens to the combat log or zone changes (the cause of the blocked-action popup)")
+-- Addon 1.2.0's Diagnostics showed WoW blocking Frame:UnregisterEvent() on every login and zone
+-- change: it was switching the combat log off. Logging in, reloading and changing zone must not
+-- unregister anything (only the one-off ADDON_LOADED at load).
+local wasIn = { inst[1], inst[2] }
+for _, where in ipairs({ { "Kalimdor", "none" }, { "Blackrock Spire", "party" }, { "Kalimdor", "none" } }) do
+  inst[1], inst[2] = where[1], where[2]
+  fire("PLAYER_ENTERING_WORLD", false, true); fire("ZONE_CHANGED_NEW_AREA"); fire("ZONE_CHANGED")
+end
+inst[1], inst[2] = wasIn[1], wasIn[2]
+local stray = {}
+for _, e in ipairs(unregs) do if e ~= "ADDON_LOADED" then stray[#stray + 1] = e end end
+check(#stray == 0, "no event is unregistered by logging in or changing zone (1.2.0's blocked UnregisterEvent): " .. table.concat(stray, ", "))
 check(#UISpecialFrames == 0, "the JB menu isn't in Blizzard's close-windows list (gamepad back button / Esc)")
 check(WarlockSixtyDB.diag.gamepad == "1", "diagnostics note that gamepad mode is on")
 fire("ADDON_ACTION_FORBIDDEN", "SomeOtherAddon", "CastSpellByName")

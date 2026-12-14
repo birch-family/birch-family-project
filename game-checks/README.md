@@ -170,10 +170,12 @@ press **Ignore**; nothing breaks. The addon saves which function was blocked, an
 before it, under the checklist's **Diagnostics** after your next `/reload`, and says it in chat. Paste
 that to Claude to get it fixed.
 
-Up to 1.2.0 it popped up every few minutes for JB. The likely cause: on every zone change the
-addon switched WoW's combat log feed on or off (a fallback for spotting Drakkisath's death), and
-newer WoW clients restrict the combat log for addons. 1.3.0 doesn't use the combat log at all; boss
-kills come from `ENCOUNTER_END` and `BOSS_KILL`, and the simulator checks nothing registers for it.
+Up to 1.2.0 it popped up every few minutes for JB. JB's Diagnostics confirmed the cause: WoW blocked
+`Frame:UnregisterEvent()` on every login and zone change, where the addon switched WoW's combat log
+feed off outside Blackrock Spire (a fallback for spotting Drakkisath's death); newer WoW clients
+restrict the combat log for addons. 1.3.0 doesn't use the combat log at all; boss kills come from
+`ENCOUNTER_END` and `BOSS_KILL`. The simulator checks nothing registers for it, and that logging in
+or changing zone in and out of a dungeon unregisters nothing (it fails on 1.2.0's code).
 If the popup comes back, Diagnostics names the function.
 
 **Why it's a button and not fully automatic.** WoW doesn't let any addon cast a spell or use an

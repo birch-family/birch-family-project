@@ -125,8 +125,9 @@ local function bossKilled(name)
 end
 
 -- No combat log: newer WoW clients restrict COMBAT_LOG_EVENT_UNFILTERED for addons, and
--- registering for it on zone changes (as 1.0-1.2 did, as a fallback for Drakkisath) is the likely
--- cause of the "blocked from an action only available to the Blizzard UI" popup every few minutes.
+-- switching it on and off on zone changes (as 1.0-1.2 did, as a fallback for Drakkisath) caused the
+-- "blocked from an action only available to the Blizzard UI" popup: 1.2.0's Diagnostics showed WoW
+-- blocking Frame:UnregisterEvent() on every login and zone change.
 -- ENCOUNTER_END and BOSS_KILL report the kill.
 
 local lastKill = 0

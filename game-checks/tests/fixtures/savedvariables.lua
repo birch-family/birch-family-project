@@ -53,8 +53,8 @@ WarlockSixtyDB = {
 				["n"] = 1,
 				["t"] = 1797300061,
 			},
-			["blocked by WoW: SimulatedProtectedCall() (last JB action: PLAYER_ENTERING_WORLD, 61s earlier)"] = {
-				["msg"] = "blocked by WoW: SimulatedProtectedCall() (last JB action: PLAYER_ENTERING_WORLD, 61s earlier)",
+			["blocked by WoW: SimulatedProtectedCall() (last JB action: PLAYER_ENTERING_WORLD, 0s earlier)"] = {
+				["msg"] = "blocked by WoW: SimulatedProtectedCall() (last JB action: PLAYER_ENTERING_WORLD, 0s earlier)",
 				["n"] = 1,
 				["t"] = 1797300061,
 			},
