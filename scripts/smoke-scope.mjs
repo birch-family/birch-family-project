@@ -108,8 +108,9 @@ if (isCli) {
     files = execFileSync('git', ['diff', '--name-only', range], { encoding: 'utf8' })
       .split(/\r?\n/)
       .filter(Boolean);
-  } catch {
+  } catch (err) {
     // Fallback safely to all apps if git range is unavailable.
+    console.error(`smoke-scope: git diff failed for "${range}" (${err.message}); falling back to all apps`);
     process.exit(0);
   }
   const getDiff = (f) => {
