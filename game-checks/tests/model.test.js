@@ -118,7 +118,7 @@ test('demo data round-trips through the parser and ticks writs done today', () =
 test('diagnostics text names versions, errors and recent turn-ins', () => {
   const g = readGame(parseSavedVariables(fixture));
   const text = diagnosticsText({ game: g, upload: { up: 1797300100000, dv: '1' }, latest: '1.0.0', now: 1797300200000 });
-  assert.match(text, /Addon on Steam Deck: 1\.6\.1/);
+  assert.match(text, /Addon on Steam Deck: 1\.6\.2/);
   assert.match(text, /interface 16001, addon TOC 16001/);
   assert.match(text, /Addon features: checklist on, revive on \(2 picks\)/);
   assert.match(text, /Gamepad mode: on/);

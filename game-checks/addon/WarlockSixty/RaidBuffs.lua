@@ -61,6 +61,7 @@ local SLOTS = {
     id = "oil", label = "Wizard Oil", kind = "oil",
     items = {
       { 20749, "Brilliant Wizard Oil" },
+      { 23123, "Blessed Wizard Oil" },
       { 20750, "Wizard Oil" },
       { 20746, "Lesser Wizard Oil" },
       { 20744, "Minor Wizard Oil" },
@@ -213,9 +214,9 @@ local function mainHandText()
   return table.concat(lines, "\n")
 end
 
--- Count items (or total charges when includeCharges is true) from a priority list; returns total, best owned item name, and an icon.
+-- Count items (or total charges when includeCharges is true) from a priority list; returns total, best owned item name, icon, and item ID.
 local function scanItems(list, includeCharges)
-  local total, bestName, bestIcon = 0, nil, nil
+  local total, bestName, bestIcon, bestId = 0, nil, nil, nil
   for _, entry in ipairs(list or {}) do
     local id = type(entry[1]) == "number" and entry[1] or nil
     local name = id and entry[2] or entry[1]
@@ -225,13 +226,14 @@ local function scanItems(list, includeCharges)
       total = total + n
       if not bestName then
         bestName = name
+        bestId = id
         bestIcon = (id and itemIcon(id)) or (name and itemIcon(name))
       end
     elseif not bestIcon then
       bestIcon = (id and itemIcon(id)) or (name and itemIcon(name))
     end
   end
-  return total, bestName, bestIcon
+  return total, bestName, bestIcon, bestId
 end
 
 -- Format remaining seconds compactly to fit inside a 36px box (like WoW action button cooldowns).
@@ -330,15 +332,20 @@ local function refresh()
       st.icon = (not slot.fixedIcon and ic) or slot.icon
       if best then st.macro = "/use " .. best end
     elseif slot.kind == "oil" then
-      local n, best, ic = scanItems(slot.items, slot.countCharges)
+      local n, best, ic, bestId = scanItems(slot.items, slot.countCharges)
       st.count, st.bestName = n, best
       st.icon = (not slot.fixedIcon and ic) or slot.icon
-      if best then st.macro = "/use " .. best .. "\n/use 16" end
+      if best then
+        local ref = bestId and ("item:" .. bestId) or best
+        st.macro = "/use " .. ref .. "\n/use 16\n/click StaticPopup1Button1"
+      end
     elseif slot.kind == "spellstone" then
-      local n, best, ic = scanItems(slot.items, slot.countCharges)
+      local n, best, ic, bestId = scanItems(slot.items, slot.countCharges)
       st.count, st.bestName = n, best
       st.icon = (not slot.fixedIcon and ic) or slot.icon
-      if best then st.macro = "/use " .. best .. "\n/use 16"
+      if best then
+        local ref = bestId and ("item:" .. bestId) or best
+        st.macro = "/use " .. ref .. "\n/use 16\n/click StaticPopup1Button1"
       elseif slot.fallbackSpell then st.macro = "/cast " .. slot.fallbackSpell end
     elseif slot.kind == "spell" then
       st.icon = (not slot.fixedIcon and spellIcon(slot.spellID, slot.spell)) or slot.icon
@@ -553,15 +560,29 @@ local function build()
   head:SetPoint("TOP", 0, -4)
   head:SetText("BUFFS")
 
+  local keyDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
+  local clickEvent = keyDown and "LeftButtonDown" or "LeftButtonUp"
+
   for i, slot in ipairs(SLOTS) do
     local y = -(PAD + HEAD + (i - 1) * (SIZE + GAP))
     local b = CreateFrame("Button", "JBRaidBuffsBtn" .. i, bar, "SecureActionButtonTemplate")
     b:SetSize(SIZE, SIZE)
     b:SetPoint("TOPLEFT", PAD, y)
-    b:RegisterForClicks("LeftButtonUp")
+    b:RegisterForClicks(clickEvent)
     b:SetAttribute("type", "macro")
     b:SetAttribute("macrotext", "")
     attachDrag(b)
+    if slot.kind == "oil" or slot.kind == "spellstone" then
+      -- Fallback: if the weapon-imbue targeting cursor stays active after clicking, pop open the
+      -- Character panel so the weapon can be clicked right away.
+      b:HookScript("PostClick", function()
+        if SpellIsTargeting and SpellIsTargeting() then
+          if ToggleCharacter and not (CharacterFrame and CharacterFrame:IsShown()) then
+            ToggleCharacter("PaperDollFrame")
+          end
+        end
+      end)
+    end
 
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetAllPoints()

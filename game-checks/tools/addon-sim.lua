@@ -87,6 +87,12 @@ function GetItemCount(id, _, includeCharges)
 end
 local inRaidFlag = false
 function IsInRaid() return inRaidFlag end
+local targetingFlag = false
+function SpellIsTargeting() return targetingFlag end
+CharacterFrame = widget("CharacterFrame")
+CharacterFrame:Hide()
+local charOpened = nil
+function ToggleCharacter(tab) charOpened = tab; CharacterFrame:Show() end
 local auras = {}
 function UnitBuff(_, i)
   local a = auras[i]
@@ -443,10 +449,21 @@ check(byId.sacrifice.attrs.macrotext == "/cast Demonic Sacrifice" and byId.sacri
   "Demonic Sacrifice clicks to cast and glows while missing even solo")
 check(byId.armor.attrs.macrotext == "/cast Demon Armor" and byId.armor.glow.shown,
   "Demon Armor clicks to cast and glows while missing even solo")
-check(byId.spellstone.count.text == "1" and byId.spellstone.attrs.macrotext == "/use Major Spellstone\n/use 16" and byId.spellstone.glow.shown,
-  "Major Spellstone shows bag count, clicks to apply, and glows while missing")
-check(byId.oil.count.text == "10" and byId.oil.attrs.macrotext == "/use Brilliant Wizard Oil\n/use 16" and byId.oil.glow.shown,
-  "Wizard Oil shows total charges across bottles in bags (10) and clicks to oil main hand")
+check(byId.spellstone.count.text == "1" and byId.spellstone.attrs.macrotext == "/use item:13603\n/use 16\n/click StaticPopup1Button1" and byId.spellstone.glow.shown,
+  "Major Spellstone uses item ID, applies to main hand with replace-confirm, and glows while missing")
+check(byId.oil.count.text == "10" and byId.oil.attrs.macrotext == "/use item:20749\n/use 16\n/click StaticPopup1Button1" and byId.oil.glow.shown,
+  "Wizard Oil shows total charges across bottles (10) and uses item ID + /use 16 + StaticPopup1Button1")
+-- If targeting cursor stays active after clicking Wizard Oil, Character panel opens as fallback
+targetingFlag = false
+charOpened = nil
+byId.oil.scripts.PostClick(byId.oil, "LeftButton", true)
+check(charOpened == nil, "when Wizard Oil applies directly, Character panel stays closed")
+targetingFlag = true
+byId.oil.scripts.PostClick(byId.oil, "LeftButton", true)
+check(charOpened == "PaperDollFrame" and CharacterFrame.shown,
+  "if Wizard Oil leaves a targeting cursor, Character panel opens so the weapon can be clicked right away")
+targetingFlag = false
+CharacterFrame:Hide()
 check(byId.food.count.text == "5" and byId.food.attrs.macrotext == "/use Baked Salmon" and byId.food.icon.texture == "Interface\\Icons\\Spell_Misc_Food" and byId.food.glow.shown,
   "Food uses the Swiss cheese Well Fed icon, picks Baked Salmon from bags, and glows while missing")
 -- Joining a raid makes missing Flask and Elixir start glowing
