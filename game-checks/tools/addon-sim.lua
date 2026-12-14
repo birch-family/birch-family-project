@@ -70,10 +70,17 @@ function CreateFrame(_, name, parent)
   w.parent = parent
   return w
 end
-function hooksecurefunc(name, fn)
-  local orig = _G[name]
-  if type(orig) == "function" then
-    _G[name] = function(...) orig(...); fn(...) end
+function hooksecurefunc(a, b, c)
+  if type(a) == "table" and type(b) == "string" and type(c) == "function" then
+    local orig = a[b]
+    if type(orig) == "function" then
+      a[b] = function(...) orig(...); c(...) end
+    end
+  elseif type(a) == "string" and type(b) == "function" then
+    local orig = _G[a]
+    if type(orig) == "function" then
+      _G[a] = function(...) orig(...); b(...) end
+    end
   end
 end
 UIParent, Minimap, GameTooltip = widget("UIParent"), widget("Minimap"), widget("GameTooltip")
@@ -695,6 +702,104 @@ tradeProf = "Tailoring"
 TradeSkillFrame_SetSelection(1)
 check(not tsBtn.shown, "embedded AH list button hides when a recipe has no reagents or a header is selected")
 TradeSkillFrame, TradeSkillDetailScrollChildFrame = nil, nil
+
+-- ---------- modern WoW 1.60.1 C_TradeSkillUI + ProfessionsFrame (with Classic GetTradeSkill* absent!) ----------
+local savedClassicTS = { GetTradeSkillLine, GetNumTradeSkills, GetTradeSkillInfo, GetTradeSkillItemLink, GetTradeSkillNumMade, GetTradeSkillNumReagents, GetTradeSkillReagentInfo, GetTradeSkillReagentItemLink, GetTradeSkillSelectionIndex }
+GetTradeSkillLine, GetNumTradeSkills, GetTradeSkillInfo, GetTradeSkillItemLink, GetTradeSkillNumMade, GetTradeSkillNumReagents, GetTradeSkillReagentInfo, GetTradeSkillReagentItemLink, GetTradeSkillSelectionIndex = nil, nil, nil, nil, nil, nil, nil, nil, nil
+me.recipes, me.profits = nil, nil
+local modernProfName = "Classic Tailoring"
+local modernRecipes = {
+  ["Classic Tailoring"] = {
+    { id = 18445, name = "Runecloth Bag", learned = true, outId = 14156, min = 1, max = 1,
+      slots = {
+        { required = true, reagentType = 1, quantityRequired = 20, reagents = { { itemID = 14047 } } },
+        { required = true, reagentType = 1, quantityRequired = 2,  reagents = { { itemID = 8170 } } },
+        { required = true, reagentType = 1, quantityRequired = 1,  reagents = { { itemID = 14341 } } },
+        { required = false, reagentType = 0, quantityRequired = 1, reagents = { { itemID = 2589 } } }, -- optional: skipped
+      } },
+    { id = 18449, name = "Unlearned Pattern", learned = false, outId = 13867, min = 1, max = 1,
+      slots = { { required = true, reagentType = 1, quantityRequired = 1, reagents = { { itemID = 14047 } } } } },
+  },
+  ["Classic Engineering"] = {
+    { id = 19790, name = "Thorium Grenade", learned = true, outId = 15993, min = 1, max = 1,
+      slots = {
+        { required = true, reagentType = 1, quantityRequired = 3, reagents = { { itemID = 12359 } } },
+        { required = true, reagentType = 1, quantityRequired = 3, reagents = { { itemID = 15992 } } },
+      } },
+    { id = 19825, name = "Arcane Bomb", learned = true, outId = 16040, min = 3, max = 3,
+      slots = {
+        { required = true, reagentType = 1, quantityRequired = 1, reagents = { { itemID = 12360 } } },
+        { required = true, reagentType = 1, quantityRequired = 3, reagents = { { itemID = 12359 } } },
+      } },
+  },
+}
+local function modernById(rid)
+  for _, arr in pairs(modernRecipes) do
+    for _, r in ipairs(arr) do if r.id == rid then return r end end
+  end
+end
+C_TradeSkillUI = {
+  GetBaseProfessionInfo = function() return { professionName = modernProfName } end,
+  GetAllRecipeIDs = function()
+    local ids = {}
+    for _, r in ipairs(modernRecipes[modernProfName] or {}) do ids[#ids + 1] = r.id end
+    return ids
+  end,
+  GetRecipeInfo = function(rid)
+    local r = modernById(rid)
+    if r then return { recipeID = r.id, name = r.name, learned = r.learned } end
+  end,
+  GetRecipeSchematic = function(rid)
+    local r = modernById(rid)
+    if r then return { recipeID = r.id, name = r.name, outputItemID = r.outId, quantityMin = r.min, quantityMax = r.max, reagentSlotSchematics = r.slots } end
+  end,
+}
+ProfessionsFrame = widget("ProfessionsFrame")
+ProfessionsFrame.CraftingPage = widget("ProfessionsCraftingPage")
+ProfessionsFrame.CraftingPage.parent = ProfessionsFrame
+local schemForm = widget("ProfessionsSchematicForm")
+schemForm.parent = ProfessionsFrame.CraftingPage
+ProfessionsFrame.CraftingPage.SchematicForm = schemForm
+local profAucBox = widget("AuctionatorCraftingInfoProfessionsFrame")
+profAucBox.parent = schemForm
+local profProfitFS = widget()
+profProfitFS.parent = profAucBox
+profProfitFS:SetText("Craft: 4g 50s\nProfit: +5g 00s")
+profAucBox.regions = { profProfitFS }
+schemForm.children = { profAucBox }
+ProfessionsFrame.CraftingPage.children = { schemForm }
+local activeModernRecipe = { recipeID = 18445, name = "Runecloth Bag" }
+function schemForm:GetRecipeInfo() return activeModernRecipe end
+function schemForm:Init(info) activeModernRecipe = info end
+
+fire("ADDON_LOADED", "Blizzard_Professions")
+modernProfName = "Classic Tailoring"
+fire("TRADE_SKILL_DATA_SOURCE_READY")
+modernProfName = "Classic Engineering"
+fire("TRADE_SKILL_DATA_SOURCE_CHANGED")
+check(type(me.recipes) == "table" and type(me.recipes.T) == "string" and type(me.recipes.E) == "string" and #me.recipes.T < 100,
+  "modern C_TradeSkillUI caches learned Tailoring & Engineering recipes in compact string form (staying well under 60KB)")
+check(me.profits and #me.profits == 3 and me.profits[1].name == "Thorium Grenade" and me.profits[2].name == "Runecloth Bag" and me.profits[3].name == "Arcane Bomb",
+  "modern C_TradeSkillUI computes top-3 profitable crafts without Classic GetTradeSkill* globals")
+lists = {}
+timers = {}
+schemForm:Init({ recipeID = 18445, name = "Runecloth Bag" })
+for _, fn in ipairs(timers) do fn() end
+local pBtn = ns.shopping.profButton()
+check(pBtn and pBtn.shown and pBtn.anchor == profProfitFS and pBtn:GetParent() == schemForm,
+  "modern ProfessionsFrame embeds AH list button directly below Auctionator's Profit: line")
+pBtn:Click()
+local modBag = lists["JB: Craft Runecloth Bag"]
+check(modBag and #modBag == 3 and modBag[1] == "Runecloth" and modBag[2] == "Rugged Leather" and modBag[3] == "Rune Thread",
+  "clicking ProfessionsFrame AH list adds all required craft components (skipping optional slots)")
+schemForm:Init({ recipeID = 19790, name = "Thorium Grenade" })
+pBtn:Click()
+local modGren = lists["JB: Craft Thorium Grenade"]
+check(modGren and #modGren == 2 and modGren[1] == "Thorium Bar" and modGren[2] == "Dense Blasting Powder",
+  "switching recipe in ProfessionsFrame updates the embedded AH list button automatically")
+
+C_TradeSkillUI, ProfessionsFrame = nil, nil
+GetTradeSkillLine, GetNumTradeSkills, GetTradeSkillInfo, GetTradeSkillItemLink, GetTradeSkillNumMade, GetTradeSkillNumReagents, GetTradeSkillReagentInfo, GetTradeSkillReagentItemLink, GetTradeSkillSelectionIndex = unpack(savedClassicTS)
 
 -- Keep fixture clean of temporary test recipes/profits if needed (leave profits so web model tests can inspect it too!)
 me.recipes = nil

@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.7.2"
+local VERSION = "1.7.3"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -304,10 +304,17 @@ local function itemIdFromLink(link)
 end
 
 local function itemNameById(id)
+  if not id then return nil end
+  if C_Item and C_Item.GetItemNameByID then
+    local ok, name = pcall(C_Item.GetItemNameByID, id)
+    if ok and type(name) == "string" and name ~= "" then return name end
+  end
   local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-  if not get or not id then return nil end
+  if not get then return nil end
   local ok, name = pcall(get, id)
-  return (ok and type(name) == "string" and name ~= "") and name or nil
+  if ok and type(name) == "string" and name ~= "" then return name end
+  if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+  return nil
 end
 
 local function itemBindType(id)
@@ -317,17 +324,78 @@ local function itemBindType(id)
   return ok and bindType or nil
 end
 
+local function matchProfCode(name)
+  if type(name) ~= "string" or name == "" then return nil end
+  if PROFIT_PROFS[name] then return PROFIT_PROFS[name] end
+  local low = name:lower()
+  if low:find("tailoring", 1, true) then return "T" end
+  if low:find("engineering", 1, true) then return "E" end
+  return nil
+end
+
+local function noteProfitDiag(msg)
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if diag then diag.profit = tostring(msg):sub(1, 200) end
+end
+
 local function aucApi()
   local a = Auctionator and Auctionator.API and Auctionator.API.v1
   if type(a) == "table" and type(a.GetAuctionPriceByItemID) == "function" then return a end
 end
 
+-- Compact recipe cache ("outId:yield:matId x qty,..." joined by ";") keeps SavedVariables tiny (<15 KB).
+local memNames = {}
+local function rememberName(id, name)
+  if id and type(name) == "string" and name ~= "" then memNames[id] = name end
+end
+
+local function resolveItemName(id)
+  return (id and memNames[id]) or itemNameById(id)
+end
+
+local function encodeRecipes(list)
+  local parts = {}
+  for _, rec in ipairs(list) do
+    local ms = {}
+    for _, m in ipairs(rec.m) do ms[#ms + 1] = m[1] .. "x" .. m[2] end
+    if #ms > 0 then parts[#parts + 1] = rec.o .. ":" .. (rec.y or 1) .. ":" .. table.concat(ms, ",") end
+  end
+  return table.concat(parts, ";")
+end
+
+local function decodeRecipes(raw)
+  if type(raw) == "table" then return raw end
+  if type(raw) ~= "string" or raw == "" then return {} end
+  local out = {}
+  for entry in raw:gmatch("[^;]+") do
+    local o, y, mstr = entry:match("^(%d+):(%d+):(.+)$")
+    o, y = tonumber(o), tonumber(y)
+    if o and y and mstr then
+      local mats = {}
+      for mid, qty in mstr:gmatch("(%d+)x(%d+)") do
+        mats[#mats + 1] = { tonumber(mid), tonumber(qty) }
+      end
+      if #mats > 0 then out[#out + 1] = { o = o, y = y, m = mats } end
+    end
+  end
+  return out
+end
+
 local function recalcProfits(announce)
   if not me then return false end
-  local api = aucApi()
-  if not api then return false end
   local cache = me.recipes
-  if type(cache) ~= "table" then return false end
+  local listT = type(cache) == "table" and decodeRecipes(cache.T) or {}
+  local listE = type(cache) == "table" and decodeRecipes(cache.E) or {}
+  local tN, eN = #listT, #listE
+  local api = aucApi()
+  if not api then
+    noteProfitDiag(("T=%d E=%d auc=missing"):format(tN, eN))
+    return false
+  end
+  if tN + eN == 0 then
+    noteProfitDiag("T=0 E=0 (open Tailoring & Engineering once)")
+    return false
+  end
 
   local function aucPrice(id)
     local ok, p = pcall(api.GetAuctionPriceByItemID, "WarlockSixty", id)
@@ -339,51 +407,51 @@ local function recalcProfits(announce)
     return (ok and type(p) == "number" and p > 0) and p or nil
   end
 
-  local ranked = {}
-  for profCode, list in pairs(cache) do
-    if type(list) == "table" then
-      for _, rec in ipairs(list) do
-        if type(rec) == "table" and rec.o and type(rec.m) == "table" and #rec.m > 0 then
-          local sellUnit = aucPrice(rec.o)
-          if sellUnit then
-            local yield = math.max(1, tonumber(rec.y) or 1)
-            local revenue = math.floor(sellUnit * yield * 0.95) -- after 5% AH cut
-            local cost, okMats = 0, true
-            local ahNames, matLines, seen = {}, {}, {}
-            for _, mat in ipairs(rec.m) do
-              local mid, qty = tonumber(mat[1]), math.max(1, tonumber(mat[2]) or 1)
-              local ahP, vP = mid and aucPrice(mid) or nil, mid and vendPrice(mid) or nil
-              local unit = (ahP and vP) and math.min(ahP, vP) or (ahP or vP)
-              if not unit then okMats = false; break end
-              cost = cost + unit * qty
-              local mName = mat[3] or itemNameById(mid)
-              if mName and mName ~= "" then
-                matLines[#matLines + 1] = mName .. " x" .. qty
-                -- Only add AH-sourced components to the AH shopping list (skip purely vendor mats when cheaper at vendor).
-                if (not vP or (ahP and ahP <= vP)) and not seen[mName] then
-                  seen[mName] = true
-                  ahNames[#ahNames + 1] = mName
-                end
+  local ranked, sellHits, matMiss = {}, 0, 0
+  for _, pair in ipairs({ { "T", listT }, { "E", listE } }) do
+    local profCode, list = pair[1], pair[2]
+    for _, rec in ipairs(list) do
+      if type(rec) == "table" and rec.o and type(rec.m) == "table" and #rec.m > 0 and itemBindType(rec.o) ~= 1 then
+        local sellUnit = aucPrice(rec.o)
+        if sellUnit then
+          sellHits = sellHits + 1
+          local yield = math.max(1, tonumber(rec.y) or 1)
+          local revenue = math.floor(sellUnit * yield * 0.95) -- after 5% AH cut
+          local cost, okMats = 0, true
+          local ahNames, matLines, seen = {}, {}, {}
+          for _, mat in ipairs(rec.m) do
+            local mid, qty = tonumber(mat[1]), math.max(1, tonumber(mat[2]) or 1)
+            local ahP, vP = mid and aucPrice(mid) or nil, mid and vendPrice(mid) or nil
+            local unit = (ahP and vP) and math.min(ahP, vP) or (ahP or vP)
+            if not unit then okMats = false; matMiss = matMiss + 1; break end
+            cost = cost + unit * qty
+            local mName = mat[3] or resolveItemName(mid)
+            if mName and mName ~= "" then
+              matLines[#matLines + 1] = mName .. " x" .. qty
+              -- Only add AH-sourced components to the AH shopping list (skip purely vendor mats when cheaper at vendor).
+              if (not vP or (ahP and ahP <= vP)) and not seen[mName] then
+                seen[mName] = true
+                ahNames[#ahNames + 1] = mName
               end
             end
-            if okMats and revenue > cost then
-              if #ahNames == 0 then
-                for _, mat in ipairs(rec.m) do
-                  local mName = mat[3] or itemNameById(tonumber(mat[1]))
-                  if mName and mName ~= "" and not seen[mName] then seen[mName] = true; ahNames[#ahNames + 1] = mName end
-                end
+          end
+          if okMats and revenue > cost then
+            if #ahNames == 0 then
+              for _, mat in ipairs(rec.m) do
+                local mName = mat[3] or resolveItemName(tonumber(mat[1]))
+                if mName and mName ~= "" and not seen[mName] then seen[mName] = true; ahNames[#ahNames + 1] = mName end
               end
-              ranked[#ranked + 1] = {
-                itemId = rec.o,
-                name = rec.n or itemNameById(rec.o) or ("Item " .. rec.o),
-                prof = PROF_LABELS[profCode] or profCode,
-                profit = revenue - cost,
-                sell = sellUnit * yield,
-                cost = cost,
-                ah = ahNames,
-                mats = matLines,
-              }
             end
+            ranked[#ranked + 1] = {
+              itemId = rec.o,
+              name = rec.n or resolveItemName(rec.o) or ("Item " .. rec.o),
+              prof = PROF_LABELS[profCode] or profCode,
+              profit = revenue - cost,
+              sell = sellUnit * yield,
+              cost = cost,
+              ah = ahNames,
+              mats = matLines,
+            }
           end
         end
       end
@@ -404,6 +472,7 @@ local function recalcProfits(announce)
   end
   me.profits = top
   me.profitsAt = now()
+  noteProfitDiag(("T=%d E=%d sell=%d matMiss=%d prof=%d top=%d"):format(tN, eN, sellHits, matMiss, #ranked, #top))
   if announce and #top > 0 then
     say("Top craft profits updated: " .. table.concat(names, ", ") .. ".")
   end
@@ -412,14 +481,135 @@ local function recalcProfits(announce)
   return #top > 0
 end
 
-local function scanTradeSkillRecipes()
-  if not me or not GetTradeSkillLine or not GetNumTradeSkills or not GetTradeSkillInfo then return end
-  local okL, profName = pcall(GetTradeSkillLine)
-  if not okL or type(profName) ~= "string" then return end
-  local code = PROFIT_PROFS[profName]
-  if not code then return end
+local function isBasicReagentSlot(slot)
+  if type(slot) ~= "table" then return false end
+  if slot.required == false then return false end
+  if slot.reagentType ~= nil then
+    local basic = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
+    if basic ~= nil then
+      if slot.reagentType ~= basic then return false end
+    elseif slot.reagentType ~= 1 then
+      return false
+    end
+  end
+  return true
+end
+
+local function detectOpenProfCode()
+  if C_TradeSkillUI then
+    if C_TradeSkillUI.GetBaseProfessionInfo then
+      local ok, info = pcall(C_TradeSkillUI.GetBaseProfessionInfo)
+      if ok and type(info) == "table" then
+        local c = matchProfCode(info.professionName) or matchProfCode(info.parentProfessionName)
+        if c then return c, "C_TradeSkillUI" end
+      end
+    end
+    if C_TradeSkillUI.GetChildProfessionInfo then
+      local ok, info = pcall(C_TradeSkillUI.GetChildProfessionInfo)
+      if ok and type(info) == "table" then
+        local c = matchProfCode(info.parentProfessionName) or matchProfCode(info.professionName)
+        if c then return c, "C_TradeSkillUI" end
+      end
+    end
+    if C_TradeSkillUI.GetTradeSkillLine then
+      local ok, _, name = pcall(C_TradeSkillUI.GetTradeSkillLine)
+      if ok then
+        local c = matchProfCode(name)
+        if c then return c, "C_TradeSkillUI" end
+      end
+    end
+  end
+  if GetTradeSkillLine then
+    local ok, name = pcall(GetTradeSkillLine)
+    if ok then
+      local c = matchProfCode(name)
+      if c then return c, "Classic" end
+    end
+  end
+  return nil, nil
+end
+
+local function scanModernRecipes()
+  if not (C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs) then return nil end
+  local okIds, ids = pcall(C_TradeSkillUI.GetAllRecipeIDs)
+  if not okIds or type(ids) ~= "table" or #ids == 0 then return nil end
+
+  local list = {}
+  for _, rid in ipairs(ids) do
+    if #list >= MAX_CACHED_RECIPES then break end
+    local info
+    if C_TradeSkillUI.GetRecipeInfo then
+      local okI, r = pcall(C_TradeSkillUI.GetRecipeInfo, rid)
+      if okI and type(r) == "table" then info = r end
+    end
+    if not info or info.learned == true then
+      local outId, rName, yield, mats = nil, info and info.name or nil, 1, {}
+      if C_TradeSkillUI.GetRecipeSchematic then
+        local okS, schem = pcall(C_TradeSkillUI.GetRecipeSchematic, rid, false)
+        if okS and type(schem) == "table" then
+          outId = tonumber(schem.outputItemID) or nil
+          if type(schem.name) == "string" and schem.name ~= "" then rName = schem.name end
+          local lo = tonumber(schem.quantityMin) or 1
+          local hi = tonumber(schem.quantityMax) or lo
+          yield = math.max(1, math.floor((lo + hi) / 2))
+          if type(schem.reagentSlotSchematics) == "table" then
+            for _, slot in ipairs(schem.reagentSlotSchematics) do
+              if isBasicReagentSlot(slot) and type(slot.reagents) == "table" then
+                local mid
+                for _, rg in ipairs(slot.reagents) do
+                  if type(rg) == "table" and tonumber(rg.itemID) then mid = tonumber(rg.itemID); break end
+                end
+                local qty = tonumber(slot.quantityRequired) or 1
+                if mid and qty > 0 then
+                  local mn = itemNameById(mid)
+                  rememberName(mid, mn)
+                  mats[#mats + 1] = { mid, qty }
+                end
+              end
+            end
+          end
+        end
+      end
+      if not outId and C_TradeSkillUI.GetRecipeOutputItemData then
+        local okO, od = pcall(C_TradeSkillUI.GetRecipeOutputItemData, rid)
+        if okO and type(od) == "table" then
+          outId = tonumber(od.itemID) or itemIdFromLink(od.hyperlink)
+        end
+      end
+      if not outId and C_TradeSkillUI.GetRecipeItemLink then
+        local okLk, lk = pcall(C_TradeSkillUI.GetRecipeItemLink, rid)
+        if okLk then outId = itemIdFromLink(lk) end
+      end
+      if #mats == 0 and C_TradeSkillUI.GetRecipeNumReagents and C_TradeSkillUI.GetRecipeReagentInfo then
+        local okR, numR = pcall(C_TradeSkillUI.GetRecipeNumReagents, rid)
+        if okR and type(numR) == "number" and numR > 0 then
+          for r = 1, numR do
+            local okRI, mName, _, mQty = pcall(C_TradeSkillUI.GetRecipeReagentInfo, rid, r)
+            local mid
+            if C_TradeSkillUI.GetRecipeReagentItemLink then
+              local okRL, mLink = pcall(C_TradeSkillUI.GetRecipeReagentItemLink, rid, r)
+              if okRL then mid = itemIdFromLink(mLink) end
+            end
+            if okRI and mid and tonumber(mQty) and tonumber(mQty) > 0 then
+              rememberName(mid, mName)
+              mats[#mats + 1] = { mid, tonumber(mQty) }
+            end
+          end
+        end
+      end
+      if outId and #mats > 0 and itemBindType(outId) ~= 1 then
+        rememberName(outId, rName or itemNameById(outId))
+        list[#list + 1] = { o = outId, y = yield, m = mats }
+      end
+    end
+  end
+  return list
+end
+
+local function scanClassicRecipes()
+  if not (GetNumTradeSkills and GetTradeSkillInfo) then return nil end
   local okN, n = pcall(GetNumTradeSkills)
-  if not okN or type(n) ~= "number" or n <= 0 then return end
+  if not okN or type(n) ~= "number" or n <= 0 then return nil end
 
   local list = {}
   for i = 1, n do
@@ -445,20 +635,45 @@ local function scanTradeSkillRecipes()
             local okRL, mLink = pcall(GetTradeSkillReagentItemLink, i, r)
             local mid = okRL and itemIdFromLink(mLink) or nil
             if okRI and mid and tonumber(mQty) and tonumber(mQty) > 0 then
-              mats[#mats + 1] = { mid, tonumber(mQty), type(mName) == "string" and mName or nil }
+              rememberName(mid, mName)
+              mats[#mats + 1] = { mid, tonumber(mQty) }
             end
           end
         end
         if #mats > 0 then
-          list[#list + 1] = { o = outId, n = rName, y = yield, m = mats }
+          rememberName(outId, rName)
+          list[#list + 1] = { o = outId, y = yield, m = mats }
         end
       end
     end
   end
-  if #list > 0 then
+  return list
+end
+
+local function scanTradeSkillRecipes()
+  if not me then return end
+  local code = detectOpenProfCode()
+  if not code then return end
+  local list = scanModernRecipes()
+  if not list or #list == 0 then list = scanClassicRecipes() end
+  if list and #list > 0 then
     me.recipes = me.recipes or {}
-    me.recipes[code] = list
+    me.recipes[code] = encodeRecipes(list)
     recalcProfits(false)
+  end
+end
+
+local scanPending = false
+local function onTradeSkillEvent()
+  checkMooncloth()
+  scanTradeSkillRecipes()
+  if not scanPending and C_Timer and C_Timer.After then
+    scanPending = true
+    C_Timer.After(0.2, function()
+      scanPending = false
+      pcall(checkMooncloth)
+      pcall(scanTradeSkillRecipes)
+    end)
   end
 end
 
@@ -687,8 +902,11 @@ handlers.PLAYERBANKSLOTS_CHANGED = function() checkOwned(true) end
 handlers.SPELLS_CHANGED = function() checkOwned(false) end
 handlers.UPDATE_FACTION = checkReps
 handlers.SKILL_LINES_CHANGED = function() checkProfs(); checkMooncloth() end
-handlers.TRADE_SKILL_SHOW = function() checkMooncloth(); scanTradeSkillRecipes() end
-handlers.TRADE_SKILL_UPDATE = function() checkMooncloth(); scanTradeSkillRecipes() end
+handlers.TRADE_SKILL_SHOW = onTradeSkillEvent
+handlers.TRADE_SKILL_UPDATE = onTradeSkillEvent
+handlers.TRADE_SKILL_DATA_SOURCE_READY = onTradeSkillEvent
+handlers.TRADE_SKILL_DATA_SOURCE_CHANGED = onTradeSkillEvent
+handlers.TRADE_SKILL_LIST_UPDATE = onTradeSkillEvent
 handlers.SPELL_UPDATE_COOLDOWN = checkMooncloth
 handlers.QUEST_LOG_UPDATE = function() checkWeeklyQuests(false) end
 
@@ -845,8 +1063,10 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
     return
   end
   if msg == "profit" or msg == "profits" then
+    scanTradeSkillRecipes()
     if not recalcProfits(true) then
-      say("No profitable Tailoring/Engineering crafts found yet. Open Tailoring & Engineering once, then run an Auctionator full scan.")
+      local diag = WarlockSixtyDB and WarlockSixtyDB.diag and WarlockSixtyDB.diag.profit or "no data"
+      say("No profitable Tailoring/Engineering crafts found yet (" .. diag .. "). Open Tailoring & Engineering once, then run an Auctionator full scan.")
     end
     return
   end
