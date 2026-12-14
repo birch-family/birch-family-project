@@ -1,0 +1,63 @@
+name: deck-firefox
+
+# Walks the Steam Deck journeys (Game Checks -> Hub, Hub -> Open Roadster, Open Roadster -> Hub) in
+# the same Flathub Firefox the Deck uses, launched with the Steam shortcut's exact flags in kiosk
+# mode, by click and with a virtual controller. Fails on a crash, a hang or a link that can't be
+# reached. See tools/deck-harness/README.md.
+on:
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'hub.js'
+      - 'style.css'
+      - 'thumbs/**'
+      - 'shared/**'
+      - 'game-checks/**'
+      - 'open-roadster/**'
+      - 'tools/deck-harness/**'
+      - '.github/workflows/deck-firefox.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'hub.js'
+      - 'style.css'
+      - 'thumbs/**'
+      - 'shared/**'
+      - 'game-checks/**'
+      - 'open-roadster/**'
+      - 'tools/deck-harness/**'
+      - '.github/workflows/deck-firefox.yml'
+
+concurrency:
+  group: deck-firefox-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  deck-firefox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      # Ubuntu 24.04 blocks unprivileged user namespaces by default; Flatpak's sandbox (and
+      # Firefox's own, as on SteamOS) needs them. This only changes the throwaway CI machine.
+      - name: Allow user namespaces for Flatpak
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Install Flathub Firefox, Xvfb, geckodriver and the virtual controller
+        run: bash tools/deck-harness/setup.sh
+
+      - name: Walk the Deck journeys
+        run: bash tools/deck-harness/run-all.sh
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deck-firefox-harness
+          path: tools/deck-harness/.out/
+          if-no-files-found: ignore

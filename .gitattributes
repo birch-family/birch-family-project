@@ -1,0 +1,3 @@
+# Scripts run under Linux (CI, WSL) even from a Windows checkout
+tools/deck-harness/*.sh text eol=lf
+tools/deck-harness/*.py text eol=lf
