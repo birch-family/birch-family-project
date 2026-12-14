@@ -31,6 +31,9 @@ local RAID_IDS = { barrow = true, hyjal = true, onyraid = true }
 local MOONCLOTH_HEADSUP = 4 * 3600 -- pop up with a heads-up badge within 4 hours of ready
 
 local win, scroll, content, summary, foot, hideDone
+local profitBar, profitBarTitle, profitTrackerBtn, profitEmpty, undercutStrip, undercutText
+local chartWin, chartSummary, chartTotals, chartEmpty, chartZero, chartMaxLbl, chartZeroLbl, chartMinLbl
+local chartCols = {}
 local heads, groups, rows = {}, {}, {}
 local items = {}
 
@@ -130,27 +133,29 @@ local function loadItems()
   end
   table.sort(mine, function(a, b) return a.a < b.a end)
   for _, i in ipairs(mine) do items[#items + 1] = i end
-  -- Dynamic top-5 most profitable Tailoring / Engineering crafts (from Auctionator scan) on Daily tab.
+  -- Dynamic profitable Tailoring / Engineering crafts (from Auctionator full scan) on Daily tab:
+  -- up to 5 unchecked crafts plus any manually checked crafts from today.
   local live = ns.live and ns.live() or nil
   local profits = live and type(live.profits) == "table" and live.profits or nil
   if profits then
     local fmt = ns.fmtCopper or function(c) return tostring(c) .. "c" end
-    for idx = 1, math.min(5, #profits) do
+    for idx = 1, math.min(20, #profits) do
       local p = profits[idx]
       if type(p) == "table" and type(p.name) == "string" and p.name ~= "" then
         local ah = listOf(p.ah)
         local mats = listOf(p.mats)
-        local id = p.id or ("profit-" .. idx)
+        local id = p.id or (p.itemId and ("profit-" .. tostring(p.itemId))) or ("profit-" .. idx)
         local demand = type(p.demand) == "string" and p.demand ~= "" and (" · " .. p.demand) or ""
         items[#items + 1] = {
           id = id,
+          itemId = tonumber(p.itemId) or nil,
           s = "daily",
           profitItem = true,
           t = ("Craft: %s (+%s)"):format(p.name, fmt(p.profit)),
           n = ("%s%s · Sell %s · Mats %s%s"):format(
             p.prof or "Craft", demand, fmt(p.sell), fmt(p.cost),
             mats and (" · " .. table.concat(mats, ", ")) or ""),
-          profitDetail = ("|cff7ee35f+%s profit|r%s  |cffaaaaaa(%s · Mats: %s)|r"):format(
+          profitDetail = ("|cff7ee35f+%s est|r%s  |cffaaaaaa(%s · Mats: %s)|r"):format(
             fmt(p.profit), demand ~= "" and ("  |cff9dd9ff" .. p.demand .. "|r") or "",
             p.prof or "Craft", mats and table.concat(mats, ", ") or "?"),
           ah = ah,
@@ -181,6 +186,7 @@ local function tooltip(owner, title, lines)
 end
 
 local refresh
+local toggleProfitChart, refreshProfitChart
 
 local function makeHead(sec)
   local hw = sec.id == "once" and CW or COL_W
@@ -245,7 +251,21 @@ local function makeRow(item)
     local it = r.item or item
     local lines = { it.n }
     if it.mine then lines[#lines + 1] = "Added on the checklist page." end
-    if it.profitItem then lines[#lines + 1] = "|cff7ee35fAuto-picked from your latest Auctionator scan.|r" end
+    if it.profitItem then
+      lines[#lines + 1] = "|cff7ee35fAuto-picked from your latest Auctionator Full Scan.|r"
+      if it.itemId and ns.itemAhMetrics then
+        local fmt = ns.fmtCopper or function(c) return tostring(c) .. "c" end
+        local m = ns.itemAhMetrics(it.itemId, nowS())
+        local pSign = m.profit > 0 and "+" or ""
+        lines[#lines + 1] = ("|cff9dd9ffMy AH today:|r %d active · %d sold · Made %s · Est. cost %s · Profit %s%s"):format(
+          m.active, m.sold, fmt(m.rev), fmt(m.cost), pSign, fmt(m.profit))
+        if m.undercutBy and m.undercutBy > 0 then
+          local uShort = ns.formatUndercutShort and ns.formatUndercutShort(m.undercutQty, m.undercutBy) or ("-" .. fmt(m.undercutBy))
+          local lowP = math.max(0, (m.myPrice or 0) - m.undercutBy)
+          lines[#lines + 1] = ("|cffff9933Undercut:|r %s (Yours %s · Lowest %s)"):format(uShort, fmt(m.myPrice or 0), fmt(lowP))
+        end
+      end
+    end
     if it.v then lines[#lines + 1] = "|cffe6c34dNot yet confirmed for Forever.|r" end
     if it.h then lines[#lines + 1] = "|cff9d9dffA suggested habit, not a game daily.|r" end
     if it.ev then lines[#lines + 1] = "|cff7ee35fTicks itself from the game.|r" end
@@ -271,8 +291,12 @@ local function build()
     local ux, uy = UIParent:GetCenter()
     opt().clPos = { math.floor(x - ux), math.floor(y - uy) }
   end)
-  -- Not in UISpecialFrames (avoids Blizzard panel-manager taint); Esc and Steam Deck B (PAD2) close it directly.
-  if ns.makeClosable then ns.makeClosable(win) end
+  -- Not in UISpecialFrames (avoids Blizzard panel-manager taint); Esc and Steam Deck B (PAD2) close chart first, then checklist.
+  if ns.makeClosable then
+    ns.makeClosable(win, function()
+      if chartWin and chartWin:IsShown() then chartWin:Hide() else win:Hide() end
+    end)
+  end
   local bg = win:CreateTexture(nil, "BACKGROUND")
   bg:SetAllPoints()
   bg:SetColorTexture(0.06, 0.04, 0.10, 0.95)
@@ -328,6 +352,53 @@ local function build()
   groups.mine = fs(content, "GameFontNormalSmall", COL_W)
   groups.mine:SetText("My tasks")
   groups.mine:SetTextColor(unpack(COLORS.group))
+
+  profitBar = CreateFrame("Frame", nil, content)
+  profitBar:SetSize(COL_W, 24)
+  profitBarTitle = fs(profitBar, "GameFontNormalSmall", COL_W - 104)
+  profitBarTitle:SetPoint("LEFT", 0, 0)
+  profitBarTitle:SetText("AH Craft Profits")
+  profitBarTitle:SetTextColor(unpack(COLORS.group))
+  profitTrackerBtn = CreateFrame("Button", "JBProfitTrackerButton", profitBar, "UIPanelButtonTemplate")
+  profitTrackerBtn:SetSize(98, 20)
+  profitTrackerBtn:SetPoint("RIGHT", 0, 0)
+  profitTrackerBtn:SetText("Profit tracker")
+  profitTrackerBtn:SetScript("OnClick", function() toggleProfitChart() end)
+  profitTrackerBtn:SetScript("OnEnter", function(self)
+    tooltip(self, "Daily AH Profit Tracker", {
+      "Opens a daily bar chart tracking how much gold you spent, made, and profited each day.",
+      "Updated automatically from AH purchases, deposits, crafting vendor mats, and AH sales.",
+    })
+  end)
+  profitTrackerBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  profitEmpty = fs(content, "GameFontDisableSmall", COL_W)
+  profitEmpty:SetText("Run an Auctionator Full Scan to populate top 5 crafts.")
+  profitEmpty:Hide()
+
+  undercutStrip = CreateFrame("Frame", nil, content)
+  undercutStrip:SetWidth(COL_W)
+  undercutStrip:EnableMouse(true)
+  local uBg = undercutStrip:CreateTexture(nil, "BACKGROUND")
+  uBg:SetAllPoints()
+  uBg:SetColorTexture(0.32, 0.16, 0.04, 0.55)
+  undercutText = fs(undercutStrip, "GameFontHighlightSmall", COL_W - 12)
+  undercutText:SetPoint("TOPLEFT", 6, -4)
+  undercutStrip:SetScript("OnEnter", function(self)
+    local list = ns.undercutItems and ns.undercutItems() or {}
+    if #list == 0 then return end
+    local fmt = ns.fmtCopper or function(c) return tostring(c) .. "c" end
+    local lines = {}
+    for _, u in ipairs(list) do
+      local uShort = ns.formatUndercutShort and ns.formatUndercutShort(u.undercutQty, u.undercutBy) or ("-" .. fmt(u.undercutBy))
+      local lowP = math.max(0, (u.myPrice or 0) - u.undercutBy)
+      lines[#lines + 1] = ("|cffff9933%s|r (%d active): %s  |cffaaaaaa[Yours %s · Low %s]|r"):format(
+        u.name, u.active, uShort, fmt(u.myPrice or 0), fmt(lowP))
+    end
+    tooltip(self, "Undercut Active Auctions (Latest Full Scan)", lines)
+  end)
+  undercutStrip:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  undercutStrip:Hide()
+
   for _, i in ipairs(items) do rows[i.id] = makeRow(i) end
 
   -- Once a minute while open: reset countdowns, and a day or week rolling over.
@@ -342,9 +413,33 @@ local function build()
 end
 
 -- ---------- drawing ----------
+local function formatProfitMetric(m)
+  local fmt = ns.fmtCopper or function(c) return tostring(c) .. "c" end
+  local pColor, pText
+  if m.profit > 0 then
+    pColor, pText = "|cff7ee35f", "+" .. fmt(m.profit)
+  elseif m.profit < 0 then
+    pColor, pText = "|cffff6060", fmt(m.profit)
+  else
+    pColor, pText = "|cffaaaaaa", "0g"
+  end
+  local actColor = m.active > 0 and "|cff6cc4ff" or "|cffaaaaaa"
+  local soldColor = m.sold > 0 and "|cffffffff" or "|cffaaaaaa"
+  local line = ("My AH: %s%d active|r · %s%d sold|r · Profit %s%s|r"):format(
+    actColor, m.active, soldColor, m.sold, pColor, pText)
+  if m.undercutBy and m.undercutBy > 0 then
+    local uShort = ns.formatUndercutShort and ns.formatUndercutShort(m.undercutQty, m.undercutBy) or ("-" .. fmt(m.undercutBy))
+    line = line .. " · |cffff9933Undercut: " .. uShort .. "|r"
+  end
+  return line
+end
+
 local function liveDetail(item, done, t)
   local live = ns.live and ns.live() or nil
-  if item.profitDetail then return item.profitDetail end
+  if item.profitDetail then
+    local m = (item.itemId and ns.itemAhMetrics) and ns.itemAhMetrics(item.itemId, t) or { active = 0, sold = 0, rev = 0, cost = 0, profit = 0 }
+    return item.profitDetail .. "\n" .. formatProfitMetric(m)
+  end
   -- Reputation standing & X/Y progress
   if live and live.reps and live.reps[item.id] then
     local rep = live.reps[item.id]
@@ -414,7 +509,12 @@ local function rowText(r, item, done, t)
   local mc = item.id == "mooncloth" and moonclothInfo(t) or nil
   local mcTag = (mc and mc.status == "soon" and " |cffe6c34d<4h|r")
     or (mc and mc.status == "ready" and " |cff7ee35fREADY|r") or ""
-  local tags = (item.v and TAG.v or "") .. (item.h and TAG.h or "") .. (R.autoAt(item, ev, t) > 0 and TAG.g or "") .. mcTag
+  local ucTag = ""
+  if item.profitItem and item.itemId and ns.itemAhMetrics then
+    local m = ns.itemAhMetrics(item.itemId, t)
+    if m.undercutBy and m.undercutBy > 0 then ucTag = " |cffff9933!UNDERCUT|r" end
+  end
+  local tags = (item.v and TAG.v or "") .. (item.h and TAG.h or "") .. (R.autoAt(item, ev, t) > 0 and TAG.g or "") .. mcTag .. ucTag
   -- Nothing left to buy once it's done, so the AH list button goes and the text takes its room.
   local textW = COL_W - 26
   if r.ah then
@@ -460,15 +560,37 @@ function refresh()
   end
   for _, r in pairs(rows) do r:Hide() end
   for _, g in pairs(groups) do g:Hide() end
+  if profitBar then profitBar:Hide() end
+  if profitEmpty then profitEmpty:Hide() end
+  if undercutStrip then undercutStrip:Hide() end
+
+  local function renderRow(e, x, y)
+    local r = rows[e.i.id]
+    if not r then
+      r = makeRow(e.i)
+      rows[e.i.id] = r
+    end
+    rowText(r, e.i, e.d, t)
+    local height = math.max(22, r.title:GetStringHeight() + 6 + (r.detail:IsShown() and (r.detail:GetStringHeight() + 2) or 0))
+    r:SetHeight(height)
+    placeAt(r, x, y)
+    return y + height + 2
+  end
 
   local function renderSimpleSec(secId, col)
     local x, y = COL_X[col], 0
-    local list, done = {}, 0
+    local list, regular, profitOpen, profitDone, done = {}, {}, {}, {}, 0
     for _, i in ipairs(items) do
       if i.s == secId then
         local d = isDone(i, t)
-        list[#list + 1] = { i = i, d = d }
+        local entry = { i = i, d = d }
+        list[#list + 1] = entry
         if d then done = done + 1 end
+        if secId == "daily" and i.profitItem then
+          if d then profitDone[#profitDone + 1] = entry else profitOpen[#profitOpen + 1] = entry end
+        else
+          regular[#regular + 1] = entry
+        end
       end
     end
     counts[secId] = done .. "/" .. #list
@@ -481,14 +603,38 @@ function refresh()
       y = y + 26
     end
     if not closed[secId] then
-      for _, e in ipairs(list) do
-        if not (hide and e.d) then
-          local r = rows[e.i.id]
-          rowText(r, e.i, e.d, t)
-          local height = math.max(22, r.title:GetStringHeight() + 6 + (r.detail:IsShown() and (r.detail:GetStringHeight() + 2) or 0))
-          r:SetHeight(height)
-          placeAt(r, x, y)
-          y = y + height + 2
+      for _, e in ipairs(regular) do
+        if not (hide and e.d) then y = renderRow(e, x, y) end
+      end
+      if secId == "daily" and profitBar then
+        y = y + 6
+        local pTotal = #profitOpen + #profitDone
+        profitBarTitle:SetText(pTotal > 0 and ("AH Craft Profits (%d open · %d done)"):format(#profitOpen, #profitDone) or "AH Craft Profits")
+        placeAt(profitBar, x, y)
+        y = y + 26
+        local uList = ns.undercutItems and ns.undercutItems() or {}
+        if undercutStrip and #uList > 0 then
+          local parts = {}
+          for idx = 1, math.min(4, #uList) do
+            local u = uList[idx]
+            local uShort = ns.formatUndercutShort and ns.formatUndercutShort(u.undercutQty, u.undercutBy) or ""
+            parts[#parts + 1] = u.name .. " " .. uShort
+          end
+          if #uList > 4 then parts[#parts + 1] = ("+%d more"):format(#uList - 4) end
+          undercutText:SetText(("|cffff9933Undercut (%d):|r %s"):format(#uList, table.concat(parts, " · ")))
+          local uh = math.max(20, undercutText:GetStringHeight() + 8)
+          undercutStrip:SetHeight(uh)
+          placeAt(undercutStrip, x, y)
+          y = y + uh + 4
+        end
+        if pTotal == 0 then
+          placeAt(profitEmpty, x, y)
+          y = y + 18
+        else
+          for _, e in ipairs(profitOpen) do y = renderRow(e, x, y) end
+          if not hide then
+            for _, e in ipairs(profitDone) do y = renderRow(e, x, y) end
+          end
         end
       end
       y = y + 4
@@ -556,6 +702,264 @@ function refresh()
     (UnitName and UnitName("player")) or "?", counts.daily or "-", counts.weekly or "-", counts.once or "-"))
 end
 
+-- ---------- Daily Profit Tracker chart window ----------
+local CW_CHART, CH_CHART = 580, 410
+local PLOT_X, PLOT_Y, PLOT_W, PLOT_H = 66, 108, 492, 200
+local MAX_CHART_DAYS = 14
+
+local function shortDayLabel(dayKey, today)
+  if dayKey == today then return "Today" end
+  local m, d = tostring(dayKey):match("^%d%d%d%d%-(%d%d)%-(%d%d)$")
+  if m and d then return tonumber(m) .. "/" .. tonumber(d) end
+  return tostring(dayKey):sub(-5)
+end
+
+local function sortedAhDays()
+  local raw = ns.ahDays and ns.ahDays() or {}
+  local keys = {}
+  for k, v in pairs(raw) do
+    if type(v) == "table" then keys[#keys + 1] = tostring(k) end
+  end
+  table.sort(keys)
+  local out = {}
+  local startIdx = math.max(1, #keys - MAX_CHART_DAYS + 1)
+  for i = startIdx, #keys do
+    local k = keys[i]
+    local v = raw[k]
+    local s, m, n = tonumber(v.s) or 0, tonumber(v.m) or 0, tonumber(v.n) or 0
+    out[#out + 1] = { day = k, spent = s, made = m, profit = m - s, sold = n }
+  end
+  return out
+end
+
+local function buildProfitChart()
+  chartWin = CreateFrame("Frame", "JBProfitTracker", UIParent)
+  chartWin:SetSize(CW_CHART, CH_CHART)
+  chartWin:SetFrameStrata("DIALOG")
+  chartWin:SetFrameLevel(20)
+  chartWin:SetClampedToScreen(true)
+  chartWin:EnableMouse(true)
+  chartWin:SetMovable(true)
+  chartWin:RegisterForDrag("LeftButton")
+  chartWin:SetScript("OnDragStart", function(self) self:StartMoving() end)
+  chartWin:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+  if ns.makeClosable then ns.makeClosable(chartWin) end
+
+  local bg = chartWin:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetColorTexture(0.06, 0.04, 0.10, 0.96)
+  local edge = chartWin:CreateTexture(nil, "BORDER")
+  edge:SetPoint("TOPLEFT")
+  edge:SetPoint("TOPRIGHT")
+  edge:SetHeight(3)
+  edge:SetColorTexture(0.53, 0.53, 0.93, 1)
+  local close = CreateFrame("Button", nil, chartWin, "UIPanelCloseButton")
+  close:SetPoint("TOPRIGHT", 2, 2)
+
+  local title = fs(chartWin, "GameFontNormalLarge")
+  title:SetPoint("TOPLEFT", 14, -12)
+  title:SetText("|cff8788eeJB|r Daily AH Profit Tracker")
+
+  chartSummary = fs(chartWin, "GameFontHighlightSmall", CW_CHART - 28)
+  chartSummary:SetPoint("TOPLEFT", 14, -38)
+  chartTotals = fs(chartWin, "GameFontHighlightSmall", CW_CHART - 28)
+  chartTotals:SetPoint("TOPLEFT", 14, -56)
+
+  -- Plot area backdrop
+  local plotBg = chartWin:CreateTexture(nil, "ARTWORK")
+  plotBg:SetPoint("TOPLEFT", PLOT_X, -PLOT_Y)
+  plotBg:SetSize(PLOT_W, PLOT_H)
+  plotBg:SetColorTexture(0.11, 0.08, 0.18, 0.92)
+
+  chartZero = chartWin:CreateTexture(nil, "OVERLAY")
+  chartZero:SetHeight(1)
+  chartZero:SetColorTexture(0.55, 0.50, 0.72, 0.85)
+
+  chartMaxLbl = fs(chartWin, "GameFontDisableSmall", 56)
+  chartMaxLbl:SetJustifyH("RIGHT")
+  chartMaxLbl:SetPoint("TOPRIGHT", chartWin, "TOPLEFT", PLOT_X - 6, -PLOT_Y)
+  chartZeroLbl = fs(chartWin, "GameFontDisableSmall", 56)
+  chartZeroLbl:SetJustifyH("RIGHT")
+  chartMinLbl = fs(chartWin, "GameFontDisableSmall", 56)
+  chartMinLbl:SetJustifyH("RIGHT")
+  chartMinLbl:SetPoint("BOTTOMRIGHT", chartWin, "TOPLEFT", PLOT_X - 6, -(PLOT_Y + PLOT_H))
+
+  chartEmpty = fs(chartWin, "GameFontDisableSmall", PLOT_W - 40)
+  chartEmpty:SetJustifyH("CENTER")
+  chartEmpty:SetPoint("CENTER", plotBg, "CENTER", 0, 0)
+  chartEmpty:SetText("No AH activity tracked yet.\nBuy mats, post auctions, or loot AH sales to start charting daily profit.")
+
+  for i = 1, MAX_CHART_DAYS do
+    local col = CreateFrame("Frame", nil, chartWin)
+    col:EnableMouse(true)
+    col.hl = col:CreateTexture(nil, "BACKGROUND")
+    col.hl:SetAllPoints()
+    col.hl:SetColorTexture(1, 1, 1, 0.08)
+    col.hl:Hide()
+    col.barSpent = col:CreateTexture(nil, "ARTWORK")
+    col.barSpent:SetColorTexture(0.90, 0.36, 0.34, 0.92)
+    col.barMade = col:CreateTexture(nil, "ARTWORK")
+    col.barMade:SetColorTexture(0.36, 0.72, 1.00, 0.92)
+    col.barProfit = col:CreateTexture(nil, "ARTWORK")
+    col.barProfit:SetColorTexture(0.49, 0.89, 0.37, 0.95)
+    col.label = fs(col, "GameFontDisableSmall")
+    col.label:SetJustifyH("CENTER")
+    col:SetScript("OnEnter", function(self)
+      self.hl:Show()
+      local d = self.dayData
+      if not d then return end
+      local fmt = ns.fmtCopper or function(c) return tostring(c) .. "c" end
+      local pSign = d.profit > 0 and "+" or ""
+      local pCol = d.profit >= 0 and "|cff7ee35f" or "|cffff6060"
+      tooltip(self, d.day, {
+        "|cffe65c57Spent:|r " .. fmt(d.spent),
+        "|cff5cb8ffMade:|r " .. fmt(d.made),
+        pCol .. "Net Profit:|r " .. pSign .. fmt(d.profit),
+        "Auctions sold: " .. tostring(d.sold),
+      })
+    end)
+    col:SetScript("OnLeave", function(self)
+      self.hl:Hide()
+      GameTooltip:Hide()
+    end)
+    col:Hide()
+    chartCols[i] = col
+  end
+
+  -- Legend & explanatory footer
+  local function swatch(x, r, g, b, label)
+    local t = chartWin:CreateTexture(nil, "ARTWORK")
+    t:SetSize(10, 10)
+    t:SetPoint("TOPLEFT", x, -(PLOT_Y + PLOT_H + 30))
+    t:SetColorTexture(r, g, b, 1)
+    local l = fs(chartWin, "GameFontHighlightSmall")
+    l:SetPoint("LEFT", t, "RIGHT", 5, 0)
+    l:SetText(label)
+  end
+  swatch(PLOT_X, 0.90, 0.36, 0.34, "Spent (AH + craft mats)")
+  swatch(PLOT_X + 160, 0.36, 0.72, 1.00, "Made (AH sales)")
+  swatch(PLOT_X + 292, 0.49, 0.89, 0.37, "Net Profit (+/-)")
+
+  local note = fs(chartWin, "GameFontDisableSmall", CW_CHART - 28)
+  note:SetPoint("BOTTOMLEFT", 14, 14)
+  note:SetText("Hover any day bar for exact gold breakdown. Syncs to Game Checks web app on /reload.")
+
+  chartWin:SetPoint("CENTER", UIParent, "CENTER", 20, 20)
+  chartWin:Hide()
+end
+
+function refreshProfitChart()
+  if not chartWin or not chartWin:IsShown() then return end
+  local fmt = ns.fmtCopper or function(c) return tostring(c) .. "c" end
+  local today = ns.todayKey and ns.todayKey(nowS()) or ""
+  local days = sortedAhDays()
+
+  local todayData = { spent = 0, made = 0, profit = 0, sold = 0 }
+  local totSpent, totMade, totSold = 0, 0, 0
+  local maxPos, maxNeg = 0, 0
+  for _, d in ipairs(days) do
+    totSpent = totSpent + d.spent
+    totMade = totMade + d.made
+    totSold = totSold + d.sold
+    if d.day == today then todayData = d end
+    if d.spent > maxPos then maxPos = d.spent end
+    if d.made > maxPos then maxPos = d.made end
+    if d.profit > maxPos then maxPos = d.profit end
+    if d.profit < 0 and (-d.profit) > maxNeg then maxNeg = -d.profit end
+  end
+  local totProfit = totMade - totSpent
+  local function signedProfit(c)
+    if c > 0 then return "|cff7ee35f+" .. fmt(c) .. "|r" end
+    if c < 0 then return "|cffff6060" .. fmt(c) .. "|r" end
+    return "|cffaaaaaa0g|r"
+  end
+
+  chartSummary:SetText(("Today (%s):  |cffe65c57Spent %s|r  ·  |cff5cb8ffMade %s|r  ·  Profit %s  (%d sold)"):format(
+    today ~= "" and today or "today", fmt(todayData.spent), fmt(todayData.made), signedProfit(todayData.profit), todayData.sold))
+  chartTotals:SetText(("Tracked (%dd):  |cffe65c57Spent %s|r  ·  |cff5cb8ffMade %s|r  ·  Profit %s  (%d sold)"):format(
+    #days, fmt(totSpent), fmt(totMade), signedProfit(totProfit), totSold))
+
+  for i = 1, MAX_CHART_DAYS do chartCols[i]:Hide() end
+  if #days == 0 or (maxPos == 0 and maxNeg == 0) then
+    chartEmpty:Show()
+    chartZero:Hide()
+    chartMaxLbl:SetText("")
+    chartZeroLbl:SetText("")
+    chartMinLbl:SetText("")
+    return
+  end
+  chartEmpty:Hide()
+
+  local padTop, padBot = 10, 10
+  local usableH = PLOT_H - padTop - padBot
+  local span = math.max(10000, maxPos + maxNeg)
+  local posH = maxNeg > 0 and math.max(24, math.floor(usableH * (maxPos / span))) or usableH
+  local negH = usableH - posH
+  local zeroFromTop = PLOT_Y + padTop + posH
+
+  chartZero:ClearAllPoints()
+  chartZero:SetPoint("TOPLEFT", chartWin, "TOPLEFT", PLOT_X, -zeroFromTop)
+  chartZero:SetWidth(PLOT_W)
+  chartZero:Show()
+
+  chartMaxLbl:SetText(fmt(maxPos))
+  chartZeroLbl:ClearAllPoints()
+  chartZeroLbl:SetPoint("RIGHT", chartWin, "TOPLEFT", PLOT_X - 6, -zeroFromTop)
+  chartZeroLbl:SetText("0g")
+  chartMinLbl:SetText(maxNeg > 0 and ("-" .. fmt(maxNeg)) or "")
+
+  local n = #days
+  local slotW = math.floor(PLOT_W / math.max(1, n))
+  local barW = math.max(4, math.min(14, math.floor((slotW - 10) / 3)))
+  local groupW = barW * 3 + 4
+
+  for i, d in ipairs(days) do
+    local col = chartCols[i]
+    col.dayData = d
+    col:ClearAllPoints()
+    col:SetSize(slotW, PLOT_H)
+    col:SetPoint("TOPLEFT", chartWin, "TOPLEFT", PLOT_X + (i - 1) * slotW, -PLOT_Y)
+    local leftOff = math.floor((slotW - groupW) / 2)
+    local zeroInCol = padTop + posH
+
+    local function placeBar(tex, xOff, val, isProfit)
+      if val == 0 then tex:Hide(); return end
+      local h
+      if val > 0 then
+        h = math.max(2, math.floor((val / math.max(1, maxPos)) * posH + 0.5))
+        tex:ClearAllPoints()
+        tex:SetSize(barW, h)
+        tex:SetPoint("TOPLEFT", col, "TOPLEFT", xOff, -(zeroInCol - h))
+        if isProfit then tex:SetColorTexture(0.49, 0.89, 0.37, 0.95) end
+      else
+        h = math.max(2, math.floor(((-val) / math.max(1, maxNeg)) * math.max(1, negH) + 0.5))
+        tex:ClearAllPoints()
+        tex:SetSize(barW, h)
+        tex:SetPoint("TOPLEFT", col, "TOPLEFT", xOff, -zeroInCol)
+        if isProfit then tex:SetColorTexture(0.95, 0.28, 0.28, 0.95) end
+      end
+      tex:Show()
+    end
+
+    placeBar(col.barSpent, leftOff, d.spent, false)
+    placeBar(col.barMade, leftOff + barW + 2, d.made, false)
+    placeBar(col.barProfit, leftOff + (barW + 2) * 2, d.profit, true)
+
+    col.label:ClearAllPoints()
+    col.label:SetWidth(slotW)
+    col.label:SetPoint("TOP", col, "BOTTOM", 0, -4)
+    col.label:SetText(shortDayLabel(d.day, today))
+    col:Show()
+  end
+end
+
+function toggleProfitChart()
+  if not chartWin then buildProfitChart() end
+  if chartWin:IsShown() then chartWin:Hide(); return end
+  chartWin:Show()
+  refreshProfitChart()
+end
+
 -- ---------- opening ----------
 local function toggle()
   if not win then build() end
@@ -572,8 +976,11 @@ local function toggle()
   refresh()
 end
 
--- A game record (a writ, a kill) redraws the window if it's open.
-ns.changed = function() if win and win:IsShown() then refresh() end end
+-- A game record (a writ, a kill, an AH sale/spend) redraws any open window.
+ns.changed = function()
+  if win and win:IsShown() then refresh() end
+  if chartWin and chartWin:IsShown() then refreshProfitChart() end
+end
 
 -- The key binding (Bindings.xml) calls this.
 function JBChecklist_Toggle() toggle() end
@@ -598,6 +1005,8 @@ local function reloadItems()
 end
 
 ns.checklist = { toggle = toggle, refresh = refresh, reload = reloadItems, isDone = isDone, recFor = recFor,
+  toggleProfitChart = toggleProfitChart,
   allItems = function() loadItems(); return items end,
   -- for tools/addon-sim.lua
-  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot } end }
+  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText } end,
+  chartUi = function() return { win = chartWin, summary = chartSummary, totals = chartTotals, cols = chartCols, empty = chartEmpty } end }

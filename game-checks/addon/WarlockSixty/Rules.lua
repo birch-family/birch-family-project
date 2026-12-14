@@ -24,6 +24,22 @@ end
 function R.nextDaily(t) return R.lastDaily(t) + DAY end
 function R.nextWeekly(t) return R.lastWeekly(t) + 7 * DAY end
 
+-- YYYY-MM-DD key for the WoW server day (starting at 15:00 UTC daily reset). Pure integer math
+-- so it works identically in WoW Lua (no os.date) and standalone Lua 5.1.
+function R.dailyKey(t)
+  local z = math.floor(R.lastDaily(t) / DAY) + 719468
+  local era = math.floor(z / 146097)
+  local doe = z - era * 146097
+  local yoe = math.floor((doe - math.floor(doe / 1460) + math.floor(doe / 36524) - math.floor(doe / 146096)) / 365)
+  local y = yoe + era * 400
+  local doy = doe - (365 * yoe + math.floor(yoe / 4) - math.floor(yoe / 100))
+  local mp = math.floor((5 * doy + 2) / 153)
+  local d = doy - math.floor((153 * mp + 2) / 5) + 1
+  local m = mp + (mp < 10 and 3 or -9)
+  if m <= 2 then y = y + 1 end
+  return ("%04d-%02d-%02d"):format(y, m, d)
+end
+
 -- Start of the item's period (seconds): today, this week, or forever (0).
 function R.since(item, t)
   if item.s == "daily" then return R.lastDaily(t) end

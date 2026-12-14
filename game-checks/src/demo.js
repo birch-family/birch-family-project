@@ -18,11 +18,32 @@ export function toLua(v, indent = '') {
 export function demoSavedVariables(now = Date.now()) {
   const s = Math.floor(now / 1000);
   const ago = (min) => s - min * 60;
+  const DAY_MS = 864e5;
+  const resetStart = (t) => {
+    const d = new Date(t);
+    d.setUTCHours(15, 0, 0, 0);
+    if (d.getTime() > t) d.setUTCDate(d.getUTCDate() - 1);
+    return d.getTime();
+  };
+  const dayKey = (daysAgo) => new Date(resetStart(now) - daysAgo * DAY_MS).toISOString().slice(0, 10);
+  const today = dayKey(0);
   const db = {
     v: 1,
-    // Ticked in the in-game window.
-    checks: { shards: { d: true, a: now - 4 * 6e4 } },
-    diag: { addon: '1.7.4', toc: 16001, iface: 16001, build: '1.60.1.71346', errsFor: '1.7.4', errs: {}, features: 'checklist on, revive on (2 picks)' },
+    // Ticked in the in-game window (including one completed AH craft profit item).
+    checks: {
+      shards: { d: true, a: now - 4 * 6e4 },
+      'profit-14156': { d: true, a: now - 30 * 6e4 },
+    },
+    diag: {
+      addon: '1.8.0',
+      toc: 16001,
+      iface: 16001,
+      build: '1.60.1.71346',
+      errsFor: '1.8.0',
+      errs: {},
+      features: 'checklist on, revive on (2 picks)',
+      fullScan: 'ran via DBUpdate (REPLICATE_ITEM_LIST_UPDATE)',
+    },
     chars: {
       'Demolock - Sample': {
         class: 'WARLOCK',
@@ -33,6 +54,53 @@ export function demoSavedVariables(now = Date.now()) {
           'kill:drakkisath': ago(90), dungeon: ago(90),
           indemand: ago(60 * 26),
           'has:drakefire': ago(60 * 24 * 20), 'has:crescent': ago(60 * 24 * 9), 'spell:dreadsteed': ago(60 * 24 * 12),
+        },
+        profits: [
+          {
+            id: 'profit-15993', itemId: 15993, yield: 1, name: 'Thorium Grenade', prof: 'Engineering',
+            profit: 42000, sell: 80000, cost: 34000, demand: 'High demand (~29/day, 5d)',
+            ah: ['Thorium Bar 3', 'Dense Blasting Powder 3'], mats: ['Thorium Bar x3', 'Dense Blasting Powder x3'],
+          },
+          {
+            id: 'profit-16040', itemId: 16040, yield: 3, name: 'Arcane Bomb', prof: 'Engineering',
+            profit: 41000, sell: 180000, cost: 130000, demand: 'High demand (~14/day, 5d)',
+            ah: ['Arcanite Bar 1', 'Thorium Bar 3'], mats: ['Arcanite Bar x1', 'Thorium Bar x3'],
+          },
+          {
+            id: 'profit-10559', itemId: 10559, yield: 1, name: 'Mithril Tube', prof: 'Engineering',
+            profit: 23200, sell: 35000, cost: 10000, demand: 'High demand (~16/day, 5d)',
+            ah: ['Mithril Bar 3'], mats: ['Mithril Bar x3'],
+          },
+          {
+            id: 'profit-10561', itemId: 10561, yield: 1, name: 'Mithril Casing', prof: 'Engineering',
+            profit: 18500, sell: 30000, cost: 10000, demand: 'Active (~13/day, 5d)',
+            ah: ['Mithril Bar 3'], mats: ['Mithril Bar x3'],
+          },
+          {
+            id: 'profit-18641', itemId: 18641, yield: 2, name: 'Dense Dynamite', prof: 'Engineering',
+            profit: 14500, sell: 42000, cost: 25400, demand: 'High demand (~24/day, 5d)',
+            ah: ['Dense Blasting Powder 2', 'Runecloth 3'], mats: ['Dense Blasting Powder x2', 'Runecloth x3'],
+          },
+          {
+            id: 'profit-14156', itemId: 14156, yield: 1, name: 'Runecloth Bag', prof: 'Tailoring',
+            profit: 50000, sell: 100000, cost: 45000, demand: 'High demand (~21/day, 5d)',
+            ah: ['Runecloth 20', 'Rugged Leather 2'], mats: ['Runecloth x20', 'Rugged Leather x2', 'Rune Thread x1'],
+          },
+        ],
+        ahItems: {
+          '15993': { a: 4, s: 2, r: 152000, c: 68000, p: 80000, uq: 1, ub: 1, d: today, n: 'Thorium Grenade' },
+          '16040': { a: 2, s: 0, r: 0, c: 0, p: 60000, uq: 0, ub: 0, d: today, n: 'Arcane Bomb' },
+          '14156': { a: 1, s: 3, r: 285000, c: 135000, p: 100000, uq: 0, ub: 0, d: today, n: 'Runecloth Bag' },
+          '18645': { a: 2, s: 0, r: 0, c: 0, p: 50000, uq: 20, ub: 10000, d: today, n: 'Gnomish Alarm-o-Bot' },
+        },
+        ahDays: {
+          [dayKey(6)]: { s: 180000, m: 310000, n: 4 },
+          [dayKey(5)]: { s: 420000, m: 260000, n: 3 },
+          [dayKey(4)]: { s: 140000, m: 515000, n: 6 },
+          [dayKey(3)]: { s: 250000, m: 490000, n: 5 },
+          [dayKey(2)]: { s: 310000, m: 640000, n: 8 },
+          [dayKey(1)]: { s: 195000, m: 420000, n: 5 },
+          [today]:     { s: 203000, m: 437000, n: 5 },
         },
         log: [
           { q: 94277, title: "Craftsman's Writ - Truesilver Rod", npc: 'Spigot Operator Luglunket', t: ago(47) },

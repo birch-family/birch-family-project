@@ -15,21 +15,21 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css?v=0.6.18">
+  <link rel="stylesheet" href="style.css?v=0.6.19">
   <script type="importmap">
     {
       "imports": {
-        "../shared/version.js": "../shared/version.js?v=0.6.18",
-        "../shared/gamepad-nav.js": "../shared/gamepad-nav.js?v=0.6.18",
-        "../shared/gamepad-nav-core.js": "../shared/gamepad-nav-core.js?v=0.6.18",
-        "../shared/pull-refresh-core.js": "../shared/pull-refresh-core.js?v=0.6.18",
-        "./src/config.js": "./src/config.js?v=0.6.18",
-        "./src/demo.js": "./src/demo.js?v=0.6.18",
-        "./src/items.js": "./src/items.js?v=0.6.18",
-        "./src/model.js": "./src/model.js?v=0.6.18",
-        "./src/refresh.js": "./src/refresh.js?v=0.6.18",
-        "./src/shortcut.js": "./src/shortcut.js?v=0.6.18",
-        "./src/sync.js": "./src/sync.js?v=0.6.18"
+        "../shared/version.js": "../shared/version.js?v=0.6.19",
+        "../shared/gamepad-nav.js": "../shared/gamepad-nav.js?v=0.6.19",
+        "../shared/gamepad-nav-core.js": "../shared/gamepad-nav-core.js?v=0.6.19",
+        "../shared/pull-refresh-core.js": "../shared/pull-refresh-core.js?v=0.6.19",
+        "./src/config.js": "./src/config.js?v=0.6.19",
+        "./src/demo.js": "./src/demo.js?v=0.6.19",
+        "./src/items.js": "./src/items.js?v=0.6.19",
+        "./src/model.js": "./src/model.js?v=0.6.19",
+        "./src/refresh.js": "./src/refresh.js?v=0.6.19",
+        "./src/shortcut.js": "./src/shortcut.js?v=0.6.19",
+        "./src/sync.js": "./src/sync.js?v=0.6.19"
       }
     }
   </script>
@@ -41,8 +41,8 @@
     <div class="bar-row">
       <a class="back" href="../index.html">&larr; Family Hub</a>
       <span class="pills">
-        <span class="version-pill" title="Birch Family Hub version, shared by every app in the hub"><span class="vp-l">Hub</span> <span data-repo-version>v0.6.18</span></span>
-        <span class="version-pill" id="addonPill" title="Latest Steam Deck addon published here. The JB minimap button in game should show the same number."><span class="vp-l">Deck addon</span> <span id="addonVer" data-addon-version>v1.7.4</span></span>
+        <span class="version-pill" title="Birch Family Hub version, shared by every app in the hub"><span class="vp-l">Hub</span> <span data-repo-version>v0.6.19</span></span>
+        <span class="version-pill" id="addonPill" title="Latest Steam Deck addon published here. The JB minimap button in game should show the same number."><span class="vp-l">Deck addon</span> <span id="addonVer" data-addon-version>v1.8.0</span></span>
       </span>
     </div>
     <h1>Level 60 Warlock checklist</h1>
@@ -185,8 +185,30 @@
     </p>
     <p class="foot hint">Reset times: US realms reset at 15:00 UTC (7 AM Pacific in winter, 8 AM in summer); weekly on Tuesday. <span class="tag ah">AH list</span> = creates an Auctionator shopping list in game. <span class="tag v">verify</span> = not yet confirmed for Forever. <span class="tag h">habit</span> = a suggested routine. <span class="tag g">from game</span> = ticked by the addon.</p>
   </div>
+
+  <div id="profitModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="profitModalTitle" hidden>
+    <div class="modal-backdrop" data-close-profit></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="profitModalTitle">Daily AH Profit Tracker</h2>
+          <p class="hint modal-sub">Gold spent (AH buys, deposits &amp; craft vendor mats), made (AH sales), and net profit by day.</p>
+        </div>
+        <button type="button" id="closeProfitModal" class="modal-close" aria-label="Close profit tracker">&times;</button>
+      </div>
+      <div class="profit-kpis" id="profitKpis"></div>
+      <div class="profit-chart-wrap" id="profitChart"></div>
+      <div class="profit-legend" aria-hidden="true">
+        <span><i class="sw sw-spent"></i>Spent</span>
+        <span><i class="sw sw-made"></i>Made</span>
+        <span><i class="sw sw-profit"></i>Profit (+)</span>
+        <span><i class="sw sw-loss"></i>Loss (&minus;)</span>
+      </div>
+      <div class="profit-table-wrap" id="profitTable"></div>
+    </div>
+  </div>
 </main>
 
-<script type="module" src="src/app.js?v=0.6.18"></script>
+<script type="module" src="src/app.js?v=0.6.19"></script>
 </body>
 </html>

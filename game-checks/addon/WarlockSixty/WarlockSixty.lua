@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.7.4"
+local VERSION = "1.8.0"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -550,8 +550,191 @@ local function decodeRecipes(raw)
   return out
 end
 
-local function recalcProfits(announce)
+local function mergedCheckRec(id)
+  local R = ns.rules
+  if not R then return nil end
+  local mine = WarlockSixtyDB and WarlockSixtyDB.checks and WarlockSixtyDB.checks[id]
+  local fb = type(ns.board) == "table" and type(ns.board.checks) == "table" and ns.board.checks[id] or nil
+  local sb = type(WarlockSixtyBoard) == "table" and type(WarlockSixtyBoard.checks) == "table" and WarlockSixtyBoard.checks[id] or nil
+  local phone = R.newest(fb, sb)
+  return R.newest(mine, phone)
+end
+
+local function isProfitCheckedToday(id, t)
+  local rec = mergedCheckRec(id)
+  if not rec or rec.d ~= true then return false end
+  local R = ns.rules
+  local dayStartMs = (R and R.lastDaily(t) or (t - 86400)) * 1000
+  return (rec.a or 0) >= dayStartMs
+end
+
+local function todayKey(t)
+  t = t or now()
+  if ns.rules and ns.rules.dailyKey then return ns.rules.dailyKey(t) end
+  return tostring(math.floor(t / 86400))
+end
+
+local MAX_AH_DAYS = 30
+local MAX_CHECKED_PROFITS = 15
+
+local function pruneAhDays()
+  if not me or type(me.ahDays) ~= "table" then return end
+  local keys = {}
+  for k in pairs(me.ahDays) do keys[#keys + 1] = k end
+  if #keys <= MAX_AH_DAYS then return end
+  table.sort(keys)
+  for i = 1, #keys - MAX_AH_DAYS do me.ahDays[keys[i]] = nil end
+end
+
+local function dayEntry(dayKey)
+  me.ahDays = me.ahDays or {}
+  local d = me.ahDays[dayKey]
+  if type(d) ~= "table" then
+    d = { s = 0, m = 0, n = 0 }
+    me.ahDays[dayKey] = d
+    pruneAhDays()
+  end
+  d.s = tonumber(d.s) or 0
+  d.m = tonumber(d.m) or 0
+  d.n = tonumber(d.n) or 0
+  return d
+end
+
+local function itemMetricEntry(itemId, dayKey, name)
+  if not me or not itemId then return nil end
+  me.ahItems = me.ahItems or {}
+  local k = tostring(itemId)
+  local e = me.ahItems[k]
+  if type(e) ~= "table" then
+    e = { a = 0, s = 0, r = 0, c = 0, p = 0, uq = 0, ub = 0, d = dayKey, n = name }
+    me.ahItems[k] = e
+  end
+  if e.d ~= dayKey then
+    -- Preserve current active listings, min price & undercut flags across daily reset; reset today's sold/rev/cost counters.
+    e.s, e.r, e.c, e.d = 0, 0, 0, dayKey
+  end
+  e.a = tonumber(e.a) or 0
+  e.s = tonumber(e.s) or 0
+  e.r = tonumber(e.r) or 0
+  e.c = tonumber(e.c) or 0
+  e.p = tonumber(e.p) or 0
+  e.uq = tonumber(e.uq) or 0
+  e.ub = tonumber(e.ub) or 0
+  if type(name) == "string" and name ~= "" then e.n = name end
+  return e
+end
+
+local function pruneAhItems(dayKey)
+  if not me or type(me.ahItems) ~= "table" then return end
+  local keep = {}
+  if type(me.profits) == "table" then
+    for _, p in ipairs(me.profits) do
+      if type(p) == "table" and p.itemId then keep[tostring(p.itemId)] = true end
+    end
+  end
+  for k, e in pairs(me.ahItems) do
+    if type(e) ~= "table" then
+      me.ahItems[k] = nil
+    else
+      local isToday = e.d == dayKey
+      local hasActive = (tonumber(e.a) or 0) > 0
+      local hasTodaySales = isToday and ((tonumber(e.s) or 0) > 0 or (tonumber(e.r) or 0) > 0)
+      if not keep[k] and not hasActive and not hasTodaySales then
+        me.ahItems[k] = nil
+      end
+    end
+  end
+end
+
+local function getItemAhMetrics(itemId, t)
+  local dk = todayKey(t)
+  local e = me and type(me.ahItems) == "table" and itemId and me.ahItems[tostring(itemId)] or nil
+  if type(e) ~= "table" then
+    return { active = 0, sold = 0, rev = 0, cost = 0, profit = 0, myPrice = 0, undercutQty = 0, undercutBy = 0 }
+  end
+  local active = tonumber(e.a) or 0
+  local myPrice = tonumber(e.p) or 0
+  local undercutQty = active > 0 and (tonumber(e.uq) or 0) or 0
+  local undercutBy = active > 0 and (tonumber(e.ub) or 0) or 0
+  if e.d ~= dk then
+    return { active = active, sold = 0, rev = 0, cost = 0, profit = 0, myPrice = myPrice, undercutQty = undercutQty, undercutBy = undercutBy }
+  end
+  local sold = tonumber(e.s) or 0
+  local rev = tonumber(e.r) or 0
+  local cost = tonumber(e.c) or 0
+  return { active = active, sold = sold, rev = rev, cost = cost, profit = rev - cost, myPrice = myPrice, undercutQty = undercutQty, undercutBy = undercutBy }
+end
+
+local function getUndercutItems()
+  local out = {}
+  if not me or type(me.ahItems) ~= "table" then return out end
+  for k, e in pairs(me.ahItems) do
+    if type(e) == "table" and (tonumber(e.a) or 0) > 0 and (tonumber(e.ub) or 0) > 0 then
+      local id = tonumber(k)
+      out[#out + 1] = {
+        itemId = id,
+        name = (type(e.n) == "string" and e.n ~= "") and e.n or resolveItemName(id) or ("Item " .. tostring(k)),
+        active = tonumber(e.a) or 0,
+        myPrice = tonumber(e.p) or 0,
+        undercutQty = tonumber(e.uq) or 0,
+        undercutBy = tonumber(e.ub) or 0,
+      }
+    end
+  end
+  table.sort(out, function(a, b)
+    local impA = a.undercutBy * math.max(1, a.undercutQty)
+    local impB = b.undercutBy * math.max(1, b.undercutQty)
+    if impA ~= impB then return impA > impB end
+    return a.name < b.name
+  end)
+  return out
+end
+
+local function formatUndercutShort(qty, byCopper)
+  if not byCopper or byCopper <= 0 then return "" end
+  if qty and qty > 0 then
+    return ("%d %s (-%s)"):format(qty, qty == 1 and "item" or "items", fmtCopper(byCopper))
+  end
+  return ("-%s"):format(fmtCopper(byCopper))
+end
+
+local pendingUndercuts = nil
+
+local function finalizeUndercuts(aucPriceFn, fromFullScan)
+  if not me or type(me.ahItems) ~= "table" then pendingUndercuts = nil; return end
+  local exact = pendingUndercuts and pendingUndercuts.byId or nil
+  if not exact and not fromFullScan then return end
+  for k, e in pairs(me.ahItems) do
+    if type(e) == "table" then
+      local active = tonumber(e.a) or 0
+      local myP = tonumber(e.p) or 0
+      if active <= 0 or myP <= 0 then
+        e.uq, e.ub = 0, 0
+      elseif exact then
+        local u = exact[tonumber(k)]
+        if u and u.qty > 0 and u.minPrice and u.minPrice < myP then
+          e.uq = u.qty
+          e.ub = myP - u.minPrice
+        else
+          e.uq, e.ub = 0, 0
+        end
+      elseif aucPriceFn then
+        local mMin = aucPriceFn(tonumber(k))
+        if mMin and mMin > 0 and mMin < myP then
+          e.uq = 0
+          e.ub = myP - mMin
+        else
+          e.uq, e.ub = 0, 0
+        end
+      end
+    end
+  end
+  pendingUndercuts = nil
+end
+
+local function recalcProfits(announce, fromFullScan)
   if not me then return false end
+  local t = now()
   local cache = me.recipes
   local listT = type(cache) == "table" and decodeRecipes(cache.T) or {}
   local listE = type(cache) == "table" and decodeRecipes(cache.E) or {}
@@ -646,7 +829,9 @@ local function recalcProfits(announce)
                 end
                 local liq, demand = scoreLiquidity(hist, classID, stackCount)
                 ranked[#ranked + 1] = {
+                  id = "profit-" .. tostring(rec.o),
                   itemId = rec.o,
+                  yield = yield,
                   name = recName or ("Item " .. rec.o),
                   prof = PROF_LABELS[profCode] or profCode,
                   profit = netProfit,
@@ -671,24 +856,85 @@ local function recalcProfits(announce)
     return a.name < b.name
   end)
 
-  local top, names = {}, {}
-  for i = 1, math.min(5, #ranked) do
-    local r = ranked[i]
-    r.id = "profit-" .. i
-    r.score = nil -- keep SavedVariables compact
-    top[i] = r
-    names[i] = r.name .. " (+" .. fmtCopper(r.profit) .. ")"
+  local rankedById, rankedByItem = {}, {}
+  for _, r in ipairs(ranked) do
+    rankedById[r.id] = r
+    if r.itemId then rankedByItem[r.itemId] = r end
   end
-  me.profits = top
-  me.profitsAt = now()
-  noteProfitDiag(("T=%d E=%d sell=%d excl=%d stale=%d matMiss=%d prof=%d top=%d"):format(
-    tN, eN, sellHits, skippedExcl, skippedStale, matMiss, #ranked, #top))
-  if announce and #top > 0 then
-    say("Top craft profits updated: " .. table.concat(names, ", ") .. ".")
+
+  -- Preserve items manually checked today and exclude them from the 5 unchecked slots on a new scan.
+  local checkedList, excludedIds, excludedItems = {}, {}, {}
+  local function addChecked(entry)
+    if #checkedList >= MAX_CHECKED_PROFITS then return end
+    if entry.id and excludedIds[entry.id] then return end
+    if entry.itemId and excludedItems[entry.itemId] then return end
+    local fresh = (entry.itemId and rankedByItem[entry.itemId]) or (entry.id and rankedById[entry.id])
+    local kept = {}
+    local src = fresh or entry
+    for k, v in pairs(src) do if k ~= "score" then kept[k] = v end end
+    kept.id = entry.id or src.id
+    checkedList[#checkedList + 1] = kept
+    if kept.id then excludedIds[kept.id] = true end
+    if kept.itemId then excludedItems[kept.itemId] = true end
+  end
+
+  if type(me.profits) == "table" then
+    for _, prev in ipairs(me.profits) do
+      if type(prev) == "table" and prev.id and isProfitCheckedToday(prev.id, t) then
+        addChecked(prev)
+      end
+    end
+  end
+  for _, r in ipairs(ranked) do
+    if isProfitCheckedToday(r.id, t) then
+      addChecked(r)
+    end
+  end
+
+  -- Fill up to 5 unchecked items from the ranked pool, skipping every manually checked item today.
+  local out, names = {}, {}
+  local uncheckedCount = 0
+  for _, r in ipairs(ranked) do
+    if uncheckedCount >= 5 then break end
+    if not excludedIds[r.id] and not (r.itemId and excludedItems[r.itemId]) then
+      r.score = nil -- keep SavedVariables compact
+      uncheckedCount = uncheckedCount + 1
+      out[#out + 1] = r
+      names[#names + 1] = r.name .. " (+" .. fmtCopper(r.profit) .. ")"
+    end
+  end
+  for _, c in ipairs(checkedList) do
+    out[#out + 1] = c
+  end
+
+  me.profits = out
+  me.profitsAt = t
+  finalizeUndercuts(aucPrice, fromFullScan)
+  pruneAhItems(todayKey(t))
+  noteProfitDiag(("T=%d E=%d sell=%d excl=%d stale=%d matMiss=%d prof=%d top=%d checked=%d"):format(
+    tN, eN, sellHits, skippedExcl, skippedStale, matMiss, #ranked, uncheckedCount, #checkedList))
+  if announce and uncheckedCount > 0 then
+    local extra = #checkedList > 0 and (" (" .. #checkedList .. " checked excluded)") or ""
+    say("Full scan top " .. uncheckedCount .. " craft profits: " .. table.concat(names, ", ") .. "." .. extra)
+  end
+  if announce then
+    local uList = getUndercutItems()
+    if #uList > 0 then
+      local parts = {}
+      for i = 1, math.min(6, #uList) do
+        local u = uList[i]
+        local detail = (u.undercutQty and u.undercutQty > 0)
+          and ("%d %s, -%s"):format(u.undercutQty, u.undercutQty == 1 and "item" or "items", fmtCopper(u.undercutBy))
+          or ("-%s"):format(fmtCopper(u.undercutBy))
+        parts[#parts + 1] = ("%s (%s)"):format(u.name, detail)
+      end
+      if #uList > 6 then parts[#parts + 1] = ("+%d more"):format(#uList - 6) end
+      say("|cffff9933Undercut on " .. #uList .. " active auction" .. (#uList > 1 and "s" or "") .. ":|r " .. table.concat(parts, ", ") .. ".")
+    end
   end
   if ns.checklist and ns.checklist.reload then ns.checklist.reload() end
   if ns.changed then ns.changed() end
-  return #top > 0
+  return #out > 0
 end
 
 local function isBasicReagentSlot(slot)
@@ -874,7 +1120,6 @@ local function scanTradeSkillRecipes()
   if list and #list > 0 then
     me.recipes = me.recipes or {}
     me.recipes[code] = encodeRecipes(list)
-    recalcProfits(false)
   end
 end
 
@@ -892,25 +1137,621 @@ local function onTradeSkillEvent()
   end
 end
 
-local aucRegistered, aucPending = false, false
+-- ---------- Full-Scan-only profit trigger (never recalculates on normal AH browsing/opening) ----------
+local aucRegistered, aucBusHooked, aucReplicateHooked, aucLegacyHooked, aucMixinHooked = false, false, false, false, false
+local fullScanArmed, fullScanArmedAt, fullScanSource = false, 0, ""
+local fullScanPending, lastFullScanRun = false, 0
+local FULL_SCAN_TTL = 300 -- seconds max between Full Scan start and 100% completion
+
+local function noteFullScanDiag(msg)
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if diag then diag.fullScan = tostring(msg):sub(1, 200) end
+end
+
+local function armFullScan(source)
+  fullScanArmed = true
+  fullScanArmedAt = now()
+  fullScanSource = source or "fullscan"
+  noteFullScanDiag("armed:" .. fullScanSource)
+end
+
+local function disarmFullScan(reason)
+  fullScanArmed = false
+  if reason then noteFullScanDiag("disarmed:" .. reason) end
+end
+
+local function scheduleFullScanRecalc(trigger)
+  if fullScanPending then return end
+  local t = now()
+  if lastFullScanRun > 0 and (t - lastFullScanRun) < 5 then
+    fullScanArmed = false
+    return
+  end
+  fullScanPending = true
+  local function run()
+    fullScanPending = false
+    fullScanArmed = false
+    lastFullScanRun = now()
+    noteFullScanDiag(("ran via %s (%s)"):format(trigger or "?", fullScanSource ~= "" and fullScanSource or "direct"))
+    pcall(recalcProfits, true, true)
+  end
+  if C_Timer and C_Timer.After then
+    C_Timer.After(1.0, run)
+  else
+    run()
+  end
+end
+
 local function hookAuctionator()
+  -- 1. Hook WoW's full-scan APIs so we know when a real Full Scan (not browsing) was initiated.
+  if not aucReplicateHooked and hooksecurefunc and C_AuctionHouse and type(C_AuctionHouse.ReplicateItems) == "function" then
+    aucReplicateHooked = true
+    pcall(hooksecurefunc, C_AuctionHouse, "ReplicateItems", function() armFullScan("ReplicateItems") end)
+  end
+  if not aucLegacyHooked and hooksecurefunc and type(QueryAuctionItems) == "function" then
+    aucLegacyHooked = true
+    pcall(hooksecurefunc, "QueryAuctionItems", function(_, _, _, _, _, _, getAll)
+      if getAll then armFullScan("QueryAuctionItems.getAll") end
+    end)
+  end
+  if not aucMixinHooked and hooksecurefunc and type(AuctionatorFullScanMixin) == "table" and type(AuctionatorFullScanMixin.InitiateScan) == "function" then
+    aucMixinHooked = true
+    pcall(hooksecurefunc, AuctionatorFullScanMixin, "InitiateScan", function() armFullScan("FullScanMixin") end)
+  end
+
+  -- 2. Listen to Auctionator's EventBus FullScan events when available.
+  if not aucBusHooked and type(Auctionator) == "table"
+    and type(Auctionator.EventBus) == "table" and type(Auctionator.EventBus.Register) == "function"
+    and type(Auctionator.FullScan) == "table" and type(Auctionator.FullScan.Events) == "table" then
+    local evs = Auctionator.FullScan.Events
+    local listen = {}
+    if evs.ScanStart then listen[#listen + 1] = evs.ScanStart end
+    if evs.ScanComplete then listen[#listen + 1] = evs.ScanComplete end
+    if evs.ScanFailed then listen[#listen + 1] = evs.ScanFailed end
+    if evs.ScanAborted then listen[#listen + 1] = evs.ScanAborted end
+    if #listen > 0 then
+      local listener = {
+        ReceiveEvent = function(_, eventName)
+          if eventName == evs.ScanStart then
+            armFullScan("EventBus.ScanStart")
+          elseif eventName == evs.ScanComplete then
+            scheduleFullScanRecalc("EventBus.ScanComplete")
+          elseif eventName == evs.ScanFailed or eventName == evs.ScanAborted then
+            disarmFullScan("failed")
+          end
+        end,
+      }
+      local okB = pcall(Auctionator.EventBus.Register, Auctionator.EventBus, listener, listen)
+      if okB then aucBusHooked = true end
+    end
+  end
+
+  -- 3. Gate Auctionator's RegisterForDBUpdate so browsing/shopping/selling never triggers a recalc.
   if aucRegistered then return end
   local api = aucApi()
   if not api or type(api.RegisterForDBUpdate) ~= "function" then return end
   local ok = pcall(api.RegisterForDBUpdate, "WarlockSixty", function()
-    -- Coalesce rapid updates during a full AH scan into a single profit recalculation.
-    if C_Timer and C_Timer.After then
-      if aucPending then return end
-      aucPending = true
-      C_Timer.After(1, function()
-        aucPending = false
-        pcall(recalcProfits, true)
-      end)
-    else
-      pcall(recalcProfits, true)
+    if not fullScanArmed then return end
+    if (now() - fullScanArmedAt) > FULL_SCAN_TTL then
+      disarmFullScan("timeout")
+      return
     end
+    scheduleFullScanRecalc("DBUpdate")
   end)
   if ok then aucRegistered = true end
+end
+
+-- ---------- Personal AH ledger: active auctions, daily sales, spend, revenue & profit ----------
+local atAH, atMerchant = false, false
+local lastMoney = nil
+local lastOwnedQueryAt = 0
+local postedBuyout = {}
+local lastAhBuy = nil
+local pendingVendorBuy = nil
+local inboxCache = {}
+local ledgerHooksDone = false
+
+local function escapeLuaPattern(s)
+  return tostring(s):gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
+end
+
+local function buildAuctionSoldPattern()
+  local raw = (type(ERR_AUCTION_SOLD_S) == "string" and ERR_AUCTION_SOLD_S ~= "")
+    and ERR_AUCTION_SOLD_S or "A buyer has been found for your auction of %s."
+  return "^" .. escapeLuaPattern(raw):gsub("%%%%s", "(.+)") .. "$"
+end
+local AUCTION_SOLD_PAT = buildAuctionSoldPattern()
+
+local function isKnownReagent(itemId)
+  if not itemId then return false end
+  if me and type(me.recipes) == "table" then
+    for _, code in ipairs({ "T", "E" }) do
+      for _, rec in ipairs(decodeRecipes(me.recipes[code])) do
+        for _, m in ipairs(rec.m or {}) do
+          if tonumber(m[1]) == itemId then return true end
+        end
+      end
+    end
+  end
+  local _, classID = itemMeta(itemId)
+  return classID == 7 -- Trade Goods (cloth, thread, bars, powder, vials, flux, etc.)
+end
+
+local function recordPaidMat(itemId, spentCopper, qty)
+  if not me or not itemId or not spentCopper or spentCopper <= 0 then return end
+  qty = math.max(1, tonumber(qty) or 1)
+  me.ahPaid = me.ahPaid or {}
+  local k = tostring(itemId)
+  local unit = math.floor(spentCopper / qty + 0.5)
+  local prev = tonumber(me.ahPaid[k])
+  me.ahPaid[k] = prev and math.floor((prev + unit) / 2 + 0.5) or unit
+end
+
+local function resolveTrackedItemId(itemName)
+  if type(itemName) ~= "string" or itemName == "" then return nil end
+  if me and type(me.profits) == "table" then
+    for _, p in ipairs(me.profits) do
+      if type(p) == "table" and p.name == itemName and p.itemId then return tonumber(p.itemId) end
+    end
+  end
+  if me and type(me.ahItems) == "table" then
+    for k, e in pairs(me.ahItems) do
+      if type(e) == "table" and e.n == itemName then return tonumber(k) end
+    end
+  end
+  for id, nm in pairs(memNames) do
+    if nm == itemName then return tonumber(id) end
+  end
+  local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  if get then
+    local ok, _, link = pcall(get, itemName)
+    if ok and link then return itemIdFromLink(link) end
+  end
+  return nil
+end
+
+local function estimateCraftUnitCost(itemId)
+  if not me or not itemId then return 0 end
+  local api = aucApi()
+  local paid = type(me.ahPaid) == "table" and me.ahPaid or nil
+  local function matUnitPrice(mid)
+    if paid and tonumber(paid[tostring(mid)]) and tonumber(paid[tostring(mid)]) > 0 then
+      return tonumber(paid[tostring(mid)])
+    end
+    local ahP, vP
+    if api then
+      local okA, a = pcall(api.GetAuctionPriceByItemID, "WarlockSixty", mid)
+      if okA and type(a) == "number" and a > 0 then ahP = a end
+      if type(api.GetVendorPriceByItemID) == "function" then
+        local okV, v = pcall(api.GetVendorPriceByItemID, "WarlockSixty", mid)
+        if okV and type(v) == "number" and v > 0 then vP = v end
+      end
+    end
+    if ahP and vP then return math.min(ahP, vP) end
+    return ahP or vP
+  end
+  if type(me.recipes) == "table" then
+    for _, code in ipairs({ "T", "E" }) do
+      for _, rec in ipairs(decodeRecipes(me.recipes[code])) do
+        if rec.o == itemId and type(rec.m) == "table" and #rec.m > 0 then
+          local total, okAll = 0, true
+          for _, m in ipairs(rec.m) do
+            local up = matUnitPrice(tonumber(m[1]))
+            if not up then okAll = false; break end
+            total = total + up * math.max(1, tonumber(m[2]) or 1)
+          end
+          if okAll and total > 0 then
+            return math.floor(total / math.max(1, tonumber(rec.y) or 1) + 0.5)
+          end
+        end
+      end
+    end
+  end
+  if type(me.profits) == "table" then
+    for _, p in ipairs(me.profits) do
+      if type(p) == "table" and tonumber(p.itemId) == itemId and tonumber(p.cost) and tonumber(p.cost) > 0 then
+        return math.floor(tonumber(p.cost) / math.max(1, tonumber(p.yield) or 1) + 0.5)
+      end
+    end
+  end
+  return 0
+end
+
+local function estimateSaleRevenue(itemId)
+  if not itemId then return 0 end
+  if postedBuyout[itemId] and postedBuyout[itemId] > 0 then
+    return math.floor(postedBuyout[itemId] * 0.95 + 0.5)
+  end
+  if me and type(me.profits) == "table" then
+    for _, p in ipairs(me.profits) do
+      if type(p) == "table" and tonumber(p.itemId) == itemId and tonumber(p.sell) and tonumber(p.sell) > 0 then
+        local unitSell = tonumber(p.sell) / math.max(1, tonumber(p.yield) or 1)
+        return math.floor(unitSell * 0.95 + 0.5)
+      end
+    end
+  end
+  local api = aucApi()
+  if api then
+    local ok, p = pcall(api.GetAuctionPriceByItemID, "WarlockSixty", itemId)
+    if ok and type(p) == "number" and p > 0 then return math.floor(p * 0.95 + 0.5) end
+  end
+  return 0
+end
+
+local function activeOwnerMinPrices()
+  local myMin = {}
+  if not me or type(me.ahItems) ~= "table" then return myMin end
+  for k, e in pairs(me.ahItems) do
+    if type(e) == "table" and (tonumber(e.a) or 0) > 0 and (tonumber(e.p) or 0) > 0 then
+      local id = tonumber(k)
+      if id then myMin[id] = tonumber(e.p) end
+    end
+  end
+  return myMin
+end
+
+-- Inspect the local Full Scan dump already downloaded by WoW/Auctionator (zero extra server queries)
+-- to count exactly how many competitor items are listed below our lowest active price for each item.
+local function scanUndercutsFromReplicate()
+  local myMin = activeOwnerMinPrices()
+  if not next(myMin) then pendingUndercuts = nil; return end
+  if not (C_AuctionHouse and C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetReplicateItemInfo) then return end
+  local okN, num = pcall(C_AuctionHouse.GetNumReplicateItems)
+  if not okN or type(num) ~= "number" or num <= 0 then return end
+  local playerName = UnitName and UnitName("player") or nil
+  local byId = {}
+  -- C_AuctionHouse.GetReplicateItemInfo is 0-indexed (0 .. num - 1); check index 0 to stay safe with 1-indexed mocks.
+  local ok0, n0 = pcall(C_AuctionHouse.GetReplicateItemInfo, 0)
+  local startIdx = (ok0 and n0 ~= nil) and 0 or 1
+  local endIdx = startIdx == 0 and (num - 1) or num
+  for i = startIdx, endIdx do
+    local okI, _, _, count, _, _, _, _, _, _, buyoutPrice, _, _, _, owner, _, saleStatus, itemId = pcall(C_AuctionHouse.GetReplicateItemInfo, i)
+    if okI and itemId then
+      local myP = myMin[tonumber(itemId)]
+      if myP and saleStatus ~= 1 and tonumber(buyoutPrice) and tonumber(buyoutPrice) > 0 then
+        local qty = math.max(1, tonumber(count) or 1)
+        local unit = math.floor(tonumber(buyoutPrice) / qty + 0.5)
+        if unit > 0 and unit < myP and (not playerName or owner ~= playerName) then
+          local id = tonumber(itemId)
+          local u = byId[id]
+          if not u then u = { qty = 0, listings = 0, minPrice = unit }; byId[id] = u end
+          u.qty = u.qty + qty
+          u.listings = u.listings + 1
+          if unit < u.minPrice then u.minPrice = unit end
+        end
+      end
+    end
+  end
+  pendingUndercuts = { byId = byId, at = now() }
+end
+
+local function scanUndercutsFromClassicList()
+  if not fullScanArmed then return end
+  local myMin = activeOwnerMinPrices()
+  if not next(myMin) then return end
+  if not (GetNumAuctionItems and GetAuctionItemInfo) then return end
+  local okN, numBatch = pcall(GetNumAuctionItems, "list")
+  if not okN or type(numBatch) ~= "number" or numBatch <= 50 then return end
+  local playerName = UnitName and UnitName("player") or nil
+  local byId = {}
+  for i = 1, numBatch do
+    local okI, _, _, count, _, _, _, _, _, _, buyoutPrice, _, _, _, owner, _, saleStatus, itemId = pcall(GetAuctionItemInfo, "list", i)
+    if okI then
+      local id = tonumber(itemId)
+      if not id and GetAuctionItemLink then
+        local okL, link = pcall(GetAuctionItemLink, "list", i)
+        if okL then id = itemIdFromLink(link) end
+      end
+      local myP = id and myMin[id]
+      if myP and saleStatus ~= 1 and tonumber(buyoutPrice) and tonumber(buyoutPrice) > 0 then
+        local qty = math.max(1, tonumber(count) or 1)
+        local unit = math.floor(tonumber(buyoutPrice) / qty + 0.5)
+        if unit > 0 and unit < myP and (not playerName or owner ~= playerName) then
+          local u = byId[id]
+          if not u then u = { qty = 0, listings = 0, minPrice = unit }; byId[id] = u end
+          u.qty = u.qty + qty
+          u.listings = u.listings + 1
+          if unit < u.minPrice then u.minPrice = unit end
+        end
+      end
+    end
+  end
+  pendingUndercuts = { byId = byId, at = now() }
+end
+
+local function inferUnitPrice(itemId, rawBuyout, qty)
+  rawBuyout = tonumber(rawBuyout) or 0
+  if rawBuyout <= 0 then return 0 end
+  qty = math.max(1, tonumber(qty) or 1)
+  if qty == 1 then return math.floor(rawBuyout + 0.5) end
+  local perUnit = math.floor(rawBuyout / qty + 0.5)
+  -- Commodities on modern C_AuctionHouse report unit price directly; Classic stacks report total price.
+  local api = aucApi()
+  if api then
+    local ok, mkt = pcall(api.GetAuctionPriceByItemID, "WarlockSixty", itemId)
+    if ok and type(mkt) == "number" and mkt > 0 then
+      if math.abs(rawBuyout - mkt) < math.abs(perUnit - mkt) then
+        return math.floor(rawBuyout + 0.5)
+      end
+    end
+  end
+  return perUnit
+end
+
+local function scanOwnedAuctions()
+  if not me then return end
+  local counts, names, minPrices = {}, {}, {}
+  local gotData = false
+  if C_AuctionHouse and C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetOwnedAuctionInfo then
+    local okN, num = pcall(C_AuctionHouse.GetNumOwnedAuctions)
+    if okN and type(num) == "number" then
+      gotData = true
+      for i = 1, num do
+        local okI, info = pcall(C_AuctionHouse.GetOwnedAuctionInfo, i)
+        if okI and type(info) == "table" then
+          local soldStatus = (Enum and Enum.AuctionStatus and Enum.AuctionStatus.Sold) or 1
+          if info.status ~= soldStatus then
+            local id = info.itemKey and tonumber(info.itemKey.itemID) or nil
+            if id then
+              counts[id] = (counts[id] or 0) + 1
+              names[id] = names[id] or resolveItemName(id)
+              local qty = math.max(1, tonumber(info.quantity) or 1)
+              local rawP = tonumber(info.buyoutAmount) or tonumber(info.bidAmount) or 0
+              local unitP = inferUnitPrice(id, rawP, qty)
+              if unitP > 0 then
+                postedBuyout[id] = unitP
+                if not minPrices[id] or unitP < minPrices[id] then minPrices[id] = unitP end
+              end
+            end
+          end
+        end
+      end
+    end
+  elseif GetNumAuctionItems and GetAuctionItemInfo then
+    local okN, num = pcall(GetNumAuctionItems, "owner")
+    if okN and type(num) == "number" then
+      gotData = true
+      for i = 1, num do
+        local okI, name, _, count, _, _, _, _, minBid, _, buyoutPrice, _, _, _, _, _, saleStatus, itemId = pcall(GetAuctionItemInfo, "owner", i)
+        if okI and saleStatus ~= 1 then
+          local id = tonumber(itemId)
+          if not id and GetAuctionItemLink then
+            local okL, link = pcall(GetAuctionItemLink, "owner", i)
+            if okL then id = itemIdFromLink(link) end
+          end
+          if id then
+            counts[id] = (counts[id] or 0) + 1
+            if type(name) == "string" and name ~= "" then names[id] = name; rememberName(id, name) end
+            local qty = math.max(1, tonumber(count) or 1)
+            local rawP = (tonumber(buyoutPrice) and tonumber(buyoutPrice) > 0) and tonumber(buyoutPrice) or tonumber(minBid) or 0
+            local unitP = rawP > 0 and math.floor(rawP / qty + 0.5) or 0
+            if unitP > 0 then
+              postedBuyout[id] = unitP
+              if not minPrices[id] or unitP < minPrices[id] then minPrices[id] = unitP end
+            end
+          end
+        end
+      end
+    end
+  end
+  if not gotData then return end
+
+  local dk = todayKey()
+  me.ahItems = me.ahItems or {}
+  for k, e in pairs(me.ahItems) do
+    if type(e) == "table" then
+      local id = tonumber(k)
+      if not id or not counts[id] then
+        e.a, e.p, e.uq, e.ub = 0, 0, 0, 0
+      end
+    end
+  end
+  for id, cnt in pairs(counts) do
+    local e = itemMetricEntry(id, dk, names[id])
+    if e then
+      e.a = cnt
+      if minPrices[id] and minPrices[id] > 0 then e.p = minPrices[id] end
+    end
+  end
+  pruneAhItems(dk)
+  if ns.changed then ns.changed() end
+end
+
+local function refreshInboxCache()
+  inboxCache = {}
+  if not GetInboxNumItems or not GetInboxHeaderInfo then return end
+  local okN, num = pcall(GetInboxNumItems)
+  if not okN or type(num) ~= "number" then return end
+  for i = 1, num do
+    local okH, _, _, sender, subject, money, _, daysLeft = pcall(GetInboxHeaderInfo, i)
+    local invType, itemName, playerName, bid, buyout, deposit, consignment, _, _, _, count
+    if GetInboxInvoiceInfo then
+      local okV
+      okV, invType, itemName, playerName, bid, buyout, deposit, consignment, _, _, _, count = pcall(GetInboxInvoiceInfo, i)
+      if not okV then invType = nil end
+    end
+    if okH then
+      inboxCache[i] = {
+        sender = sender,
+        subject = subject,
+        money = tonumber(money) or 0,
+        daysLeft = tonumber(daysLeft) or 0,
+        invoiceType = invType,
+        itemName = itemName,
+        playerName = playerName,
+        bid = tonumber(bid) or 0,
+        buyout = tonumber(buyout) or 0,
+        deposit = tonumber(deposit) or 0,
+        consignment = tonumber(consignment) or 0,
+        count = math.max(1, tonumber(count) or 1),
+        looted = false,
+      }
+    end
+  end
+end
+
+local function prunePendingSales(t)
+  if not me or type(me.ahPending) ~= "table" then return end
+  local kept = {}
+  for _, p in ipairs(me.ahPending) do
+    if type(p) == "table" and (t - (tonumber(p.t) or 0)) < 2 * 86400 then
+      kept[#kept + 1] = p
+    end
+  end
+  while #kept > 30 do table.remove(kept, 1) end
+  me.ahPending = kept
+end
+
+local function onMailLooted(index)
+  if not me or not index then return end
+  local m = inboxCache[index]
+  if not m and GetInboxHeaderInfo then
+    refreshInboxCache()
+    m = inboxCache[index]
+  end
+  if not m or m.looted then return end
+  m.looted = true
+
+  local t = now()
+  local dk = todayKey(t)
+  if m.invoiceType == "seller" and m.money > 0 then
+    local exactRev = m.money
+    local qty = math.max(1, tonumber(m.count) or 1)
+    local itemName = m.itemName
+    local itemId = resolveTrackedItemId(itemName)
+
+    -- Check if this mail settles an earlier live ERR_AUCTION_SOLD_S sale (reconcile exact copper, don't double-count).
+    prunePendingSales(t)
+    local matchIdx
+    if type(me.ahPending) == "table" and itemName then
+      for idx, p in ipairs(me.ahPending) do
+        if p.name == itemName or (itemId and tonumber(p.itemId) == itemId) then
+          matchIdx = idx
+          break
+        end
+      end
+    end
+    if matchIdx then
+      local pend = table.remove(me.ahPending, matchIdx)
+      local saleDay = pend.day or dk
+      local revDiff = exactRev - (tonumber(pend.rev) or 0)
+      local d = dayEntry(saleDay)
+      d.m = math.max(0, d.m + revDiff)
+      local pid = tonumber(pend.itemId) or itemId
+      if pid then
+        local unitCost = estimateCraftUnitCost(pid)
+        local extraCost = qty > 1 and ((qty - 1) * unitCost) or 0
+        local ie = itemMetricEntry(pid, saleDay, itemName)
+        if ie then
+          ie.r = math.max(0, ie.r + revDiff)
+          ie.c = ie.c + extraCost
+        end
+      end
+    else
+      -- Offline or previously unseen sale: count it now on today's ledger with exact invoice copper.
+      local d = dayEntry(dk)
+      d.n = d.n + 1
+      d.m = d.m + exactRev
+      if itemId then
+        local ie = itemMetricEntry(itemId, dk, itemName)
+        if ie then
+          ie.s = ie.s + 1
+          ie.r = ie.r + exactRev
+          ie.c = ie.c + qty * estimateCraftUnitCost(itemId)
+        end
+      end
+    end
+    if ns.changed then ns.changed() end
+  elseif m.invoiceType == "outbid" and m.money > 0 then
+    local d = dayEntry(dk)
+    d.s = math.max(0, d.s - m.money)
+    if ns.changed then ns.changed() end
+  elseif m.invoiceType == "buyer" and m.itemName then
+    local bidCost = m.buyout > 0 and m.buyout or m.bid
+    local bidId = resolveTrackedItemId(m.itemName)
+    if bidId and bidCost > 0 then recordPaidMat(bidId, bidCost, m.count) end
+  end
+end
+
+local function recordMoneyDelta()
+  if not me or not GetMoney then return end
+  local ok, cur = pcall(GetMoney)
+  if not ok or type(cur) ~= "number" then return end
+  if lastMoney == nil then lastMoney = cur; return end
+  local delta = cur - lastMoney
+  lastMoney = cur
+  if delta >= 0 then return end
+  local spent = -delta
+  local t = now()
+  local dk = todayKey(t)
+  if atAH then
+    local d = dayEntry(dk)
+    d.s = d.s + spent
+    if lastAhBuy and (t - lastAhBuy.at) <= 3 then
+      if lastAhBuy.itemId then recordPaidMat(lastAhBuy.itemId, spent, lastAhBuy.qty) end
+      lastAhBuy = nil
+    end
+    if ns.changed then ns.changed() end
+  elseif atMerchant and pendingVendorBuy and (t - pendingVendorBuy.at) <= 2 then
+    local d = dayEntry(dk)
+    d.s = d.s + spent
+    if pendingVendorBuy.itemId then recordPaidMat(pendingVendorBuy.itemId, spent, pendingVendorBuy.qty) end
+    pendingVendorBuy = nil
+    if ns.changed then ns.changed() end
+  end
+end
+
+local function hookLedgerApis()
+  if ledgerHooksDone or not hooksecurefunc then return end
+  ledgerHooksDone = true
+  if C_AuctionHouse then
+    if type(C_AuctionHouse.PlaceBid) == "function" then
+      pcall(hooksecurefunc, C_AuctionHouse, "PlaceBid", function(_, bidAmount)
+        lastAhBuy = { at = now(), copper = tonumber(bidAmount) or 0 }
+      end)
+    end
+    if type(C_AuctionHouse.ConfirmCommoditiesPurchase) == "function" then
+      pcall(hooksecurefunc, C_AuctionHouse, "ConfirmCommoditiesPurchase", function(itemID, quantity)
+        lastAhBuy = { at = now(), itemId = tonumber(itemID), qty = math.max(1, tonumber(quantity) or 1) }
+      end)
+    end
+  end
+  if type(PlaceAuctionBid) == "function" then
+    pcall(hooksecurefunc, "PlaceAuctionBid", function(listType, index, bid)
+      local id, qty = nil, 1
+      if GetAuctionItemInfo then
+        local okI, _, _, count, _, _, _, _, _, _, _, _, _, _, _, _, _, itemId = pcall(GetAuctionItemInfo, listType, index)
+        if okI then id = tonumber(itemId); qty = math.max(1, tonumber(count) or 1) end
+      end
+      if not id and GetAuctionItemLink then
+        local okL, link = pcall(GetAuctionItemLink, listType, index)
+        if okL then id = itemIdFromLink(link) end
+      end
+      lastAhBuy = { at = now(), itemId = id, qty = qty, copper = tonumber(bid) or 0 }
+    end)
+  end
+  if type(BuyMerchantItem) == "function" then
+    pcall(hooksecurefunc, "BuyMerchantItem", function(index, qty)
+      local id, stack = nil, 1
+      if GetMerchantItemLink then
+        local okL, link = pcall(GetMerchantItemLink, index)
+        if okL then id = itemIdFromLink(link) end
+      end
+      if GetMerchantItemInfo then
+        local okI, _, _, _, stackCount = pcall(GetMerchantItemInfo, index)
+        if okI and tonumber(stackCount) and tonumber(stackCount) > 0 then stack = tonumber(stackCount) end
+      end
+      if id and isKnownReagent(id) then
+        pendingVendorBuy = { at = now(), itemId = id, qty = math.max(1, tonumber(qty) or stack) }
+      end
+    end)
+  end
+  if type(TakeInboxMoney) == "function" then
+    pcall(hooksecurefunc, "TakeInboxMoney", function(index) pcall(onMailLooted, index) end)
+  end
+  if type(AutoLootMailItem) == "function" then
+    pcall(hooksecurefunc, "AutoLootMailItem", function(index) pcall(onMailLooted, index) end)
+  end
 end
 
 local function questCompleted(qid)
@@ -1043,11 +1884,11 @@ end
 local function refreshLive()
   if not me then return end
   hookAuctionator()
+  hookLedgerApis()
   checkOwned(false)
   checkReps()
   checkProfs()
   checkMooncloth()
-  recalcProfits(false)
   checkWeeklyQuests(true)
   if RequestRaidInfo then RequestRaidInfo() end
   checkRaids()
@@ -1070,7 +1911,7 @@ local lastKill = 0
 local handlers = {}
 
 function handlers.ADDON_LOADED(name)
-  if name == "Auctionator" then hookAuctionator(); if me then recalcProfits(false) end; return end
+  if name == "Auctionator" then hookAuctionator(); return end
   if name ~= "WarlockSixty" then return end
   WarlockSixtyDB = WarlockSixtyDB or {}
   WarlockSixtyDB.v = 1
@@ -1104,10 +1945,91 @@ end
 
 function handlers.PLAYER_ENTERING_WORLD()
   me.level = UnitLevel("player")
+  if GetMoney then
+    local ok, cur = pcall(GetMoney)
+    if ok and type(cur) == "number" then lastMoney = cur end
+  end
   refreshLive()
   if C_Timer and C_Timer.After then
     C_Timer.After(3, function() pcall(checkWeeklyQuests, true) end)
   end
+end
+
+handlers.REPLICATE_ITEM_LIST_UPDATE = function()
+  armFullScan("REPLICATE_ITEM_LIST_UPDATE")
+  pcall(scanUndercutsFromReplicate)
+end
+handlers.AUCTION_ITEM_LIST_UPDATE = function()
+  pcall(scanUndercutsFromClassicList)
+end
+
+function handlers.AUCTION_HOUSE_SHOW()
+  atAH = true
+  hookAuctionator()
+  hookLedgerApis()
+  if GetMoney then
+    local ok, cur = pcall(GetMoney)
+    if ok and type(cur) == "number" then lastMoney = cur end
+  end
+  -- Lightweight throttled query for our own active auctions (max once per 30s, never a market scan).
+  local t = now()
+  if (t - lastOwnedQueryAt) >= 30 and not (InCombatLockdown and InCombatLockdown()) then
+    lastOwnedQueryAt = t
+    if C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions then
+      pcall(C_AuctionHouse.QueryOwnedAuctions, {})
+    elseif GetOwnerAuctionItems then
+      pcall(GetOwnerAuctionItems)
+    end
+  end
+  scanOwnedAuctions()
+end
+
+function handlers.AUCTION_HOUSE_CLOSED()
+  atAH = false
+  lastAhBuy = nil
+end
+
+handlers.OWNED_AUCTIONS_UPDATED = scanOwnedAuctions
+handlers.AUCTION_OWNED_LIST_UPDATE = scanOwnedAuctions
+handlers.MERCHANT_SHOW = function()
+  atMerchant = true
+  hookLedgerApis()
+  if GetMoney then
+    local ok, cur = pcall(GetMoney)
+    if ok and type(cur) == "number" then lastMoney = cur end
+  end
+end
+handlers.MERCHANT_CLOSED = function() atMerchant = false; pendingVendorBuy = nil end
+handlers.PLAYER_MONEY = recordMoneyDelta
+handlers.MAIL_SHOW = function() hookLedgerApis(); refreshInboxCache() end
+handlers.MAIL_INBOX_UPDATE = refreshInboxCache
+handlers.MAIL_CLOSED = function() inboxCache = {} end
+
+function handlers.CHAT_MSG_SYSTEM(msg)
+  if not me or type(msg) ~= "string" then return end
+  local soldName = msg:match(AUCTION_SOLD_PAT)
+  if not soldName or soldName == "" then return end
+  local t = now()
+  local dk = todayKey(t)
+  local itemId = resolveTrackedItemId(soldName)
+  local estRev = estimateSaleRevenue(itemId)
+  local estCost = itemId and estimateCraftUnitCost(itemId) or 0
+  local d = dayEntry(dk)
+  d.n = d.n + 1
+  d.m = d.m + estRev
+  if itemId then
+    local ie = itemMetricEntry(itemId, dk, soldName)
+    if ie then
+      ie.a = math.max(0, ie.a - 1)
+      ie.s = ie.s + 1
+      ie.r = ie.r + estRev
+      ie.c = ie.c + estCost
+    end
+  end
+  me.ahPending = me.ahPending or {}
+  me.ahPending[#me.ahPending + 1] = { name = soldName, itemId = itemId, rev = estRev, cost = estCost, day = dk, t = t }
+  prunePendingSales(t)
+  if ns.changed then ns.changed() end
 end
 
 handlers.UPDATE_INSTANCE_INFO = checkRaids
@@ -1238,12 +2160,18 @@ function ns.makeClosable(frame, onClose)
   end)
 end
 
--- This character's recorded keys and live status (reps, profs, seal gems, raids, mooncloth, profits), for the checklist window.
+-- This character's recorded keys and live status (reps, profs, seal gems, raids, mooncloth, profits, AH ledger), for the checklist window.
 ns.ev = function() return ev end
 ns.live = function() return me end
 ns.refreshLive = refreshLive
 ns.fmtCopper = fmtCopper
 ns.recalcProfits = recalcProfits
+ns.itemAhMetrics = getItemAhMetrics
+ns.undercutItems = getUndercutItems
+ns.formatUndercutShort = formatUndercutShort
+ns.todayKey = todayKey
+ns.ahDays = function() return me and me.ahDays or {} end
+ns.isFullScanArmed = function() return fullScanArmed end
 
 -- The game blocked one of this addon's calls: the "blocked from an action only available to the
 -- Blizzard UI" popup. Record which function, and what JB did just before, for the checklist's
@@ -1285,7 +2213,11 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
     end
     return
   end
+  if msg == "chart" or msg == "tracker" then
+    if ns.checklist and ns.checklist.toggleProfitChart then ns.checklist.toggleProfitChart() end
+    return
+  end
   local n = 0
   for _ in pairs(ev) do n = n + 1 end
-  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 profit refreshes top 5 craft profits.")
+  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 profit refreshes top 5 craft profits, /w60 chart opens the daily profit tracker.")
 end
