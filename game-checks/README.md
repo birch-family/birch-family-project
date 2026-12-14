@@ -77,8 +77,17 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
    It needs no sudo, and it is safe to run again.
    After that, updates need no passcode or folder. They install themselves within a few hours, or
    right away with the panel's **Update the Deck now** button (the Deck must be on and online; WoW
-   needn't be running). The panel shows the Deck's answer, for example "Installed addon 1.3.0 (6
-   files)". From Konsole instead:
+   needn't be running). When the published addon is newer than the one the Deck reports, a banner
+   at the top of the page says so and has the same button. The page shows the Deck's answer, for
+   example "Installed addon 1.3.0 (6 files)".
+   - **Pressed on another device** (a phone): the page asks through the family database, and the
+     Deck's listener runs the update.
+   - **Pressed on the Deck itself** (its Firefox), once its sync script is v3: the page opens
+     `warlocksixty://update`, which `sync.sh` registers as a link handler, and the update runs there
+     at once. The first time, Firefox asks whether to open the link: allow it (and tick "always" if
+     offered). If no answer comes within 20 seconds, the page also asks through the database.
+
+   From Konsole instead:
 
    ```bash
    ~/.config/warlocksixty/sync.sh update; ~/.config/warlocksixty/sync.sh status
@@ -124,6 +133,11 @@ Nothing polls. The addon and the sync script only do work when something happens
 - **"Update the Deck now"** is one idle connection to the family database. The listener sleeps,
   using no CPU, until the button is pressed. Firebase sends a few bytes of keep-alive every 30
   seconds. If the connection drops, it reconnects 2 minutes later.
+- **The `warlocksixty://update` link** is a hidden `.desktop` file
+  (`~/.local/share/applications/warlocksixty-update.desktop`) that `sync.sh` writes and sets as the
+  link's default with `xdg-mime`. Nothing runs until the link is opened. Only that exact link does
+  anything, and it only runs the usual update (from the hub, checksums verified). One update runs
+  at a time, so the link and the listener can't clash.
 
 ## Two version numbers
 
@@ -262,8 +276,8 @@ How the Deck installs an update:
 - It downloads only the files whose sha256 changed, and checks each one against `version.json`
   before moving it into place. If Pages is halfway through a deploy, it retries later.
 - The addon reloads the next time you log in or `/reload`.
-- If the checklist page shows "Addon X is published; the Deck has Y", the Deck hasn't picked the
-  update up yet.
+- If the checklist page's top banner says "Addon X is out; your Deck has Y", the Deck hasn't picked
+  the update up yet. Its **Update the Deck** button fetches it now.
 - To install it now, run `~/.config/warlocksixty/sync.sh update` in Desktop Mode.
 
 ## When a WoW patch breaks something
@@ -287,7 +301,8 @@ To fix it:
 Other places to look:
 - In game: `/w60 log` lists what the addon recorded.
 - On the Deck: `~/.config/warlocksixty/sync.sh status` shows the game folder, the saved file, whether
-  the "Update the Deck now" listener is running, and the last sync log lines. The full log is in `~/.config/warlocksixty/sync.log`.
+  the "Update the Deck now" listener is running, which app opens the `warlocksixty://update` link,
+  and the last sync log lines. The full log is in `~/.config/warlocksixty/sync.log`.
 - **Uploads failing** usually means the rules aren't published (see Setting it up, step 1) or the
   Deck is offline.
 
@@ -299,8 +314,9 @@ Other places to look:
 | `src/items.js` | The checklist itself: items, notes, writ routes, which game events tick each one |
 | `src/model.js` | Reset times, game vs manual ticks, newest tick wins, SavedVariables (Lua) parser, diagnostics |
 | `src/sync.js` | Passcode → key, Firebase REST + live stream, "Update the Deck now", demo store |
+| `src/deck.js` | Is the Deck behind, is this page on the Deck, and does a press open the Deck's link or ask remotely |
 | `src/demo.js` | Made-up sample data for `?demo` and tests |
-| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `Checklist.lua` window, `Rules.lua`, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator list, generated `Data.lua`, key bindings), `sync.sh` (upload, page ticks into the game, updates, the update-now listener), `install-steamdeck.sh`, `version.json` |
+| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `Checklist.lua` window, `Rules.lua`, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator list, generated `Data.lua`, key bindings), `sync.sh` (upload, page ticks into the game, updates, the update-now listener and link handler), `install-steamdeck.sh`, `version.json` |
 | `tools/addon-manifest.mjs` | Rebuilds `addon/version.json` |
 | `tools/addon-data.mjs` | Rebuilds `addon/WarlockSixty/Data.lua` from `src/items.js` |
 | `tools/addon-sim.lua` | Plays the addon through a session against a fake WoW API, with checks |

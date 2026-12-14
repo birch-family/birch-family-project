@@ -8,10 +8,13 @@
 #   - when "Update the Deck now" is pressed on the checklist page: the same update, right away.
 #     A listener holds one idle connection to the family database for this; it uses no CPU while
 #     it waits, and Firebase only sends a tiny keep-alive every 30 seconds.
+#   - when that button is pressed on the Deck itself: the page opens warlocksixty://update, which
+#     this script registers as a link handler (a hidden .desktop file), and the same update runs
+#     here at once, without the round trip through the family database.
 # Manual use:  ~/.config/warlocksixty/sync.sh [upload|update|status|board]
 # Log: ~/.config/warlocksixty/sync.log
 set -u
-SYNC_VERSION="2"
+SYNC_VERSION="3"
 CONF="$HOME/.config/warlocksixty"
 SITE="$(cat "$CONF/site" 2>/dev/null || echo https://birch-family.github.io/birch-family-project/game-checks)"
 DB="$(cat "$CONF/db" 2>/dev/null)"
@@ -204,8 +207,13 @@ PY
 
 remote_update() {
   local before after
+  # One update at a time: the listener and a link pressed on the Deck could ask together.
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$CONF/update.lock"
+    flock -w 120 9 || { log "update: another update is still running"; return 1; }
+  fi
   before="$(sha256sum "$CONF/sync.sh" 2>/dev/null)"
-  log "update: asked for from the checklist page"
+  log "update: asked for from the checklist page${1:+ ($1)}"
   update force
   ensure_units
   report "${UPDATE_MSG:-Checked for updates.}"
@@ -257,9 +265,50 @@ with urllib.request.urlopen(req, timeout=90) as resp:
 PY
 }
 
+# "Update the Deck now" pressed on the Deck itself: the page opens warlocksixty://update. Only that
+# exact link does anything, and it only ever runs the usual update (from the hub, checksums
+# verified); nothing in the link is passed on. Firefox asks before it opens the link.
+LINK="warlocksixty://update"
+open_link() {
+  case "${1:-}" in
+    "$LINK"|"$LINK/") ;;
+    *) log "link: ignored ${1:-(none)}"; return 2 ;;
+  esac
+  remote_update "on the Deck"
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a "Warlock Sixty" "Warlock Sixty" "${UPDATE_MSG:-Checked for updates.}" >/dev/null 2>&1 || true
+  fi
+}
+
+# Register this script as the handler for warlocksixty:// links (a hidden .desktop file), so a Deck
+# set up before it existed gets it with its next update. Rewritten only when it changes.
+ensure_link() {
+  local apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications" file entry
+  file="$apps/warlocksixty-update.desktop"
+  entry="[Desktop Entry]
+Type=Application
+Name=Warlock Sixty: update the addon
+Comment=Runs when \"Update the Deck now\" is pressed on the checklist page on this Deck
+Exec=$CONF/sync.sh open-link %u
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/warlocksixty;"
+  mkdir -p "$apps"
+  if [ "$(cat "$file" 2>/dev/null)" != "$entry" ]; then
+    printf '%s\n' "$entry" > "$file"
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1
+    log "link: warlocksixty:// handler registered"
+  fi
+  if command -v xdg-mime >/dev/null 2>&1 \
+    && [ "$(xdg-mime query default x-scheme-handler/warlocksixty 2>/dev/null)" != "warlocksixty-update.desktop" ]; then
+    xdg-mime default warlocksixty-update.desktop x-scheme-handler/warlocksixty >/dev/null 2>&1 || true
+  fi
+}
+
 # The listener is a systemd user service. This script makes or refreshes its unit, so a Deck set
-# up before it existed gets it with its next update.
+# up before it existed gets it with its next update. The link handler comes along with it.
 ensure_units() {
+  ensure_link
   command -v systemctl >/dev/null 2>&1 || return 0
   local units="$HOME/.config/systemd/user" unit
   unit="[Unit]
@@ -290,6 +339,9 @@ status() {
   if command -v systemctl >/dev/null 2>&1; then
     echo "Update-now listener: $(systemctl --user is-active warlocksixty-listen.service 2>/dev/null)"
   fi
+  if command -v xdg-mime >/dev/null 2>&1; then
+    echo "Update link on this Deck: $(xdg-mime query default x-scheme-handler/warlocksixty 2>/dev/null || echo none)"
+  fi
   echo "Last log lines:"
   tail -n 10 "$CONF/sync.log" 2>/dev/null
 }
@@ -301,6 +353,7 @@ case "${1:-auto}" in
   board) board ;;
   board-wait) board_wait ;;
   remote-update) remote_update ;;
+  open-link) open_link "${2:-}" ;;
   listen) listen ;;
   auto) sleep 3; upload; board_soon; update; ensure_units ;;
   *) echo "usage: $0 [upload|update|status|board]"; exit 2 ;;
