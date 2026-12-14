@@ -188,7 +188,7 @@ export function readGame(db) {
     : null;
   const profits = Object.values(c.profits || {})
     .filter((p) => p && typeof p === 'object' && typeof p.name === 'string' && p.name)
-    .slice(0, 3)
+    .slice(0, 5)
     .map((p, idx) => ({
       id: typeof p.id === 'string' && /^[a-z0-9-]{1,40}$/.test(p.id) ? p.id : `profit-${idx + 1}`,
       name: String(p.name),
@@ -196,6 +196,7 @@ export function readGame(db) {
       profit: Number(p.profit) || 0,
       sell: Number(p.sell) || 0,
       cost: Number(p.cost) || 0,
+      demand: typeof p.demand === 'string' ? p.demand : '',
       ah: Object.values(p.ah || {}).filter((x) => typeof x === 'string' && x),
       mats: Object.values(p.mats || {}).filter((x) => typeof x === 'string' && x),
     }));

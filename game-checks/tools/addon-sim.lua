@@ -152,22 +152,27 @@ function IsPlayerSpell(id) return id == 23161 or id == 5500 or id == 687 end
 function GetSpellInfo(id) if type(id) == "number" and SPELLS[id] then return SPELLS[id], nil, 136000 + id end end
 local ITEMS = {
   [99001] = { "Mote Gatherer", 99002 },
-  [2589]  = { "Linen Cloth" },
-  [14156] = { "Runecloth Bag", nil, 0 },
-  [14152] = { "Robe of the Void", nil, 1 }, -- BoP: must be skipped by craft profit scanner
-  [13867] = { "Runecloth Gloves", nil, 2 },
-  [15993] = { "Thorium Grenade", nil, 0 },
-  [16040] = { "Arcane Bomb", nil, 0 },
-  [14047] = { "Runecloth", nil, 0 },
-  [8170]  = { "Rugged Leather", nil, 0 },
-  [14341] = { "Rune Thread", nil, 0 },
-  [12359] = { "Thorium Bar", nil, 0 },
-  [15992] = { "Dense Blasting Powder", nil, 0 },
-  [12360] = { "Arcanite Bar", nil, 0 },
+  [2589]  = { "Linen Cloth", nil, 0, 7, 20 },
+  [14342] = { "Mooncloth", nil, 0, 7, 20 }, -- excluded (4-day CD tracked on Weekly)
+  [18984] = { "Dimensional Ripper - Everlook", nil, 0, 15, 1 }, -- excluded (transporter)
+  [18986] = { "Ultrasafe Transporter: Gadgetzan", nil, 0, 15, 1 }, -- excluded (transporter)
+  [14156] = { "Runecloth Bag", nil, 0, 1, 1 }, -- Container (fast mover)
+  [14152] = { "Robe of the Void", nil, 1, 4, 1 }, -- BoP: must be skipped by craft profit scanner
+  [13867] = { "Runecloth Gloves", nil, 2, 4, 1 }, -- Slow armor (non-stackable)
+  [15993] = { "Thorium Grenade", nil, 0, 0, 20 }, -- Consumable stackable (fast mover)
+  [16040] = { "Arcane Bomb", nil, 0, 0, 20 }, -- Consumable stackable (fast mover)
+  [10559] = { "Mithril Tube", nil, 0, 7, 20 }, -- Trade good stackable (fast mover)
+  [10561] = { "Mithril Casing", nil, 0, 7, 20 }, -- Trade good stackable (fast mover)
+  [14047] = { "Runecloth", nil, 0, 7, 20 },
+  [8170]  = { "Rugged Leather", nil, 0, 7, 20 },
+  [14341] = { "Rune Thread", nil, 0, 7, 20 },
+  [12359] = { "Thorium Bar", nil, 0, 7, 20 },
+  [15992] = { "Dense Blasting Powder", nil, 0, 7, 20 },
+  [12360] = { "Arcanite Bar", nil, 0, 7, 20 },
 }
 function GetItemInfo(id)
   local i = ITEMS[id]
-  if i then return i[1], nil, 1, 1, 1, "", "", 1, "", 134000 + id, 0, 0, 0, i[3] or 0 end
+  if i then return i[1], nil, 1, 1, 1, "", "", i[5] or 1, "", 134000 + id, 0, i[4] or 0, 0, i[3] or 0 end
 end
 function GetItemSpell(id) local i = ITEMS[id]; if i and i[2] then return "Gather", i[2] end end
 C_Container = {
@@ -207,7 +212,7 @@ local moonclothRem = 2 * 3600 + 30 * 60 -- 2h 30m left (inside 4-hour heads-up w
 local tradeProf = "Tailoring"
 local tradeRecipes = {
   Tailoring = {
-    { name = "Mooncloth", kind = "optimal", outId = nil, yield = 1, cd = function() return moonclothRem end, mats = {} },
+    { name = "Mooncloth", kind = "optimal", outId = 14342, yield = 1, cd = function() return moonclothRem end, mats = { { 14047, 2, "Runecloth" } } },
     { name = "Runecloth Bag", kind = "optimal", outId = 14156, yield = 1, mats = { { 14047, 20, "Runecloth" }, { 8170, 2, "Rugged Leather" }, { 14341, 1, "Rune Thread" } } },
     { name = "Robe of the Void", kind = "optimal", outId = 14152, yield = 1, mats = { { 14047, 10, "Runecloth" } } }, -- BoP: skipped
     { name = "Runecloth Gloves", kind = "optimal", outId = 13867, yield = 1, mats = { { 14047, 8, "Runecloth" }, { 14341, 1, "Rune Thread" } } },
@@ -215,6 +220,10 @@ local tradeRecipes = {
   Engineering = {
     { name = "Thorium Grenade", kind = "optimal", outId = 15993, yield = 1, mats = { { 12359, 3, "Thorium Bar" }, { 15992, 3, "Dense Blasting Powder" } } },
     { name = "Arcane Bomb", kind = "optimal", outId = 16040, yield = 3, mats = { { 12360, 1, "Arcanite Bar" }, { 12359, 3, "Thorium Bar" } } },
+    { name = "Mithril Tube", kind = "optimal", outId = 10559, yield = 1, mats = { { 12359, 1, "Thorium Bar" } } },
+    { name = "Mithril Casing", kind = "optimal", outId = 10561, yield = 1, mats = { { 12359, 1, "Thorium Bar" } } },
+    { name = "Dimensional Ripper - Everlook", kind = "optimal", outId = 18984, yield = 1, mats = { { 12359, 2, "Thorium Bar" } } },
+    { name = "Ultrasafe Transporter: Gadgetzan", kind = "optimal", outId = 18986, yield = 1, mats = { { 12359, 2, "Thorium Bar" } } },
   },
 }
 local tradeSelected = 2
@@ -610,11 +619,16 @@ WarlockSixtyDB.diag.errs[ahErr] = nil -- keep the fixture's error list to the on
 
 -- ---------- Auctionator top-3 craft profit tracker (Tailoring + Engineering -> Daily tab + AH lists) ----------
 local aucPrices = {
+  [14342] = 500000, -- Mooncloth 50g: huge paper profit, but MUST be excluded (4-day CD)
+  [18984] = 600000, -- Dimensional Ripper - Everlook 60g: MUST be excluded
+  [18986] = 600000, -- Ultrasafe Transporter: Gadgetzan 60g: MUST be excluded
   [14156] = 100000, -- Runecloth Bag sells 10g -> 9g50s after 5% cut; mats 20*15s + 2*50s + 50s vendor = 4g50s -> +5g profit
   [14152] = 999999, -- Robe of the Void (BoP: must be ignored)
-  [13867] = 30000,  -- Runecloth Gloves sells 3g -> 2g85s; mats 8*15s + 50s = 1g70s -> +1g15s profit
+  [13867] = 250000, -- Runecloth Gloves spiked to 25g today, but mean is 3g & stagnant 1/day slow armor -> capped + deprioritized!
   [15993] = 80000,  -- Thorium Grenade sells 8g -> 7g60s; mats 3*1g + 3*20s = 3g60s -> +4g profit
   [16040] = 60000,  -- Arcane Bomb (yield 3) sells 18g -> 17g10s; mats 1*10g + 3*1g = 13g -> +4g10s profit
+  [10559] = 35000,  -- Mithril Tube sells 3g50s -> 3g32s; mats 1g -> +2g32s profit
+  [10561] = 30000,  -- Mithril Casing sells 3g -> 2g85s; mats 1g -> +1g85s profit
   [14047] = 1500,   -- Runecloth 15s
   [8170]  = 5000,   -- Rugged Leather 50s
   [14341] = 8000,   -- Rune Thread 80s on AH (vendor is 50s -> should use vendor price & exclude from AH list)
@@ -622,42 +636,113 @@ local aucPrices = {
   [15992] = 2000,   -- Dense Blasting Powder 20s
   [12360] = 100000, -- Arcanite Bar 10g
 }
+local aucAges = { [14156] = 0, [13867] = 0, [15993] = 0, [16040] = 0 }
+local aucHistory = {
+  ["14156"] = {
+    { rawDay = 1, minSeen = 98000,  available = 22 },
+    { rawDay = 2, minSeen = 101000, available = 18 },
+    { rawDay = 3, minSeen = 99000,  available = 25 },
+    { rawDay = 4, minSeen = 100000, available = 21 },
+    { rawDay = 5, minSeen = 102000, available = 19 },
+  },
+  ["15993"] = {
+    { rawDay = 1, minSeen = 79000, available = 30 },
+    { rawDay = 2, minSeen = 81000, available = 26 },
+    { rawDay = 3, minSeen = 80000, available = 35 },
+    { rawDay = 4, minSeen = 78000, available = 28 },
+    { rawDay = 5, minSeen = 82000, available = 32 },
+  },
+  ["16040"] = {
+    { rawDay = 1, minSeen = 59000, available = 14 },
+    { rawDay = 2, minSeen = 60000, available = 16 },
+    { rawDay = 3, minSeen = 61000, available = 12 },
+    { rawDay = 4, minSeen = 60000, available = 15 },
+    { rawDay = 5, minSeen = 59500, available = 13 },
+  },
+  -- Stagnant 1-listing overpriced slow armor bait (mean 3g, identical 1 unit relisted every day)
+  ["13867"] = {
+    { rawDay = 1, minSeen = 30000, available = 1 },
+    { rawDay = 2, minSeen = 30000, available = 1 },
+    { rawDay = 3, minSeen = 30000, available = 1 },
+    { rawDay = 4, minSeen = 30000, available = 1 },
+    { rawDay = 5, minSeen = 30000, available = 1 },
+  },
+  ["10559"] = {
+    { rawDay = 1, minSeen = 34000, available = 15 },
+    { rawDay = 2, minSeen = 35000, available = 18 },
+    { rawDay = 3, minSeen = 36000, available = 14 },
+    { rawDay = 4, minSeen = 35000, available = 16 },
+    { rawDay = 5, minSeen = 35500, available = 17 },
+  },
+  ["10561"] = {
+    { rawDay = 1, minSeen = 29500, available = 12 },
+    { rawDay = 2, minSeen = 30000, available = 15 },
+    { rawDay = 3, minSeen = 30500, available = 11 },
+    { rawDay = 4, minSeen = 30000, available = 14 },
+    { rawDay = 5, minSeen = 29800, available = 13 },
+  },
+}
 local vendorPrices = { [14341] = 5000 } -- Rune Thread 50s from vendor
 local aucDbCbs = {}
 lists = {}
-Auctionator = { API = { v1 = {
-  CreateShoppingList = function(_, name, terms) lists[name] = terms end,
-  GetAuctionPriceByItemID = function(_, id) return aucPrices[id] end,
-  GetVendorPriceByItemID = function(_, id) return vendorPrices[id] end,
-  RegisterForDBUpdate = function(_, cb) aucDbCbs[#aucDbCbs + 1] = cb end,
-} } }
+Auctionator = {
+  API = { v1 = {
+    CreateShoppingList = function(_, name, terms) lists[name] = terms end,
+    GetAuctionPriceByItemID = function(_, id) return aucPrices[id] end,
+    GetAuctionAgeByItemID = function(_, id) return aucAges[id] or 0 end,
+    GetVendorPriceByItemID = function(_, id) return vendorPrices[id] end,
+    RegisterForDBUpdate = function(_, cb) aucDbCbs[#aucDbCbs + 1] = cb end,
+  } },
+  Database = {
+    GetPriceHistory = function(_, key) return aucHistory[tostring(key)] end,
+  },
+}
 -- Open Tailoring and Engineering once to cache known sellable recipes
 tradeProf = "Tailoring"; fire("TRADE_SKILL_SHOW")
 tradeProf = "Engineering"; fire("TRADE_SKILL_SHOW")
 ns.refreshLive() -- hooks Auctionator RegisterForDBUpdate and ranks top 3
-check(rows["profit-1"] and rows["profit-2"] and rows["profit-3"],
-  "top 3 profitable Tailoring/Engineering crafts are added as Daily checklist rows")
+check(rows["profit-1"] and rows["profit-2"] and rows["profit-3"] and rows["profit-4"] and rows["profit-5"],
+  "top 5 profitable Tailoring/Engineering crafts are added as Daily checklist rows")
 check(rows["profit-1"].item.t:find("Runecloth Bag (+5g)", 1, true)
-  and rows["profit-2"].item.t:find("Arcane Bomb (+4g 10s)", 1, true)
-  and rows["profit-3"].item.t:find("Thorium Grenade (+4g)", 1, true),
-  "top 3 crafts are sorted by net profit after 5% AH cut (skipping BoP Robe of the Void)")
+  and rows["profit-2"].item.t:find("Thorium Grenade (+4g)", 1, true)
+  and rows["profit-3"].item.t:find("Arcane Bomb (+4g 10s)", 1, true)
+  and rows["profit-4"].item.t:find("Mithril Tube", 1, true)
+  and rows["profit-5"].item.t:find("Mithril Casing", 1, true),
+  "top 5 crafts prioritize high-volume active crafts (skipping Mooncloth, Dimensional Transporters, BoP, and stagnant armor bait)")
+check(me.profits[1].demand and me.profits[1].demand:find("High demand", 1, true) and rows["profit-1"].detail.text:find("High demand", 1, true),
+  "craft profit rows show AH demand & history summary")
 check(not done("profit-1"), "craft profit items stay unchecked until manually ticked")
 rows["profit-1"].ah:Click()
 local bagMats = lists["JB: Craft Runecloth Bag"]
-check(bagMats and #bagMats == 2 and bagMats[1] == "Runecloth" and bagMats[2] == "Rugged Leather",
-  "clicking AH list on a profitable craft creates a shopping list of its AH components (skipping cheaper vendor mats)")
--- Simulate an Auctionator full scan changing prices: Thorium Grenade jumps to #1!
+check(bagMats and #bagMats == 2 and bagMats[1] == "Runecloth 20" and bagMats[2] == "Rugged Leather 2",
+  "clicking AH list on a profitable craft includes purchase quantities in each search term (skipping cheaper vendor mats)")
+-- Simulate an Auctionator full scan changing prices & history: Thorium Grenade jumps to #1!
 aucPrices[15993] = 200000 -- Thorium Grenade now sells 20g -> +15g 40s profit!
+aucHistory["15993"] = {
+  { rawDay = 1, minSeen = 195000, available = 25 },
+  { rawDay = 2, minSeen = 200000, available = 30 },
+  { rawDay = 3, minSeen = 198000, available = 28 },
+  { rawDay = 4, minSeen = 202000, available = 32 },
+  { rawDay = 5, minSeen = 200000, available = 29 },
+}
 check(#aucDbCbs == 1, "addon registered for Auctionator DB updates (full scan auto-refresh)")
 timers = {}
 aucDbCbs[1]()
 for _, fn in ipairs(timers) do fn() end
 check(rows["profit-1"].item.t:find("Thorium Grenade (+15g 40s)", 1, true),
   "an Auctionator full scan automatically refreshes the top 3 profitable crafts on the Daily tab")
+-- Stale items (age > 3 days) are skipped automatically
+aucAges[16040] = 5
+ns.recalcProfits(false)
+local hasArcane = false
+for _, p in ipairs(me.profits or {}) do if p.itemId == 16040 then hasArcane = true end end
+check(not hasArcane, "stale items not seen on the AH in >3 days are skipped")
+aucAges[16040] = 0
+ns.recalcProfits(false)
 rows["profit-1"].ah:Click()
 local grenMats = lists["JB: Craft Thorium Grenade"]
-check(grenMats and #grenMats == 2 and grenMats[1] == "Thorium Bar" and grenMats[2] == "Dense Blasting Powder",
-  "the refreshed #1 craft's AH list button immediately targets its new components")
+check(grenMats and #grenMats == 2 and grenMats[1] == "Thorium Bar 3" and grenMats[2] == "Dense Blasting Powder 3",
+  "the refreshed #1 craft's AH list button immediately targets its new components with quantities")
 
 -- ---------- embedded AH list button inside the profession window (below Auctionator's Profit: line) ----------
 TradeSkillFrame = widget("TradeSkillFrame")
@@ -683,8 +768,8 @@ check(tsBtn and tsBtn.shown and tsBtn.anchor == profitFS and tsBtn:GetParent() =
   "profession window embeds AH list button anchored right below Auctionator's Profit: text")
 tsBtn:Click()
 local tsBag = lists["JB: Craft Runecloth Bag"]
-check(tsBag and #tsBag == 3 and tsBag[1] == "Runecloth" and tsBag[2] == "Rugged Leather" and tsBag[3] == "Rune Thread",
-  "clicking profession AH list adds ALL components of the selected craft to Auctionator")
+check(tsBag and #tsBag == 3 and tsBag[1] == "Runecloth 20" and tsBag[2] == "Rugged Leather 2" and tsBag[3] == "Rune Thread 1",
+  "clicking profession AH list adds ALL components with required quantities to Auctionator")
 tsBtn.scripts.OnEnter(tsBtn)
 check(table.concat(GameTooltip.lines, "\n"):find("Runecloth x20", 1, true) and table.concat(GameTooltip.lines, "\n"):find("Rune Thread x1", 1, true),
   "profession AH list tooltip lists all components with quantities")
@@ -695,11 +780,11 @@ TradeSkillFrame_SetSelection(1) -- Thorium Grenade
 for _, fn in ipairs(timers) do fn() end
 tsBtn:Click()
 local tsGren = lists["JB: Craft Thorium Grenade"]
-check(tsBtn.shown and tsGren and #tsGren == 2 and tsGren[1] == "Thorium Bar" and tsGren[2] == "Dense Blasting Powder",
+check(tsBtn.shown and tsGren and #tsGren == 2 and tsGren[1] == "Thorium Bar 3" and tsGren[2] == "Dense Blasting Powder 3",
   "switching recipe in the profession window updates the embedded AH list button automatically")
--- Selecting a recipe with no reagents (e.g. Mooncloth mock) hides the button
+-- Selecting no recipe / a header hides the button
 tradeProf = "Tailoring"
-TradeSkillFrame_SetSelection(1)
+TradeSkillFrame_SetSelection(0)
 check(not tsBtn.shown, "embedded AH list button hides when a recipe has no reagents or a header is selected")
 TradeSkillFrame, TradeSkillDetailScrollChildFrame = nil, nil
 
@@ -790,12 +875,12 @@ check(pBtn and pBtn.shown and pBtn.anchor == profProfitFS and pBtn:GetParent() =
   "modern ProfessionsFrame embeds AH list button directly below Auctionator's Profit: line")
 pBtn:Click()
 local modBag = lists["JB: Craft Runecloth Bag"]
-check(modBag and #modBag == 3 and modBag[1] == "Runecloth" and modBag[2] == "Rugged Leather" and modBag[3] == "Rune Thread",
-  "clicking ProfessionsFrame AH list adds all required craft components (skipping optional slots)")
+check(modBag and #modBag == 3 and modBag[1] == "Runecloth 20" and modBag[2] == "Rugged Leather 2" and modBag[3] == "Rune Thread 1",
+  "clicking ProfessionsFrame AH list adds all required craft components with quantities (skipping optional slots)")
 schemForm:Init({ recipeID = 19790, name = "Thorium Grenade" })
 pBtn:Click()
 local modGren = lists["JB: Craft Thorium Grenade"]
-check(modGren and #modGren == 2 and modGren[1] == "Thorium Bar" and modGren[2] == "Dense Blasting Powder",
+check(modGren and #modGren == 2 and modGren[1] == "Thorium Bar 3" and modGren[2] == "Dense Blasting Powder 3",
   "switching recipe in ProfessionsFrame updates the embedded AH list button automatically")
 
 C_TradeSkillUI, ProfessionsFrame = nil, nil

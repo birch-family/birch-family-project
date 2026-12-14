@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.7.3"
+local VERSION = "1.7.4"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -283,7 +283,7 @@ local function checkMooncloth()
   end
 end
 
--- ---------- Auctionator craft profit top-3 (Tailoring & Engineering) ----------
+-- ---------- Auctionator craft profit top-5 (Tailoring & Engineering) ----------
 local function fmtCopper(c)
   c = math.floor((tonumber(c) or 0) + 0.5)
   local neg = c < 0
@@ -317,11 +317,180 @@ local function itemNameById(id)
   return nil
 end
 
-local function itemBindType(id)
+-- Crafts to never suggest as daily AH flips (4-day CD already on Weekly, specialty teleporters, etc.).
+local EXCLUDED_CRAFT_IDS = {
+  [14342] = true, -- Mooncloth
+  [18984] = true, -- Dimensional Ripper - Everlook
+  [18986] = true, -- Ultrasafe Transporter: Gadgetzan
+  [30542] = true, -- Dimensional Ripper - Area 52
+  [30544] = true, -- Ultrasafe Transporter: Toshley's Station
+}
+local EXCLUDED_CRAFT_PATTERNS = { "mooncloth", "dimensional ripper", "transporter", "wormhole generator" }
+
+local function isExcludedCraft(id, name)
+  if id and EXCLUDED_CRAFT_IDS[id] then return true end
+  if type(name) == "string" and name ~= "" then
+    local low = name:lower()
+    for _, pat in ipairs(EXCLUDED_CRAFT_PATTERNS) do
+      if low:find(pat, 1, true) then return true end
+    end
+  end
+  return false
+end
+
+local function itemMeta(id)
   local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-  if not get or not id then return nil end
-  local ok, _, _, _, _, _, _, _, _, _, _, _, _, _, bindType = pcall(get, id)
-  return ok and bindType or nil
+  if not get or not id then return nil, nil, nil end
+  local ok, _, _, _, _, _, _, _, stackCount, _, _, _, classID, _, bindType = pcall(get, id)
+  if not ok then return nil, nil, nil end
+  return bindType, classID, tonumber(stackCount) or 1
+end
+
+local function itemBindType(id)
+  local bindType = itemMeta(id)
+  return bindType
+end
+
+-- Fast-mover velocity for selling 3-5 crafts within ~8 hours:
+-- consumables/bombs (0), bags (1), ammo (6), trade goods (7), enhancements (8), or stackables beat 1-off armor/weapons.
+local FAST_CLASSES = { [0] = true, [1] = true, [6] = true, [7] = true, [8] = true }
+local SLOW_CLASSES = { [2] = true, [4] = true }
+
+local function itemVelocity(classID, stackCount)
+  if (stackCount and stackCount > 1) or (classID and FAST_CLASSES[classID]) then return 1.3, true end
+  if classID and SLOW_CLASSES[classID] then return 0.3, false end
+  return 0.75, false
+end
+
+-- Read Auctionator's historical scan data (days seen, average daily volume, mean min price, price/supply turnover)
+-- plus optional TSM DBRegionSaleRate when TSM is installed. Never errors if internal fields change.
+local function readMarketHistory(api, id)
+  local age
+  if type(api.GetAuctionAgeByItemID) == "function" then
+    local okA, a = pcall(api.GetAuctionAgeByItemID, "WarlockSixty", id)
+    if okA and type(a) == "number" then age = a end
+  end
+  local key = tostring(id)
+  local daysSeen, sumAvail, sumMin, minLo, minHi, avLo, avHi = 0, 0, 0, nil, nil, nil, nil
+  local meanPrice
+  local db = Auctionator and Auctionator.Database
+  if type(db) == "table" then
+    if type(db.GetMeanPrice) == "function" then
+      local okM, mp = pcall(db.GetMeanPrice, db, key, 14)
+      if okM and type(mp) == "number" and mp > 0 then meanPrice = mp end
+    end
+    local rows
+    if type(db.GetPriceHistory) == "function" then
+      local okH, h = pcall(db.GetPriceHistory, db, key)
+      if okH and type(h) == "table" then rows = h end
+    end
+    if rows and #rows > 0 then
+      local startIdx = math.max(1, #rows - 13)
+      for i = startIdx, #rows do
+        local row = rows[i]
+        if type(row) == "table" then
+          local ms = tonumber(row.minSeen)
+          local av = tonumber(row.available) or 0
+          if ms and ms > 0 then
+            daysSeen = daysSeen + 1
+            sumMin = sumMin + ms
+            sumAvail = sumAvail + av
+            if not minLo or ms < minLo then minLo = ms end
+            if not minHi or ms > minHi then minHi = ms end
+            if av > 0 then
+              if not avLo or av < avLo then avLo = av end
+              if not avHi or av > avHi then avHi = av end
+            end
+          end
+        end
+      end
+    elseif type(db.db) == "table" and type(db.db[key]) == "table" then
+      local ent = db.db[key]
+      if type(ent.l) == "table" then
+        local dayKeys = {}
+        for d in pairs(ent.l) do
+          local dn = tonumber(d)
+          if dn then dayKeys[#dayKeys + 1] = dn end
+        end
+        table.sort(dayKeys)
+        local startIdx = math.max(1, #dayKeys - 13)
+        for i = startIdx, #dayKeys do
+          local d = dayKeys[i]
+          local dk = ent.l[d] ~= nil and d or tostring(d)
+          local ms = tonumber(ent.l[dk])
+          local av = (type(ent.a) == "table" and tonumber(ent.a[dk])) or 0
+          if ms and ms > 0 then
+            daysSeen = daysSeen + 1
+            sumMin = sumMin + ms
+            sumAvail = sumAvail + av
+            if not minLo or ms < minLo then minLo = ms end
+            if not minHi or ms > minHi then minHi = ms end
+            if av > 0 then
+              if not avLo or av < avLo then avLo = av end
+              if not avHi or av > avHi then avHi = av end
+            end
+          end
+        end
+      end
+    end
+  end
+  if not meanPrice and daysSeen > 0 then meanPrice = math.floor(sumMin / daysSeen + 0.5) end
+  local avgAvail = daysSeen > 0 and (sumAvail / daysSeen) or 0
+  local moved = daysSeen >= 2 and ((minLo and minHi and minLo ~= minHi) or (avLo and avHi and avLo ~= avHi))
+  local saleRate
+  if type(TSM_API) == "table" and type(TSM_API.GetCustomPriceValue) == "function" then
+    local okT, sr = pcall(TSM_API.GetCustomPriceValue, "DBRegionSaleRate", "i:" .. key)
+    if okT and type(sr) == "number" then saleRate = sr > 1 and (sr / 100) or sr end
+  end
+  return {
+    age = age,
+    daysSeen = daysSeen,
+    avgAvail = avgAvail,
+    meanPrice = meanPrice,
+    moved = moved,
+    saleRate = saleRate,
+  }
+end
+
+local function scoreLiquidity(hist, classID, stackCount)
+  local vel, isFast = itemVelocity(classID, stackCount)
+  local mult = vel
+  if hist.age then
+    if hist.age == 1 then mult = mult * 0.85
+    elseif hist.age >= 2 then mult = mult * 0.6 end
+  end
+  if hist.daysSeen > 0 then
+    if hist.daysSeen >= 5 then mult = mult * 1.25
+    elseif hist.daysSeen >= 3 then mult = mult * 1.0
+    elseif hist.daysSeen == 2 then mult = mult * 0.75
+    else mult = mult * 0.45 end
+
+    if hist.avgAvail >= 20 then mult = mult * 1.35
+    elseif hist.avgAvail >= 8 then mult = mult * 1.15
+    elseif hist.avgAvail >= 3 then mult = mult * 0.9
+    else mult = mult * 0.4 end
+
+    if hist.daysSeen >= 2 then
+      if hist.moved then mult = mult * 1.15
+      elseif hist.avgAvail <= 2 then mult = mult * 0.35 end
+    end
+  end
+  if hist.saleRate then
+    mult = mult * math.min(1.6, math.max(0.2, hist.saleRate * 3))
+  end
+  local demand
+  if hist.saleRate then
+    demand = ("Sale rate %d%%"):format(math.floor(hist.saleRate * 100 + 0.5))
+  elseif hist.daysSeen > 0 then
+    local av = math.floor(hist.avgAvail + 0.5)
+    local tier = (hist.avgAvail >= 12 and hist.daysSeen >= 3) and "High demand"
+      or (hist.avgAvail >= 4 and "Active") or "Thin"
+    demand = av > 0 and ("%s (~%d/day, %dd)"):format(tier, av, hist.daysSeen)
+      or ("%s (%dd)"):format(tier, hist.daysSeen)
+  else
+    demand = isFast and "Fast mover" or (SLOW_CLASSES[classID] and "Slow gear" or "Active")
+  end
+  return mult, demand
 end
 
 local function matchProfCode(name)
@@ -407,51 +576,89 @@ local function recalcProfits(announce)
     return (ok and type(p) == "number" and p > 0) and p or nil
   end
 
-  local ranked, sellHits, matMiss = {}, 0, 0
+  local ranked, sellHits, matMiss, skippedExcl, skippedStale = {}, 0, 0, 0, 0
   for _, pair in ipairs({ { "T", listT }, { "E", listE } }) do
     local profCode, list = pair[1], pair[2]
     for _, rec in ipairs(list) do
-      if type(rec) == "table" and rec.o and type(rec.m) == "table" and #rec.m > 0 and itemBindType(rec.o) ~= 1 then
-        local sellUnit = aucPrice(rec.o)
-        if sellUnit then
-          sellHits = sellHits + 1
-          local yield = math.max(1, tonumber(rec.y) or 1)
-          local revenue = math.floor(sellUnit * yield * 0.95) -- after 5% AH cut
-          local cost, okMats = 0, true
-          local ahNames, matLines, seen = {}, {}, {}
-          for _, mat in ipairs(rec.m) do
-            local mid, qty = tonumber(mat[1]), math.max(1, tonumber(mat[2]) or 1)
-            local ahP, vP = mid and aucPrice(mid) or nil, mid and vendPrice(mid) or nil
-            local unit = (ahP and vP) and math.min(ahP, vP) or (ahP or vP)
-            if not unit then okMats = false; matMiss = matMiss + 1; break end
-            cost = cost + unit * qty
-            local mName = mat[3] or resolveItemName(mid)
-            if mName and mName ~= "" then
-              matLines[#matLines + 1] = mName .. " x" .. qty
-              -- Only add AH-sourced components to the AH shopping list (skip purely vendor mats when cheaper at vendor).
-              if (not vP or (ahP and ahP <= vP)) and not seen[mName] then
-                seen[mName] = true
-                ahNames[#ahNames + 1] = mName
-              end
-            end
-          end
-          if okMats and revenue > cost then
-            if #ahNames == 0 then
+      local recName = type(rec) == "table" and (rec.n or resolveItemName(rec.o)) or nil
+      local bindType, classID, stackCount
+      if type(rec) == "table" and rec.o then bindType, classID, stackCount = itemMeta(rec.o) end
+      if type(rec) == "table" and rec.o and type(rec.m) == "table" and #rec.m > 0 then
+        if bindType == 1 or isExcludedCraft(rec.o, recName) then
+          skippedExcl = skippedExcl + 1
+        else
+          local sellUnit = aucPrice(rec.o)
+          if sellUnit then
+            local hist = readMarketHistory(api, rec.o)
+            if (hist.age and hist.age > 3) or (hist.saleRate and hist.saleRate < 0.05) then
+              skippedStale = skippedStale + 1
+            else
+              sellHits = sellHits + 1
+              -- Cap single-scan price spikes to 115% of recent mean so overpriced bait listings don't hijack top 5.
+              local effSell = (hist.meanPrice and hist.daysSeen >= 2)
+                and math.min(sellUnit, math.floor(hist.meanPrice * 1.15 + 0.5))
+                or sellUnit
+              local yield = math.max(1, tonumber(rec.y) or 1)
+              local revenue = math.floor(effSell * yield * 0.95) -- after 5% AH cut
+              local cost, okMats = 0, true
+              local ahNames, matLines, ahIdx, ahQty = {}, {}, {}, {}
               for _, mat in ipairs(rec.m) do
-                local mName = mat[3] or resolveItemName(tonumber(mat[1]))
-                if mName and mName ~= "" and not seen[mName] then seen[mName] = true; ahNames[#ahNames + 1] = mName end
+                local mid, qty = tonumber(mat[1]), math.max(1, tonumber(mat[2]) or 1)
+                local ahP, vP = mid and aucPrice(mid) or nil, mid and vendPrice(mid) or nil
+                local unit = (ahP and vP) and math.min(ahP, vP) or (ahP or vP)
+                if not unit then okMats = false; matMiss = matMiss + 1; break end
+                cost = cost + unit * qty
+                local mName = mat[3] or resolveItemName(mid)
+                if mName and mName ~= "" then
+                  matLines[#matLines + 1] = mName .. " x" .. qty
+                  -- Only add AH-sourced components to the AH shopping list (skip purely vendor mats when cheaper at vendor).
+                  if not vP or (ahP and ahP <= vP) then
+                    if not ahIdx[mName] then
+                      ahIdx[mName] = #ahNames + 1
+                      ahNames[ahIdx[mName]] = mName
+                      ahQty[mName] = qty
+                    else
+                      ahQty[mName] = ahQty[mName] + qty
+                    end
+                  end
+                end
+              end
+              local netProfit = revenue - cost
+              if okMats and netProfit > 0 then
+                if #ahNames == 0 then
+                  for _, mat in ipairs(rec.m) do
+                    local qty = math.max(1, tonumber(mat[2]) or 1)
+                    local mName = mat[3] or resolveItemName(tonumber(mat[1]))
+                    if mName and mName ~= "" then
+                      if not ahIdx[mName] then
+                        ahIdx[mName] = #ahNames + 1
+                        ahNames[ahIdx[mName]] = mName
+                        ahQty[mName] = qty
+                      else
+                        ahQty[mName] = ahQty[mName] + qty
+                      end
+                    end
+                  end
+                end
+                -- Append required purchase count to each AH search term (e.g. "Mithril Casing 2").
+                for idx, mName in ipairs(ahNames) do
+                  ahNames[idx] = mName .. " " .. (ahQty[mName] or 1)
+                end
+                local liq, demand = scoreLiquidity(hist, classID, stackCount)
+                ranked[#ranked + 1] = {
+                  itemId = rec.o,
+                  name = recName or ("Item " .. rec.o),
+                  prof = PROF_LABELS[profCode] or profCode,
+                  profit = netProfit,
+                  sell = effSell * yield,
+                  cost = cost,
+                  score = math.floor(netProfit * liq + 0.5),
+                  demand = demand,
+                  ah = ahNames,
+                  mats = matLines,
+                }
               end
             end
-            ranked[#ranked + 1] = {
-              itemId = rec.o,
-              name = rec.n or resolveItemName(rec.o) or ("Item " .. rec.o),
-              prof = PROF_LABELS[profCode] or profCode,
-              profit = revenue - cost,
-              sell = sellUnit * yield,
-              cost = cost,
-              ah = ahNames,
-              mats = matLines,
-            }
           end
         end
       end
@@ -459,20 +666,23 @@ local function recalcProfits(announce)
   end
 
   table.sort(ranked, function(a, b)
+    if a.score ~= b.score then return a.score > b.score end
     if a.profit ~= b.profit then return a.profit > b.profit end
     return a.name < b.name
   end)
 
   local top, names = {}, {}
-  for i = 1, math.min(3, #ranked) do
+  for i = 1, math.min(5, #ranked) do
     local r = ranked[i]
     r.id = "profit-" .. i
+    r.score = nil -- keep SavedVariables compact
     top[i] = r
     names[i] = r.name .. " (+" .. fmtCopper(r.profit) .. ")"
   end
   me.profits = top
   me.profitsAt = now()
-  noteProfitDiag(("T=%d E=%d sell=%d matMiss=%d prof=%d top=%d"):format(tN, eN, sellHits, matMiss, #ranked, #top))
+  noteProfitDiag(("T=%d E=%d sell=%d excl=%d stale=%d matMiss=%d prof=%d top=%d"):format(
+    tN, eN, sellHits, skippedExcl, skippedStale, matMiss, #ranked, #top))
   if announce and #top > 0 then
     say("Top craft profits updated: " .. table.concat(names, ", ") .. ".")
   end
@@ -597,7 +807,12 @@ local function scanModernRecipes()
           end
         end
       end
-      if outId and #mats > 0 and itemBindType(outId) ~= 1 then
+      local longCd = false
+      if C_TradeSkillUI.GetRecipeCooldown then
+        local okCd, cd = pcall(C_TradeSkillUI.GetRecipeCooldown, rid)
+        if okCd and type(cd) == "number" and cd > 3600 then longCd = true end
+      end
+      if outId and #mats > 0 and not longCd and itemBindType(outId) ~= 1 and not isExcludedCraft(outId, rName or itemNameById(outId)) then
         rememberName(outId, rName or itemNameById(outId))
         list[#list + 1] = { o = outId, y = yield, m = mats }
       end
@@ -618,8 +833,8 @@ local function scanClassicRecipes()
     if okI and kind ~= "header" and type(rName) == "string" and rName ~= "" then
       local okLk, outLink = pcall(GetTradeSkillItemLink, i)
       local outId = okLk and itemIdFromLink(outLink) or nil
-      -- Skip BoP crafts (bindType == 1) since they can't be sold on the AH.
-      if outId and itemBindType(outId) ~= 1 then
+      -- Skip BoP crafts (bindType == 1) and excluded crafts (Mooncloth, Dimensional Transporters).
+      if outId and itemBindType(outId) ~= 1 and not isExcludedCraft(outId, rName) then
         local yield = 1
         if GetTradeSkillNumMade then
           local okM, lo, hi = pcall(GetTradeSkillNumMade, i)
@@ -1072,5 +1287,5 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
   end
   local n = 0
   for _ in pairs(ev) do n = n + 1 end
-  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 profit refreshes top 3 craft profits.")
+  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 profit refreshes top 5 craft profits.")
 end

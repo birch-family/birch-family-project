@@ -130,27 +130,29 @@ local function loadItems()
   end
   table.sort(mine, function(a, b) return a.a < b.a end)
   for _, i in ipairs(mine) do items[#items + 1] = i end
-  -- Dynamic top-3 most profitable Tailoring / Engineering crafts (from Auctionator scan) on Daily tab.
+  -- Dynamic top-5 most profitable Tailoring / Engineering crafts (from Auctionator scan) on Daily tab.
   local live = ns.live and ns.live() or nil
   local profits = live and type(live.profits) == "table" and live.profits or nil
   if profits then
     local fmt = ns.fmtCopper or function(c) return tostring(c) .. "c" end
-    for idx = 1, math.min(3, #profits) do
+    for idx = 1, math.min(5, #profits) do
       local p = profits[idx]
       if type(p) == "table" and type(p.name) == "string" and p.name ~= "" then
         local ah = listOf(p.ah)
         local mats = listOf(p.mats)
         local id = p.id or ("profit-" .. idx)
+        local demand = type(p.demand) == "string" and p.demand ~= "" and (" · " .. p.demand) or ""
         items[#items + 1] = {
           id = id,
           s = "daily",
           profitItem = true,
           t = ("Craft: %s (+%s)"):format(p.name, fmt(p.profit)),
-          n = ("%s · Sell %s · Mats %s%s"):format(
-            p.prof or "Craft", fmt(p.sell), fmt(p.cost),
+          n = ("%s%s · Sell %s · Mats %s%s"):format(
+            p.prof or "Craft", demand, fmt(p.sell), fmt(p.cost),
             mats and (" · " .. table.concat(mats, ", ")) or ""),
-          profitDetail = ("|cff7ee35f+%s profit|r  |cffaaaaaa(%s · Mats: %s)|r"):format(
-            fmt(p.profit), p.prof or "Craft", mats and table.concat(mats, ", ") or "?"),
+          profitDetail = ("|cff7ee35f+%s profit|r%s  |cffaaaaaa(%s · Mats: %s)|r"):format(
+            fmt(p.profit), demand ~= "" and ("  |cff9dd9ff" .. p.demand .. "|r") or "",
+            p.prof or "Craft", mats and table.concat(mats, ", ") or "?"),
           ah = ah,
           ahn = ah and ("JB: Craft " .. p.name) or nil,
         }

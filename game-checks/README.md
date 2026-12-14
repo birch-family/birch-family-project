@@ -155,8 +155,10 @@ Deck without scrolling: the same items, notes and tags, **Daily** and **Weekly**
 top, and **One-time** groups balanced across both columns below (click any heading to fold it; it
 stays folded), with done counts, reset countdowns, and live in-game status badges (reputation
 standing `X/Y`, Engineering/Tailoring profession skill levels, Mooncloth 4-day cooldown with `<4h`
-heads-up badge, top 3 most profitable Tailoring/Engineering crafts on the Daily tab (auto-refreshed
-after every Auctionator full scan, each with a component **AH list** button), Seal of Ascension
+heads-up badge, top 5 most profitable Tailoring/Engineering crafts on the Daily tab (auto-refreshed
+after every Auctionator full scan; excludes Mooncloth, dimensional transporters, BoP/long-CD, and
+stale listings, weighting net profit by Auctionator scan history volume/turnover and fast-mover
+velocity, each with a component **AH list** button), Seal of Ascension
 gems 1–3 from bags and bank, raid lockout progress in red/green, and already-completed weekly
 quests). Tasks you added on the page sync live via `Board.lua` and show under **My tasks**. Press
 **B** on the Steam Deck controller (or **Esc**) to close any addon window.
@@ -176,7 +178,8 @@ quests). Tasks you added on the page sync live via `Board.lua` and show under **
   why in chat and saves the reason for **Diagnostics**. The same **AH list** button is also embedded
   directly inside your profession window (`ProfessionsFrame` via `C_TradeSkillUI` on `1.60.1`, or
   Classic `TradeSkillFrame` / `CraftFrame`) right below Auctionator's
-  `Profit:` line so you can build a component shopping list for any craft in one click. (1.5.0 added
+  `Profit:` line so you can build a component shopping list for any craft in one click (each craft
+  search includes its required quantity, e.g. `Mithril Casing 2`). (1.5.0 added
   custom-task AH shopping lists and optional route notes/writ keys in `firebase-rules.json`, `sync.sh`,
   and the addon.)
 - Open it from the JB button, the menu's **Checklist** button, `/w60 list`, or a key (or Deck

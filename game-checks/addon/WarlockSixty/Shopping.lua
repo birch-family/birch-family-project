@@ -149,19 +149,38 @@ local function isBasicSlot(slot)
   return true
 end
 
+-- Collect deduplicated craft components, summing quantities if repeated, and format each
+-- Auctionator search term with its required purchase count (e.g. "Mithril Casing 2").
+local function newMatCollector()
+  local order, qtys, lines = {}, {}, {}
+  return {
+    add = function(mName, qty)
+      if type(mName) ~= "string" or mName == "" then return end
+      local q = math.max(1, tonumber(qty) or 1)
+      lines[#lines + 1] = mName .. " x" .. q
+      if not qtys[mName] then
+        order[#order + 1] = mName
+        qtys[mName] = q
+      else
+        qtys[mName] = qtys[mName] + q
+      end
+    end,
+    build = function(rName)
+      if #order == 0 then return nil end
+      local terms = {}
+      for i, mName in ipairs(order) do
+        terms[i] = mName .. " " .. qtys[mName]
+      end
+      return { t = rName, ah = terms, ahn = "JB: Craft " .. rName, lines = lines }
+    end,
+    count = function() return #order end,
+  }
+end
+
 local function readModernRecipeById(recipeID, fallbackName)
   if not recipeID or not C_TradeSkillUI then return nil end
   local rName = fallbackName
-  local terms, lines, seen = {}, {}, {}
-  local function addMat(mName, qty)
-    if type(mName) ~= "string" or mName == "" then return end
-    local q = math.max(1, tonumber(qty) or 1)
-    lines[#lines + 1] = mName .. " x" .. q
-    if not seen[mName] then
-      seen[mName] = true
-      terms[#terms + 1] = mName
-    end
-  end
+  local mats = newMatCollector()
   if C_TradeSkillUI.GetRecipeSchematic then
     local okS, schem = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
     if okS and type(schem) == "table" then
@@ -174,28 +193,28 @@ local function readModernRecipeById(recipeID, fallbackName)
               if type(rg) == "table" and tonumber(rg.itemID) then mid = tonumber(rg.itemID); break end
             end
             local mName = (mid and itemName(mid)) or (slot.slotInfo and slot.slotInfo.slotText)
-            addMat(mName, slot.quantityRequired)
+            mats.add(mName, slot.quantityRequired)
           end
         end
       end
     end
   end
-  if #terms == 0 and C_TradeSkillUI.GetRecipeNumReagents and C_TradeSkillUI.GetRecipeReagentInfo then
+  if mats.count() == 0 and C_TradeSkillUI.GetRecipeNumReagents and C_TradeSkillUI.GetRecipeReagentInfo then
     local okN, num = pcall(C_TradeSkillUI.GetRecipeNumReagents, recipeID)
     if okN and type(num) == "number" and num > 0 then
       for r = 1, num do
         local okR, mName, _, mQty = pcall(C_TradeSkillUI.GetRecipeReagentInfo, recipeID, r)
-        if okR then addMat(mName, mQty) end
+        if okR then mats.add(mName, mQty) end
       end
     end
   end
-  if #terms == 0 then return nil end
+  if mats.count() == 0 then return nil end
   if (not rName or rName == "") and C_TradeSkillUI.GetRecipeInfo then
     local okI, info = pcall(C_TradeSkillUI.GetRecipeInfo, recipeID)
     if okI and type(info) == "table" then rName = info.name end
   end
   rName = (type(rName) == "string" and rName ~= "") and rName or ("Recipe " .. tostring(recipeID))
-  return { t = rName, ah = terms, ahn = "JB: Craft " .. rName, lines = lines }
+  return mats.build(rName)
 end
 
 local function readProfessionsRecipe()
@@ -260,20 +279,12 @@ local function readTradeSkillRecipe()
   if not okI or not rName or rName == "" or kind == "header" then return nil end
   local okN, num = pcall(GetTradeSkillNumReagents, idx)
   if not okN or type(num) ~= "number" or num <= 0 then return nil end
-  local terms, lines, seen = {}, {}, {}
+  local mats = newMatCollector()
   for r = 1, num do
     local okR, mName, _, mQty = pcall(GetTradeSkillReagentInfo, idx, r)
-    if okR and type(mName) == "string" and mName ~= "" then
-      local q = tonumber(mQty) or 1
-      lines[#lines + 1] = mName .. " x" .. q
-      if not seen[mName] then
-        seen[mName] = true
-        terms[#terms + 1] = mName
-      end
-    end
+    if okR then mats.add(mName, mQty) end
   end
-  if #terms == 0 then return nil end
-  return { t = rName, ah = terms, ahn = "JB: Craft " .. rName, lines = lines }
+  return mats.build(rName)
 end
 
 local function readCraftRecipe()
@@ -286,20 +297,12 @@ local function readCraftRecipe()
   if not okI or not rName or rName == "" or kind == "header" then return nil end
   local okN, num = pcall(GetCraftNumReagents, idx)
   if not okN or type(num) ~= "number" or num <= 0 then return nil end
-  local terms, lines, seen = {}, {}, {}
+  local mats = newMatCollector()
   for r = 1, num do
     local okR, mName, _, mQty = pcall(GetCraftReagentInfo, idx, r)
-    if okR and type(mName) == "string" and mName ~= "" then
-      local q = tonumber(mQty) or 1
-      lines[#lines + 1] = mName .. " x" .. q
-      if not seen[mName] then
-        seen[mName] = true
-        terms[#terms + 1] = mName
-      end
-    end
+    if okR then mats.add(mName, mQty) end
   end
-  if #terms == 0 then return nil end
-  return { t = rName, ah = terms, ahn = "JB: Craft " .. rName, lines = lines }
+  return mats.build(rName)
 end
 
 local function attachProfButton(btn, anchor, scrollChild, mainFrame)
