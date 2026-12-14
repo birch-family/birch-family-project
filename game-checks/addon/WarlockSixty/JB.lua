@@ -410,9 +410,8 @@ panel:SetFrameStrata("DIALOG")
 panel:SetClampedToScreen(true)
 panel:EnableMouse(true)
 panel:Hide()
--- Not added to UISpecialFrames (Blizzard's list of windows that Esc, or the gamepad's back button,
--- closes): that list is walked by Blizzard's own code, so an addon entry can taint it. The menu
--- closes with its X, a second click on JB, or /w60 menu.
+-- Not added to UISpecialFrames (avoids Blizzard panel-manager taint); Esc and Steam Deck B (PAD2)
+-- close picker first, then this menu, via ns.makeClosable.
 local pbg = panel:CreateTexture(nil, "BACKGROUND")
 pbg:SetAllPoints()
 pbg:SetColorTexture(0.06, 0.04, 0.10, 0.95)
@@ -507,6 +506,12 @@ picker:SetPoint("TOPRIGHT", panel, "TOPLEFT", -4, 0)
 picker:SetClampedToScreen(true)
 picker:EnableMouse(true)
 picker:Hide()
+if ns.makeClosable then
+  ns.makeClosable(picker)
+  ns.makeClosable(panel, function()
+    if picker:IsShown() then picker:Hide() else panel:Hide() end
+  end)
+end
 local kbg = picker:CreateTexture(nil, "BACKGROUND")
 kbg:SetAllPoints()
 kbg:SetColorTexture(0.06, 0.04, 0.10, 0.95)

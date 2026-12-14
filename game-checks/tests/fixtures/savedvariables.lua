@@ -29,6 +29,66 @@ WarlockSixtyDB = {
 					["title"] = "Craftsman's Writ - Goblin Rocket Fuel",
 				},
 			},
+			["mooncloth"] = {
+				["checkedAt"] = 1797300211,
+				["known"] = true,
+				["readyAt"] = 1797309211,
+			},
+			["profits"] = {
+				[1] = {
+					["ah"] = {
+						[1] = "Thorium Bar",
+						[2] = "Dense Blasting Powder",
+					},
+					["cost"] = 36000,
+					["id"] = "profit-1",
+					["itemId"] = 15993,
+					["mats"] = {
+						[1] = "Thorium Bar x3",
+						[2] = "Dense Blasting Powder x3",
+					},
+					["name"] = "Thorium Grenade",
+					["prof"] = "Engineering",
+					["profit"] = 154000,
+					["sell"] = 200000,
+				},
+				[2] = {
+					["ah"] = {
+						[1] = "Runecloth",
+						[2] = "Rugged Leather",
+					},
+					["cost"] = 45000,
+					["id"] = "profit-2",
+					["itemId"] = 14156,
+					["mats"] = {
+						[1] = "Runecloth x20",
+						[2] = "Rugged Leather x2",
+						[3] = "Rune Thread x1",
+					},
+					["name"] = "Runecloth Bag",
+					["prof"] = "Tailoring",
+					["profit"] = 50000,
+					["sell"] = 100000,
+				},
+				[3] = {
+					["ah"] = {
+						[1] = "Arcanite Bar",
+						[2] = "Thorium Bar",
+					},
+					["cost"] = 130000,
+					["id"] = "profit-3",
+					["itemId"] = 16040,
+					["mats"] = {
+						[1] = "Arcanite Bar x1",
+						[2] = "Thorium Bar x3",
+					},
+					["name"] = "Arcane Bomb",
+					["prof"] = "Engineering",
+					["profit"] = 41000,
+					["sell"] = 180000,
+				},
+			},
+			["profitsAt"] = 1797300211,
 			["profs"] = {
 				[1] = {
 					["max"] = 300,
@@ -99,7 +159,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.7.0",
+		["addon"] = "1.7.1",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -113,7 +173,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.7.0",
+		["errsFor"] = "1.7.1",
 		["features"] = "checklist on, revive on (2 picks)",
 		["gamepad"] = "1",
 		["iface"] = 16001,

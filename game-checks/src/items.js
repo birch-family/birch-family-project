@@ -50,6 +50,7 @@ export const ITEMS=[
  {id:"barrow",ev:["raid:barrow"],s:"weekly",t:"Barrow Deeps",n:"10-player raid, 8 bosses."},
  {id:"hyjal",ev:["raid:hyjal"],s:"weekly",t:"Hyjal Summit",n:"20-player raid, 13 bosses."},
  {id:"onyraid",ev:["raid:onyxia"],s:"weekly",t:"Onyxia's Lair",n:"40-player raid. In Forever it resets weekly, not every 5 days."},
+ {id:"mooncloth",s:"weekly",t:"Craft Mooncloth (4-day CD)",n:"Tailoring 250+ cooldown (4 days, not Tuesday reset). Pops up automatically when ready or within 4 hours of coming off cooldown."},
  {id:"rankcap",s:"weekly",t:"Hit the Rank Points cap",n:"Rank Points have a weekly cap.",v:1},
  {id:"dungeon",ev:["dungeon"],s:"daily",t:"Run a level 60 dungeon",n:"For Undermine Reals, pre-raid gear and Watchers or Legacy progress. You can reset dungeons at most 5 times an hour.",h:1},
  {id:"ubrs-run",ev:["kill:drakkisath"],s:"daily",t:"Upper Blackrock Spire run",n:"Farm pre-raid gear and General Drakkisath, who counts toward the Blackrock Legal Records version of the In Demand weekly. Someone in the group needs a Seal of Ascension.",h:1},
