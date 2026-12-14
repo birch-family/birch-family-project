@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -61,8 +61,17 @@ test('buildDesktopInstallCommand writes to ~/Desktop, downloads the app icon, an
   assert.ok(cmd.includes('org.mozilla.firefox --kiosk'), 'launches Firefox in kiosk mode');
 });
 
-test('the checklist page includes the Gaming Mode shortcut button and copyable Desktop command', () => {
+test('the checklist page includes the Gaming Mode shortcut button, Desktop command, and Steam launcher artwork downloads', () => {
   const html = readFileSync(join(app, 'index.html'), 'utf8');
   assert.ok(html.includes('id="saveShortcut"'), 'index.html has the Save SteamOS shortcut button');
   assert.ok(html.includes('id="copyShortcutCmd"'), 'index.html has the Copy Desktop command button');
+  for (const [rel, dl] of [
+    ['art/steam-tall.jpg', 'game-checks-tall-600x900.jpg'],
+    ['art/steam-wide.jpg', 'game-checks-wide-920x430.jpg'],
+    ['art/steam-hero.jpg', 'game-checks-hero-1920x620.jpg'],
+    ['art/steam-logo.png', 'game-checks-logo.png'],
+  ]) {
+    assert.ok(existsSync(join(app, rel)) && statSync(join(app, rel)).size > 10000, `${rel} exists and is non-empty`);
+    assert.ok(html.includes(`href="${rel}" download="${dl}"`), `index.html links ${rel} as downloadable ${dl}`);
+  }
 });
