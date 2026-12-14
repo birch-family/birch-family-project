@@ -28,6 +28,7 @@ local STANDINGS = {
   [5] = "Friendly", [6] = "Honored", [7] = "Revered", [8] = "Exalted",
 }
 local RAID_IDS = { barrow = true, hyjal = true, onyraid = true }
+local MOONCLOTH_HEADSUP = 4 * 3600 -- pop up with a heads-up badge within 4 hours of ready
 
 local win, scroll, content, summary, foot, hideDone
 local heads, groups, rows = {}, {}, {}
@@ -65,7 +66,31 @@ local function recFor(id)
   return r
 end
 
+local function moonclothInfo(t)
+  local live = ns.live and ns.live() or nil
+  local mc = live and live.mooncloth
+  if type(mc) ~= "table" or not mc.known then return nil end
+  local readyAt = tonumber(mc.readyAt) or 0
+  local rem = readyAt - t
+  if rem > MOONCLOTH_HEADSUP then return { status = "on-cd", rem = rem, checkedAt = tonumber(mc.checkedAt) or 0 } end
+  if rem > 0 then return { status = "soon", rem = rem, checkedAt = tonumber(mc.checkedAt) or 0 } end
+  return { status = "ready", rem = 0, checkedAt = tonumber(mc.checkedAt) or 0 }
+end
+
 local function isDone(item, t)
+  if item.id == "mooncloth" then
+    local mc = moonclothInfo(t)
+    if mc then
+      local rec = recFor(item.id)
+      local recSec = rec and (rec.a or 0) / 1000 or 0
+      -- Once within 4h (or ready), pop up automatically unless manually ticked after that state began.
+      if mc.status == "on-cd" then
+        if rec and rec.d == false and recSec > mc.checkedAt then return false end
+        return true
+      end
+      return false
+    end
+  end
   return R.isDone(item, recFor(item.id), ns.ev and ns.ev() or nil, t)
 end
 
@@ -105,6 +130,33 @@ local function loadItems()
   end
   table.sort(mine, function(a, b) return a.a < b.a end)
   for _, i in ipairs(mine) do items[#items + 1] = i end
+  -- Dynamic top-3 most profitable Tailoring / Engineering crafts (from Auctionator scan) on Daily tab.
+  local live = ns.live and ns.live() or nil
+  local profits = live and type(live.profits) == "table" and live.profits or nil
+  if profits then
+    local fmt = ns.fmtCopper or function(c) return tostring(c) .. "c" end
+    for idx = 1, math.min(3, #profits) do
+      local p = profits[idx]
+      if type(p) == "table" and type(p.name) == "string" and p.name ~= "" then
+        local ah = listOf(p.ah)
+        local mats = listOf(p.mats)
+        local id = p.id or ("profit-" .. idx)
+        items[#items + 1] = {
+          id = id,
+          s = "daily",
+          profitItem = true,
+          t = ("Craft: %s (+%s)"):format(p.name, fmt(p.profit)),
+          n = ("%s · Sell %s · Mats %s%s"):format(
+            p.prof or "Craft", fmt(p.sell), fmt(p.cost),
+            mats and (" · " .. table.concat(mats, ", ")) or ""),
+          profitDetail = ("|cff7ee35f+%s profit|r  |cffaaaaaa(%s · Mats: %s)|r"):format(
+            fmt(p.profit), p.prof or "Craft", mats and table.concat(mats, ", ") or "?"),
+          ah = ah,
+          ahn = ah and ("JB: Craft " .. p.name) or nil,
+        }
+      end
+    end
+  end
 end
 
 -- Any item with Auctionator searches (ah) gets an AH list button while it isn't done.
@@ -169,29 +221,33 @@ local function makeRow(item)
     r.ah:SetPoint("TOPRIGHT", 0, 0)
     r.ah:SetText("AH list")
     r.ah:SetScript("OnClick", function()
-      if ns.shopping then ns.shopping.make(item) end
+      if ns.shopping and r.item then ns.shopping.make(r.item) end
     end)
     r.ah:SetScript("OnEnter", function(self)
-      local name = ns.shopping and ns.shopping.listName(item) or item.t
+      local it = r.item or item
+      local name = ns.shopping and ns.shopping.listName(it) or it.t
       local lines = { "Makes or refreshes the Auctionator shopping list \"" .. name .. "\": one search per item. A plain name search also finds a writ named after the item." }
-      for _, n in ipairs(item.ah) do lines[#lines + 1] = "  " .. n end
+      for _, n in ipairs(it.ah or {}) do lines[#lines + 1] = "  " .. n end
       tooltip(self, "Auctionator", lines)
     end)
     r.ah:SetScript("OnLeave", function() GameTooltip:Hide() end)
   end
   r.cb:SetScript("OnClick", function(self)
+    local it = r.item or item
     WarlockSixtyDB.checks = WarlockSixtyDB.checks or {}
-    WarlockSixtyDB.checks[item.id] = { d = self:GetChecked() and true or false, a = nowS() * 1000 }
+    WarlockSixtyDB.checks[it.id] = { d = self:GetChecked() and true or false, a = nowS() * 1000 }
     foot:SetText("Saved. It reaches the phone when you log out or /reload.")
     refresh()
   end)
   r:SetScript("OnEnter", function(self)
-    local lines = { item.n }
-    if item.mine then lines[#lines + 1] = "Added on the checklist page." end
-    if item.v then lines[#lines + 1] = "|cffe6c34dNot yet confirmed for Forever.|r" end
-    if item.h then lines[#lines + 1] = "|cff9d9dffA suggested habit, not a game daily.|r" end
-    if item.ev then lines[#lines + 1] = "|cff7ee35fTicks itself from the game.|r" end
-    tooltip(self, item.t, lines)
+    local it = r.item or item
+    local lines = { it.n }
+    if it.mine then lines[#lines + 1] = "Added on the checklist page." end
+    if it.profitItem then lines[#lines + 1] = "|cff7ee35fAuto-picked from your latest Auctionator scan.|r" end
+    if it.v then lines[#lines + 1] = "|cffe6c34dNot yet confirmed for Forever.|r" end
+    if it.h then lines[#lines + 1] = "|cff9d9dffA suggested habit, not a game daily.|r" end
+    if it.ev then lines[#lines + 1] = "|cff7ee35fTicks itself from the game.|r" end
+    tooltip(self, it.t, lines)
   end)
   r:SetScript("OnLeave", function() GameTooltip:Hide() end)
   r.item = item
@@ -213,7 +269,8 @@ local function build()
     local ux, uy = UIParent:GetCenter()
     opt().clPos = { math.floor(x - ux), math.floor(y - uy) }
   end)
-  -- Not in UISpecialFrames (Esc / the gamepad's back button): see the note in JB.lua.
+  -- Not in UISpecialFrames (avoids Blizzard panel-manager taint); Esc and Steam Deck B (PAD2) close it directly.
+  if ns.makeClosable then ns.makeClosable(win) end
   local bg = win:CreateTexture(nil, "BACKGROUND")
   bg:SetAllPoints()
   bg:SetColorTexture(0.06, 0.04, 0.10, 0.95)
@@ -285,6 +342,7 @@ end
 -- ---------- drawing ----------
 local function liveDetail(item, done, t)
   local live = ns.live and ns.live() or nil
+  if item.profitDetail then return item.profitDetail end
   -- Reputation standing & X/Y progress
   if live and live.reps and live.reps[item.id] then
     local rep = live.reps[item.id]
@@ -338,12 +396,23 @@ local function liveDetail(item, done, t)
     local q = live and live.activeWeekly and live.activeWeekly[item.id]
     if q then return "|cffe6c34dIn log: " .. q .. "|r" end
   end
+  -- Mooncloth 4-day Tailoring cooldown (pops up within 4 hours with heads-up badge)
+  if item.id == "mooncloth" then
+    local mc = moonclothInfo(t)
+    if not mc then return "|cffbbbbbbOpen Tailoring once to sync CD|r" end
+    if mc.status == "ready" then return "|cff7ee35fReady to craft! (4d cooldown up)|r" end
+    if mc.status == "soon" then return "|cffe6c34dHeads up: ready in " .. R.untilText(mc.rem) .. "!|r" end
+    return "|cffaaaaaaOn CD: " .. R.untilText(mc.rem) .. " remaining|r"
+  end
   return nil
 end
 
 local function rowText(r, item, done, t)
   local ev = ns.ev and ns.ev() or nil
-  local tags = (item.v and TAG.v or "") .. (item.h and TAG.h or "") .. (R.autoAt(item, ev, t) > 0 and TAG.g or "")
+  local mc = item.id == "mooncloth" and moonclothInfo(t) or nil
+  local mcTag = (mc and mc.status == "soon" and " |cffe6c34d<4h|r")
+    or (mc and mc.status == "ready" and " |cff7ee35fREADY|r") or ""
+  local tags = (item.v and TAG.v or "") .. (item.h and TAG.h or "") .. (R.autoAt(item, ev, t) > 0 and TAG.g or "") .. mcTag
   -- Nothing left to buy once it's done, so the AH list button goes and the text takes its room.
   local textW = COL_W - 26
   if r.ah then
@@ -507,7 +576,26 @@ ns.changed = function() if win and win:IsShown() then refresh() end end
 -- The key binding (Bindings.xml) calls this.
 function JBChecklist_Toggle() toggle() end
 
-ns.checklist = { toggle = toggle, refresh = refresh, isDone = isDone, recFor = recFor,
-  allItems = function() if #items == 0 then loadItems() end; return items end,
+local function reloadItems()
+  loadItems()
+  if not win then return end
+  for _, i in ipairs(items) do
+    local r = rows[i.id]
+    if not r then
+      rows[i.id] = makeRow(i)
+    else
+      r.item = i
+      if hasList(i) and not r.ah then
+        -- Rebuild row if an AH button is newly needed.
+        r:Hide()
+        rows[i.id] = makeRow(i)
+      end
+    end
+  end
+  if win:IsShown() then refresh() end
+end
+
+ns.checklist = { toggle = toggle, refresh = refresh, reload = reloadItems, isDone = isDone, recFor = recFor,
+  allItems = function() loadItems(); return items end,
   -- for tools/addon-sim.lua
   ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot } end }
