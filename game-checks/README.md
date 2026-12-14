@@ -156,7 +156,9 @@ top, and **One-time** groups balanced across both columns below (click any headi
 stays folded), with done counts, reset countdowns, and live in-game status badges (reputation
 standing `X/Y`, Engineering/Tailoring profession skill levels, Mooncloth 4-day cooldown with `<4h`
 heads-up badge, top 3 most profitable Tailoring/Engineering crafts on the Daily tab (auto-refreshed
-after every Auctionator full scan, each with a component **AH list** button), Seal of Ascension
+after every Auctionator full scan; excludes Mooncloth, dimensional transporters, BoP/long-CD, and
+stale listings, weighting net profit by Auctionator scan history volume/turnover and fast-mover
+velocity, each with a component **AH list** button), Seal of Ascension
 gems 1–3 from bags and bank, raid lockout progress in red/green, and already-completed weekly
 quests). Tasks you added on the page sync live via `Board.lua` and show under **My tasks**. Press
 **B** on the Steam Deck controller (or **Esc**) to close any addon window.

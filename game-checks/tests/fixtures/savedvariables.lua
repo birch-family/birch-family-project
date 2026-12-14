@@ -41,6 +41,7 @@ WarlockSixtyDB = {
 						[2] = "Dense Blasting Powder",
 					},
 					["cost"] = 36000,
+					["demand"] = "High demand (~29/day, 5d)",
 					["id"] = "profit-1",
 					["itemId"] = 15993,
 					["mats"] = {
@@ -58,6 +59,7 @@ WarlockSixtyDB = {
 						[2] = "Rugged Leather",
 					},
 					["cost"] = 45000,
+					["demand"] = "High demand (~21/day, 5d)",
 					["id"] = "profit-2",
 					["itemId"] = 14156,
 					["mats"] = {
@@ -76,6 +78,7 @@ WarlockSixtyDB = {
 						[2] = "Thorium Bar",
 					},
 					["cost"] = 130000,
+					["demand"] = "High demand (~14/day, 5d)",
 					["id"] = "profit-3",
 					["itemId"] = 16040,
 					["mats"] = {
@@ -159,7 +162,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.7.3",
+		["addon"] = "1.7.4",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -173,7 +176,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.7.3",
+		["errsFor"] = "1.7.4",
 		["features"] = "checklist on, revive on (2 picks)",
 		["gamepad"] = "1",
 		["iface"] = 16001,

@@ -141,16 +141,18 @@ local function loadItems()
         local ah = listOf(p.ah)
         local mats = listOf(p.mats)
         local id = p.id or ("profit-" .. idx)
+        local demand = type(p.demand) == "string" and p.demand ~= "" and (" · " .. p.demand) or ""
         items[#items + 1] = {
           id = id,
           s = "daily",
           profitItem = true,
           t = ("Craft: %s (+%s)"):format(p.name, fmt(p.profit)),
-          n = ("%s · Sell %s · Mats %s%s"):format(
-            p.prof or "Craft", fmt(p.sell), fmt(p.cost),
+          n = ("%s%s · Sell %s · Mats %s%s"):format(
+            p.prof or "Craft", demand, fmt(p.sell), fmt(p.cost),
             mats and (" · " .. table.concat(mats, ", ")) or ""),
-          profitDetail = ("|cff7ee35f+%s profit|r  |cffaaaaaa(%s · Mats: %s)|r"):format(
-            fmt(p.profit), p.prof or "Craft", mats and table.concat(mats, ", ") or "?"),
+          profitDetail = ("|cff7ee35f+%s profit|r%s  |cffaaaaaa(%s · Mats: %s)|r"):format(
+            fmt(p.profit), demand ~= "" and ("  |cff9dd9ff" .. p.demand .. "|r") or "",
+            p.prof or "Craft", mats and table.concat(mats, ", ") or "?"),
           ah = ah,
           ahn = ah and ("JB: Craft " .. p.name) or nil,
         }

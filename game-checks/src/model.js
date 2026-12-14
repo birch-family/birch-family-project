@@ -196,6 +196,7 @@ export function readGame(db) {
       profit: Number(p.profit) || 0,
       sell: Number(p.sell) || 0,
       cost: Number(p.cost) || 0,
+      demand: typeof p.demand === 'string' ? p.demand : '',
       ah: Object.values(p.ah || {}).filter((x) => typeof x === 'string' && x),
       mats: Object.values(p.mats || {}).filter((x) => typeof x === 'string' && x),
     }));

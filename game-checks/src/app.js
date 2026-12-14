@@ -93,7 +93,7 @@ const profitItems = () => ((game && game.profits) || []).map((p) => ({
   id: p.id,
   s: 'daily',
   t: `Craft: ${p.name} (+${formatCopper(p.profit)})`,
-  n: `${p.prof} · Sell ${formatCopper(p.sell)} · Mats ${formatCopper(p.cost)} (from latest Auctionator scan)`,
+  n: `${p.prof}${p.demand ? ` · ${p.demand}` : ''} · Sell ${formatCopper(p.sell)} · Mats ${formatCopper(p.cost)} (from latest Auctionator scan)`,
   ah: p.ah,
   w: p.mats.length ? p.mats : p.ah,
 }));
