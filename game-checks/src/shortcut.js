@@ -50,7 +50,7 @@ export function buildDesktopEntry({
     'Type=Application',
     `Name=${cleanName}`,
     `Comment=${cleanComment}`,
-    `Exec=/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/flatpak run --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk ${cleanUrl}`,
+    `Exec=/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/flatpak run --socket=wayland --env=MOZ_ENABLE_WAYLAND=1 --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk ${cleanUrl}`,
     `Icon=${cleanIcon}`,
     'Terminal=false',
     'Categories=Game;Utility;',

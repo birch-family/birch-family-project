@@ -36,11 +36,36 @@ const ua = navigator.userAgent;
 const { start: autoStart, ceiling: autoCeiling } = startLevels(ua);
 const lowDevice = autoStart === 0;
 const phone = matchMedia('(pointer: coarse)').matches;
-const view = createView($('view'), world, sim, { antialias: !lowDevice });
+// Defer heavy WebGL scene creation until after first paint so navigating here never freezes the
+// previous page (e.g. Steam Deck Gaming Mode Firefox) and the ‹ Hub link stays usable if WebGL fails.
+let realView = null;
+const noop = () => {};
+const view = {
+  setLocalCount: (n) => realView?.setLocalCount(n),
+  setCarColor: (i, hex) => realView?.setCarColor(i, hex),
+  update: (dt, opts) => realView?.update(dt, opts),
+  resize: (w, h, pr) => realView?.resize(w, h, pr),
+  setDrawDistance: (far) => realView?.setDrawDistance(far),
+  setScheme: (dark) => realView?.setScheme(dark),
+  setQuality: (q) => realView?.setQuality(q),
+  snapCamera: () => realView?.snapCamera(),
+  resetBlocks: () => realView?.resetBlocks(),
+  burst: (...a) => realView?.burst(...a),
+  collapseDust: (id) => realView?.collapseDust(id),
+  setPadMedal: (i, m) => realView?.setPadMedal(i, m),
+  setBeacon: (id) => realView?.setBeacon(id),
+  hideCollectible: (id) => realView?.hideCollectible(id),
+  balloonColor: (i) => (realView ? realView.balloonColor(i) : 0xe53935),
+  showAllCollectibles: () => realView?.showAllCollectibles(),
+  shake: (a, p) => realView?.shake(a, p),
+  toggleCamera: (p) => realView?.toggleCamera(p),
+  get far() { return realView ? realView.far : 700; },
+  get renderer() { return realView ? realView.renderer : null; },
+  get scene() { return realView ? realView.scene : null; },
+  noop,
+};
 const audio = createAudio();
 audio.setMuted(settings.muted);
-for (const id of missions.found) view.hideCollectible(id);
-world.pads.forEach((p, i) => view.setPadMedal(i, missions.medals[p.challenge]));
 
 let state = 'menu'; // 'menu' | 'play' | 'pause' | 'tune'
 let party = null; // the online party (created below, once the menus are wired)
@@ -65,7 +90,6 @@ function resize() {
 window.addEventListener('resize', resize);
 
 const darkQuery = matchMedia('(prefers-color-scheme: dark)');
-view.setScheme(darkQuery.matches);
 darkQuery.addEventListener('change', (e) => view.setScheme(e.matches));
 
 const MEDAL_ICON = { gold: '🥇', silver: '🥈', bronze: '🥉' };
@@ -85,6 +109,7 @@ function showMenu() {
   menuNav.refresh(true);
 }
 function startGame() {
+  if (!realView) return;
   audio.unlock();
   $('menu').hidden = true;
   $('pauseMenu').hidden = true;
@@ -665,14 +690,16 @@ function frame(now) {
   audio.update(mix, state === 'play');
 
   // frame rate, once a second: shown next to the Graphics choice, and Auto adapts to it
-  fpsT += dt;
-  fpsN += 1;
-  if (fpsT >= 1) {
-    const fps = fpsN / fpsT;
-    fpsT = 0;
-    fpsN = 0;
-    if (state !== 'play') for (const el of document.querySelectorAll('.gfx-fps')) el.textContent = `${Math.round(fps)} fps`;
-    if (settings.gfx === 'auto' && auto.sample(fps)) { tier = auto.tier; applyTier(); }
+  if (realView) {
+    fpsT += dt;
+    fpsN += 1;
+    if (fpsT >= 1) {
+      const fps = fpsN / fpsT;
+      fpsT = 0;
+      fpsN = 0;
+      if (state !== 'play') for (const el of document.querySelectorAll('.gfx-fps')) el.textContent = `${Math.round(fps)} fps`;
+      if (settings.gfx === 'auto' && auto.sample(fps)) { tier = auto.tier; applyTier(); }
+    }
   }
 }
 
@@ -712,10 +739,43 @@ if (invited.length === 4) {
 }
 
 syncPlayers();
-applyTier();
+syncGfx();
 showMenu();
+$('playBtn').disabled = true;
+$('playBtn').textContent = 'Loading 3D city…';
 requestAnimationFrame(frame);
 window.addEventListener('pagehide', keepBest);
 
 // for debugging in the console and automated checks
 window.__roadster = { sim, world, view, settings, missions, party, start: startGame, pause, setPlayerCount: (n) => { settings.players = n; syncPlayers(); } };
+
+// Build the WebGL view after the title screen paints so navigation never stalls on slow/quirky GPUs.
+requestAnimationFrame(() => setTimeout(() => {
+  try {
+    realView = createView($('view'), world, sim, {
+      antialias: !lowDevice,
+      onContextLost: () => {
+        if (state === 'play') pause(true);
+        toast('Graphics paused — restoring…', 3);
+      },
+      onContextRestored: () => {
+        applyTier();
+        view.setScheme(darkQuery.matches);
+      },
+    });
+    for (const id of missions.found) realView.hideCollectible(id);
+    world.pads.forEach((p, i) => realView.setPadMedal(i, missions.medals[p.challenge]));
+    realView.setScheme(darkQuery.matches);
+    applyTier();
+    $('playBtn').disabled = false;
+    $('playBtn').textContent = 'Drive!';
+    menuNav.refresh(true);
+    last = performance.now();
+  } catch (err) {
+    console.error('Open Roadster WebGL init failed:', err);
+    $('playBtn').disabled = true;
+    $('playBtn').textContent = '3D graphics unavailable';
+    toast('3D graphics could not start here — tap ‹ Hub to go back', 5);
+    menuNav.refresh(true);
+  }
+}, 0));

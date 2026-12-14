@@ -76,8 +76,8 @@ A change is not done until all of these are true. CI (`.github/workflows/checks.
 3. **Look at the screenshots** it writes to `scripts/.smoke/` for the app you changed. "No errors" does not mean "looks right".
 4. **Logic gets tests.** New rules, scoring, parsing or date math goes in a pure module with a `node --test` file in `<app>/tests/`. Fix a bug with a test that fails before the fix.
 5. **Bump the master repo version on every user-facing PR** with `node scripts/bump-version.mjs vX.Y.Z` so users can tell from the version pill (and busted caches) that they have the latest build:
-   - **Patch (`vX.Y.(Z+1)`)**: bug fixes, copy/doc tweaks, styling polish, performance or config fixes.
-   - **Minor (`vX.(Y+1).0`)**: new apps, new user-facing features, or meaningful gameplay/UI additions.
+   - **Patch (`vX.Y.(Z+1)`) — the default for most PRs:** bug fixes, quality-of-life tweaks, small buttons/helpers, artwork/styling polish, cache/refresh/performance fixes, or config/copy updates.
+   - **Minor (`vX.(Y+1).0`) — hold for significant updates only:** brand-new apps, major new user-facing features, or substantial gameplay/UI overhauls. When in doubt, use a **patch**.
    - Skip the bump only for purely internal/CI/docs-only PRs that don't change anything served to users. If another PR merged to `main` first and claimed that version number, merge `main` in and re-run `bump-version.mjs` to the next number before merging.
 6. **The PR description says:** what changed and why, every file touched outside the app's folder, how you verified it (commands and their results), and **anything you did not verify**. Never claim something works unless you ran it.
 7. **Never** skip, delete or weaken a test or check to get green. If a check is wrong, say so in the PR and fix the check in its own commit.

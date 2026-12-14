@@ -2,14 +2,16 @@
 // The board streams live, so a tick on the phone or an upload from the Steam Deck shows up on
 // every open device within a second or two.
 
-import { applyVersionPills } from '../../shared/version.js';
+import { applyVersionPills, REPO_VERSION } from '../../shared/version.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { createPullTracker } from '../../shared/pull-refresh-core.js';
 import { SECS, GROUPS, ITEMS, DEFAULT_DONE } from './items.js';
 import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec } from './model.js';
 import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, SECTIONS } from './sync.js';
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
 import { downloadDesktopShortcut, buildDesktopInstallCommand } from './shortcut.js';
+import { hardRefresh, checkLiveVersion } from './refresh.js';
 
 applyVersionPills();
 
@@ -315,6 +317,65 @@ $('saveShortcut').addEventListener('click', () => {
 });
 $('copyDiag').addEventListener('click', (e) => copy($('diagText').textContent, e.currentTarget));
 
+// ---------- hard refresh (Steam Deck kiosk & Home Screen app) & pull-to-refresh ----------
+const refreshBtn = $('refreshBtn');
+const pullIndicator = $('pullIndicator');
+const pullText = $('pullText');
+let refreshing = false;
+
+function showPull(state, text, distance = 0) {
+  if (!pullIndicator) return;
+  pullIndicator.classList.toggle('pulling', state === 'pulling' || state === 'armed');
+  pullIndicator.classList.toggle('armed', state === 'armed');
+  pullIndicator.classList.toggle('refreshing', state === 'refreshing');
+  pullIndicator.style.transform = state === 'pulling' || state === 'armed' ? `translate(-50%, ${distance - 40}px)` : '';
+  if (text && pullText) pullText.textContent = text;
+}
+
+async function doHardRefresh() {
+  if (refreshing) return;
+  refreshing = true;
+  const label = refreshBtn.textContent;
+  refreshBtn.disabled = true;
+  refreshBtn.textContent = '↻ Refreshing…';
+  showPull('refreshing', 'Getting the latest…');
+  try {
+    await hardRefresh({ here: location.href });
+  } catch {
+    showPull('refreshing', 'No connection. Try again in a moment');
+    setStatus("Couldn't reach the hub to refresh. Check your connection.");
+    setTimeout(() => {
+      showPull('idle', 'Pull to refresh');
+      refreshBtn.disabled = false;
+      refreshBtn.textContent = label;
+      refreshing = false;
+    }, 2500);
+  }
+}
+
+refreshBtn.addEventListener('click', doHardRefresh);
+
+if (pullIndicator) {
+  const pull = createPullTracker({ trigger: 70, max: 110 });
+  window.addEventListener('touchstart', (e) => {
+    if (refreshing || e.touches.length !== 1) { pull.cancel(); return; }
+    pull.start(e.touches[0].clientY, window.scrollY <= 0);
+  }, { passive: true });
+  window.addEventListener('touchmove', (e) => {
+    if (e.touches.length !== 1) { pull.cancel(); showPull('idle'); return; }
+    const r = pull.move(e.touches[0].clientY);
+    if (!r.pulling) { if (!refreshing) showPull('idle'); return; }
+    e.preventDefault();
+    showPull(r.armed ? 'armed' : 'pulling', r.armed ? 'Release to refresh' : 'Pull to refresh', r.distance);
+  }, { passive: false });
+  const endPull = () => {
+    if (pull.end()) doHardRefresh();
+    else if (!refreshing) showPull('idle', 'Pull to refresh');
+  };
+  window.addEventListener('touchend', endPull);
+  window.addEventListener('touchcancel', () => { pull.cancel(); if (!refreshing) showPull('idle', 'Pull to refresh'); });
+}
+
 $('leave').addEventListener('click', () => {
   ls.set('key', null);
   ls.set('cache', null);
@@ -336,6 +397,12 @@ function start() {
   });
   fetch('addon/version.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => {
     if (j && j.addon) { latest = String(j.addon); renderGame(Date.now()); }
+  }).catch(() => {});
+  checkLiveVersion({ current: REPO_VERSION }).then((live) => {
+    if (live && !refreshing) {
+      refreshBtn.textContent = `↻ Update to ${live}`;
+      refreshBtn.classList.add('update-ready');
+    }
   }).catch(() => {});
 }
 

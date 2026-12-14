@@ -40,7 +40,7 @@ test('buildDesktopEntry writes a Steam-friendly Type=Application .desktop file f
   assert.ok(!/["']/.test(exec), 'Exec= has no quotes that Steam can mangle on import');
   assert.equal(
     exec,
-    `/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/flatpak run --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk ${SITE_URL}`,
+    `/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/flatpak run --socket=wayland --env=MOZ_ENABLE_WAYLAND=1 --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk ${SITE_URL}`,
   );
 });
 

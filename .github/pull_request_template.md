@@ -6,7 +6,7 @@
      If any: why, and which apps you re-tested. -->
 
 ## How I verified it
-- [ ] Bumped master repo version with `node scripts/bump-version.mjs vX.Y.Z` (patch for fixes/tweaks, minor for new features; skip only for internal/CI-only PRs)
+- [ ] Bumped master repo version with `node scripts/bump-version.mjs vX.Y.Z` (default to **patch** for fixes, tweaks & small additions; reserve **minor** for significant features/new apps; skip only for internal/CI-only PRs)
 - [ ] `node scripts/check.mjs` passes (paste the last line)
 - [ ] `node scripts/smoke.mjs` passes (UI changes)
 - [ ] Looked at the `scripts/.smoke/` screenshots: phone + laptop, light + dark

@@ -102,8 +102,9 @@ to launch when added as a Non-Steam Game because Steam needs a `Type=Application
 Open **Steam Deck: Gaming Mode shortcut** on the checklist page and tap **Save SteamOS shortcut** to
 download `Game Checks.desktop` (built by `src/shortcut.js`), or copy the optional Konsole one-liner
 to write it straight to `~/Desktop` with the checklist's own icon. It runs SteamOS's Flatpak Firefox
-in `--kiosk` mode with gamepad access enabled (`/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH
-/usr/bin/flatpak run --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk …`), keeping
+in `--kiosk` mode with Wayland and gamepad access enabled (`/usr/bin/env -u LD_PRELOAD -u
+LD_LIBRARY_PATH /usr/bin/flatpak run --socket=wayland --env=MOZ_ENABLE_WAYLAND=1 --device=all
+--filesystem=/run/udev:ro org.mozilla.firefox --kiosk …`), keeping
 your saved passcode. Right-click `Game Checks.desktop` → **Add to Steam**, ensure its Steam
 controller layout is **Gamepad with Mouse Trackpad** (not Web Browser), and launch it from Gaming
 Mode (use the **STEAM** button → **Exit Game** to close; `Alt+F4` in Desktop Mode). The same panel
@@ -128,8 +129,10 @@ Nothing polls. The addon and the sync script only do work when something happens
 
 The page header shows two pills:
 - **Hub vX.Y.Z** is the Birch hub's shared version (`shared/version.js`), the same on every app.
-  It bumps on every user-facing merge via `node scripts/bump-version.mjs` (patch for fixes/tweaks,
-  minor for new features) so you can tell from the pill when the browser has the latest build.
+  It bumps on every user-facing merge via `node scripts/bump-version.mjs` (defaulting to patch
+  `+0.0.1`, reserving minor `+0.1.0` for significant new features) so you can tell from the pill
+  when the browser has the latest build. Tap **↻ Refresh** (or pull to refresh on touch screens) to
+  force-reload past the browser cache in Steam Deck Gaming Mode or Home Screen mode.
 - **Deck addon vX.Y.Z** is the newest addon published here (`addon/version.json`). It's the number
   the JB minimap button should show in game:
   - it gets a ✓ and turns green once the Deck reports that same version;
