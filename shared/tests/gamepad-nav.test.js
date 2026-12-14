@@ -332,7 +332,15 @@ test('createGamepadMenuNav moves focus, skips disabled items, clicks on confirm,
     },
   };
   const bodyClasses = new Set();
+  const docListeners = new Map();
   globalThis.document = {
+    addEventListener: (type, fn) => {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener: (type, fn) => {
+      if (docListeners.has(type)) docListeners.get(type).delete(fn);
+    },
     body: {
       classList: {
         add: (c) => bodyClasses.add(c),
@@ -483,6 +491,29 @@ test('createGamepadMenuNav moves focus, skips disabled items, clicks on confirm,
     for (const fn of listeners.get('pageshow') || []) fn({ persisted: true });
     nav.step(980);
     assert.ok(reads > 0, 'pageshow resumes polling if restored from bfcache with a pad');
+
+    // beforeunload also pauses gamepad polling cleanly
+    for (const fn of listeners.get('beforeunload') || []) fn({});
+    reads = 0;
+    nav.step(1000);
+    assert.equal(reads, 0, 'beforeunload stops navigator.getGamepads polling before navigation');
+
+    // Clicking an in-page #hash link does not pause; clicking a real navigation link pauses immediately
+    for (const fn of listeners.get('pageshow') || []) fn({ persisted: true });
+    const makeLink = (href) => ({
+      tagName: 'A',
+      getAttribute: (k) => (k === 'href' ? href : null),
+      hasAttribute: () => false,
+      closest: (sel) => (sel === 'a[href]' ? makeLink(href) : null),
+    });
+    for (const fn of docListeners.get('click') || []) fn({ defaultPrevented: false, target: makeLink('#daily') });
+    reads = 0;
+    nav.step(1020);
+    assert.ok(reads > 0, 'clicking a #hash anchor does not stop gamepad polling');
+    for (const fn of docListeners.get('click') || []) fn({ defaultPrevented: false, target: makeLink('pinball/') });
+    reads = 0;
+    nav.step(1040);
+    assert.equal(reads, 0, 'clicking a real navigation link immediately stops gamepad polling');
 
     nav.destroy();
   } finally {

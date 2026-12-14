@@ -2,6 +2,8 @@
 WarlockSixtyDB = {
 	["chars"] = {
 		["Testlock - Forever"] = {
+			["activeWeekly"] = {
+			},
 			["class"] = "WARLOCK",
 			["ev"] = {
 				["dungeon"] = 1797300121,
@@ -27,6 +29,58 @@ WarlockSixtyDB = {
 					["title"] = "Craftsman's Writ - Goblin Rocket Fuel",
 				},
 			},
+			["profs"] = {
+				[1] = {
+					["max"] = 300,
+					["name"] = "Engineering",
+					["rank"] = 300,
+				},
+				[2] = {
+					["max"] = 300,
+					["name"] = "Tailoring",
+					["rank"] = 265,
+				},
+			},
+			["raids"] = {
+				["barrow"] = {
+					["locked"] = true,
+					["progress"] = 2,
+					["resetAt"] = 1797700219,
+					["total"] = 5,
+				},
+				["onyraid"] = {
+					["locked"] = true,
+					["progress"] = 1,
+					["resetAt"] = 1797700219,
+					["total"] = 1,
+				},
+			},
+			["reps"] = {
+				["frostwolf"] = {
+					["cur"] = 8000,
+					["max"] = 21000,
+					["name"] = "Frostwolf Clan",
+					["standing"] = 7,
+				},
+				["guardians"] = {
+					["cur"] = 1500,
+					["max"] = 6000,
+					["name"] = "Guardians of Hyjal",
+					["standing"] = 5,
+				},
+				["watchers"] = {
+					["cur"] = 4200,
+					["max"] = 12000,
+					["name"] = "The Watchers",
+					["standing"] = 6,
+				},
+			},
+			["seal"] = {
+				["gem1"] = true,
+				["gem2"] = false,
+				["gem3"] = true,
+				["unadorned"] = false,
+			},
 			["updated"] = 1797300121,
 		},
 	},
@@ -45,7 +99,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.6.6",
+		["addon"] = "1.7.0",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -59,12 +113,16 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.6.6",
+		["errsFor"] = "1.7.0",
 		["features"] = "checklist on, revive on (2 picks)",
 		["gamepad"] = "1",
 		["iface"] = 16001,
 		["spellbook"] = "GetSpellTabInfo: 2 spells",
 		["toc"] = 16001,
+	},
+	["knownWeekly"] = {
+		[95001] = "indemand",
+		[95002] = "indemand",
 	},
 	["opt"] = {
 		["checklist"] = true,

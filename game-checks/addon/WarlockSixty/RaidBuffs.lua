@@ -226,11 +226,51 @@ local function safeNum(v)
 end
 
 local function itemCooldown(id)
-  local get = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
-  if not get then return 0, 0 end
-  local ok, start, dur = pcall(get, id)
-  if not ok then return 0, 0 end
-  return safeNum(start), safeNum(dur)
+  local bestS, bestD = 0, 0
+  local function tryFn(fn)
+    if not fn then return end
+    local ok, start, dur = pcall(fn, id)
+    if not ok then return end
+    local s, d = safeNum(start), safeNum(dur)
+    if s > 0 and d > 1.5 and (s + d) > (bestS + bestD) then
+      bestS, bestD = s, d
+    end
+  end
+  tryFn(C_Item and C_Item.GetItemCooldown)
+  tryFn(C_Container and C_Container.GetItemCooldown)
+  tryFn(GetItemCooldown)
+  return bestS, bestD
+end
+
+-- Scan actual bag slots for a Soulstone cooldown (matches Blizzard's bag tooltip directly).
+local function bagItemCooldown(entries)
+  local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+  local getId = (C_Container and C_Container.GetContainerItemID) or GetContainerItemID
+  local getCd = (C_Container and C_Container.GetContainerItemCooldown) or GetContainerItemCooldown
+  if not numSlots or not getId or not getCd then return 0, 0 end
+  local want = {}
+  for _, e in ipairs(entries or {}) do
+    if type(e[1]) == "number" then want[e[1]] = true end
+  end
+  local bestS, bestD = 0, 0
+  for bag = 0, 4 do
+    local okN, n = pcall(numSlots, bag)
+    if okN and type(n) == "number" then
+      for slot = 1, n do
+        local okI, id = pcall(getId, bag, slot)
+        if okI and id and want[id] then
+          local okC, start, dur = pcall(getCd, bag, slot)
+          if okC then
+            local s, d = safeNum(start), safeNum(dur)
+            if s > 0 and d > 1.5 and (s + d) > (bestS + bestD) then
+              bestS, bestD = s, d
+            end
+          end
+        end
+      end
+    end
+  end
+  return bestS, bestD
 end
 
 -- Read all helpful auras on a unit into { name, lower, icon, dur, exp, spellId }, plus whether any
@@ -513,17 +553,30 @@ local function refresh()
 
     -- Active buff / weapon imbue / Soulstone cooldown detection
     if slot.kind == "soulstone" then
-      -- 1. Check real item cooldown across Soulstone tiers (ignore <= 1.5s GCD).
-      local cdExp, cdDur = 0, 0
+      -- 1. Check live bag-slot cooldown (matches bag tooltip) + item-ID cooldown across Soulstone tiers.
+      local liveExp, liveDur = 0, 0
+      local bs, bd = bagItemCooldown(slot.items)
+      if bs > 0 and bd > 1.5 and (bs + bd) > now then
+        liveExp, liveDur = bs + bd, bd
+      end
       for _, entry in ipairs(slot.items) do
         local s, d = itemCooldown(entry[1])
-        if s > 0 and d > 1.5 and (s + d) > now and (s + d) > cdExp then
-          cdExp, cdDur = s + d, d
+        if s > 0 and d > 1.5 and (s + d) > now and (s + d) > liveExp then
+          liveExp, liveDur = s + d, d
         end
       end
-      -- 2. Fallback to saved cast timestamp (works even with 0 Soulstones in bags or after /reload).
+      -- 2. Sync or fall back to saved cast timestamp (works with 0 Soulstones in bags or across /reload/zoning).
+      local cdExp, cdDur = liveExp, liveDur
       local cast = opt().ssCast
-      if cdExp == 0 and type(cast) == "table" and tonumber(cast.at) and GetServerTime then
+      if liveExp > now and GetServerTime then
+        -- Keep opt().ssCast synced to the real WoW cooldown so zoning never causes a timer jump.
+        local rem = liveExp - now
+        local wantAt = math.floor(GetServerTime() - math.max(0, liveDur - rem) + 0.5)
+        if type(cast) ~= "table" or math.abs((tonumber(cast.at) or 0) - wantAt) > 15 or tonumber(cast.dur) ~= liveDur then
+          opt().ssCast = { at = wantAt, dur = liveDur, target = type(cast) == "table" and cast.target or nil }
+          cast = opt().ssCast
+        end
+      elseif cdExp == 0 and type(cast) == "table" and tonumber(cast.at) and GetServerTime then
         local elapsed = GetServerTime() - tonumber(cast.at)
         local d = tonumber(cast.dur) or SOULSTONE_CD
         if elapsed >= 0 and elapsed < d then
@@ -531,9 +584,14 @@ local function refresh()
         end
       end
       -- 3. Check live who in party/raid currently holds Soulstone Resurrection.
+      -- Never let an older saved ssCast mask a fresher 30m Soulstone Resurrection buff.
       local holder, hExp, hDur = findSoulstoneHolder()
       if holder then st.target = holder
       elseif type(cast) == "table" and cast.target and cdExp > now then st.target = cast.target end
+      if holder and hExp and hExp > now and hExp > cdExp + 5 then
+        cdExp = hExp
+        cdDur = (hDur and hDur > 0) and hDur or SOULSTONE_CD
+      end
       if cdExp > now then
         st.active = true
         st.exp = cdExp
@@ -957,7 +1015,16 @@ local function debugAuras()
     local rem = a.exp > now and fmtTime(a.exp - now) or "perm"
     lines[#lines + 1] = ("%d: %s [%d] (%s)"):format(i, a.name, a.spellId or 0, rem)
   end
-  local summary = (#lines > 0 and table.concat(lines, ", ") or "none") .. (hadSecret and " (+secret)" or "")
+  local ssSlot = SLOTS[#SLOTS]
+  local ssS, ssD = itemCooldown(16896)
+  local bs, bd = bagItemCooldown(ssSlot and ssSlot.items or {})
+  local cast = opt().ssCast
+  local ssInfo = (" | SS itemCD=%s/%s bagCD=%s/%s cast=%s"):format(
+    ssS > 0 and fmtTime(math.max(0, ssS + ssD - now)) or "0", tostring(ssD),
+    bs > 0 and fmtTime(math.max(0, bs + bd - now)) or "0", tostring(bd),
+    type(cast) == "table" and tonumber(cast.at) and GetServerTime and fmtTime(math.max(0, (tonumber(cast.dur) or SOULSTONE_CD) - (GetServerTime() - tonumber(cast.at)))) or "none"
+  )
+  local summary = (#lines > 0 and table.concat(lines, ", ") or "none") .. (hadSecret and " (+secret)" or "") .. ssInfo
   WarlockSixtyDB = WarlockSixtyDB or {}
   WarlockSixtyDB.diag = WarlockSixtyDB.diag or {}
   WarlockSixtyDB.diag.buffs = summary:sub(1, 500)

@@ -150,10 +150,13 @@ right, working version. The **JB** letters show the status:
 
 ### The checklist in game
 
-The page's checklist, in WoW's own fonts: the same items, notes and tags, the same **One-time**,
-**Weekly** and **Daily** sections (click a heading to fold it; it stays folded), with done counts and
-reset countdowns. One-time items are grouped as on the page, and tasks you added on the page show
-under **My tasks**.
+The page's checklist, in WoW's own fonts in a wide 2-column window so everything fits on the Steam
+Deck without scrolling: the same items, notes and tags, **Daily** and **Weekly** side by side at the
+top, and **One-time** groups balanced across both columns below (click any heading to fold it; it
+stays folded), with done counts, reset countdowns, and live in-game status badges (reputation
+standing `X/Y`, Engineering/Tailoring profession skill levels, Seal of Ascension gems 1–3 from bags
+and bank, raid lockout progress in red/green, and already-completed weekly quests). Tasks you added
+on the page sync live via `Board.lua` and show under **My tasks**.
 - **Tick or untick anything.** It's saved straight away and reaches the page when you log out or
   `/reload`. Ticks made on the page show up at your next login. Wherever a tick was made, the newest
   one wins, and a newer game record (a writ turned in, a boss killed) wins over an older tick.
