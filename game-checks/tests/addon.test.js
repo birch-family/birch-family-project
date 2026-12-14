@@ -7,14 +7,14 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildManifest, DECK_FILES } from '../tools/addon-manifest.mjs';
-import { buildData, writLists, placeOf, luaString } from '../tools/addon-data.mjs';
+import { buildData, ahListName, luaString } from '../tools/addon-data.mjs';
 import { ITEMS } from '../src/items.js';
 import { CHECKLIST_DB } from '../src/config.js';
 import { lastDaily, lastWeekly, isDone, parseSavedVariables } from '../src/model.js';
 import { SALT, ITERATIONS, KEY_LEN, DB_ROOT } from '../src/sync.js';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
-const read = (p) => readFileSync(join(app, p), 'utf8');
+const read = (p) => readFileSync(join(app, p), 'utf8').replace(/\r\n/g, '\n');
 const lua = read('addon/WarlockSixty/WarlockSixty.lua');
 const toc = read('addon/WarlockSixty/WarlockSixty.toc');
 const installer = read('addon/install-steamdeck.sh');
@@ -90,20 +90,40 @@ test('Data.lua is current (run: node game-checks/tools/addon-data.mjs)', () => {
   assert.equal(read('addon/WarlockSixty/Data.lua'), buildData());
 });
 
-test('every writ run has an Auctionator list: one item name per writ, in checklist order', () => {
+test('writ runs are one-time, and each has an Auctionator list: one item name per writ, in checklist order', () => {
   const writs = ITEMS.filter((i) => /^writ-/.test(i.id));
-  assert.deepEqual(writs.map((i) => i.id), ['writ-gz'], 'only the repeatable Expert writs (the Artisan ones are one-off)');
+  assert.deepEqual(writs.map((i) => i.id), ['writ-gz', 'writ-dw', 'writ-bl']);
   for (const i of writs) {
+    assert.equal(i.s, 'once', `${i.id}: writs can only be turned in once per character`);
     assert.ok(Array.isArray(i.ah), `${i.id} has ah names`);
     assert.equal(i.ah.length, i.ev.length, `${i.id}: one ah name per writ`);
-    assert.equal(i.ah.length, i.w.length, `${i.id}: one ah name per shopping-list line`);
+  }
+  assert.equal(new Set(writs.flatMap((i) => i.ev)).size, writs.reduce((n, i) => n + i.ev.length, 0), 'no writ quest is in two runs');
+});
+
+test('any item with Auctionator searches gets its own list, made from the checklist data', () => {
+  const withAh = ITEMS.filter((i) => i.ah);
+  assert.ok(withAh.length >= 3);
+  for (const i of withAh) {
+    assert.ok(i.ah.length > 0, `${i.id}: at least one search`);
     i.ah.forEach((name, k) => {
       assert.match(name, /^[A-Za-z][\w' -]*[a-z]$/, `${i.id}: "${name}" is a plain item name`);
-      assert.ok(i.w[k].startsWith(name), `${i.id}: "${name}" matches line ${k + 1} of the list ("${i.w[k]}")`);
+      if (i.w) assert.ok(i.w[k].startsWith(name), `${i.id}: "${name}" matches line ${k + 1} of the list ("${i.w[k]}")`);
     });
+    if (i.w) assert.equal(i.ah.length, i.w.length, `${i.id}: one ah name per shopping-list line`);
   }
-  assert.deepEqual(writLists().map((w) => w.place), ['Gadgetzan']);
-  assert.equal(placeOf('Expert writs: Gadgetzan (4)'), 'Gadgetzan');
+  const names = withAh.map((i) => ahListName(i.t));
+  assert.equal(new Set(names).size, names.length, 'no two items make the same Auctionator list');
+  assert.equal(ahListName('Expert writs: Gadgetzan (4)'), 'JB: Expert writs: Gadgetzan');
+  assert.equal(ahListName('Raid consumables'), 'JB: Raid consumables');
+  // A new item with ah needs nothing else: Data.lua carries its searches and list name, and
+  // Checklist.lua gives every such item the button. No per-item table to keep in step.
+  const data = buildData({ items: [{ id: 'pots', s: 'weekly', t: 'Raid consumables', ah: ['Major Mana Potion', 'Flask of Supreme Power'] }] });
+  assert.match(data, /\{ id = "pots", s = "weekly", t = "Raid consumables", ah = \{ "Major Mana Potion", "Flask of Supreme Power" \}, ahn = "JB: Raid consumables" \}/);
+  assert.doesNotMatch(buildData(), /WRITS/, 'no separate writ table');
+  const checklist = read('addon/WarlockSixty/Checklist.lua');
+  assert.match(checklist, /if hasList\(item\) then\s+r\.ah = CreateFrame/, 'the button comes from the item data');
+  assert.match(checklist, /if done then r\.ah:Hide\(\)/, 'and goes once the item is done');
   assert.equal(luaString('Say "hi" \\o/'), '"Say \\"hi\\" \\\\o/"');
   assert.equal(luaString('59–60'), '"59\\226\\128\\14760"', 'non-ASCII goes in as UTF-8 bytes');
   assert.throws(() => luaString('line\nbreak'));
@@ -151,7 +171,7 @@ test('the addon’s Rules.lua matches the page’s model.js (resets, game record
   ].join('\n');
   const r = spawnSync(lua, ['-'], { input: script, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  const lines = r.stdout.trim().split('\n');
+  const lines = r.stdout.replace(/\r\n/g, '\n').trim().split('\n');
   assert.equal(lines.length, cases.length);
   cases.forEach(({ now, item, ev, rec }, k) => {
     const want = `${lastDaily(now * 1000) / 1000}\t${lastWeekly(now * 1000) / 1000}\t${isDone(item, rec, ev, now * 1000)}`;
@@ -190,8 +210,12 @@ if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi
   return { dir, conf, sv, env, run };
 }
 
+const hasDeckShell = () => process.platform !== 'win32'
+  && spawnSync('python3', ['--version']).status === 0
+  && spawnSync('bash', ['--version']).status === 0;
+
 test('the Deck writes the page’s ticks into the saved file for the next login, only while WoW is closed', (t) => {
-  if (spawnSync('python3', ['--version']).error) { t.skip('python3 is not installed'); return; }
+  if (!hasDeckShell()) { t.skip('POSIX bash + python3 required'); return; }
   const d = fakeDeck();
   try {
     writeFileSync(join(d.dir, 'srv/checks.json'), JSON.stringify({ bg: { d: true, a: 1797300000000 }, 'BAD ID': { d: true, a: 1 }, ah: { d: 'x', a: 5 } }));
@@ -224,7 +248,7 @@ test('the Deck writes the page’s ticks into the saved file for the next login,
 });
 
 test('"Update the Deck now": the Deck acts on a new request once, not on an old one, and answers', async (t) => {
-  if (spawnSync('python3', ['--version']).error) { t.skip('python3 is not installed'); return; }
+  if (!hasDeckShell()) { t.skip('POSIX bash + python3 required'); return; }
   const d = fakeDeck();
   const server = createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -267,7 +291,7 @@ test('addon simulator: revive helper and checklist recording behave, and the fix
     const r = spawnSync(lua, ['tools/addon-sim.lua', 'addon/WarlockSixty', out], { cwd: app, encoding: 'utf8' });
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
     assert.match(r.stdout, /SIM OK/);
-    assert.equal(readFileSync(out, 'utf8'), read('tests/fixtures/savedvariables.lua'),
+    assert.equal(readFileSync(out, 'utf8').replace(/\r\n/g, '\n'), read('tests/fixtures/savedvariables.lua'),
       'fixture is stale: run lua5.1 tools/addon-sim.lua addon/WarlockSixty tests/fixtures/savedvariables.lua');
   } finally {
     rmSync(dir, { recursive: true, force: true });

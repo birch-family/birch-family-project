@@ -37,7 +37,8 @@ export function buildManifest() {
     addon: addonVersion(),
     files: DECK_FILES.map((f) => ({
       ...f,
-      sha256: createHash('sha256').update(readFileSync(join(app, f.path))).digest('hex'),
+      // GitHub Pages serves LF blobs from git; normalize CRLF so Windows checkouts produce the same hashes.
+      sha256: createHash('sha256').update(readFileSync(join(app, f.path), 'utf8').replace(/\r\n/g, '\n')).digest('hex'),
     })),
   };
 }

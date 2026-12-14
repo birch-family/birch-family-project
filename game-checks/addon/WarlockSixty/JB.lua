@@ -781,14 +781,17 @@ ui.events:SetScript("OnEvent", function(_, event, ...)
   wrapped[event](...)
 end)
 
--- /w60 list (checklist), /w60 menu, /w60 revive (a test run), /w60 ah (Auctionator writ list), everything else goes to the checklist's /w60.
+-- /w60 list (checklist), /w60 menu, /w60 revive (a test run), /w60 ah (Auctionator lists for unfinished items), everything else goes to the checklist's /w60.
 local checklistSlash = SlashCmdList.WARLOCKSIXTY
 SlashCmdList.WARLOCKSIXTY = function(msg)
   msg = (msg or ""):lower()
   if msg == "menu" then togglePanel()
   elseif msg == "revive" then arm("test")
   elseif msg == "list" then openChecklist()
-  elseif msg == "ah" then local s = need("shopping"); if s then s.makeAll() end
+  elseif msg == "ah" then
+    local s = need("shopping")
+    local cl = ns.checklist
+    if s then s.makeAll(cl and function(item) return cl.isDone(item, GetServerTime()) end) end
   elseif checklistSlash then checklistSlash(msg)
   end
 end

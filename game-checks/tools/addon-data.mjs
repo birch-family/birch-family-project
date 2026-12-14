@@ -29,13 +29,8 @@ export function luaString(s) {
 
 const list = (a) => `{ ${a.map(luaString).join(', ')} }`;
 
-/** "Expert writs: Gadgetzan (4)" -> "Gadgetzan". */
-export const placeOf = (title) => String(title).replace(/^[^:]*:\s*/, '').replace(/\s*\(\d+\)$/, '');
-
-/** Each writ run with an Auctionator shopping list: { id, place, items }. */
-export function writLists(items = ITEMS) {
-  return items.filter((i) => i.ah).map((i) => ({ id: i.id, place: placeOf(i.t), items: i.ah.slice() }));
-}
+/** The Auctionator shopping list an item's AH list button makes: "Expert writs: Gadgetzan (4)" -> "JB: Expert writs: Gadgetzan". */
+export const ahListName = (title) => `JB: ${String(title).replace(/\s*\(\d+\)$/, '')}`;
 
 function itemLua(i) {
   const f = [`id = ${luaString(i.id)}`, `s = ${luaString(i.s)}`];
@@ -44,7 +39,7 @@ function itemLua(i) {
   if (i.n) f.push(`n = ${luaString(i.n)}`);
   if (i.ev) f.push(`ev = ${list(i.ev)}`);
   if (i.w) f.push(`w = ${list(i.w)}`);
-  if (i.ah) f.push(`ah = ${list(i.ah)}`);
+  if (i.ah) f.push(`ah = ${list(i.ah)}`, `ahn = ${luaString(ahListName(i.t))}`);
   if (i.v) f.push('v = true');
   if (i.h) f.push('h = true');
   return `  { ${f.join(', ')} },`;
@@ -65,18 +60,14 @@ export function buildData({ secs = SECS, groups = GROUPS, items = ITEMS, default
     `ns.GROUPS = ${list(groups)}`,
     '',
     '-- s: section. ev: keys the addon records that tick it. w: its shopping/turn-in list.',
-    '-- ah: Auctionator searches. v: unconfirmed for Forever. h: a suggested habit.',
+    '-- ah: Auctionator searches, ahn: the shopping list they make (any item with ah gets an AH list',
+    '-- button). v: unconfirmed for Forever. h: a suggested habit.',
     'ns.ITEMS = {',
     ...items.map(itemLua),
     '}',
     '',
     '-- Done before the checklist moved to the hub, so they start ticked.',
     `ns.DEFAULT_DONE = { ${Object.keys(defaultDone).filter((k) => defaultDone[k]).map((k) => `[${luaString(k)}] = true`).join(', ')} }`,
-    '',
-    '-- Writ runs with an Auctionator shopping list.',
-    'ns.WRITS = {',
-    ...writLists(items).map((w) => `  { id = ${luaString(w.id)}, place = ${luaString(w.place)}, items = ${list(w.items)} },`),
-    '}',
     '',
   ].join('\n');
 }

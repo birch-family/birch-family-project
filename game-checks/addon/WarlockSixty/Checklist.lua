@@ -60,8 +60,9 @@ local function loadItems()
   for _, i in ipairs(mine) do items[#items + 1] = i end
 end
 
-local writFor = {}
-for _, w in ipairs(ns.WRITS or {}) do writFor[w.id] = w end
+-- Any item with Auctionator searches (ah) gets an AH list button while it isn't done.
+local function hasList(item) return type(item.ah) == "table" and #item.ah > 0 end
+local AH_W = 64 -- the button and its gap
 
 -- ---------- building (once, on first open) ----------
 local function fs(parent, font, width)
@@ -110,23 +111,22 @@ local function makeRow(item)
   r.cb = CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate")
   r.cb:SetSize(24, 24)
   r.cb:SetPoint("TOPLEFT", -2, 2)
-  local w = writFor[item.id]
-  local textW = CW - 28 - (w and 64 or 0)
-  r.title = fs(r, "GameFontHighlight", textW)
+  r.title = fs(r, "GameFontHighlight", CW - 28)
   r.title:SetPoint("TOPLEFT", 26, -3)
-  r.detail = fs(r, "GameFontHighlightSmall", textW)
+  r.detail = fs(r, "GameFontHighlightSmall", CW - 28)
   r.detail:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -2)
-  if w then
+  if hasList(item) then
     r.ah = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
     r.ah:SetSize(60, 20)
     r.ah:SetPoint("TOPRIGHT", 0, 0)
     r.ah:SetText("AH list")
     r.ah:SetScript("OnClick", function()
-      if ns.shopping then ns.shopping.make(w) end
+      if ns.shopping then ns.shopping.make(item) end
     end)
     r.ah:SetScript("OnEnter", function(self)
-      local lines = { "Makes or refreshes the Auctionator shopping list \"" .. (ns.shopping and ns.shopping.listName(w) or w.place) .. "\": one search per writ item, which finds the item and its writ." }
-      for _, n in ipairs(w.items) do lines[#lines + 1] = "  " .. n end
+      local name = ns.shopping and ns.shopping.listName(item) or item.t
+      local lines = { "Makes or refreshes the Auctionator shopping list \"" .. name .. "\": one search per item. A plain name search also finds a writ named after the item." }
+      for _, n in ipairs(item.ah) do lines[#lines + 1] = "  " .. n end
       tooltip(self, "Auctionator", lines)
     end)
     r.ah:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -238,6 +238,13 @@ end
 local function rowText(r, item, done, t)
   local ev = ns.ev and ns.ev() or nil
   local tags = (item.v and TAG.v or "") .. (item.h and TAG.h or "") .. (R.autoAt(item, ev, t) > 0 and TAG.g or "")
+  -- Nothing left to buy once it's done, so the AH list button goes and the text takes its room.
+  local textW = CW - 28
+  if r.ah then
+    if done then r.ah:Hide() else r.ah:Show(); textW = textW - AH_W end
+  end
+  r.title:SetWidth(textW)
+  r.detail:SetWidth(textW)
   r.title:SetText(item.t .. tags)
   r.title:SetTextColor(unpack(done and COLORS.done or COLORS.todo))
   r.cb:SetChecked(done)

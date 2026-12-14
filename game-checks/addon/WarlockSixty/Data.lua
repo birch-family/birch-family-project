@@ -13,7 +13,8 @@ ns.SECS = {
 ns.GROUPS = { "Class and mount", "Attunements and keys", "Gear and quests", "Reputation", "Professions and Legacy", "PvP" }
 
 -- s: section. ev: keys the addon records that tick it. w: its shopping/turn-in list.
--- ah: Auctionator searches. v: unconfirmed for Forever. h: a suggested habit.
+-- ah: Auctionator searches, ahn: the shopping list they make (any item with ah gets an AH list
+-- button). v: unconfirmed for Forever. h: a suggested habit.
 ns.ITEMS = {
   { id = "dreadsteed", s = "once", g = 1, t = "Dreadsteed epic mount", n = "Mor'zul Bloodbringer, then Scholomance, then the summoning ritual in Dire Maul West.", ev = { "spell:dreadsteed" } },
   { id = "doomguard", s = "once", g = 1, t = "Ritual of Doom (Doomguard)", n = "Talk to Daio the Decrepit in the Blasted Lands. The chain ends with \"Suppression\": capture a Doomguard Commander in the Tainted Scar. The demons there are level 59\226\128\14760 elites, so bring a group. A Forever guide lists \"Suppression\" as a level 60 quest, but the other steps come from Classic.", ev = { "spell:doom" }, v = true },
@@ -30,6 +31,9 @@ ns.ITEMS = {
   { id = "shaper", s = "once", g = 3, t = "First clear: Shaper's Terrace", n = "New dungeon in Un'Goro Crater." },
   { id = "prebis", s = "once", g = 3, t = "Pre-raid gear set", n = "Get spell hit first, then spell damage and crit. Pix Xizzix sells pre-raid pieces for Undermine Reals." },
   { id = "shardbag", s = "once", g = 3, t = "Big Soul Shard bag", n = "Raids use a lot of shards on Soulstones, Healthstones and Shadowburn.", v = true },
+  { id = "writ-gz", s = "once", g = 3, t = "Expert writs: Gadgetzan (4)", n = "Each writ can be turned in once per character. Fly to Gadgetzan. All four NPCs are in town, within a few steps of each other.", ev = { "q94265", "q94289", "q94313", "q94277" }, w = { "Goblin Rocket Fuel: Alchemist Pestlezugg (50.9, 27.0)", "Gyromatic Micro-Adjustor: Jhordy Lapforge (52.3, 26.9)", "White Bandit Mask: Vizzklick (51.0, 27.4)", "Truesilver Rod: Spigot Operator Luglunket (52.4, 28.4)" }, ah = { "Goblin Rocket Fuel", "Gyromatic Micro-Adjustor", "White Bandit Mask", "Truesilver Rod" }, ahn = "JB: Expert writs: Gadgetzan" },
+  { id = "writ-dw", s = "once", g = 3, t = "Artisan writs: Deadwind Pass (5)", n = "Each writ can be turned in once per character. Fly to Stonard and ride west. Hastings (47.0, 75.3) takes four. Calliard (48.0, 68.2) is a short ride north. Buy each writ and its item on the AH first.", ev = { "q94319", "q94337", "q94346", "q94355", "q94328" }, w = { "Draught of Detect Demon: Hastings", "Gnomish Alarm-O-Bot: Hastings", "Runic Leather Headband: Hastings", "Tuxedo Jacket: Hastings", "Mithril Spurs: Calliard" }, ah = { "Draught of Detect Demon", "Gnomish Alarm-O-Bot", "Runic Leather Headband", "Tuxedo Jacket", "Mithril Spurs" }, ahn = "JB: Artisan writs: Deadwind Pass" },
+  { id = "writ-bl", s = "once", g = 3, t = "Artisan writs: Blasted Lands (4)", n = "Each writ can be turned in once per character. Kum'isha the Collector (51.9, 35.5) takes all four. Ride south from Stonard, right after Deadwind Pass.", ev = { "q94317", "q94326", "q94353", "q94335" }, w = { "Dreamless Sleep Potion", "Radiant Belt", "Runecloth Bag", "Green Lens: one source says Hillsbrad instead, so check before buying" }, ah = { "Dreamless Sleep Potion", "Radiant Belt", "Runecloth Bag", "Green Lens" }, ahn = "JB: Artisan writs: Blasted Lands" },
   { id = "watchers", s = "once", g = 4, t = "The Watchers", n = "They sell level 60 rings, and their reputation reforges the Brooch. Most of it comes from Barrow Deeps." },
   { id = "guardians", s = "once", g = 4, t = "Guardians of Hyjal", n = "Rousing Seed Pod at Revered, tabard at Exalted." },
   { id = "hyjalzone", s = "once", g = 4, t = "Finish the Mount Hyjal zone", n = "Includes \"Top of the Post\", which rewards a Hyjal Postal Satchel and Clasp." },
@@ -46,7 +50,6 @@ ns.ITEMS = {
   { id = "hyjal", s = "weekly", t = "Hyjal Summit", n = "20-player raid, 13 bosses.", ev = { "raid:hyjal" } },
   { id = "onyraid", s = "weekly", t = "Onyxia's Lair", n = "40-player raid. In Forever it resets weekly, not every 5 days.", ev = { "raid:onyxia" } },
   { id = "rankcap", s = "weekly", t = "Hit the Rank Points cap", n = "Rank Points have a weekly cap.", v = true },
-  { id = "writ-gz", s = "daily", t = "Expert writs: Gadgetzan (4)", n = "Fly to Gadgetzan. All four NPCs are in town, within a few steps of each other.", ev = { "q94265", "q94289", "q94313", "q94277" }, w = { "Goblin Rocket Fuel: Alchemist Pestlezugg (50.9, 27.0)", "Gyromatic Micro-Adjustor: Jhordy Lapforge (52.3, 26.9)", "White Bandit Mask: Vizzklick (51.0, 27.4)", "Truesilver Rod: Spigot Operator Luglunket (52.4, 28.4)" }, ah = { "Goblin Rocket Fuel", "Gyromatic Micro-Adjustor", "White Bandit Mask", "Truesilver Rod" } },
   { id = "dungeon", s = "daily", t = "Run a level 60 dungeon", n = "For Undermine Reals, pre-raid gear and Watchers or Legacy progress. You can reset dungeons at most 5 times an hour.", ev = { "dungeon" }, h = true },
   { id = "ubrs-run", s = "daily", t = "Upper Blackrock Spire run", n = "Farm pre-raid gear and General Drakkisath, who counts toward the Blackrock Legal Records version of the In Demand weekly. Someone in the group needs a Seal of Ascension.", ev = { "kill:drakkisath" }, h = true },
   { id = "bg", s = "daily", t = "Play a battleground", n = "Earns Honor and Rank Points toward the weekly cap and progresses the Field of Honor quest.", ev = { "bg" }, h = true },
@@ -56,8 +59,3 @@ ns.ITEMS = {
 
 -- Done before the checklist moved to the hub, so they start ticked.
 ns.DEFAULT_DONE = { ["dreadsteed"] = true, ["ony"] = true, ["legacy"] = true, ["dualspec"] = true, ["gold"] = true, ["blackmaw"] = true, ["shaper"] = true, ["shardbag"] = true }
-
--- Writ runs with an Auctionator shopping list.
-ns.WRITS = {
-  { id = "writ-gz", place = "Gadgetzan", items = { "Goblin Rocket Fuel", "Gyromatic Micro-Adjustor", "White Bandit Mask", "Truesilver Rod" } },
-}

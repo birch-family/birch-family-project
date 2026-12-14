@@ -118,7 +118,7 @@ test('demo data round-trips through the parser and ticks writs done today', () =
 test('diagnostics text names versions, errors and recent turn-ins', () => {
   const g = readGame(parseSavedVariables(fixture));
   const text = diagnosticsText({ game: g, upload: { up: 1797300100000, dv: '1' }, latest: '1.0.0', now: 1797300200000 });
-  assert.match(text, /Addon on Steam Deck: 1\.3\.0/);
+  assert.match(text, /Addon on Steam Deck: 1\.4\.0/);
   assert.match(text, /interface 16001, addon TOC 16001/);
   assert.match(text, /Addon features: checklist on, revive on \(2 picks\)/);
   assert.match(text, /Gamepad mode: on/);
@@ -148,7 +148,7 @@ test('ticks made in the in-game window come through the upload', () => {
   assert.match(fixture, /^WarlockSixtyBoard = \{/m);
   const board = parseSavedVariables(fixture, 'WarlockSixtyBoard');
   assert.equal(board.custom.m0sim00001.t, 'Farm Major Healing Potions');
-  assert.match(diagnosticsText({ game: g, upload: null, latest: '1.3.0', now: 0 }), /Ticks made in game: 3/);
+  assert.match(diagnosticsText({ game: g, upload: null, latest: '1.4.0', now: 0 }), /Ticks made in game: 3/);
 });
 
 test('every item is well formed', () => {
