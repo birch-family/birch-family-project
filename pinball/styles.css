@@ -137,11 +137,29 @@ html, body {
   .dmd { width: 100%; }
 }
 
-/* Widescreen: the HUD becomes a backbox column on the left so the table gets the full height. */
+/* Widescreen: the HUD becomes a backbox column on the left so the table gets the full height.
+   A matching empty panel on the right keeps the table centred on the screen. Both are as wide as
+   the room beside a full-height table (about 0.84 x height wide) allows. */
 @media (min-aspect-ratio: 5/4) {
-  :root { --side: clamp(180px, 26vw, 360px); }
+  :root { --side: clamp(150px, calc(50vw - 42vh), 340px); }
   .app { flex-direction: row; }
+  .app::after {
+    content: '';
+    flex: 0 0 var(--side);
+    box-sizing: border-box;
+    position: relative;
+    z-index: 5;
+    border-left: 2px solid transparent;
+    border-image: linear-gradient(180deg, transparent, var(--accent) 18%, var(--accent2) 50%, var(--accent) 82%, transparent) 1;
+    background:
+      radial-gradient(140% 50% at 100% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+      radial-gradient(120% 30% at 0% 50%, color-mix(in srgb, var(--accent2) 10%, transparent), transparent 70%),
+      repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.018) 0 2px, transparent 2px 6px),
+      linear-gradient(270deg, #1b1932 0%, #0d0c1c 60%, #08070f 100%);
+    box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.08), -6px 0 18px rgba(0, 0, 0, 0.45);
+  }
   .hud {
+    flex: 0 0 var(--side);
     width: var(--side);
     grid-template-columns: 1fr;
     grid-template-rows: auto auto auto;
