@@ -4,7 +4,7 @@
 #   bash <(curl -fsSL https://birch-family.github.io/birch-family-project/game-checks/addon/install-steamdeck.sh)
 #
 # It finds WoW Forever (on the Deck or an SD card), installs the Warlock Sixty addon, asks for the checklist's family passcode,
-# and sets up a background watcher. After that, play in Game Mode as usual: every time WoW saves
+# and sets up a background watcher (plus a listener for the page's "Update the Deck now" button). After that, play in Game Mode as usual: every time WoW saves
 # (log out or /reload) your progress goes to the checklist, and addon updates install themselves.
 # Safe to run again (to change the passcode or after reinstalling WoW); it reuses the game folder it
 # found last time. To only update the addon, run:  ~/.config/warlocksixty/sync.sh update
@@ -97,6 +97,8 @@ WantedBy=timers.target
 UNIT
 systemctl --user daemon-reload
 systemctl --user enable --now warlocksixty-sync.timer >/dev/null
+# The "Update the Deck now" listener: sync.sh makes and starts its unit.
+"$CONF/sync.sh" status >/dev/null 2>&1 || true
 if [ -n "$WATCH" ]; then
   cat > "$UNITS/warlocksixty-sync.path" <<UNIT
 [Unit]

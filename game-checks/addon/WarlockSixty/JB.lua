@@ -16,6 +16,7 @@ local BIND = "CLICK JBReviveButton:LeftButton"
 local HIDE_AFTER = 120 -- seconds the revive button waits before tidying itself away
 BINDING_HEADER_JBWARLOCKSIXTY = "JB Warlock Sixty"
 _G["BINDING_NAME_" .. BIND] = "Cast my revive picks"
+BINDING_NAME_JBCHECKLIST = "Open or close the checklist"
 
 local opt, picks         -- WarlockSixtyDB.opt, this character's revive picks
 local pending            -- picks still to fire since the last revive, or nil
@@ -337,7 +338,7 @@ local function status()
   for _ in pairs(diag.errs or {}) do errs = errs + 1 end
   local version = ns.VERSION or "?"
   if errs > 0 then
-    return 1, 0.38, 0.38, ("v%s has %d error%s. Open the checklist's Diagnostics and paste them to Claude.")
+    return 1, 0.38, 0.38, ("v%s has %d error%s. They go to the checklist page when you log out or /reload: on your phone, open Diagnostics and tap Copy for Claude.")
       :format(version, errs, errs > 1 and "s" or "")
   end
   if ns.TOC_INTERFACE and iface and tonumber(iface) ~= ns.TOC_INTERFACE then
@@ -397,7 +398,7 @@ mb:SetScript("OnEnter", function(self)
   GameTooltip:AddLine(text, r, g, b, true)
   GameTooltip:AddLine("Checklist recording: " .. (opt.checklist and "on" or "off"), 1, 1, 1)
   GameTooltip:AddLine("Revive helper: " .. (opt.revive and (#picks .. " picks") or "off"), 1, 1, 1)
-  GameTooltip:AddLine("Click for the menu. Drag to move. Drop a spell or item here to add it as a revive pick.", 0.7, 0.7, 0.7, true)
+  GameTooltip:AddLine("Click: the checklist. Right-click: this menu. Drag to move. Drop a spell or item here to add it as a revive pick.", 0.7, 0.7, 0.7, true)
   GameTooltip:Show()
 end)
 mb:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -660,33 +661,18 @@ local bTry = button("Try it now", 92, function()
 end)
 local bindHelp = text(panel, "GameFontDisableSmall", 12, 0, 276)
 
--- Auctionator shopping lists for the writ runs (Shopping.lua): one button per run.
 -- WoW only reads a new .toc file list when the game starts, so right after an update that added
--- Shopping.lua and Data.lua, a /reload runs this file without them: say to restart instead.
+-- files (1.2.0: Data.lua, Shopping.lua; 1.3.0: Rules.lua, Checklist.lua), a /reload runs this file
+-- without them: say to restart instead of failing.
 local RESTART = "Restart WoW to finish this addon update: /reload doesn't load newly added addon files."
-local function shopping()
-  if ns.shopping then return ns.shopping end
+local function need(mod)
+  if ns[mod] then return ns[mod] end
   say(RESTART)
 end
-local ahTitle = text(panel, "GameFontNormal", 12, 0)
-ahTitle:SetText("Auctionator writ lists")
-local ahHelp = text(panel, "GameFontDisableSmall", 12, 0, 276)
-local ahButtons = {}
-for i, w in ipairs(ns.WRITS or {}) do
-  local b = button(w.place, i == 1 and 80 or 92, function() local s = shopping(); if s then s.make(w) end end)
-  b:SetNormalFontObject("GameFontNormalSmall")
-  b:SetHighlightFontObject("GameFontHighlightSmall")
-  b:SetDisabledFontObject("GameFontDisableSmall")
-  b:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText(ns.shopping and ns.shopping.listName(w) or w.place)
-    for _, name in ipairs(w.items) do GameTooltip:AddLine(name, 1, 1, 1) end
-    GameTooltip:AddLine("Makes or refreshes this Auctionator shopping list. Each search finds the item and its writ.", 0.7, 0.7, 0.7, true)
-    GameTooltip:Show()
-  end)
-  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-  ahButtons[i] = b
-end
+local function openChecklist() local c = need("checklist"); if c then c.toggle() end end
+
+local bList = button("Checklist", 84, function() openChecklist() end)
+bList:SetPoint("TOPRIGHT", -28, -10)
 
 function refresh()
   if not opt then return end
@@ -717,17 +703,7 @@ function refresh()
   bindHelp:SetPoint("TOPLEFT", 12, y - 72)
   bindHelp:SetText(key and ("Key binding: " .. key .. ". Change it in Key Bindings > AddOns.")
     or "Tip: bind a key (or a Deck button) in Key Bindings > AddOns > Cast my revive picks.")
-  local hasAh = ns.shopping and ns.shopping.available()
-  ahTitle:SetPoint("TOPLEFT", 12, y - 106)
-  for i, b in ipairs(ahButtons) do
-    if i == 1 then b:SetPoint("TOPLEFT", 12, y - 124) else b:SetPoint("LEFT", ahButtons[i - 1], "RIGHT", 6, 0) end
-    b:SetEnabled(hasAh)
-  end
-  ahHelp:SetPoint("TOPLEFT", 12, y - 154)
-  ahHelp:SetText(not ns.shopping and RESTART
-    or hasAh and "Makes or refreshes a shopping list with one search per writ item. Search there at the Auction House."
-    or "Turn on Auctionator (AddOns list at character select) to use these.")
-  panel:SetHeight(-(y - 154) + 40)
+  panel:SetHeight(-(y - 72) + 34)
 end
 
 local function togglePanel()
@@ -738,8 +714,10 @@ local function togglePanel()
   panel:Show()
 end
 
-mb:SetScript("OnClick", safe("menu", function()
-  if not takeCursor() then togglePanel() end
+-- Left-click: the checklist. Right-click: this menu.
+mb:SetScript("OnClick", safe("menu", function(_, mouse)
+  if takeCursor() then return end
+  if mouse == "RightButton" then togglePanel() else openChecklist() end
 end))
 
 -- ---------- events ----------
@@ -803,18 +781,19 @@ ui.events:SetScript("OnEvent", function(_, event, ...)
   wrapped[event](...)
 end)
 
--- /w60 menu, /w60 revive (a test run), /w60 ah (Auctionator writ lists), everything else goes to the checklist's /w60.
+-- /w60 list (checklist), /w60 menu, /w60 revive (a test run), /w60 ah (Auctionator writ list), everything else goes to the checklist's /w60.
 local checklistSlash = SlashCmdList.WARLOCKSIXTY
 SlashCmdList.WARLOCKSIXTY = function(msg)
   msg = (msg or ""):lower()
   if msg == "menu" then togglePanel()
   elseif msg == "revive" then arm("test")
-  elseif msg == "ah" then local s = shopping(); if s then s.makeAll() end
+  elseif msg == "list" then openChecklist()
+  elseif msg == "ah" then local s = need("shopping"); if s then s.makeAll() end
   elseif checklistSlash then checklistSlash(msg)
   end
 end
 
 -- For tools/addon-sim.lua only.
 ns.jb = { arm = arm, addPick = addPick, removePick = removePick, spellPick = spellPick, itemPick = itemPick, macroFor = macroFor,
-  button = rb, panel = panel, ahButtons = ahButtons, ahHelp = ahHelp, picker = picker, openPicker = openPicker, minimap = mb, status = status,
+  button = rb, panel = panel, listButton = bList, picker = picker, openPicker = openPicker, minimap = mb, status = status,
   pending = function() return pending end }

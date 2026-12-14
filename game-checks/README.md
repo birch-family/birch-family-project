@@ -1,8 +1,9 @@
 # Game checks: level 60 Warlock checklist
 
 A Horde Warlock checklist for **World of Warcraft: Forever**, split into one-time, weekly and daily
-items. A small addon on the Steam Deck ticks things off as you play, and any phone, tablet or laptop
-with the family passcode shows the same list, live.
+items. A small addon on the Steam Deck ticks things off as you play and shows the same checklist in
+game (click the round **JB** minimap button). Any phone, tablet or laptop with the family passcode
+shows it live.
 
 The page is **hidden**: it has no card on the hub, and search engines are asked not to index it.
 Open it at `/game-checks/`. The repository is public, so the page itself isn't secret. The
@@ -18,6 +19,11 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
                                                                              │ (live stream)
    phone / laptop  /game-checks/  ◄──────────────────────────────────────────┘
        ticks you make by hand ──► gamechecks/k/<key>/checks, /custom
+                                         │ (read by sync.sh once WoW has closed)
+   SavedVariables/WarlockSixty.lua ◄─────┘  WarlockSixtyBoard, read by the addon at the next login
+
+   "Update the Deck now" ──► gamechecks/k/<key>/cmd ──(one idle stream)──► sync.sh listen
+                                                     ◄── gamechecks/k/<key>/deck (its answer)
 ```
 
 - **Key.** The passcode is lower-cased, then PBKDF2-SHA256 hashed (salt `birch-game-checks-v1`,
@@ -33,6 +39,12 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
   last reset (dailies 15:00 UTC, weeklies Tuesday 15:00 UTC).
 - **You can always override.** Ticking or unticking by hand wins over the game until something
   newer happens in game.
+- **Ticks go both ways, and the newest wins.** A tick in the in-game window is saved in
+  `WarlockSixtyDB.checks` and reaches the page with the next upload. A tick on the page reaches the
+  game at the next login: once WoW has closed, `sync.sh` writes the page's ticks and tasks into the
+  saved file as `WarlockSixtyBoard`, which the addon reads when it loads. (WoW rewrites that file
+  whenever it saves, so it is never written while WoW runs.) Each tick has a time, and wherever it
+  was made, the latest one counts (`pickRec` in `src/model.js`, `R.newest` in `Rules.lua`).
 - **When it updates.** WoW only writes addon data when you **log out or `/reload`**. The checklist
   updates a few seconds after that, not mid-dungeon.
 
@@ -43,7 +55,8 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
    `firebase-database.rules.json` into Firebase console → Realtime Database → Rules → **Publish**.
    Or, on a computer with the Firebase CLI signed in, run `firebase deploy --only database` from the
    repo root (`firebase.json` points it at the `rpg-gamemaster` database). The checklist can't save
-   anything until this is done.
+   anything until this is done. **1.3.0 changed them** (the `cmd` and `deck` nodes for "Update the
+  Deck now"); until they're republished, that button says so and everything else keeps working.
 2. **Start the checklist.** Open `/game-checks/` on your phone, type a family passcode and press
    **Start a new checklist**. Every other device just types the same passcode.
 3. **Set up the Steam Deck.** Switch to Desktop Mode, open Konsole and paste the command from the
@@ -58,20 +71,41 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
      folder it found last time, and you can also give the folder as an argument;
    - asks for the passcode;
    - installs the addon and `~/.config/warlocksixty/sync.sh`;
-   - turns on a systemd **user** watcher (`warlocksixty-sync.path` and `.timer`).
+   - turns on a systemd **user** watcher (`warlocksixty-sync.path` and `.timer`) and the
+     "Update the Deck now" listener (`warlocksixty-listen.service`).
 
    It needs no sudo, and it is safe to run again.
    After that, updates need no passcode or folder. They install themselves within a few hours, or
-   right away with the panel's main command:
+   right away with the panel's **Update the Deck now** button (the Deck must be on and online; WoW
+   needn't be running). The panel shows the Deck's answer, for example "Installed addon 1.3.0 (6
+   files)". From Konsole instead:
 
    ```bash
    ~/.config/warlocksixty/sync.sh update; ~/.config/warlocksixty/sync.sh status
    ```
 
+   A Deck set up before the button existed starts listening after its next update; running that
+   command once does it straight away.
+
    Then restart WoW if it's running. An update that adds an addon file (1.2.0 added `Data.lua` and
-   `Shopping.lua`) only loads when WoW starts; after a plain `/reload` the JB menu says to restart.
-4. Go back to Game Mode and play. In game, a round **JB** button sits on the minimap edge, and
-   `/w60` also shows the addon is running.
+   `Shopping.lua`, 1.3.0 `Rules.lua` and `Checklist.lua`) only loads when WoW starts; after a plain
+   `/reload` the JB button says to restart.
+4. Go back to Game Mode and play. In game, a round **JB** button sits on the minimap edge: click it
+   for the checklist.
+
+## What runs on the Deck (and what doesn't)
+
+Nothing polls. The addon and the sync script only do work when something happens:
+- **In game**, the addon reacts to game events (a quest turned in, a boss killed, your bags
+  changing) with a few cheap lookups each. It has no timers or per-frame code, except while you
+  drag the JB button, and once a minute for the reset countdowns while the checklist window is open.
+  The window isn't even built until you first open it.
+- **On the Deck**, `sync.sh` runs when WoW saves (a file watcher, not a loop), a few minutes after
+  boot and every 6 hours (a cheap update check). After WoW saves, it checks every 10 seconds, for at
+  most 3 minutes, whether WoW has closed, to write the page's ticks.
+- **"Update the Deck now"** is one idle connection to the family database. The listener sleeps,
+  using no CPU, until the button is pressed. Firebase sends a few bytes of keep-alive every 30
+  seconds. If the connection drops, it reconnects 2 minutes later.
 
 ## Two version numbers
 
@@ -85,13 +119,35 @@ The page header shows two pills:
 
 ## The JB minimap button
 
-Hover over it, or click it, to check the addon is the right, working version. The **JB** letters
-show the status:
+**Click it for the checklist; right-click it for its menu.** Hover over it to check the addon is the
+right, working version. The **JB** letters show the status:
 - **green:** built for this game version, no errors;
 - **yellow:** WoW's interface number changed since the addon was built;
 - **red:** the addon caught errors (see "When a WoW patch breaks something").
 
-Clicking it opens the menu:
+### The checklist in game
+
+The page's checklist, in WoW's own fonts: the same items, notes and tags, the same **One-time**,
+**Weekly** and **Daily** sections (click a heading to fold it; it stays folded), with done counts and
+reset countdowns. One-time items are grouped as on the page, and tasks you added on the page show
+under **My tasks**.
+- **Tick or untick anything.** It's saved straight away and reaches the page when you log out or
+  `/reload`. Ticks made on the page show up at your next login. Wherever a tick was made, the newest
+  one wins, and a newer game record (a writ turned in, a boss killed) wins over an older tick.
+- **Hover a row** for its notes. Writ rows list each writ with a ready-check tick once it's turned in.
+- **Hide done** hides what's finished. Drag the window by its edges or title to move it.
+- **AH list** (on the Gadgetzan writ row) makes an Auctionator shopping list called
+  `JB Writs: Gadgetzan` with one search per writ item. Each search is the item's plain name, so it
+  finds both the item and the writ named after it. Pressing it again rebuilds the list from the
+  checklist, replacing any searches you added by hand. At the Auction House, open Auctionator's
+  **Shopping** tab and pick the list. It uses Auctionator's public API
+  (`Auctionator.API.v1.CreateShoppingList`); if Auctionator isn't on, or refuses, it says why in chat
+  and saves the reason for **Diagnostics**.
+- Open it from the JB button, the menu's **Checklist** button, `/w60 list`, or a key (or Deck
+  button) bound under **Key Bindings → AddOns → Open or close the checklist**.
+
+### The menu (right-click)
+
 - **Record checklist progress** (on/off). While it's off, nothing new reaches the checklist, and the
   checklist page warns you about it.
 - **Revive helper** (on/off) and your **revive picks**. Add up to 6 picks in any of these ways:
@@ -103,23 +159,24 @@ Clicking it opens the menu:
     worked.
 
   **Try it now** shows the revive button without dying. Picks are saved per character.
-- **Auctionator writ lists:** one button per writ run (**Gadgetzan**, **Deadwind Pass**, **Blasted
-  Lands**). Each makes an Auctionator shopping list called `JB Writs: <place>` with one search per
-  writ item. The search is the item's plain name, so it finds both the item and the writ named after
-  it. Pressing it again rebuilds the list from the checklist, replacing any searches you added by
-  hand. At the Auction House, open Auctionator's **Shopping** tab and pick the list. Hover a button
-  to see its searches. The buttons are greyed out when Auctionator isn't turned on. They use
-  Auctionator's public API (`Auctionator.API.v1.CreateShoppingList`), and if Auctionator refuses,
-  the reason goes to **Diagnostics**.
-- Other commands: `/w60 menu` opens or closes the menu, `/w60 revive` runs a test, `/w60 ah` makes
-  all three Auctionator lists.
+- **Checklist** opens the checklist window.
+- Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 revive` (a test run), `/w60 ah`
+  (the Auctionator writ list).
 - The menu closes with its X or another click on JB, not with Esc or the gamepad's back button.
   Joining Blizzard's close-windows list lets an addon taint Blizzard's own code, so it stays out.
 
 If WoW ever shows "WarlockSixty has been blocked from an action only available to the Blizzard UI",
 press **Ignore**; nothing breaks. The addon saves which function was blocked, and what JB did just
-before it, under the checklist's **Diagnostics** after your next `/reload`. Paste that to Claude to get
-it fixed.
+before it, under the checklist's **Diagnostics** after your next `/reload`, and says it in chat. Paste
+that to Claude to get it fixed.
+
+Up to 1.2.0 it popped up every few minutes for JB. JB's Diagnostics confirmed the cause: WoW blocked
+`Frame:UnregisterEvent()` on every login and zone change, where the addon switched WoW's combat log
+feed off outside Blackrock Spire (a fallback for spotting Drakkisath's death); newer WoW clients
+restrict the combat log for addons. 1.3.0 doesn't use the combat log at all; boss kills come from
+`ENCOUNTER_END` and `BOSS_KILL`. The simulator checks nothing registers for it, and that logging in
+or changing zone in and out of a dungeon unregisters nothing (it fails on 1.2.0's code).
+If the popup comes back, Diagnostics names the function.
 
 **Why it's a button and not fully automatic.** WoW doesn't let any addon cast a spell or use an
 item by itself; those only work from a real click or key press. So when you come back to life
@@ -144,9 +201,11 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
 
 1. Edit the addon in `addon/WarlockSixty/`:
    - `WarlockSixty.lua` records checklist progress;
+   - `Rules.lua` is the page's reset and tick rules in Lua (a test runs both and compares);
+   - `Checklist.lua` is the in-game checklist window;
    - `JB.lua` is the minimap button, menu and revive helper;
    - `Shopping.lua` makes the Auctionator writ lists;
-   - `Data.lua` is **generated**: don't edit it. Change `src/items.js` (a writ's `ah` names) and run
+   - `Data.lua` is **generated**: don't edit it. Change `src/items.js` and run
      `node game-checks/tools/addon-data.mjs`;
    - `.toc` and `Bindings.xml`.
 
@@ -158,14 +217,17 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
    sha256s).
 4. Run `lua5.1 tools/addon-sim.lua addon/WarlockSixty tests/fixtures/savedvariables.lua` from
    `game-checks/`. It plays the addon through a session against a fake WoW API: writs and kills, the
-   JB menu, dying and coming back, revived in combat, switches off, Auctionator lists. It stops at the first check that
+   JB menu, dying and coming back, revived in combat, switches off, the checklist window (ticks from
+   both sides, folding, Hide done) and the Auctionator list. It stops at the first check that
    fails.
 5. Run `node --test game-checks/tests/*.test.js`. It fails if:
    - the versions disagree;
    - `version.json` or `Data.lua` is out of date;
    - the checklist expects an event the addon never records;
-   - the simulator fails or the fixture is stale. This check is skipped where Lua 5.1 isn't
-     installed.
+   - the simulator fails or the fixture is stale, or `Rules.lua` disagrees with `model.js`. These
+     are skipped where Lua 5.1 isn't installed;
+   - `sync.sh`, run in a scratch home, doesn't write the page's ticks correctly, or the update-now
+     listener misbehaves (skipped without python3).
 6. Open a PR, then merge.
 
 After Pages publishes, the Deck picks the update up by itself. It checks a few minutes after boot,
@@ -199,8 +261,8 @@ To fix it:
 
 Other places to look:
 - In game: `/w60 log` lists what the addon recorded.
-- On the Deck: `~/.config/warlocksixty/sync.sh status` shows the game folder, the saved file and the
-  last sync log lines. The full log is in `~/.config/warlocksixty/sync.log`.
+- On the Deck: `~/.config/warlocksixty/sync.sh status` shows the game folder, the saved file, whether
+  the "Update the Deck now" listener is running, and the last sync log lines. The full log is in `~/.config/warlocksixty/sync.log`.
 - **Uploads failing** usually means the rules aren't published (see Setting it up, step 1) or the
   Deck is offline.
 
@@ -210,10 +272,10 @@ Other places to look:
 | --- | --- |
 | `index.html`, `style.css`, `src/app.js` | The page |
 | `src/items.js` | The checklist itself: items, notes, writ routes, which game events tick each one |
-| `src/model.js` | Reset times, game vs manual ticks, SavedVariables (Lua) parser, diagnostics |
-| `src/sync.js` | Passcode → key, Firebase REST + live stream, demo store |
+| `src/model.js` | Reset times, game vs manual ticks, newest tick wins, SavedVariables (Lua) parser, diagnostics |
+| `src/sync.js` | Passcode → key, Firebase REST + live stream, "Update the Deck now", demo store |
 | `src/demo.js` | Made-up sample data for `?demo` and tests |
-| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator lists, generated `Data.lua`, key binding), `sync.sh`, `install-steamdeck.sh`, `version.json` |
+| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `Checklist.lua` window, `Rules.lua`, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator list, generated `Data.lua`, key bindings), `sync.sh` (upload, page ticks into the game, updates, the update-now listener), `install-steamdeck.sh`, `version.json` |
 | `tools/addon-manifest.mjs` | Rebuilds `addon/version.json` |
 | `tools/addon-data.mjs` | Rebuilds `addon/WarlockSixty/Data.lua` from `src/items.js` |
 | `tools/addon-sim.lua` | Plays the addon through a session against a fake WoW API, with checks |

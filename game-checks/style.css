@@ -48,6 +48,7 @@ button, select, input { font: inherit; font-size: 16px; color: var(--ink); }
 button { min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
 button:hover { border-color: var(--lav); }
 button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: var(--lav); color: var(--card); border-color: var(--lav); font-weight: 600; }
 button[aria-pressed="true"] { background: var(--lav); color: var(--card); border-color: var(--lav); }
 :focus-visible, .gp-focus { outline: 3px solid var(--fel); outline-offset: 2px; }
 input, select { min-height: 44px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); padding: 0 12px; }

@@ -29,7 +29,8 @@ function W:HookScript(s, fn)
 end
 function W:RegisterEvent(e) self.events[e] = true end
 function W:RegisterUnitEvent(e) self.events[e] = true end
-function W:UnregisterEvent(e) self.events[e] = nil end
+unregs = {} -- every UnregisterEvent call, in order
+function W:UnregisterEvent(e) unregs[#unregs + 1] = e; self.events[e] = nil end
 function W:SetAttribute(k, v) self.attrs[k] = v end
 function W:GetAttribute(k) return self.attrs[k] end
 function W:Show() self.shown = true end
@@ -44,6 +45,9 @@ function W:SetText(t) self.text = t end
 function W:GetText() return self.text end
 function W:SetTexture(t) self.texture = t end
 function W:GetWidth() return 140 end
+function W:GetHeight() return 100 end
+function W:GetStringHeight() return 14 end
+function W:SetHeight(h) self.height = h end
 function W:GetCenter() return 0, 0 end
 function W:GetEffectiveScale() return 1 end
 function W:Click() if self.scripts.OnClick then self.scripts.OnClick(self, "LeftButton") end end
@@ -85,7 +89,6 @@ function GetSavedInstanceInfo() return "Onyxia's Lair", 1, 400000, 9, true, fals
 local title = "Craftsman's Writ - Goblin Rocket Fuel"
 function GetTitleText() return title end
 C_QuestLog = {}
-function CombatLogGetCurrentEventInfo() return 0, "UNIT_DIED", 0, 0, 0, 0, 0, 0, "General Drakkisath" end
 local state = { dead = false, combat = false, cursor = nil }
 function UnitIsDeadOrGhost() return state.dead end
 function InCombatLockdown() return state.combat end
@@ -100,6 +103,17 @@ C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
 SOUNDKIT = { READY_CHECK = 8960 }
 function PlaySound() end
 SlashCmdList = {}
+
+-- What the Deck's sync script writes into the saved file while WoW is closed: the page's ticks
+-- and tasks. Made up, like everything here.
+WarlockSixtyBoard = {
+  checks = {
+    bg = { d = true, a = (T - 600) * 1000 },           -- ticked on the phone ten minutes ago
+    legacy = { d = false, a = (T - 2 * 86400) * 1000 }, -- unticked on the phone (it starts ticked)
+    shards = "not a record",                            -- junk is ignored
+  },
+  custom = { m0sim00001 = { t = "Farm Major Healing Potions", s = "weekly", a = 5 } },
+}
 
 -- ---------- load the addon the way WoW does: every file in the .toc, sharing one table ----------
 local ns = {}
@@ -120,8 +134,7 @@ fire("PLAYER_ENTERING_WORLD")
 fire("UPDATE_INSTANCE_INFO")
 fire("QUEST_COMPLETE"); fire("QUEST_TURNED_IN", 94265)
 title = "In Demand - Blackrock Legal Records"; fire("QUEST_COMPLETE"); fire("QUEST_TURNED_IN", 95001)
-T = T + 60; fire("COMBAT_LOG_EVENT_UNFILTERED")
-T = T + 1; fire("ENCOUNTER_END", 1, "General Drakkisath", 1, 5, 1)
+T = T + 61; fire("ENCOUNTER_END", 1, "General Drakkisath", 1, 5, 1)
 -- a broken game API must be recorded in diag.errs, not stop the addon
 C_QuestLog.GetTitleForQuestID = function() error("simulated API change", 0) end
 fire("QUEST_TURNED_IN", 94319)
@@ -138,6 +151,21 @@ check(me.ev.q94289 == nil, "nothing is recorded while checklist recording is off
 WarlockSixtyDB.opt.checklist = true
 
 -- ---------- staying out of Blizzard's UI code ----------
+local cleu = false
+for _, f in ipairs(frames) do if f.events.COMBAT_LOG_EVENT_UNFILTERED or f.events.ZONE_CHANGED_NEW_AREA then cleu = true end end
+check(not cleu, "nothing listens to the combat log or zone changes (the cause of the blocked-action popup)")
+-- Addon 1.2.0's Diagnostics showed WoW blocking Frame:UnregisterEvent() on every login and zone
+-- change: it was switching the combat log off. Logging in, reloading and changing zone must not
+-- unregister anything (only the one-off ADDON_LOADED at load).
+local wasIn = { inst[1], inst[2] }
+for _, where in ipairs({ { "Kalimdor", "none" }, { "Blackrock Spire", "party" }, { "Kalimdor", "none" } }) do
+  inst[1], inst[2] = where[1], where[2]
+  fire("PLAYER_ENTERING_WORLD", false, true); fire("ZONE_CHANGED_NEW_AREA"); fire("ZONE_CHANGED")
+end
+inst[1], inst[2] = wasIn[1], wasIn[2]
+local stray = {}
+for _, e in ipairs(unregs) do if e ~= "ADDON_LOADED" then stray[#stray + 1] = e end end
+check(#stray == 0, "no event is unregistered by logging in or changing zone (1.2.0's blocked UnregisterEvent): " .. table.concat(stray, ", "))
 check(#UISpecialFrames == 0, "the JB menu isn't in Blizzard's close-windows list (gamepad back button / Esc)")
 check(WarlockSixtyDB.diag.gamepad == "1", "diagnostics note that gamepad mode is on")
 fire("ADDON_ACTION_FORBIDDEN", "SomeOtherAddon", "CastSpellByName")
@@ -259,56 +287,96 @@ SlashCmdList.WARLOCKSIXTY("revive")
 check(rb.shown, "/w60 revive shows a test run")
 jb.button.close:Click()
 
--- ---------- Auctionator writ lists ----------
+-- ---------- the checklist window ----------
 local chat = {}
 local realChat = DEFAULT_CHAT_FRAME.AddMessage
 DEFAULT_CHAT_FRAME.AddMessage = function(self, m) chat[#chat + 1] = m; realChat(self, m) end
-local function openMenu() if jb.panel.shown then SlashCmdList.WARLOCKSIXTY("menu") end; SlashCmdList.WARLOCKSIXTY("menu") end
-openMenu()
-local ab = jb.ahButtons
-check(#ab == 3 and ab[1].text == "Gadgetzan" and ab[2].text == "Deadwind Pass" and ab[3].text == "Blasted Lands",
-  "the JB menu has an Auctionator button for each writ run")
-check(not ab[1]:IsEnabled() and not ab[3]:IsEnabled(), "they're greyed out while Auctionator isn't loaded")
-SlashCmdList.WARLOCKSIXTY("ah")
-check(chat[#chat]:find("Auctionator isn't loaded", 1, true), "/w60 ah without Auctionator explains instead of failing")
+local cl = ns.checklist
+check(cl.ui().win == nil, "the checklist window isn't built until it's first opened")
+jb.minimap:Click() -- a left-click
+local ui = cl.ui()
+check(ui.win and ui.win.shown and not jb.panel.shown, "clicking JB opens the checklist")
+local rows = ui.rows
+local n = 0
+for _ in pairs(rows) do n = n + 1 end
+check(n == #ns.ITEMS + 1 and rows.m0sim00001 and rows.m0sim00001.item.t == "Farm Major Healing Potions",
+  "it lists every checklist item plus the task added on the page")
+local t = GetServerTime()
+local function done(id) return cl.isDone(rows[id].item, t) end
+check(done("dreadsteed") and done("ony"), "items the game recorded, or that start ticked, are done")
+check(not done("legacy"), "a phone untick newer than the default wins")
+check(done("bg") and rows.bg.cb.checked, "a phone tick from today shows as done")
+check(not done("writ-gz") and rows["writ-gz"].detail.text:find("ReadyCheck%-Ready") and rows["writ-gz"].detail.text:find("ReadyCheck%-Waiting"),
+  "a writ run with one of four turned in isn't done, and its list shows which one")
+check(not done("shards") and done("dungeon"), "a junk phone record is ignored; today's dungeon kill counts")
 
--- right after an update adds Shopping.lua, a /reload runs the new JB.lua without it (WoW reads a
--- new .toc file list only at start-up): the menu must still open and say to restart
-local shoppingModule = ns.shopping
-ns.shopping = nil
-openMenu()
-check(jb.ahHelp.text:find("Restart WoW", 1, true) and not ab[1]:IsEnabled(), "after a /reload that missed the new files, the menu says to restart WoW")
-SlashCmdList.WARLOCKSIXTY("ah")
-check(chat[#chat]:find("Restart WoW", 1, true), "and so does /w60 ah")
-ns.shopping = shoppingModule
+-- tick and untick in game
+rows.ah.cb:SetChecked(true); rows.ah.cb:Click()
+check(WarlockSixtyDB.checks.ah and WarlockSixtyDB.checks.ah.d == true and WarlockSixtyDB.checks.ah.a == t * 1000 and done("ah"),
+  "a tick in game is saved, in milliseconds like the page's")
+check(ui.foot.text:find("log out or /reload", 1, true), "and the window says when it reaches the phone")
+T = T + 30; t = GetServerTime()
+rows.dungeon.cb:SetChecked(false); rows.dungeon.cb:Click()
+check(not done("dungeon"), "unticking something the game recorded wins over the record")
+T = T + 30; t = GetServerTime()
+fire("ENCOUNTER_END", 1, "Some Boss", 1, 5, 1)
+check(done("dungeon"), "and a newer game record wins over the untick")
+T = T + 30; t = GetServerTime()
+rows.bg.cb:SetChecked(false); rows.bg.cb:Click()
+check(not done("bg"), "an in-game untick newer than the phone's tick wins")
 
-local lists, callers = {}, {}
+-- sections fold, done items hide
+ui.heads.daily:Click()
+check(WarlockSixtyDB.opt.clClosed.daily and not rows["writ-gz"].shown and not rows.ah.shown and rows.legacy.shown, "a section folds away and stays folded")
+ui.heads.daily:Click()
+check(rows["writ-gz"].shown, "and opens again")
+ui.hideDone:SetChecked(true); ui.hideDone:Click()
+check(not rows.ah.shown and rows.legacy.shown and WarlockSixtyDB.opt.clHide, "Hide done hides what's done")
+ui.hideDone:SetChecked(false); ui.hideDone:Click()
+
+-- the Gadgetzan writ row makes its Auctionator list
+local ahb = rows["writ-gz"].ah
+check(ahb and not rows.legacy.ah, "only the writ run has an AH list button")
+ahb:Click()
+check(chat[#chat]:find("Auctionator isn't loaded", 1, true), "without Auctionator it explains instead of failing")
+local lists = {}
 Auctionator = { API = { v1 = { CreateShoppingList = function(caller, name, terms)
   assert(type(caller) == "string" and caller ~= "" and type(name) == "string" and type(terms) == "table")
-  callers[caller] = true
   lists[name] = terms -- Auctionator replaces a list that has the same name
 end } } }
-openMenu()
-check(ab[1]:IsEnabled() and ab[2]:IsEnabled() and ab[3]:IsEnabled(), "with Auctionator loaded the buttons work")
 lists["JB Writs: Gadgetzan"] = { "an old search" }
-ab[1]:Click()
+ahb:Click()
 local gz = lists["JB Writs: Gadgetzan"]
-check(gz and #gz == 4 and gz[1] == "Goblin Rocket Fuel" and gz[2] == "Gyromatic Micro-Adjustor" and gz[4] == "Truesilver Rod",
-  "Gadgetzan's list is remade with one plain name search per writ item")
-check(callers.WarlockSixty and chat[#chat]:find('"JB Writs: Gadgetzan" is ready: 4 searches', 1, true), "and the chat says where to find it")
+check(gz and #gz == 4 and gz[1] == "Goblin Rocket Fuel" and gz[4] == "Truesilver Rod" and chat[#chat]:find("ready: 4 searches", 1, true),
+  "with Auctionator it remakes the Gadgetzan list: one plain name search per writ item")
+lists = {}
 SlashCmdList.WARLOCKSIXTY("ah")
-local dw, bl = lists["JB Writs: Deadwind Pass"], lists["JB Writs: Blasted Lands"]
-check(dw and #dw == 5 and dw[5] == "Mithril Spurs" and bl and #bl == 4 and bl[4] == "Green Lens", "/w60 ah makes all three lists")
-
--- an Auctionator error is reported and saved for Diagnostics, without breaking the menu
+check(lists["JB Writs: Gadgetzan"] and not lists["JB Writs: Deadwind Pass"], "/w60 ah makes it too, and the artisan writs are gone")
 Auctionator.API.v1.CreateShoppingList = function() error("simulated Auctionator change", 0) end
-ab[3]:Click()
+ahb:Click()
 local ahErr
 for k in pairs(WarlockSixtyDB.diag.errs) do if k:find("simulated Auctionator change", 1, true) then ahErr = k end end
 check(ahErr and chat[#chat]:find("couldn't make the list", 1, true), "an Auctionator error is shown and saved for Diagnostics")
 WarlockSixtyDB.diag.errs[ahErr] = nil -- keep the fixture's error list to the ones the page tests expect
 Auctionator = nil
+
+-- close, right-click for the menu, /w60 list
+jb.minimap:Click()
+check(not ui.win.shown, "clicking JB again closes it")
+jb.minimap.scripts.OnClick(jb.minimap, "RightButton")
+check(jb.panel.shown, "right-clicking JB opens the menu")
+jb.listButton:Click()
+check(ui.win.shown, "the menu's Checklist button opens the checklist")
+SlashCmdList.WARLOCKSIXTY("list")
+check(not ui.win.shown, "/w60 list toggles it")
 SlashCmdList.WARLOCKSIXTY("menu")
+
+-- right after an update adds files, a /reload runs the new JB.lua without them (WoW reads a new
+-- .toc file list only at start-up): JB must say to restart, not fail
+ns.checklist = nil
+jb.minimap:Click()
+check(chat[#chat]:find("Restart WoW", 1, true), "after a /reload that missed new files, JB says to restart WoW")
+ns.checklist = cl
 
 -- ---------- write SavedVariables like WoW ----------
 local function ser(v, ind)
@@ -328,5 +396,6 @@ local function ser(v, ind)
 end
 local fh = io.open(out, "w")
 fh:write("\nWarlockSixtyDB = " .. ser(WarlockSixtyDB, "") .. "\n")
+fh:write("WarlockSixtyBoard = " .. ser(WarlockSixtyBoard, "") .. "\n")
 fh:close()
 print("SIM OK")

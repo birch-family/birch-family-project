@@ -1,20 +1,25 @@
 {
-  "addon": "1.2.0",
+  "addon": "1.3.0",
   "files": [
     {
       "path": "addon/WarlockSixty/WarlockSixty.toc",
       "to": "addon",
-      "sha256": "de32b334703f865c82252e04e3d487b0e8fe8e25fc5c90a2328b6d8d6eb0cc7a"
+      "sha256": "73a019ecc749b5de4f460a53a0520215eac19d6d64e1e5bdd62e7b0c7453c2cd"
     },
     {
       "path": "addon/WarlockSixty/Data.lua",
       "to": "addon",
-      "sha256": "1a6ce2c6a0d37ebfebbb985de681490a0c2817a4b6afa2884f13f61efbb82d07"
+      "sha256": "7e26c0fadb38f4e53ee2146d4bb10d2ae5802d59bc69d214e3f34496bf122172"
+    },
+    {
+      "path": "addon/WarlockSixty/Rules.lua",
+      "to": "addon",
+      "sha256": "f0f7a65db419b6fc1e1f0d39f37b2a1f854a8b91d141df41fb438d8f1a4346e8"
     },
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "9c718e476ea693de76c4e534721e5f6e91451439712aaa8a97ef324307a8ce4b"
+      "sha256": "9cfb271a02565826c07fb784b109f97c0d2c7cc75d04cc4143f00739278dd032"
     },
     {
       "path": "addon/WarlockSixty/Shopping.lua",
@@ -22,19 +27,24 @@
       "sha256": "a9ecba8fbb7c57901db88294cd6b4ee47660a170b1289fbeadb547a0a3760bb4"
     },
     {
+      "path": "addon/WarlockSixty/Checklist.lua",
+      "to": "addon",
+      "sha256": "095b6ef9b19e386c43619cc6c2c5b6b480e7b209eacb028939efa3abee349544"
+    },
+    {
       "path": "addon/WarlockSixty/JB.lua",
       "to": "addon",
-      "sha256": "67ad7e492ffe59fdb12209236a1d648352b4b8ed8531f74772c7b08485555807"
+      "sha256": "46b684872b2e3d9699b86fbaa1d6de9eb3d5fe4b93602c5189b79f1bf3a9fe23"
     },
     {
       "path": "addon/WarlockSixty/Bindings.xml",
       "to": "addon",
-      "sha256": "90a491d374824bd15cbc9d4ac6b0c9ce33ef372ef178a91f6053beb86d537178"
+      "sha256": "7ee96d2a3dcc70ce93f27ea1900dc91e7995f1c4b88506314331136f718046e1"
     },
     {
       "path": "addon/sync.sh",
       "to": "sync",
-      "sha256": "da2fff0e93840fae063381b1b97d8fa20ffd451dcf86cb49603b8ea3ecc6c7ce"
+      "sha256": "c3cbe2eaad12117aa37b420999ce5f2bc2dd6085fe8ee90f83457f9120b730c6"
     }
   ]
 }

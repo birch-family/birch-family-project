@@ -6,6 +6,8 @@
 //   gamechecks/k/<key>/checks/<id>   { d: done, a: when (ms) }      manual ticks and unticks
 //   gamechecks/k/<key>/custom/<id>   { t: text, s: section, a: ms }  tasks you added
 //   gamechecks/k/<key>/game          { sv: SavedVariables text, up: server ms, dv: Deck script version }
+//   gamechecks/k/<key>/cmd           { update: server ms }   "Update the Deck now" (the Deck listens)
+//   gamechecks/k/<key>/deck          { at: server ms, msg, v }  the Deck's answer
 //
 // Pure module: fetch and EventSource are injected, so it runs (and is tested) under node.
 
@@ -98,6 +100,8 @@ export function createStore({ db, key, fetchFn = globalThis.fetch, EventSourceCt
       if (!isCustomId(id)) throw new Error('bad-id');
       return req('', 'PATCH', { [`custom/${id}`]: null, [`checks/${id}`]: null });
     },
+    /** Ask the Steam Deck to install the latest addon now. Its listener answers in /deck. */
+    requestUpdate: () => req('/cmd', 'PUT', { update: SERVER_TIME }),
     /** Calls onTree(tree) with the whole checklist now and after every change; returns stop(). */
     watch(onTree, onStatus = () => {}) {
       if (!EventSourceCtor) { onStatus('no-stream'); return () => {}; }
@@ -133,6 +137,12 @@ export function createDemoStore(seed) {
     setCheck: (id, rec) => write(`/checks/${id}`, { d: !!rec.d, a: Math.floor(rec.a) }),
     setCustom: (id, c) => write(`/custom/${id}`, cleanCustom(c)),
     deleteCustom: (id) => write('/', { [`custom/${id}`]: null, [`checks/${id}`]: null }, true),
+    // The preview's "Deck" answers after a moment, as a real one would.
+    requestUpdate: () => {
+      const at = Date.now();
+      setTimeout(() => write('/deck', { at: Date.now(), msg: 'Already up to date: addon (preview).', v: '2' }), 1200);
+      return write('/cmd', { update: at });
+    },
     watch(onTree, onStatus = () => {}) {
       subs.add(onTree);
       queueMicrotask(() => { onStatus('demo'); onTree(tree); });

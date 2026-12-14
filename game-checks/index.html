@@ -24,7 +24,7 @@
       <a class="back" href="../index.html">&larr; Family Hub</a>
       <span class="pills">
         <span class="version-pill" title="Birch Family Hub version, shared by every app in the hub"><span class="vp-l">Hub</span> <span data-repo-version>v0.4.0</span></span>
-        <span class="version-pill" id="addonPill" title="Latest Steam Deck addon published here. The JB minimap button in game should show the same number."><span class="vp-l">Deck addon</span> <span id="addonVer" data-addon-version>v1.2.0</span></span>
+        <span class="version-pill" id="addonPill" title="Latest Steam Deck addon published here. The JB minimap button in game should show the same number."><span class="vp-l">Deck addon</span> <span id="addonVer" data-addon-version>v1.3.0</span></span>
       </span>
     </div>
     <h1>Level 60 Warlock checklist</h1>
@@ -71,17 +71,24 @@
 
     <details class="panel" id="deck">
       <summary>Steam Deck: update the addon</summary>
-      <p>Addon updates install themselves within a few hours of the Deck being on. To get the latest right now, open Konsole in Desktop Mode and paste:</p>
-      <pre id="cmd"></pre>
-      <button type="button" id="copyCmd">Copy update command</button>
-      <p>It downloads only what changed, then shows the version and the last few sync lines. Then <b>quit and restart WoW</b> if it's running. <code>/reload</code> is enough for most fixes, but an update that adds a new addon file only loads on a restart, and the JB menu says so.</p>
+      <p>Addon updates install themselves within a few hours of the Deck being on. To get the latest right now:</p>
+      <button type="button" id="updateNow" class="primary">Update the Deck now</button>
+      <p id="deckMsg" class="hint" role="status" aria-live="polite"></p>
+      <p class="hint">The Deck needs to be on (Game Mode is fine) and online; WoW doesn't need to be running. If WoW is open, <b>quit and restart it</b> afterwards. <code>/reload</code> is enough for most fixes, but an update that adds a new addon file only loads on a restart, and the JB button says so.</p>
+      <details class="setup">
+        <summary>Or update from Konsole</summary>
+        <p>In Desktop Mode, open Konsole and paste:</p>
+        <pre id="cmd"></pre>
+        <button type="button" id="copyCmd">Copy update command</button>
+        <p class="hint">It downloads only what changed, then shows the version and the last few sync lines. Run it once if the button above says the Deck hasn't answered: Decks set up before the button existed start listening for it after their next update.</p>
+      </details>
       <details class="setup" id="deckSetup">
         <summary>First-time setup or a new passcode</summary>
         <p>Paste this instead, and type your family passcode when asked:</p>
         <pre id="installCmd"></pre>
         <button type="button" id="copyInstall">Copy setup command</button>
         <p>It finds WoW Forever (on the Deck or an SD card; a re-run reuses the folder from last time), installs the <b>JB Warlock Sixty</b> addon, and sets up a background watcher. If it can't find the game, paste the command again with the game folder in quotes at the end, for example <code>"/run/media/deck/SD/…/World of Warcraft/_forever_"</code>.</p>
-        <p>In game, type <code>/w60</code> to check the addon is running. On the character screen's AddOns list, tick <b>Load out of date AddOns</b> if it's listed as out of date.</p>
+        <p>In game, click the round <b>JB</b> button on the minimap for the checklist (right-click for its menu), or type <code>/w60</code>. On the character screen's AddOns list, tick <b>Load out of date AddOns</b> if it's listed as out of date.</p>
       </details>
     </details>
 
@@ -89,7 +96,7 @@
       <summary>Diagnostics</summary>
       <pre id="diagText"></pre>
       <button type="button" id="copyDiag">Copy diagnostics</button>
-      <p class="hint">If something stops ticking after a game update, paste this to Claude.</p>
+      <p class="hint">If something stops ticking or the addon reports an error, tap <b>Copy diagnostics</b> here and paste it into your Claude chat. Nothing needs copying on the Deck: it sends this with every log out or <code>/reload</code>.</p>
     </details>
 
     <p class="foot">

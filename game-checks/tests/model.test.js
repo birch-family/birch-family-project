@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lastDaily, lastWeekly, nextDaily, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText } from '../src/model.js';
+import { lastDaily, lastWeekly, nextDaily, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, validRec } from '../src/model.js';
 import { ITEMS, SECS, GROUPS, DEFAULT_DONE } from '../src/items.js';
 import { demoSavedVariables, demoTree } from '../src/demo.js';
 
@@ -69,6 +69,11 @@ test('parses SavedVariables exactly as the addon simulator wrote them', () => {
   assert.equal(db.diag.gamepad, '1');
 });
 
+test('parser reads \\ddd byte escapes as UTF-8, as Lua does', () => {
+  const db = parseSavedVariables('X = { ["t"] = "59\\226\\128\\14760 \\195\\1515 \\65", }', 'X');
+  assert.equal(db.t, '59–60 ×5 A');
+});
+
 test('parser handles escapes, numeric keys, booleans, nil and comments', () => {
   const src = '-- saved\nWarlockSixtyDB = {\n\t["s"] = "a \\"quoted\\" \\\\ line\\nnext \\065",\n\t[1] = true,\n\t[2] = false,\n\t["n"] = nil,\n\t["f"] = -1.5e2,\n\tplain = 3,\n}\n';
   const db = parseSavedVariables(src);
@@ -103,16 +108,17 @@ test('demo data round-trips through the parser and ticks writs done today', () =
   const g = readGame(parseSavedVariables(demoSavedVariables(now)));
   assert.equal(g.name, 'Demolock');
   const gz = ITEMS.find((i) => i.id === 'writ-gz');
-  const dw = ITEMS.find((i) => i.id === 'writ-dw');
   assert.ok(autoAt(gz, g.ev, now) > 0, 'all four Gadgetzan writs are in the demo');
-  assert.equal(autoAt(dw, g.ev, now), 0, 'only two of five Deadwind writs are in the demo');
+  const oneShort = { ...g.ev };
+  delete oneShort.q94313;
+  assert.equal(autoAt(gz, oneShort, now), 0, 'one writ short of four: not done yet');
   assert.ok(demoTree(now).game.sv.includes('WarlockSixtyDB'));
 });
 
 test('diagnostics text names versions, errors and recent turn-ins', () => {
   const g = readGame(parseSavedVariables(fixture));
   const text = diagnosticsText({ game: g, upload: { up: 1797300100000, dv: '1' }, latest: '1.0.0', now: 1797300200000 });
-  assert.match(text, /Addon on Steam Deck: 1\.2\.0/);
+  assert.match(text, /Addon on Steam Deck: 1\.3\.0/);
   assert.match(text, /interface 16001, addon TOC 16001/);
   assert.match(text, /Addon features: checklist on, revive on \(2 picks\)/);
   assert.match(text, /Gamepad mode: on/);
@@ -120,6 +126,29 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   assert.match(text, /blocked by WoW: SimulatedProtectedCall\(\) \(last JB action:/);
   assert.match(text, /simulated API change/);
   assert.match(text, /94265 Craftsman's Writ - Goblin Rocket Fuel/);
+});
+
+test('the newest tick wins, whether made on a device or in the in-game window', () => {
+  assert.deepEqual(pickRec({ d: true, a: 5 }, { d: false, a: 9 }, false), { d: false, a: 9 });
+  assert.deepEqual(pickRec({ d: true, a: 9 }, { d: false, a: 5 }, false), { d: true, a: 9 });
+  assert.deepEqual(pickRec(undefined, undefined, true), { d: true, a: 1 }, 'the starting default');
+  assert.equal(pickRec(undefined, undefined, false), undefined);
+  assert.deepEqual(pickRec({ d: 'yes', a: 9 }, { d: true, a: 3 }), { d: true, a: 3 }, 'a malformed record is ignored');
+  assert.equal(validRec({ d: true, a: 0 }), undefined);
+});
+
+test('ticks made in the in-game window come through the upload', () => {
+  const g = readGame(parseSavedVariables(fixture));
+  // The simulator ticked "ah" and unticked "dungeon" and "bg" in the window.
+  assert.equal(g.checks.ah.d, true);
+  assert.equal(g.checks.dungeon.d, false);
+  assert.equal(g.checks.bg.d, false);
+  assert.ok(g.checks.ah.a > 1e12, 'milliseconds, like the page');
+  // The board the Deck wrote for the game sits after WarlockSixtyDB and doesn't confuse the parser.
+  assert.match(fixture, /^WarlockSixtyBoard = \{/m);
+  const board = parseSavedVariables(fixture, 'WarlockSixtyBoard');
+  assert.equal(board.custom.m0sim00001.t, 'Farm Major Healing Potions');
+  assert.match(diagnosticsText({ game: g, upload: null, latest: '1.3.0', now: 0 }), /Ticks made in game: 3/);
 });
 
 test('every item is well formed', () => {

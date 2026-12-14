@@ -20,7 +20,9 @@ export function demoSavedVariables(now = Date.now()) {
   const ago = (min) => s - min * 60;
   const db = {
     v: 1,
-    diag: { addon: '1.2.0', toc: 16001, iface: 16001, build: '1.60.1.71346', errsFor: '1.2.0', errs: {}, features: 'checklist on, revive on (2 picks)' },
+    // Ticked in the in-game window.
+    checks: { shards: { d: true, a: now - 4 * 6e4 } },
+    diag: { addon: '1.3.0', toc: 16001, iface: 16001, build: '1.60.1.71346', errsFor: '1.3.0', errs: {}, features: 'checklist on, revive on (2 picks)' },
     chars: {
       'Demolock - Sample': {
         class: 'WARLOCK',
@@ -28,14 +30,13 @@ export function demoSavedVariables(now = Date.now()) {
         updated: ago(20),
         ev: {
           'q94265': ago(50), 'q94289': ago(49), 'q94313': ago(48), 'q94277': ago(47),
-          'q94319': ago(30), 'q94337': ago(29),
           'kill:drakkisath': ago(90), dungeon: ago(90),
           indemand: ago(60 * 26),
           'has:drakefire': ago(60 * 24 * 20), 'has:crescent': ago(60 * 24 * 9), 'spell:dreadsteed': ago(60 * 24 * 12),
         },
         log: [
-          { q: 94337, title: "Craftsman's Writ - Gnomish Alarm-O-Bot", npc: 'Hastings', t: ago(29) },
-          { q: 94319, title: "Craftsman's Writ - Draught of Detect Demon", npc: 'Hastings', t: ago(30) },
+          { q: 94277, title: "Craftsman's Writ - Truesilver Rod", npc: 'Spigot Operator Luglunket', t: ago(47) },
+          { q: 94313, title: "Craftsman's Writ - White Bandit Mask", npc: 'Vizzklick', t: ago(48) },
         ],
       },
     },

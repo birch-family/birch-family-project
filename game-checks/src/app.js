@@ -5,7 +5,7 @@
 import { applyVersionPills } from '../../shared/version.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { SECS, GROUPS, ITEMS, DEFAULT_DONE } from './items.js';
-import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText } from './model.js';
+import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec } from './model.js';
 import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, SECTIONS } from './sync.js';
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
@@ -39,6 +39,8 @@ let custom = [];
 let game = null;
 let gameErr = '';
 let upload = null;
+let deckAsk = 0; // when "Update the Deck now" was last pressed (server ms)
+let deckAnswer = null; // { at, msg, v }: the Deck's last answer
 let lastSv = null;
 let latest = null;
 let link = '';
@@ -58,6 +60,8 @@ function applyTree(tree) {
     .filter(([, v]) => v && typeof v === 'object')
     .map(([id, v]) => ({ id, t: String(v.t || ''), s: SECTIONS.includes(v.s) ? v.s : 'once', a: Number(v.a) || 0, mine: true }))
     .sort((a, b) => a.a - b.a);
+  deckAsk = Number(t.cmd && t.cmd.update) || 0;
+  deckAnswer = t.deck && typeof t.deck === 'object' ? { at: Number(t.deck.at) || 0, msg: String(t.deck.msg || ''), v: String(t.deck.v || '') } : null;
   const g = t.game;
   upload = g && typeof g === 'object' ? { up: Number(g.up) || 0, dv: String(g.dv || '') } : null;
   if (g && typeof g.sv === 'string' && g.sv !== lastSv) {
@@ -68,7 +72,8 @@ function applyTree(tree) {
   render();
 }
 
-const recFor = (id) => checks[id] || (DEFAULT_DONE[id] ? { d: true, a: 1 } : undefined);
+// A tick made on any device or in the in-game window: the newest one counts.
+const recFor = (id) => pickRec(checks[id], game && game.checks && game.checks[id], DEFAULT_DONE[id]);
 const allItems = () => ITEMS.concat(custom);
 const done = (i, now) => isDone(i, recFor(i.id), game && game.ev, now);
 
@@ -110,6 +115,7 @@ function render() {
     $(bar).style.width = `${t ? (d / t) * 100 : 0}%`;
   }
   renderGame(now);
+  renderDeck(now);
   tick();
 }
 
@@ -120,7 +126,7 @@ const when = (ms) => {
 
 function renderGame(now) {
   let text;
-  if (!upload) text = 'Steam Deck: not linked yet. Open "Steam Deck" below, then "First-time setup".';
+  if (!upload) text = 'Steam Deck: not linked yet. Open "Steam Deck: update the addon" below, then "First-time setup".';
   else text = `Steam Deck: ${game ? `${game.name}, saved in game ${when(game.updated * 1000)}` : 'no character yet'} · uploaded ${when(upload.up)}`;
   if (demo) text = `Sample progress, nothing here is saved. ${text}`;
   else if (link) text += ` · ${link}`;
@@ -141,11 +147,47 @@ function renderGame(now) {
   if (diag.iface && diag.toc && Number(diag.iface) !== Number(diag.toc)) warn.push(`WoW is now on interface ${diag.iface}, but the addon was built for ${diag.toc}. Tick "Load out of date AddOns" in game, and ask Claude to update it.`);
   if (/^checklist off/.test(diag.features || '')) warn.push('Checklist recording is switched off in the JB minimap menu in game, so nothing new will tick from the game.');
   const errs = Object.keys(diag.errs || {}).length;
-  if (errs) warn.push(`The addon reported ${errs} error${errs > 1 ? 's' : ''}. Open Diagnostics below.`);
+  if (errs) warn.push(`The addon reported ${errs} error${errs > 1 ? 's' : ''}. Open Diagnostics at the bottom and tap Copy diagnostics, then paste it into your Claude chat.`);
   $('gwarn').hidden = !warn.length;
   $('gwarn').textContent = warn.join(' ');
   $('diagText').textContent = diagnosticsText({ game, upload, latest, now });
 }
+
+// ---------- "Update the Deck now" ----------
+let deckErr = '';
+function renderDeck(now = Date.now()) {
+  const btn = $('updateNow');
+  const answered = deckAnswer && deckAsk && deckAnswer.at >= deckAsk;
+  const waiting = deckAsk && !answered && now - deckAsk < 90000;
+  btn.disabled = !!waiting;
+  btn.textContent = waiting ? 'Asking the Deck…' : 'Update the Deck now';
+  let msg = deckErr;
+  if (!msg && answered) msg = `The Deck answered ${when(deckAnswer.at)}: ${deckAnswer.msg}`;
+  else if (!msg && waiting) msg = `Asked ${when(deckAsk)}. Waiting for the Deck…`;
+  else if (!msg && deckAsk) {
+    const old = upload && Number(upload.dv) < 2;
+    msg = `Asked ${when(deckAsk)}; no answer yet. The Deck picks it up as soon as it's on and online.${old ? ' Its sync script is older than this button: it updates itself within a few hours, or run the Konsole command below once.' : ''}`;
+  }
+  $('deckMsg').textContent = msg;
+  $('deckMsg').hidden = !msg;
+}
+
+$('updateNow').addEventListener('click', async () => {
+  deckErr = '';
+  try {
+    deckAsk = Date.now();
+    renderDeck();
+    await store.requestUpdate();
+  } catch (err) {
+    deckAsk = 0;
+    deckErr = err.message === 'denied'
+      ? "The family database doesn't allow this button yet: its rules need publishing again (see game-checks/README.md)."
+      : "Couldn't reach the family database. Check your connection and try again.";
+    renderDeck();
+  }
+  // Show "no answer yet" once the wait is over, even if nothing else changes.
+  setTimeout(() => renderDeck(), 91000);
+});
 
 function tick() {
   const now = Date.now();

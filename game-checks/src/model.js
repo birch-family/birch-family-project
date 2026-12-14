@@ -81,24 +81,31 @@ export function parseSavedVariables(src, name = 'WarlockSixtyDB') {
       else return;
     }
   };
+  // \ddd escapes are bytes: a run of them is UTF-8 (how Lua writes an en dash, say).
+  const utf8 = new TextDecoder();
   const str = () => {
     const q = src[p++];
     let out = '';
+    let bytes = [];
+    const flush = () => { if (bytes.length) { out += utf8.decode(new Uint8Array(bytes)); bytes = []; } };
     while (p < src.length && src[p] !== q) {
       let c = src[p++];
       if (c === '\\') {
         c = src[p++];
-        if (c === 'n') c = '\n';
-        else if (c === 't') c = '\t';
-        else if (/\d/.test(c)) {
+        if (/\d/.test(c)) {
           let digits = c;
           while (digits.length < 3 && /\d/.test(src[p])) digits += src[p++];
-          c = String.fromCharCode(Number(digits));
+          bytes.push(Number(digits) & 255);
+          continue;
         }
+        if (c === 'n') c = '\n';
+        else if (c === 't') c = '\t';
       }
+      flush();
       out += c;
     }
     if (p >= src.length) throw new Error('unterminated string');
+    flush();
     p++;
     return out;
   };
@@ -144,10 +151,27 @@ export function parseSavedVariables(src, name = 'WarlockSixtyDB') {
   return val();
 }
 
+/** A well-formed tick record { d, a }, or undefined. */
+export function validRec(r) {
+  return r && typeof r === 'object' && typeof r.d === 'boolean' && typeof r.a === 'number' && r.a > 0 ? r : undefined;
+}
+
+/**
+ * The tick that counts for an item: the newest of the page's and the in-game window's, else the
+ * starting default. Wherever a tick was made, the latest one wins.
+ */
+export function pickRec(page, game, deflt) {
+  const a = validRec(page);
+  const b = validRec(game);
+  if (a && b) return b.a > a.a ? b : a;
+  return a || b || (deflt ? { d: true, a: 1 } : undefined);
+}
+
 /**
  * The character the checklist follows, from the addon's saved data: the most recently played
  * Warlock (or most recent character if there's no Warlock). Returns null if there is none.
- * { name, updated (s), ev: { key: seconds }, log: [...], diag: {...} }
+ * { name, updated (s), ev: { key: seconds }, log: [...], diag: {...}, checks: { id: { d, a } } }
+ * checks are the ticks made in the in-game window (account-wide, like the page's).
  */
 export function readGame(db) {
   const chars = Object.entries((db && db.chars) || {}).filter(([, c]) => c && typeof c === 'object');
@@ -157,7 +181,9 @@ export function readGame(db) {
   const ev = {};
   for (const [k, v] of Object.entries(c.ev || {})) if (typeof v === 'number' && v > 0) ev[String(k)] = v;
   const log = Object.values(c.log || {}).filter((e) => e && typeof e === 'object').slice(0, 40);
-  return { name: String(key).split(' - ')[0], updated: Number(c.updated) || 0, ev, log, diag: (db && db.diag) || {} };
+  const checks = {};
+  for (const [id, r] of Object.entries((db && db.checks) || {})) if (validRec(r)) checks[id] = { d: r.d, a: r.a };
+  return { name: String(key).split(' - ')[0], updated: Number(c.updated) || 0, ev, log, diag: (db && db.diag) || {}, checks };
 }
 
 /** Plain-text diagnostics to paste into a chat when something stops ticking. */
@@ -171,6 +197,7 @@ export function diagnosticsText({ game, upload, latest, now }) {
     `Gamepad mode: ${{ 1: 'on', 0: 'off' }[d.gamepad] || 'unknown'}`,
     `Spellbook reader: ${d.spellbook || 'not opened yet'}`,
     `Deck sync script: ${(upload && upload.dv) || '?'}`,
+    `Ticks made in game: ${Object.keys((game && game.checks) || {}).length}`,
     `Last upload: ${upload && upload.up ? new Date(upload.up).toISOString() : 'never'}`,
     `Character: ${game ? game.name : 'none'}, last saved ${game && game.updated ? new Date(game.updated * 1000).toISOString() : 'never'}`,
     `Now: ${new Date(now).toISOString()}`,
