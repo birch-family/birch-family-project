@@ -1,4 +1,5 @@
 import { createGamepadMenuNav } from './shared/gamepad-nav.js';
+import { navigateSafely, registerPageCleanup } from './shared/page-nav.js';
 import { createPullTracker } from './shared/pull-refresh-core.js';
 import { applyVersionPills } from './shared/version.js';
 
@@ -33,11 +34,7 @@ const nav = createGamepadMenuNav({
   },
 });
 
-document.querySelectorAll('main .card-link').forEach((link) => {
-  link.addEventListener('click', () => nav.destroy());
-});
-window.addEventListener('pagehide', () => nav.destroy());
-window.addEventListener('beforeunload', () => nav.destroy());
+registerPageCleanup(() => nav.destroy());
 
 // ---------------------------------------------------------------- refresh (Home Screen app)
 // Opened from the Home Screen, the hub has no reload button and iOS may keep showing an old copy.
@@ -75,10 +72,9 @@ async function refreshHub() {
     const opt = ac ? { cache: 'reload', signal: ac.signal } : { cache: 'reload' };
     const res = await fetch(here, opt);
     if (!res.ok) throw new Error(`hub returned ${res.status}`);
-    nav.destroy();
     const next = new URL(here);
     next.searchParams.set('_r', String(Date.now()));
-    setTimeout(() => location.replace(next.toString()), 60);
+    navigateSafely(next.toString(), { replace: true });
   } catch {
     // offline: keep the page we have rather than reloading into an error screen
     showIndicator('refreshing', 'No connection. Try again in a moment');

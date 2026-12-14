@@ -1,5 +1,17 @@
+import { registerPageCleanup } from '../../shared/page-nav.js';
+
 let audioCtx = null;
 let muted = false;
+
+export function closeSound() {
+  const c = audioCtx;
+  audioCtx = null;
+  if (c && typeof c.close === 'function') {
+    try { c.close().catch(() => {}); } catch { /* ignore */ }
+  }
+}
+
+registerPageCleanup(closeSound);
 
 function getAudioContext() {
   if (muted || typeof window === 'undefined') return null;

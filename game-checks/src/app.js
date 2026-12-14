@@ -4,6 +4,7 @@
 
 import { applyVersionPills, REPO_VERSION } from '../../shared/version.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
+import { navigateSafely, registerPageCleanup } from '../../shared/page-nav.js';
 import { createPullTracker } from '../../shared/pull-refresh-core.js';
 import { SECS, GROUPS, ITEMS, DEFAULT_DONE } from './items.js';
 import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, deckVersionState, moonclothState, formatCopper } from './model.js';
@@ -485,8 +486,7 @@ if (pullIndicator) {
 $('leave').addEventListener('click', () => {
   ls.set('key', null);
   ls.set('cache', null);
-  cleanupBeforeLeave();
-  setTimeout(() => { location.replace('./'); }, 60);
+  navigateSafely('./', { replace: true });
 });
 
 // ---------- joining and starting ----------
@@ -564,10 +564,7 @@ function cleanupBeforeLeave() {
   if (stopWatch) { stopWatch(); stopWatch = null; }
   nav.destroy();
 }
-window.addEventListener('pagehide', cleanupBeforeLeave);
-window.addEventListener('beforeunload', cleanupBeforeLeave);
-const backLink = document.querySelector('a.back');
-if (backLink) backLink.addEventListener('click', cleanupBeforeLeave);
+registerPageCleanup(cleanupBeforeLeave);
 
 if (demo) {
   store = createDemoStore(demoTree());

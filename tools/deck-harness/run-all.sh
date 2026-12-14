@@ -11,7 +11,7 @@ REPO="$(cd "$HERE/../.." && pwd)"
 PY="${DECK_HARNESS_VENV:-$HOME/.cache/deck-harness/venv}/bin/python"
 PORT="${DECK_HARNESS_PORT:-8765}"
 JOURNEYS=("$@")
-[ ${#JOURNEYS[@]} -gt 0 ] || JOURNEYS=(checks-to-hub hub-to-roadster roadster-to-hub)
+[ ${#JOURNEYS[@]} -gt 0 ] || JOURNEYS=(checks-to-hub hub-to-roadster roadster-to-hub hub-to-pinball pinball-to-hub)
 
 # Flatpak wants a session bus; CI runners have none, so start one for this run.
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -z "${DECK_HARNESS_IN_DBUS:-}" ] && command -v dbus-run-session >/dev/null; then

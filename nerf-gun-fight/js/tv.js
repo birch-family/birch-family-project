@@ -13,6 +13,9 @@ import {
 } from './net-protocol.js';
 import { createHostTransport } from './net-transport.js';
 import { NetDebugLog } from './net-debug.js';
+import { installSafeLinkNavigation, navigateSafely, registerPageCleanup } from '../../shared/page-nav.js';
+
+installSafeLinkNavigation();
 import { HostSimulation } from './host-sim.js';
 import {
   computeDirectorCamera,
@@ -154,20 +157,20 @@ class TvHostApp {
       this._leaving = true;
       if (this._rafId) { cancelAnimationFrame(this._rafId); this._rafId = 0; }
     };
+    const teardown = () => {
+      stopLoop();
+      this.menuNav?.destroy();
+      this.sound?.close?.();
+      this.transport?.close();
+    };
     window.addEventListener('resize', () => this.resize());
-    window.addEventListener('beforeunload', () => { stopLoop(); this.transport?.close(); });
-    // pagehide is the unload event phones and tablets reliably fire (a page kept in the back/forward
-    // cache stays open, so its room stays too).
-    window.addEventListener('pagehide', (e) => { stopLoop(); if (!e.persisted) this.transport?.close(); });
+    registerPageCleanup(teardown);
     window.addEventListener('pageshow', (e) => {
       if (e && e.persisted && this._leaving) {
         this._leaving = false;
         this.lastTime = performance.now();
         if (!this._rafId) this._rafId = requestAnimationFrame((t) => this.loop(t));
       }
-    });
-    document.querySelectorAll('a[href]').forEach((a) => {
-      a.addEventListener('click', () => { stopLoop(); this.menuNav?.destroy(); this.transport?.close(); });
     });
 
     this.lastTime = performance.now();
@@ -1042,7 +1045,7 @@ window.addEventListener('DOMContentLoaded', () => {
       btn.addEventListener('click', () => {
         const u = new URL(location.href);
         u.searchParams.set('v', Date.now().toString(36));
-        location.replace(u.toString());
+        navigateSafely(u.toString(), { replace: true });
       });
       roster.replaceChildren(box, btn);
     }

@@ -22,6 +22,8 @@ caught on the PR instead of by the family.
 | `checks-to-hub` | `game-checks/?demo` | "← Family Hub" |
 | `hub-to-roadster` | the hub | the Open Roadster card |
 | `roadster-to-hub` | Open Roadster's title screen | "‹ Hub" |
+| `hub-to-pinball` | the hub | the Pinball card |
+| `pinball-to-hub` | Pinball's title screen | "‹ Hub" |
 
 **A run fails if:**
 - Firefox exits or writes a crash dump;

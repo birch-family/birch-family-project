@@ -18,10 +18,13 @@ export class AudioEngine {
     this.music = null;
     this.theme = null;
     this.slow = 1;
+    this.pumpTimer = null;
+    this.closed = false;
   }
 
   /** Must be called from a user gesture (iOS/Safari). Safe to call repeatedly. */
   unlock() {
+    if (this.closed) return;
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
@@ -95,9 +98,11 @@ export class AudioEngine {
     first.forEach(renderOne);
     const rest = Object.keys(RECIPES).filter((k) => !first.includes(k));
     const pump = () => {
+      this.pumpTimer = null;
+      if (this.closed || !this.ctx) return;
       const t0 = performance.now();
       while (rest.length && performance.now() - t0 < 12) renderOne(rest.shift());
-      if (rest.length) setTimeout(pump, 16);
+      if (rest.length) this.pumpTimer = setTimeout(pump, 16);
       else {
         this.buildRoll();
         if (this.theme) this.setTheme(this.theme);
@@ -105,7 +110,7 @@ export class AudioEngine {
       }
     };
     this.ready = true;
-    setTimeout(pump, 30);
+    this.pumpTimer = setTimeout(pump, 30);
   }
 
   buildRoll() {
@@ -175,11 +180,29 @@ export class AudioEngine {
   }
 
   suspend() {
-    if (this.ctx && this.ctx.state === 'running') this.ctx.suspend();
+    if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
   }
 
   resume() {
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+  }
+
+  /** Fully stop music timer, looping sources, and close the AudioContext before page navigation. */
+  close() {
+    this.closed = true;
+    this.ready = false;
+    if (this.pumpTimer) { clearTimeout(this.pumpTimer); this.pumpTimer = null; }
+    this.stopMusic();
+    for (const loop of [this.roll, this.rail]) {
+      try { if (loop && loop.s) loop.s.stop(); } catch { /* already stopped */ }
+    }
+    this.roll = null;
+    this.rail = null;
+    const c = this.ctx;
+    this.ctx = null;
+    if (c && typeof c.close === 'function') {
+      try { c.close().catch(() => {}); } catch { /* ignore */ }
+    }
   }
 
   play(name, { gain = 1, rate = 1, pan = 0, reverb = 0.2, sting = false, when = 0, jitter = 0.03 } = {}) {

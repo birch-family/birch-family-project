@@ -1,8 +1,19 @@
 // Synthesized show sounds (no audio files). Browsers only allow sound after a tap, so every
 // screen has a "Start" / "Sound on" button that calls unlock().
 
+import { installSafeLinkNavigation, registerPageCleanup } from '../../shared/page-nav.js';
+
 let ctx = null;
 let enabled = true;
+
+installSafeLinkNavigation();
+registerPageCleanup(() => {
+  const c = ctx;
+  ctx = null;
+  if (c && typeof c.close === 'function') {
+    try { c.close().catch(() => {}); } catch { /* ignore */ }
+  }
+});
 
 export function unlock() {
   if (!ctx) {

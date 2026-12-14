@@ -61,6 +61,22 @@ JOURNEYS = {
         "arrived": HUB_READY,
         "settle": 8,
     },
+    # Launching Pinball from the hub (3D; software rendering here, so give it time).
+    "hub-to-pinball": {
+        "start": "",
+        "ready": HUB_READY,
+        "target": 'a.card-link[href="pinball/"]',
+        "arrived": "return location.pathname.endsWith('/pinball/') && !!document.querySelector('a.chip.hub') && document.readyState === 'complete'",
+        "settle": 20,
+    },
+    # Back to the hub from Pinball (after 3D table + WebGL load).
+    "pinball-to-hub": {
+        "start": "pinball/",
+        "ready": "return !!document.querySelector('a.chip.hub') && document.readyState === 'complete'",
+        "target": "a.chip.hub",
+        "arrived": HUB_READY,
+        "settle": 8,
+    },
 }
 
 

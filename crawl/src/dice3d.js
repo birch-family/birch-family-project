@@ -13,6 +13,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { dieFaces, labelsFor, landing } from './dicegeo.js';
+import { disposeWebGLRenderer, registerPageCleanup } from '../../shared/page-nav.js';
 
 const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
 
@@ -292,6 +293,7 @@ export function createDiceTray(container, { speed = 1, maxDpr = 2 } = {}) {
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
   } catch { return null; }
+  registerPageCleanup(() => { disposeWebGLRenderer(renderer); });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(0x000000, 0);

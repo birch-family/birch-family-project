@@ -13,6 +13,9 @@ import { createClientTransport } from './net-transport.js';
 import { NetDebugLog } from './net-debug.js';
 import { createZones, applyPackedZones } from './zones-core.js';
 import { GraphicsController, computeCanvasScale } from './graphics-core.js';
+import { installSafeLinkNavigation, navigateSafely, registerPageCleanup } from '../../shared/page-nav.js';
+
+installSafeLinkNavigation();
 
 const { WORLD_W, WORLD_H, MAPS, BLASTERS } = window.NERF.CONSTANTS;
 const { clamp } = window.NERF.PHYSICS;
@@ -156,19 +159,20 @@ class PhoneClientApp {
       this._leaving = true;
       if (this._rafId) { cancelAnimationFrame(this._rafId); this._rafId = 0; }
     };
+    const teardown = () => {
+      stopLoop();
+      this.sound?.close?.();
+      this.transport?.leave();
+    };
     window.addEventListener('resize', () => this.resize());
     window.addEventListener('orientationchange', () => setTimeout(() => this.resize(), 150));
-    window.addEventListener('beforeunload', () => { stopLoop(); this.transport?.leave(); });
-    window.addEventListener('pagehide', (e) => { stopLoop(); if (!e.persisted) this.transport?.leave(); });
+    registerPageCleanup(teardown);
     window.addEventListener('pageshow', (e) => {
       if (e && e.persisted && this._leaving) {
         this._leaving = false;
         this.lastTime = performance.now();
         if (!this._rafId) this._rafId = requestAnimationFrame((t) => this.loop(t));
       }
-    });
-    document.querySelectorAll('a[href]').forEach((a) => {
-      a.addEventListener('click', () => { stopLoop(); this.transport?.leave(); });
     });
 
     this.lastTime = performance.now();
@@ -1230,7 +1234,7 @@ window.addEventListener('DOMContentLoaded', () => {
       btn.addEventListener('click', () => {
         const u = new URL(location.href);
         u.searchParams.set('v', Date.now().toString(36));
-        location.replace(u.toString());
+        navigateSafely(u.toString(), { replace: true });
       });
       errEl.appendChild(btn);
     }
