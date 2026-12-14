@@ -4,6 +4,16 @@ import { applyVersionPills } from './shared/version.js';
 
 applyVersionPills();
 
+// Clean any temporary cache-buster param left by a one-tap hard refresh.
+try {
+  const u = new URL(location.href);
+  if (u.searchParams.has('_r')) {
+    u.searchParams.delete('_r');
+    const qs = u.searchParams.toString();
+    history.replaceState(null, '', `${u.origin}${u.pathname}${qs ? `?${qs}` : ''}${u.hash}`);
+  }
+} catch { /* ignore */ }
+
 const padBadge = document.getElementById('hubPadBadge');
 
 const nav = createGamepadMenuNav({
@@ -26,6 +36,7 @@ const nav = createGamepadMenuNav({
 document.querySelectorAll('main .card-link').forEach((link) => {
   link.addEventListener('click', () => nav.destroy());
 });
+window.addEventListener('pagehide', () => nav.destroy());
 window.addEventListener('beforeunload', () => nav.destroy());
 
 // ---------------------------------------------------------------- refresh (Home Screen app)
@@ -57,11 +68,17 @@ async function refreshHub() {
   refreshBtn.disabled = true;
   refreshBtn.textContent = '↻ Refreshing…';
   showIndicator('refreshing', 'Getting the latest…');
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ac ? setTimeout(() => ac.abort(), 6000) : null;
   try {
     const here = location.href.split('#')[0];
-    const res = await Promise.all([here, ...HUB_FILES].map((u) => fetch(u, { cache: 'reload' })));
-    if (!res[0].ok) throw new Error(`hub returned ${res[0].status}`);
-    location.reload();
+    const opt = ac ? { cache: 'reload', signal: ac.signal } : { cache: 'reload' };
+    const res = await fetch(here, opt);
+    if (!res.ok) throw new Error(`hub returned ${res.status}`);
+    nav.destroy();
+    const next = new URL(here);
+    next.searchParams.set('_r', String(Date.now()));
+    setTimeout(() => location.replace(next.toString()), 60);
   } catch {
     // offline: keep the page we have rather than reloading into an error screen
     showIndicator('refreshing', 'No connection. Try again in a moment');
@@ -71,6 +88,8 @@ async function refreshHub() {
       refreshBtn.textContent = '↻ Refresh';
       refreshing = false;
     }, 2500);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
