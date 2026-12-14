@@ -12,14 +12,22 @@ local _, ns = ...
 ns = ns or {}
 local R = ns.rules
 
-local W, H = 380, 500
-local CW = W - 50 -- content width, leaving room for the scroll bar
+local W, H = 780, 640
+local CW = W - 48 -- content width, leaving room for the scroll bar if ever needed
+local COL_GAP = 20
+local COL_W = math.floor((CW - COL_GAP) / 2)
+local COL_X = { 0, COL_W + COL_GAP }
 local COLORS = {
   head = { 1, 0.82, 0 }, group = { 0.53, 0.53, 0.93 }, done = { 0.55, 0.55, 0.55 }, todo = { 1, 1, 1 },
 }
 local TAG = {
   v = " |cffe6c34dverify|r", h = " |cff9d9dffhabit|r", g = " |cff7ee35ffrom game|r",
 }
+local STANDINGS = {
+  [1] = "Hated", [2] = "Hostile", [3] = "Unfriendly", [4] = "Neutral",
+  [5] = "Friendly", [6] = "Honored", [7] = "Revered", [8] = "Exalted",
+}
+local RAID_IDS = { barrow = true, hyjal = true, onyraid = true }
 
 local win, scroll, content, summary, foot, hideDone
 local heads, groups, rows = {}, {}, {}
@@ -121,15 +129,16 @@ end
 local refresh
 
 local function makeHead(sec)
+  local hw = sec.id == "once" and CW or COL_W
   local h = CreateFrame("Button", nil, content)
-  h:SetSize(CW, 26)
+  h:SetSize(hw, 24)
   h.icon = h:CreateTexture(nil, "ARTWORK")
   h.icon:SetSize(14, 14)
   h.icon:SetPoint("LEFT", 2, 0)
   h.name = fs(h, "GameFontNormalLarge")
   h.name:SetPoint("LEFT", 22, 0)
   h.name:SetText(sec.name)
-  h.count = fs(h, "GameFontHighlight")
+  h.count = fs(h, "GameFontHighlightSmall")
   h.count:SetPoint("RIGHT", -2, 0)
   h.count:SetJustifyH("RIGHT")
   h:SetScript("OnClick", function()
@@ -145,15 +154,15 @@ end
 
 local function makeRow(item)
   local r = CreateFrame("Frame", nil, content)
-  r:SetWidth(CW)
+  r:SetWidth(COL_W)
   r:EnableMouse(true)
   r.cb = CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate")
-  r.cb:SetSize(24, 24)
+  r.cb:SetSize(22, 22)
   r.cb:SetPoint("TOPLEFT", -2, 2)
-  r.title = fs(r, "GameFontHighlight", CW - 28)
-  r.title:SetPoint("TOPLEFT", 26, -3)
-  r.detail = fs(r, "GameFontHighlightSmall", CW - 28)
-  r.detail:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -2)
+  r.title = fs(r, "GameFontHighlight", COL_W - 26)
+  r.title:SetPoint("TOPLEFT", 24, -2)
+  r.detail = fs(r, "GameFontHighlightSmall", COL_W - 26)
+  r.detail:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -1)
   if hasList(item) then
     r.ah = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
     r.ah:SetSize(60, 20)
@@ -253,11 +262,11 @@ local function build()
   loadItems()
   for _, sec in ipairs(ns.SECS or {}) do heads[sec.id] = makeHead(sec) end
   for g, name in ipairs(ns.GROUPS or {}) do
-    groups[g] = fs(content, "GameFontNormalSmall")
+    groups[g] = fs(content, "GameFontNormalSmall", COL_W)
     groups[g]:SetText(name)
     groups[g]:SetTextColor(unpack(COLORS.group))
   end
-  groups.mine = fs(content, "GameFontNormalSmall")
+  groups.mine = fs(content, "GameFontNormalSmall", COL_W)
   groups.mine:SetText("My tasks")
   groups.mine:SetTextColor(unpack(COLORS.group))
   for _, i in ipairs(items) do rows[i.id] = makeRow(i) end
@@ -274,11 +283,69 @@ local function build()
 end
 
 -- ---------- drawing ----------
+local function liveDetail(item, done, t)
+  local live = ns.live and ns.live() or nil
+  -- Reputation standing & X/Y progress
+  if live and live.reps and live.reps[item.id] then
+    local rep = live.reps[item.id]
+    local st = rep.standing or 4
+    local label = STANDINGS[st] or "Neutral"
+    local color = st >= 7 and "|cff7ee35f" or (st >= 5 and "|cff6cc4ff" or "|cffbbbbbb")
+    if st >= 8 then return color .. "Exalted|r" end
+    return ("%s%s %d/%d|r"):format(color, label, rep.cur or 0, rep.max or 0)
+  end
+  -- Primary professions skill levels (e.g. Engineering 300/300 (done) · Tailoring 265/300)
+  if item.id == "profs" and live and type(live.profs) == "table" and #live.profs > 0 then
+    local parts = {}
+    for _, p in ipairs(live.profs) do
+      local rank, max = tonumber(p.rank) or 0, tonumber(p.max) or 300
+      if rank >= 300 then
+        parts[#parts + 1] = ("|cff7ee35f%s %d/%d (done)|r"):format(p.name, rank, max)
+      else
+        parts[#parts + 1] = ("|cffe6c34d%s %d/%d|r"):format(p.name, rank, max)
+      end
+    end
+    return table.concat(parts, "  ·  ")
+  end
+  -- Seal of Ascension gems 1/2/3 (bags + bank)
+  if item.id == "ubrs" and not done and live and type(live.seal) == "table" then
+    local s = live.seal
+    local got = (s.gem1 and 1 or 0) + (s.gem2 and 1 or 0) + (s.gem3 and 1 or 0)
+    local function badge(have, label)
+      return (have and "|TInterface\\RaidFrame\\ReadyCheck-Ready:11|t |cff7ee35f"
+        or "|TInterface\\RaidFrame\\ReadyCheck-NotReady:11|t |cffff6060") .. label .. "|r"
+    end
+    local line = ("Gems %d/3: %s  %s  %s"):format(
+      got, badge(s.gem1, "1:Spirestone"), badge(s.gem2, "2:Smolderthorn"), badge(s.gem3, "3:Bloodaxe"))
+    if s.unadorned then line = line .. "  |cff7ee35f(+Seal)|r" end
+    return line
+  end
+  -- Weekly raid lockouts (red when locked with X/Y bosses, green when unlocked or full cleared)
+  if RAID_IDS[item.id] then
+    local lk = live and live.raids and live.raids[item.id]
+    if lk and lk.locked and (not lk.resetAt or lk.resetAt > t) then
+      local p, tot = tonumber(lk.progress) or 0, tonumber(lk.total) or 0
+      if tot > 0 and p >= tot then
+        return ("|cff7ee35fCleared (%d/%d bosses)|r"):format(p, tot)
+      end
+      return ("|cffff5555Locked (%d/%s bosses)|r"):format(p, tot > 0 and tostring(tot) or "?")
+    end
+    return "|cff7ee35fUnlocked / Available|r"
+  end
+  -- Weekly quests (In Demand / Field of Honor)
+  if item.id == "indemand" or item.id == "fieldhonor" then
+    if done then return "|cff7ee35fCompleted this week|r" end
+    local q = live and live.activeWeekly and live.activeWeekly[item.id]
+    if q then return "|cffe6c34dIn log: " .. q .. "|r" end
+  end
+  return nil
+end
+
 local function rowText(r, item, done, t)
   local ev = ns.ev and ns.ev() or nil
   local tags = (item.v and TAG.v or "") .. (item.h and TAG.h or "") .. (R.autoAt(item, ev, t) > 0 and TAG.g or "")
   -- Nothing left to buy once it's done, so the AH list button goes and the text takes its room.
-  local textW = CW - 28
+  local textW = COL_W - 26
   if r.ah then
     if done then r.ah:Hide() else r.ah:Show(); textW = textW - AH_W end
   end
@@ -298,8 +365,14 @@ local function rowText(r, item, done, t)
     r.detail:SetText(table.concat(lines, "\n"))
     r.detail:Show()
   else
-    r.detail:SetText("")
-    r.detail:Hide()
+    local info = liveDetail(item, done, t)
+    if info and info ~= "" then
+      r.detail:SetText(info)
+      r.detail:Show()
+    else
+      r.detail:SetText("")
+      r.detail:Hide()
+    end
   end
 end
 
@@ -308,58 +381,106 @@ function refresh()
   local t = nowS()
   local closed, hide = opt().clClosed or {}, opt().clHide
   hideDone:SetChecked(hide)
-  local y, counts = 0, {}
-  local function place(region, height)
+  local counts = {}
+  local function placeAt(region, x, y)
     region:ClearAllPoints()
-    region:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
+    region:SetPoint("TOPLEFT", content, "TOPLEFT", x, -y)
     region:Show()
-    y = y + height
   end
   for _, r in pairs(rows) do r:Hide() end
   for _, g in pairs(groups) do g:Hide() end
-  for _, sec in ipairs(ns.SECS or {}) do
+
+  local function renderSimpleSec(secId, col)
+    local x, y = COL_X[col], 0
     local list, done = {}, 0
-    local function add(i)
-      local d = isDone(i, t)
-      list[#list + 1] = { i = i, d = d }
-      if d then done = done + 1 end
-    end
-    if sec.id == "once" then
-      -- One-time items are shown by group, in group order, then the page's own tasks.
-      for g = 1, #(ns.GROUPS or {}) do
-        for _, i in ipairs(items) do if i.s == "once" and not i.mine and i.g == g then add(i) end end
+    for _, i in ipairs(items) do
+      if i.s == secId then
+        local d = isDone(i, t)
+        list[#list + 1] = { i = i, d = d }
+        if d then done = done + 1 end
       end
-      for _, i in ipairs(items) do if i.s == "once" and i.mine then add(i) end end
-    else
-      for _, i in ipairs(items) do if i.s == sec.id then add(i) end end
     end
-    counts[sec.id] = done .. "/" .. #list
-    local h = heads[sec.id]
-    local reset = sec.id == "daily" and R.nextDaily(t) or sec.id == "weekly" and R.nextWeekly(t)
-    h.count:SetText(done .. "/" .. #list .. (reset and ("  |cffaaaaaaresets in " .. R.untilText(reset - t) .. "|r") or ""))
-    h.icon:SetTexture(closed[sec.id] and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
-    place(h, 28)
-    if not closed[sec.id] then
-      local lastGroup
+    counts[secId] = done .. "/" .. #list
+    local h = heads[secId]
+    if h then
+      local reset = secId == "daily" and R.nextDaily(t) or secId == "weekly" and R.nextWeekly(t)
+      h.count:SetText(done .. "/" .. #list .. (reset and ("  |cffaaaaaa" .. R.untilText(reset - t) .. "|r") or ""))
+      h.icon:SetTexture(closed[secId] and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
+      placeAt(h, x, y)
+      y = y + 26
+    end
+    if not closed[secId] then
       for _, e in ipairs(list) do
         if not (hide and e.d) then
-          local g = e.i.mine and "mine" or e.i.g
-          if sec.id == "once" and g and g ~= lastGroup and groups[g] then
-            lastGroup = g
-            y = y + 4
-            place(groups[g], 16)
-          end
           local r = rows[e.i.id]
           rowText(r, e.i, e.d, t)
-          local height = math.max(24, r.title:GetStringHeight() + 8 + (r.detail:IsShown() and (r.detail:GetStringHeight() + 2) or 0))
+          local height = math.max(22, r.title:GetStringHeight() + 6 + (r.detail:IsShown() and (r.detail:GetStringHeight() + 2) or 0))
           r:SetHeight(height)
-          place(r, height + 2)
+          placeAt(r, x, y)
+          y = y + height + 2
         end
       end
-      y = y + 6
+      y = y + 4
+    end
+    return y
+  end
+
+  -- Top row: Daily (left column) and Weekly (right column) side by side.
+  local yDaily = renderSimpleSec("daily", 1)
+  local yWeekly = renderSimpleSec("weekly", 2)
+  local yOnce = math.max(yDaily, yWeekly) + 6
+
+  -- Bottom section: One-time full-width header, then groups balanced across both columns.
+  local onceDone, onceTotal = 0, 0
+  local grouped = {}
+  local groupOrder = {}
+  for g = 1, #(ns.GROUPS or {}) do groupOrder[#groupOrder + 1] = g end
+  groupOrder[#groupOrder + 1] = "mine"
+  for _, g in ipairs(groupOrder) do grouped[g] = {} end
+  for _, i in ipairs(items) do
+    if i.s == "once" then
+      local d = isDone(i, t)
+      onceTotal = onceTotal + 1
+      if d then onceDone = onceDone + 1 end
+      local g = i.mine and "mine" or i.g
+      if grouped[g] then grouped[g][#grouped[g] + 1] = { i = i, d = d } end
     end
   end
-  content:SetHeight(math.max(1, y))
+  counts.once = onceDone .. "/" .. onceTotal
+  local hOnce = heads.once
+  if hOnce then
+    hOnce.count:SetText(counts.once)
+    hOnce.icon:SetTexture(closed.once and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
+    placeAt(hOnce, 0, yOnce)
+    yOnce = yOnce + 26
+  end
+  local colY = { yOnce, yOnce }
+  if not closed.once then
+    for _, g in ipairs(groupOrder) do
+      local visible = {}
+      for _, e in ipairs(grouped[g]) do
+        if not (hide and e.d) then visible[#visible + 1] = e end
+      end
+      if #visible > 0 then
+        local col = colY[1] <= colY[2] and 1 or 2
+        local x, y = COL_X[col], colY[col]
+        if groups[g] then
+          placeAt(groups[g], x, y)
+          y = y + 16
+        end
+        for _, e in ipairs(visible) do
+          local r = rows[e.i.id]
+          rowText(r, e.i, e.d, t)
+          local height = math.max(22, r.title:GetStringHeight() + 6 + (r.detail:IsShown() and (r.detail:GetStringHeight() + 2) or 0))
+          r:SetHeight(height)
+          placeAt(r, x, y)
+          y = y + height + 2
+        end
+        colY[col] = y + 6
+      end
+    end
+  end
+  content:SetHeight(math.max(1, colY[1], colY[2]))
   summary:SetText(("%s  |  Today %s  ·  Week %s  ·  One-time %s"):format(
     (UnitName and UnitName("player")) or "?", counts.daily or "-", counts.weekly or "-", counts.once or "-"))
 end
@@ -368,6 +489,7 @@ end
 local function toggle()
   if not win then build() end
   if win:IsShown() then win:Hide(); return end
+  if ns.refreshLive then ns.refreshLive() end
   if not ns.boardLoaded then
     foot:SetText("Restart WoW once to load synced web tasks (Board.lua).")
   elseif (fileBoard() and fileBoard().checks) or (svBoard() and svBoard().checks) then
