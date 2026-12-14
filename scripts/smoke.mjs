@@ -7,12 +7,15 @@
 //  - controller menu navigation that doesn't move focus once a controller connects
 // Screenshots land in scripts/.smoke/ (git-ignored) so you can look at what was tested.
 //
-// Usage: node scripts/smoke.mjs            (needs Playwright: npm i --no-save playwright)
-//        node scripts/smoke.mjs pinball    (only pages whose path contains "pinball")
+// Usage: node scripts/smoke.mjs                       (all apps; needs Playwright)
+//        node scripts/smoke.mjs game-checks           (only pages matching "game-checks")
+//        node scripts/smoke.mjs game-checks pinball   (pages matching any given filter)
+//        node scripts/smoke.mjs --jobs=4              (override parallel browser contexts)
 
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { readFile, mkdir } from 'node:fs/promises';
+import { cpus } from 'node:os';
 import { join, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,13 +24,14 @@ const { chromium } = require('playwright');
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = join(root, 'scripts', '.smoke');
 
-// Every app linked from the hub goes here (path, what a controller's first D-pad press should focus).
+// Every app linked from the hub goes here. `heavy` marks 3D WebGL apps that share software
+// SwiftShader CPU in headless Chromium, so they run at lower concurrency to avoid stalling.
 const PAGES = [
   { name: 'hub', path: '/' },
-  { name: 'pinball', path: '/pinball/' },
+  { name: 'pinball', path: '/pinball/', heavy: true },
   { name: 'nerf-gun-fight', path: '/nerf-gun-fight/' },
   { name: 'wizard-mutations', path: '/wizard-mutations/' },
-  { name: 'open-roadster', path: '/open-roadster/' },
+  { name: 'open-roadster', path: '/open-roadster/', heavy: true },
   { name: 'crawl', path: '/crawl/' },
   { name: 'crawl-gm', path: '/crawl/gm.html' },
   { name: 'crawl-play', path: '/crawl/play.html' },
@@ -40,7 +44,7 @@ const VIEWPORTS = [
   { name: 'phone', width: 390, height: 844, isMobile: true, hasTouch: true },
   { name: 'laptop', width: 1280, height: 800 },
 ];
-// Budgets for an idle page (no input) over ~2 seconds.
+// Budgets for an idle page (no input) over ~1.2 seconds.
 const MAX_LAYOUT_READS_PER_FRAME = 0.5;
 const MAX_GAMEPAD_READS_WITHOUT_PAD = 2;
 
@@ -81,59 +85,98 @@ function instrument() {
   window.__press = (i, down) => { pad.buttons[i] = { pressed: down, value: down ? 1 : 0, touched: down }; pad.timestamp += 1; };
 }
 
-const filter = process.argv[2];
+const rawArgs = process.argv.slice(2);
+let jobsOverride = Number(process.env.SMOKE_JOBS || 0) || 0;
+const filters = [];
+for (const a of rawArgs) {
+  const m = /^--jobs=(\d+)$/.exec(a);
+  if (m) jobsOverride = Math.max(1, Number(m[1]));
+  else if (a && a !== '--all') filters.push(a);
+}
+const defaultLightJobs = Math.min(4, Math.max(2, cpus().length));
+const lightJobs = jobsOverride || defaultLightJobs;
+const heavyJobs = 1; // Heavy 3D WebGL apps saturate Chromium's single SwiftShader GPU process if overlapped in one browser.
+
+const selected = PAGES.filter((p) => !filters.length || filters.some((f) => p.path.includes(f) || p.name.includes(f)));
+const tStart = Date.now();
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
 await mkdir(outDir, { recursive: true });
 const failures = [];
 let runs = 0;
 
-for (const page of PAGES.filter((p) => !filter || p.path.includes(filter) || p.name.includes(filter))) {
+async function smokeOne({ page, vp, scheme }) {
+  runs += 1;
+  const label = `${page.name} @ ${vp.name}/${scheme}`;
+  const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: !!vp.isMobile, hasTouch: !!vp.hasTouch, colorScheme: scheme });
+  const p = await ctx.newPage();
+  const errs = [];
+  const opTimeout = page.heavy ? 60000 : 30000;
+  try {
+    p.on('pageerror', (e) => errs.push(`exception: ${e.message}`));
+    p.on('console', (m) => { if (m.type() === 'error') errs.push(`console.error: ${m.text()}`); });
+    p.on('response', (r) => { if (r.status() >= 400 && r.url().startsWith(base)) errs.push(`${r.status()} ${r.url().slice(base.length)}`); });
+    await p.addInitScript(instrument);
+    await p.goto(base + page.path, { waitUntil: 'load', timeout: opTimeout });
+    await p.waitForTimeout(page.heavy ? 2000 : 1400); // let it settle (fonts, first build, background warm-up)
+
+    // idle budget
+    const a = await p.evaluate(() => ({ ...window.__smoke }));
+    await p.waitForTimeout(1200);
+    const b = await p.evaluate(() => ({ ...window.__smoke }));
+    const frames = Math.max(1, b.frames - a.frames);
+    const layoutPerFrame = (b.layout - a.layout) / frames;
+    if (layoutPerFrame > MAX_LAYOUT_READS_PER_FRAME) errs.push(`forces ${layoutPerFrame.toFixed(1)} style/layout reads per frame while idle (budget ${MAX_LAYOUT_READS_PER_FRAME}); cache measurements or only read on input/resize`);
+    if (b.pads > MAX_GAMEPAD_READS_WITHOUT_PAD) errs.push(`read the gamepad API ${b.pads}× with no controller connected; only poll after a 'gamepadconnected' event`);
+    await p.screenshot({ path: join(outDir, `${page.name}-${vp.name}-${scheme}.png`), timeout: opTimeout });
+
+    // controller: connect, press D-pad down, something must show focus
+    await p.evaluate(() => window.__connectPad());
+    await p.waitForTimeout(150);
+    await p.evaluate(() => window.__press(13, true));
+    await p.waitForTimeout(150);
+    await p.evaluate(() => window.__press(13, false));
+    await p.waitForTimeout(150);
+    const focused = await p.evaluate(() => !!document.querySelector('.gp-focus'));
+    if (!focused) errs.push('controller connected and D-pad pressed, but nothing shows .gp-focus');
+
+    console.log(`${errs.length ? '✗' : '✓'} ${label}  (${layoutPerFrame.toFixed(2)} layout reads/frame, ${b.pads} pad reads idle)`);
+    for (const e of errs) failures.push(`${label}: ${e}`);
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function runPool(tasks, concurrency) {
+  let next = 0;
+  const workers = Array.from({ length: Math.min(concurrency, tasks.length) }, async () => {
+    while (next < tasks.length) {
+      const i = next;
+      next += 1;
+      await smokeOne(tasks[i]);
+    }
+  });
+  await Promise.all(workers);
+}
+
+const lightTasks = [];
+const heavyTasks = [];
+for (const page of selected) {
   for (const vp of VIEWPORTS) {
     for (const scheme of ['light', 'dark']) {
-      runs += 1;
-      const label = `${page.name} @ ${vp.name}/${scheme}`;
-      const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: !!vp.isMobile, hasTouch: !!vp.hasTouch, colorScheme: scheme });
-      const p = await ctx.newPage();
-      const errs = [];
-      p.on('pageerror', (e) => errs.push(`exception: ${e.message}`));
-      p.on('console', (m) => { if (m.type() === 'error') errs.push(`console.error: ${m.text()}`); });
-      p.on('response', (r) => { if (r.status() >= 400 && r.url().startsWith(base)) errs.push(`${r.status()} ${r.url().slice(base.length)}`); });
-      await p.addInitScript(instrument);
-      await p.goto(base + page.path, { waitUntil: 'load' });
-      await p.waitForTimeout(2500); // let it settle (fonts, first build, background warm-up)
-
-      // idle budget
-      const a = await p.evaluate(() => ({ ...window.__smoke }));
-      await p.waitForTimeout(2000);
-      const b = await p.evaluate(() => ({ ...window.__smoke }));
-      const frames = Math.max(1, b.frames - a.frames);
-      const layoutPerFrame = (b.layout - a.layout) / frames;
-      if (layoutPerFrame > MAX_LAYOUT_READS_PER_FRAME) errs.push(`forces ${layoutPerFrame.toFixed(1)} style/layout reads per frame while idle (budget ${MAX_LAYOUT_READS_PER_FRAME}); cache measurements or only read on input/resize`);
-      if (b.pads > MAX_GAMEPAD_READS_WITHOUT_PAD) errs.push(`read the gamepad API ${b.pads}× with no controller connected; only poll after a 'gamepadconnected' event`);
-      await p.screenshot({ path: join(outDir, `${page.name}-${vp.name}-${scheme}.png`) });
-
-      // controller: connect, press D-pad down, something must show focus
-      await p.evaluate(() => window.__connectPad());
-      await p.waitForTimeout(300);
-      await p.evaluate(() => window.__press(13, true));
-      await p.waitForTimeout(250);
-      await p.evaluate(() => window.__press(13, false));
-      await p.waitForTimeout(250);
-      const focused = await p.evaluate(() => !!document.querySelector('.gp-focus'));
-      if (!focused) errs.push('controller connected and D-pad pressed, but nothing shows .gp-focus');
-
-      console.log(`${errs.length ? '✗' : '✓'} ${label}  (${layoutPerFrame.toFixed(2)} layout reads/frame, ${b.pads} pad reads idle)`);
-      for (const e of errs) failures.push(`${label}: ${e}`);
-      await ctx.close();
+      (page.heavy ? heavyTasks : lightTasks).push({ page, vp, scheme });
     }
   }
 }
 
+await runPool(lightTasks, lightJobs);
+await runPool(heavyTasks, heavyJobs);
+
 await browser.close();
 server.close();
+const elapsed = ((Date.now() - tStart) / 1000).toFixed(1);
 if (failures.length) {
-  console.error(`\n✗ ${failures.length} problem(s) in ${runs} page loads:\n`);
+  console.error(`\n✗ ${failures.length} problem(s) in ${runs} page loads (${elapsed}s):\n`);
   for (const f of failures) console.error(` - ${f}`);
   process.exit(1);
 }
-console.log(`\n✓ ${runs} page loads clean. Screenshots: scripts/.smoke/`);
+console.log(`\n✓ ${runs} page loads clean in ${elapsed}s. Screenshots: scripts/.smoke/`);
