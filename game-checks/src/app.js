@@ -18,7 +18,7 @@ applyVersionPills();
 // Controller support (Steam Deck browser, Fire TV pads): move between every visible
 // control; A/✕ presses it, which ticks a checkbox or opens a section. The shared
 // helper skips hidden ones and only polls while a controller is connected.
-createGamepadMenuNav({
+const nav = createGamepadMenuNav({
   getItems: () => Array.from(document.querySelectorAll('header a, header button, header input, main summary, main input, main textarea, main select, main button, main a')),
   getInitialItem: (items) => items.find((el) => el.matches('#pass, .ck')) || items[0] || null,
   wrapRow: true,
@@ -37,6 +37,7 @@ const INSTALL = 'bash <(curl -fsSL https://birch-family.github.io/birch-family-p
 const UPDATE = '~/.config/warlocksixty/sync.sh update; ~/.config/warlocksixty/sync.sh status';
 
 let store = null;
+let stopWatch = null;
 let checks = {};
 let custom = [];
 let game = null;
@@ -401,7 +402,8 @@ function start() {
   if (!demo) {
     try { const cached = JSON.parse(ls.get('cache') || 'null'); if (cached) applyTree(cached); else render(); } catch { render(); }
   }
-  store.watch(applyTree, (s) => {
+  if (stopWatch) stopWatch();
+  stopWatch = store.watch(applyTree, (s) => {
     link = { live: 'live', reconnecting: 'reconnecting…', denied: "database rules aren't published yet", 'no-stream': 'refresh to update' }[s] || '';
     if (s === 'live') flushPending();
     renderGame(Date.now());
@@ -464,6 +466,15 @@ $('startBtn').addEventListener('click', async () => {
       : "Couldn't start it. Check your connection and try again.";
   }
 });
+
+function cleanupBeforeLeave() {
+  if (stopWatch) { stopWatch(); stopWatch = null; }
+  nav.destroy();
+}
+window.addEventListener('pagehide', cleanupBeforeLeave);
+window.addEventListener('beforeunload', cleanupBeforeLeave);
+const backLink = document.querySelector('a.back');
+if (backLink) backLink.addEventListener('click', cleanupBeforeLeave);
 
 if (demo) {
   store = createDemoStore(demoTree());

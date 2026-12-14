@@ -11,7 +11,7 @@
 # Manual use:  ~/.config/warlocksixty/sync.sh [upload|update|status|board]
 # Log: ~/.config/warlocksixty/sync.log
 set -u
-SYNC_VERSION="4"
+SYNC_VERSION="5"
 CONF="$HOME/.config/warlocksixty"
 SITE="$(cat "$CONF/site" 2>/dev/null || echo https://birch-family.github.io/birch-family-project/game-checks)"
 DB="$(cat "$CONF/db" 2>/dev/null)"
@@ -19,6 +19,7 @@ KEY="$(cat "$CONF/key" 2>/dev/null)"
 GAME="$(cat "$CONF/game-dir" 2>/dev/null)"
 ROOT="$DB/gamechecks/k/$KEY"
 UPDATE_MSG=""
+BOARD_MSG=""
 
 log() {
   printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$CONF/sync.log"
@@ -57,12 +58,13 @@ PY
 # addon reads at the next login. Only while WoW is closed: WoW rewrites the file when it saves.
 board() {
   local f tmp out
+  BOARD_MSG=""
   f="$(newest_saved)"
-  [ -n "$f" ] || return 0
-  if wow_running; then log "board: WoW is running; the page's ticks wait until it closes"; return 0; fi
+  [ -n "$f" ] || { BOARD_MSG="Board: no SavedVariables file yet."; return 0; }
+  if wow_running; then log "board: WoW is running; the page's ticks wait until it closes"; BOARD_MSG="Board: waiting for WoW to close."; return 0; fi
   tmp="$(mktemp -d)"
   if ! curl -fsS -m 30 -o "$tmp/checks.json" "$ROOT/checks.json" || ! curl -fsS -m 30 -o "$tmp/custom.json" "$ROOT/custom.json"; then
-    log "board: couldn't read the checklist (offline?)"; rm -rf "$tmp"; return 1
+    log "board: couldn't read the checklist (offline?)"; BOARD_MSG="Board: couldn't reach Firebase."; rm -rf "$tmp"; return 1
   fi
   out="$(python3 - "$f" "$tmp/checks.json" "$tmp/custom.json" <<'PY'
 import json, os, re, sys, tempfile
@@ -134,10 +136,11 @@ def lua(v, ind=""):
 block = "WarlockSixtyBoard = " + lua({"checks": checks, "custom": custom}) + "\n"
 text = open(sv, encoding="utf-8", errors="surrogateescape").read()
 # Drop the board WoW saved back (or one written earlier), then add the new one at the end.
-rest = re.sub(r"(?ms)^WarlockSixtyBoard = (?:nil|\{.*?^\})[ \t]*\n?", "", text)
+# Anchor `^\}[ \t]*$` so 0-indent WoW Forever SavedVariables (`},` at column 0) aren't truncated.
+rest = re.sub(r"(?ms)^WarlockSixtyBoard = (?:nil|\{.*?^\}[ \t]*$)[ \t]*\r?\n?", "", text)
 new = rest.rstrip("\n") + "\n" + block
 if new == text:
-    print("same")
+    print("same (%d ticks, %d tasks)" % (len(checks), len(custom)))
     sys.exit(0)
 fd, tmp = tempfile.mkstemp(dir=os.path.dirname(sv), prefix=".WarlockSixty.")
 with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as fh:
@@ -149,25 +152,26 @@ PY
 )"
   rm -rf "$tmp"
   case "$out" in
-    saved*) touch -r "$f" "$CONF/uploaded" 2>/dev/null || true; log "board: $out for the next login" ;;
-    same) ;;
-    *) log "board: FAILED ($out)"; return 1 ;;
+    saved*) touch -r "$f" "$CONF/uploaded" 2>/dev/null || true; log "board: $out for the next login"; BOARD_MSG="Board: $out." ;;
+    same*) BOARD_MSG="Board: up to date ($out)." ;;
+    *) log "board: FAILED ($out)"; BOARD_MSG="Board: failed ($out)."; return 1 ;;
   esac
 }
 
-# After a save: write the board now if WoW has closed; otherwise check every 10 seconds for up to
-# 3 minutes (a quit), in the background so uploads aren't held up. A /reload just times out, and
-# the next save tries again.
+# After a save: write the board now if WoW has closed; otherwise check every 3 seconds for up to
+# 5 minutes (a quit), in the background so uploads aren't held up.
 board_soon() {
   if ! wow_running; then board; return; fi
+  BOARD_MSG="Board: waiting for WoW to close (quit WoW, then relaunch)."
   command -v systemd-run >/dev/null 2>&1 || return 0
+  systemctl --user stop warlocksixty-board.service >/dev/null 2>&1 || true
   systemd-run --user --quiet --collect --unit=warlocksixty-board "$CONF/sync.sh" board-wait >/dev/null 2>&1 || true
 }
 
 board_wait() {
   local i
-  for i in $(seq 18); do
-    sleep 10
+  for i in $(seq 100); do
+    sleep 3
     if ! wow_running; then board; return; fi
   done
 }
@@ -232,13 +236,15 @@ PY
 }
 
 remote_update() {
-  local before after
+  local before after msg
   before="$(sha256sum "$CONF/sync.sh" 2>/dev/null)"
   log "update: asked for from the checklist page"
   update force
   board_soon
   ensure_units
-  report "${UPDATE_MSG:-Checked for updates.}"
+  msg="${UPDATE_MSG:-Checked for updates.}"
+  [ -n "$BOARD_MSG" ] && msg="$msg $BOARD_MSG"
+  report "$msg"
   after="$(sha256sum "$CONF/sync.sh" 2>/dev/null)"
   # A new sync script: restart the listener so it runs the new one (this ends this run too).
   if [ "$before" != "$after" ] && command -v systemctl >/dev/null 2>&1; then

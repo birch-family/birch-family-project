@@ -468,6 +468,22 @@ test('createGamepadMenuNav moves focus, skips disabled items, clicks on confirm,
     nav.step(950);
     assert.equal(reads, 0);
 
+    // Initial non-persisted pageshow (when not paused) does not trigger extra getGamepads reads
+    reads = 0;
+    for (const fn of listeners.get('pageshow') || []) fn({ persisted: false });
+    assert.equal(reads, 0, 'non-persisted initial pageshow does not poll getGamepads');
+
+    // pagehide pauses gamepad polling during navigation; pageshow resumes cleanly
+    currentPads = [makePad({ pressedButtons: [13] })];
+    for (const fn of listeners.get('gamepadconnected') || []) fn({ gamepad: currentPads[0] });
+    for (const fn of listeners.get('pagehide') || []) fn({});
+    reads = 0;
+    nav.step(960);
+    assert.equal(reads, 0, 'pagehide stops navigator.getGamepads polling during teardown');
+    for (const fn of listeners.get('pageshow') || []) fn({ persisted: true });
+    nav.step(980);
+    assert.ok(reads > 0, 'pageshow resumes polling if restored from bfcache with a pad');
+
     nav.destroy();
   } finally {
     globalThis.window = origWindow;

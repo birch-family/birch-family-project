@@ -255,6 +255,17 @@ test('the Deck writes the page’s ticks into the saved file for the next login,
       const r = spawnSync(lua, ['-e', `dofile(${JSON.stringify(d.sv)}); print(WarlockSixtyBoard.custom.m0abc1234.t, WarlockSixtyDB.v)`], { encoding: 'utf8' });
       assert.equal(r.stdout.trim(), 'Farm "Major" – ×5 \\o/\t1', 'WoW (Lua) reads it back exactly');
     }
+    // Also verify 0-indent SavedVariables (how WoW Forever writes WarlockSixty.lua, with `},` at column 0).
+    writeFileSync(d.sv, 'WarlockSixtyDB = {\n["v"] = 1,\n}\nWarlockSixtyBoard = {\n["custom"] = {\n},\n["checks"] = {\n},\n}\n');
+    assert.equal(d.run('board').status, 0);
+    const flatAfter = readFileSync(d.sv, 'utf8');
+    assert.equal(flatAfter.match(/^WarlockSixtyBoard = /gm).length, 1, '0-indent old board is replaced cleanly');
+    assert.doesNotMatch(flatAfter, /^,\s*$/m, 'no orphaned comma left behind from 0-indent nested braces');
+    if (lua) {
+      const r2 = spawnSync(lua, ['-e', `dofile(${JSON.stringify(d.sv)}); print(WarlockSixtyBoard.custom.m0ah00001.t, WarlockSixtyDB.v)`], { encoding: 'utf8' });
+      assert.equal(r2.status, 0, r2.stderr);
+      assert.equal(r2.stdout.trim(), 'Plaguelands writs (2)\t1', '0-indent SavedVariables remains valid Lua after board sync');
+    }
   } finally {
     rmSync(d.dir, { recursive: true, force: true });
   }
@@ -283,7 +294,8 @@ test('"Update the Deck now": the Deck acts on a new request once, not on an old 
     assert.equal(code, 0);
     assert.equal(readFileSync(join(d.conf, 'cmd-seen'), 'utf8'), '200');
     const answer = JSON.parse(readFileSync(join(d.dir, 'srv/put-deck.json'), 'utf8'));
-    assert.deepEqual(answer, { at: { '.sv': 'timestamp' }, msg: 'Already up to date: addon 9.9.9.', v: '4' });
+    assert.equal(answer.v, '5');
+    assert.match(answer.msg, /^Already up to date: addon 9\.9\.9\./);
     const asked = readFileSync(join(d.conf, 'sync.log'), 'utf8').match(/asked for from the checklist page/g) || [];
     assert.equal(asked.length, 1, 'one press, one update');
   } finally {
