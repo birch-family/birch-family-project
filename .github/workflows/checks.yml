@@ -5,15 +5,21 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -35,8 +41,22 @@ jobs:
             npx playwright install-deps chromium
           fi
 
-      - name: Browser smoke test (every app, phone + laptop, light + dark)
-        run: node scripts/smoke.mjs
+      - name: Browser smoke test (parallel; PRs scope to changed apps, main runs all)
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            TARGETS="$(node scripts/smoke-scope.mjs "origin/${{ github.base_ref }}...HEAD")"
+            if [ -n "$TARGETS" ]; then
+              echo "PR smoke targets: $TARGETS"
+              node scripts/smoke.mjs $TARGETS
+            else
+              echo "Shared/root/CI change detected: smoking all apps"
+              node scripts/smoke.mjs
+            fi
+          else
+            echo "Push to main: smoking all apps"
+            node scripts/smoke.mjs
+          fi
 
       - name: Upload screenshots
         if: always()
