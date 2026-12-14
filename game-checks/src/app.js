@@ -12,6 +12,7 @@ import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
 import { downloadDesktopShortcut, buildDesktopInstallCommand } from './shortcut.js';
 import { hardRefresh, checkLiveVersion } from './refresh.js';
+import { UPDATE_LINK, deckNeedsUpdate, deckSyncVersion, updateRoute } from './deck.js';
 
 applyVersionPills();
 
@@ -43,6 +44,8 @@ let game = null;
 let gameErr = '';
 let upload = null;
 let deckAsk = 0; // when "Update the Deck now" was last pressed (server ms)
+let localAsk = 0; // a press on this device that the database may not show (the Deck link)
+let askBaseline = null; // the Deck's last answer time when this device pressed: anything newer answers it
 let deckAnswer = null; // { at, msg, v }: the Deck's last answer
 let lastSv = null;
 let latest = null;
@@ -63,7 +66,7 @@ function applyTree(tree) {
     .filter(([, v]) => v && typeof v === 'object')
     .map(([id, v]) => ({ id, t: String(v.t || ''), s: SECTIONS.includes(v.s) ? v.s : 'once', a: Number(v.a) || 0, mine: true }))
     .sort((a, b) => a.a - b.a);
-  deckAsk = Number(t.cmd && t.cmd.update) || 0;
+  deckAsk = Math.max(Number(t.cmd && t.cmd.update) || 0, localAsk);
   deckAnswer = t.deck && typeof t.deck === 'object' ? { at: Number(t.deck.at) || 0, msg: String(t.deck.msg || ''), v: String(t.deck.v || '') } : null;
   const g = t.game;
   upload = g && typeof g === 'object' ? { up: Number(g.up) || 0, dv: String(g.dv || '') } : null;
@@ -146,7 +149,10 @@ function renderGame(now) {
   $('addonVer').textContent = `v${latest || $('addonVer').textContent.replace(/^v/, '')}${latest && onDeck === latest ? ' ✓' : ''}`;
   pill.title = `Latest Steam Deck addon published here: v${latest || '?'}. ${onDeck ? `Your Deck reports v${onDeck}.` : 'Your Deck hasn\'t reported a version yet.'} The JB minimap button in game shows the version installed.`;
   if (gameErr) warn.push(`Couldn't read the game data the Deck uploaded (${gameErr}).`);
-  if (latest && diag.addon && diag.addon !== latest) warn.push(`Addon ${latest} is published; the Deck has ${diag.addon}. It updates itself within a few hours of the Deck being on.`);
+  // The Deck is behind: say so at the top, with the update button, instead of only in the panel below.
+  const behind = deckNeedsUpdate({ latest, onDeck });
+  $('deckBanner').hidden = !behind;
+  if (behind) $('deckBannerText').textContent = `Addon ${latest} is out; your Deck has ${onDeck}. It updates itself within a few hours of being on, or update it now.`;
   if (diag.iface && diag.toc && Number(diag.iface) !== Number(diag.toc)) warn.push(`WoW is now on interface ${diag.iface}, but the addon was built for ${diag.toc}. Tick "Load out of date AddOns" in game, and ask Claude to update it.`);
   if (/^checklist off/.test(diag.features || '')) warn.push('Checklist recording is switched off in the JB minimap menu in game, so nothing new will tick from the game.');
   const errs = Object.keys(diag.errs || {}).length;
@@ -156,41 +162,83 @@ function renderGame(now) {
   $('diagText').textContent = diagnosticsText({ game, upload, latest, now });
 }
 
-// ---------- "Update the Deck now" ----------
+// ---------- "Update the Deck now" (the panel's button and the banner's) ----------
+// Pressed on the Deck itself, once its sync script handles warlocksixty:// links, the page opens
+// that link and the Deck updates at once. Anywhere else it asks through the family database and
+// the Deck's listener answers. Either way the Deck's answer arrives in /deck.
 let deckErr = '';
+let deckNote = '';
+const LINK_FALLBACK_MS = 20000;
+
 function renderDeck(now = Date.now()) {
-  const btn = $('updateNow');
-  const answered = deckAnswer && deckAsk && deckAnswer.at >= deckAsk;
+  const answered = !!(deckAnswer && deckAsk && (deckAnswer.at >= deckAsk || (askBaseline !== null && deckAnswer.at > askBaseline)));
   const waiting = deckAsk && !answered && now - deckAsk < 90000;
-  btn.disabled = !!waiting;
-  btn.textContent = waiting ? 'Asking the Deck…' : 'Update the Deck now';
   let msg = deckErr;
   if (!msg && answered) msg = `The Deck answered ${when(deckAnswer.at)}: ${deckAnswer.msg}`;
-  else if (!msg && waiting) msg = `Asked ${when(deckAsk)}. Waiting for the Deck…`;
+  else if (!msg && waiting) msg = `Asked ${when(deckAsk)}. Waiting for the Deck…${deckNote ? ` ${deckNote}` : ''}`;
   else if (!msg && deckAsk) {
-    const old = upload && Number(upload.dv) < 2;
+    const old = upload && deckSyncVersion(upload, deckAnswer) < 2;
     msg = `Asked ${when(deckAsk)}; no answer yet. The Deck picks it up as soon as it's on and online.${old ? ' Its sync script is older than this button: it updates itself within a few hours, or run the Konsole command below once.' : ''}`;
   }
-  $('deckMsg').textContent = msg;
-  $('deckMsg').hidden = !msg;
+  for (const [btnId, msgId, label] of [['updateNow', 'deckMsg', 'Update the Deck now'], ['deckBannerBtn', 'deckBannerMsg', 'Update the Deck']]) {
+    $(btnId).disabled = !!waiting;
+    $(btnId).textContent = waiting ? 'Asking the Deck…' : label;
+    $(msgId).textContent = msg;
+    $(msgId).hidden = !msg;
+  }
 }
 
-$('updateNow').addEventListener('click', async () => {
-  deckErr = '';
+async function askRemote() {
   try {
-    deckAsk = Date.now();
-    renderDeck();
     await store.requestUpdate();
   } catch (err) {
     deckAsk = 0;
+    localAsk = 0;
     deckErr = err.message === 'denied'
       ? "The family database doesn't allow this button yet: its rules need publishing again (see game-checks/README.md)."
       : "Couldn't reach the family database. Check your connection and try again.";
     renderDeck();
   }
+}
+
+// Open the Deck's link without leaving the page: a hidden frame, so the checklist stays open even
+// if the browser can't open it.
+function openDeckLink() {
+  const f = document.createElement('iframe');
+  f.hidden = true;
+  f.src = UPDATE_LINK;
+  document.body.appendChild(f);
+  setTimeout(() => f.remove(), 5000);
+}
+
+async function askDeckUpdate() {
+  deckErr = '';
+  deckNote = '';
+  askBaseline = deckAnswer ? deckAnswer.at : 0;
+  deckAsk = Date.now();
+  const route = demo ? 'remote' : updateRoute({ ua: navigator.userAgent, syncVersion: deckSyncVersion(upload, deckAnswer) });
+  if (route === 'link') {
+    localAsk = deckAsk;
+    deckNote = 'Updating on this Deck. If the browser asks, allow it to open the Warlock Sixty link.';
+    renderDeck();
+    openDeckLink();
+    // No answer from the link (blocked, or not handled yet): ask through the family database too.
+    // The Deck runs one update at a time, so both arriving is harmless.
+    setTimeout(() => {
+      const answered = deckAnswer && deckAnswer.at > askBaseline;
+      if (!answered && deckAsk === localAsk) { deckNote = 'Asking through the family database as well.'; renderDeck(); askRemote(); }
+    }, LINK_FALLBACK_MS);
+  } else {
+    localAsk = 0;
+    renderDeck();
+    await askRemote();
+  }
   // Show "no answer yet" once the wait is over, even if nothing else changes.
   setTimeout(() => renderDeck(), 91000);
-});
+}
+
+$('updateNow').addEventListener('click', askDeckUpdate);
+$('deckBannerBtn').addEventListener('click', askDeckUpdate);
 
 function tick() {
   const now = Date.now();

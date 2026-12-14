@@ -140,7 +140,7 @@ export function createDemoStore(seed) {
     // The preview's "Deck" answers after a moment, as a real one would.
     requestUpdate: () => {
       const at = Date.now();
-      setTimeout(() => write('/deck', { at: Date.now(), msg: 'Already up to date: addon (preview).', v: '2' }), 1200);
+      setTimeout(() => write('/deck', { at: Date.now(), msg: 'Already up to date: addon (preview).', v: '3' }), 1200);
       return write('/cmd', { update: at });
     },
     watch(onTree, onStatus = () => {}) {

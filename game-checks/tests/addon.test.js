@@ -270,11 +270,52 @@ test('"Update the Deck now": the Deck acts on a new request once, not on an old 
     assert.equal(code, 0);
     assert.equal(readFileSync(join(d.conf, 'cmd-seen'), 'utf8'), '200');
     const answer = JSON.parse(readFileSync(join(d.dir, 'srv/put-deck.json'), 'utf8'));
-    assert.deepEqual(answer, { at: { '.sv': 'timestamp' }, msg: 'Already up to date: addon 9.9.9.', v: '2' });
+    assert.deepEqual(answer, { at: { '.sv': 'timestamp' }, msg: 'Already up to date: addon 9.9.9.', v: '3' });
     const asked = readFileSync(join(d.conf, 'sync.log'), 'utf8').match(/asked for from the checklist page/g) || [];
     assert.equal(asked.length, 1, 'one press, one update');
   } finally {
     server.close();
+    rmSync(d.dir, { recursive: true, force: true });
+  }
+});
+
+test('"Update the Deck now" on the Deck itself: the warlocksixty:// link is registered and runs the update', (t) => {
+  if (!hasDeckShell()) { t.skip('POSIX bash + python3 required'); return; }
+  const d = fakeDeck();
+  try {
+    // A stand-in xdg-mime that remembers the default handler and logs every call.
+    writeFileSync(join(d.dir, 'bin/xdg-mime'), `#!/bin/bash
+echo "$*" >> "${d.dir}/xdg-mime.log"
+if [ "$1" = query ]; then cat "${d.dir}/xdg-default" 2>/dev/null; exit 0; fi
+if [ "$1" = default ]; then echo "$2" > "${d.dir}/xdg-default"; fi
+`);
+    chmodSync(join(d.dir, 'bin/xdg-mime'), 0o755);
+    writeFileSync(join(d.dir, 'srv/version.json'), JSON.stringify({ addon: '9.9.9', files: [] }));
+
+    const r = d.run('open-link', 'warlocksixty://update');
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    const desktop = readFileSync(join(d.env.HOME, '.local/share/applications/warlocksixty-update.desktop'), 'utf8');
+    assert.match(desktop, /^Exec=.*\/\.config\/warlocksixty\/sync\.sh open-link %u$/m, 'the link runs this script');
+    assert.match(desktop, /^MimeType=x-scheme-handler\/warlocksixty;$/m);
+    assert.match(desktop, /^NoDisplay=true$/m, 'hidden from the app menu');
+    assert.equal(readFileSync(join(d.dir, 'xdg-default'), 'utf8').trim(), 'warlocksixty-update.desktop', 'and made the default for the link');
+    const answer = JSON.parse(readFileSync(join(d.dir, 'srv/put-deck.json'), 'utf8'));
+    assert.deepEqual(answer, { at: { '.sv': 'timestamp' }, msg: 'Already up to date: addon 9.9.9.', v: '3' }, 'the page gets the answer');
+    assert.match(readFileSync(join(d.conf, 'sync.log'), 'utf8'), /asked for from the checklist page \(on the Deck\)/);
+
+    // Registered once: a second run doesn't set the default again.
+    const calls = readFileSync(join(d.dir, 'xdg-mime.log'), 'utf8').split('\n').filter((l) => l.startsWith('default')).length;
+    rmSync(join(d.dir, 'srv/put-deck.json'));
+    assert.equal(d.run('open-link', 'warlocksixty://update/').status, 0, 'a trailing slash is fine');
+    assert.equal(readFileSync(join(d.dir, 'xdg-mime.log'), 'utf8').split('\n').filter((l) => l.startsWith('default')).length, calls);
+
+    // Any other link does nothing.
+    rmSync(join(d.dir, 'srv/put-deck.json'));
+    for (const bad of ['https://example.com', 'warlocksixty://update?x=1', 'warlocksixty://other', '']) {
+      assert.equal(d.run('open-link', bad).status, 2, `"${bad}" is refused`);
+    }
+    assert.throws(() => readFileSync(join(d.dir, 'srv/put-deck.json')), 'and no update ran');
+  } finally {
     rmSync(d.dir, { recursive: true, force: true });
   }
 });
