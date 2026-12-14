@@ -6,7 +6,7 @@ import { applyVersionPills, REPO_VERSION } from '../../shared/version.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { createPullTracker } from '../../shared/pull-refresh-core.js';
 import { SECS, GROUPS, ITEMS, DEFAULT_DONE } from './items.js';
-import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, deckVersionState } from './model.js';
+import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, deckVersionState, moonclothState, formatCopper } from './model.js';
 import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, cleanCustom, parseAhList, SECTIONS } from './sync.js';
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
@@ -89,8 +89,27 @@ function applyTree(tree) {
 
 // A tick made on any device or in the in-game window: the newest one counts.
 const recFor = (id) => pickRec(checks[id], game && game.checks && game.checks[id], DEFAULT_DONE[id]);
-const allItems = () => ITEMS.concat(custom);
-const done = (i, now) => isDone(i, recFor(i.id), game && game.ev, now);
+const profitItems = () => ((game && game.profits) || []).map((p) => ({
+  id: p.id,
+  s: 'daily',
+  t: `Craft: ${p.name} (+${formatCopper(p.profit)})`,
+  n: `${p.prof} · Sell ${formatCopper(p.sell)} · Mats ${formatCopper(p.cost)} (from latest Auctionator scan)`,
+  ah: p.ah,
+  w: p.mats.length ? p.mats : p.ah,
+}));
+const allItems = () => ITEMS.concat(profitItems(), custom);
+const done = (i, now) => {
+  if (i.id === 'mooncloth' && game && game.mooncloth && game.mooncloth.known) {
+    const mc = moonclothState(game.mooncloth, now);
+    if (mc.status === 'on-cd') {
+      const rec = recFor(i.id);
+      if (rec && rec.d === false && (rec.a || 0) > (game.mooncloth.checkedAt || 0) * 1000) return false;
+      return true;
+    }
+    return false;
+  }
+  return isDone(i, recFor(i.id), game && game.ev, now);
+};
 
 // ---------- rendering ----------
 function row(i, now) {
@@ -98,7 +117,11 @@ function row(i, now) {
   const id = esc(i.id);
   const ev = game && game.ev;
   const from = since(i, now);
-  const tags = (i.ah && i.ah.length ? '<span class="tag ah">AH list</span>' : '') + (i.v ? '<span class="tag v">verify</span>' : '') + (i.h ? '<span class="tag h">habit</span>' : '') + (autoAt(i, ev, now) ? '<span class="tag g">from game</span>' : '');
+  const mc = i.id === 'mooncloth' && game && game.mooncloth ? moonclothState(game.mooncloth, now) : null;
+  const mcTag = mc && mc.status === 'soon' ? `<span class="tag v">${esc(mc.label)}</span>`
+    : mc && mc.status === 'ready' ? '<span class="tag g">ready</span>'
+    : mc && mc.status === 'on-cd' ? `<span class="tag h">${esc(mc.label)}</span>` : '';
+  const tags = (i.ah && i.ah.length ? '<span class="tag ah">AH list</span>' : '') + (i.v ? '<span class="tag v">verify</span>' : '') + (i.h ? '<span class="tag h">habit</span>' : '') + (autoAt(i, ev, now) ? '<span class="tag g">from game</span>' : '') + mcTag;
   const sub = i.w && i.w.length ? i.w : (i.ah && i.ah.length ? i.ah : null);
   const list = sub ? `<span class="wl">${sub.map((x, k) => `<span${i.ev && evAt(ev, i.ev[k], from) ? ' class="got"' : ''}>${esc(x)}</span>`).join('')}</span>` : '';
   const del = i.mine ? `<button type="button" class="del" data-del="${id}" aria-label="Delete ${esc(i.t)}">×</button>` : '<span></span>';
