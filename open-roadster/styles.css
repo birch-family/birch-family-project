@@ -60,7 +60,9 @@ html, body {
   gap: 8px;
   padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left));
   pointer-events: none;
-  z-index: 5;
+  /* Above the menus (.overlay, z-index 10) so "‹ Hub", camera, sound and full screen can be
+     tapped on the title and pause screens too, as the controller already allows. */
+  z-index: 11;
 }
 
 .hud > * { pointer-events: auto; }
@@ -315,7 +317,8 @@ body:not(.playing) .score { visibility: hidden; }
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  /* the top padding keeps the panel clear of the HUD row (8px + 40px chip + 8px) drawn above it */
+  padding: calc(max(8px, env(safe-area-inset-top)) + 56px) 12px max(12px, env(safe-area-inset-bottom));
   background: rgba(10, 12, 18, 0.35);
   z-index: 10;
   overflow-y: auto;
