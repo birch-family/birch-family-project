@@ -15,7 +15,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css?v=0.5.0">
+  <link rel="stylesheet" href="style.css?v=0.6.0">
 </head>
 <body>
 <header class="band top">
@@ -23,7 +23,7 @@
     <div class="bar-row">
       <a class="back" href="../index.html">&larr; Family Hub</a>
       <span class="pills">
-        <span class="version-pill" title="Birch Family Hub version, shared by every app in the hub"><span class="vp-l">Hub</span> <span data-repo-version>v0.5.0</span></span>
+        <span class="version-pill" title="Birch Family Hub version, shared by every app in the hub"><span class="vp-l">Hub</span> <span data-repo-version>v0.6.0</span></span>
         <span class="version-pill" id="addonPill" title="Latest Steam Deck addon published here. The JB minimap button in game should show the same number."><span class="vp-l">Deck addon</span> <span id="addonVer" data-addon-version>v1.4.0</span></span>
       </span>
     </div>
@@ -102,6 +102,32 @@
         <li>Right-click <code>Game Checks.desktop</code> and pick <b>Add to Steam</b> (or in Steam: <b>Games → Add a Non-Steam Game → Browse</b>).</li>
         <li>In <b>Gaming Mode</b>, open <b>Game Checks → Controller icon</b> and make sure the layout is <b>Gamepad with Mouse Trackpad</b> (not Web Browser), then launch it. Press the <b>STEAM</b> button → <b>Exit Game</b> to close (in Desktop Mode, press <code>Alt+F4</code>).</li>
       </ol>
+      <details class="setup" id="steamArt">
+        <summary>Steam launcher artwork (Tall, Wide, Hero &amp; Logo)</summary>
+        <p class="hint">Birch gold <b>B</b> crest + Warlock Sixty art sized for Steam Big Picture and Gaming Mode. In Desktop Mode Steam: right-click <b>Game Checks</b> → <b>Manage → Set custom artwork</b> (Tall in Library grid, Wide in Recent Games), or open its page and right-click the top banner for <b>Set Custom Background</b> (Hero) and <b>Set Custom Logo</b>.</p>
+        <div class="art-grid">
+          <figure class="art-card">
+            <div class="art-frame art-tall"><img src="art/steam-tall.jpg" alt="Game Checks tall Steam library cover (600x900)" width="600" height="900" loading="lazy" decoding="async"></div>
+            <figcaption><b>Tall cover</b> <span>600 × 900 · Library grid</span></figcaption>
+            <a class="btn-link" href="art/steam-tall.jpg" download="game-checks-tall-600x900.jpg">Download Tall</a>
+          </figure>
+          <figure class="art-card">
+            <div class="art-frame art-wide"><img src="art/steam-wide.jpg" alt="Game Checks wide Steam capsule banner (920x430)" width="920" height="430" loading="lazy" decoding="async"></div>
+            <figcaption><b>Wide capsule</b> <span>920 × 430 · Recent / landscape</span></figcaption>
+            <a class="btn-link" href="art/steam-wide.jpg" download="game-checks-wide-920x430.jpg">Download Wide</a>
+          </figure>
+          <figure class="art-card">
+            <div class="art-frame art-hero"><img src="art/steam-hero.jpg" alt="Game Checks Steam hero background banner (1920x620)" width="1920" height="620" loading="lazy" decoding="async"></div>
+            <figcaption><b>Hero background</b> <span>1920 × 620 · Game page banner</span></figcaption>
+            <a class="btn-link" href="art/steam-hero.jpg" download="game-checks-hero-1920x620.jpg">Download Hero</a>
+          </figure>
+          <figure class="art-card">
+            <div class="art-frame art-logo"><img src="art/steam-logo.png" alt="Game Checks transparent Steam logo (1280x340)" width="1280" height="340" loading="lazy" decoding="async"></div>
+            <figcaption><b>Logo overlay</b> <span>1280 × 340 · Transparent PNG</span></figcaption>
+            <a class="btn-link" href="art/steam-logo.png" download="game-checks-logo.png">Download Logo</a>
+          </figure>
+        </div>
+      </details>
       <details class="setup">
         <summary>Or save straight to Desktop with the app icon (Konsole)</summary>
         <p>In Desktop Mode, open Konsole and paste this to write directly to <code>~/Desktop</code> with the Warlock Sixty icon:</p>
@@ -124,6 +150,6 @@
   </div>
 </main>
 
-<script type="module" src="src/app.js?v=0.5.0"></script>
+<script type="module" src="src/app.js?v=0.6.0"></script>
 </body>
 </html>

@@ -98,6 +98,15 @@ body.hide li.done { display: none; }
 .steps { margin: 12px 0 0; padding-left: 22px; color: var(--mute); font-size: 15px; display: grid; gap: 6px; }
 .steps li { display: list-item; border: 0; padding: 0; }
 .steps b { color: var(--ink); }
+.art-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 14px; margin-top: 12px; }
+.art-card { margin: 0; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; gap: 8px; }
+.art-frame { border-radius: 8px; overflow: hidden; background: #120c1c; display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 10; }
+.art-frame img { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; }
+.art-frame.art-logo { padding: 10px; }
+.art-card figcaption { display: flex; flex-direction: column; gap: 2px; font-size: 14px; color: var(--mute); }
+.art-card figcaption b { color: var(--ink); font-size: 15px; }
+.btn-link { margin-top: auto; min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); text-decoration: none; font-weight: 600; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; }
+.btn-link:hover { border-color: var(--lav); color: var(--lav); }
 pre { overflow-x: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
 code { overflow-wrap: anywhere; }
 .foot { margin-top: 20px; }
