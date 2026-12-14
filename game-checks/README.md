@@ -190,8 +190,9 @@ under **My tasks**.
   (applied straight to main hand), **Food (Well Fed)**, and a color-coded **Raid group buffs**
   summary (`X/6`, green/yellow/red; hover to see which raid buffs—including variants like Arcane
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing).
-  Consumables show bag counts, active buffs show radial cooldown sweeps + remaining duration, and
-  missing or <5m buffs pulse gold. Right-drag to reposition.
+  Consumables show bag counts (total charges across bottles for Wizard Oil), active buffs show
+  radial cooldown sweeps + remaining duration, and missing or <5m buffs pulse gold (Flask & Elixir
+  glow only while in a raid group). Right-drag to reposition.
 - Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 revive` (a test run), `/w60 ah`
   (the Auctionator lists of every unfinished item that has one), `/w60 buffs` (toggle the raid buffs
   bar).
