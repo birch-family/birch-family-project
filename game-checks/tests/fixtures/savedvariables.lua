@@ -52,6 +52,13 @@ WarlockSixtyDB = {
 			},
 			["ahPending"] = {
 			},
+			["ahSeenMail"] = {
+				["sel:Runecloth Bag:Buyer:95000:1:5990986:1"] = 1797300241,
+				["sel:Thorium Grenade:Buyer:192000:1:5990998:1"] = 1797300241,
+			},
+			["ahSeenSold"] = {
+				["77701"] = 1797300241,
+			},
 			["class"] = "WARLOCK",
 			["ev"] = {
 				["dungeon"] = 1797300121,
@@ -78,9 +85,9 @@ WarlockSixtyDB = {
 				},
 			},
 			["mooncloth"] = {
-				["checkedAt"] = 1797300239,
+				["checkedAt"] = 1797300249,
 				["known"] = true,
-				["readyAt"] = 1797309239,
+				["readyAt"] = 1797309249,
 			},
 			["profits"] = {
 				[1] = {
@@ -142,7 +149,7 @@ WarlockSixtyDB = {
 					["yield"] = 3,
 				},
 			},
-			["profitsAt"] = 1797300231,
+			["profitsAt"] = 1797300241,
 			["profs"] = {
 				[1] = {
 					["max"] = 300,
@@ -159,13 +166,13 @@ WarlockSixtyDB = {
 				["barrow"] = {
 					["locked"] = true,
 					["progress"] = 2,
-					["resetAt"] = 1797700239,
+					["resetAt"] = 1797700249,
 					["total"] = 5,
 				},
 				["onyraid"] = {
 					["locked"] = true,
 					["progress"] = 1,
-					["resetAt"] = 1797700239,
+					["resetAt"] = 1797700249,
 					["total"] = 1,
 				},
 			},
@@ -213,7 +220,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.8.0",
+		["addon"] = "1.8.1",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -227,15 +234,17 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.8.0",
+		["errsFor"] = "1.8.1",
 		["features"] = "checklist on, revive on (2 picks)",
-		["fullScan"] = "ran via DBUpdate (REPLICATE_ITEM_LIST_UPDATE)",
+		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",
 		["iface"] = 16001,
+		["owned"] = "C_AuctionHouse: 4 active, 1 sold",
 		["profUI"] = "ProfessionsFrame: Thorium Grenade (2 mats, anchor=region)",
 		["profit"] = "T=1 E=2 sell=3 excl=0 stale=0 matMiss=0 prof=3 top=3 checked=0",
 		["spellbook"] = "GetSpellTabInfo: 2 spells",
 		["toc"] = 16001,
+		["undercut"] = "checked=3 undercut=2 src=scan",
 	},
 	["knownWeekly"] = {
 		[95001] = "indemand",

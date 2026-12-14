@@ -35,11 +35,11 @@ export function demoSavedVariables(now = Date.now()) {
       'profit-14156': { d: true, a: now - 30 * 6e4 },
     },
     diag: {
-      addon: '1.8.0',
+      addon: '1.8.1',
       toc: 16001,
       iface: 16001,
       build: '1.60.1.71346',
-      errsFor: '1.8.0',
+      errsFor: '1.8.1',
       errs: {},
       features: 'checklist on, revive on (2 picks)',
       fullScan: 'ran via DBUpdate (REPLICATE_ITEM_LIST_UPDATE)',

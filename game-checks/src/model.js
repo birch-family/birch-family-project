@@ -396,6 +396,8 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     `Spellbook reader: ${d.spellbook || 'not opened yet'}`,
     `Craft profits: ${d.profit || 'not scanned yet'}`,
     `Full scan gate: ${d.fullScan || 'waiting for full scan'}`,
+    `Owned auctions: ${d.owned || 'not read yet'}`,
+    `Undercut check: ${d.undercut || 'not checked yet'}`,
     `Profession UI: ${d.profUI || 'not opened yet'}`,
     `Deck sync script: ${(upload && upload.dv) || '?'}`,
     `Ticks made in game: ${Object.keys((game && game.checks) || {}).length}`,
