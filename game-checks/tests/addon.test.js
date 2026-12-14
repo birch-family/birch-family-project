@@ -234,6 +234,7 @@ test('the Deck writes the page’s ticks into the saved file for the next login,
     const boardLua = readFileSync(boardLuaPath, 'utf8');
     assert.match(boardLua, /ns\.boardLoaded = true/, 'Board.lua is written immediately even while WoW is running');
     assert.match(boardLua, /Plaguelands writs \(2\)/, 'custom AH tasks are written to Board.lua while WoW is running');
+    const lua = luaCmd();
     if (lua) {
       const rb = spawnSync(lua, ['-e', `local ns = {}; assert(loadfile(${JSON.stringify(boardLuaPath)}))("x", ns); print(ns.board.custom.m0ah00001.t, ns.board.checks.bg.d)`], { encoding: 'utf8' });
       assert.equal(rb.status, 0, rb.stderr);
@@ -260,7 +261,6 @@ test('the Deck writes the page’s ticks into the saved file for the next login,
     const mtime = statSync(d.sv).mtimeMs;
     d.run('board');
     assert.equal(statSync(d.sv).mtimeMs, mtime, 'no change, no write (so the file watcher can\'t loop)');
-    const lua = luaCmd();
     if (lua) {
       const r = spawnSync(lua, ['-e', `dofile(${JSON.stringify(d.sv)}); print(WarlockSixtyBoard.custom.m0abc1234.t, WarlockSixtyDB.v)`], { encoding: 'utf8' });
       assert.equal(r.stdout.trim(), 'Farm "Major" – ×5 \\o/\t1', 'WoW (Lua) reads it back exactly');
