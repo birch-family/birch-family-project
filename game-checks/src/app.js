@@ -9,6 +9,7 @@ import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSav
 import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, SECTIONS } from './sync.js';
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
+import { downloadDesktopShortcut, buildDesktopInstallCommand } from './shortcut.js';
 
 applyVersionPills();
 
@@ -303,6 +304,15 @@ $('cmd').textContent = UPDATE;
 $('copyCmd').addEventListener('click', (e) => copy(UPDATE, e.currentTarget));
 $('installCmd').textContent = INSTALL;
 $('copyInstall').addEventListener('click', (e) => copy(INSTALL, e.currentTarget));
+const SHORTCUT_CMD = buildDesktopInstallCommand({ url: location.href });
+$('shortcutCmd').textContent = SHORTCUT_CMD;
+$('copyShortcutCmd').addEventListener('click', (e) => copy(SHORTCUT_CMD, e.currentTarget));
+$('saveShortcut').addEventListener('click', () => {
+  const { filename } = downloadDesktopShortcut({ url: location.href });
+  const msg = $('shortcutMsg');
+  msg.textContent = `Downloaded ${filename}. Move it to your Desktop if needed, right-click it, and pick Add to Steam.`;
+  msg.hidden = false;
+});
 $('copyDiag').addEventListener('click', (e) => copy($('diagText').textContent, e.currentTarget));
 
 $('leave').addEventListener('click', () => {

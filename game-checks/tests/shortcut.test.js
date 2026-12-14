@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  SITE_URL,
+  SHORTCUT_FILENAME,
+  resolvePageUrl,
+  buildDesktopEntry,
+  buildDesktopInstallCommand,
+} from '../src/shortcut.js';
+
+const app = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+test('resolvePageUrl strips ?demo and #hash, keeps live https URLs, and falls back from localhost/file', () => {
+  assert.equal(resolvePageUrl('https://birch-family.github.io/birch-family-project/game-checks/?demo#daily'), SITE_URL);
+  assert.equal(resolvePageUrl('https://birch-family.github.io/birch-family-project/game-checks/index.html'), SITE_URL);
+  assert.equal(resolvePageUrl('https://birch-family.github.io/birch-family-project/game-checks'), SITE_URL);
+  assert.equal(resolvePageUrl('http://127.0.0.1:8080/game-checks/'), SITE_URL);
+  assert.equal(resolvePageUrl('file:///home/deck/game-checks/index.html'), SITE_URL);
+  assert.equal(resolvePageUrl(''), SITE_URL);
+  assert.equal(resolvePageUrl('not a url'), SITE_URL);
+});
+
+test('buildDesktopEntry writes a Steam-friendly Type=Application .desktop file for Flatpak Firefox kiosk mode', () => {
+  const text = buildDesktopEntry({ url: 'https://birch-family.github.io/birch-family-project/game-checks/?demo' });
+  assert.ok(!text.includes('\r\n'), 'uses Unix LF line endings');
+  assert.ok(text.endsWith('\n'), 'ends with a trailing newline');
+  assert.match(text, /^\[Desktop Entry\]\n/);
+  assert.match(text, /^Type=Application$/m);
+  assert.doesNotMatch(text, /^Type=Link$/m);
+  assert.doesNotMatch(text, /^URL=/m);
+  assert.match(text, /^Name=Game Checks$/m);
+  assert.match(text, /^Terminal=false$/m);
+  assert.match(text, /^Icon=org\.mozilla\.firefox$/m);
+
+  const exec = /^Exec=(.+)$/m.exec(text)?.[1];
+  assert.ok(exec, 'has an Exec= line');
+  assert.ok(!/["']/.test(exec), 'Exec= has no quotes that Steam can mangle on import');
+  assert.equal(
+    exec,
+    `/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/flatpak run org.mozilla.firefox --kiosk ${SITE_URL}`,
+  );
+});
+
+test('buildDesktopEntry strips newlines and control characters from fields', () => {
+  const text = buildDesktopEntry({ name: 'Game Checks\nExec=evil', comment: 'Line1\r\nLine2', icon: 'my-icon\nBad=1' });
+  assert.equal(text.match(/^Exec=/gm).length, 1, 'cannot inject a second Exec= line');
+  assert.match(text, /^Name=Game Checks Exec=evil$/m);
+  assert.match(text, /^Comment=Line1 Line2$/m);
+  assert.match(text, /^Icon=my-icon Bad=1$/m);
+});
+
+test('buildDesktopInstallCommand writes to ~/Desktop, downloads the app icon, and chmods +x', () => {
+  const cmd = buildDesktopInstallCommand();
+  assert.ok(!cmd.includes('\n'), 'single-line command safe to paste into Konsole');
+  assert.ok(cmd.includes(`"$HOME/Desktop/${SHORTCUT_FILENAME}"`), 'targets ~/Desktop/Game Checks.desktop');
+  assert.ok(cmd.includes(`${SITE_URL}icon-192.png`), 'fetches the app icon');
+  assert.ok(cmd.includes(`chmod +x "$HOME/Desktop/${SHORTCUT_FILENAME}"`), 'marks the desktop entry executable');
+  assert.ok(cmd.includes('org.mozilla.firefox --kiosk'), 'launches Firefox in kiosk mode');
+});
+
+test('the checklist page includes the Gaming Mode shortcut button and copyable Desktop command', () => {
+  const html = readFileSync(join(app, 'index.html'), 'utf8');
+  assert.ok(html.includes('id="saveShortcut"'), 'index.html has the Save SteamOS shortcut button');
+  assert.ok(html.includes('id="copyShortcutCmd"'), 'index.html has the Copy Desktop command button');
+});
