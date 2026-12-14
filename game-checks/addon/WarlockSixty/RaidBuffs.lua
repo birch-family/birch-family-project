@@ -7,7 +7,8 @@
 --   5. Major Spellstone            (bag count, click to apply or create, countdown + glow)
 --   6. Wizard Oil                  (bag count, click to apply to main hand, countdown + glow)
 --   7. Food (Well Fed)             (bag count, click to eat, countdown + glow)
---   8. Raid group buffs (X/Y)      (green/yellow/red summary; hover to see which buffs are missing)
+--   8. Soulstone                   (tracks cast/target + 30m cooldown; click to use or create)
+--   9. Raid group buffs (X/Y)      (green/yellow/red summary; hover to see which buffs are missing)
 --
 -- Clickable boxes use Blizzard's SecureActionButtonTemplate so clicking never taints the UI.
 -- Secure macro attributes only update out of combat; timers, counts and glows update anytime.
@@ -27,6 +28,7 @@ local SLOTS = {
     id = "flask", label = "Flask of Supreme Power", kind = "item",
     items = { { 13512, "Flask of Supreme Power" }, { "Flask of Natural Aggression" } },
     auras = { "supreme power", "natural aggression" },
+    spellIDs = { 17628 },
     raidOnlyGlow = true,
     icon = "Interface\\Icons\\INV_Potion_41",
   },
@@ -34,19 +36,22 @@ local SLOTS = {
     id = "elixir", label = "Elixir of Shadow Power", kind = "item",
     items = { { 9264, "Elixir of Shadow Power" } },
     auras = { "shadow power" },
+    spellIDs = { 11474 },
     raidOnlyGlow = true,
     icon = "Interface\\Icons\\INV_Potion_46",
   },
   {
     id = "sacrifice", label = "Demonic Sacrifice", kind = "spell",
     spell = "Demonic Sacrifice", spellID = 18788,
-    auras = { "touch of shadow", "burning wish", "fel stamina", "fel energy", "demonic sacrifice" },
+    auras = { "touch of shadow", "burning wish", "fel stamina", "fel energy", "demonic sacrifice", "sacrifice", "demonic pact" },
+    spellIDs = { 18791, 18789, 18790, 18792, 18788 },
     icon = "Interface\\Icons\\Spell_Shadow_PsychicScream",
   },
   {
     id = "armor", label = "Demon Armor", kind = "spell",
     spell = "Demon Armor", spellID = 11735,
     auras = { "demon armor", "demon skin", "fel armor" },
+    spellIDs = { 11735, 11734, 11733, 706, 696, 687 },
     icon = "Interface\\Icons\\Spell_Shadow_RagingScream",
   },
   {
@@ -73,22 +78,31 @@ local SLOTS = {
   },
   {
     id = "food", label = "Food (Well Fed)", kind = "item",
-    items = {
-      { "Baked Salmon" },
-      { "Lobster Stew" },
-      { "Runn Tum Tuber Surprise" },
-      { "Nightfin Soup" },
-      { "Sagefish Delight" },
-      { "Smoked Sagefish" },
-      { "Dirge's Kickin' Chimaerok Chops" },
-      { "Tender Wolf Steak" },
-      { "Grilled Squid" },
-    },
+    items = { { 6887, "Spotted Yellowtail" } },
     auras = { "well fed", "runn tum tuber", "mana regeneration", "increased intellect", "increased spell" },
     fixedIcon = true,
     icon = "Interface\\Icons\\Spell_Misc_Food",
   },
+  {
+    id = "soulstone", label = "Soulstone", kind = "soulstone",
+    items = {
+      { 16896, "Major Soulstone" },
+      { 16895, "Greater Soulstone" },
+      { 16893, "Soulstone" },
+      { 16892, "Lesser Soulstone" },
+      { 5232,  "Minor Soulstone" },
+    },
+    fallbackSpell = "Create Soulstone",
+    fixedIcon = true,
+    noLowGlow = true,
+    icon = "Interface\\Icons\\Spell_Shadow_SoulGem",
+  },
 }
+
+local SOULSTONE_SPELLS = {
+  [20765] = true, [20764] = true, [20763] = true, [20762] = true, [20707] = true,
+}
+local SOULSTONE_CD = 1800 -- 30-minute Soulstone cooldown
 
 -- Universal Horde / Forever caster raid buffs, matching single-target, group-wide and variant names.
 local RAID_BUFFS = {
@@ -157,39 +171,135 @@ local function spellIcon(id, name)
   end
 end
 
--- Read all helpful player auras into an array of { name, lower, icon, dur, exp }.
-local function readPlayerAuras()
-  local out = {}
-  if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
-    for i = 1, 40 do
-      local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
-      if not ok or not a or not a.name then break end
-      out[#out + 1] = {
-        name = a.name, lower = a.name:lower(), icon = a.icon,
-        dur = tonumber(a.duration) or 0, exp = tonumber(a.expirationTime) or 0,
-      }
-    end
-  elseif UnitBuff then
-    for i = 1, 40 do
-      local ok, name, icon, _, _, dur, exp = pcall(UnitBuff, "player", i)
-      if not ok or not name then break end
-      out[#out + 1] = {
-        name = name, lower = name:lower(), icon = icon,
-        dur = tonumber(dur) or 0, exp = tonumber(exp) or 0,
-      }
-    end
-  end
-  return out
+local function isSecret(v)
+  return issecretvalue ~= nil and issecretvalue(v) and true or false
 end
 
-local function findAura(auras, patterns)
-  if not patterns then return nil end
-  for _, a in ipairs(auras) do
-    for _, pat in ipairs(patterns) do
-      if a.lower:find(pat, 1, true) then return a end
+local function safeStr(v)
+  if v == nil or isSecret(v) or type(v) ~= "string" then return nil end
+  local ok, low = pcall(string.lower, v)
+  return ok and v or nil, ok and low or nil
+end
+
+local function safeNum(v)
+  if v == nil or isSecret(v) then return 0 end
+  local ok, n = pcall(tonumber, v)
+  return (ok and type(n) == "number") and n or 0
+end
+
+local function itemCooldown(id)
+  local get = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+  if not get then return 0, 0 end
+  local ok, start, dur = pcall(get, id)
+  if not ok then return 0, 0 end
+  return safeNum(start), safeNum(dur)
+end
+
+-- Read all helpful auras on a unit into { name, lower, icon, dur, exp, spellId }, plus whether any
+-- aura had a restricted/secret value in combat (so we never drop buffs on a partial combat scan).
+local function readUnitAuras(unit)
+  local out, hadSecret = {}, false
+  if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+    for i = 1, 60 do
+      local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
+      if not ok then hadSecret = true; break end
+      if not a then break end
+      local name, lower = safeStr(a.name)
+      if name then
+        out[#out + 1] = {
+          name = name, lower = lower,
+          icon = (not isSecret(a.icon)) and a.icon or nil,
+          dur = safeNum(a.duration),
+          exp = safeNum(a.expirationTime),
+          spellId = safeNum(a.spellId),
+        }
+      else
+        hadSecret = true
+      end
+    end
+  elseif UnitBuff then
+    for i = 1, 60 do
+      local ok, rawName, rawIcon, _, _, rawDur, rawExp, _, _, _, rawSpellId = pcall(UnitBuff, unit, i)
+      if not ok then hadSecret = true; break end
+      if rawName == nil then break end
+      local name, lower = safeStr(rawName)
+      if name then
+        out[#out + 1] = {
+          name = name, lower = lower,
+          icon = (not isSecret(rawIcon)) and rawIcon or nil,
+          dur = safeNum(rawDur),
+          exp = safeNum(rawExp),
+          spellId = safeNum(rawSpellId),
+        }
+      else
+        hadSecret = true
+      end
+    end
+  end
+  return out, hadSecret
+end
+
+local function readPlayerAuras()
+  return readUnitAuras("player")
+end
+
+local function findAura(auras, patterns, spellIDs)
+  if spellIDs then
+    for _, a in ipairs(auras) do
+      if a.spellId and a.spellId > 0 then
+        for _, sid in ipairs(spellIDs) do
+          if a.spellId == sid then return a end
+        end
+      end
+    end
+  end
+  if patterns then
+    for _, a in ipairs(auras) do
+      for _, pat in ipairs(patterns) do
+        if a.lower:find(pat, 1, true) then return a end
+      end
+    end
+  end
+  -- Direct spell-ID fallback (works even if an earlier combat aura was restricted).
+  if spellIDs and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
+    for _, sid in ipairs(spellIDs) do
+      local ok, a = pcall(C_UnitAuras.GetPlayerAuraBySpellID, sid)
+      if ok and a then
+        local name, lower = safeStr(a.name)
+        return {
+          name = name or "", lower = lower or "",
+          icon = (not isSecret(a.icon)) and a.icon or nil,
+          dur = safeNum(a.duration),
+          exp = safeNum(a.expirationTime),
+          spellId = sid,
+        }
+      end
     end
   end
   return nil
+end
+
+-- Find anyone in the player's party/raid (or self) who currently has Soulstone Resurrection.
+local function findSoulstoneHolder()
+  local units = { "player" }
+  local n = (GetNumGroupMembers and GetNumGroupMembers()) or 0
+  if inRaid() then
+    for i = 1, math.min(n, 40) do units[#units + 1] = "raid" .. i end
+  elseif n > 1 then
+    for i = 1, math.min(n - 1, 4) do units[#units + 1] = "party" .. i end
+  end
+  for _, u in ipairs(units) do
+    if not UnitExists or UnitExists(u) then
+      local uAuras = readUnitAuras(u)
+      for _, a in ipairs(uAuras) do
+        if a.lower:find("soulstone resurrection", 1, true) then
+          local who = (UnitName and UnitName(u)) or u
+          return who, a.exp, a.dur
+        end
+      end
+    end
+  end
+  return nil, 0, 0
 end
 
 -- Hidden scanning tooltip to inspect main-hand weapon imbue text when needed (e.g. Wizard Oil vs Spellstone).
@@ -277,7 +387,7 @@ local function updateTimers(now)
     local st = state[slot.id]
     if b and st then
       local rem = (st.active and st.exp and st.exp > 0) and (st.exp - now) or 0
-      local low = not st.active or (st.exp and st.exp > 0 and rem <= LOW_SECS)
+      local low = not st.active or (not slot.noLowGlow and st.exp and st.exp > 0 and rem <= LOW_SECS)
       local shouldGlow = low and (not slot.raidOnlyGlow or raid)
       st.rem = rem
       st.low = low
@@ -293,16 +403,16 @@ local function updateTimers(now)
         b.glow:Show()
         if b.pulse and not b.pulsing then b.pulse:Play(); b.pulsing = true end
       elseif st.active then
+        if b.pulse and b.pulsing then b.pulse:Stop(); b.pulsing = false end
+        b.glow:Hide()
         setBorder(b, 0.35, 0.90, 0.32, 0.95)
-        b.glow:Hide()
-        if b.pulse and b.pulsing then b.pulse:Stop(); b.pulsing = false end
       else
-        setBorder(b, 0.35, 0.30, 0.48, 0.9)
-        b.glow:Hide()
         if b.pulse and b.pulsing then b.pulse:Stop(); b.pulsing = false end
+        b.glow:Hide()
+        setBorder(b, 0.35, 0.30, 0.48, 0.9)
       end
       if b.icon and b.icon.SetDesaturated then
-        b.icon:SetDesaturated((not st.active and st.count == 0 and slot.kind ~= "spell" and slot.kind ~= "spellstone") and true or false)
+        b.icon:SetDesaturated((not st.active and st.count == 0 and slot.kind ~= "spell" and slot.kind ~= "spellstone" and slot.kind ~= "soulstone") and true or false)
       end
     end
   end
@@ -311,26 +421,29 @@ end
 local function refresh()
   if not bar then return end
   local now = (GetTime and GetTime()) or 0
-  local auras = readPlayerAuras()
+  local auras, hadSecret = readPlayerAuras()
+  local inCombat = (InCombatLockdown and InCombatLockdown()) and true or false
   local hasMH, mhExpMs, _, _, hasOH, ohExpMs = false, 0, nil, nil, false, 0
   if GetWeaponEnchantInfo then
     local ok, a, b, c, d, e, f = pcall(GetWeaponEnchantInfo)
-    if ok then hasMH, mhExpMs, hasOH, ohExpMs = a, b or 0, e, f or 0 end
+    if ok then hasMH, mhExpMs, hasOH, ohExpMs = a, safeNum(b), e, safeNum(f) end
   end
   local mhText = (hasMH and mainHandText()) or ""
 
   for i, slot in ipairs(SLOTS) do
-    local st = state[slot.id] or {}
+    local prev = state[slot.id]
+    local st = prev or {}
     state[slot.id] = st
-    st.active, st.exp, st.dur, st.matched = false, 0, 0, nil
+    local wasActive, prevExp, prevDur, prevMatched = st.active, st.exp or 0, st.dur or 0, st.matched
+    st.active, st.exp, st.dur, st.matched, st.target = false, 0, 0, nil, nil
     st.count, st.bestName, st.macro = nil, nil, ""
 
     -- Bag count & click macro
     if slot.kind == "item" then
-      local n, best, ic = scanItems(slot.items, slot.countCharges)
+      local n, best, ic, bestId = scanItems(slot.items, slot.countCharges)
       st.count, st.bestName = n, best
       st.icon = (not slot.fixedIcon and ic) or slot.icon
-      if best then st.macro = "/use " .. best end
+      if best then st.macro = "/use " .. (bestId and ("item:" .. bestId) or best) end
     elseif slot.kind == "oil" then
       local n, best, ic, bestId = scanItems(slot.items, slot.countCharges)
       st.count, st.bestName = n, best
@@ -347,40 +460,89 @@ local function refresh()
         local ref = bestId and ("item:" .. bestId) or best
         st.macro = "/use " .. ref .. "\n/use 16\n/click StaticPopup1Button1"
       elseif slot.fallbackSpell then st.macro = "/cast " .. slot.fallbackSpell end
+    elseif slot.kind == "soulstone" then
+      local n, best, ic, bestId = scanItems(slot.items, false)
+      st.count, st.bestName = n, best
+      st.icon = slot.icon
+      if best then
+        local ref = bestId and ("item:" .. bestId) or best
+        st.macro = "/use " .. ref
+      elseif slot.fallbackSpell then st.macro = "/cast " .. slot.fallbackSpell end
     elseif slot.kind == "spell" then
       st.icon = (not slot.fixedIcon and spellIcon(slot.spellID, slot.spell)) or slot.icon
       st.macro = "/cast " .. slot.spell
     end
 
-    -- Active buff / weapon imbue detection
-    local hit = findAura(auras, slot.auras)
-    if hit then
-      st.active = true
-      st.exp = hit.exp
-      st.dur = hit.dur
-      st.matched = hit.name
-      if hit.icon and not slot.fixedIcon then st.icon = hit.icon end
-    elseif slot.weaponMatch and hasMH and mhText:find(slot.weaponMatch, 1, true) then
-      local rem = (mhExpMs or 0) / 1000
-      st.active = rem > 0
-      st.exp = now + rem
-      st.dur = math.max(rem, 1800)
-      st.matched = slot.label
-    elseif slot.weaponMatch and hasOH and (ohExpMs or 0) > 0 then
-      local rem = (ohExpMs or 0) / 1000
-      st.active = rem > 0
-      st.exp = now + rem
-      st.dur = math.max(rem, 1800)
-      st.matched = slot.label
-    elseif slot.weaponEnchant and hasMH and (mhExpMs or 0) > 0 then
-      -- Active main-hand temporary enchant (Wizard Oil). Ignore only if tooltip exclusively names Spellstone.
-      local onlyStone = mhText ~= "" and mhText:find("spellstone", 1, true) and not mhText:find("wizard oil", 1, true)
-      if not onlyStone then
+    -- Active buff / weapon imbue / Soulstone cooldown detection
+    if slot.kind == "soulstone" then
+      -- 1. Check real item cooldown across Soulstone tiers (ignore <= 1.5s GCD).
+      local cdExp, cdDur = 0, 0
+      for _, entry in ipairs(slot.items) do
+        local s, d = itemCooldown(entry[1])
+        if s > 0 and d > 1.5 and (s + d) > now and (s + d) > cdExp then
+          cdExp, cdDur = s + d, d
+        end
+      end
+      -- 2. Fallback to saved cast timestamp (works even with 0 Soulstones in bags or after /reload).
+      local cast = opt().ssCast
+      if cdExp == 0 and type(cast) == "table" and tonumber(cast.at) and GetServerTime then
+        local elapsed = GetServerTime() - tonumber(cast.at)
+        local d = tonumber(cast.dur) or SOULSTONE_CD
+        if elapsed >= 0 and elapsed < d then
+          cdExp, cdDur = now + (d - elapsed), d
+        end
+      end
+      -- 3. Check live who in party/raid currently holds Soulstone Resurrection.
+      local holder, hExp, hDur = findSoulstoneHolder()
+      if holder then st.target = holder
+      elseif type(cast) == "table" and cast.target and cdExp > now then st.target = cast.target end
+      if cdExp > now then
+        st.active = true
+        st.exp = cdExp
+        st.dur = cdDur
+        st.matched = st.target and ("On " .. st.target) or "On cooldown"
+      elseif holder then
+        st.active = true
+        st.exp = hExp
+        st.dur = hDur
+        st.matched = "On " .. holder
+      end
+    else
+      local hit = findAura(auras, slot.auras, slot.spellIDs)
+      if hit then
+        st.active = true
+        st.exp = hit.exp
+        st.dur = hit.dur
+        st.matched = hit.name ~= "" and hit.name or slot.label
+        if hit.icon and not slot.fixedIcon then st.icon = hit.icon end
+      elseif (inCombat or hadSecret) and wasActive and prevExp > now and slot.auras then
+        -- Prevent combat secret/partial aura scans from flickering an active long buff to missing.
+        st.active = true
+        st.exp = prevExp
+        st.dur = prevDur
+        st.matched = prevMatched
+      elseif slot.weaponMatch and hasMH and mhText:find(slot.weaponMatch, 1, true) then
         local rem = (mhExpMs or 0) / 1000
         st.active = rem > 0
         st.exp = now + rem
-        st.dur = math.max(rem, slot.defaultDur or 1800)
-        st.matched = st.bestName or slot.label
+        st.dur = math.max(rem, 1800)
+        st.matched = slot.label
+      elseif slot.weaponMatch and hasOH and (ohExpMs or 0) > 0 then
+        local rem = (ohExpMs or 0) / 1000
+        st.active = rem > 0
+        st.exp = now + rem
+        st.dur = math.max(rem, 1800)
+        st.matched = slot.label
+      elseif slot.weaponEnchant and hasMH and (mhExpMs or 0) > 0 then
+        -- Active main-hand temporary enchant (Wizard Oil). Ignore only if tooltip exclusively names Spellstone.
+        local onlyStone = mhText ~= "" and mhText:find("spellstone", 1, true) and not mhText:find("wizard oil", 1, true)
+        if not onlyStone then
+          local rem = (mhExpMs or 0) / 1000
+          st.active = rem > 0
+          st.exp = now + rem
+          st.dur = math.max(rem, slot.defaultDur or 1800)
+          st.matched = st.bestName or slot.label
+        end
       end
     end
 
@@ -495,10 +657,17 @@ local function showSlotTooltip(self, slot)
   GameTooltip:SetText(slot.label, 1, 0.82, 0)
   if st.active then
     local rem = (st.exp and st.exp > now) and fmtTime(st.exp - now) or "active"
-    local who = st.matched and st.matched ~= slot.label and (" (" .. st.matched .. ")") or ""
-    GameTooltip:AddLine("Active" .. who .. ": " .. rem .. " remaining", 0.35, 1, 0.45)
+    if slot.kind == "soulstone" then
+      local onWho = st.target and (" on " .. st.target) or ""
+      GameTooltip:AddLine("Soulstone cast" .. onWho .. " · CD: " .. rem, 0.35, 1, 0.45)
+    else
+      local who = st.matched and st.matched ~= slot.label and (" (" .. st.matched .. ")") or ""
+      GameTooltip:AddLine("Active" .. who .. ": " .. rem .. " remaining", 0.35, 1, 0.45)
+    end
   else
-    GameTooltip:AddLine(slot.raidOnlyGlow and not inRaid() and "Not active (glows in raid)" or "Missing!", 1, 0.35, 0.35)
+    local missText = slot.kind == "soulstone" and "Ready (not cast yet!)"
+      or (slot.raidOnlyGlow and not inRaid() and "Not active (glows in raid)" or "Missing!")
+    GameTooltip:AddLine(missText, 1, 0.35, 0.35)
   end
   if st.count ~= nil then
     local what = slot.countCharges and "Charges in bags" or "In bags"
@@ -511,6 +680,7 @@ local function showSlotTooltip(self, slot)
   if st.macro and st.macro ~= "" then
     local action = slot.kind == "spell" and ("Click to cast " .. slot.spell)
       or (slot.kind == "spellstone" and (st.bestName and ("Click to apply " .. st.bestName) or "Click to create Spellstone"))
+      or (slot.kind == "soulstone" and (st.bestName and ("Click to cast " .. st.bestName .. " on target") or "Click to create Soulstone"))
       or (slot.kind == "oil" and ("Click to apply " .. (st.bestName or "Wizard Oil") .. " to main hand"))
       or ("Click to use " .. (st.bestName or slot.label))
     GameTooltip:AddLine(action, 0.7, 0.9, 1)
@@ -690,16 +860,59 @@ local function toggle()
   end
 end
 
+local function debugAuras()
+  local auras, hadSecret = readPlayerAuras()
+  local now = (GetTime and GetTime()) or 0
+  local lines = {}
+  for i, a in ipairs(auras) do
+    local rem = a.exp > now and fmtTime(a.exp - now) or "perm"
+    lines[#lines + 1] = ("%d: %s [%d] (%s)"):format(i, a.name, a.spellId or 0, rem)
+  end
+  local summary = (#lines > 0 and table.concat(lines, ", ") or "none") .. (hadSecret and " (+secret)" or "")
+  WarlockSixtyDB = WarlockSixtyDB or {}
+  WarlockSixtyDB.diag = WarlockSixtyDB.diag or {}
+  WarlockSixtyDB.diag.buffs = summary:sub(1, 500)
+  say("Active buffs (" .. #lines .. "): " .. summary)
+end
+
+local function onSpellCast(unit, _, spellID)
+  if unit ~= "player" then return end
+  local isSS = spellID and SOULSTONE_SPELLS[spellID]
+  if not isSS and spellID then
+    local name
+    if C_Spell and C_Spell.GetSpellInfo then
+      local ok, info = pcall(C_Spell.GetSpellInfo, spellID)
+      if ok and info then name = info.name end
+    elseif GetSpellInfo then
+      local ok, n = pcall(GetSpellInfo, spellID)
+      if ok then name = n end
+    end
+    local _, lower = safeStr(name)
+    if lower and lower:find("soulstone resurrection", 1, true) then isSS = true end
+  end
+  if isSS then
+    local target = (UnitExists and UnitExists("target") and UnitName and UnitName("target"))
+      or (UnitName and UnitName("player")) or "target"
+    opt().ssCast = { at = (GetServerTime and GetServerTime()) or 0, dur = SOULSTONE_CD, target = target }
+    if bar and bar:IsShown() then refresh() end
+  end
+end
+
 -- ---------- events ----------
 local evFrame = CreateFrame("Frame")
-evFrame:SetScript("OnEvent", function(_, event, unit)
-  if event == "UNIT_AURA" and unit ~= "player" then return end
-  if event == "UNIT_INVENTORY_CHANGED" and unit ~= "player" then return end
+evFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
+  if event == "UNIT_AURA" and arg1 ~= "player" then return end
+  if event == "UNIT_INVENTORY_CHANGED" and arg1 ~= "player" then return end
+  if event == "UNIT_SPELLCAST_SUCCEEDED" and arg1 ~= "player" then return end
   local ok, err = pcall(function()
     if event == "PLAYER_LOGIN" then
       build()
       placeBar()
       if opt().raidBuffs then refresh(); bar:Show() else bar:Hide() end
+      return
+    end
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+      onSpellCast(arg1, arg2, arg3)
       return
     end
     if event == "PLAYER_REGEN_ENABLED" then
@@ -715,6 +928,7 @@ end)
 for _, e in ipairs({
   "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UNIT_AURA", "BAG_UPDATE_DELAYED",
   "UNIT_INVENTORY_CHANGED", "SPELLS_CHANGED", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED",
+  "SPELL_UPDATE_COOLDOWN", "UNIT_SPELLCAST_SUCCEEDED",
 }) do
   pcall(evFrame.RegisterEvent, evFrame, e)
 end
@@ -723,6 +937,7 @@ ns.raidBuffs = {
   toggle = toggle,
   setVisible = setVisible,
   refresh = refresh,
+  debugAuras = debugAuras,
   SLOTS = SLOTS,
   RAID_BUFFS = RAID_BUFFS,
   -- for tools/addon-sim.lua

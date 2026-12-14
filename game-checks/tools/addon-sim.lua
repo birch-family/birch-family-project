@@ -70,7 +70,12 @@ function GetServerTime() return T end
 function GetTime() return T end
 function GetBuildInfo() return "1.60.1", "71346", "Dec 1 2026", 16001 end
 DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) print("CHAT", m) end }
-function UnitName(u) return u == "npc" and "Alchemist Pestlezugg" or "Testlock" end
+function UnitName(u)
+  if u == "npc" then return "Alchemist Pestlezugg" end
+  if u == "target" then return "Healer" end
+  return "Testlock"
+end
+function UnitExists(u) return u == "player" or u == "target" end
 function GetRealmName() return "Forever" end
 function UnitClass() return "Warlock", "WARLOCK" end
 function UnitLevel() return 60 end
@@ -78,12 +83,18 @@ local inst = { "Blackrock Spire", "party" }
 function GetInstanceInfo() return inst[1], inst[2] end
 local bags = {
   [16309] = 1, [99001] = 1, [2589] = 20,
-  [13512] = 2, [9264] = 3, [13603] = 1, [20749] = 2, ["Baked Salmon"] = 5,
+  [13512] = 2, [9264] = 3, [13603] = 1, [20749] = 2, [6887] = 5, [16896] = 1,
 }
 local bagCharges = { [20749] = 10 } -- 2 bottles of Brilliant Wizard Oil = 10 total charges
 function GetItemCount(id, _, includeCharges)
   if includeCharges and bagCharges[id] then return bagCharges[id] end
   return bags[id] or 0
+end
+local itemCds = {}
+function GetItemCooldown(id)
+  local cd = itemCds[id]
+  if cd then return cd[1], cd[2], 1 end
+  return 0, 0, 1
 end
 local inRaidFlag = false
 function IsInRaid() return inRaidFlag end
@@ -94,10 +105,11 @@ CharacterFrame:Hide()
 local charOpened = nil
 function ToggleCharacter(tab) charOpened = tab; CharacterFrame:Show() end
 local auras = {}
-function UnitBuff(_, i)
+function UnitBuff(unit, i)
+  if unit ~= "player" then return nil end
   local a = auras[i]
   if not a then return nil end
-  return a.name, a.icon or "Interface\\Icons\\INV_Misc_QuestionMark", 0, nil, a.dur or 0, a.exp or 0
+  return a.name, a.icon or "Interface\\Icons\\INV_Misc_QuestionMark", 0, nil, a.dur or 0, a.exp or 0, nil, nil, nil, a.spellId or 0
 end
 local weaponEnchant = { false, 0, 0, 0, false, 0, 0, 0 }
 function GetWeaponEnchantInfo() return unpack(weaponEnchant) end
@@ -438,12 +450,12 @@ Auctionator = nil
 -- ---------- raid buffs bar ----------
 local rbMod = ns.raidBuffs
 local rbUi = rbMod.ui()
-check(rbUi.bar and rbUi.bar.shown and #rbUi.buttons == 7 and rbUi.raidBtn, "the raid buffs bar shows on login with all 7 buff boxes plus the raid-buffs summary")
+check(rbUi.bar and rbUi.bar.shown and #rbUi.buttons == 8 and rbUi.raidBtn, "the raid buffs bar shows on login with all 8 buff boxes plus the raid-buffs summary")
 local byId = {}
 for _, b in ipairs(rbUi.buttons) do byId[b.slot.id] = b end
-check(byId.flask.count.text == "2" and byId.flask.attrs.macrotext == "/use Flask of Supreme Power" and not byId.flask.glow.shown,
+check(byId.flask.count.text == "2" and byId.flask.attrs.macrotext == "/use item:13512" and not byId.flask.glow.shown,
   "Flask of Supreme Power shows bag count, clicks to drink, and does not glow solo/party")
-check(byId.elixir.count.text == "3" and byId.elixir.attrs.macrotext == "/use Elixir of Shadow Power" and not byId.elixir.glow.shown,
+check(byId.elixir.count.text == "3" and byId.elixir.attrs.macrotext == "/use item:9264" and not byId.elixir.glow.shown,
   "Elixir of Shadow Power shows bag count, clicks to drink, and does not glow solo/party")
 check(byId.sacrifice.attrs.macrotext == "/cast Demonic Sacrifice" and byId.sacrifice.glow.shown,
   "Demonic Sacrifice clicks to cast and glows while missing even solo")
@@ -464,8 +476,18 @@ check(charOpened == "PaperDollFrame" and CharacterFrame.shown,
   "if Wizard Oil leaves a targeting cursor, Character panel opens so the weapon can be clicked right away")
 targetingFlag = false
 CharacterFrame:Hide()
-check(byId.food.count.text == "5" and byId.food.attrs.macrotext == "/use Baked Salmon" and byId.food.icon.texture == "Interface\\Icons\\Spell_Misc_Food" and byId.food.glow.shown,
-  "Food uses the Swiss cheese Well Fed icon, picks Baked Salmon from bags, and glows while missing")
+check(byId.food.count.text == "5" and byId.food.attrs.macrotext == "/use item:6887" and byId.food.icon.texture == "Interface\\Icons\\Spell_Misc_Food" and byId.food.glow.shown,
+  "Food uses the Swiss cheese Well Fed icon, counts Spotted Yellowtail (5), and clicks to eat it")
+check(byId.soulstone.count.text == "1" and byId.soulstone.attrs.macrotext == "/use item:16896" and byId.soulstone.glow.shown,
+  "Soulstone shows bag count, clicks to cast on target, and glows while ready")
+-- Casting Soulstone records target + 30m cooldown and stops glowing
+fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 20765)
+check(not byId.soulstone.glow.shown and byId.soulstone.timer.text == "30m",
+  "casting Soulstone starts 30m cooldown countdown and clears glow")
+byId.soulstone.scripts.OnEnter(byId.soulstone)
+check(table.concat(GameTooltip.lines, "\n"):find("Soulstone cast on Healer", 1, true),
+  "Soulstone tooltip shows who it was cast on and remaining cooldown")
+WarlockSixtyDB.opt.ssCast = nil -- keep fixture clean
 -- Joining a raid makes missing Flask and Elixir start glowing
 inRaidFlag = true
 fire("GROUP_ROSTER_UPDATE")
@@ -516,11 +538,23 @@ fire("UNIT_AURA", "player")
 check(rbUi.raidBtn.value.text == "6/6" and rbUi.raidBtn.value.textColor[2] > 0.8 and rbUi.raidBtn.value.textColor[1] < 0.5,
   "6/6 raid buffs turns green")
 
--- combat safety + /w60 buffs toggle
+-- combat safety + partial/secret combat aura stability + /w60 buffs toggle
 state.combat = true
+inRaidFlag = true
+local savedAuras = auras
+auras = {} -- simulate partial/restricted combat aura read
+fire("UNIT_AURA", "player")
+check(not byId.flask.glow.shown and byId.flask.timer.text == "1h45",
+  "active Flask does not flicker to glowing if a combat aura scan drops it")
+auras = savedAuras
+inRaidFlag = false
 SlashCmdList.WARLOCKSIXTY("buffs")
 check(rbUi.bar.shown, "/w60 buffs waits until combat ends before hiding secure buttons")
 state.combat = false
+SlashCmdList.WARLOCKSIXTY("buffs debug")
+check(WarlockSixtyDB.diag.buffs and WarlockSixtyDB.diag.buffs:find("Flask of Supreme Power", 1, true),
+  "/w60 buffs debug prints active buff names and saves them to Diagnostics")
+WarlockSixtyDB.diag.buffs = nil
 SlashCmdList.WARLOCKSIXTY("buffs")
 check(not rbUi.bar.shown and WarlockSixtyDB.opt.raidBuffs == false, "/w60 buffs hides the bar out of combat")
 SlashCmdList.WARLOCKSIXTY("buffs")

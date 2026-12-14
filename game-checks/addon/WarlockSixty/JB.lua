@@ -792,6 +792,9 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
   if msg == "menu" then togglePanel()
   elseif msg == "revive" then arm("test")
   elseif msg == "list" then openChecklist()
+  elseif msg == "buffs debug" or msg == "raid-buffs debug" then
+    local rb = need("raidBuffs")
+    if rb and rb.debugAuras then rb.debugAuras() end
   elseif msg == "buffs" or msg == "raid-buffs" or msg == "raidbuffs" then
     local rb = need("raidBuffs")
     if rb then rb.toggle(); refresh() end
