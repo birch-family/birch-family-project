@@ -61,6 +61,12 @@ input, select, textarea { min-height: 44px; border-radius: 8px; border: 1px soli
 textarea { padding: 10px 12px; resize: vertical; line-height: 1.45; }
 .status { font-size: 14px; color: var(--mute); margin: 0; }
 #gstat { margin-top: 10px; }
+.deck-banner { margin: 10px 0 0; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--gold); background: var(--card); color: var(--ink); font-size: 15px; }
+.deck-banner.ok { border-color: var(--fel); }
+.deck-banner-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; }
+.deck-banner-text { margin: 0; font-weight: 600; color: var(--gold); }
+.deck-banner.ok .deck-banner-text { color: var(--fel); }
+.deck-banner-msg { margin: 8px 0 0; font-size: 14px; }
 .warn { margin: 10px 0 0; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--gold); color: var(--gold); font-size: 15px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 24px; align-items: start; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 18px 10px; }

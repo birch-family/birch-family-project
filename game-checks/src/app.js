@@ -6,7 +6,7 @@ import { applyVersionPills, REPO_VERSION } from '../../shared/version.js';
 import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { createPullTracker } from '../../shared/pull-refresh-core.js';
 import { SECS, GROUPS, ITEMS, DEFAULT_DONE } from './items.js';
-import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec } from './model.js';
+import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, deckVersionState } from './model.js';
 import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, cleanCustom, parseAhList, SECTIONS } from './sync.js';
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
@@ -45,8 +45,10 @@ let gameErr = '';
 let upload = null;
 let deckAsk = 0; // when "Update the Deck now" was last pressed (server ms)
 let deckAnswer = null; // { at, msg, v }: the Deck's last answer
+let askedThisSession = false;
 let lastSv = null;
-let latest = null;
+let latest = ($('addonVer') && $('addonVer').textContent || '').replace(/^v/i, '').replace(/\s*✓$/, '').trim() || null;
+let lastVersionFetch = 0;
 let link = '';
 let last = null;
 let nextReset = 0;
@@ -142,33 +144,40 @@ function renderGame(now) {
 
   const warn = [];
   const diag = (game && game.diag) || {};
-  // The Deck addon pill: the version published here (what the JB button in game should show),
-  // with a tick once the Deck reports that same version, or the Deck's version while it catches up.
+  const dv = deckVersionState({ latest, game, deckAnswer });
+  // The Deck addon pill: the version published here, green with ✓ once the Deck's installed
+  // version (from sync.sh or SavedVariables) matches or exceeds it, gold when an update is ready.
   const pill = $('addonPill');
-  const onDeck = diag.addon ? String(diag.addon) : '';
-  pill.classList.toggle('ok', !!(latest && onDeck === latest));
-  pill.classList.toggle('behind', !!(latest && onDeck && onDeck !== latest));
-  $('addonVer').textContent = `v${latest || $('addonVer').textContent.replace(/^v/, '')}${latest && onDeck === latest ? ' ✓' : ''}`;
-  pill.title = `Latest Steam Deck addon published here: v${latest || '?'}. ${onDeck ? `Your Deck reports v${onDeck}.` : 'Your Deck hasn\'t reported a version yet.'} The JB minimap button in game shows the version installed.`;
+  pill.classList.toggle('ok', dv.upToDate);
+  pill.classList.toggle('behind', dv.needsUpdate);
+  $('addonVer').textContent = `v${dv.latest || $('addonVer').textContent.replace(/^v/i, '').replace(/\s*✓$/, '').trim()}${dv.upToDate ? ' ✓' : ''}`;
+  const deckNote = dv.installed
+    ? `Installed on Deck: v${dv.installed}${dv.reloadPending ? ` (last WoW save: v${dv.savedAddon} — /reload or restart WoW if still running the older copy)` : ''}.`
+    : 'Your Deck hasn\'t reported a version yet.';
+  pill.title = `Latest Steam Deck addon published here: v${dv.latest || '?'}. ${deckNote} The JB minimap button in game shows the version loaded.`;
   if (gameErr) warn.push(`Couldn't read the game data the Deck uploaded (${gameErr}).`);
-  if (latest && diag.addon && diag.addon !== latest) warn.push(`Addon ${latest} is published; the Deck has ${diag.addon}. It updates itself within a few hours of the Deck being on.`);
   if (diag.iface && diag.toc && Number(diag.iface) !== Number(diag.toc)) warn.push(`WoW is now on interface ${diag.iface}, but the addon was built for ${diag.toc}. Tick "Load out of date AddOns" in game, and ask Claude to update it.`);
   if (/^checklist off/.test(diag.features || '')) warn.push('Checklist recording is switched off in the JB minimap menu in game, so nothing new will tick from the game.');
   const errs = Object.keys(diag.errs || {}).length;
   if (errs) warn.push(`The addon reported ${errs} error${errs > 1 ? 's' : ''}. Open Diagnostics at the bottom and tap Copy diagnostics, then paste it into your Claude chat.`);
   $('gwarn').hidden = !warn.length;
   $('gwarn').textContent = warn.join(' ');
-  $('diagText').textContent = diagnosticsText({ game, upload, latest, now });
+  $('diagText').textContent = diagnosticsText({ game, upload, latest: dv.latest, deckAnswer, now });
 }
 
 // ---------- "Update the Deck now" ----------
 let deckErr = '';
 function renderDeck(now = Date.now()) {
-  const btn = $('updateNow');
+  const dv = deckVersionState({ latest, game, deckAnswer });
   const answered = deckAnswer && deckAsk && deckAnswer.at >= deckAsk;
   const waiting = deckAsk && !answered && now - deckAsk < 90000;
-  btn.disabled = !!waiting;
-  btn.textContent = waiting ? 'Asking the Deck…' : 'Update the Deck now';
+  const recentAsk = deckAsk && (now - deckAsk < 5 * 60 * 1000);
+  const label = waiting ? 'Asking the Deck…' : 'Update the Deck now';
+  for (const b of [$('updateNow'), $('updateNowTop')]) {
+    if (!b) continue;
+    b.disabled = !!waiting;
+    b.textContent = label;
+  }
   let msg = deckErr;
   if (!msg && answered) msg = `The Deck answered ${when(deckAnswer.at)}: ${deckAnswer.msg}`;
   else if (!msg && waiting) msg = `Asked ${when(deckAsk)}. Waiting for the Deck…`;
@@ -178,10 +187,34 @@ function renderDeck(now = Date.now()) {
   }
   $('deckMsg').textContent = msg;
   $('deckMsg').hidden = !msg;
+
+  // Conditional top update banner: appears right below the Deck status line whenever the Deck
+  // actually needs an addon update (or while an update request is in flight / just completed).
+  const banner = $('deckBanner');
+  if (!banner) return;
+  const showBanner = !!(dv.needsUpdate || waiting || deckErr || (askedThisSession && answered));
+  banner.hidden = !showBanner;
+  if (!showBanner) return;
+  const isOk = !dv.needsUpdate && dv.upToDate && !waiting && !deckErr;
+  banner.classList.toggle('ok', isOk);
+  if (dv.needsUpdate) {
+    $('deckBannerText').textContent = `Addon ${dv.latest} is published; your Deck has ${dv.installed}.`;
+  } else if (isOk) {
+    $('deckBannerText').textContent = `✓ Steam Deck is up to date on addon ${dv.installed}.`;
+  } else if (deckErr) {
+    $('deckBannerText').textContent = 'Steam Deck update couldn’t be sent.';
+  } else {
+    $('deckBannerText').textContent = 'Updating the Steam Deck…';
+  }
+  $('updateNowTop').hidden = isOk;
+  const topMsg = (deckErr || waiting || askedThisSession || recentAsk) ? msg : '';
+  $('deckBannerMsg').textContent = topMsg;
+  $('deckBannerMsg').hidden = !topMsg;
 }
 
-$('updateNow').addEventListener('click', async () => {
+async function requestDeckUpdate() {
   deckErr = '';
+  askedThisSession = true;
   try {
     deckAsk = Date.now();
     renderDeck();
@@ -195,7 +228,10 @@ $('updateNow').addEventListener('click', async () => {
   }
   // Show "no answer yet" once the wait is over, even if nothing else changes.
   setTimeout(() => renderDeck(), 91000);
-});
+}
+
+$('updateNow').addEventListener('click', requestDeckUpdate);
+if ($('updateNowTop')) $('updateNowTop').addEventListener('click', requestDeckUpdate);
 
 function tick() {
   const now = Date.now();
@@ -208,7 +244,25 @@ function tick() {
   $('rWeekly').innerHTML = `Resets <strong>${esc(new Date(nw).toLocaleDateString([], { weekday: 'short' }))} ${esc(new Date(nw).toLocaleTimeString([], tf))}</strong> · in ${untilText(nw - now)}`;
 }
 setInterval(tick, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && store) render(); });
+function fetchLatestAddon(force = false) {
+  const now = Date.now();
+  if (!force && now - lastVersionFetch < 30000) return;
+  lastVersionFetch = now;
+  fetch(`addon/version.json?t=${now}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => {
+    if (j && j.addon) {
+      latest = String(j.addon);
+      renderGame(Date.now());
+      renderDeck(Date.now());
+    }
+  }).catch(() => {});
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && store) {
+    render();
+    fetchLatestAddon();
+  }
+});
 
 // ---------- writes ----------
 const setStatus = (t) => { $('status').textContent = t; };
@@ -408,9 +462,7 @@ function start() {
     if (s === 'live') flushPending();
     renderGame(Date.now());
   });
-  fetch('addon/version.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => {
-    if (j && j.addon) { latest = String(j.addon); renderGame(Date.now()); }
-  }).catch(() => {});
+  fetchLatestAddon(true);
   checkLiveVersion({ current: REPO_VERSION }).then((live) => {
     if (live && !refreshing) {
       refreshBtn.textContent = `↻ Update to ${live}`;

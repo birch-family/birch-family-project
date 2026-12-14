@@ -196,7 +196,7 @@ function fakeDeck() {
   writeFileSync(join(dir, 'bin/curl'), `#!/bin/bash
 out=""; url=""; put=""
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; -X) [ "$2" = PUT ] && put=1; shift;; http*) url="$1";; esac; shift; done
-b="$(basename "$url")"
+b="$(basename "\${url%%\\?*}")"
 if [ -n "$put" ]; then cat > "${dir}/srv/put-$b"; exit 0; fi
 f="${dir}/srv/$b"; [ -f "$f" ] || exit 22
 if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi
@@ -294,10 +294,18 @@ test('"Update the Deck now": the Deck acts on a new request once, not on an old 
     assert.equal(code, 0);
     assert.equal(readFileSync(join(d.conf, 'cmd-seen'), 'utf8'), '200');
     const answer = JSON.parse(readFileSync(join(d.dir, 'srv/put-deck.json'), 'utf8'));
-    assert.equal(answer.v, '5');
+    assert.equal(answer.v, '6');
     assert.match(answer.msg, /^Already up to date: addon 9\.9\.9\./);
     const asked = readFileSync(join(d.conf, 'sync.log'), 'utf8').match(/asked for from the checklist page/g) || [];
     assert.equal(asked.length, 1, 'one press, one update');
+    // Uploading also reports the on-disk .toc version whenever it changes (even if SavedVariables is older).
+    const addonDir = join(d.dir, 'game/Interface/AddOns/WarlockSixty');
+    mkdirSync(addonDir, { recursive: true });
+    writeFileSync(join(addonDir, 'WarlockSixty.toc'), '## Interface: 16001\n## Version: 9.9.9\n');
+    rmSync(join(d.dir, 'srv/put-deck.json'));
+    assert.equal(d.run('upload').status, 0);
+    const reported = JSON.parse(readFileSync(join(d.dir, 'srv/put-deck.json'), 'utf8'));
+    assert.equal(reported.msg, 'Deck addon 9.9.9 is installed.');
   } finally {
     server.close();
     rmSync(d.dir, { recursive: true, force: true });
@@ -329,4 +337,5 @@ test('the checklist page shows the published addon version next to the hub versi
   assert.ok(pill, 'index.html has the Deck addon pill');
   assert.equal(pill[1], `v${buildManifest().addon}`, 'run: update the Deck addon pill in index.html to the new VERSION');
   assert.match(html, /<span class="vp-l">Hub<\/span> <span data-repo-version>/);
+  assert.match(html, /id="deckBanner"[\s\S]*id="updateNowTop"/, 'top conditional update banner includes Update the Deck now');
 });

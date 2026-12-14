@@ -133,10 +133,12 @@ The page header shows two pills:
   `+0.0.1`, reserving minor `+0.1.0` for significant new features) so you can tell from the pill
   when the browser has the latest build. Tap **↻ Refresh** (or pull to refresh on touch screens) to
   force-reload past the browser cache in Steam Deck Gaming Mode or Home Screen mode.
-- **Deck addon vX.Y.Z** is the newest addon published here (`addon/version.json`). It's the number
-  the JB minimap button should show in game:
-  - it gets a ✓ and turns green once the Deck reports that same version;
-  - it turns gold while the Deck is still on an older one.
+- **Deck addon vX.Y.Z** is the newest addon published here (`addon/version.json`). The page checks
+  both the Deck's on-disk version (reported by `sync.sh` when installing or checking updates) and the
+  last WoW save (`WarlockSixtyDB.diag.addon`):
+  - it gets a ✓ and turns green once the Deck has that version installed;
+  - it turns gold and shows an **Update the Deck now** banner right at the top whenever a newer
+    addon is ready for the Deck.
 
 ## The JB minimap button
 

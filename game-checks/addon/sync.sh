@@ -11,7 +11,7 @@
 # Manual use:  ~/.config/warlocksixty/sync.sh [upload|update|status|board]
 # Log: ~/.config/warlocksixty/sync.log
 set -u
-SYNC_VERSION="5"
+SYNC_VERSION="6"
 CONF="$HOME/.config/warlocksixty"
 SITE="$(cat "$CONF/site" 2>/dev/null || echo https://birch-family.github.io/birch-family-project/game-checks)"
 DB="$(cat "$CONF/db" 2>/dev/null)"
@@ -19,6 +19,7 @@ KEY="$(cat "$CONF/key" 2>/dev/null)"
 GAME="$(cat "$CONF/game-dir" 2>/dev/null)"
 ROOT="$DB/gamechecks/k/$KEY"
 UPDATE_MSG=""
+UPDATE_CHANGED=0
 BOARD_MSG=""
 
 log() {
@@ -33,6 +34,11 @@ newest_saved() {
 # Is WoW running? (Under Proton its command line names the Windows .exe.)
 wow_running() {
   pgrep -fi 'wow[a-z_-]*\.exe' >/dev/null 2>&1
+}
+
+# Read the addon version actually installed on disk (even before WoW reloads and saves it).
+installed_addon() {
+  sed -n 's/^##[[:space:]]*Version:[[:space:]]*//p' "$GAME/Interface/AddOns/WarlockSixty/WarlockSixty.toc" 2>/dev/null | tr -d '\r' | head -n1
 }
 
 upload() {
@@ -180,10 +186,12 @@ board_wait() {
 # Sets UPDATE_MSG to a one-line result for the checklist page.
 update() {
   local force="${1:-}" stamp="$CONF/update-checked" tmp addon
+  UPDATE_MSG=""
+  UPDATE_CHANGED=0
   if [ -z "$force" ] && [ -f "$stamp" ] && [ -n "$(find "$stamp" -mmin -300 2>/dev/null)" ]; then return 0; fi
   touch "$stamp"
   tmp="$(mktemp -d)"
-  if ! curl -fsS -m 30 -o "$tmp/version.json" "$SITE/addon/version.json"; then
+  if ! curl -fsS -m 30 -H "Cache-Control: no-cache" -o "$tmp/version.json" "$SITE/addon/version.json?t=$(date +%s)"; then
     log "update: couldn't reach $SITE"; UPDATE_MSG="Couldn't reach the Birch hub. Is the Deck online?"; rm -rf "$tmp"; return 1
   fi
   addon="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["addon"])' "$tmp/version.json" 2>/dev/null)"
@@ -217,6 +225,7 @@ PY
     changed=$((changed + 1))
     log "update: installed $path"
   done < "$tmp/plan"
+  UPDATE_CHANGED="$changed"
   if [ "$changed" -gt 0 ]; then
     log "update: $changed file(s) updated to addon $addon"
     UPDATE_MSG="Installed addon $addon ($changed file$([ "$changed" -gt 1 ] && echo s)). Restart WoW if it's running."
@@ -227,12 +236,32 @@ PY
   return 0
 }
 
-# Tell the checklist page how an "Update the Deck now" went.
+# Tell the checklist page how an "Update the Deck now" (or installed addon version) went.
 report() {
-  python3 - "$1" "$SYNC_VERSION" <<'PY' | curl -fsS -m 30 -X PUT --data-binary @- "$ROOT/deck.json" >/dev/null || log "report: couldn't reach the checklist"
+  if python3 - "$1" "$SYNC_VERSION" <<'PY' | curl -fsS -m 30 -X PUT --data-binary @- "$ROOT/deck.json" >/dev/null
 import json, sys
 print(json.dumps({"at": {".sv": "timestamp"}, "msg": sys.argv[1][:200], "v": sys.argv[2]}))
 PY
+  then
+    local inst
+    inst="$(installed_addon)"
+    if [ -n "$inst" ]; then printf '%s\n' "$inst" > "$CONF/reported-addon"; fi
+  else
+    log "report: couldn't reach the checklist"
+    return 1
+  fi
+}
+
+# Report the on-disk TOC version whenever it changes (e.g. after a background or Konsole update),
+# so the checklist page doesn't stay stuck on the unloading /reload session's old SavedVariables.
+report_installed_if_changed() {
+  local inst prev
+  inst="$(installed_addon)"
+  [ -n "$inst" ] || return 0
+  prev="$(cat "$CONF/reported-addon" 2>/dev/null || true)"
+  if [ "$inst" != "$prev" ]; then
+    report "Deck addon $inst is installed." || true
+  fi
 }
 
 remote_update() {
@@ -331,13 +360,13 @@ status() {
 }
 
 case "${1:-auto}" in
-  upload) upload ;;
-  update) update force; ensure_units; [ -n "$UPDATE_MSG" ] && echo "$UPDATE_MSG" ;;
+  upload) upload; report_installed_if_changed ;;
+  update) update force; ensure_units; [ -n "$UPDATE_MSG" ] && { echo "$UPDATE_MSG"; report "$UPDATE_MSG" || true; } ;;
   status) status ;;
   board) board ;;
   board-wait) board_wait ;;
   remote-update) remote_update ;;
   listen) listen ;;
-  auto) sleep 3; upload; board_soon; update; ensure_units ;;
+  auto) sleep 3; upload; board_soon; update; ensure_units; if [ "$UPDATE_CHANGED" -gt 0 ]; then report "$UPDATE_MSG"; else report_installed_if_changed; fi ;;
   *) echo "usage: $0 [upload|update|status|board]"; exit 2 ;;
 esac

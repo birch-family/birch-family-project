@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lastDaily, lastWeekly, nextDaily, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, validRec } from '../src/model.js';
+import { lastDaily, lastWeekly, nextDaily, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, validRec, compareSemver, deckReportedAddon, deckVersionState } from '../src/model.js';
 import { ITEMS, SECS, GROUPS, DEFAULT_DONE } from '../src/items.js';
 import { demoSavedVariables, demoTree } from '../src/demo.js';
 
@@ -150,6 +150,60 @@ test('ticks made in the in-game window come through the upload', () => {
   assert.equal(board.custom.m0sim00001.t, 'Farm Major Healing Potions');
   assert.equal(board.custom.m0sim00002.ah[1], 'Wicked Leather Bracers');
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.4.0', now: 0 }), /Ticks made in game: 3/);
+});
+
+test('compareSemver, deckReportedAddon and deckVersionState accurately reconcile Deck disk vs WoW save', () => {
+  assert.equal(compareSemver('1.6.4', '1.6.5'), -1);
+  assert.equal(compareSemver('1.6.10', '1.6.4'), 1);
+  assert.equal(compareSemver('v1.6.5', '1.6.5'), 0);
+  assert.equal(compareSemver('bad', '1.6.5'), null);
+
+  assert.equal(deckReportedAddon({ msg: 'Already up to date: addon 1.6.4. Board: waiting for WoW to close.' }), '1.6.4');
+  assert.equal(deckReportedAddon({ msg: 'Installed addon 1.6.5 (2 files). Restart WoW if it\'s running.' }), '1.6.5');
+  assert.equal(deckReportedAddon({ msg: 'Deck addon 1.6.5 is installed.' }), '1.6.5');
+  assert.equal(deckReportedAddon({ msg: 'Couldn\'t reach the Birch hub. Is the Deck online?' }), '');
+
+  // Regression: WoW /reload saves the unloading 1.6.1 session even after sync.sh installed 1.6.4.
+  const at164 = deckVersionState({
+    latest: '1.6.4',
+    game: { diag: { addon: '1.6.1' } },
+    deckAnswer: { at: 1000, msg: 'Already up to date: addon 1.6.4. Board: waiting for WoW to close.' },
+  });
+  assert.equal(at164.installed, '1.6.4');
+  assert.equal(at164.needsUpdate, false);
+  assert.equal(at164.upToDate, true);
+  assert.equal(at164.reloadPending, true);
+
+  // When 1.6.5 is published while the Deck has 1.6.4 on disk and 1.6.1 in SavedVariables, report 1.6.4 (not 1.6.1) and flag update needed.
+  const behind = deckVersionState({
+    latest: '1.6.5',
+    game: { diag: { addon: '1.6.1' } },
+    deckAnswer: { at: 1000, msg: 'Already up to date: addon 1.6.4.' },
+  });
+  assert.equal(behind.installed, '1.6.4');
+  assert.equal(behind.needsUpdate, true);
+  assert.equal(behind.upToDate, false);
+
+  // If WoW already saved a newer version than an older deckAnswer, prefer the newer WoW save.
+  const newerSave = deckVersionState({
+    latest: '1.6.5',
+    game: { diag: { addon: '1.6.5' } },
+    deckAnswer: { at: 1000, msg: 'Installed addon 1.6.2 (1 file).' },
+  });
+  assert.equal(newerSave.installed, '1.6.5');
+  assert.equal(newerSave.needsUpdate, false);
+  assert.equal(newerSave.upToDate, true);
+  assert.equal(newerSave.reloadPending, false);
+
+  // Diagnostics notes both when disk is ahead of last WoW save.
+  const diag = diagnosticsText({
+    game: { name: 'Demolock', updated: 100, diag: { addon: '1.6.1' }, checks: {}, ev: {}, log: [] },
+    upload: { up: 100000, dv: '6' },
+    latest: '1.6.5',
+    deckAnswer: { at: 200000, msg: 'Installed addon 1.6.4 (2 files).' },
+    now: 300000,
+  });
+  assert.match(diag, /Addon on Steam Deck: 1\.6\.4 \(last WoW save: 1\.6\.1\)/);
 });
 
 test('every item is well formed', () => {
