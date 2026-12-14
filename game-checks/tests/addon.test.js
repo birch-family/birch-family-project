@@ -39,6 +39,7 @@ test('the Deck installs every file it is meant to, and the installer uses the sa
     'addon/WarlockSixty/Checklist.lua',
     'addon/WarlockSixty/Data.lua',
     'addon/WarlockSixty/JB.lua',
+    'addon/WarlockSixty/RaidBuffs.lua',
     'addon/WarlockSixty/Rules.lua',
     'addon/WarlockSixty/Shopping.lua',
     'addon/WarlockSixty/WarlockSixty.lua',
@@ -47,7 +48,7 @@ test('the Deck installs every file it is meant to, and the installer uses the sa
   ]);
   // Every Lua file the game loads is listed in the .toc, and every one of them ships to the Deck.
   const tocFiles = toc.split('\n').map((l) => l.trim()).filter((l) => /\.lua$/.test(l));
-  assert.deepEqual(tocFiles, ['Data.lua', 'Rules.lua', 'WarlockSixty.lua', 'Shopping.lua', 'Checklist.lua', 'JB.lua']);
+  assert.deepEqual(tocFiles, ['Data.lua', 'Rules.lua', 'WarlockSixty.lua', 'Shopping.lua', 'Checklist.lua', 'RaidBuffs.lua', 'JB.lua']);
   for (const f of tocFiles) assert.ok(DECK_FILES.some((d) => d.path === `addon/WarlockSixty/${f}`), f);
   assert.ok(installer.includes(`DB="${CHECKLIST_DB}"`), 'installer DB matches src/config.js');
   assert.ok(installer.includes(`b"${SALT}", ${ITERATIONS}, dklen=${KEY_LEN / 2}`), 'installer key recipe matches src/sync.js');

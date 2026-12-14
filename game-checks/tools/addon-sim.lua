@@ -43,6 +43,10 @@ function W:SetChecked(v) self.checked = not not v end
 function W:GetChecked() return self.checked end
 function W:SetText(t) self.text = t end
 function W:GetText() return self.text end
+function W:SetTextColor(r, g, b) self.textColor = { r, g, b } end
+function W:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
+function W:SetCooldown(start, dur) self.cdStart, self.cdDur = start, dur end
+function W:Clear() self.cdStart, self.cdDur = 0, 0 end
 function W:SetTexture(t) self.texture = t end
 function W:GetWidth() return 140 end
 function W:GetHeight() return 100 end
@@ -54,6 +58,10 @@ function W:GetEffectiveScale() return 1 end
 function W:Click() if self.scripts.OnClick then self.scripts.OnClick(self, "LeftButton") end end
 function CreateFrame(_, name) return widget(name) end
 UIParent, Minimap, GameTooltip = widget("UIParent"), widget("Minimap"), widget("GameTooltip")
+GameTooltip.lines = {}
+function GameTooltip:SetOwner() self.lines = {} end
+function GameTooltip:SetText(t) self.lines = { t } end
+function GameTooltip:AddLine(t) self.lines[#self.lines + 1] = t end
 UISpecialFrames = {}
 
 -- ---------- fake game ----------
@@ -68,8 +76,19 @@ function UnitClass() return "Warlock", "WARLOCK" end
 function UnitLevel() return 60 end
 local inst = { "Blackrock Spire", "party" }
 function GetInstanceInfo() return inst[1], inst[2] end
-local bags = { [16309] = 1, [99001] = 1, [2589] = 20 }
+local bags = {
+  [16309] = 1, [99001] = 1, [2589] = 20,
+  [13512] = 2, [9264] = 3, [13603] = 1, [20749] = 2, ["Baked Salmon"] = 5,
+}
 function GetItemCount(id) return bags[id] or 0 end
+local auras = {}
+function UnitBuff(_, i)
+  local a = auras[i]
+  if not a then return nil end
+  return a.name, a.icon or "Interface\\Icons\\INV_Misc_QuestionMark", 0, nil, a.dur or 0, a.exp or 0
+end
+local weaponEnchant = { false, 0, 0, 0, false, 0, 0, 0 }
+function GetWeaponEnchantInfo() return unpack(weaponEnchant) end
 local SPELLS = { [23161] = "Summon Dreadsteed", [5500] = "Sense Demons", [687] = "Demon Skin" }
 function IsPlayerSpell(id) return id == 23161 or id == 5500 or id == 687 end
 function GetSpellInfo(id) if type(id) == "number" and SPELLS[id] then return SPELLS[id], nil, 136000 + id end end
@@ -403,6 +422,78 @@ for k in pairs(WarlockSixtyDB.diag.errs) do if k:find("simulated Auctionator cha
 check(ahErr and chat[#chat]:find("couldn't make the list", 1, true), "an Auctionator error is shown and saved for Diagnostics")
 WarlockSixtyDB.diag.errs[ahErr] = nil -- keep the fixture's error list to the ones the page tests expect
 Auctionator = nil
+
+-- ---------- raid buffs bar ----------
+local rbMod = ns.raidBuffs
+local rbUi = rbMod.ui()
+check(rbUi.bar and rbUi.bar.shown and #rbUi.buttons == 7 and rbUi.raidBtn, "the raid buffs bar shows on login with all 7 buff boxes plus the raid-buffs summary")
+local byId = {}
+for _, b in ipairs(rbUi.buttons) do byId[b.slot.id] = b end
+check(byId.flask.count.text == "2" and byId.flask.attrs.macrotext == "/use Flask of Supreme Power",
+  "Flask of Supreme Power shows bag count and clicks to drink")
+check(byId.elixir.count.text == "3" and byId.elixir.attrs.macrotext == "/use Elixir of Shadow Power",
+  "Elixir of Shadow Power shows bag count and clicks to drink")
+check(byId.sacrifice.attrs.macrotext == "/cast Demonic Sacrifice" and byId.sacrifice.glow.shown,
+  "Demonic Sacrifice clicks to cast and glows while missing")
+check(byId.armor.attrs.macrotext == "/cast Demon Armor" and byId.armor.glow.shown,
+  "Demon Armor clicks to cast and glows while missing")
+check(byId.spellstone.count.text == "1" and byId.spellstone.attrs.macrotext == "/use Major Spellstone\n/use 16",
+  "Major Spellstone shows bag count and clicks to apply")
+check(byId.oil.count.text == "2" and byId.oil.attrs.macrotext == "/use Brilliant Wizard Oil\n/use 16",
+  "Wizard Oil shows bag count and clicks to oil main hand")
+check(byId.food.count.text == "5" and byId.food.attrs.macrotext == "/use Baked Salmon",
+  "Food picks Baked Salmon from bags and clicks to eat")
+-- 0/6 raid buffs -> red
+check(rbUi.raidBtn.value.text == "0/6" and rbUi.raidBtn.value.textColor[1] > 0.8 and rbUi.raidBtn.value.textColor[2] < 0.5,
+  "raid group buffs box shows 0/6 in red when all are missing")
+
+-- activate personal buffs + 4/6 raid group buffs (using variant names like Arcane Brilliance & Gift of the Wild)
+auras = {
+  { name = "Flask of Supreme Power", dur = 7200, exp = T + 6300 },
+  { name = "Touch of Shadow", dur = 1800, exp = T + 1500 },
+  { name = "Demon Armor", dur = 1800, exp = T + 1200 },
+  { name = "Well Fed", dur = 1800, exp = T + 900 },
+  { name = "Arcane Brilliance", dur = 3600, exp = T + 2800 },
+  { name = "Prayer of Fortitude", dur = 3600, exp = T + 2800 },
+  { name = "Gift of the Wild", dur = 3600, exp = T + 2800 },
+  { name = "Greater Blessing of Kings", dur = 1800, exp = T + 1400 },
+}
+weaponEnchant = { true, 1500000, 1, 2628, false, 0, 0, 0 } -- 25m Brilliant Wizard Oil on main hand
+fire("UNIT_AURA", "player")
+check(not byId.flask.glow.shown and byId.flask.timer.text == "1h45" and byId.flask.cd.cdDur == 7200,
+  "active Flask stops glowing and shows countdown + radial cooldown sweep")
+check(not byId.sacrifice.glow.shown and byId.sacrifice.timer.text == "25m",
+  "Touch of Shadow satisfies Demonic Sacrifice and shows countdown")
+check(not byId.armor.glow.shown and byId.armor.timer.text == "20m",
+  "active Demon Armor stops glowing and shows countdown")
+check(not byId.oil.glow.shown and byId.oil.timer.text == "25m",
+  "active main-hand Wizard Oil stops glowing and shows countdown")
+check(not byId.food.glow.shown and byId.food.timer.text == "15m",
+  "Well Fed stops glowing and shows countdown")
+check(byId.elixir.glow.shown, "still-missing Elixir of Shadow Power keeps glowing")
+check(rbUi.raidBtn.value.text == "4/6" and rbUi.raidBtn.value.textColor[1] > 0.8 and rbUi.raidBtn.value.textColor[2] > 0.7,
+  "4/6 raid buffs (matching Arcane Brilliance, Prayer of Fortitude, Gift of the Wild, Greater Kings) shows yellow")
+rbUi.raidBtn.scripts.OnEnter(rbUi.raidBtn)
+local tipText = table.concat(GameTooltip.lines, "\n")
+check(tipText:find("Arcane Brilliance", 1, true) and tipText:find("Divine Spirit (missing)", 1, true) and tipText:find("Blessing of Wisdom (missing)", 1, true),
+  "hovering the raid buffs box expands present variant names and missing buffs")
+
+-- 6/6 raid buffs -> green
+auras[#auras + 1] = { name = "Prayer of Spirit", dur = 3600, exp = T + 2500 }
+auras[#auras + 1] = { name = "Greater Blessing of Wisdom", dur = 1800, exp = T + 1500 }
+fire("UNIT_AURA", "player")
+check(rbUi.raidBtn.value.text == "6/6" and rbUi.raidBtn.value.textColor[2] > 0.8 and rbUi.raidBtn.value.textColor[1] < 0.5,
+  "6/6 raid buffs turns green")
+
+-- combat safety + /w60 buffs toggle
+state.combat = true
+SlashCmdList.WARLOCKSIXTY("buffs")
+check(rbUi.bar.shown, "/w60 buffs waits until combat ends before hiding secure buttons")
+state.combat = false
+SlashCmdList.WARLOCKSIXTY("buffs")
+check(not rbUi.bar.shown and WarlockSixtyDB.opt.raidBuffs == false, "/w60 buffs hides the bar out of combat")
+SlashCmdList.WARLOCKSIXTY("buffs")
+check(rbUi.bar.shown and WarlockSixtyDB.opt.raidBuffs == true, "/w60 buffs shows it again")
 
 -- close, right-click for the menu, /w60 list
 jb.minimap:Click()
