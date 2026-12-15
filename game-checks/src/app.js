@@ -94,16 +94,18 @@ function applyTree(tree) {
 
 // A tick made on any device or in the in-game window: the newest one counts.
 const recFor = (id) => pickRec(checks[id], game && game.checks && game.checks[id], DEFAULT_DONE[id]);
-const profitItems = () => ((game && game.profits) || []).map((p) => ({
-  id: p.id,
-  itemId: p.itemId,
-  profitItem: true,
-  s: 'daily',
-  t: `Craft: ${p.name} (+${formatCopper(p.profit)})`,
-  n: `${p.prof}${p.demand ? ` · ${p.demand}` : ''} · Sell ${formatCopper(p.sell)} · Mats ${formatCopper(p.cost)} (from latest Auctionator Full Scan)`,
-  ah: p.ah,
-  w: p.mats.length ? p.mats : p.ah,
-}));
+const profitItems = () => ((game && game.profits) || []).map((p) => {
+  const netRev = (Number(p.cost) || 0) + (Number(p.profit) || 0);
+  return {
+    id: p.id,
+    itemId: p.itemId,
+    profitItem: true,
+    s: 'daily',
+    t: `Craft: ${p.name} (+${formatCopper(p.profit)})`,
+    n: `Cost ${formatCopper(p.cost)} · Rev ${formatCopper(netRev)}${p.demand ? ` · ${p.demand}` : ''} · ${p.prof}`,
+    ah: p.ah,
+  };
+});
 const allItems = () => ITEMS.concat(profitItems(), custom);
 const done = (i, now) => {
   if (i.id === 'mooncloth' && game && game.mooncloth && game.mooncloth.known) {
@@ -129,7 +131,7 @@ function row(i, now) {
     : mc && mc.status === 'ready' ? '<span class="tag g">ready</span>'
     : mc && mc.status === 'on-cd' ? `<span class="tag h">${esc(mc.label)}</span>` : '';
   const tags = (i.ah && i.ah.length ? '<span class="tag ah">AH list</span>' : '') + (i.v ? '<span class="tag v">verify</span>' : '') + (i.h ? '<span class="tag h">habit</span>' : '') + (autoAt(i, ev, now) ? '<span class="tag g">from game</span>' : '') + mcTag;
-  const sub = i.w && i.w.length ? i.w : (i.ah && i.ah.length ? i.ah : null);
+  const sub = i.profitItem ? null : (i.w && i.w.length ? i.w : (i.ah && i.ah.length ? i.ah : null));
   const list = sub ? `<span class="wl">${sub.map((x, k) => `<span${i.ev && evAt(ev, i.ev[k], from) ? ' class="got"' : ''}>${esc(x)}</span>`).join('')}</span>` : '';
   const del = i.mine ? `<button type="button" class="del" data-del="${id}" aria-label="Delete ${esc(i.t)}">×</button>` : '<span></span>';
   let metrics = '';
@@ -220,11 +222,11 @@ function renderProfitChartSvg(days, todayKey) {
     + minLbl + bars + '</svg>';
 }
 
-function renderUndercutBanner(ahItems) {
-  const list = undercutItems(ahItems);
+function renderUndercutBanner(ahItems, excludeItemIds = null, heading = 'Undercut active auctions') {
+  const list = undercutItems(ahItems, excludeItemIds);
   if (!list.length) return '';
   const rowsHtml = list.map((u) => `<li><span><b>${esc(u.name)}</b> <span class="uc-prices">(${u.active} active · Yours ${esc(formatCopper(u.myPrice))} vs Low ${esc(formatCopper(u.lowestPrice))})</span></span><span class="uc-amt">${esc(formatUndercut(u.undercutQty, u.undercutBy))}</span></li>`).join('');
-  return `<div class="undercut-banner" role="status"><div class="undercut-banner-title">Undercut active auctions (${list.length})</div><ul class="undercut-list">${rowsHtml}</ul></div>`;
+  return `<div class="undercut-banner" role="status"><div class="undercut-banner-title">${esc(heading)} (${list.length})</div><ul class="undercut-list">${rowsHtml}</ul></div>`;
 }
 
 function renderProfitModal(now = Date.now()) {
@@ -298,9 +300,10 @@ function render() {
       const pList = pTotal
         ? `<ul>${pOpen.concat(pDone).map((i) => row(i, now)).join('')}</ul>`
         : '<p class="profit-empty">Run an Auctionator Full Scan in game to populate your top 5 crafts.</p>';
+      const profitIds = new Set(pOpen.concat(pDone).map((i) => i.itemId).filter(Boolean));
       body = `<ul>${regular.map((i) => row(i, now)).join('')}</ul>`
         + `<div class="profit-head"><h4>AH Craft Profits${pCount}</h4><button type="button" id="profitTrackerBtn" class="profit-btn">Profit tracker</button></div>`
-        + renderUndercutBanner(game && game.ahItems)
+        + renderUndercutBanner(game && game.ahItems, profitIds, 'Other undercut active auctions')
         + pList;
     } else body = `<ul>${its.map((i) => row(i, now)).join('')}</ul>`;
     return `<section id="${sec.id}" class="${sec.id}"><details data-sec="${sec.id}"${closed.has(sec.id) ? '' : ' open'}><summary><h2>${esc(sec.name)}<span>${d}/${its.length}</span></h2></summary><p class="sub">${esc(sec.sub)}</p>${body}</details></section>`;

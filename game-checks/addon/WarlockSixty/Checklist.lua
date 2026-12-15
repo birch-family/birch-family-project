@@ -142,24 +142,34 @@ local function loadItems()
     for idx = 1, math.min(20, #profits) do
       local p = profits[idx]
       if type(p) == "table" and type(p.name) == "string" and p.name ~= "" then
+        local itemId = tonumber(p.itemId) or nil
+        local displayName = p.name
+        if itemId and displayName:match("^Item %d+$") and ns.resolveItemName then
+          local resolved = ns.resolveItemName(itemId)
+          if resolved and resolved ~= "" then displayName = resolved; p.name = resolved end
+        end
         local ah = listOf(p.ah)
         local mats = listOf(p.mats)
-        local id = p.id or (p.itemId and ("profit-" .. tostring(p.itemId))) or ("profit-" .. idx)
-        local demand = type(p.demand) == "string" and p.demand ~= "" and (" · " .. p.demand) or ""
+        local id = p.id or (itemId and ("profit-" .. tostring(itemId))) or ("profit-" .. idx)
+        local demand = type(p.demand) == "string" and p.demand ~= "" and p.demand or ""
+        local cost = tonumber(p.cost) or 0
+        local netRev = cost + (tonumber(p.profit) or 0)
         items[#items + 1] = {
           id = id,
-          itemId = tonumber(p.itemId) or nil,
+          itemId = itemId,
           s = "daily",
           profitItem = true,
-          t = ("Craft: %s (+%s)"):format(p.name, fmt(p.profit)),
-          n = ("%s%s · Sell %s · Mats %s%s"):format(
-            p.prof or "Craft", demand, fmt(p.sell), fmt(p.cost),
-            mats and (" · " .. table.concat(mats, ", ")) or ""),
-          profitDetail = ("|cff7ee35f+%s est|r%s  |cffaaaaaa(%s · Mats: %s)|r"):format(
-            fmt(p.profit), demand ~= "" and ("  |cff9dd9ff" .. p.demand .. "|r") or "",
-            p.prof or "Craft", mats and table.concat(mats, ", ") or "?"),
+          t = ("Craft: %s (+%s)"):format(displayName, fmt(p.profit)),
+          n = ("%s%s · Cost %s · Net rev %s (Sell %s -5%% AH)%s"):format(
+            p.prof or "Craft", demand ~= "" and (" · " .. demand) or "",
+            fmt(cost), fmt(netRev), fmt(p.sell),
+            mats and (" · Mats: " .. table.concat(mats, ", ")) or ""),
+          profitDetail = ("|cffe69d5cCost %s|r · |cff9dd9ffRev %s|r%s  |cffaaaaaa(%s)|r"):format(
+            fmt(cost), fmt(netRev),
+            demand ~= "" and ("  |cffcccccc" .. demand .. "|r") or "",
+            p.prof or "Craft"),
           ah = ah,
-          ahn = ah and ("JB: Craft " .. p.name) or nil,
+          ahn = ah and ("JB: Craft " .. displayName) or nil,
         }
       end
     end
@@ -384,7 +394,7 @@ local function build()
   undercutText = fs(undercutStrip, "GameFontHighlightSmall", COL_W - 12)
   undercutText:SetPoint("TOPLEFT", 6, -4)
   undercutStrip:SetScript("OnEnter", function(self)
-    local list = ns.undercutItems and ns.undercutItems() or {}
+    local list = self.list or {}
     if #list == 0 then return end
     local fmt = ns.fmtCopper or function(c) return tostring(c) .. "c" end
     local lines = {}
@@ -394,7 +404,7 @@ local function build()
       lines[#lines + 1] = ("|cffff9933%s|r (%d active): %s  |cffaaaaaa[Yours %s · Low %s]|r"):format(
         u.name, u.active, uShort, fmt(u.myPrice or 0), fmt(lowP))
     end
-    tooltip(self, "Undercut Active Auctions (Latest Full Scan)", lines)
+    tooltip(self, "Other Undercut Active Auctions (Latest Full Scan)", lines)
   end)
   undercutStrip:SetScript("OnLeave", function() GameTooltip:Hide() end)
   undercutStrip:Hide()
@@ -612,8 +622,16 @@ function refresh()
         profitBarTitle:SetText(pTotal > 0 and ("AH Craft Profits (%d open · %d done)"):format(#profitOpen, #profitDone) or "AH Craft Profits")
         placeAt(profitBar, x, y)
         y = y + 26
-        local uList = ns.undercutItems and ns.undercutItems() or {}
+        local profitIds = {}
+        for _, e in ipairs(profitOpen) do if e.i.itemId then profitIds[e.i.itemId] = true end end
+        for _, e in ipairs(profitDone) do if e.i.itemId then profitIds[e.i.itemId] = true end end
+        local allUndercuts = ns.undercutItems and ns.undercutItems() or {}
+        local uList = {}
+        for _, u in ipairs(allUndercuts) do
+          if not (u.itemId and profitIds[u.itemId]) then uList[#uList + 1] = u end
+        end
         if undercutStrip and #uList > 0 then
+          undercutStrip.list = uList
           local parts = {}
           for idx = 1, math.min(4, #uList) do
             local u = uList[idx]
@@ -621,11 +639,13 @@ function refresh()
             parts[#parts + 1] = u.name .. " " .. uShort
           end
           if #uList > 4 then parts[#parts + 1] = ("+%d more"):format(#uList - 4) end
-          undercutText:SetText(("|cffff9933Undercut (%d):|r %s"):format(#uList, table.concat(parts, " · ")))
+          undercutText:SetText(("|cffff9933Other undercuts (%d):|r %s"):format(#uList, table.concat(parts, " · ")))
           local uh = math.max(20, undercutText:GetStringHeight() + 8)
           undercutStrip:SetHeight(uh)
           placeAt(undercutStrip, x, y)
           y = y + uh + 4
+        elseif undercutStrip then
+          undercutStrip.list = nil
         end
         if pTotal == 0 then
           placeAt(profitEmpty, x, y)

@@ -881,16 +881,25 @@ check(chat[#chat]:find("Undercut on 2 active auctions", 1, true)
   "Full Scan announces undercut active auctions in chat with counts and amounts")
 cl.refresh()
 check(rows["profit-15993"].title.text:find("!UNDERCUT", 1, true)
+  and rows["profit-15993"].detail.text:find("Cost 3g 60s", 1, true)
+  and rows["profit-15993"].detail.text:find("Rev 19g", 1, true)
+  and not rows["profit-15993"].detail.text:find("Mats:", 1, true)
+  and not rows["profit-15993"].detail.text:find("est", 1, true)
   and rows["profit-15993"].detail.text:find("Undercut: 1 item (-1c)", 1, true)
   and not rows["profit-14156"].title.text:find("!UNDERCUT", 1, true),
-  "undercut profit rows show !UNDERCUT tag and exact undercut metric while non-undercut rows stay clean")
+  "profit rows show Cost/Rev (no mats clutter or redundant est), !UNDERCUT tag, and per-item undercut metric")
 check(ui.undercutStrip and ui.undercutStrip.shown
+  and ui.undercutText.text:find("Other undercuts (1):", 1, true)
   and ui.undercutText.text:find("Gnomish Alarm-o-Bot 20 items (-1g)", 1, true)
-  and ui.undercutText.text:find("Thorium Grenade 1 item (-1c)", 1, true),
-  "undercut alert strip flags ALL undercut active auctions (including non-top-5 items like Alarm-o-Bot)")
+  and not ui.undercutText.text:find("Thorium Grenade", 1, true),
+  "undercut alert strip above profit list ONLY flags other active auctions (no redundant repeat of profit-list items)")
 ui.undercutStrip.scripts.OnEnter(ui.undercutStrip)
 check(table.concat(GameTooltip.lines, "\n"):find("Yours 5g", 1, true) and table.concat(GameTooltip.lines, "\n"):find("Low 4g", 1, true),
   "hovering undercut strip shows your price vs lowest competitor price")
+
+-- Persistent item names: craft & reagent names are saved in me.itemNames so /reload never shows "Item 15993"
+check(type(me.itemNames) == "table" and me.itemNames["15993"] == "Thorium Grenade" and me.itemNames["14156"] == "Runecloth Bag" and me.itemNames["12359"] == "Thorium Bar",
+  "craft and reagent names are persisted in SavedVariables so names stay intact across /reload without re-opening professions")
 
 -- Also verify Auctionator.Database:ProcessScan (paginated Full Scan without ReplicateItems!) detects undercuts from priceInfo
 T = T + 10; t = GetServerTime()
@@ -913,6 +922,21 @@ C_AuctionHouse.ConfirmCommoditiesPurchase(12359, 3)
 playerMoney = playerMoney - 30000
 fire("PLAYER_MONEY")
 fire("AUCTION_HOUSE_CLOSED")
+-- Regression: walking away from the AH clears Blizzard's GetNumOwnedAuctions() to 0; opening/closing
+-- the checklist or receiving a stray OWNED_AUCTIONS_UPDATED outside the AH must NEVER wipe active/undercut data!
+local savedOwned = ownedAuctions
+ownedAuctions = {}
+fire("OWNED_AUCTIONS_UPDATED")
+cl.toggle() -- close
+cl.toggle() -- re-open
+check(#ns.undercutItems() == 2 and ns.itemAhMetrics(18645, T).undercutQty == 20 and ns.itemAhMetrics(15993, T).active == 3,
+  "walking away from the AH and opening/closing the checklist never wipes active auctions or undercut flags")
+-- Even re-opening the AH before the server replies with OWNED_AUCTIONS_UPDATED must NOT wipe saved data
+fire("AUCTION_HOUSE_SHOW")
+check(#ns.undercutItems() == 2 and ns.itemAhMetrics(18645, T).undercutBy == 10000,
+  "opening the AH before OWNED_AUCTIONS_UPDATED arrives preserves existing active & undercut data")
+fire("AUCTION_HOUSE_CLOSED")
+ownedAuctions = savedOwned
 fire("MERCHANT_SHOW")
 BuyMerchantItem(1, 1) -- Rune Thread (reagent)
 playerMoney = playerMoney - 5000

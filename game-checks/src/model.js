@@ -253,10 +253,11 @@ export function itemAhMetrics(ahItems, itemId, nowMs) {
 }
 
 /** All active auctions currently flagged as undercut after the latest Full Scan, sorted by undercut impact. */
-export function undercutItems(ahItems) {
+export function undercutItems(ahItems, excludeItemIds = null) {
   if (!ahItems || typeof ahItems !== 'object') return [];
+  const skip = excludeItemIds ? new Set(Array.from(excludeItemIds, (x) => Number(x))) : null;
   return Object.entries(ahItems)
-    .filter(([, e]) => e && e.active > 0 && e.undercutBy > 0)
+    .filter(([id, e]) => e && e.active > 0 && e.undercutBy > 0 && !(skip && skip.has(Number(id))))
     .map(([id, e]) => ({
       itemId: Number(id) || 0,
       name: e.name || `Item ${id}`,

@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.8.1"
+local VERSION = "1.8.2"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -512,14 +512,45 @@ local function aucApi()
   if type(a) == "table" and type(a.GetAuctionPriceByItemID) == "function" then return a end
 end
 
--- Compact recipe cache ("outId:yield:matId x qty,..." joined by ";") keeps SavedVariables tiny (<15 KB).
+-- Compact recipe cache ("outId:yield:matId x qty,..." joined by ";") + persisted itemNames map
+-- so craft & reagent names survive /reload and fresh logins without re-opening profession tabs.
 local memNames = {}
+local MAX_SAVED_NAMES = 400
 local function rememberName(id, name)
-  if id and type(name) == "string" and name ~= "" then memNames[id] = name end
+  id = tonumber(id)
+  if not id or type(name) ~= "string" or name == "" then return end
+  if name:match("^Item %d+$") then return end
+  memNames[id] = name
+  if me then
+    me.itemNames = me.itemNames or {}
+    local k = tostring(id)
+    if me.itemNames[k] ~= name then
+      local n = 0
+      for _ in pairs(me.itemNames) do n = n + 1 end
+      if n < MAX_SAVED_NAMES or me.itemNames[k] ~= nil then
+        me.itemNames[k] = name
+      end
+    end
+  end
 end
 
 local function resolveItemName(id)
-  return (id and memNames[id]) or itemNameById(id)
+  id = tonumber(id)
+  if not id then return nil end
+  if memNames[id] then return memNames[id] end
+  if me and type(me.itemNames) == "table" then
+    local saved = me.itemNames[tostring(id)]
+    if type(saved) == "string" and saved ~= "" then
+      memNames[id] = saved
+      return saved
+    end
+  end
+  local liveName = itemNameById(id)
+  if liveName and liveName ~= "" then
+    rememberName(id, liveName)
+    return liveName
+  end
+  return nil
 end
 
 local function encodeRecipes(list)
@@ -763,7 +794,9 @@ end
 local function recalcProfits(announce, fromFullScan)
   if not me then return false end
   local t = now()
-  if scanOwnedAuctions then pcall(scanOwnedAuctions) end
+  -- Only re-read Blizzard's owned auction buffer when AH is actually open and has loaded;
+  -- outside the AH Blizzard returns 0, which must never wipe saved active/undercut data.
+  if scanOwnedAuctions then pcall(scanOwnedAuctions, false) end
   local cache = me.recipes
   local listT = type(cache) == "table" and decodeRecipes(cache.T) or {}
   local listE = type(cache) == "table" and decodeRecipes(cache.E) or {}
@@ -1319,6 +1352,7 @@ end
 
 -- ---------- Personal AH ledger: active auctions, daily sales, spend, revenue & profit ----------
 local atAH, atMerchant = false, false
+local ownedLoadedThisVisit = false
 local lastMoney = nil
 local lastOwnedQueryAt = 0
 local postedBuyout = {}
@@ -1620,8 +1654,13 @@ local function recordSoldAuction(itemId, itemName, estRev, qty, dayKey, t)
   me.ahPending[#me.ahPending + 1] = { name = itemName, itemId = itemId, rev = estRev, cost = estCost, day = dayKey, t = t }
 end
 
-scanOwnedAuctions = function()
+scanOwnedAuctions = function(fromEvent)
   if not me then return end
+  -- Blizzard clears GetNumOwnedAuctions() to 0 as soon as the AH closes (and before the first
+  -- OWNED_AUCTIONS_UPDATED reply arrives on open). Never overwrite saved active/undercut state
+  -- unless the AH is open and we have an authoritative server response (or non-empty buffer).
+  if not atAH then return end
+  if fromEvent then ownedLoadedThisVisit = true end
   local counts, names, minPrices = {}, {}, {}
   local gotData, apiUsed, activeTotal, soldTotal = false, "none", 0, 0
   local t = now()
@@ -1629,6 +1668,7 @@ scanOwnedAuctions = function()
   if C_AuctionHouse and C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetOwnedAuctionInfo then
     local okN, num = pcall(C_AuctionHouse.GetNumOwnedAuctions)
     if okN and type(num) == "number" then
+      if num == 0 and not ownedLoadedThisVisit then return end
       gotData, apiUsed = true, "C_AuctionHouse"
       local soldStatus = (Enum and Enum.AuctionStatus and Enum.AuctionStatus.Sold) or 1
       for i = 1, num do
@@ -1682,6 +1722,7 @@ scanOwnedAuctions = function()
   elseif GetNumAuctionItems and GetAuctionItemInfo then
     local okN, num = pcall(GetNumAuctionItems, "owner")
     if okN and type(num) == "number" then
+      if num == 0 and not ownedLoadedThisVisit then return end
       gotData, apiUsed = true, "Classic"
       for i = 1, num do
         local okI, name, _, count, _, _, _, _, minBid, _, buyoutPrice, _, _, _, _, _, saleStatus, itemId = pcall(GetAuctionItemInfo, "owner", i)
@@ -2175,12 +2216,25 @@ function handlers.ADDON_LOADED(name)
   f:UnregisterEvent("ADDON_LOADED")
 end
 
+local function warmRecipeItemNames()
+  if not me or type(me.recipes) ~= "table" then return end
+  for _, code in ipairs({ "T", "E" }) do
+    for _, rec in ipairs(decodeRecipes(me.recipes[code])) do
+      if rec.o then resolveItemName(rec.o) end
+      for _, m in ipairs(rec.m or {}) do
+        if m[1] then resolveItemName(m[1]) end
+      end
+    end
+  end
+end
+
 function handlers.PLAYER_ENTERING_WORLD()
   me.level = UnitLevel("player")
   if GetMoney then
     local ok, cur = pcall(GetMoney)
     if ok and type(cur) == "number" then lastMoney = cur end
   end
+  warmRecipeItemNames()
   refreshLive()
   if C_Timer and C_Timer.After then
     C_Timer.After(3, function() pcall(checkWeeklyQuests, true) end)
@@ -2197,15 +2251,17 @@ end
 
 function handlers.AUCTION_HOUSE_SHOW()
   atAH = true
+  ownedLoadedThisVisit = false
   hookAuctionator()
   hookLedgerApis()
   if GetMoney then
     local ok, cur = pcall(GetMoney)
     if ok and type(cur) == "number" then lastMoney = cur end
   end
-  -- Lightweight throttled query for our own active auctions (max once per 30s, never a market scan).
+  -- Lightweight throttled query for our own active auctions (max once per 15s, never a market scan).
+  -- Wait for OWNED_AUCTIONS_UPDATED / AUCTION_OWNED_LIST_UPDATE before replacing saved active counts.
   local t = now()
-  if (t - lastOwnedQueryAt) >= 30 and not (InCombatLockdown and InCombatLockdown()) then
+  if (t - lastOwnedQueryAt) >= 15 and not (InCombatLockdown and InCombatLockdown()) then
     lastOwnedQueryAt = t
     if C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions then
       local okQ = pcall(C_AuctionHouse.QueryOwnedAuctions, {})
@@ -2214,16 +2270,16 @@ function handlers.AUCTION_HOUSE_SHOW()
       pcall(GetOwnerAuctionItems)
     end
   end
-  scanOwnedAuctions()
 end
 
 function handlers.AUCTION_HOUSE_CLOSED()
   atAH = false
+  ownedLoadedThisVisit = false
   lastAhBuy = nil
 end
 
-handlers.OWNED_AUCTIONS_UPDATED = scanOwnedAuctions
-handlers.AUCTION_OWNED_LIST_UPDATE = scanOwnedAuctions
+handlers.OWNED_AUCTIONS_UPDATED = function() scanOwnedAuctions(true) end
+handlers.AUCTION_OWNED_LIST_UPDATE = function() scanOwnedAuctions(true) end
 handlers.MERCHANT_SHOW = function()
   atMerchant = true
   hookLedgerApis()
@@ -2254,6 +2310,7 @@ function handlers.CHAT_MSG_SYSTEM(msg)
     local ie = itemMetricEntry(itemId, dk, soldName)
     if ie then
       ie.a = math.max(0, ie.a - 1)
+      if ie.a == 0 then ie.uq, ie.ub = 0, 0 end
       ie.s = ie.s + 1
       ie.r = ie.r + estRev
       ie.c = ie.c + estCost
@@ -2399,6 +2456,7 @@ ns.live = function() return me end
 ns.refreshLive = refreshLive
 ns.fmtCopper = fmtCopper
 ns.recalcProfits = recalcProfits
+ns.resolveItemName = resolveItemName
 ns.itemAhMetrics = getItemAhMetrics
 ns.undercutItems = getUndercutItems
 ns.formatUndercutShort = formatUndercutShort

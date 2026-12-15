@@ -118,7 +118,7 @@ test('demo data round-trips through the parser and ticks writs done today', () =
 test('diagnostics text names versions, errors and recent turn-ins', () => {
   const g = readGame(parseSavedVariables(fixture));
   const text = diagnosticsText({ game: g, upload: { up: 1797300100000, dv: '1' }, latest: '1.0.0', now: 1797300200000 });
-  assert.match(text, /Addon on Steam Deck: 1\.8\.1/);
+  assert.match(text, /Addon on Steam Deck: 1\.8\.2/);
   assert.match(text, /interface 16001, addon TOC 16001/);
   assert.match(text, /Addon features: checklist on, revive on \(2 picks\)/);
   assert.match(text, /Gamepad mode: on/);
@@ -269,6 +269,10 @@ test('dailyKey, itemAhMetrics, undercutItems, and profitSummary align with 15:00
   assert.equal(formatUndercut(ucs[0].undercutQty, ucs[0].undercutBy), '20 items (-1g)');
   assert.equal(formatUndercut(ucs[1].undercutQty, ucs[1].undercutBy), '1 item (-1c)');
   assert.equal(formatUndercut(0, 10000), '-1g');
+  // Excluding profit-list item IDs leaves only non-profit-list undercut items for the top banner
+  const otherUcs = undercutItems(g.ahItems, new Set([15993, 14156]));
+  assert.equal(otherUcs.length, 1);
+  assert.equal(otherUcs[0].name, 'Gnomish Alarm-o-Bot');
 
   // Profit summary aggregates today, 7d, and all tracked days (including negative net days)
   const sum = profitSummary([

@@ -56,9 +56,6 @@ WarlockSixtyDB = {
 				["sel:Runecloth Bag:Buyer:95000:1:5990986:1"] = 1797300241,
 				["sel:Thorium Grenade:Buyer:192000:1:5990998:1"] = 1797300241,
 			},
-			["ahSeenSold"] = {
-				["77701"] = 1797300241,
-			},
 			["class"] = "WARLOCK",
 			["ev"] = {
 				["dungeon"] = 1797300121,
@@ -68,6 +65,22 @@ WarlockSixtyDB = {
 				["q94265"] = 1797300000,
 				["raid:onyxia"] = 1797300000,
 				["spell:dreadsteed"] = 1797300000,
+			},
+			["itemNames"] = {
+				["10559"] = "Mithril Tube",
+				["10561"] = "Mithril Casing",
+				["12359"] = "Thorium Bar",
+				["12360"] = "Arcanite Bar",
+				["13867"] = "Runecloth Gloves",
+				["14047"] = "Runecloth",
+				["14156"] = "Runecloth Bag",
+				["14341"] = "Rune Thread",
+				["15992"] = "Dense Blasting Powder",
+				["15993"] = "Thorium Grenade",
+				["16040"] = "Arcane Bomb",
+				["18641"] = "Dense Dynamite",
+				["18645"] = "Gnomish Alarm-o-Bot",
+				["8170"] = "Rugged Leather",
 			},
 			["level"] = 60,
 			["log"] = {
@@ -220,7 +233,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.8.1",
+		["addon"] = "1.8.2",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -234,12 +247,12 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.8.1",
+		["errsFor"] = "1.8.2",
 		["features"] = "checklist on, revive on (2 picks)",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",
 		["iface"] = 16001,
-		["owned"] = "C_AuctionHouse: 4 active, 1 sold",
+		["owned"] = "C_AuctionHouse: 5 active, 0 sold",
 		["profUI"] = "ProfessionsFrame: Thorium Grenade (2 mats, anchor=region)",
 		["profit"] = "T=1 E=2 sell=3 excl=0 stale=0 matMiss=0 prof=3 top=3 checked=0",
 		["spellbook"] = "GetSpellTabInfo: 2 spells",
