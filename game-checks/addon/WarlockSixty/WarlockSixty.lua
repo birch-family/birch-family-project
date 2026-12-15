@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.8.3"
+local VERSION = "1.9.0"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -557,6 +557,7 @@ end
 -- so craft & reagent names survive /reload and fresh logins without re-opening profession tabs.
 local memNames = {}
 local MAX_SAVED_NAMES = 400
+local countedNames, namesCount = nil, 0 -- how many entries me.itemNames has (counted once, then kept up to date)
 local function rememberName(id, name)
   id = tonumber(id)
   if not id or type(name) ~= "string" or name == "" then return end
@@ -564,12 +565,19 @@ local function rememberName(id, name)
   memNames[id] = name
   if me then
     me.itemNames = me.itemNames or {}
+    local names = me.itemNames
     local k = tostring(id)
-    if me.itemNames[k] ~= name then
-      local n = 0
-      for _ in pairs(me.itemNames) do n = n + 1 end
-      if n < MAX_SAVED_NAMES or me.itemNames[k] ~= nil then
-        me.itemNames[k] = name
+    if names[k] ~= name then
+      if countedNames ~= names then
+        namesCount = 0
+        for _ in pairs(names) do namesCount = namesCount + 1 end
+        countedNames = names
+      end
+      if names[k] ~= nil then
+        names[k] = name
+      elseif namesCount < MAX_SAVED_NAMES then
+        names[k] = name
+        namesCount = namesCount + 1
       end
     end
   end
@@ -1313,14 +1321,19 @@ local function scanTradeSkillRecipes()
   end
 end
 
-local scanPending = false
-local function onTradeSkillEvent()
-  checkMooncloth()
-  scanTradeSkillRecipes()
-  if not scanPending and C_Timer and C_Timer.After then
-    scanPending = true
+-- Opening a profession scans its recipes straight away; the update events that follow (they fire
+-- repeatedly while the list loads and after every craft) share one rescan 0.2 seconds later.
+local scanQueuedAt = nil -- GetTime() when the rescan was queued; forgotten after 2s just in case
+local function onTradeSkillEvent(opened)
+  if opened or not (C_Timer and C_Timer.After) then
+    checkMooncloth()
+    scanTradeSkillRecipes()
+  end
+  local gt = (GetTime and GetTime()) or 0
+  if (not scanQueuedAt or gt - scanQueuedAt > 2) and C_Timer and C_Timer.After then
+    scanQueuedAt = gt
     C_Timer.After(0.2, function()
-      scanPending = false
+      scanQueuedAt = nil
       pcall(checkMooncloth)
       pcall(scanTradeSkillRecipes)
     end)
@@ -1922,7 +1935,7 @@ local function observeSale(obs)
   if rev and rev > 0 and (obs.q or 0) >= (rec.rq or 0) then rec.rv, rec.rq = rev, obs.q end
   if obs.fromScan then rec.ad = true else dropActive(rec) end
   bookSale(rec)
-  pruneSales(t)
+  pruneSales(now())
   return rec
 end
 
@@ -2108,15 +2121,15 @@ local function observeSaleMail(m, claimed, t)
   local key, anchor = mailKey(m, net), mailAnchor(m, t)
   local entry = knownMail(key, anchor, claimed)
   if not entry then
-    entry = { k = key, a = anchor }
-    me.ahMail[#me.ahMail + 1] = entry
-    claimed[entry] = true
     -- A delivered mail was sent about (30 - daysLeft) days ago; a temp invoice is from just now.
     local left = tonumber(m.daysLeft) or 30
     local soldAt = (not isTemp and left > 0 and left <= 30.1) and math.floor(t - (30 - left) * 86400 + 0.5) or t
     observeSale({ slot = isTemp and "tm" or "m", name = m.itemName, qty = m.count, qtyQ = true, t = soldAt,
       rev = net, q = isTemp and Q_TEMP or Q_MAIL })
-    entry.v = 0
+    -- Remembered only once it's been counted: if counting failed, the next visit tries again.
+    entry = { k = key, a = anchor, v = 0 }
+    me.ahMail[#me.ahMail + 1] = entry
+    claimed[entry] = true
     if mailVisit then mailVisit.seen[entry] = true end
     return true
   end
@@ -2217,7 +2230,7 @@ local function onMailLooted(index)
   end
 end
 
--- Saved data from addon 1.8.3 and older: ahPending (sales waiting for their mail) becomes sale
+-- Saved data from addon 1.8.3 and older (before 1.9.0): ahPending (sales waiting for their mail) becomes sale
 -- records that are already booked, and ahSeenMail fingerprints become mail-index entries, so
 -- nothing is counted again after the update. ahSeenSold isn't needed any more.
 local function migrateLedger()
@@ -2943,11 +2956,11 @@ handlers.PLAYERBANKSLOTS_CHANGED = function() checkOwned(true) end
 handlers.SPELLS_CHANGED = function() checkOwned(false) end
 handlers.UPDATE_FACTION = checkReps
 handlers.SKILL_LINES_CHANGED = function() checkProfs(); checkMooncloth() end
-handlers.TRADE_SKILL_SHOW = onTradeSkillEvent
-handlers.TRADE_SKILL_UPDATE = onTradeSkillEvent
-handlers.TRADE_SKILL_DATA_SOURCE_READY = onTradeSkillEvent
-handlers.TRADE_SKILL_DATA_SOURCE_CHANGED = onTradeSkillEvent
-handlers.TRADE_SKILL_LIST_UPDATE = onTradeSkillEvent
+handlers.TRADE_SKILL_SHOW = function() onTradeSkillEvent(true) end
+handlers.TRADE_SKILL_UPDATE = function() onTradeSkillEvent(false) end
+handlers.TRADE_SKILL_DATA_SOURCE_READY = function() onTradeSkillEvent(true) end
+handlers.TRADE_SKILL_DATA_SOURCE_CHANGED = function() onTradeSkillEvent(true) end
+handlers.TRADE_SKILL_LIST_UPDATE = function() onTradeSkillEvent(false) end
 handlers.SPELL_UPDATE_COOLDOWN = onSpellCooldownUpdate
 handlers.QUEST_LOG_UPDATE = function() checkWeeklyQuests(false) end
 

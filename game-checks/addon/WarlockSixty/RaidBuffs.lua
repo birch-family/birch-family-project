@@ -1109,18 +1109,19 @@ end
 -- At most one refresh every REFRESH_GAP seconds: the first event refreshes straight away, and any
 -- that arrive within the gap share one more refresh at its end, so the bar is never left stale.
 local REFRESH_GAP = 0.2
-local lastRefreshAt, refreshQueued = -math.huge, false
+local lastRefreshAt, refreshQueuedAt = -math.huge, nil
 local function requestRefresh()
-  if not bar or not bar:IsShown() or refreshQueued then return end
+  if not bar or not bar:IsShown() then return end
   local gt = (GetTime and GetTime()) or 0
+  if refreshQueuedAt and gt - refreshQueuedAt <= 2 then return end -- (forgotten after 2s just in case)
   if gt - lastRefreshAt >= REFRESH_GAP or not (C_Timer and C_Timer.After) then
     lastRefreshAt = gt
     refresh()
     return
   end
-  refreshQueued = true
+  refreshQueuedAt = gt
   C_Timer.After(math.max(0.05, REFRESH_GAP - (gt - lastRefreshAt)), function()
-    refreshQueued = false
+    refreshQueuedAt = nil
     if not bar or not bar:IsShown() then return end
     lastRefreshAt = (GetTime and GetTime()) or 0
     local ok, err = pcall(refresh)

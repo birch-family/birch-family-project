@@ -380,6 +380,7 @@ WarlockSixtyBoard = {
 -- ---------- load the addon the way WoW does: every file in the .toc, sharing one table ----------
 local ns = {}
 for line in io.lines(dir .. "/WarlockSixty.toc") do
+  line = line:gsub("\r$", "") -- a Windows checkout has CRLF line endings
   if line:match("%.lua$") then assert(loadfile(dir .. "/" .. line))("WarlockSixty", ns) end
 end
 local function fire(e, ...)
@@ -1563,6 +1564,18 @@ do
   check(historyWalks == 0, "20 quest-log updates never walk the whole completed-quest history (walked " .. historyWalks .. ")")
   C_QuestLog.GetAllCompletedQuestIDs = realAll
   me.ev.fieldhonor = savedFH
+
+  -- Crafting fires TRADE_SKILL_UPDATE / LIST_UPDATE over and over: they share one recipe rescan.
+  local realCount = GetNumTradeSkills
+  local rescans = 0
+  GetNumTradeSkills = function() rescans = rescans + 1; return realCount() end
+  settle(); rescans = 0
+  for _ = 1, 10 do fire("TRADE_SKILL_UPDATE"); fire("TRADE_SKILL_LIST_UPDATE") end
+  local beforeSettle = rescans
+  settle()
+  check(beforeSettle == 0 and rescans >= 1 and rescans <= 3,
+    "20 trade-skill update events share one recipe rescan (" .. rescans .. " list reads)")
+  GetNumTradeSkills = realCount
 
   -- The checklist window redraws once for a burst of game changes, not once per change.
   local cw = cl.ui().win

@@ -247,6 +247,9 @@ WarlockSixtyDB = {
 					["total"] = 1,
 				},
 			},
+			["recipes"] = {
+				["T"] = "14156:1:14047x20,8170x2,14341x1;13867:1:14047x8,14341x1",
+			},
 			["reps"] = {
 				["frostwolf"] = {
 					["cur"] = 8000,
@@ -291,7 +294,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.8.3",
+		["addon"] = "1.9.0",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -305,7 +308,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.8.3",
+		["errsFor"] = "1.9.0",
 		["features"] = "checklist on, revive on (2 picks)",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",
