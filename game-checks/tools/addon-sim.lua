@@ -1417,6 +1417,52 @@ jb.minimap:Click()
 check(chat[#chat]:find("Restart WoW", 1, true), "after a /reload that missed new files, JB says to restart WoW")
 ns.checklist = cl
 
+-- ---------- secret values (game build 1.60.1) ----------
+-- WoW hands some cooldowns and system chat lines to addons as "secret" values: type() says number
+-- or string, but comparing, indexing or doing arithmetic on one throws. Model that with tables whose
+-- every operation errors, and a type() that lies the way the game's does.
+do
+  local kinds = setmetatable({}, { __mode = "k" })
+  local function boom() error("attempt to use a secret value (simulated)", 2) end
+  local SECRET = { __index = boom, __newindex = boom, __lt = boom, __le = boom, __concat = boom, __len = boom,
+    __add = boom, __sub = boom, __mul = boom, __div = boom, __unm = boom, __call = boom }
+  local function secret(kind) local s = setmetatable({}, SECRET); kinds[s] = kind; return s end
+  local realType = type
+  type = function(v) return kinds[v] or realType(v) end
+  issecretvalue = function(v) return kinds[v] ~= nil end
+
+  local errs = WarlockSixtyDB.diag.errs
+  WarlockSixtyDB.diag.errs = {}
+  local mc = me.mooncloth
+  local savedProf, savedCd, savedT = tradeProf, GetSpellCooldown, T
+  tradeProf = "Engineering" -- Tailoring window closed: the spell-cooldown fallback is used
+  local cdCalls = 0
+  GetSpellCooldown = function() cdCalls = cdCalls + 1; return secret("number"), secret("number"), 1 end
+  T = T + 60
+  fire("SPELL_UPDATE_COOLDOWN")
+  fire("SPELL_UPDATE_COOLDOWN")
+  fire("SPELL_UPDATE_COOLDOWN")
+  local burstCalls = cdCalls
+  fire("CHAT_MSG_SYSTEM", secret("string"))
+  fire("UNIT_SPELLCAST_SUCCEEDED", "player", secret("string"), secret("number"))
+  check(me.mooncloth == mc and me.mooncloth.readyAt == mc.readyAt,
+    "a hidden Mooncloth cooldown keeps the last known timer (no false READY)")
+  check(burstCalls == 1, "a burst of SPELL_UPDATE_COOLDOWN rechecks Mooncloth once, not every global cooldown")
+  local before = cdCalls
+  T = T + 31
+  fire("SPELL_UPDATE_COOLDOWN")
+  check(cdCalls == before + 1, "Mooncloth is rechecked again 30 seconds later")
+  T = savedT -- keep the fixture's timestamps stable
+  jb.minimap:Click(); jb.minimap:Click() -- the JB menu rechecks Mooncloth too
+  local n = 0
+  for k in pairs(WarlockSixtyDB.diag.errs) do n = n + 1; print("     unexpected error: " .. k) end
+  check(n == 0, "secret cooldowns, chat lines and spell IDs are skipped without errors")
+
+  tradeProf, GetSpellCooldown = savedProf, savedCd
+  type, issecretvalue = realType, nil
+  WarlockSixtyDB.diag.errs = errs
+end
+
 -- ---------- write SavedVariables like WoW ----------
 local function ser(v, ind)
   if type(v) == "table" then

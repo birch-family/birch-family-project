@@ -281,7 +281,7 @@ end
 
 -- A pick went off (whether from the button or cast by hand): drop it from the button.
 local function castDone(unit, _, spellID)
-  if unit ~= "player" or not pending then return end
+  if not pending or (ns.isSecret and (ns.isSecret(unit) or ns.isSecret(spellID))) or unit ~= "player" then return end
   local name = spellInfo(spellID)
   for i, p in ipairs(pending) do
     if (p.k == "spell" and (p.id == spellID or p.name == name)) or (p.k == "item" and p.use == spellID) then
