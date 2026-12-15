@@ -35,9 +35,12 @@ Screenshots and logs go to `tools/deck-harness/.out/`.
 
 ## Where it runs
 
-- **CI:** `.github/workflows/deck-firefox.yml` runs on every PR that touches the hub, `shared/`,
-  `game-checks/`, `open-roadster/` or this folder. The screenshots are uploaded as the
-  `deck-firefox-harness` artifact.
+- **CI:** `.github/workflows/deck-firefox.yml` runs only on PRs/pushes that touch Steam Deck
+  navigation, gamepad/kiosk behavior, or this harness (`hub.js`, `shared/page-nav.js`,
+  `shared/gamepad-nav*.js`, `shared/pull-refresh-core.js`, `game-checks/src/shortcut.js`,
+  `game-checks/src/refresh.js`, `tools/deck-harness/**`, or the workflow file itself), plus manual
+  `workflow_dispatch` runs. Version bumps (`shared/version.js`, HTML `?v=` updates) and WoW addon
+  edits intentionally skip it. The screenshots are uploaded as the `deck-firefox-harness` artifact.
 - **Locally (Ubuntu or WSL2):**
 
   ```bash
