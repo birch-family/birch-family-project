@@ -118,7 +118,9 @@ test('demo data round-trips through the parser and ticks writs done today', () =
 test('diagnostics text names versions, errors and recent turn-ins', () => {
   const g = readGame(parseSavedVariables(fixture));
   const text = diagnosticsText({ game: g, upload: { up: 1797300100000, dv: '1' }, latest: '1.0.0', now: 1797300200000 });
-  assert.match(text, /Addon on Steam Deck: 1\.8\.2/);
+  // The fixture is written by the simulator, so it carries the addon's current VERSION.
+  const addonVersion = /^local VERSION = "([\d.]+)"/m.exec(readFileSync(new URL('../addon/WarlockSixty/WarlockSixty.lua', import.meta.url), 'utf8'))[1];
+  assert.ok(text.includes(`Addon on Steam Deck: ${addonVersion}`), `diagnostics name addon ${addonVersion}`);
   assert.match(text, /interface 16001, addon TOC 16001/);
   assert.match(text, /Addon features: checklist on, revive on \(2 picks\)/);
   assert.match(text, /Gamepad mode: on/);
