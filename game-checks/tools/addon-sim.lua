@@ -290,6 +290,8 @@ function GetCVar(k) if k == "GamePadEnable" then return "1" end end
 function GetBindingKey() return nil end
 local timers = {}
 C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
+-- Run whatever C_Timer.After queued (what the game does a moment later); timers queued while running wait for the next call.
+local function settle() local q = timers; timers = {}; for _, fn in ipairs(q) do fn() end end
 SOUNDKIT = { READY_CHECK = 8960 }
 function PlaySound() end
 local playerMoney = 5000000 -- 500g
@@ -1262,19 +1264,19 @@ check(not byId.soulstone.glow.shown and byId.soulstone.timer.text == "30m",
 -- A fresher 30m Soulstone Resurrection buff beats an older 20m-remaining saved ssCast
 WarlockSixtyDB.opt.ssCast = { at = GetServerTime() - 600, dur = 1800, target = "Healer" }
 auras = { { name = "Soulstone Resurrection", dur = 1800, exp = T + 1800 } }
-fire("UNIT_AURA", "player")
+fire("UNIT_AURA", "player"); settle()
 check(byId.soulstone.timer.text == "30m",
   "a fresher 30m Soulstone buff is not masked down to 20m by an older saved ssCast")
 auras = {}
 WarlockSixtyDB.opt.ssCast = { at = GetServerTime(), dur = 1800, target = "Healer" }
-fire("UNIT_AURA", "player")
+fire("UNIT_AURA", "player"); settle()
 byId.soulstone.scripts.OnEnter(byId.soulstone)
 check(table.concat(GameTooltip.lines, "\n"):find("Soulstone cast on Healer", 1, true),
   "Soulstone tooltip shows who it was cast on and remaining cooldown")
 WarlockSixtyDB.opt.ssCast = nil -- keep fixture clean
 -- Joining a raid makes missing Flask and Elixir start glowing
 inRaidFlag = true
-fire("GROUP_ROSTER_UPDATE")
+fire("GROUP_ROSTER_UPDATE"); settle()
 check(byId.flask.glow.shown and byId.elixir.glow.shown,
   "Flask and Elixir start glowing once in a raid group")
 -- 0/6 raid buffs -> red
@@ -1293,7 +1295,7 @@ auras = {
   { name = "Greater Blessing of Kings", dur = 1800, exp = T + 1400 },
 }
 weaponEnchant = { true, 1500000, 1, 2628, false, 0, 0, 0 } -- 25m Brilliant Wizard Oil on main hand
-fire("UNIT_AURA", "player")
+fire("UNIT_AURA", "player"); settle()
 check(not byId.flask.glow.shown and byId.flask.timer.text == "1h45" and byId.flask.cd.cdDur == 7200,
   "active Flask stops glowing and shows countdown + radial cooldown sweep")
 check(not byId.sacrifice.glow.shown and byId.sacrifice.timer.text == "25m",
@@ -1306,7 +1308,7 @@ check(not byId.food.glow.shown and byId.food.timer.text == "15m" and byId.food.i
   "Well Fed stops glowing, keeps the Swiss cheese icon, and shows countdown")
 check(byId.elixir.glow.shown, "still-missing Elixir of Shadow Power keeps glowing in raid")
 inRaidFlag = false
-fire("GROUP_ROSTER_UPDATE")
+fire("GROUP_ROSTER_UPDATE"); settle()
 check(not byId.elixir.glow.shown, "leaving the raid stops missing Elixir from glowing")
 check(rbUi.raidBtn.value.text == "4/6" and rbUi.raidBtn.value.textColor[1] > 0.8 and rbUi.raidBtn.value.textColor[2] > 0.7,
   "4/6 raid buffs (matching Arcane Brilliance, Prayer of Fortitude, Gift of the Wild, Greater Kings) shows yellow")
@@ -1336,24 +1338,24 @@ state.combat = true
 inRaidFlag = true
 local savedAuras4 = auras
 auras = {}
-fire("UNIT_AURA", "player")
+fire("UNIT_AURA", "player"); settle()
 check(rbUi.raidBtn.value.text == "4/6" and rbUi.raidBtn.value.textColor[1] > 0.8 and rbUi.raidBtn.value.textColor[2] > 0.7,
   "4/6 raid buffs stays yellow (does not flash to 0/6 red) when a combat aura scan drops auras")
 state.combat = false
 issecretvalue = function(v) return v == "__secret__" end
 auras = { { name = "__secret__", dur = 0, exp = 0, spellId = 0 } }
-fire("UNIT_AURA", "player")
+fire("UNIT_AURA", "player"); settle()
 check(rbUi.raidBtn.value.text == "4/6" and rbUi.raidBtn.value.textColor[1] > 0.8 and rbUi.raidBtn.value.textColor[2] > 0.7,
   "4/6 raid buffs stays yellow even out of combat when WoW returns secret aura values")
 issecretvalue = nil
 auras = savedAuras4
 inRaidFlag = false
-fire("UNIT_AURA", "player")
+fire("UNIT_AURA", "player"); settle()
 
 -- 6/6 raid buffs -> green, clicking does not spam chat
 auras[#auras + 1] = { name = "Prayer of Spirit", dur = 3600, exp = T + 2500 }
 auras[#auras + 1] = { name = "Greater Blessing of Wisdom", dur = 1800, exp = T + 1500 }
-fire("UNIT_AURA", "player")
+fire("UNIT_AURA", "player"); settle()
 check(rbUi.raidBtn.value.text == "6/6" and rbUi.raidBtn.value.textColor[2] > 0.8 and rbUi.raidBtn.value.textColor[1] < 0.5,
   "6/6 raid buffs turns green")
 T = T + 4
@@ -1369,7 +1371,7 @@ state.combat = true
 inRaidFlag = true
 local savedAuras = auras
 auras = {} -- simulate partial/restricted combat aura read
-fire("UNIT_AURA", "player")
+fire("UNIT_AURA", "player"); settle()
 check(not byId.flask.glow.shown and byId.flask.timer.text == "1h44" and rbUi.raidBtn.value.text == "6/6",
   "active Flask and 6/6 raid summary do not flicker if a combat aura scan drops them")
 auras = savedAuras
@@ -1416,6 +1418,61 @@ ns.checklist = nil
 jb.minimap:Click()
 check(chat[#chat]:find("Restart WoW", 1, true), "after a /reload that missed new files, JB says to restart WoW")
 ns.checklist = cl
+
+-- ---------- frame-time budget: bursts of events must not each redo the expensive work ----------
+do
+  local rb = ns.raidBuffs.ui()
+  check(rb.bar.shown, "raid buffs bar is shown for the event-burst checks")
+  local realWE, realExists = GetWeaponEnchantInfo, UnitExists
+  local refreshes, groupReads = 0, 0
+  GetWeaponEnchantInfo = function() refreshes = refreshes + 1; return realWE() end
+  UnitExists = function(u) if tostring(u):find("^raid") then groupReads = groupReads + 1 end; return realExists(u) end
+  inRaidFlag = true
+  fire("GROUP_ROSTER_UPDATE"); settle()
+  refreshes, groupReads = 0, 0
+  T = T + 1
+  -- One frame of a raid fight: 30 aura changes and 10 global cooldowns at the same moment.
+  for _ = 1, 30 do fire("UNIT_AURA", "player") end
+  for _ = 1, 10 do fire("SPELL_UPDATE_COOLDOWN") end
+  check(refreshes == 1, "a burst of 40 aura/cooldown events refreshes the raid buffs bar once straight away (got " .. refreshes .. ")")
+  settle()
+  check(refreshes == 2, "...and once more just after, so the bar ends up current (got " .. refreshes .. ")")
+  check(groupReads <= 40, "the 40-person Soulstone scan runs at most once for the whole burst (read " .. groupReads .. " raid units)")
+  groupReads = 0
+  T = T + 1
+  fire("UNIT_AURA", "player"); settle()
+  check(groupReads == 0, "a second later the raid's auras aren't read again (cached for 5 seconds)")
+  T = T + 5
+  fire("UNIT_AURA", "player"); settle()
+  check(groupReads == 40, "after 5 seconds the Soulstone scan reads the raid again")
+  inRaidFlag = false
+  fire("GROUP_ROSTER_UPDATE"); settle()
+  GetWeaponEnchantInfo, UnitExists = realWE, realExists
+
+  -- QUEST_LOG_UPDATE fires on every bit of quest progress: it must not walk the completed-quest history.
+  local realAll = C_QuestLog.GetAllCompletedQuestIDs
+  local historyWalks = 0
+  C_QuestLog.GetAllCompletedQuestIDs = function() historyWalks = historyWalks + 1; return realAll() end
+  local savedFH = me.ev.fieldhonor
+  me.ev.fieldhonor = nil -- a weekly not done yet this week, so its quest ID is still being looked for
+  for _ = 1, 20 do T = T + 4; fire("QUEST_LOG_UPDATE") end
+  check(historyWalks == 0, "20 quest-log updates never walk the whole completed-quest history (walked " .. historyWalks .. ")")
+  C_QuestLog.GetAllCompletedQuestIDs = realAll
+  me.ev.fieldhonor = savedFH
+
+  -- The checklist window redraws once for a burst of game changes, not once per change.
+  local cw = cl.ui().win
+  if not cw.shown then cl.toggle() end
+  settle()
+  local footer = cl.ui().foot.text
+  for _ = 1, 10 do fire("BAG_UPDATE_DELAYED") end
+  for _ = 1, 5 do fire("UPDATE_FACTION") end
+  local queued = #timers
+  settle()
+  check(queued >= 1 and queued <= 3, "15 bag/reputation updates with the checklist open queue one redraw, not 15 (queued " .. queued .. " timers)")
+  check(cl.ui().foot.text == footer, "the checklist still shows the same footer after the batched redraw")
+  cl.toggle()
+end
 
 -- ---------- secret values (game build 1.60.1) ----------
 -- WoW hands some cooldowns and system chat lines to addons as "secret" values: type() says number

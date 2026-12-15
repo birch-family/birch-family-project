@@ -2573,6 +2573,12 @@ local function questCompleted(qid)
 end
 
 local lastWeeklyScan = 0
+-- The completed-quest history holds thousands of IDs: looking each title up is the most expensive
+-- thing this addon does. It's only needed to learn which quest IDs the weekly quests have (they're
+-- then kept in knownWeekly, and QUEST_TURNED_IN catches new turn-ins live), so walk it at most once
+-- every 10 minutes, and never from QUEST_LOG_UPDATE (which fires on every bit of quest progress).
+local lastHistoryScan = -math.huge
+local HISTORY_SCAN_EVERY = 600
 local function checkWeeklyQuests(force)
   if not me then return end
   local gt = (GetTime and GetTime()) or 0
@@ -2626,7 +2632,9 @@ local function checkWeeklyQuests(force)
       end
     end
   end
-  if next(need) and C_QuestLog and C_QuestLog.GetTitleForQuestID then
+  if next(need) and force and (gt - lastHistoryScan) >= HISTORY_SCAN_EVERY
+    and C_QuestLog and C_QuestLog.GetTitleForQuestID then
+    lastHistoryScan = gt
     local ids
     if C_QuestLog.GetAllCompletedQuestIDs then
       local ok, list = pcall(C_QuestLog.GetAllCompletedQuestIDs)
@@ -2639,9 +2647,11 @@ local function checkWeeklyQuests(force)
       end
     end
     if ids then
+      local unloaded = 0
       for _, qid in ipairs(ids) do
         if not next(need) then break end
         local ok, title = pcall(C_QuestLog.GetTitleForQuestID, qid)
+        if ok and title == nil then unloaded = unloaded + 1 end
         if ok and type(title) == "string" and title ~= "" then
           local lower = title:lower()
           for key, pat in pairs(need) do
@@ -2654,6 +2664,9 @@ local function checkWeeklyQuests(force)
           end
         end
       end
+      -- Right after login some titles aren't loaded yet: let the next forced check (3 seconds
+      -- later, or the JB menu) try again instead of waiting 10 minutes.
+      if unloaded > 0 and next(need) then lastHistoryScan = -math.huge end
     end
   end
   if ns.changed then ns.changed() end

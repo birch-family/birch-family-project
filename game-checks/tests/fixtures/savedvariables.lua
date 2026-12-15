@@ -112,9 +112,9 @@ WarlockSixtyDB = {
 				},
 			},
 			["mooncloth"] = {
-				["checkedAt"] = 1797300249,
+				["checkedAt"] = 1797300336,
 				["known"] = true,
-				["readyAt"] = 1797309249,
+				["readyAt"] = 1797309336,
 			},
 			["profits"] = {
 				[1] = {
@@ -193,13 +193,13 @@ WarlockSixtyDB = {
 				["barrow"] = {
 					["locked"] = true,
 					["progress"] = 2,
-					["resetAt"] = 1797700249,
+					["resetAt"] = 1797700336,
 					["total"] = 5,
 				},
 				["onyraid"] = {
 					["locked"] = true,
 					["progress"] = 1,
-					["resetAt"] = 1797700249,
+					["resetAt"] = 1797700336,
 					["total"] = 1,
 				},
 			},

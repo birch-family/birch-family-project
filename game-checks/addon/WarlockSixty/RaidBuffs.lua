@@ -145,6 +145,18 @@ local raidState = { have = 0, total = #RAID_BUFFS, list = {} }
 local dirtyAttrs = false
 local scanTip
 
+-- refresh() reads every aura, the bags, the main-hand tooltip and (for the Soulstone box) every
+-- raid member's auras. Events that trigger it (UNIT_AURA, SPELL_UPDATE_COOLDOWN, bag updates) can
+-- fire many times a second in a raid, so the expensive reads are cached until what they depend on
+-- changes, and refreshes are throttled (see requestRefresh).
+local bagCache = {}                      -- scanItems results per item list, until bags change
+local mhTextCache, mhTextAt = nil, 0     -- main-hand tooltip text, until gear changes (max 30s)
+local ssHolder, ssHolderAt = nil, -math.huge -- who holds Soulstone Resurrection, for 5s
+local SS_HOLDER_TTL = 5
+local function forgetBags() bagCache = {} end
+local function forgetGear() mhTextCache = nil; bagCache = {} end
+local function forgetSoulstoneHolder() ssHolderAt = -math.huge end
+
 local function opt()
   WarlockSixtyDB = WarlockSixtyDB or {}
   WarlockSixtyDB.opt = WarlockSixtyDB.opt or {}
@@ -358,13 +370,17 @@ local function findAura(auras, patterns, spellIDs)
 end
 
 -- Find anyone in the player's party/raid (or self) who currently has Soulstone Resurrection.
-local function findSoulstoneHolder()
-  local units = { "player" }
-  local n = (GetNumGroupMembers and GetNumGroupMembers()) or 0
-  if inRaid() then
-    for i = 1, math.min(n, 40) do units[#units + 1] = "raid" .. i end
-  elseif n > 1 then
-    for i = 1, math.min(n - 1, 4) do units[#units + 1] = "party" .. i end
+local function scanSoulstoneHolder(withGroup)
+  local units = {}
+  if not withGroup then
+    units[1] = "player"
+  else
+    local n = (GetNumGroupMembers and GetNumGroupMembers()) or 0
+    if inRaid() then
+      for i = 1, math.min(n, 40) do units[#units + 1] = "raid" .. i end
+    elseif n > 1 then
+      for i = 1, math.min(n - 1, 4) do units[#units + 1] = "party" .. i end
+    end
   end
   for _, u in ipairs(units) do
     if not UnitExists or UnitExists(u) then
@@ -380,8 +396,20 @@ local function findSoulstoneHolder()
   return nil, 0, 0
 end
 
+-- The player's own buff is read every time (one unit); the rest of the group at most every 5s.
+local function findSoulstoneHolder()
+  local who, exp, dur = scanSoulstoneHolder(false)
+  if who then return who, exp, dur end
+  local gt = (GetTime and GetTime()) or 0
+  if gt - ssHolderAt >= SS_HOLDER_TTL then
+    ssHolder = { scanSoulstoneHolder(true) }
+    ssHolderAt = gt
+  end
+  return ssHolder[1], ssHolder[2], ssHolder[3]
+end
+
 -- Hidden scanning tooltip to inspect main-hand weapon imbue text when needed (e.g. Wizard Oil vs Spellstone).
-local function mainHandText()
+local function readMainHandText()
   if not CreateFrame or not UIParent then return "" end
   if not scanTip then
     local ok, tip = pcall(CreateFrame, "GameTooltip", "JBRaidBuffsScanTip", nil, "GameTooltipTemplate")
@@ -402,8 +430,17 @@ local function mainHandText()
   return table.concat(lines, "\n")
 end
 
+local function mainHandText()
+  local gt = (GetTime and GetTime()) or 0
+  if mhTextCache == nil or gt - mhTextAt > 30 then
+    mhTextCache = readMainHandText()
+    mhTextAt = gt
+  end
+  return mhTextCache
+end
+
 -- Count items (or total charges when includeCharges is true) from a priority list; returns total, best owned item name, icon, and item ID.
-local function scanItems(list, includeCharges)
+local function scanItemsNow(list, includeCharges)
   local total, bestName, bestIcon, bestId = 0, nil, nil, nil
   for _, entry in ipairs(list or {}) do
     local id = type(entry[1]) == "number" and entry[1] or nil
@@ -422,6 +459,20 @@ local function scanItems(list, includeCharges)
     end
   end
   return total, bestName, bestIcon, bestId
+end
+
+local function scanItems(list, includeCharges)
+  if not list then return 0, nil, nil, nil end
+  local key = includeCharges and "c" or "n"
+  local byList = bagCache[list]
+  if not byList then byList = {}; bagCache[list] = byList end
+  local hit = byList[key]
+  if not hit then
+    hit = { scanItemsNow(list, includeCharges) }
+    -- An icon can be missing until the item's data loads: don't cache that answer.
+    if hit[3] or hit[1] > 0 then byList[key] = hit end
+  end
+  return hit[1], hit[2], hit[3], hit[4]
 end
 
 -- Format remaining seconds compactly to fit inside a 36px box (like WoW action button cooldowns).
@@ -1050,13 +1101,37 @@ local function onSpellCast(unit, _, spellID)
     local target = (UnitExists and UnitExists("target") and UnitName and UnitName("target"))
       or (UnitName and UnitName("player")) or "target"
     opt().ssCast = { at = (GetServerTime and GetServerTime()) or 0, dur = SOULSTONE_CD, target = target }
+    forgetSoulstoneHolder()
     if bar and bar:IsShown() then refresh() end
   end
+end
+
+-- At most one refresh every REFRESH_GAP seconds: the first event refreshes straight away, and any
+-- that arrive within the gap share one more refresh at its end, so the bar is never left stale.
+local REFRESH_GAP = 0.2
+local lastRefreshAt, refreshQueued = -math.huge, false
+local function requestRefresh()
+  if not bar or not bar:IsShown() or refreshQueued then return end
+  local gt = (GetTime and GetTime()) or 0
+  if gt - lastRefreshAt >= REFRESH_GAP or not (C_Timer and C_Timer.After) then
+    lastRefreshAt = gt
+    refresh()
+    return
+  end
+  refreshQueued = true
+  C_Timer.After(math.max(0.05, REFRESH_GAP - (gt - lastRefreshAt)), function()
+    refreshQueued = false
+    if not bar or not bar:IsShown() then return end
+    lastRefreshAt = (GetTime and GetTime()) or 0
+    local ok, err = pcall(refresh)
+    if not ok and ns.noteError then ns.noteError("RaidBuffs refresh", err) end
+  end)
 end
 
 -- ---------- events ----------
 local evFrame = CreateFrame("Frame")
 evFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
+  if isSecret(arg1) then return end
   if event == "UNIT_AURA" and arg1 ~= "player" then return end
   if event == "UNIT_INVENTORY_CHANGED" and arg1 ~= "player" then return end
   if event == "UNIT_SPELLCAST_SUCCEEDED" and arg1 ~= "player" then return end
@@ -1068,6 +1143,7 @@ evFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
       return
     end
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
+      if isSecret(arg3) then return end
       onSpellCast(arg1, arg2, arg3)
       return
     end
@@ -1076,7 +1152,10 @@ evFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
       if bar and bar:IsShown() then refresh() end
       return
     end
-    if bar and bar:IsShown() then refresh() end
+    if event == "BAG_UPDATE_DELAYED" then forgetBags()
+    elseif event == "UNIT_INVENTORY_CHANGED" or event == "PLAYER_ENTERING_WORLD" or event == "SPELLS_CHANGED" then forgetGear()
+    elseif event == "GROUP_ROSTER_UPDATE" then forgetSoulstoneHolder() end
+    requestRefresh()
   end)
   if not ok and ns.noteError then ns.noteError("RaidBuffs " .. tostring(event), err) end
 end)
