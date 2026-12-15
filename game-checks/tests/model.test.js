@@ -274,23 +274,31 @@ test('dailyKey, itemAhMetrics, undercutItems, and profitSummary align with 15:00
   assert.equal(otherUcs.length, 1);
   assert.equal(otherUcs[0].name, 'Gnomish Alarm-o-Bot');
 
-  // Profit summary aggregates today, 7d, and all tracked days (including negative net days)
+  // Profit summary aggregates today, 7d, and all tracked days (including negative net days and top contributor)
   const sum = profitSummary([
-    { day: '2026-12-12', spent: 400000, made: 150000, profit: -250000, sold: 2 },
-    { day: '2026-12-13', spent: 100000, made: 500000, profit: 400000, sold: 5 },
-    { day: '2026-12-14', spent: 35000, made: 287000, profit: 252000, sold: 2 },
+    { day: '2026-12-12', spent: 400000, made: 150000, profit: -250000, sold: 2, topName: 'Runecloth Bag', topProfit: 50000 },
+    { day: '2026-12-13', spent: 100000, made: 500000, profit: 400000, sold: 5, topName: 'Arcanite Converter', topProfit: 240000 },
+    { day: '2026-12-14', spent: 35000, made: 287000, profit: 252000, sold: 2, topName: 'Thorium Grenade', topProfit: 156000 },
   ], simDayMs);
   assert.equal(sum.todayKey, '2026-12-14');
   assert.equal(sum.today.profit, 252000);
+  assert.equal(sum.today.topName, 'Thorium Grenade');
+  assert.equal(sum.today.topProfit, 156000);
   assert.equal(sum.all.spent, 535000);
   assert.equal(sum.all.made, 937000);
   assert.equal(sum.all.profit, 402000);
   assert.equal(sum.all.sold, 9);
 
-  // Demo data includes 6 profit items (5 open + 1 checked), undercut flags, and 7 days of daily history
+  // Fixture ahDays exposes persisted top profit contributor for the simulated day
+  assert.equal(g.ahDays.length, 1);
+  assert.equal(g.ahDays[0].topName, 'Thorium Grenade');
+  assert.equal(g.ahDays[0].topProfit, 156000);
+
+  // Demo data includes 6 profit items (5 open + 1 checked), undercut flags, and 7 days of daily history with top contributors
   const dg = readGame(parseSavedVariables(demoSavedVariables(simDayMs)));
   assert.equal(dg.profits.length, 6);
   assert.equal(dg.ahDays.length, 7);
+  assert.equal(dg.ahDays[4].topName, 'Arcanite Converter');
   assert.equal(undercutItems(dg.ahItems).length, 2);
 });
 

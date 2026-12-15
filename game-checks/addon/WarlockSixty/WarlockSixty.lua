@@ -607,13 +607,53 @@ end
 
 local MAX_AH_DAYS = 30
 local MAX_CHECKED_PROFITS = 15
+local MAX_DAY_ITEMS = 25
+
+local function recomputeDayTop(d)
+  if type(d) ~= "table" or type(d.by) ~= "table" then return end
+  local bestName, bestProfit = nil, nil
+  local entries = {}
+  for nm, val in pairs(d.by) do
+    local p = tonumber(val) or 0
+    if type(nm) == "string" and nm ~= "" then
+      entries[#entries + 1] = { nm = nm, p = p }
+      if bestProfit == nil or p > bestProfit or (p == bestProfit and nm < bestName) then
+        bestName, bestProfit = nm, p
+      end
+    end
+  end
+  if #entries > MAX_DAY_ITEMS then
+    table.sort(entries, function(a, b)
+      if a.p ~= b.p then return a.p > b.p end
+      return a.nm < b.nm
+    end)
+    local kept = {}
+    for i = 1, MAX_DAY_ITEMS do kept[entries[i].nm] = entries[i].p end
+    d.by = kept
+  end
+  if bestName and (bestProfit > 0 or (tonumber(d.n) or 0) > 0) then
+    d.tn = bestName
+    d.tp = bestProfit
+  else
+    d.tn, d.tp = nil, nil
+  end
+end
 
 local function pruneAhDays()
   if not me or type(me.ahDays) ~= "table" then return end
   local keys = {}
   for k in pairs(me.ahDays) do keys[#keys + 1] = k end
-  if #keys <= MAX_AH_DAYS then return end
   table.sort(keys)
+  -- Keep compact per-item breakdown (d.by) only on the 2 most recent days for mail reconciliation;
+  -- older days retain their computed top contributor (d.tn / d.tp) to stay well under the 60 KB sync cap.
+  for i = 1, #keys - 2 do
+    local d = me.ahDays[keys[i]]
+    if type(d) == "table" and type(d.by) == "table" then
+      recomputeDayTop(d)
+      d.by = nil
+    end
+  end
+  if #keys <= MAX_AH_DAYS then return end
   for i = 1, #keys - MAX_AH_DAYS do me.ahDays[keys[i]] = nil end
 end
 
@@ -631,13 +671,25 @@ local function dayEntry(dayKey)
   return d
 end
 
+local function addDayItemProfit(dayKey, itemId, itemName, profitDelta)
+  if not me or not dayKey then return end
+  local delta = math.floor((tonumber(profitDelta) or 0) + 0.5)
+  local nm = (itemId and resolveItemName(itemId)) or itemName
+  if type(nm) ~= "string" or nm == "" or nm == "?" then return end
+  if itemId and not nm:match("^Item %d+$") then rememberName(itemId, nm) end
+  local d = dayEntry(dayKey)
+  d.by = type(d.by) == "table" and d.by or {}
+  d.by[nm] = (tonumber(d.by[nm]) or 0) + delta
+  recomputeDayTop(d)
+end
+
 local function itemMetricEntry(itemId, dayKey, name)
   if not me or not itemId then return nil end
   me.ahItems = me.ahItems or {}
   local k = tostring(itemId)
   local e = me.ahItems[k]
   if type(e) ~= "table" then
-    e = { a = 0, s = 0, r = 0, c = 0, p = 0, uq = 0, ub = 0, d = dayKey, n = name }
+    e = { a = 0, s = 0, r = 0, c = 0, p = 0, uq = 0, ub = 0, cl = 0, cq = 0, d = dayKey, n = name }
     me.ahItems[k] = e
   end
   if e.d ~= dayKey then
@@ -651,8 +703,42 @@ local function itemMetricEntry(itemId, dayKey, name)
   e.p = tonumber(e.p) or 0
   e.uq = tonumber(e.uq) or 0
   e.ub = tonumber(e.ub) or 0
-  if type(name) == "string" and name ~= "" then e.n = name end
+  e.cl = tonumber(e.cl) or 0
+  e.cq = tonumber(e.cq) or 0
+  if type(name) == "string" and name ~= "" and not name:match("^Item %d+$") then e.n = name end
   return e
+end
+
+-- Surgically re-evaluate a single item's undercut flag after a post, cancel, expire, or price change,
+-- using the competitor floor (e.cl / e.cq) saved from the latest Full Scan — never touching other items.
+local function recheckItemUndercut(e, oldP)
+  if type(e) ~= "table" then return end
+  local active = tonumber(e.a) or 0
+  local myP = tonumber(e.p) or 0
+  if active <= 0 or myP <= 0 then
+    e.uq, e.ub, e.cl, e.cq = 0, 0, 0, 0
+    return
+  end
+  local compLow = tonumber(e.cl) or 0
+  if compLow <= 0 and oldP and oldP > 0 and (tonumber(e.ub) or 0) > 0 and oldP > e.ub then
+    compLow = oldP - e.ub
+  end
+  if (tonumber(e.cq) or 0) <= 0 and (tonumber(e.uq) or 0) > 0 then
+    e.cq = e.uq
+  end
+  if compLow > 0 then
+    e.cl = compLow
+    if myP <= compLow then
+      -- We undercut or matched the competitor: clear active undercut flag, but retain e.cl/e.cq
+      -- in case this cheaper listing is later cancelled/sold leaving a higher listing active.
+      e.uq, e.ub = 0, 0
+    else
+      e.ub = myP - compLow
+      if (tonumber(e.uq) or 0) <= 0 and (tonumber(e.cq) or 0) > 0 then
+        e.uq = e.cq
+      end
+    end
+  end
 end
 
 local function pruneAhItems(dayKey)
@@ -762,7 +848,7 @@ local function finalizeUndercuts(aucPriceFn, fromFullScan)
       local active = tonumber(e.a) or 0
       local myP = tonumber(e.p) or 0
       if active <= 0 or myP <= 0 then
-        e.uq, e.ub = 0, 0
+        e.uq, e.ub, e.cl, e.cq = 0, 0, 0, 0
       else
         checked = checked + 1
         local id = tonumber(k)
@@ -770,18 +856,22 @@ local function finalizeUndercuts(aucPriceFn, fromFullScan)
         if u and u.qty > 0 and u.minPrice and u.minPrice < myP then
           e.uq = u.qty
           e.ub = myP - u.minPrice
+          e.cl = u.minPrice
+          e.cq = u.qty
           flagged = flagged + 1
         elseif exact and pendingUndercuts.complete then
           -- Complete replicate/list scan saw no competitor below our price.
-          e.uq, e.ub = 0, 0
+          e.uq, e.ub, e.cl, e.cq = 0, 0, 0, 0
         elseif aucPriceFn and id then
           local mMin = aucPriceFn(id)
           if mMin and mMin > 0 and mMin < myP then
             e.uq = (u and u.qty > 0) and u.qty or 0
             e.ub = myP - mMin
+            e.cl = mMin
+            e.cq = e.uq
             flagged = flagged + 1
           else
-            e.uq, e.ub = 0, 0
+            e.uq, e.ub, e.cl, e.cq = 0, 0, 0, 0
           end
         end
       end
@@ -1353,9 +1443,15 @@ end
 -- ---------- Personal AH ledger: active auctions, daily sales, spend, revenue & profit ----------
 local atAH, atMerchant = false, false
 local ownedLoadedThisVisit = false
+local ownedByAuctionId = {}
+local ownedMapLoaded = false
 local lastMoney = nil
 local lastOwnedQueryAt = 0
 local postedBuyout = {}
+local pendingPosts = {}
+local pendingCancels = {}
+local seenAuctionCreatedEvent = false
+local seenAuctionCanceledEvent = false
 local lastAhBuy = nil
 local pendingVendorBuy = nil
 local inboxCache = {}
@@ -1365,12 +1461,40 @@ local function escapeLuaPattern(s)
   return tostring(s):gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
 end
 
-local function buildAuctionSoldPattern()
-  local raw = (type(ERR_AUCTION_SOLD_S) == "string" and ERR_AUCTION_SOLD_S ~= "")
-    and ERR_AUCTION_SOLD_S or "A buyer has been found for your auction of %s."
+local function buildSystemPattern(globalStr, fallback)
+  local raw = (type(globalStr) == "string" and globalStr ~= "") and globalStr or fallback
   return "^" .. escapeLuaPattern(raw):gsub("%%%%s", "(.+)") .. "$"
 end
-local AUCTION_SOLD_PAT = buildAuctionSoldPattern()
+local AUCTION_SOLD_PAT = buildSystemPattern(ERR_AUCTION_SOLD_S, "A buyer has been found for your auction of %s.")
+local AUCTION_EXPIRED_PAT = buildSystemPattern(ERR_AUCTION_EXPIRED_S, "Your auction of %s has expired.")
+local AUCTION_STARTED_STR = (type(ERR_AUCTION_STARTED) == "string" and ERR_AUCTION_STARTED ~= "") and ERR_AUCTION_STARTED or "Auction created."
+local AUCTION_REMOVED_STR = (type(ERR_AUCTION_REMOVED) == "string" and ERR_AUCTION_REMOVED ~= "") and ERR_AUCTION_REMOVED or "Auction cancelled."
+
+local function parseSystemItemName(raw)
+  if type(raw) ~= "string" or raw == "" then return nil, 1 end
+  local s = raw:match("^%s*(.-)%s*$")
+  local qty = 1
+  local base, n = s:match("^(.-)%s*%((%d+)%)$")
+  if not base then base, n = s:match("^(.-)%s*[x×](%d+)$") end
+  if base and tonumber(n) and tonumber(n) > 0 then
+    s = base:match("^%s*(.-)%s*$")
+    qty = tonumber(n)
+  end
+  local unbr = s:match("^%[(.-)%]$")
+  if unbr and unbr ~= "" then s = unbr end
+  return s, qty
+end
+
+local function isAhOpen()
+  if not atAH then return false end
+  if AuctionHouseFrame and AuctionHouseFrame.IsShown then
+    return AuctionHouseFrame:IsShown() and true or false
+  end
+  if AuctionFrame and AuctionFrame.IsShown then
+    return AuctionFrame:IsShown() and true or false
+  end
+  return true
+end
 
 local function isKnownReagent(itemId)
   if not itemId then return false end
@@ -1399,18 +1523,28 @@ end
 
 local function resolveTrackedItemId(itemName)
   if type(itemName) ~= "string" or itemName == "" then return nil end
+  local low = itemName:lower()
   if me and type(me.profits) == "table" then
     for _, p in ipairs(me.profits) do
-      if type(p) == "table" and p.name == itemName and p.itemId then return tonumber(p.itemId) end
+      if type(p) == "table" and p.itemId and type(p.name) == "string" and (p.name == itemName or p.name:lower() == low) then
+        return tonumber(p.itemId)
+      end
     end
   end
   if me and type(me.ahItems) == "table" then
     for k, e in pairs(me.ahItems) do
-      if type(e) == "table" and e.n == itemName then return tonumber(k) end
+      if type(e) == "table" and type(e.n) == "string" and (e.n == itemName or e.n:lower() == low) then
+        return tonumber(k)
+      end
     end
   end
   for id, nm in pairs(memNames) do
-    if nm == itemName then return tonumber(id) end
+    if nm == itemName or (type(nm) == "string" and nm:lower() == low) then return tonumber(id) end
+  end
+  if me and type(me.itemNames) == "table" then
+    for k, nm in pairs(me.itemNames) do
+      if nm == itemName or (type(nm) == "string" and nm:lower() == low) then return tonumber(k) end
+    end
   end
   local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
   if get then
@@ -1467,23 +1601,28 @@ local function estimateCraftUnitCost(itemId)
   return 0
 end
 
-local function estimateSaleRevenue(itemId)
+local function estimateSaleRevenue(itemId, qty)
   if not itemId then return 0 end
+  qty = math.max(1, tonumber(qty) or 1)
   if postedBuyout[itemId] and postedBuyout[itemId] > 0 then
-    return math.floor(postedBuyout[itemId] * 0.95 + 0.5)
+    return math.floor(postedBuyout[itemId] * qty * 0.95 + 0.5)
+  end
+  local saved = me and type(me.ahItems) == "table" and me.ahItems[tostring(itemId)]
+  if type(saved) == "table" and (tonumber(saved.p) or 0) > 0 then
+    return math.floor(tonumber(saved.p) * qty * 0.95 + 0.5)
   end
   if me and type(me.profits) == "table" then
     for _, p in ipairs(me.profits) do
       if type(p) == "table" and tonumber(p.itemId) == itemId and tonumber(p.sell) and tonumber(p.sell) > 0 then
         local unitSell = tonumber(p.sell) / math.max(1, tonumber(p.yield) or 1)
-        return math.floor(unitSell * 0.95 + 0.5)
+        return math.floor(unitSell * qty * 0.95 + 0.5)
       end
     end
   end
   local api = aucApi()
   if api then
     local ok, p = pcall(api.GetAuctionPriceByItemID, "WarlockSixty", itemId)
-    if ok and type(p) == "number" and p > 0 then return math.floor(p * 0.95 + 0.5) end
+    if ok and type(p) == "number" and p > 0 then return math.floor(p * qty * 0.95 + 0.5) end
   end
   return 0
 end
@@ -1638,6 +1777,7 @@ local function noteOwnedDiag(msg)
 end
 
 local function recordSoldAuction(itemId, itemName, estRev, qty, dayKey, t)
+  qty = math.max(1, tonumber(qty) or 1)
   local d = dayEntry(dayKey)
   d.n = d.n + 1
   d.m = d.m + estRev
@@ -1650,18 +1790,47 @@ local function recordSoldAuction(itemId, itemName, estRev, qty, dayKey, t)
       ie.c = ie.c + estCost
     end
   end
+  addDayItemProfit(dayKey, itemId, itemName, estRev - estCost)
   me.ahPending = me.ahPending or {}
-  me.ahPending[#me.ahPending + 1] = { name = itemName, itemId = itemId, rev = estRev, cost = estCost, day = dayKey, t = t }
+  me.ahPending[#me.ahPending + 1] = { name = itemName, itemId = itemId, qty = qty, rev = estRev, cost = estCost, day = dayKey, t = t, qtyAdjusted = true }
+end
+
+local function reconcilePendingFromSold(p, id, nm, gross, qty)
+  local saleDay = p.day or todayKey(now())
+  local newRev = gross > 0 and math.floor(gross * 0.95 + 0.5) or 0
+  local revDiff = (newRev > 0 and (tonumber(p.rev) or 0) <= 0) and (newRev - (tonumber(p.rev) or 0)) or 0
+  local extraCost = 0
+  local pid = tonumber(p.itemId) or id
+  if pid and not p.qtyAdjusted and qty > (tonumber(p.qty) or 1) then
+    extraCost = (qty - (tonumber(p.qty) or 1)) * estimateCraftUnitCost(pid)
+    p.qty = qty
+    p.qtyAdjusted = true
+  end
+  if revDiff ~= 0 or extraCost ~= 0 then
+    p.rev = (tonumber(p.rev) or 0) + revDiff
+    p.cost = (tonumber(p.cost) or 0) + extraCost
+    local d = dayEntry(saleDay)
+    d.m = math.max(0, d.m + revDiff)
+    if pid then
+      local ie = itemMetricEntry(pid, saleDay, p.name or nm)
+      if ie then
+        ie.r = math.max(0, ie.r + revDiff)
+        ie.c = ie.c + extraCost
+      end
+    end
+    addDayItemProfit(saleDay, pid, p.name or nm, revDiff - extraCost)
+  end
 end
 
 scanOwnedAuctions = function(fromEvent)
   if not me then return end
   -- Blizzard clears GetNumOwnedAuctions() to 0 as soon as the AH closes (and before the first
   -- OWNED_AUCTIONS_UPDATED reply arrives on open). Never overwrite saved active/undercut state
-  -- unless the AH is open and we have an authoritative server response (or non-empty buffer).
-  if not atAH then return end
+  -- unless the AH window is actually open and we have an authoritative server response.
+  if not isAhOpen() then return end
   if fromEvent then ownedLoadedThisVisit = true end
   local counts, names, minPrices = {}, {}, {}
+  local newOwnedMap = {}
   local gotData, apiUsed, activeTotal, soldTotal = false, "none", 0, 0
   local t = now()
   local dk = todayKey(t)
@@ -1688,19 +1857,20 @@ scanOwnedAuctions = function(fromEvent)
               if not me.ahSeenSold[aid] then
                 me.ahSeenSold[aid] = t
                 pruneSeenMap(me.ahSeenSold, 60)
+                local gross = unitP > 0 and (unitP * qty) or rawP
                 -- Don't double-count if CHAT_MSG_SYSTEM already recorded this sale into me.ahPending!
                 local alreadyPending = false
                 if type(me.ahPending) == "table" then
                   for _, p in ipairs(me.ahPending) do
                     if not p.auctionId and ((id and tonumber(p.itemId) == id) or (nm and p.name == nm)) then
                       p.auctionId = aid
+                      reconcilePendingFromSold(p, id, nm, gross, qty)
                       alreadyPending = true
                       break
                     end
                   end
                 end
                 if not alreadyPending then
-                  local gross = unitP > 0 and (unitP * qty) or rawP
                   local estRev = math.floor(gross * 0.95 + 0.5)
                   recordSoldAuction(id, nm or ("Item " .. tostring(id or aid)), estRev, qty, dk, t)
                   me.ahPending[#me.ahPending].auctionId = aid
@@ -1711,6 +1881,9 @@ scanOwnedAuctions = function(fromEvent)
             activeTotal = activeTotal + 1
             counts[id] = (counts[id] or 0) + 1
             names[id] = names[id] or nm
+            if info.auctionID then
+              newOwnedMap[info.auctionID] = { itemId = id, name = nm, unitPrice = unitP, qty = qty }
+            end
             if unitP > 0 then
               postedBuyout[id] = unitP
               if not minPrices[id] or unitP < minPrices[id] then minPrices[id] = unitP end
@@ -1724,6 +1897,7 @@ scanOwnedAuctions = function(fromEvent)
     if okN and type(num) == "number" then
       if num == 0 and not ownedLoadedThisVisit then return end
       gotData, apiUsed = true, "Classic"
+      local classicSoldSeq = {}
       for i = 1, num do
         local okI, name, _, count, _, _, _, _, minBid, _, buyoutPrice, _, _, _, _, _, saleStatus, itemId = pcall(GetAuctionItemInfo, "owner", i)
         if okI then
@@ -1732,15 +1906,43 @@ scanOwnedAuctions = function(fromEvent)
             local okL, link = pcall(GetAuctionItemLink, "owner", i)
             if okL then id = itemIdFromLink(link) end
           end
+          local qty = math.max(1, tonumber(count) or 1)
+          local rawP = (tonumber(buyoutPrice) and tonumber(buyoutPrice) > 0) and tonumber(buyoutPrice) or tonumber(minBid) or 0
+          local unitP = rawP > 0 and math.floor(rawP / qty + 0.5) or 0
           if saleStatus == 1 then
             soldTotal = soldTotal + 1
+            if id then
+              local base = ("cls:%s:%d:%d:%d"):format(dk, id, qty, rawP)
+              classicSoldSeq[base] = (classicSoldSeq[base] or 0) + 1
+              local aid = base .. ":" .. classicSoldSeq[base]
+              me.ahSeenSold = me.ahSeenSold or {}
+              if not me.ahSeenSold[aid] then
+                me.ahSeenSold[aid] = t
+                pruneSeenMap(me.ahSeenSold, 60)
+                local nm = (type(name) == "string" and name ~= "") and name or resolveItemName(id)
+                if nm then rememberName(id, nm) end
+                local alreadyPending = false
+                if type(me.ahPending) == "table" then
+                  for _, p in ipairs(me.ahPending) do
+                    if not p.auctionId and ((tonumber(p.itemId) == id) or (nm and p.name == nm)) then
+                      p.auctionId = aid
+                      reconcilePendingFromSold(p, id, nm, rawP, qty)
+                      alreadyPending = true
+                      break
+                    end
+                  end
+                end
+                if not alreadyPending then
+                  local estRev = math.floor(rawP * 0.95 + 0.5)
+                  recordSoldAuction(id, nm or ("Item " .. tostring(id)), estRev, qty, dk, t)
+                  me.ahPending[#me.ahPending].auctionId = aid
+                end
+              end
+            end
           elseif id then
             activeTotal = activeTotal + 1
             counts[id] = (counts[id] or 0) + 1
             if type(name) == "string" and name ~= "" then names[id] = name; rememberName(id, name) end
-            local qty = math.max(1, tonumber(count) or 1)
-            local rawP = (tonumber(buyoutPrice) and tonumber(buyoutPrice) > 0) and tonumber(buyoutPrice) or tonumber(minBid) or 0
-            local unitP = rawP > 0 and math.floor(rawP / qty + 0.5) or 0
             if unitP > 0 then
               postedBuyout[id] = unitP
               if not minPrices[id] or unitP < minPrices[id] then minPrices[id] = unitP end
@@ -1751,6 +1953,11 @@ scanOwnedAuctions = function(fromEvent)
     end
   end
   if not gotData then return end
+  if apiUsed == "C_AuctionHouse" then
+    ownedByAuctionId = newOwnedMap
+    ownedMapLoaded = true
+  end
+  me.lastOwnedScanAt = t
   noteOwnedDiag(("%s: %d active, %d sold"):format(apiUsed, activeTotal, soldTotal))
 
   me.ahItems = me.ahItems or {}
@@ -1758,15 +1965,19 @@ scanOwnedAuctions = function(fromEvent)
     if type(e) == "table" then
       local id = tonumber(k)
       if not id or not counts[id] then
-        e.a, e.p, e.uq, e.ub = 0, 0, 0, 0
+        e.a, e.p, e.uq, e.ub, e.cl, e.cq = 0, 0, 0, 0, 0, 0
       end
     end
   end
   for id, cnt in pairs(counts) do
     local e = itemMetricEntry(id, dk, names[id])
     if e then
+      local oldP = tonumber(e.p) or 0
       e.a = cnt
-      if minPrices[id] and minPrices[id] > 0 then e.p = minPrices[id] end
+      if minPrices[id] and minPrices[id] > 0 then
+        e.p = minPrices[id]
+        if e.p ~= oldP then recheckItemUndercut(e, oldP) end
+      end
     end
   end
   pruneAhItems(dk)
@@ -1786,10 +1997,18 @@ local function prunePendingSales(t)
 end
 
 local function mailSaleFingerprint(m, netCopper, seq, t)
-  local daysLeft = tonumber(m.daysLeft) or 30
-  local approxSent = (daysLeft > 0 and daysLeft <= 30.1) and (t - (30 - daysLeft) * 86400) or t
-  local bucket = math.floor(approxSent / 300 + 0.5) -- 5-minute bucket stable across daysLeft ticks
-  local prefix = m.invoiceType == "seller_temp_invoice" and "tmp:" or "sel:"
+  local isTemp = m.invoiceType == "seller_temp_invoice"
+  local daysLeft = tonumber(m.daysLeft) or (isTemp and 0.04 or 30)
+  -- Pending 1-hour auction invoices have daysLeft <= ~0.042 (1 hour left, NOT 30 days): attribute them to today!
+  local approxSent, bucket
+  if isTemp then
+    approxSent = t
+    bucket = math.floor(t / 3600)
+  else
+    approxSent = (daysLeft > 0 and daysLeft <= 30.1) and (t - (30 - daysLeft) * 86400) or t
+    bucket = math.floor(approxSent / 900 + 0.5) -- 15-minute bucket stable across daysLeft float ticks
+  end
+  local prefix = isTemp and "tmp:" or "sel:"
   return prefix .. tostring(m.itemName or "?") .. ":" .. tostring(m.playerName or "?")
     .. ":" .. tostring(netCopper) .. ":" .. tostring(m.count or 1) .. ":" .. tostring(bucket) .. ":" .. tostring(seq), approxSent
 end
@@ -1824,9 +2043,14 @@ local function recordMailSale(m, sig, exactRev, approxSent, isTemp, t)
     local d = dayEntry(saleDay)
     d.m = math.max(0, d.m + revDiff)
     local pid = tonumber(pend.itemId) or itemId
+    local extraCost = 0
     if pid then
       local unitCost = estimateCraftUnitCost(pid)
-      local extraCost = (not pend.qtyAdjusted and qty > 1) and ((qty - 1) * unitCost) or 0
+      local prevQty = math.max(1, tonumber(pend.qty) or 1)
+      if not pend.qtyAdjusted and qty > prevQty then
+        extraCost = (qty - prevQty) * unitCost
+      end
+      pend.qty = qty
       pend.qtyAdjusted = true
       local ie = itemMetricEntry(pid, saleDay, itemName)
       if ie then
@@ -1834,9 +2058,10 @@ local function recordMailSale(m, sig, exactRev, approxSent, isTemp, t)
         ie.c = ie.c + extraCost
       end
     end
+    addDayItemProfit(saleDay, pid, pend.name or itemName, revDiff - extraCost)
     return false -- reconciled an already-counted sale
   else
-    -- Previously unseen sale sitting in the mailbox (e.g. sold before addon update or offline): count it now!
+    -- Previously unseen sale sitting in the mailbox (e.g. sold while offline): count it now!
     local d = dayEntry(dk)
     d.n = d.n + 1
     d.m = d.m + exactRev
@@ -1844,15 +2069,22 @@ local function recordMailSale(m, sig, exactRev, approxSent, isTemp, t)
     if itemId then
       local ie = itemMetricEntry(itemId, dk, itemName)
       if ie then
+        -- If this sale occurred after our last owned-auction scan at the AH, decrement active count immediately.
+        if (approxSent or t) >= (tonumber(me.lastOwnedScanAt) or 0) - 120 then
+          local oldP = ie.p
+          ie.a = math.max(0, ie.a - 1)
+          if ie.a == 0 then ie.p = 0; recheckItemUndercut(ie, oldP) end
+        end
         ie.s = ie.s + 1
         ie.r = ie.r + exactRev
         ie.c = ie.c + estCost
       end
     end
+    addDayItemProfit(dk, itemId, itemName, exactRev - estCost)
     if isTemp then
       -- Keep pending so when the 1-hour timer turns this into a real "seller" mail it reconciles instead of double-counting.
       me.ahPending = me.ahPending or {}
-      me.ahPending[#me.ahPending + 1] = { name = itemName, itemId = itemId, rev = exactRev, cost = estCost, day = dk, t = t, qtyAdjusted = true }
+      me.ahPending[#me.ahPending + 1] = { name = itemName, itemId = itemId, qty = qty, rev = exactRev, cost = estCost, day = dk, t = t, qtyAdjusted = true }
     end
     return true
   end
@@ -1974,6 +2206,201 @@ local function recordMoneyDelta()
   end
 end
 
+local function prunePendingQueue(q, t)
+  local kept = {}
+  for _, item in ipairs(q) do
+    if (t - (tonumber(item.at) or 0)) <= 15 then kept[#kept + 1] = item end
+  end
+  return kept
+end
+
+local function itemInfoFromLocation(itemLoc)
+  if type(itemLoc) ~= "table" then return nil, nil end
+  local id, nm
+  if C_Item then
+    if type(C_Item.GetItemID) == "function" then
+      local ok, v = pcall(C_Item.GetItemID, itemLoc)
+      if ok and tonumber(v) then id = tonumber(v) end
+    end
+    if type(C_Item.GetItemName) == "function" then
+      local ok, v = pcall(C_Item.GetItemName, itemLoc)
+      if ok and type(v) == "string" and v ~= "" then nm = v end
+    end
+    if not id and type(C_Item.GetItemLink) == "function" then
+      local ok, lk = pcall(C_Item.GetItemLink, itemLoc)
+      if ok then id = itemIdFromLink(lk) end
+    end
+  end
+  local bag, slot = itemLoc.bagID, itemLoc.slotIndex
+  if not id and bag ~= nil and slot ~= nil then
+    if C_Container and type(C_Container.GetContainerItemID) == "function" then
+      local ok, v = pcall(C_Container.GetContainerItemID, bag, slot)
+      if ok and tonumber(v) then id = tonumber(v) end
+    elseif type(GetContainerItemID) == "function" then
+      local ok, v = pcall(GetContainerItemID, bag, slot)
+      if ok and tonumber(v) then id = tonumber(v) end
+    end
+  end
+  if id and not nm then nm = resolveItemName(id) end
+  if id and nm then rememberName(id, nm) end
+  return id, nm
+end
+
+local function queuePendingPost(itemId, name, unitPrice, qty, remaining, expectEvent)
+  if not itemId and (type(name) ~= "string" or name == "") then return end
+  local t = now()
+  pendingPosts = prunePendingQueue(pendingPosts, t)
+  pendingPosts[#pendingPosts + 1] = {
+    itemId = tonumber(itemId),
+    name = name,
+    unitPrice = math.floor((tonumber(unitPrice) or 0) + 0.5),
+    qty = math.max(1, tonumber(qty) or 1),
+    remaining = math.max(1, tonumber(remaining) or 1),
+    expectEvent = expectEvent or "created",
+    at = t,
+  }
+end
+
+local function confirmPendingPost(source, auctionID)
+  if not me or #pendingPosts == 0 then return false end
+  local t = now()
+  pendingPosts = prunePendingQueue(pendingPosts, t)
+  local matchIdx
+  for i, p in ipairs(pendingPosts) do
+    if p.expectEvent == source then
+      matchIdx = i
+      break
+    end
+  end
+  -- Fallback: if a server never fires AUCTION_HOUSE_AUCTION_CREATED, allow ERR_AUCTION_STARTED to confirm modern posts.
+  if not matchIdx and source == "chat" and not seenAuctionCreatedEvent then
+    for i, p in ipairs(pendingPosts) do
+      if p.expectEvent == "created" then matchIdx = i; break end
+    end
+  end
+  if not matchIdx then return false end
+  local p = pendingPosts[matchIdx]
+  p.remaining = (p.remaining or 1) - 1
+  if p.remaining <= 0 then table.remove(pendingPosts, matchIdx) end
+
+  local id = p.itemId or resolveTrackedItemId(p.name)
+  if not id then return false end
+  local nm = p.name or resolveItemName(id)
+  if nm then rememberName(id, nm) end
+  local dk = todayKey(t)
+  local ie = itemMetricEntry(id, dk, nm)
+  if ie then
+    local oldP = tonumber(ie.p) or 0
+    ie.a = ie.a + 1
+    if p.unitPrice and p.unitPrice > 0 then
+      postedBuyout[id] = p.unitPrice
+      ie.p = (oldP > 0) and math.min(oldP, p.unitPrice) or p.unitPrice
+    end
+    if auctionID then
+      ownedByAuctionId[auctionID] = { itemId = id, name = nm, unitPrice = p.unitPrice or 0, qty = p.qty or 1 }
+    end
+    if ie.p ~= oldP then recheckItemUndercut(ie, oldP) end
+  end
+  if ns.changed then ns.changed() end
+  return true
+end
+
+local function lookupOwnedAuction(auctionID)
+  if not auctionID then return nil end
+  if ownedByAuctionId[auctionID] then return ownedByAuctionId[auctionID] end
+  if C_AuctionHouse and C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetOwnedAuctionInfo then
+    local okN, num = pcall(C_AuctionHouse.GetNumOwnedAuctions)
+    if okN and type(num) == "number" then
+      for i = 1, num do
+        local okI, info = pcall(C_AuctionHouse.GetOwnedAuctionInfo, i)
+        if okI and type(info) == "table" and info.auctionID == auctionID then
+          local id = (info.itemKey and tonumber(info.itemKey.itemID)) or itemIdFromLink(info.itemLink)
+          local nm = (type(info.itemLink) == "string" and info.itemLink:match("%[(.-)%]")) or (id and resolveItemName(id)) or nil
+          local qty = math.max(1, tonumber(info.quantity) or 1)
+          local rawP = tonumber(info.buyoutAmount) or tonumber(info.bidAmount) or 0
+          local unitP = id and inferUnitPrice(id, rawP, qty) or rawP
+          return { itemId = id, name = nm, unitPrice = unitP, qty = qty }
+        end
+      end
+    end
+  end
+  return nil
+end
+
+local function queuePendingCancel(auctionID, itemId, name, unitPrice, expectEvent)
+  if not itemId and not auctionID then return end
+  local t = now()
+  pendingCancels = prunePendingQueue(pendingCancels, t)
+  pendingCancels[#pendingCancels + 1] = {
+    auctionID = auctionID,
+    itemId = tonumber(itemId),
+    name = name,
+    unitPrice = math.floor((tonumber(unitPrice) or 0) + 0.5),
+    expectEvent = expectEvent or "canceled",
+    at = t,
+  }
+end
+
+local function confirmPendingCancel(source, auctionID)
+  if not me then return false end
+  local t = now()
+  pendingCancels = prunePendingQueue(pendingCancels, t)
+  local matchIdx
+  if auctionID then
+    for i, c in ipairs(pendingCancels) do
+      if c.auctionID == auctionID then matchIdx = i; break end
+    end
+  end
+  if not matchIdx then
+    for i, c in ipairs(pendingCancels) do
+      if c.expectEvent == source then matchIdx = i; break end
+    end
+  end
+  if not matchIdx and source == "chat" and not seenAuctionCanceledEvent then
+    for i, c in ipairs(pendingCancels) do
+      if c.expectEvent == "canceled" then matchIdx = i; break end
+    end
+  end
+  local c
+  if matchIdx then
+    c = table.remove(pendingCancels, matchIdx)
+  elseif auctionID and ownedByAuctionId[auctionID] then
+    -- Auction canceled directly without going through our CancelAuction hook (e.g. another addon's cancel call).
+    local rec = ownedByAuctionId[auctionID]
+    c = { auctionID = auctionID, itemId = rec.itemId, name = rec.name, unitPrice = rec.unitPrice }
+  end
+  if not c then return false end
+
+  local aid = auctionID or c.auctionID
+  if aid then ownedByAuctionId[aid] = nil end
+  local id = c.itemId or resolveTrackedItemId(c.name)
+  if not id then return false end
+  local dk = todayKey(t)
+  local ie = itemMetricEntry(id, dk, c.name)
+  if ie then
+    local oldP = tonumber(ie.p) or 0
+    if aid and ownedMapLoaded then
+      local remCount, remMinP = 0, 0
+      for _, rec in pairs(ownedByAuctionId) do
+        if rec.itemId == id then
+          remCount = remCount + 1
+          if (tonumber(rec.unitPrice) or 0) > 0 and (remMinP == 0 or rec.unitPrice < remMinP) then
+            remMinP = rec.unitPrice
+          end
+        end
+      end
+      ie.a = remCount
+      ie.p = remMinP
+    else
+      ie.a = math.max(0, ie.a - 1)
+      if ie.a == 0 then ie.p = 0 end
+    end
+    recheckItemUndercut(ie, oldP)
+  end
+  if ns.changed then ns.changed() end
+  return true
+end
+
 local function hookLedgerApis()
   if ledgerHooksDone or not hooksecurefunc then return end
   ledgerHooksDone = true
@@ -1988,6 +2415,71 @@ local function hookLedgerApis()
         lastAhBuy = { at = now(), itemId = tonumber(itemID), qty = math.max(1, tonumber(quantity) or 1) }
       end)
     end
+    if type(C_AuctionHouse.PostItem) == "function" then
+      pcall(hooksecurefunc, C_AuctionHouse, "PostItem", function(itemLoc, _, quantity, bid, buyout)
+        local id, nm = itemInfoFromLocation(itemLoc)
+        local qty = math.max(1, tonumber(quantity) or 1)
+        local rawP = (tonumber(buyout) and tonumber(buyout) > 0) and tonumber(buyout) or (tonumber(bid) or 0)
+        local unitP = rawP > 0 and math.floor(rawP / qty + 0.5) or 0
+        queuePendingPost(id, nm, unitP, qty, 1, "created")
+      end)
+    end
+    if type(C_AuctionHouse.PostCommodity) == "function" then
+      pcall(hooksecurefunc, C_AuctionHouse, "PostCommodity", function(itemLoc, _, quantity, unitPrice)
+        local id, nm = itemInfoFromLocation(itemLoc)
+        local qty = math.max(1, tonumber(quantity) or 1)
+        queuePendingPost(id, nm, tonumber(unitPrice) or 0, qty, 1, "created")
+      end)
+    end
+    if type(C_AuctionHouse.CancelAuction) == "function" then
+      pcall(hooksecurefunc, C_AuctionHouse, "CancelAuction", function(auctionID)
+        local rec = lookupOwnedAuction(auctionID)
+        queuePendingCancel(auctionID, rec and rec.itemId, rec and rec.name, rec and rec.unitPrice, "canceled")
+      end)
+    end
+  end
+  local function onClassicPost(minBid, buyoutPrice, _, stackSize, numStacks)
+    local nm, count, id
+    if GetAuctionSellItemInfo then
+      local okS, sName, _, sCount, _, _, _, _, _, _, sItemId = pcall(GetAuctionSellItemInfo)
+      if okS then
+        nm = type(sName) == "string" and sName ~= "" and sName or nil
+        count = tonumber(sCount)
+        id = tonumber(sItemId)
+      end
+    end
+    if not id and nm then id = resolveTrackedItemId(nm) end
+    local qty = math.max(1, tonumber(stackSize) or count or 1)
+    local rawP = (tonumber(buyoutPrice) and tonumber(buyoutPrice) > 0) and tonumber(buyoutPrice) or (tonumber(minBid) or 0)
+    local unitP = rawP > 0 and math.floor(rawP / qty + 0.5) or 0
+    local stacks = math.max(1, tonumber(numStacks) or 1)
+    queuePendingPost(id, nm, unitP, qty, stacks, "chat")
+  end
+  if type(PostAuction) == "function" then
+    pcall(hooksecurefunc, "PostAuction", onClassicPost)
+  elseif type(StartAuction) == "function" then
+    pcall(hooksecurefunc, "StartAuction", onClassicPost)
+  end
+  if type(CancelAuction) == "function" then
+    pcall(hooksecurefunc, "CancelAuction", function(index)
+      local id, nm, unitP = nil, nil, 0
+      if GetAuctionItemInfo then
+        local okI, name, _, count, _, _, _, _, minBid, _, buyoutPrice, _, _, _, _, _, _, itemId = pcall(GetAuctionItemInfo, "owner", index)
+        if okI then
+          id = tonumber(itemId)
+          nm = type(name) == "string" and name ~= "" and name or nil
+          local qty = math.max(1, tonumber(count) or 1)
+          local rawP = (tonumber(buyoutPrice) and tonumber(buyoutPrice) > 0) and tonumber(buyoutPrice) or (tonumber(minBid) or 0)
+          unitP = rawP > 0 and math.floor(rawP / qty + 0.5) or 0
+        end
+      end
+      if not id and GetAuctionItemLink then
+        local okL, link = pcall(GetAuctionItemLink, "owner", index)
+        if okL then id = itemIdFromLink(link) end
+      end
+      if not id and nm then id = resolveTrackedItemId(nm) end
+      queuePendingCancel(nil, id, nm, unitP, "chat")
+    end)
   end
   if type(PlaceAuctionBid) == "function" then
     pcall(hooksecurefunc, "PlaceAuctionBid", function(listType, index, bid)
@@ -2275,11 +2767,23 @@ end
 function handlers.AUCTION_HOUSE_CLOSED()
   atAH = false
   ownedLoadedThisVisit = false
+  ownedByAuctionId = {}
+  ownedMapLoaded = false
+  pendingPosts = {}
+  pendingCancels = {}
   lastAhBuy = nil
 end
 
 handlers.OWNED_AUCTIONS_UPDATED = function() scanOwnedAuctions(true) end
 handlers.AUCTION_OWNED_LIST_UPDATE = function() scanOwnedAuctions(true) end
+handlers.AUCTION_HOUSE_AUCTION_CREATED = function(auctionID)
+  seenAuctionCreatedEvent = true
+  confirmPendingPost("created", auctionID)
+end
+handlers.AUCTION_CANCELED = function(auctionID)
+  seenAuctionCanceledEvent = true
+  confirmPendingCancel("canceled", auctionID)
+end
 handlers.MERCHANT_SHOW = function()
   atMerchant = true
   hookLedgerApis()
@@ -2296,28 +2800,55 @@ handlers.MAIL_CLOSED = function() inboxCache = {} end
 
 function handlers.CHAT_MSG_SYSTEM(msg)
   if not me or type(msg) ~= "string" then return end
-  local soldName = msg:match(AUCTION_SOLD_PAT)
+  if msg == AUCTION_STARTED_STR then
+    confirmPendingPost("chat")
+    return
+  end
+  if msg == AUCTION_REMOVED_STR then
+    confirmPendingCancel("chat")
+    return
+  end
+  local expiredRaw = msg:match(AUCTION_EXPIRED_PAT)
+  if expiredRaw and expiredRaw ~= "" then
+    local expName = parseSystemItemName(expiredRaw)
+    local itemId = resolveTrackedItemId(expName)
+    if itemId then
+      local ie = itemMetricEntry(itemId, todayKey(now()), expName)
+      if ie then
+        local oldP = tonumber(ie.p) or 0
+        ie.a = math.max(0, ie.a - 1)
+        if ie.a == 0 then ie.p = 0; recheckItemUndercut(ie, oldP) end
+      end
+      if ns.changed then ns.changed() end
+    end
+    return
+  end
+  local soldRaw = msg:match(AUCTION_SOLD_PAT)
+  if not soldRaw or soldRaw == "" then return end
+  local soldName, qty = parseSystemItemName(soldRaw)
   if not soldName or soldName == "" then return end
   local t = now()
   local dk = todayKey(t)
   local itemId = resolveTrackedItemId(soldName)
-  local estRev = estimateSaleRevenue(itemId)
-  local estCost = itemId and estimateCraftUnitCost(itemId) or 0
+  local estRev = estimateSaleRevenue(itemId, qty)
+  local estCost = itemId and (qty * estimateCraftUnitCost(itemId)) or 0
   local d = dayEntry(dk)
   d.n = d.n + 1
   d.m = d.m + estRev
   if itemId then
     local ie = itemMetricEntry(itemId, dk, soldName)
     if ie then
+      local oldP = tonumber(ie.p) or 0
       ie.a = math.max(0, ie.a - 1)
-      if ie.a == 0 then ie.uq, ie.ub = 0, 0 end
+      if ie.a == 0 then ie.p = 0; recheckItemUndercut(ie, oldP) end
       ie.s = ie.s + 1
       ie.r = ie.r + estRev
       ie.c = ie.c + estCost
     end
   end
+  addDayItemProfit(dk, itemId, soldName, estRev - estCost)
   me.ahPending = me.ahPending or {}
-  me.ahPending[#me.ahPending + 1] = { name = soldName, itemId = itemId, rev = estRev, cost = estCost, day = dk, t = t }
+  me.ahPending[#me.ahPending + 1] = { name = soldName, itemId = itemId, qty = qty, rev = estRev, cost = estCost, day = dk, t = t, qtyAdjusted = (qty > 1) }
   prunePendingSales(t)
   if ns.changed then ns.changed() end
 end

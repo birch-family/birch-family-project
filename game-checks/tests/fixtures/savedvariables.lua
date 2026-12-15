@@ -6,18 +6,26 @@ WarlockSixtyDB = {
 			},
 			["ahDays"] = {
 				["2026-12-14"] = {
+					["by"] = {
+						["Runecloth Bag"] = 50000,
+						["Thorium Grenade"] = 156000,
+					},
 					["m"] = 287000,
 					["n"] = 2,
 					["s"] = 35000,
+					["tn"] = "Thorium Grenade",
+					["tp"] = 156000,
 				},
 			},
 			["ahItems"] = {
 				["14156"] = {
-					["a"] = 1,
+					["a"] = 0,
 					["c"] = 45000,
+					["cl"] = 0,
+					["cq"] = 0,
 					["d"] = "2026-12-14",
 					["n"] = "Runecloth Bag",
-					["p"] = 100000,
+					["p"] = 0,
 					["r"] = 95000,
 					["s"] = 1,
 					["ub"] = 0,
@@ -26,6 +34,8 @@ WarlockSixtyDB = {
 				["15993"] = {
 					["a"] = 2,
 					["c"] = 36000,
+					["cl"] = 199999,
+					["cq"] = 1,
 					["d"] = "2026-12-14",
 					["n"] = "Thorium Grenade",
 					["p"] = 200000,
@@ -37,6 +47,8 @@ WarlockSixtyDB = {
 				["18645"] = {
 					["a"] = 1,
 					["c"] = 0,
+					["cl"] = 40000,
+					["cq"] = 20,
 					["d"] = "2026-12-14",
 					["n"] = "Gnomish Alarm-o-Bot",
 					["p"] = 50000,
@@ -53,8 +65,9 @@ WarlockSixtyDB = {
 			["ahPending"] = {
 			},
 			["ahSeenMail"] = {
-				["sel:Runecloth Bag:Buyer:95000:1:5990986:1"] = 1797300241,
-				["sel:Thorium Grenade:Buyer:192000:1:5990998:1"] = 1797300241,
+				["sel:Runecloth Bag:Buyer:95000:1:1996999:1"] = 1797300241,
+				["sel:Thorium Grenade:Buyer:192000:1:1996999:1"] = 1797300241,
+				["tmp:Runecloth Bag:Buyer:95000:1:499250:1"] = 1797300241,
 			},
 			["class"] = "WARLOCK",
 			["ev"] = {
@@ -82,6 +95,7 @@ WarlockSixtyDB = {
 				["18645"] = "Gnomish Alarm-o-Bot",
 				["8170"] = "Rugged Leather",
 			},
+			["lastOwnedScanAt"] = 1797300241,
 			["level"] = 60,
 			["log"] = {
 				[1] = {

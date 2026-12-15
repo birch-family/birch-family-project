@@ -192,16 +192,17 @@
       <div class="modal-head">
         <div>
           <h2 id="profitModalTitle">Daily AH Profit Tracker</h2>
-          <p class="hint modal-sub">Gold spent (AH buys, deposits &amp; craft vendor mats), made (AH sales), and net profit by day.</p>
+          <p class="hint modal-sub">Left bar: revenue up (&uarr;) and cost down (&darr;). Right bar: net profit stacked with each day&rsquo;s biggest contributor.</p>
         </div>
         <button type="button" id="closeProfitModal" class="modal-close" aria-label="Close profit tracker">&times;</button>
       </div>
       <div class="profit-kpis" id="profitKpis"></div>
       <div class="profit-chart-wrap" id="profitChart"></div>
       <div class="profit-legend" aria-hidden="true">
-        <span><i class="sw sw-spent"></i>Spent</span>
-        <span><i class="sw sw-made"></i>Made</span>
-        <span><i class="sw sw-profit"></i>Profit (+)</span>
+        <span><i class="sw sw-made"></i>Revenue (&uarr;)</span>
+        <span><i class="sw sw-spent"></i>Cost (&darr;)</span>
+        <span><i class="sw sw-profit"></i>Profit (other)</span>
+        <span><i class="sw sw-top"></i>Top item chunk</span>
         <span><i class="sw sw-loss"></i>Loss (&minus;)</span>
       </div>
       <div class="profit-table-wrap" id="profitTable"></div>
