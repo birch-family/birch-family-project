@@ -1804,63 +1804,131 @@ local function inferUnitPrice(itemId, rawBuyout, qty)
   return perUnit
 end
 
-local function pruneSeenMap(tbl, maxN)
-  if type(tbl) ~= "table" then return end
-  local keys = {}
-  for k, v in pairs(tbl) do keys[#keys + 1] = { k = k, t = tonumber(v) or 0 } end
-  if #keys <= maxN then return end
-  table.sort(keys, function(a, b) return a.t < b.t end)
-  for i = 1, #keys - maxN do tbl[keys[i].k] = nil end
-end
-
 local function noteOwnedDiag(msg)
   local diag = WarlockSixtyDB and WarlockSixtyDB.diag
   if diag then diag.owned = tostring(msg):sub(1, 200) end
 end
 
-local function recordSoldAuction(itemId, itemName, estRev, qty, dayKey, t)
-  qty = math.max(1, tonumber(qty) or 1)
-  local d = dayEntry(dayKey)
-  d.n = d.n + 1
-  d.m = d.m + estRev
-  local estCost = itemId and (qty * estimateCraftUnitCost(itemId)) or 0
-  if itemId then
-    local ie = itemMetricEntry(itemId, dayKey, itemName)
-    if ie then
-      ie.s = ie.s + 1
-      ie.r = ie.r + estRev
-      ie.c = ie.c + estCost
-    end
+-- ---------- Sales ledger ----------
+-- Every AH sale is one record in me.ahSales. Up to four signals describe the same sale, and they can
+-- arrive in any order, some of them more than once:
+--   chat   "A buyer has been found for your auction of X." (WoW may hide it as a secret value)
+--   sold   the auction showing as Sold in the owned list (only seen while the AH is open)
+--   temp   the 1-hour "seller_temp_invoice" mail (amount known, money not delivered yet)
+--   mail   the delivered "seller" mail with the exact money
+-- A signal joins the oldest record of the same item that hasn't had that kind of signal yet, so two
+-- sales of the same item stay two sales. Each record keeps the best amount it has heard (mail > temp >
+-- sold > chat estimate), and bookSale() adds only the difference from what it booked before to the
+-- day and item totals. However often a signal is seen again, a sale is counted once.
+local SALE_KEEP = 3 * 86400  -- a record waits this long for more signals (the mail comes ~1h after)
+local SALE_KEEP_DONE = 86400 -- once its mail has been seen, a day is enough
+local MAX_SALES = 80
+local SALE_WINDOW = 3 * 3600 -- signals of one sale arrive within ~1 hour of each other; times worked
+                             -- out from a mail's daysLeft are approximate, so match either side
+local Q_CHAT, Q_SOLD, Q_TEMP, Q_MAIL = 1, 2, 3, 4
+
+local function sameItem(rec, id, name)
+  if id and rec.i then return rec.i == id end
+  if type(name) == "string" and name ~= "" and type(rec.nm) == "string" then
+    return rec.nm:lower() == name:lower()
   end
-  addDayItemProfit(dayKey, itemId, itemName, estRev - estCost)
-  me.ahPending = me.ahPending or {}
-  me.ahPending[#me.ahPending + 1] = { name = itemName, itemId = itemId, qty = qty, rev = estRev, cost = estCost, day = dayKey, t = t, qtyAdjusted = true }
+  return false
 end
 
-local function reconcilePendingFromSold(p, id, nm, gross, qty)
-  local saleDay = p.day or todayKey(now())
-  local newRev = gross > 0 and math.floor(gross * 0.95 + 0.5) or 0
-  local revDiff = (newRev > 0 and (tonumber(p.rev) or 0) <= 0) and (newRev - (tonumber(p.rev) or 0)) or 0
-  local extraCost = 0
-  local pid = tonumber(p.itemId) or id
-  if pid and not p.qtyAdjusted and qty > (tonumber(p.qty) or 1) then
-    extraCost = (qty - (tonumber(p.qty) or 1)) * estimateCraftUnitCost(pid)
-    p.qty = qty
-    p.qtyAdjusted = true
+-- The oldest record of this item, within SALE_WINDOW of t, without a `slot` signal yet.
+local function findSale(slot, id, name, t)
+  local best
+  for _, r in ipairs(me.ahSales) do
+    if not r[slot] and sameItem(r, id, name) and math.abs(r.t - t) <= SALE_WINDOW then
+      if not best or r.t < best.t then best = r end
+    end
   end
-  if revDiff ~= 0 or extraCost ~= 0 then
-    p.rev = (tonumber(p.rev) or 0) + revDiff
-    p.cost = (tonumber(p.cost) or 0) + extraCost
-    local d = dayEntry(saleDay)
-    d.m = math.max(0, d.m + revDiff)
-    if pid then
-      local ie = itemMetricEntry(pid, saleDay, p.name or nm)
+  return best
+end
+
+local function pruneSales(t)
+  local kept = {}
+  for _, r in ipairs(me.ahSales) do
+    local age = type(r) == "table" and (t - (tonumber(r.t) or 0)) or math.huge
+    if age < SALE_KEEP and not (r.m and age >= SALE_KEEP_DONE) then
+      r.t = tonumber(r.t) or t
+      kept[#kept + 1] = r
+    end
+  end
+  table.sort(kept, function(a, b) return a.t < b.t end)
+  while #kept > MAX_SALES do table.remove(kept, 1) end
+  me.ahSales = kept
+end
+
+-- Make the day and item totals match this record: add what changed since it was last booked.
+local function bookSale(rec)
+  local rev = math.max(0, math.floor((tonumber(rec.rv) or 0) + 0.5))
+  local cost = math.floor((tonumber(rec.uc) or 0) * math.max(1, tonumber(rec.q) or 1) + 0.5)
+  local dr, dc, dn = rev - (rec.br or 0), cost - (rec.bc or 0), 1 - (rec.bn or 0)
+  if dr == 0 and dc == 0 and dn == 0 then return end
+  local d = dayEntry(rec.d)
+  d.m = math.max(0, d.m + dr)
+  d.n = math.max(0, d.n + dn)
+  if rec.i then
+    -- Per-item counters are "today's" numbers: a late mail for yesterday's sale only fixes yesterday's
+    -- day totals and must not reset today's item counters back to yesterday.
+    local today = todayKey(now())
+    local ie = me.ahItems and me.ahItems[tostring(rec.i)]
+    if rec.d == today or (type(ie) == "table" and ie.d == rec.d) then
+      ie = itemMetricEntry(rec.i, rec.d, rec.nm)
       if ie then
-        ie.r = math.max(0, ie.r + revDiff)
-        ie.c = ie.c + extraCost
+        ie.s = math.max(0, ie.s + dn)
+        ie.r = math.max(0, ie.r + dr)
+        ie.c = math.max(0, ie.c + dc)
       end
     end
-    addDayItemProfit(saleDay, pid, p.name or nm, revDiff - extraCost)
+  end
+  addDayItemProfit(rec.d, rec.i, rec.nm, dr - dc)
+  rec.br, rec.bc, rec.bn = rev, cost, 1
+end
+
+-- The item has one auction fewer: once per sale, and only if the owned-list scan didn't already see it go.
+local function dropActive(rec)
+  if rec.ad or not rec.i then return end
+  rec.ad = true
+  if rec.t < (tonumber(me.lastOwnedScanAt) or 0) - 120 then return end
+  local ie = me.ahItems and me.ahItems[tostring(rec.i)]
+  if type(ie) ~= "table" or (tonumber(ie.a) or 0) <= 0 then return end
+  local oldP = tonumber(ie.p) or 0
+  ie.a = ie.a - 1
+  if ie.a == 0 then ie.p = 0; recheckItemUndercut(ie, oldP) end
+end
+
+-- One signal about a sale. obs: { slot = "c"|"a"|"tm"|"m", id, name, qty, t, rev, q (quality),
+-- qtyQ (true when qty is exact), aid, fromScan (the owned-list scan recounts active itself) }.
+-- Returns the record.
+local function observeSale(obs)
+  me.ahSales = type(me.ahSales) == "table" and me.ahSales or {}
+  local t = tonumber(obs.t) or now()
+  local id = tonumber(obs.id) or resolveTrackedItemId(obs.name)
+  local name = obs.name or (id and resolveItemName(id)) or nil
+  if id and name then rememberName(id, name) end
+  local rec = findSale(obs.slot, id, name, t)
+  if not rec then
+    rec = { i = id, nm = name, q = math.max(1, tonumber(obs.qty) or 1), t = t, d = todayKey(t), rv = 0, rq = 0,
+      uc = id and estimateCraftUnitCost(id) or 0 }
+    me.ahSales[#me.ahSales + 1] = rec
+  end
+  rec[obs.slot] = obs.aid or true
+  if not rec.i and id then rec.i = id; rec.uc = estimateCraftUnitCost(id) end
+  if (not rec.nm or rec.nm == "") and name then rec.nm = name end
+  if obs.qtyQ and tonumber(obs.qty) then rec.q = math.max(1, tonumber(obs.qty)) end
+  local rev = tonumber(obs.rev)
+  if rev and rev > 0 and (obs.q or 0) >= (rec.rq or 0) then rec.rv, rec.rq = rev, obs.q end
+  if obs.fromScan then rec.ad = true else dropActive(rec) end
+  bookSale(rec)
+  pruneSales(t)
+  return rec
+end
+
+local function saleWithAuction(aid)
+  for _, r in ipairs(type(me.ahSales) == "table" and me.ahSales or {}) do
+    if r.a == aid then return r end
   end
 end
 
@@ -1894,30 +1962,10 @@ scanOwnedAuctions = function(fromEvent)
           if info.status == soldStatus then
             soldTotal = soldTotal + 1
             local aid = info.auctionID and tostring(info.auctionID) or nil
-            if aid then
-              me.ahSeenSold = me.ahSeenSold or {}
-              if not me.ahSeenSold[aid] then
-                me.ahSeenSold[aid] = t
-                pruneSeenMap(me.ahSeenSold, 60)
-                local gross = unitP > 0 and (unitP * qty) or rawP
-                -- Don't double-count if CHAT_MSG_SYSTEM already recorded this sale into me.ahPending!
-                local alreadyPending = false
-                if type(me.ahPending) == "table" then
-                  for _, p in ipairs(me.ahPending) do
-                    if not p.auctionId and ((id and tonumber(p.itemId) == id) or (nm and p.name == nm)) then
-                      p.auctionId = aid
-                      reconcilePendingFromSold(p, id, nm, gross, qty)
-                      alreadyPending = true
-                      break
-                    end
-                  end
-                end
-                if not alreadyPending then
-                  local estRev = math.floor(gross * 0.95 + 0.5)
-                  recordSoldAuction(id, nm or ("Item " .. tostring(id or aid)), estRev, qty, dk, t)
-                  me.ahPending[#me.ahPending].auctionId = aid
-                end
-              end
+            if aid and not saleWithAuction(aid) then
+              local gross = unitP > 0 and (unitP * qty) or rawP
+              observeSale({ slot = "a", aid = aid, id = id, name = nm, qty = qty, qtyQ = true, t = t,
+                rev = math.floor(gross * 0.95 + 0.5), q = Q_SOLD, fromScan = true })
             end
           elseif id then
             activeTotal = activeTotal + 1
@@ -1954,31 +2002,14 @@ scanOwnedAuctions = function(fromEvent)
           if saleStatus == 1 then
             soldTotal = soldTotal + 1
             if id then
+              -- Classic has no auction IDs: identical sold stacks are told apart by their order.
               local base = ("cls:%s:%d:%d:%d"):format(dk, id, qty, rawP)
               classicSoldSeq[base] = (classicSoldSeq[base] or 0) + 1
               local aid = base .. ":" .. classicSoldSeq[base]
-              me.ahSeenSold = me.ahSeenSold or {}
-              if not me.ahSeenSold[aid] then
-                me.ahSeenSold[aid] = t
-                pruneSeenMap(me.ahSeenSold, 60)
+              if not saleWithAuction(aid) then
                 local nm = (type(name) == "string" and name ~= "") and name or resolveItemName(id)
-                if nm then rememberName(id, nm) end
-                local alreadyPending = false
-                if type(me.ahPending) == "table" then
-                  for _, p in ipairs(me.ahPending) do
-                    if not p.auctionId and ((tonumber(p.itemId) == id) or (nm and p.name == nm)) then
-                      p.auctionId = aid
-                      reconcilePendingFromSold(p, id, nm, rawP, qty)
-                      alreadyPending = true
-                      break
-                    end
-                  end
-                end
-                if not alreadyPending then
-                  local estRev = math.floor(rawP * 0.95 + 0.5)
-                  recordSoldAuction(id, nm or ("Item " .. tostring(id)), estRev, qty, dk, t)
-                  me.ahPending[#me.ahPending].auctionId = aid
-                end
+                observeSale({ slot = "a", aid = aid, id = id, name = nm, qty = qty, qtyQ = true, t = t,
+                  rev = math.floor(rawP * 0.95 + 0.5), q = Q_SOLD, fromScan = true })
               end
             end
           elseif id then
@@ -2026,110 +2057,72 @@ scanOwnedAuctions = function(fromEvent)
   if ns.changed then ns.changed() end
 end
 
-local function prunePendingSales(t)
-  if not me or type(me.ahPending) ~= "table" then return end
+-- Sale mails stay in the mailbox for up to 30 days and are read again on every visit, so each one
+-- that has been counted is kept in me.ahMail: { k = kind|item|buyer|net|count, a = anchor, v = visits
+-- it was missing from }. The anchor is when the mail expires (or, for a 1-hour temp invoice, when it
+-- turns into a real mail): now + daysLeft, which stays put while daysLeft counts down, so it is matched
+-- within MAIL_SLACK seconds rather than rounded into time buckets (whose edges used to recount a
+-- mail now and then). An entry goes once its mail is past the anchor, or has been missing from two
+-- mailbox visits in a row (looted or deleted).
+local MAIL_SLACK = 600
+local mailVisit = nil -- { loaded = bool, seen = { [entry] = true } } while the mailbox is open
+
+local function mailAnchor(m, t)
+  local left = tonumber(m.daysLeft) or 0
+  if left <= 0 then left = (m.invoiceType == "seller_temp_invoice") and (1 / 24) or 30 end
+  return math.floor(t + left * 86400 + 0.5)
+end
+
+local function mailKey(m, net)
+  return table.concat({ tostring(m.invoiceType), tostring(m.itemName or "?"), tostring(m.playerName or "?"),
+    tostring(net), tostring(m.count or 1) }, "|")
+end
+
+-- Find (and claim, for this pass) the index entry of a mail we've counted before.
+local function knownMail(key, anchor, claimed)
+  for _, e in ipairs(me.ahMail) do
+    if e.k == key and not claimed[e] and math.abs((tonumber(e.a) or 0) - anchor) <= (tonumber(e.w) or MAIL_SLACK) then
+      claimed[e] = true
+      return e
+    end
+  end
+end
+
+local function pruneMailIndex(t)
   local kept = {}
-  for _, p in ipairs(me.ahPending) do
-    if type(p) == "table" and (t - (tonumber(p.t) or 0)) < 2 * 86400 then
-      kept[#kept + 1] = p
+  for _, e in ipairs(me.ahMail) do
+    if type(e) == "table" and t <= (tonumber(e.a) or 0) + 3600 and (tonumber(e.v) or 0) < 2 then
+      kept[#kept + 1] = e
     end
   end
-  while #kept > 30 do table.remove(kept, 1) end
-  me.ahPending = kept
+  me.ahMail = kept
 end
 
-local function mailSaleFingerprint(m, netCopper, seq, t)
+-- One seller or temp-invoice mail. Returns true if it was a sale we hadn't counted before.
+local function observeSaleMail(m, claimed, t)
+  if not me or not m.itemName then return false end
   local isTemp = m.invoiceType == "seller_temp_invoice"
-  local daysLeft = tonumber(m.daysLeft) or (isTemp and 0.04 or 30)
-  -- Pending 1-hour auction invoices have daysLeft <= ~0.042 (1 hour left, NOT 30 days): attribute them to today!
-  local approxSent, bucket
-  if isTemp then
-    approxSent = t
-    bucket = math.floor(t / 3600)
-  else
-    approxSent = (daysLeft > 0 and daysLeft <= 30.1) and (t - (30 - daysLeft) * 86400) or t
-    bucket = math.floor(approxSent / 900 + 0.5) -- 15-minute bucket stable across daysLeft float ticks
-  end
-  local prefix = isTemp and "tmp:" or "sel:"
-  return prefix .. tostring(m.itemName or "?") .. ":" .. tostring(m.playerName or "?")
-    .. ":" .. tostring(netCopper) .. ":" .. tostring(m.count or 1) .. ":" .. tostring(bucket) .. ":" .. tostring(seq), approxSent
-end
-
-local function recordMailSale(m, sig, exactRev, approxSent, isTemp, t)
-  me.ahSeenMail = me.ahSeenMail or {}
-  if me.ahSeenMail[sig] then return false end
-  me.ahSeenMail[sig] = t
-  pruneSeenMap(me.ahSeenMail, 80)
-
-  local dk = todayKey(approxSent or t)
-  local qty = math.max(1, tonumber(m.count) or 1)
-  local itemName = m.itemName
-  local itemId = resolveTrackedItemId(itemName)
-
-  -- Check if this mail settles an earlier live ERR_AUCTION_SOLD_S / Sold-auction / temp-invoice sale.
-  prunePendingSales(t)
-  local matchIdx
-  if type(me.ahPending) == "table" and itemName then
-    for idx, p in ipairs(me.ahPending) do
-      if p.name == itemName or (itemId and tonumber(p.itemId) == itemId) then
-        matchIdx = idx
-        break
-      end
-    end
-  end
-  if matchIdx then
-    local pend = isTemp and me.ahPending[matchIdx] or table.remove(me.ahPending, matchIdx)
-    local saleDay = pend.day or dk
-    local revDiff = exactRev - (tonumber(pend.rev) or 0)
-    pend.rev = exactRev
-    local d = dayEntry(saleDay)
-    d.m = math.max(0, d.m + revDiff)
-    local pid = tonumber(pend.itemId) or itemId
-    local extraCost = 0
-    if pid then
-      local unitCost = estimateCraftUnitCost(pid)
-      local prevQty = math.max(1, tonumber(pend.qty) or 1)
-      if not pend.qtyAdjusted and qty > prevQty then
-        extraCost = (qty - prevQty) * unitCost
-      end
-      pend.qty = qty
-      pend.qtyAdjusted = true
-      local ie = itemMetricEntry(pid, saleDay, itemName)
-      if ie then
-        ie.r = math.max(0, ie.r + revDiff)
-        ie.c = ie.c + extraCost
-      end
-    end
-    addDayItemProfit(saleDay, pid, pend.name or itemName, revDiff - extraCost)
-    return false -- reconciled an already-counted sale
-  else
-    -- Previously unseen sale sitting in the mailbox (e.g. sold while offline): count it now!
-    local d = dayEntry(dk)
-    d.n = d.n + 1
-    d.m = d.m + exactRev
-    local estCost = itemId and (qty * estimateCraftUnitCost(itemId)) or 0
-    if itemId then
-      local ie = itemMetricEntry(itemId, dk, itemName)
-      if ie then
-        -- If this sale occurred after our last owned-auction scan at the AH, decrement active count immediately.
-        if (approxSent or t) >= (tonumber(me.lastOwnedScanAt) or 0) - 120 then
-          local oldP = ie.p
-          ie.a = math.max(0, ie.a - 1)
-          if ie.a == 0 then ie.p = 0; recheckItemUndercut(ie, oldP) end
-        end
-        ie.s = ie.s + 1
-        ie.r = ie.r + exactRev
-        ie.c = ie.c + estCost
-      end
-    end
-    addDayItemProfit(dk, itemId, itemName, exactRev - estCost)
-    if isTemp then
-      -- Keep pending so when the 1-hour timer turns this into a real "seller" mail it reconciles instead of double-counting.
-      me.ahPending = me.ahPending or {}
-      me.ahPending[#me.ahPending + 1] = { name = itemName, itemId = itemId, qty = qty, rev = exactRev, cost = estCost, day = dk, t = t, qtyAdjusted = true }
-    end
+  local net = m.money > 0 and m.money or math.max(0, (m.buyout > 0 and m.buyout or m.bid) - m.consignment + m.deposit)
+  if net <= 0 then return false end
+  me.ahMail = type(me.ahMail) == "table" and me.ahMail or {}
+  local key, anchor = mailKey(m, net), mailAnchor(m, t)
+  local entry = knownMail(key, anchor, claimed)
+  if not entry then
+    entry = { k = key, a = anchor }
+    me.ahMail[#me.ahMail + 1] = entry
+    claimed[entry] = true
+    -- A delivered mail was sent about (30 - daysLeft) days ago; a temp invoice is from just now.
+    local left = tonumber(m.daysLeft) or 30
+    local soldAt = (not isTemp and left > 0 and left <= 30.1) and math.floor(t - (30 - left) * 86400 + 0.5) or t
+    observeSale({ slot = isTemp and "tm" or "m", name = m.itemName, qty = m.count, qtyQ = true, t = soldAt,
+      rev = net, q = isTemp and Q_TEMP or Q_MAIL })
+    entry.v = 0
+    if mailVisit then mailVisit.seen[entry] = true end
     return true
   end
+  entry.v = 0
+  if mailVisit then mailVisit.seen[entry] = true end
+  return false
 end
 
 local function refreshInboxCache(announceNew)
@@ -2138,7 +2131,7 @@ local function refreshInboxCache(announceNew)
   local okN, num = pcall(GetInboxNumItems)
   if not okN or type(num) ~= "number" then return end
   local t = now()
-  local bucketCounts = {}
+  local claimed = {}
   local newSales, newCopper = 0, 0
   for i = 1, num do
     local okH, _, _, sender, subject, money, _, daysLeft = pcall(GetInboxHeaderInfo, i)
@@ -2152,44 +2145,50 @@ local function refreshInboxCache(announceNew)
       local m = {
         sender = sender,
         subject = subject,
-        money = tonumber(money) or 0,
-        daysLeft = tonumber(daysLeft) or 0,
-        invoiceType = invType,
-        itemName = itemName,
-        playerName = playerName,
-        bid = tonumber(bid) or 0,
-        buyout = tonumber(buyout) or 0,
-        deposit = tonumber(deposit) or 0,
-        consignment = tonumber(consignment) or 0,
-        count = math.max(1, tonumber(count) or 1),
+        money = plainNum(money) or 0,
+        daysLeft = plainNum(daysLeft) or 0,
+        invoiceType = (not isSecret(invType)) and invType or nil,
+        itemName = (not isSecret(itemName) and type(itemName) == "string") and itemName or nil,
+        playerName = (not isSecret(playerName)) and playerName or nil,
+        bid = plainNum(bid) or 0,
+        buyout = plainNum(buyout) or 0,
+        deposit = plainNum(deposit) or 0,
+        consignment = plainNum(consignment) or 0,
+        count = math.max(1, plainNum(count) or 1),
         looted = false,
       }
-      -- Automatically record active unlooted ("seller") and pending 1h ("seller_temp_invoice") AH sales sitting in inbox!
       if me and (m.invoiceType == "seller" or m.invoiceType == "seller_temp_invoice") then
-        local isTemp = m.invoiceType == "seller_temp_invoice"
-        local net = m.money > 0 and m.money or math.max(0, (m.buyout > 0 and m.buyout or m.bid) - m.consignment + m.deposit)
-        if net > 0 then
-          local baseKey = tostring(m.invoiceType) .. ":" .. tostring(m.itemName) .. ":" .. tostring(net)
-          bucketCounts[baseKey] = (bucketCounts[baseKey] or 0) + 1
-          local sig, approxSent = mailSaleFingerprint(m, net, bucketCounts[baseKey], t)
-          m.sig = sig
-          m.net = net
-          m.approxSent = approxSent
-          if recordMailSale(m, sig, net, approxSent, isTemp, t) then
-            newSales = newSales + 1
-            newCopper = newCopper + net
-          end
+        if observeSaleMail(m, claimed, t) then
+          newSales = newSales + 1
+          newCopper = newCopper + (m.money > 0 and m.money or 0)
         end
+        m.counted = true
       end
       inboxCache[i] = m
     end
   end
+  if me and mailVisit and num > 0 then mailVisit.loaded = true end
   if newSales > 0 then
     if announceNew then
-      say(("Recorded %d AH sale%s from mailbox (+%s)."):format(newSales, newSales == 1 and "" or "s", fmtCopper(newCopper)))
+      say(("Recorded %d AH sale%s from mailbox%s."):format(newSales, newSales == 1 and "" or "s",
+        newCopper > 0 and (" (+" .. fmtCopper(newCopper) .. ")") or ""))
     end
     if ns.changed then ns.changed() end
   end
+end
+
+-- At the end of a mailbox visit, entries whose mail wasn't there have been looted or deleted.
+local function endMailVisit()
+  local visit = mailVisit
+  mailVisit = nil
+  inboxCache = {}
+  if not me or type(me.ahMail) ~= "table" then return end
+  if visit and visit.loaded then
+    for _, e in ipairs(me.ahMail) do
+      if type(e) == "table" then e.v = visit.seen[e] and 0 or ((tonumber(e.v) or 0) + 1) end
+    end
+  end
+  pruneMailIndex(now())
 end
 
 local function onMailLooted(index)
@@ -2205,10 +2204,8 @@ local function onMailLooted(index)
   local t = now()
   local dk = todayKey(t)
   if m.invoiceType == "seller" and m.money > 0 then
-    -- If refreshInboxCache didn't already record this mail via its fingerprint, record it now.
-    local sig = m.sig or select(1, mailSaleFingerprint(m, m.money, 1, t))
-    recordMailSale(m, sig, m.money, m.approxSent or t, false, t)
-    if ns.changed then ns.changed() end
+    -- Normally counted when the mailbox opened; this catches one that arrived since.
+    if not m.counted and observeSaleMail(m, {}, t) and ns.changed then ns.changed() end
   elseif m.invoiceType == "outbid" and m.money > 0 then
     local d = dayEntry(dk)
     d.s = math.max(0, d.s - m.money)
@@ -2219,6 +2216,47 @@ local function onMailLooted(index)
     if bidId and bidCost > 0 then recordPaidMat(bidId, bidCost, m.count) end
   end
 end
+
+-- Saved data from addon 1.8.3 and older: ahPending (sales waiting for their mail) becomes sale
+-- records that are already booked, and ahSeenMail fingerprints become mail-index entries, so
+-- nothing is counted again after the update. ahSeenSold isn't needed any more.
+local function migrateLedger()
+  if not me then return end
+  local t = now()
+  if type(me.ahPending) == "table" then
+    me.ahSales = type(me.ahSales) == "table" and me.ahSales or {}
+    for _, p in ipairs(me.ahPending) do
+      if type(p) == "table" then
+        local rev, cost, q = tonumber(p.rev) or 0, tonumber(p.cost) or 0, math.max(1, tonumber(p.qty) or 1)
+        me.ahSales[#me.ahSales + 1] = { i = tonumber(p.itemId), nm = p.name, q = q, t = tonumber(p.t) or t,
+          d = p.day or todayKey(tonumber(p.t) or t), rv = rev, rq = Q_CHAT, uc = cost / q, c = true,
+          a = p.auctionId, ad = true, br = rev, bc = math.floor(cost + 0.5), bn = 1 }
+      end
+    end
+    me.ahPending = nil
+  end
+  if type(me.ahSeenMail) == "table" then
+    me.ahMail = type(me.ahMail) == "table" and me.ahMail or {}
+    for sig in pairs(me.ahSeenMail) do
+      -- "sel:item:buyer:net:count:bucket:seq" (15-minute send-time bucket) or "tmp:...:hour:seq"
+      local kind, item, buyer, net, count, bucket = tostring(sig):match("^(%a+):(.*):([^:]*):(%d+):(%d+):(%d+):%d+$")
+      bucket = tonumber(bucket)
+      if kind and bucket then
+        local temp = kind == "tmp"
+        me.ahMail[#me.ahMail + 1] = {
+          k = table.concat({ temp and "seller_temp_invoice" or "seller", item, buyer, net, count }, "|"),
+          a = temp and (bucket * 3600 + 3600) or (bucket * 900 + 30 * 86400),
+          w = temp and 5400 or 900, v = 0,
+        }
+      end
+    end
+    me.ahSeenMail = nil
+  end
+  me.ahSeenSold = nil
+  if type(me.ahSales) == "table" then pruneSales(t) end
+  if type(me.ahMail) == "table" then pruneMailIndex(t) end
+end
+ns.migrateLedger = migrateLedger -- for tools/addon-sim.lua
 
 local function recordMoneyDelta()
   if not me or not GetMoney then return end
@@ -2760,6 +2798,7 @@ function handlers.ADDON_LOADED(name)
   c.class = class
   me, ev, log = c, c.ev, c.log
   ns.charKey = key
+  migrateLedger()
   f:UnregisterEvent("ADDON_LOADED")
 end
 
@@ -2849,9 +2888,17 @@ handlers.MERCHANT_SHOW = function()
 end
 handlers.MERCHANT_CLOSED = function() atMerchant = false; pendingVendorBuy = nil end
 handlers.PLAYER_MONEY = recordMoneyDelta
-handlers.MAIL_SHOW = function() hookLedgerApis(); refreshInboxCache(true) end
-handlers.MAIL_INBOX_UPDATE = function() refreshInboxCache(true) end
-handlers.MAIL_CLOSED = function() inboxCache = {} end
+handlers.MAIL_SHOW = function()
+  hookLedgerApis()
+  mailVisit = { loaded = false, seen = {} }
+  refreshInboxCache(true)
+end
+handlers.MAIL_INBOX_UPDATE = function()
+  -- The server has answered: an empty inbox now really is empty.
+  if mailVisit then mailVisit.loaded = true end
+  refreshInboxCache(true)
+end
+handlers.MAIL_CLOSED = endMailVisit
 
 function handlers.CHAT_MSG_SYSTEM(msg)
   -- Some system lines arrive as secret strings: we can't read those, so skip them.
@@ -2883,29 +2930,9 @@ function handlers.CHAT_MSG_SYSTEM(msg)
   if not soldRaw or soldRaw == "" then return end
   local soldName, qty = parseSystemItemName(soldRaw)
   if not soldName or soldName == "" then return end
-  local t = now()
-  local dk = todayKey(t)
   local itemId = resolveTrackedItemId(soldName)
-  local estRev = estimateSaleRevenue(itemId, qty)
-  local estCost = itemId and (qty * estimateCraftUnitCost(itemId)) or 0
-  local d = dayEntry(dk)
-  d.n = d.n + 1
-  d.m = d.m + estRev
-  if itemId then
-    local ie = itemMetricEntry(itemId, dk, soldName)
-    if ie then
-      local oldP = tonumber(ie.p) or 0
-      ie.a = math.max(0, ie.a - 1)
-      if ie.a == 0 then ie.p = 0; recheckItemUndercut(ie, oldP) end
-      ie.s = ie.s + 1
-      ie.r = ie.r + estRev
-      ie.c = ie.c + estCost
-    end
-  end
-  addDayItemProfit(dk, itemId, soldName, estRev - estCost)
-  me.ahPending = me.ahPending or {}
-  me.ahPending[#me.ahPending + 1] = { name = soldName, itemId = itemId, qty = qty, rev = estRev, cost = estCost, day = dk, t = t, qtyAdjusted = (qty > 1) }
-  prunePendingSales(t)
+  observeSale({ slot = "c", id = itemId, name = soldName, qty = qty, qtyQ = qty > 1, t = now(),
+    rev = estimateSaleRevenue(itemId, qty), q = Q_CHAT })
   if ns.changed then ns.changed() end
 end
 

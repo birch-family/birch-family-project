@@ -1419,6 +1419,110 @@ jb.minimap:Click()
 check(chat[#chat]:find("Restart WoW", 1, true), "after a /reload that missed new files, JB says to restart WoW")
 ns.checklist = cl
 
+-- ---------- sales ledger: every sale counted exactly once, whatever order its signals arrive in ----------
+do
+  local function copy(v)
+    if type(v) ~= "table" then return v end
+    local o = {}
+    for k, x in pairs(v) do o[k] = copy(x) end
+    return o
+  end
+  local saved = { T = T, days = copy(me.ahDays), items = copy(me.ahItems), sales = copy(me.ahSales), mail = copy(me.ahMail) }
+  local R = ns.rules
+  local function fresh()
+    me.ahDays, me.ahItems, me.ahSales, me.ahMail = {}, {}, {}, {}
+    inboxMails = {}
+  end
+  local function day(t) return me.ahDays[ns.todayKey(t)] or { m = 0, n = 0 } end
+  local function visit() fire("MAIL_SHOW"); fire("MAIL_INBOX_UPDATE"); fire("MAIL_CLOSED") end
+  local function sold(name) fire("CHAT_MSG_SYSTEM", "A buyer has been found for your auction of " .. name .. ".") end
+
+  -- 1. Two identical sales of the same item: two temp invoices, then two delivered mails.
+  fresh()
+  T = R.lastDaily(T) + 3 * 3600
+  inboxMails = {
+    { invoiceType = "seller_temp_invoice", itemName = "Thorium Grenade", buyout = 200000, consignment = 10000, count = 1, daysLeft = 0.03 },
+    { invoiceType = "seller_temp_invoice", itemName = "Thorium Grenade", buyout = 200000, consignment = 10000, count = 1, daysLeft = 0.035 },
+  }
+  visit(); T = T + 60; visit()
+  check(day(T).n == 2 and day(T).m == 380000, "two identical temp invoices are two sales, counted once each across visits")
+  T = T + 3600
+  inboxMails = {
+    { invoiceType = "seller", itemName = "Thorium Grenade", money = 190000, count = 1, daysLeft = 29.999 },
+    { invoiceType = "seller", itemName = "Thorium Grenade", money = 190000, count = 1, daysLeft = 29.998 },
+  }
+  visit(); T = T + 60; visit()
+  check(day(T).n == 2 and day(T).m == 380000 and #me.ahSales == 2 and me.ahSales[1].m and me.ahSales[2].m,
+    "...and when both turn into delivered mails they settle the same two sales, not four")
+
+  -- 2. A mail read on many visits while its daysLeft ticks down never counts twice (no time-bucket edges).
+  fresh()
+  T = R.lastDaily(T) + 5 * 3600
+  local base = T
+  inboxMails = { { invoiceType = "seller", itemName = "Arcane Bomb", money = 57000, count = 3, daysLeft = 29.9 } }
+  for k = 0, 24 do
+    T = base + k * 97 -- reopening about every 1.5 minutes for 40 minutes
+    inboxMails[1].daysLeft = 29.9 - (k * 97) / 86400
+    visit()
+  end
+  check(day(T).n == 1 and day(T).m == 57000 and #me.ahMail == 1, "a mail seen on 25 visits as its timer counts down is counted once")
+  TakeInboxMoney(1); table.remove(inboxMails, 1)
+  visit(); visit()
+  check(#me.ahMail == 0 and day(T).n == 1, "once looted, its index entry goes after two visits without it; the sale stays counted")
+
+  -- 3. The chat line can be hidden (secret): the mail alone still records the sale, once.
+  fresh()
+  T = R.lastDaily(T) + 7 * 3600
+  inboxMails = { { invoiceType = "seller_temp_invoice", itemName = "Mithril Tube", buyout = 30000, consignment = 1500, count = 1, daysLeft = 0.04 } }
+  visit()
+  T = T + 3600
+  inboxMails = { { invoiceType = "seller", itemName = "Mithril Tube", money = 28500, count = 1, daysLeft = 29.99 } }
+  visit()
+  check(day(T).n == 1 and day(T).m == 28500, "with no chat line, the temp invoice and then the mail record one sale at the exact amount")
+
+  -- 4. A mail for yesterday's sale, read after the daily reset, fixes yesterday only.
+  fresh()
+  local reset = R.nextDaily(T)
+  T = reset - 300
+  sold("Thorium Grenade") -- 5 minutes before reset
+  local yKey = ns.todayKey(T)
+  T = reset + 600
+  sold("Thorium Grenade") -- today
+  local mToday = ns.itemAhMetrics(15993, T)
+  T = reset + 3300
+  inboxMails = { { invoiceType = "seller", itemName = "Thorium Grenade", money = 195000, count = 1, daysLeft = 29.99 } }
+  visit()
+  local mAfter = ns.itemAhMetrics(15993, T)
+  check(mToday.sold == 1 and mAfter.sold == 1 and mAfter.rev == mToday.rev,
+    "a late mail for yesterday's sale leaves today's per-item counters alone (was: reset them to yesterday)")
+  check(me.ahDays[yKey].n == 1 and me.ahDays[yKey].m == 195000 and day(T).n == 1,
+    "...and settles yesterday's sale at the exact amount on yesterday's row")
+
+  -- 5. Saved data from addon 1.8.3: pending sales and mail fingerprints carry over, nothing is recounted.
+  fresh()
+  T = R.lastDaily(T) + 9 * 3600
+  local dk = ns.todayKey(T)
+  me.ahDays[dk] = { s = 0, m = 95000, n = 1 }
+  me.ahPending = { { name = "Runecloth Bag", itemId = 14156, qty = 1, rev = 95000, cost = 45000, day = dk, t = T - 600, qtyAdjusted = true } }
+  local sentAt = T - 864
+  me.ahSeenMail = { [("tmp:Runecloth Bag:Buyer:95000:1:%d:1"):format(math.floor((T - 600) / 3600))] = T - 600 }
+  me.ahSales, me.ahMail = nil, nil
+  ns.migrateLedger()
+  check(me.ahPending == nil and me.ahSeenMail == nil and #me.ahSales == 1 and #me.ahMail == 1,
+    "1.8.3's ahPending/ahSeenMail are converted to sale records and mail-index entries")
+  inboxMails = { { invoiceType = "seller_temp_invoice", itemName = "Runecloth Bag", buyout = 100000, consignment = 5000, count = 1, daysLeft = 0.03 } }
+  visit()
+  check(day(T).n == 1 and day(T).m == 95000, "after the update, the temp invoice an old version already counted isn't counted again")
+  inboxMails = { { invoiceType = "seller", itemName = "Runecloth Bag", money = 95000, count = 1, daysLeft = 30 - (T - sentAt) / 86400 } }
+  T = T + 3600
+  visit()
+  check(day(T).n == 1 and day(T).m == 95000, "...and its delivered mail settles that same sale")
+
+  T = saved.T
+  me.ahDays, me.ahItems, me.ahSales, me.ahMail = saved.days, saved.items, saved.sales, saved.mail
+  inboxMails = {}
+end
+
 -- ---------- frame-time budget: bursts of events must not each redo the expensive work ----------
 do
   local rb = ns.raidBuffs.ui()
