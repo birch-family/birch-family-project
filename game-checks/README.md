@@ -276,16 +276,19 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
 3. Run `node game-checks/tools/addon-manifest.mjs` to rewrite `addon/version.json` (file list and
    sha256s).
 4. Run `lua5.1 tools/addon-sim.lua addon/WarlockSixty tests/fixtures/savedvariables.lua` from
-   `game-checks/`. It plays the addon through a session against a fake WoW API: writs and kills, the
+   `game-checks/` **after** bumping the version (the fixture records it). On Windows, run it in WSL.
+   It plays the addon through a session against a fake WoW API: writs and kills, the
    JB menu, dying and coming back, revived in combat, switches off, the checklist window (ticks from
-   both sides, folding, Hide done) and the Auctionator list. It stops at the first check that
-   fails.
+   both sides, folding, Hide done), the Auctionator list, AH sales arriving in every order (see
+   "How AH sales are counted"), WoW's secret values, and bursts of events (a raid frame's worth of
+   aura and cooldown updates must refresh the buffs bar once, not 40 times). It stops at the first
+   check that fails.
 5. Run `node --test game-checks/tests/*.test.js`. It fails if:
    - the versions disagree;
    - `version.json` or `Data.lua` is out of date;
    - the checklist expects an event the addon never records;
    - the simulator fails or the fixture is stale, or `Rules.lua` disagrees with `model.js`. These
-     are skipped where Lua 5.1 isn't installed;
+     are skipped where Lua 5.1 isn't installed (CI installs it, so they always run there);
    - `sync.sh`, run in a scratch home, doesn't write the page's ticks correctly, or the update-now
      listener misbehaves (skipped without python3).
 6. Open a PR, then merge.
@@ -301,6 +304,24 @@ How the Deck installs an update:
   update up yet.
 - To install it now, run `~/.config/warlocksixty/sync.sh update` in Desktop Mode.
 
+## How AH sales are counted
+
+A sale can be heard about four ways, in any order and some of them repeatedly: the "A buyer has been
+found" chat line (WoW sometimes hides it as a secret value), the auction showing as Sold while the AH
+is open, the 1-hour temporary invoice in the mailbox, and the delivered sale mail with the exact
+money. The addon keeps one record per sale (`ahSales`, kept for up to 3 days):
+
+- a signal joins the oldest record of the same item that hasn't had that kind of signal yet, so two
+  identical sales stay two sales;
+- each record keeps its best amount (mail > temp invoice > Sold listing > chat estimate) and books
+  only the change into the day (`ahDays`) and today's item totals (`ahItems`), so seeing a signal
+  again never counts a sale twice, and a late mail for yesterday's sale only fixes yesterday;
+- sale mails already counted are remembered in `ahMail` by item, buyer, amount and expiry time, and
+  forgotten once they expire or have been missing from two mailbox visits.
+
+Money spent at the AH (and on craft reagents at vendors) is the day's **Spent**; the page's profit is
+Made − Spent.
+
 ## When a WoW patch breaks something
 
 The page warns you on its own:
@@ -308,6 +329,9 @@ The page warns you on its own:
   fixed, tick *Load out of date AddOns* on the character screen.
 - **Addon errors:** every addon event handler runs inside `pcall`. Failures are saved, with the game
   build, and shown in the warning.
+- **"attempt to compare … (a secret … value)":** WoW handed the addon a hidden value. Check it with
+  `isSecret()` / `plainNum()` (in `WarlockSixty.lua`) before comparing, and add the case to the
+  simulator's secret-values section.
 
 To fix it:
 1. Open **Diagnostics** on the page and press **Copy diagnostics**. Paste the text to Claude (or

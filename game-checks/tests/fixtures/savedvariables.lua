@@ -58,16 +58,60 @@ WarlockSixtyDB = {
 					["uq"] = 20,
 				},
 			},
+			["ahMail"] = {
+				[1] = {
+					["a"] = 1799891377,
+					["k"] = "seller|Thorium Grenade|Buyer|192000|1",
+					["v"] = 0,
+				},
+				[2] = {
+					["a"] = 1797303697,
+					["k"] = "seller_temp_invoice|Runecloth Bag|Buyer|95000|1",
+					["v"] = 0,
+				},
+				[3] = {
+					["a"] = 1799891377,
+					["k"] = "seller|Runecloth Bag|Buyer|95000|1",
+					["v"] = 0,
+				},
+			},
 			["ahPaid"] = {
 				["12359"] = 10000,
 				["14341"] = 5000,
 			},
-			["ahPending"] = {
-			},
-			["ahSeenMail"] = {
-				["sel:Runecloth Bag:Buyer:95000:1:1996999:1"] = 1797300241,
-				["sel:Thorium Grenade:Buyer:192000:1:1996999:1"] = 1797300241,
-				["tmp:Runecloth Bag:Buyer:95000:1:499250:1"] = 1797300241,
+			["ahSales"] = {
+				[1] = {
+					["ad"] = true,
+					["bc"] = 36000,
+					["bn"] = 1,
+					["br"] = 192000,
+					["c"] = true,
+					["d"] = "2026-12-14",
+					["i"] = 15993,
+					["m"] = true,
+					["nm"] = "Thorium Grenade",
+					["q"] = 1,
+					["rq"] = 4,
+					["rv"] = 192000,
+					["t"] = 1797300241,
+					["uc"] = 36000,
+				},
+				[2] = {
+					["ad"] = true,
+					["bc"] = 45000,
+					["bn"] = 1,
+					["br"] = 95000,
+					["d"] = "2026-12-14",
+					["i"] = 14156,
+					["m"] = true,
+					["nm"] = "Runecloth Bag",
+					["q"] = 1,
+					["rq"] = 4,
+					["rv"] = 95000,
+					["t"] = 1797300241,
+					["tm"] = true,
+					["uc"] = 45000,
+				},
 			},
 			["class"] = "WARLOCK",
 			["ev"] = {
@@ -112,9 +156,9 @@ WarlockSixtyDB = {
 				},
 			},
 			["mooncloth"] = {
-				["checkedAt"] = 1797300249,
+				["checkedAt"] = 1797300336,
 				["known"] = true,
-				["readyAt"] = 1797309249,
+				["readyAt"] = 1797309336,
 			},
 			["profits"] = {
 				[1] = {
@@ -193,15 +237,18 @@ WarlockSixtyDB = {
 				["barrow"] = {
 					["locked"] = true,
 					["progress"] = 2,
-					["resetAt"] = 1797700249,
+					["resetAt"] = 1797700336,
 					["total"] = 5,
 				},
 				["onyraid"] = {
 					["locked"] = true,
 					["progress"] = 1,
-					["resetAt"] = 1797700249,
+					["resetAt"] = 1797700336,
 					["total"] = 1,
 				},
+			},
+			["recipes"] = {
+				["T"] = "14156:1:14047x20,8170x2,14341x1;13867:1:14047x8,14341x1",
 			},
 			["reps"] = {
 				["frostwolf"] = {
@@ -247,7 +294,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.8.3",
+		["addon"] = "1.9.0",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -261,7 +308,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.8.3",
+		["errsFor"] = "1.9.0",
 		["features"] = "checklist on, revive on (2 picks)",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",

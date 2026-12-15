@@ -1116,10 +1116,25 @@ local function toggle()
   refresh()
 end
 
--- A game record (a writ, a kill, an AH sale/spend) redraws any open window.
-ns.changed = function()
+-- A game record (a writ, a kill, an AH sale/spend) redraws any open window. Many events can arrive
+-- together (bags, reputation, cooldowns, auction updates), and a redraw lays out every row, so they
+-- share one redraw a tenth of a second later instead of each doing their own.
+local redrawQueuedAt = nil -- GetTime() when a redraw was queued; forgotten after 2s just in case
+local function redrawNow()
+  redrawQueuedAt = nil
   if win and win:IsShown() then refresh() end
   if chartWin and chartWin:IsShown() then refreshProfitChart() end
+end
+ns.changed = function()
+  if not ((win and win:IsShown()) or (chartWin and chartWin:IsShown())) then return end
+  if not (C_Timer and C_Timer.After) then redrawNow(); return end
+  local gt = (GetTime and GetTime()) or 0
+  if redrawQueuedAt and gt - redrawQueuedAt <= 2 then return end
+  redrawQueuedAt = gt
+  C_Timer.After(0.1, function()
+    local ok, err = pcall(redrawNow)
+    if not ok and ns.noteError then ns.noteError("Checklist redraw", err) end
+  end)
 end
 
 -- The key binding (Bindings.xml) calls this.
