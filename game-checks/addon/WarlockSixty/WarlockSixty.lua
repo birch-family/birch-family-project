@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.8.2"
+local VERSION = "1.8.3"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -81,6 +81,21 @@ local NAMES = {
 }
 
 local function now() return GetServerTime() end
+
+-- WoW (from game build 1.60.1) hands addons some values as "secret": type() still says number or
+-- string, but comparing one (even with ==) or doing arithmetic on it throws an error. Cooldowns
+-- and some system chat lines come this way. Check with these before comparing anything from the game.
+local function isSecret(v)
+  return issecretvalue ~= nil and issecretvalue(v) and true or false
+end
+-- A plain number from the game, or nil if it's missing, secret or not a number.
+local function plainNum(v)
+  if v == nil or isSecret(v) then return nil end
+  local n = tonumber(v)
+  if n == nil or isSecret(n) then return nil end
+  return n
+end
+ns.isSecret, ns.plainNum = isSecret, plainNum
 
 local function say(msg)
   DEFAULT_CHAT_FRAME:AddMessage("|cff8788eeWarlock Sixty:|r " .. msg)
@@ -236,21 +251,25 @@ local function checkMooncloth()
   -- 1. Modern TradeSkill API (works anytime once Tailoring recipe data is loaded).
   if C_TradeSkillUI and C_TradeSkillUI.GetRecipeCooldown then
     local ok, cd = pcall(C_TradeSkillUI.GetRecipeCooldown, MOONCLOTH_SPELL)
-    if ok and type(cd) == "number" and cd > 0 then
+    cd = ok and plainNum(cd)
+    if cd and cd > 0 then
       found, rem = true, cd
     end
   end
   -- 2. Classic TradeSkill window API (exact cooldown whenever Tailoring is open).
   if not found and GetNumTradeSkills and GetTradeSkillInfo and GetTradeSkillCooldown then
     local okN, n = pcall(GetNumTradeSkills)
-    if okN and type(n) == "number" and n > 0 then
+    n = okN and plainNum(n)
+    if n and n > 0 then
       for i = 1, n do
         local okI, name, kind = pcall(GetTradeSkillInfo, i)
-        if okI and kind ~= "header" and type(name) == "string" and name:lower():find("mooncloth", 1, true) then
+        if okI and not isSecret(name) and not isSecret(kind) and kind ~= "header"
+          and type(name) == "string" and name:lower():find("mooncloth", 1, true) then
           local okC, cd = pcall(GetTradeSkillCooldown, i)
-          if okC then
+          if okC and not isSecret(cd) then
+            cd = plainNum(cd)
             found = true
-            rem = (type(cd) == "number" and cd > 0) and cd or 0
+            rem = (cd and cd > 0) and cd or 0
           end
           break
         end
@@ -258,17 +277,25 @@ local function checkMooncloth()
     end
   end
   -- 3. Direct spell cooldown fallback (works without opening Tailoring if the client exposes spell 18560).
+  --    If the game hides the cooldown (secret values), we can't tell ready from not ready, so keep
+  --    what we last knew instead of guessing "ready".
   if not found then
-    local s, d = 0, 0
+    local s, d, hidden = 0, 0, false
     if C_Spell and C_Spell.GetSpellCooldown then
       local ok, info = pcall(C_Spell.GetSpellCooldown, MOONCLOTH_SPELL)
       if ok and type(info) == "table" then
-        s, d = tonumber(info.startTime) or 0, tonumber(info.duration) or 0
+        local okF, st, du = pcall(function() return info.startTime, info.duration end)
+        if not okF or isSecret(st) or isSecret(du) then hidden = true end
+        s, d = plainNum(okF and st) or 0, plainNum(okF and du) or 0
       end
     elseif GetSpellCooldown then
       local ok, st, du = pcall(GetSpellCooldown, MOONCLOTH_SPELL)
-      if ok then s, d = tonumber(st) or 0, tonumber(du) or 0 end
+      if ok then
+        if isSecret(st) or isSecret(du) then hidden = true end
+        s, d = plainNum(st) or 0, plainNum(du) or 0
+      end
     end
+    if hidden then return end
     local gt = (GetTime and GetTime()) or 0
     if s > 0 and d > 60 and (s + d) > gt then
       found, rem = true, (s + d) - gt
@@ -278,9 +305,23 @@ local function checkMooncloth()
   end
   if found then
     local readyAt = (rem and rem > 0) and math.floor(t + rem + 0.5) or 0
+    local old = me.mooncloth
     me.mooncloth = { known = true, readyAt = readyAt, checkedAt = t }
-    if ns.changed then ns.changed() end
+    -- Only redraw when the answer changed (not the second-by-second drift of a running cooldown).
+    local same = type(old) == "table" and old.known
+      and math.abs((tonumber(old.readyAt) or 0) - readyAt) <= 60
+    if not same and ns.changed then ns.changed() end
   end
+end
+
+-- SPELL_UPDATE_COOLDOWN fires on every global cooldown. The Mooncloth timer is set exactly when it's
+-- cast (UNIT_SPELLCAST_SUCCEEDED), so a recheck at most every 30 seconds is plenty.
+local lastCooldownCheck = -math.huge
+local function onSpellCooldownUpdate()
+  local gt = (GetTime and GetTime()) or 0
+  if gt - lastCooldownCheck < 30 then return end
+  lastCooldownCheck = gt
+  checkMooncloth()
 end
 
 -- ---------- Auctionator craft profit top-5 (Tailoring & Engineering) ----------
@@ -1204,7 +1245,8 @@ local function scanModernRecipes()
       local longCd = false
       if C_TradeSkillUI.GetRecipeCooldown then
         local okCd, cd = pcall(C_TradeSkillUI.GetRecipeCooldown, rid)
-        if okCd and type(cd) == "number" and cd > 3600 then longCd = true end
+        cd = okCd and plainNum(cd)
+        if cd and cd > 3600 then longCd = true end
       end
       if outId and #mats > 0 and not longCd and itemBindType(outId) ~= 1 and not isExcludedCraft(outId, rName or itemNameById(outId)) then
         rememberName(outId, rName or itemNameById(outId))
@@ -2799,7 +2841,8 @@ handlers.MAIL_INBOX_UPDATE = function() refreshInboxCache(true) end
 handlers.MAIL_CLOSED = function() inboxCache = {} end
 
 function handlers.CHAT_MSG_SYSTEM(msg)
-  if not me or type(msg) ~= "string" then return end
+  -- Some system lines arrive as secret strings: we can't read those, so skip them.
+  if not me or isSecret(msg) or type(msg) ~= "string" then return end
   if msg == AUCTION_STARTED_STR then
     confirmPendingPost("chat")
     return
@@ -2865,11 +2908,11 @@ handlers.TRADE_SKILL_UPDATE = onTradeSkillEvent
 handlers.TRADE_SKILL_DATA_SOURCE_READY = onTradeSkillEvent
 handlers.TRADE_SKILL_DATA_SOURCE_CHANGED = onTradeSkillEvent
 handlers.TRADE_SKILL_LIST_UPDATE = onTradeSkillEvent
-handlers.SPELL_UPDATE_COOLDOWN = checkMooncloth
+handlers.SPELL_UPDATE_COOLDOWN = onSpellCooldownUpdate
 handlers.QUEST_LOG_UPDATE = function() checkWeeklyQuests(false) end
 
 function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
-  if unit ~= "player" or not me then return end
+  if not me or isSecret(unit) or isSecret(spellID) or unit ~= "player" then return end
   local isMC = spellID == MOONCLOTH_SPELL
   if not isMC and spellID then
     local name

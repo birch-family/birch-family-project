@@ -24,6 +24,11 @@ jobs:
         with:
           node-version: 22
 
+      # game-checks runs its WoW addon through a fake game API (tools/addon-sim.lua) and compares
+      # Rules.lua with model.js. Those tests skip without Lua 5.1, so install it here.
+      - name: Install Lua 5.1 (game-checks addon simulator)
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends lua5.1
+
       - name: Repo checks (tests, syntax, CSS braces, conflict markers, links, secrets)
         run: node scripts/check.mjs
 
