@@ -296,6 +296,10 @@ local playerMoney = 5000000 -- 500g
 function GetMoney() return playerMoney end
 local ownedAuctions = {}
 local replicateItems = {}
+C_Item = {
+  GetItemID = function(loc) return loc and loc.itemID end,
+  GetItemName = function(loc) return loc and ITEMS[loc.itemID] and ITEMS[loc.itemID][1] end,
+}
 C_AuctionHouse = {
   ReplicateItems = function() end,
   GetNumReplicateItems = function() return #replicateItems end,
@@ -310,6 +314,9 @@ C_AuctionHouse = {
   GetOwnedAuctionInfo = function(i) return ownedAuctions[i] end,
   PlaceBid = function() end,
   ConfirmCommoditiesPurchase = function() end,
+  PostItem = function() end,
+  PostCommodity = function() end,
+  CancelAuction = function() end,
 }
 local merchantItems = {
   [1] = { id = 14341, name = "Rune Thread", price = 5000, stack = 1 },
@@ -341,6 +348,9 @@ function AutoLootMailItem(i)
   if inboxMails[i] then inboxMails[i].money = 0 end
 end
 ERR_AUCTION_SOLD_S = "A buyer has been found for your auction of %s."
+ERR_AUCTION_EXPIRED_S = "Your auction of %s has expired."
+ERR_AUCTION_STARTED = "Auction created."
+ERR_AUCTION_REMOVED = "Auction cancelled."
 SlashCmdList = {}
 
 -- What the Deck's sync script writes into the saved file while WoW is closed: the page's ticks
@@ -844,12 +854,14 @@ check(not checkedInUnchecked, "manually checked Runecloth Bag cannot appear amon
 
 -- ---------- Personal AH ledger: active auctions, spend, sales, reconciliation & Daily Profit Chart ----------
 ownedAuctions = {
-  { itemKey = { itemID = 15993 }, buyoutAmount = 200000, quantity = 1, status = 0 },
-  { itemKey = { itemID = 15993 }, buyoutAmount = 200000, quantity = 1, status = 0 },
-  { itemKey = { itemID = 15993 }, buyoutAmount = 200000, quantity = 1, status = 0 },
-  { itemKey = { itemID = 14156 }, buyoutAmount = 100000, quantity = 1, status = 0 },
-  { itemKey = { itemID = 18645 }, buyoutAmount = 50000, quantity = 1, status = 0 }, -- Gnomish Alarm-o-Bot at 5g (not in top-5)
+  { auctionID = 77701, itemKey = { itemID = 15993 }, buyoutAmount = 200000, quantity = 1, status = 0 },
+  { auctionID = 77702, itemKey = { itemID = 15993 }, buyoutAmount = 200000, quantity = 1, status = 0 },
+  { auctionID = 77703, itemKey = { itemID = 15993 }, buyoutAmount = 200000, quantity = 1, status = 0 },
+  { auctionID = 77704, itemKey = { itemID = 14156 }, buyoutAmount = 100000, quantity = 1, status = 0 },
+  { auctionID = 77705, itemKey = { itemID = 18645 }, buyoutAmount = 50000, quantity = 1, status = 0 }, -- Gnomish Alarm-o-Bot at 5g (not in top-5)
 }
+AuctionHouseFrame = widget("AuctionHouseFrame")
+AuctionHouseFrame:Show()
 fire("AUCTION_HOUSE_SHOW")
 fire("OWNED_AUCTIONS_UPDATED")
 check(ns.itemAhMetrics(15993, T).active == 3 and ns.itemAhMetrics(14156, T).active == 1 and ns.itemAhMetrics(18645, T).myPrice == 50000,
@@ -881,16 +893,25 @@ check(chat[#chat]:find("Undercut on 2 active auctions", 1, true)
   "Full Scan announces undercut active auctions in chat with counts and amounts")
 cl.refresh()
 check(rows["profit-15993"].title.text:find("!UNDERCUT", 1, true)
+  and rows["profit-15993"].detail.text:find("Cost 3g 60s", 1, true)
+  and rows["profit-15993"].detail.text:find("Rev 19g", 1, true)
+  and not rows["profit-15993"].detail.text:find("Mats:", 1, true)
+  and not rows["profit-15993"].detail.text:find("est", 1, true)
   and rows["profit-15993"].detail.text:find("Undercut: 1 item (-1c)", 1, true)
   and not rows["profit-14156"].title.text:find("!UNDERCUT", 1, true),
-  "undercut profit rows show !UNDERCUT tag and exact undercut metric while non-undercut rows stay clean")
+  "profit rows show Cost/Rev (no mats clutter or redundant est), !UNDERCUT tag, and per-item undercut metric")
 check(ui.undercutStrip and ui.undercutStrip.shown
+  and ui.undercutText.text:find("Other undercuts (1):", 1, true)
   and ui.undercutText.text:find("Gnomish Alarm-o-Bot 20 items (-1g)", 1, true)
-  and ui.undercutText.text:find("Thorium Grenade 1 item (-1c)", 1, true),
-  "undercut alert strip flags ALL undercut active auctions (including non-top-5 items like Alarm-o-Bot)")
+  and not ui.undercutText.text:find("Thorium Grenade", 1, true),
+  "undercut alert strip above profit list ONLY flags other active auctions (no redundant repeat of profit-list items)")
 ui.undercutStrip.scripts.OnEnter(ui.undercutStrip)
 check(table.concat(GameTooltip.lines, "\n"):find("Yours 5g", 1, true) and table.concat(GameTooltip.lines, "\n"):find("Low 4g", 1, true),
   "hovering undercut strip shows your price vs lowest competitor price")
+
+-- Persistent item names: craft & reagent names are saved in me.itemNames so /reload never shows "Item 15993"
+check(type(me.itemNames) == "table" and me.itemNames["15993"] == "Thorium Grenade" and me.itemNames["14156"] == "Runecloth Bag" and me.itemNames["12359"] == "Thorium Bar",
+  "craft and reagent names are persisted in SavedVariables so names stay intact across /reload without re-opening professions")
 
 -- Also verify Auctionator.Database:ProcessScan (paginated Full Scan without ReplicateItems!) detects undercuts from priceInfo
 T = T + 10; t = GetServerTime()
@@ -908,11 +929,55 @@ check(#uList2 == 2 and uList2[1].itemId == 18645 and uList2[1].undercutQty == 20
   and uList2[2].itemId == 15993 and uList2[2].undercutQty == 1 and uList2[2].undercutBy == 1,
   "paginated Full Scan via Auctionator.Database:ProcessScan triggers recalc and extracts exact undercut counts from priceInfo")
 
+-- Surgical live Post & Cancel WITHOUT a Full Scan (and without clobbering other items!):
+-- 1) Post a new Gnomish Alarm-o-Bot at 3g 90s (beating the 4g competitor): active 1->2, undercut clears, Thorium Grenade untouched!
+C_AuctionHouse.PostItem({ itemID = 18645 }, 2, 1, nil, 39000)
+fire("AUCTION_HOUSE_AUCTION_CREATED", 88001)
+fire("CHAT_MSG_SYSTEM", "Auction created.") -- dual confirmation event must NOT double-increment!
+local mBot = ns.itemAhMetrics(18645, T)
+check(mBot.active == 2 and mBot.myPrice == 39000 and mBot.undercutBy == 0 and ns.itemAhMetrics(15993, T).undercutBy == 1,
+  "posting a new auction below competitor floor immediately increments active (+1 once), updates min price, and clears only that item's undercut")
+-- 2) Cancel that 3g 90s listing without a Full Scan: active 2->1, price returns to 5g (restoring -1g undercut vs 4g floor)
+C_AuctionHouse.CancelAuction(88001)
+fire("AUCTION_CANCELED", 88001)
+fire("CHAT_MSG_SYSTEM", "Auction cancelled.") -- dual confirmation event must NOT double-decrement!
+mBot = ns.itemAhMetrics(18645, T)
+check(mBot.active == 1 and mBot.myPrice == 50000 and mBot.undercutBy == 10000 and mBot.undercutQty == 20,
+  "cancelling an auction without a Full Scan immediately updates active (-1 once) and re-evaluates min price & undercut")
+-- 3) Post and then expire a separate item (Arcane Bomb): expire decrements active without recording a sale
+C_AuctionHouse.PostCommodity({ itemID = 16040 }, 2, 1, 60000)
+fire("AUCTION_HOUSE_AUCTION_CREATED", 88002)
+check(ns.itemAhMetrics(16040, T).active == 1, "posting a commodity immediately increments active count")
+fire("CHAT_MSG_SYSTEM", "Your auction of Arcane Bomb has expired.")
+check(ns.itemAhMetrics(16040, T).active == 0 and ns.itemAhMetrics(16040, T).sold == 0,
+  "auction expiration chat message decrements active count without recording a sale")
+
 -- Buy 3 Thorium Bars on AH for 3g (30000c) and 1 Rune Thread from vendor for 50s (5000c); non-reagent vendor buy ignored
 C_AuctionHouse.ConfirmCommoditiesPurchase(12359, 3)
 playerMoney = playerMoney - 30000
 fire("PLAYER_MONEY")
+-- Regression: even if OWNED_AUCTIONS_UPDATED fires with 0 while AuctionHouseFrame is already hidden (right before AUCTION_HOUSE_CLOSED),
+-- it must NEVER wipe active/undercut data!
+local savedOwned = ownedAuctions
+AuctionHouseFrame:Hide()
+ownedAuctions = {}
+fire("OWNED_AUCTIONS_UPDATED")
 fire("AUCTION_HOUSE_CLOSED")
+-- Walking away from the AH and opening/closing the checklist or receiving a stray OWNED_AUCTIONS_UPDATED must NEVER wipe active/undercut data!
+fire("OWNED_AUCTIONS_UPDATED")
+cl.toggle() -- close
+cl.toggle() -- re-open
+check(#ns.undercutItems() == 2 and ns.itemAhMetrics(18645, T).undercutQty == 20 and ns.itemAhMetrics(15993, T).active == 3,
+  "walking away from the AH and opening/closing the checklist never wipes active auctions or undercut flags")
+-- Even re-opening the AH before the server replies with OWNED_AUCTIONS_UPDATED must NOT wipe saved data
+AuctionHouseFrame:Show()
+fire("AUCTION_HOUSE_SHOW")
+check(#ns.undercutItems() == 2 and ns.itemAhMetrics(18645, T).undercutBy == 10000,
+  "opening the AH before OWNED_AUCTIONS_UPDATED arrives preserves existing active & undercut data")
+AuctionHouseFrame:Hide()
+fire("AUCTION_HOUSE_CLOSED")
+AuctionHouseFrame = nil
+ownedAuctions = savedOwned
 fire("MERCHANT_SHOW")
 BuyMerchantItem(1, 1) -- Rune Thread (reagent)
 playerMoney = playerMoney - 5000
@@ -934,17 +999,20 @@ local mGren = ns.itemAhMetrics(15993, T)
 check(mGren.active == 2 and mGren.sold == 1 and mGren.rev == 190000 and mGren.profit == 154000,
   "sale chat message + Owned status=Sold immediately decrements active auctions and tracks sold count once")
 
--- Opening mailbox IMMEDIATELY records unlooted successful sales (like Arcanite Converter / Runecloth Bag)
+-- Opening mailbox IMMEDIATELY records unlooted successful sales (including 1-hour pending seller_temp_invoice with daysLeft ~0.04!)
 -- AND reconciles Thorium Grenade to exact invoice copper (192000c) WITHOUT waiting for TakeInboxMoney or double-counting!
+-- First test a 1-hour pending seller_temp_invoice for Runecloth Bag (daysLeft = 0.04 MUST land on TODAY, not 30 days ago!):
 inboxMails = {
   { invoiceType = "seller", itemName = "Thorium Grenade", money = 192000, count = 1, daysLeft = 29.99 },
-  { invoiceType = "seller", itemName = "Runecloth Bag", money = 95000, count = 1, daysLeft = 29.95 },
+  { invoiceType = "seller_temp_invoice", itemName = "Runecloth Bag", money = 0, buyout = 100000, consignment = 5000, deposit = 0, count = 1, daysLeft = 0.04 },
 }
 fire("MAIL_SHOW")
 mGren = ns.itemAhMetrics(15993, T)
 local mBag = ns.itemAhMetrics(14156, T)
-check(mGren.sold == 1 and mGren.rev == 192000 and mBag.sold == 1 and mBag.rev == 95000,
-  "opening mailbox immediately records unlooted successful AH sales and reconciles pending sales before looting")
+check(mGren.sold == 1 and mGren.rev == 192000 and mBag.sold == 1 and mBag.rev == 95000 and mBag.active == 0,
+  "opening mailbox records pending 1h seller_temp_invoice on TODAY, decrements offline active count, and reconciles live chat sale")
+-- 1 hour later, the temp invoice becomes a real "seller" mail: must reconcile without double-counting!
+inboxMails[2] = { invoiceType = "seller", itemName = "Runecloth Bag", money = 95000, count = 1, daysLeft = 29.99 }
 fire("MAIL_INBOX_UPDATE")
 TakeInboxMoney(1)
 TakeInboxMoney(1) -- double-click guard
@@ -955,29 +1023,40 @@ mBag = ns.itemAhMetrics(14156, T)
 check(mGren.sold == 1 and mGren.rev == 192000 and mGren.profit == 156000,
   "looting sale mail afterwards does not double-count already-seen mailbox sales")
 check(mBag.sold == 1 and mBag.rev == 95000 and mBag.profit == 50000,
-  "unlooted + looted offline sale mail records exact sold count, revenue, and profit once")
-check(me.ahDays[dk].m == 287000 and me.ahDays[dk].n == 2 and (me.ahDays[dk].m - me.ahDays[dk].s) == 252000,
-  "overall daily ledger tracks exact total spent (3g 50s), made (28g 70s), and net profit (+25g 20s)")
+  "temp invoice turning into delivered seller mail and being looted counts exact sold/rev/profit once")
+check(me.ahDays[dk].m == 287000 and me.ahDays[dk].n == 2 and (me.ahDays[dk].m - me.ahDays[dk].s) == 252000
+  and me.ahDays[dk].tn == "Thorium Grenade" and me.ahDays[dk].tp == 156000,
+  "overall daily ledger tracks exact spent (3g 50s), made (28g 70s), net profit (+25g 20s), and top contributor (Thorium Grenade +15g 60s)")
 
--- Both checked and unchecked profit rows display per-item AH metrics; Profit tracker button opens chart!
+-- Both checked and unchecked profit rows display per-item AH metrics; Profit tracker button opens diverging + stacked callout chart!
 cl.refresh()
 check(rows["profit-15993"].detail.text:find("2 active", 1, true)
   and rows["profit-15993"].detail.text:find("1 sold", 1, true)
   and rows["profit-15993"].detail.text:find("+15g 60s", 1, true),
   "unchecked profit item displays today's active auctions, sold count, and gold profit")
-check(rows["profit-14156"].detail.text:find("1 active", 1, true)
+check(rows["profit-14156"].detail.text:find("0 active", 1, true)
   and rows["profit-14156"].detail.text:find("1 sold", 1, true)
   and rows["profit-14156"].detail.text:find("+5g", 1, true),
-  "checked profit item also displays today's active auctions, sold count, and gold profit")
+  "checked profit item reflects offline sale active decrement (0 active, 1 sold, +5g profit)")
 check(ui.profitTrackerBtn and ui.profitTrackerBtn.shown,
   "Profit tracker button sits above the profit checklist items")
 ui.profitTrackerBtn:Click()
 local cui = cl.chartUi()
-check(cui.win and cui.win.shown and not cui.empty.shown and cui.summary.text:find("25g 20s", 1, true) and cui.cols[1].shown,
-  "clicking Profit tracker opens the in-game daily profit chart with bars and today's totals")
+check(cui.win and cui.win.shown and not cui.empty.shown
+  and cui.summary.text:find("25g 20s", 1, true)
+  and cui.summary.text:find("Top: Thorium Grenade (+15g 60s)", 1, true)
+  and cui.cols[1].shown
+  and cui.cols[1].barMade.shown and cui.cols[1].barSpent.shown
+  and cui.cols[1].barProfit.shown and cui.cols[1].barTop.shown
+  and cui.cols[1].calloutLine.shown and cui.cols[1].calloutLbl.shown
+  and cui.cols[1].calloutLbl.text:find("Thorium Grenade", 1, true)
+  and cui.cols[1].calloutLbl.text:find("+15g 60s", 1, true),
+  "clicking Profit tracker opens diverging Revenue-up/Cost-down + stacked Top-item Profit chart with leader line callout")
 cui.cols[1].scripts.OnEnter(cui.cols[1])
-check(table.concat(GameTooltip.lines, "\n"):find("Net Profit:", 1, true) and table.concat(GameTooltip.lines, "\n"):find("25g 20s", 1, true),
-  "hovering a day column on the chart shows exact Spent, Made, and Net Profit breakdown")
+check(table.concat(GameTooltip.lines, "\n"):find("Net Profit:", 1, true)
+  and table.concat(GameTooltip.lines, "\n"):find("25g 20s", 1, true)
+  and table.concat(GameTooltip.lines, "\n"):find("Top contributor:|r Thorium Grenade (+15g 60s)", 1, true),
+  "hovering a day column on the chart shows Revenue, Cost, Net Profit, and Top contributor breakdown")
 ui.win.scripts.OnGamePadButtonDown(ui.win, "PAD2")
 check(not cui.win.shown and ui.win.shown, "pressing B closes the profit chart first while keeping the checklist open")
 

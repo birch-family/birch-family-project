@@ -94,16 +94,18 @@ function applyTree(tree) {
 
 // A tick made on any device or in the in-game window: the newest one counts.
 const recFor = (id) => pickRec(checks[id], game && game.checks && game.checks[id], DEFAULT_DONE[id]);
-const profitItems = () => ((game && game.profits) || []).map((p) => ({
-  id: p.id,
-  itemId: p.itemId,
-  profitItem: true,
-  s: 'daily',
-  t: `Craft: ${p.name} (+${formatCopper(p.profit)})`,
-  n: `${p.prof}${p.demand ? ` · ${p.demand}` : ''} · Sell ${formatCopper(p.sell)} · Mats ${formatCopper(p.cost)} (from latest Auctionator Full Scan)`,
-  ah: p.ah,
-  w: p.mats.length ? p.mats : p.ah,
-}));
+const profitItems = () => ((game && game.profits) || []).map((p) => {
+  const netRev = (Number(p.cost) || 0) + (Number(p.profit) || 0);
+  return {
+    id: p.id,
+    itemId: p.itemId,
+    profitItem: true,
+    s: 'daily',
+    t: `Craft: ${p.name} (+${formatCopper(p.profit)})`,
+    n: `Cost ${formatCopper(p.cost)} · Rev ${formatCopper(netRev)}${p.demand ? ` · ${p.demand}` : ''} · ${p.prof}`,
+    ah: p.ah,
+  };
+});
 const allItems = () => ITEMS.concat(profitItems(), custom);
 const done = (i, now) => {
   if (i.id === 'mooncloth' && game && game.mooncloth && game.mooncloth.known) {
@@ -129,7 +131,7 @@ function row(i, now) {
     : mc && mc.status === 'ready' ? '<span class="tag g">ready</span>'
     : mc && mc.status === 'on-cd' ? `<span class="tag h">${esc(mc.label)}</span>` : '';
   const tags = (i.ah && i.ah.length ? '<span class="tag ah">AH list</span>' : '') + (i.v ? '<span class="tag v">verify</span>' : '') + (i.h ? '<span class="tag h">habit</span>' : '') + (autoAt(i, ev, now) ? '<span class="tag g">from game</span>' : '') + mcTag;
-  const sub = i.w && i.w.length ? i.w : (i.ah && i.ah.length ? i.ah : null);
+  const sub = i.profitItem ? null : (i.w && i.w.length ? i.w : (i.ah && i.ah.length ? i.ah : null));
   const list = sub ? `<span class="wl">${sub.map((x, k) => `<span${i.ev && evAt(ev, i.ev[k], from) ? ' class="got"' : ''}>${esc(x)}</span>`).join('')}</span>` : '';
   const del = i.mine ? `<button type="button" class="del" data-del="${id}" aria-label="Delete ${esc(i.t)}">×</button>` : '<span></span>';
   let metrics = '';
@@ -163,80 +165,156 @@ function signedCopper(c) {
   return '0g';
 }
 
+function shortCalloutName(name, maxLen) {
+  const s = String(name || '');
+  return s.length <= maxLen ? s : `${s.slice(0, maxLen - 1)}…`;
+}
+
 function renderProfitChartSvg(days, todayKey) {
   if (!days.length || days.every((d) => d.spent === 0 && d.made === 0)) {
     return '<p class="profit-empty">No AH activity tracked yet. Buy mats, post auctions, or loot AH sales in game, then /reload to sync your daily profit chart.</p>';
   }
-  const W = 680;
-  const H = 230;
-  const padL = 62;
-  const padR = 14;
-  const padT = 16;
-  const padB = 34;
+  const W = 720;
+  const H = 316;
+  const padL = 64;
+  const padR = 42;
+  const padT = 82;
+  const padB = 30;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   let maxPos = 0;
   let maxNeg = 0;
   for (const d of days) {
-    if (d.spent > maxPos) maxPos = d.spent;
     if (d.made > maxPos) maxPos = d.made;
     if (d.profit > maxPos) maxPos = d.profit;
+    if (d.spent > maxNeg) maxNeg = d.spent;
     if (d.profit < 0 && -d.profit > maxNeg) maxNeg = -d.profit;
   }
   const span = Math.max(10000, maxPos + maxNeg);
-  const posH = maxNeg > 0 ? Math.max(28, Math.round(plotH * (maxPos / span))) : plotH;
-  const negH = plotH - posH;
+  let posH;
+  let negH;
+  if (maxPos > 0 && maxNeg > 0) {
+    posH = Math.max(44, Math.min(plotH - 44, Math.round(plotH * (maxPos / span))));
+    negH = plotH - posH;
+  } else if (maxPos > 0) {
+    posH = plotH;
+    negH = 0;
+  } else {
+    posH = 0;
+    negH = plotH;
+  }
   const zeroY = padT + posH;
   const slotW = plotW / days.length;
-  const barW = Math.max(6, Math.min(18, Math.floor((slotW - 12) / 3)));
-  const groupW = barW * 3 + 4;
+  const barW = Math.max(8, Math.min(22, Math.floor((slotW - 16) / 2)));
+  const gap = 4;
+  const groupW = barW * 2 + gap;
+  const nameMax = days.length <= 7 ? 19 : (days.length <= 10 ? 14 : 11);
+
+  const tierYs = [padT - 12, padT - 42, padT - 68];
+  const tierRight = [-Infinity, -Infinity, -Infinity];
+  const calloutParts = [];
 
   const bars = days.map((d, idx) => {
     const sx = padL + idx * slotW;
-    const bx = sx + (slotW - groupW) / 2;
-    const bar = (x, val, fill, label) => {
-      if (!val) return '';
-      if (val > 0) {
-        const h = Math.max(2, Math.round((val / Math.max(1, maxPos)) * posH));
-        return `<rect x="${x.toFixed(1)}" y="${(zeroY - h).toFixed(1)}" width="${barW}" height="${h}" rx="2" fill="${fill}"><title>${esc(d.day)} · ${label}: ${esc(formatCopper(val))}</title></rect>`;
+    const xFlow = sx + (slotW - groupW) / 2;
+    const xProf = xFlow + barW + gap;
+    const parts = [];
+
+    // Left bar column: Revenue going UP (positive) and Cost going DOWN (negative) on the same vertical line.
+    if (d.made > 0 && posH > 0) {
+      const h = Math.max(2, Math.round((d.made / Math.max(1, maxPos)) * posH));
+      parts.push(`<rect x="${xFlow.toFixed(1)}" y="${(zeroY - h).toFixed(1)}" width="${barW}" height="${h}" rx="2" fill="var(--made)"><title>${esc(d.day)} · Revenue: +${esc(formatCopper(d.made))}</title></rect>`);
+    }
+    if (d.spent > 0 && negH > 0) {
+      const h = Math.max(2, Math.round((d.spent / Math.max(1, maxNeg)) * negH));
+      parts.push(`<rect x="${xFlow.toFixed(1)}" y="${zeroY.toFixed(1)}" width="${barW}" height="${h}" rx="2" fill="var(--spent)"><title>${esc(d.day)} · Cost: -${esc(formatCopper(d.spent))}</title></rect>`);
+    }
+
+    // Right bar column: Net Profit stacked with top contributor chunk + leader line + callout label.
+    if (d.profit > 0 && posH > 0) {
+      const totalH = Math.max(3, Math.round((d.profit / Math.max(1, maxPos)) * posH));
+      const hasTop = Boolean(d.topName && d.topProfit > 0);
+      const topVal = hasTop ? Math.min(d.profit, d.topProfit) : 0;
+      const topH = hasTop ? Math.max(3, Math.min(totalH, Math.round((topVal / Math.max(1, d.profit)) * totalH))) : 0;
+      const otherH = Math.max(0, totalH - topH);
+      const barTopY = zeroY - totalH;
+      const topTip = hasTop ? ` · Top: ${d.topName} (+${formatCopper(d.topProfit)})` : '';
+      if (otherH > 0) {
+        parts.push(`<rect x="${xProf.toFixed(1)}" y="${(zeroY - otherH).toFixed(1)}" width="${barW}" height="${otherH}" rx="2" fill="var(--fel)"><title>${esc(d.day)} · Net Profit: +${esc(formatCopper(d.profit))}${esc(topTip)}</title></rect>`);
       }
-      const h = Math.max(2, Math.round(((-val) / Math.max(1, maxNeg)) * Math.max(1, negH)));
-      return `<rect x="${x.toFixed(1)}" y="${zeroY.toFixed(1)}" width="${barW}" height="${h}" rx="2" fill="${fill}"><title>${esc(d.day)} · ${label}: ${esc(formatCopper(val))}</title></rect>`;
-    };
-    const pFill = d.profit >= 0 ? 'var(--fel)' : 'var(--red)';
+      if (topH > 0) {
+        parts.push(`<rect x="${xProf.toFixed(1)}" y="${barTopY.toFixed(1)}" width="${barW}" height="${topH}" rx="2" fill="var(--top)"><title>${esc(d.day)} · Top contributor: ${esc(d.topName)} (+${esc(formatCopper(d.topProfit))})</title></rect>`);
+        const cx = xProf + barW / 2;
+        const shortNm = shortCalloutName(d.topName, nameMax);
+        const valTxt = `(+${formatCopper(d.topProfit)})`;
+        const estW = Math.max(shortNm.length, valTxt.length) * 5.8 + 10;
+        const lx = Math.max(padL + estW / 2, Math.min(W - padR - estW / 2, cx));
+        let tier = 0;
+        let foundTier = -1;
+        for (let t = 0; t < tierYs.length; t += 1) {
+          if (tierRight[t] + 6 <= lx - estW / 2) { foundTier = t; break; }
+        }
+        if (foundTier >= 0) {
+          tier = foundTier;
+        } else {
+          tier = tierRight[0] <= tierRight[1] ? 0 : 1;
+          if (tierRight[2] < tierRight[tier]) tier = 2;
+        }
+        tierRight[tier] = lx + estW / 2;
+        const valY = tierYs[tier];
+        const nameY = valY - 12;
+        const lineEndY = valY + 4;
+        const pts = Math.abs(lx - cx) < 2
+          ? `${cx.toFixed(1)},${barTopY.toFixed(1)} ${cx.toFixed(1)},${lineEndY.toFixed(1)}`
+          : `${cx.toFixed(1)},${barTopY.toFixed(1)} ${cx.toFixed(1)},${(lineEndY + 5).toFixed(1)} ${lx.toFixed(1)},${lineEndY.toFixed(1)}`;
+        calloutParts.push(
+          `<polyline class="callout-line" points="${pts}" />`
+          + `<circle class="callout-dot" cx="${cx.toFixed(1)}" cy="${barTopY.toFixed(1)}" r="2.5" />`
+          + `<text class="callout-name" x="${lx.toFixed(1)}" y="${nameY.toFixed(1)}" text-anchor="middle"><title>${esc(d.topName)} (+${esc(formatCopper(d.topProfit))})</title>${esc(shortNm)}</text>`
+          + `<text class="callout-val" x="${lx.toFixed(1)}" y="${valY.toFixed(1)}" text-anchor="middle">${esc(valTxt)}</text>`,
+        );
+      }
+    } else if (d.profit < 0 && negH > 0) {
+      const h = Math.max(2, Math.round(((-d.profit) / Math.max(1, maxNeg)) * negH));
+      const topTip = d.topName && d.topProfit > 0 ? ` · Top seller: ${d.topName} (+${formatCopper(d.topProfit)})` : '';
+      parts.push(`<rect x="${xProf.toFixed(1)}" y="${zeroY.toFixed(1)}" width="${barW}" height="${h}" rx="2" fill="var(--red)"><title>${esc(d.day)} · Net Loss: ${esc(formatCopper(d.profit))}${esc(topTip)}</title></rect>`);
+    }
+
     const lbl = shortDay(d.day, todayKey);
-    return bar(bx, d.spent, 'var(--spent)', 'Spent')
-      + bar(bx + barW + 2, d.made, 'var(--made)', 'Made')
-      + bar(bx + (barW + 2) * 2, d.profit, pFill, 'Net Profit')
-      + `<text x="${(sx + slotW / 2).toFixed(1)}" y="${H - 10}" text-anchor="middle">${esc(lbl)}</text>`;
+    parts.push(`<text x="${(sx + slotW / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(lbl)}</text>`);
+    return parts.join('');
   }).join('');
 
+  const topLbl = maxPos > 0 ? `<text x="${padL - 8}" y="${padT + 4}" text-anchor="end">+${esc(formatCopper(maxPos))}</text>` : '';
   const minLbl = maxNeg > 0 ? `<text x="${padL - 8}" y="${padT + plotH + 4}" text-anchor="end">-${esc(formatCopper(maxNeg))}</text>` : '';
-  return `<svg class="profit-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily AH gold spent, made, and net profit bar chart">`
+  return `<svg class="profit-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily AH revenue up, cost down, and net profit bar chart with top profit contributor callouts">`
     + `<line class="axis-line" x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" />`
     + `<line class="zero-line" x1="${padL}" y1="${zeroY}" x2="${W - padR}" y2="${zeroY}" />`
-    + `<text x="${padL - 8}" y="${padT + 4}" text-anchor="end">${esc(formatCopper(maxPos))}</text>`
+    + topLbl
     + `<text x="${padL - 8}" y="${zeroY + 4}" text-anchor="end">0g</text>`
-    + minLbl + bars + '</svg>';
+    + minLbl + bars + calloutParts.join('') + '</svg>';
 }
 
-function renderUndercutBanner(ahItems) {
-  const list = undercutItems(ahItems);
+function renderUndercutBanner(ahItems, excludeItemIds = null, heading = 'Undercut active auctions') {
+  const list = undercutItems(ahItems, excludeItemIds);
   if (!list.length) return '';
   const rowsHtml = list.map((u) => `<li><span><b>${esc(u.name)}</b> <span class="uc-prices">(${u.active} active · Yours ${esc(formatCopper(u.myPrice))} vs Low ${esc(formatCopper(u.lowestPrice))})</span></span><span class="uc-amt">${esc(formatUndercut(u.undercutQty, u.undercutBy))}</span></li>`).join('');
-  return `<div class="undercut-banner" role="status"><div class="undercut-banner-title">Undercut active auctions (${list.length})</div><ul class="undercut-list">${rowsHtml}</ul></div>`;
+  return `<div class="undercut-banner" role="status"><div class="undercut-banner-title">${esc(heading)} (${list.length})</div><ul class="undercut-list">${rowsHtml}</ul></div>`;
 }
 
 function renderProfitModal(now = Date.now()) {
   const modal = $('profitModal');
   if (!modal || modal.hidden) return;
   const sum = profitSummary(game && game.ahDays, now, 14);
-  const kpi = (title, s) => {
+  const kpi = (title, s, extra = '') => {
     const cls = s.profit > 0 ? 'pos' : s.profit < 0 ? 'neg' : '';
     return `<div class="profit-kpi"><h3>${esc(title)}</h3><div class="kpi-net ${cls}">${esc(signedCopper(s.profit))}</div>`
-      + `<p class="kpi-sub">Spent ${esc(formatCopper(s.spent))} · Made ${esc(formatCopper(s.made))} · ${s.sold} sold</p></div>`;
+      + `<p class="kpi-sub">Made ${esc(formatCopper(s.made))} · Spent ${esc(formatCopper(s.spent))} · ${s.sold} sold</p>${extra}</div>`;
   };
-  $('profitKpis').innerHTML = kpi(`Today (${sum.todayKey})`, sum.today)
+  const todayTop = sum.today.topName && sum.today.topProfit > 0
+    ? `<p class="kpi-top">Top: <b>${esc(sum.today.topName)}</b> (${esc(signedCopper(sum.today.topProfit))})</p>`
+    : '';
+  $('profitKpis').innerHTML = kpi(`Today (${sum.todayKey})`, sum.today, todayTop)
     + kpi('Last 7 days', sum.last7)
     + kpi(`All tracked (${sum.days.length}d)`, sum.all);
   $('profitChart').innerHTML = renderProfitChartSvg(sum.days, sum.todayKey);
@@ -246,14 +324,17 @@ function renderProfitModal(now = Date.now()) {
   }
   const rowsHtml = [...sum.days].reverse().map((d) => {
     const pCls = d.profit > 0 ? 'c-pos' : d.profit < 0 ? 'c-neg' : '';
+    const topCell = d.topName
+      ? `<td class="c-top"><b>${esc(d.topName)}</b> <span>(${esc(signedCopper(d.topProfit))})</span></td>`
+      : '<td class="c-top">—</td>';
     return `<tr><td>${esc(d.day === sum.todayKey ? `${d.day} (Today)` : d.day)}</td>`
-      + `<td class="c-spent">${esc(formatCopper(d.spent))}</td>`
       + `<td class="c-made">${esc(formatCopper(d.made))}</td>`
+      + `<td class="c-spent">${esc(formatCopper(d.spent))}</td>`
       + `<td class="${pCls}">${esc(signedCopper(d.profit))}</td>`
-      + `<td>${d.sold}</td></tr>`;
+      + `<td>${d.sold}</td>${topCell}</tr>`;
   }).join('');
   $('profitTable').innerHTML = renderUndercutBanner(game && game.ahItems)
-    + `<table class="profit-table"><thead><tr><th>Day</th><th>Spent</th><th>Made</th><th>Profit</th><th>Sold</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+    + `<table class="profit-table"><thead><tr><th>Day</th><th>Rev</th><th>Cost</th><th>Profit</th><th>Sold</th><th>Top item</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
 }
 
 function openProfitModal() {
@@ -298,9 +379,10 @@ function render() {
       const pList = pTotal
         ? `<ul>${pOpen.concat(pDone).map((i) => row(i, now)).join('')}</ul>`
         : '<p class="profit-empty">Run an Auctionator Full Scan in game to populate your top 5 crafts.</p>';
+      const profitIds = new Set(pOpen.concat(pDone).map((i) => i.itemId).filter(Boolean));
       body = `<ul>${regular.map((i) => row(i, now)).join('')}</ul>`
         + `<div class="profit-head"><h4>AH Craft Profits${pCount}</h4><button type="button" id="profitTrackerBtn" class="profit-btn">Profit tracker</button></div>`
-        + renderUndercutBanner(game && game.ahItems)
+        + renderUndercutBanner(game && game.ahItems, profitIds, 'Other undercut active auctions')
         + pList;
     } else body = `<ul>${its.map((i) => row(i, now)).join('')}</ul>`;
     return `<section id="${sec.id}" class="${sec.id}"><details data-sec="${sec.id}"${closed.has(sec.id) ? '' : ' open'}><summary><h2>${esc(sec.name)}<span>${d}/${its.length}</span></h2></summary><p class="sub">${esc(sec.sub)}</p>${body}</details></section>`;

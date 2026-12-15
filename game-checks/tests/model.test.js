@@ -118,7 +118,7 @@ test('demo data round-trips through the parser and ticks writs done today', () =
 test('diagnostics text names versions, errors and recent turn-ins', () => {
   const g = readGame(parseSavedVariables(fixture));
   const text = diagnosticsText({ game: g, upload: { up: 1797300100000, dv: '1' }, latest: '1.0.0', now: 1797300200000 });
-  assert.match(text, /Addon on Steam Deck: 1\.8\.1/);
+  assert.match(text, /Addon on Steam Deck: 1\.8\.2/);
   assert.match(text, /interface 16001, addon TOC 16001/);
   assert.match(text, /Addon features: checklist on, revive on \(2 picks\)/);
   assert.match(text, /Gamepad mode: on/);
@@ -269,24 +269,36 @@ test('dailyKey, itemAhMetrics, undercutItems, and profitSummary align with 15:00
   assert.equal(formatUndercut(ucs[0].undercutQty, ucs[0].undercutBy), '20 items (-1g)');
   assert.equal(formatUndercut(ucs[1].undercutQty, ucs[1].undercutBy), '1 item (-1c)');
   assert.equal(formatUndercut(0, 10000), '-1g');
+  // Excluding profit-list item IDs leaves only non-profit-list undercut items for the top banner
+  const otherUcs = undercutItems(g.ahItems, new Set([15993, 14156]));
+  assert.equal(otherUcs.length, 1);
+  assert.equal(otherUcs[0].name, 'Gnomish Alarm-o-Bot');
 
-  // Profit summary aggregates today, 7d, and all tracked days (including negative net days)
+  // Profit summary aggregates today, 7d, and all tracked days (including negative net days and top contributor)
   const sum = profitSummary([
-    { day: '2026-12-12', spent: 400000, made: 150000, profit: -250000, sold: 2 },
-    { day: '2026-12-13', spent: 100000, made: 500000, profit: 400000, sold: 5 },
-    { day: '2026-12-14', spent: 35000, made: 287000, profit: 252000, sold: 2 },
+    { day: '2026-12-12', spent: 400000, made: 150000, profit: -250000, sold: 2, topName: 'Runecloth Bag', topProfit: 50000 },
+    { day: '2026-12-13', spent: 100000, made: 500000, profit: 400000, sold: 5, topName: 'Arcanite Converter', topProfit: 240000 },
+    { day: '2026-12-14', spent: 35000, made: 287000, profit: 252000, sold: 2, topName: 'Thorium Grenade', topProfit: 156000 },
   ], simDayMs);
   assert.equal(sum.todayKey, '2026-12-14');
   assert.equal(sum.today.profit, 252000);
+  assert.equal(sum.today.topName, 'Thorium Grenade');
+  assert.equal(sum.today.topProfit, 156000);
   assert.equal(sum.all.spent, 535000);
   assert.equal(sum.all.made, 937000);
   assert.equal(sum.all.profit, 402000);
   assert.equal(sum.all.sold, 9);
 
-  // Demo data includes 6 profit items (5 open + 1 checked), undercut flags, and 7 days of daily history
+  // Fixture ahDays exposes persisted top profit contributor for the simulated day
+  assert.equal(g.ahDays.length, 1);
+  assert.equal(g.ahDays[0].topName, 'Thorium Grenade');
+  assert.equal(g.ahDays[0].topProfit, 156000);
+
+  // Demo data includes 6 profit items (5 open + 1 checked), undercut flags, and 7 days of daily history with top contributors
   const dg = readGame(parseSavedVariables(demoSavedVariables(simDayMs)));
   assert.equal(dg.profits.length, 6);
   assert.equal(dg.ahDays.length, 7);
+  assert.equal(dg.ahDays[4].topName, 'Arcanite Converter');
   assert.equal(undercutItems(dg.ahItems).length, 2);
 });
 

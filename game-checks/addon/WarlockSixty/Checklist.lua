@@ -142,24 +142,34 @@ local function loadItems()
     for idx = 1, math.min(20, #profits) do
       local p = profits[idx]
       if type(p) == "table" and type(p.name) == "string" and p.name ~= "" then
+        local itemId = tonumber(p.itemId) or nil
+        local displayName = p.name
+        if itemId and displayName:match("^Item %d+$") and ns.resolveItemName then
+          local resolved = ns.resolveItemName(itemId)
+          if resolved and resolved ~= "" then displayName = resolved; p.name = resolved end
+        end
         local ah = listOf(p.ah)
         local mats = listOf(p.mats)
-        local id = p.id or (p.itemId and ("profit-" .. tostring(p.itemId))) or ("profit-" .. idx)
-        local demand = type(p.demand) == "string" and p.demand ~= "" and (" · " .. p.demand) or ""
+        local id = p.id or (itemId and ("profit-" .. tostring(itemId))) or ("profit-" .. idx)
+        local demand = type(p.demand) == "string" and p.demand ~= "" and p.demand or ""
+        local cost = tonumber(p.cost) or 0
+        local netRev = cost + (tonumber(p.profit) or 0)
         items[#items + 1] = {
           id = id,
-          itemId = tonumber(p.itemId) or nil,
+          itemId = itemId,
           s = "daily",
           profitItem = true,
-          t = ("Craft: %s (+%s)"):format(p.name, fmt(p.profit)),
-          n = ("%s%s · Sell %s · Mats %s%s"):format(
-            p.prof or "Craft", demand, fmt(p.sell), fmt(p.cost),
-            mats and (" · " .. table.concat(mats, ", ")) or ""),
-          profitDetail = ("|cff7ee35f+%s est|r%s  |cffaaaaaa(%s · Mats: %s)|r"):format(
-            fmt(p.profit), demand ~= "" and ("  |cff9dd9ff" .. p.demand .. "|r") or "",
-            p.prof or "Craft", mats and table.concat(mats, ", ") or "?"),
+          t = ("Craft: %s (+%s)"):format(displayName, fmt(p.profit)),
+          n = ("%s%s · Cost %s · Net rev %s (Sell %s -5%% AH)%s"):format(
+            p.prof or "Craft", demand ~= "" and (" · " .. demand) or "",
+            fmt(cost), fmt(netRev), fmt(p.sell),
+            mats and (" · Mats: " .. table.concat(mats, ", ")) or ""),
+          profitDetail = ("|cffe69d5cCost %s|r · |cff9dd9ffRev %s|r%s  |cffaaaaaa(%s)|r"):format(
+            fmt(cost), fmt(netRev),
+            demand ~= "" and ("  |cffcccccc" .. demand .. "|r") or "",
+            p.prof or "Craft"),
           ah = ah,
-          ahn = ah and ("JB: Craft " .. p.name) or nil,
+          ahn = ah and ("JB: Craft " .. displayName) or nil,
         }
       end
     end
@@ -384,7 +394,7 @@ local function build()
   undercutText = fs(undercutStrip, "GameFontHighlightSmall", COL_W - 12)
   undercutText:SetPoint("TOPLEFT", 6, -4)
   undercutStrip:SetScript("OnEnter", function(self)
-    local list = ns.undercutItems and ns.undercutItems() or {}
+    local list = self.list or {}
     if #list == 0 then return end
     local fmt = ns.fmtCopper or function(c) return tostring(c) .. "c" end
     local lines = {}
@@ -394,7 +404,7 @@ local function build()
       lines[#lines + 1] = ("|cffff9933%s|r (%d active): %s  |cffaaaaaa[Yours %s · Low %s]|r"):format(
         u.name, u.active, uShort, fmt(u.myPrice or 0), fmt(lowP))
     end
-    tooltip(self, "Undercut Active Auctions (Latest Full Scan)", lines)
+    tooltip(self, "Other Undercut Active Auctions (Latest Full Scan)", lines)
   end)
   undercutStrip:SetScript("OnLeave", function() GameTooltip:Hide() end)
   undercutStrip:Hide()
@@ -612,8 +622,16 @@ function refresh()
         profitBarTitle:SetText(pTotal > 0 and ("AH Craft Profits (%d open · %d done)"):format(#profitOpen, #profitDone) or "AH Craft Profits")
         placeAt(profitBar, x, y)
         y = y + 26
-        local uList = ns.undercutItems and ns.undercutItems() or {}
+        local profitIds = {}
+        for _, e in ipairs(profitOpen) do if e.i.itemId then profitIds[e.i.itemId] = true end end
+        for _, e in ipairs(profitDone) do if e.i.itemId then profitIds[e.i.itemId] = true end end
+        local allUndercuts = ns.undercutItems and ns.undercutItems() or {}
+        local uList = {}
+        for _, u in ipairs(allUndercuts) do
+          if not (u.itemId and profitIds[u.itemId]) then uList[#uList + 1] = u end
+        end
         if undercutStrip and #uList > 0 then
+          undercutStrip.list = uList
           local parts = {}
           for idx = 1, math.min(4, #uList) do
             local u = uList[idx]
@@ -621,11 +639,13 @@ function refresh()
             parts[#parts + 1] = u.name .. " " .. uShort
           end
           if #uList > 4 then parts[#parts + 1] = ("+%d more"):format(#uList - 4) end
-          undercutText:SetText(("|cffff9933Undercut (%d):|r %s"):format(#uList, table.concat(parts, " · ")))
+          undercutText:SetText(("|cffff9933Other undercuts (%d):|r %s"):format(#uList, table.concat(parts, " · ")))
           local uh = math.max(20, undercutText:GetStringHeight() + 8)
           undercutStrip:SetHeight(uh)
           placeAt(undercutStrip, x, y)
           y = y + uh + 4
+        elseif undercutStrip then
+          undercutStrip.list = nil
         end
         if pTotal == 0 then
           placeAt(profitEmpty, x, y)
@@ -703,8 +723,8 @@ function refresh()
 end
 
 -- ---------- Daily Profit Tracker chart window ----------
-local CW_CHART, CH_CHART = 580, 410
-local PLOT_X, PLOT_Y, PLOT_W, PLOT_H = 66, 108, 492, 200
+local CW_CHART, CH_CHART = 660, 456
+local PLOT_X, PLOT_Y, PLOT_W, PLOT_H = 68, 82, 570, 264
 local MAX_CHART_DAYS = 14
 
 local function shortDayLabel(dayKey, today)
@@ -714,8 +734,16 @@ local function shortDayLabel(dayKey, today)
   return tostring(dayKey):sub(-5)
 end
 
+local function shortCalloutName(name, maxLen)
+  name = tostring(name or "")
+  if #name <= maxLen then return name end
+  return name:sub(1, maxLen - 1) .. "."
+end
+
 local function sortedAhDays()
   local raw = ns.ahDays and ns.ahDays() or {}
+  local live = ns.live and ns.live() or nil
+  local ahItems = live and type(live.ahItems) == "table" and live.ahItems or nil
   local keys = {}
   for k, v in pairs(raw) do
     if type(v) == "table" then keys[#keys + 1] = tostring(k) end
@@ -727,7 +755,23 @@ local function sortedAhDays()
     local k = keys[i]
     local v = raw[k]
     local s, m, n = tonumber(v.s) or 0, tonumber(v.m) or 0, tonumber(v.n) or 0
-    out[#out + 1] = { day = k, spent = s, made = m, profit = m - s, sold = n }
+    local topName = type(v.tn) == "string" and v.tn ~= "" and v.tn or nil
+    local topProfit = tonumber(v.tp) or 0
+    if not topName and ahItems then
+      -- Seamless fallback for existing day data saved before per-day top tracking existed.
+      local bestN, bestP
+      for itemKey, e in pairs(ahItems) do
+        if type(e) == "table" and e.d == k and (tonumber(e.s) or 0) > 0 then
+          local ep = (tonumber(e.r) or 0) - (tonumber(e.c) or 0)
+          local en = (type(e.n) == "string" and e.n ~= "") and e.n or (ns.resolveItemName and ns.resolveItemName(tonumber(itemKey))) or nil
+          if en and (bestP == nil or ep > bestP or (ep == bestP and en < bestN)) then
+            bestN, bestP = en, ep
+          end
+        end
+      end
+      if bestN then topName, topProfit = bestN, bestP end
+    end
+    out[#out + 1] = { day = k, spent = s, made = m, profit = m - s, sold = n, topName = topName, topProfit = topProfit }
   end
   return out
 end
@@ -761,9 +805,9 @@ local function buildProfitChart()
   title:SetText("|cff8788eeJB|r Daily AH Profit Tracker")
 
   chartSummary = fs(chartWin, "GameFontHighlightSmall", CW_CHART - 28)
-  chartSummary:SetPoint("TOPLEFT", 14, -38)
+  chartSummary:SetPoint("TOPLEFT", 14, -36)
   chartTotals = fs(chartWin, "GameFontHighlightSmall", CW_CHART - 28)
-  chartTotals:SetPoint("TOPLEFT", 14, -56)
+  chartTotals:SetPoint("TOPLEFT", 14, -54)
 
   -- Plot area backdrop
   local plotBg = chartWin:CreateTexture(nil, "ARTWORK")
@@ -775,14 +819,12 @@ local function buildProfitChart()
   chartZero:SetHeight(1)
   chartZero:SetColorTexture(0.55, 0.50, 0.72, 0.85)
 
-  chartMaxLbl = fs(chartWin, "GameFontDisableSmall", 56)
+  chartMaxLbl = fs(chartWin, "GameFontDisableSmall", 58)
   chartMaxLbl:SetJustifyH("RIGHT")
-  chartMaxLbl:SetPoint("TOPRIGHT", chartWin, "TOPLEFT", PLOT_X - 6, -PLOT_Y)
-  chartZeroLbl = fs(chartWin, "GameFontDisableSmall", 56)
+  chartZeroLbl = fs(chartWin, "GameFontDisableSmall", 58)
   chartZeroLbl:SetJustifyH("RIGHT")
-  chartMinLbl = fs(chartWin, "GameFontDisableSmall", 56)
+  chartMinLbl = fs(chartWin, "GameFontDisableSmall", 58)
   chartMinLbl:SetJustifyH("RIGHT")
-  chartMinLbl:SetPoint("BOTTOMRIGHT", chartWin, "TOPLEFT", PLOT_X - 6, -(PLOT_Y + PLOT_H))
 
   chartEmpty = fs(chartWin, "GameFontDisableSmall", PLOT_W - 40)
   chartEmpty:SetJustifyH("CENTER")
@@ -796,12 +838,21 @@ local function buildProfitChart()
     col.hl:SetAllPoints()
     col.hl:SetColorTexture(1, 1, 1, 0.08)
     col.hl:Hide()
-    col.barSpent = col:CreateTexture(nil, "ARTWORK")
-    col.barSpent:SetColorTexture(0.90, 0.36, 0.34, 0.92)
     col.barMade = col:CreateTexture(nil, "ARTWORK")
     col.barMade:SetColorTexture(0.36, 0.72, 1.00, 0.92)
+    col.barSpent = col:CreateTexture(nil, "ARTWORK")
+    col.barSpent:SetColorTexture(0.90, 0.36, 0.34, 0.92)
     col.barProfit = col:CreateTexture(nil, "ARTWORK")
     col.barProfit:SetColorTexture(0.49, 0.89, 0.37, 0.95)
+    col.barTop = col:CreateTexture(nil, "ARTWORK")
+    col.barTop:SetColorTexture(0.96, 0.76, 0.22, 0.98)
+    col.calloutLine = col:CreateTexture(nil, "OVERLAY")
+    col.calloutLine:SetColorTexture(0.96, 0.76, 0.22, 0.90)
+    col.calloutDot = col:CreateTexture(nil, "OVERLAY")
+    col.calloutDot:SetSize(4, 4)
+    col.calloutDot:SetColorTexture(0.96, 0.76, 0.22, 1)
+    col.calloutLbl = fs(col, "GameFontHighlightSmall")
+    col.calloutLbl:SetJustifyH("CENTER")
     col.label = fs(col, "GameFontDisableSmall")
     col.label:SetJustifyH("CENTER")
     col:SetScript("OnEnter", function(self)
@@ -811,12 +862,17 @@ local function buildProfitChart()
       local fmt = ns.fmtCopper or function(c) return tostring(c) .. "c" end
       local pSign = d.profit > 0 and "+" or ""
       local pCol = d.profit >= 0 and "|cff7ee35f" or "|cffff6060"
-      tooltip(self, d.day, {
-        "|cffe65c57Spent:|r " .. fmt(d.spent),
-        "|cff5cb8ffMade:|r " .. fmt(d.made),
+      local lines = {
+        "|cff5cb8ffRevenue (up):|r +" .. fmt(d.made),
+        "|cffe65c57Cost (down):|r -" .. fmt(d.spent),
         pCol .. "Net Profit:|r " .. pSign .. fmt(d.profit),
         "Auctions sold: " .. tostring(d.sold),
-      })
+      }
+      if d.topName then
+        local tSign = (d.topProfit or 0) > 0 and "+" or ""
+        lines[#lines + 1] = ("|cfff5c238Top contributor:|r %s (%s%s)"):format(d.topName, tSign, fmt(d.topProfit or 0))
+      end
+      tooltip(self, d.day, lines)
     end)
     col:SetScript("OnLeave", function(self)
       self.hl:Hide()
@@ -836,13 +892,14 @@ local function buildProfitChart()
     l:SetPoint("LEFT", t, "RIGHT", 5, 0)
     l:SetText(label)
   end
-  swatch(PLOT_X, 0.90, 0.36, 0.34, "Spent (AH + craft mats)")
-  swatch(PLOT_X + 160, 0.36, 0.72, 1.00, "Made (AH sales)")
-  swatch(PLOT_X + 292, 0.49, 0.89, 0.37, "Net Profit (+/-)")
+  swatch(PLOT_X, 0.36, 0.72, 1.00, "Revenue (up)")
+  swatch(PLOT_X + 116, 0.90, 0.36, 0.34, "Cost (down)")
+  swatch(PLOT_X + 224, 0.49, 0.89, 0.37, "Profit (other)")
+  swatch(PLOT_X + 340, 0.96, 0.76, 0.22, "Top item chunk")
 
   local note = fs(chartWin, "GameFontDisableSmall", CW_CHART - 28)
   note:SetPoint("BOTTOMLEFT", 14, 14)
-  note:SetText("Hover any day bar for exact gold breakdown. Syncs to Game Checks web app on /reload.")
+  note:SetText("Left bar: Revenue up, Cost down. Right bar: Net Profit stacked with top contributor. Hover any day for full details.")
 
   chartWin:SetPoint("CENTER", UIParent, "CENTER", 20, 20)
   chartWin:Hide()
@@ -862,9 +919,9 @@ function refreshProfitChart()
     totMade = totMade + d.made
     totSold = totSold + d.sold
     if d.day == today then todayData = d end
-    if d.spent > maxPos then maxPos = d.spent end
     if d.made > maxPos then maxPos = d.made end
     if d.profit > maxPos then maxPos = d.profit end
+    if d.spent > maxNeg then maxNeg = d.spent end
     if d.profit < 0 and (-d.profit) > maxNeg then maxNeg = -d.profit end
   end
   local totProfit = totMade - totSpent
@@ -874,10 +931,13 @@ function refreshProfitChart()
     return "|cffaaaaaa0g|r"
   end
 
-  chartSummary:SetText(("Today (%s):  |cffe65c57Spent %s|r  ·  |cff5cb8ffMade %s|r  ·  Profit %s  (%d sold)"):format(
-    today ~= "" and today or "today", fmt(todayData.spent), fmt(todayData.made), signedProfit(todayData.profit), todayData.sold))
-  chartTotals:SetText(("Tracked (%dd):  |cffe65c57Spent %s|r  ·  |cff5cb8ffMade %s|r  ·  Profit %s  (%d sold)"):format(
-    #days, fmt(totSpent), fmt(totMade), signedProfit(totProfit), totSold))
+  local topToday = (todayData.topName and (todayData.topProfit or 0) > 0)
+    and ("  ·  |cfff5c238Top: %s (+%s)|r"):format(todayData.topName, fmt(todayData.topProfit))
+    or ""
+  chartSummary:SetText(("Today (%s):  |cff5cb8ffMade %s|r  ·  |cffe65c57Spent %s|r  ·  Profit %s (%d sold)%s"):format(
+    today ~= "" and today or "today", fmt(todayData.made), fmt(todayData.spent), signedProfit(todayData.profit), todayData.sold, topToday))
+  chartTotals:SetText(("Tracked (%dd):  |cff5cb8ffMade %s|r  ·  |cffe65c57Spent %s|r  ·  Profit %s (%d sold)"):format(
+    #days, fmt(totMade), fmt(totSpent), signedProfit(totProfit), totSold))
 
   for i = 1, MAX_CHART_DAYS do chartCols[i]:Hide() end
   if #days == 0 or (maxPos == 0 and maxNeg == 0) then
@@ -890,28 +950,44 @@ function refreshProfitChart()
   end
   chartEmpty:Hide()
 
-  local padTop, padBot = 10, 10
+  local padTop, padBot = 66, 12
   local usableH = PLOT_H - padTop - padBot
   local span = math.max(10000, maxPos + maxNeg)
-  local posH = maxNeg > 0 and math.max(24, math.floor(usableH * (maxPos / span))) or usableH
-  local negH = usableH - posH
-  local zeroFromTop = PLOT_Y + padTop + posH
+  local posH, negH
+  if maxPos > 0 and maxNeg > 0 then
+    posH = math.max(36, math.min(usableH - 36, math.floor(usableH * (maxPos / span) + 0.5)))
+    negH = usableH - posH
+  elseif maxPos > 0 then
+    posH, negH = usableH, 0
+  else
+    posH, negH = 0, usableH
+  end
+  local zeroInCol = padTop + posH
+  local zeroFromTop = PLOT_Y + zeroInCol
 
   chartZero:ClearAllPoints()
   chartZero:SetPoint("TOPLEFT", chartWin, "TOPLEFT", PLOT_X, -zeroFromTop)
   chartZero:SetWidth(PLOT_W)
   chartZero:Show()
 
-  chartMaxLbl:SetText(fmt(maxPos))
+  chartMaxLbl:ClearAllPoints()
+  chartMaxLbl:SetPoint("TOPRIGHT", chartWin, "TOPLEFT", PLOT_X - 6, -(PLOT_Y + padTop))
+  chartMaxLbl:SetText(maxPos > 0 and ("+" .. fmt(maxPos)) or "")
   chartZeroLbl:ClearAllPoints()
   chartZeroLbl:SetPoint("RIGHT", chartWin, "TOPLEFT", PLOT_X - 6, -zeroFromTop)
   chartZeroLbl:SetText("0g")
+  chartMinLbl:ClearAllPoints()
+  chartMinLbl:SetPoint("BOTTOMRIGHT", chartWin, "TOPLEFT", PLOT_X - 6, -(PLOT_Y + PLOT_H - padBot))
   chartMinLbl:SetText(maxNeg > 0 and ("-" .. fmt(maxNeg)) or "")
 
   local n = #days
   local slotW = math.floor(PLOT_W / math.max(1, n))
-  local barW = math.max(4, math.min(14, math.floor((slotW - 10) / 3)))
-  local groupW = barW * 3 + 4
+  local barW = math.max(6, math.min(20, math.floor((slotW - 12) / 2)))
+  local barGap = 4
+  local groupW = barW * 2 + barGap
+  local nameMax = n <= 5 and 16 or (n <= 8 and 13 or 10)
+  local tierTops = { 34, 8 } -- staggered callout Y offsets inside plot headroom (bottom of 2-line label)
+  local tierRight = { -9999, -9999 }
 
   for i, d in ipairs(days) do
     local col = chartCols[i]
@@ -920,30 +996,94 @@ function refreshProfitChart()
     col:SetSize(slotW, PLOT_H)
     col:SetPoint("TOPLEFT", chartWin, "TOPLEFT", PLOT_X + (i - 1) * slotW, -PLOT_Y)
     local leftOff = math.floor((slotW - groupW) / 2)
-    local zeroInCol = padTop + posH
+    local profOff = leftOff + barW + barGap
 
-    local function placeBar(tex, xOff, val, isProfit)
-      if val == 0 then tex:Hide(); return end
-      local h
-      if val > 0 then
-        h = math.max(2, math.floor((val / math.max(1, maxPos)) * posH + 0.5))
-        tex:ClearAllPoints()
-        tex:SetSize(barW, h)
-        tex:SetPoint("TOPLEFT", col, "TOPLEFT", xOff, -(zeroInCol - h))
-        if isProfit then tex:SetColorTexture(0.49, 0.89, 0.37, 0.95) end
-      else
-        h = math.max(2, math.floor(((-val) / math.max(1, maxNeg)) * math.max(1, negH) + 0.5))
-        tex:ClearAllPoints()
-        tex:SetSize(barW, h)
-        tex:SetPoint("TOPLEFT", col, "TOPLEFT", xOff, -zeroInCol)
-        if isProfit then tex:SetColorTexture(0.95, 0.28, 0.28, 0.95) end
-      end
-      tex:Show()
+    -- Left column: Revenue UP (blue) and Cost DOWN (red) on the exact same vertical line
+    if d.made > 0 and posH > 0 then
+      local h = math.max(2, math.floor((d.made / math.max(1, maxPos)) * posH + 0.5))
+      col.barMade:ClearAllPoints()
+      col.barMade:SetSize(barW, h)
+      col.barMade:SetPoint("TOPLEFT", col, "TOPLEFT", leftOff, -(zeroInCol - h))
+      col.barMade:Show()
+    else
+      col.barMade:Hide()
     end
 
-    placeBar(col.barSpent, leftOff, d.spent, false)
-    placeBar(col.barMade, leftOff + barW + 2, d.made, false)
-    placeBar(col.barProfit, leftOff + (barW + 2) * 2, d.profit, true)
+    if d.spent > 0 and negH > 0 then
+      local h = math.max(2, math.floor((d.spent / math.max(1, maxNeg)) * negH + 0.5))
+      col.barSpent:ClearAllPoints()
+      col.barSpent:SetSize(barW, h)
+      col.barSpent:SetPoint("TOPLEFT", col, "TOPLEFT", leftOff, -zeroInCol)
+      col.barSpent:Show()
+    else
+      col.barSpent:Hide()
+    end
+
+    -- Right column: Net Profit stacked with top-contributor gold chunk + leader line + callout label
+    col.barProfit:Hide()
+    col.barTop:Hide()
+    col.calloutLine:Hide()
+    col.calloutDot:Hide()
+    col.calloutLbl:Hide()
+
+    if d.profit > 0 and posH > 0 then
+      local totalH = math.max(3, math.floor((d.profit / math.max(1, maxPos)) * posH + 0.5))
+      local hasTop = d.topName and (d.topProfit or 0) > 0
+      local topVal = hasTop and math.min(d.profit, d.topProfit) or 0
+      local topH = hasTop and math.max(3, math.min(totalH, math.floor((topVal / math.max(1, d.profit)) * totalH + 0.5))) or 0
+      local otherH = math.max(0, totalH - topH)
+      if otherH > 0 then
+        col.barProfit:ClearAllPoints()
+        col.barProfit:SetSize(barW, otherH)
+        col.barProfit:SetPoint("TOPLEFT", col, "TOPLEFT", profOff, -(zeroInCol - otherH))
+        col.barProfit:SetColorTexture(0.49, 0.89, 0.37, 0.95)
+        col.barProfit:Show()
+      end
+      if topH > 0 then
+        local barTopY = zeroInCol - totalH
+        col.barTop:ClearAllPoints()
+        col.barTop:SetSize(barW, topH)
+        col.barTop:SetPoint("TOPLEFT", col, "TOPLEFT", profOff, -barTopY)
+        col.barTop:Show()
+
+        local cxInCol = profOff + math.floor(barW / 2)
+        local cxAbs = (i - 1) * slotW + cxInCol
+        local shortNm = shortCalloutName(d.topName, nameMax)
+        local pStr = "(+" .. fmt(d.topProfit) .. ")"
+        local lblW = math.max(58, math.max(#shortNm, #pStr) * 6 + 6)
+        local lxAbs = math.max(lblW / 2, math.min(PLOT_W - lblW / 2, cxAbs))
+        local tier = 1
+        if (tierRight[1] + 4) > (lxAbs - lblW / 2) then
+          tier = (tierRight[2] + 4) <= (lxAbs - lblW / 2) and 2 or (tierRight[1] <= tierRight[2] and 1 or 2)
+        end
+        tierRight[tier] = lxAbs + lblW / 2
+        local lblTopY = tierTops[tier]
+        local lblBotY = lblTopY + 24
+
+        col.calloutDot:ClearAllPoints()
+        col.calloutDot:SetPoint("CENTER", col, "TOPLEFT", cxInCol, -barTopY)
+        col.calloutDot:Show()
+
+        local lineH = math.max(4, barTopY - lblBotY)
+        col.calloutLine:ClearAllPoints()
+        col.calloutLine:SetSize(1, lineH)
+        col.calloutLine:SetPoint("TOPLEFT", col, "TOPLEFT", cxInCol, -lblBotY)
+        col.calloutLine:Show()
+
+        col.calloutLbl:ClearAllPoints()
+        col.calloutLbl:SetWidth(lblW)
+        col.calloutLbl:SetPoint("TOP", col, "TOPLEFT", math.floor(lxAbs - (i - 1) * slotW), -lblTopY)
+        col.calloutLbl:SetText(shortNm .. "\n|cfff5c238" .. pStr .. "|r")
+        col.calloutLbl:Show()
+      end
+    elseif d.profit < 0 and negH > 0 then
+      local h = math.max(2, math.floor(((-d.profit) / math.max(1, maxNeg)) * negH + 0.5))
+      col.barProfit:ClearAllPoints()
+      col.barProfit:SetSize(barW, h)
+      col.barProfit:SetPoint("TOPLEFT", col, "TOPLEFT", profOff, -zeroInCol)
+      col.barProfit:SetColorTexture(0.95, 0.28, 0.28, 0.95)
+      col.barProfit:Show()
+    end
 
     col.label:ClearAllPoints()
     col.label:SetWidth(slotW)

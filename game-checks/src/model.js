@@ -230,7 +230,30 @@ export function readGame(db) {
       const spent = Math.max(0, Number(v.s) || 0);
       const made = Math.max(0, Number(v.m) || 0);
       const sold = Math.max(0, Number(v.n) || 0);
-      return { day: String(day), spent, made, profit: made - spent, sold };
+      let topName = typeof v.tn === 'string' && v.tn ? v.tn : '';
+      let topProfit = Number(v.tp) || 0;
+      if (!topName && v.by && typeof v.by === 'object') {
+        for (const [nm, val] of Object.entries(v.by)) {
+          const p = Number(val) || 0;
+          if (nm && (!topName || p > topProfit || (p === topProfit && nm < topName))) {
+            topName = nm;
+            topProfit = p;
+          }
+        }
+      }
+      if (!topName) {
+        for (const [id, e] of Object.entries(ahItems)) {
+          if (e.day === String(day) && e.sold > 0) {
+            const p = e.rev - e.cost;
+            const nm = e.name || `Item ${id}`;
+            if (!topName || p > topProfit || (p === topProfit && nm < topName)) {
+              topName = nm;
+              topProfit = p;
+            }
+          }
+        }
+      }
+      return { day: String(day), spent, made, profit: made - spent, sold, topName, topProfit };
     })
     .sort((a, b) => a.day.localeCompare(b.day))
     .slice(-30);
@@ -253,10 +276,11 @@ export function itemAhMetrics(ahItems, itemId, nowMs) {
 }
 
 /** All active auctions currently flagged as undercut after the latest Full Scan, sorted by undercut impact. */
-export function undercutItems(ahItems) {
+export function undercutItems(ahItems, excludeItemIds = null) {
   if (!ahItems || typeof ahItems !== 'object') return [];
+  const skip = excludeItemIds ? new Set(Array.from(excludeItemIds, (x) => Number(x))) : null;
   return Object.entries(ahItems)
-    .filter(([, e]) => e && e.active > 0 && e.undercutBy > 0)
+    .filter(([id, e]) => e && e.active > 0 && e.undercutBy > 0 && !(skip && skip.has(Number(id))))
     .map(([id, e]) => ({
       itemId: Number(id) || 0,
       name: e.name || `Item ${id}`,
@@ -288,7 +312,7 @@ export function profitSummary(ahDays, nowMs, maxChartDays = 14) {
     profit: acc.profit + ((Number(d.made) || 0) - (Number(d.spent) || 0)),
     sold: acc.sold + (Number(d.sold) || 0),
   }), { spent: 0, made: 0, profit: 0, sold: 0 });
-  const todayRow = list.find((d) => d.day === today) || { day: today, spent: 0, made: 0, profit: 0, sold: 0 };
+  const todayRow = list.find((d) => d.day === today) || { day: today, spent: 0, made: 0, profit: 0, sold: 0, topName: '', topProfit: 0 };
   return {
     todayKey: today,
     today: todayRow,
