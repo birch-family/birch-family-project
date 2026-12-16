@@ -324,7 +324,7 @@ local function onSpellCooldownUpdate()
   checkMooncloth()
 end
 
--- ---------- Auctionator craft profit top-5 (Tailoring & Engineering) ----------
+-- ---------- Auctionator craft profit top-10 (Tailoring & Engineering) ----------
 local function fmtCopper(c)
   c = math.floor((tonumber(c) or 0) + 0.5)
   local neg = c < 0
@@ -656,6 +656,7 @@ end
 
 local MAX_AH_DAYS = 30
 local MAX_CHECKED_PROFITS = 15
+local TOP_UNCHECKED_PROFITS = 10 -- the checklist shows 1-5 under Daily and 6-10 in the right column
 local MAX_DAY_ITEMS = 25
 
 local function recomputeDayTop(d)
@@ -720,10 +721,14 @@ local function dayEntry(dayKey)
   return d
 end
 
-local function addDayItemProfit(dayKey, itemId, itemName, profitDelta)
+-- bookedAs: the name a sale was booked under, when taking it back out (an item's resolved name can
+-- change after booking, e.g. "Gnomish Alarm-O-Bot" -> its recipe's "Alarm-O-Bot").
+local function addDayItemProfit(dayKey, itemId, itemName, profitDelta, bookedAs)
   if not me or not dayKey then return end
   local delta = math.floor((tonumber(profitDelta) or 0) + 0.5)
   local nm = (itemId and resolveItemName(itemId)) or itemName
+  local old = me.ahDays and me.ahDays[dayKey]
+  if bookedAs and type(old) == "table" and type(old.by) == "table" and old.by[bookedAs] ~= nil then nm = bookedAs end
   if type(nm) ~= "string" or nm == "" or nm == "?" then return end
   if itemId and not nm:match("^Item %d+$") then rememberName(itemId, nm) end
   local d = dayEntry(dayKey)
@@ -983,7 +988,7 @@ local function recalcProfits(announce, fromFullScan)
               skippedStale = skippedStale + 1
             else
               sellHits = sellHits + 1
-              -- Cap single-scan price spikes to 115% of recent mean so overpriced bait listings don't hijack top 5.
+              -- Cap single-scan price spikes to 115% of recent mean so overpriced bait listings don't hijack the top 10.
               local effSell = (hist.meanPrice and hist.daysSeen >= 2)
                 and math.min(sellUnit, math.floor(hist.meanPrice * 1.15 + 0.5))
                 or sellUnit
@@ -1068,7 +1073,7 @@ local function recalcProfits(announce, fromFullScan)
     if r.itemId then rankedByItem[r.itemId] = r end
   end
 
-  -- Preserve items manually checked today and exclude them from the 5 unchecked slots on a new scan.
+  -- Preserve items manually checked today and exclude them from the unchecked slots on a new scan.
   local checkedList, excludedIds, excludedItems, excludedNames = {}, {}, {}, {}
   local function addChecked(entry)
     if #checkedList >= MAX_CHECKED_PROFITS then return end
@@ -1098,11 +1103,11 @@ local function recalcProfits(announce, fromFullScan)
     end
   end
 
-  -- Fill up to 5 unchecked items from the ranked pool, skipping every manually checked item today.
+  -- Fill up to TOP_UNCHECKED_PROFITS unchecked items from the ranked pool, skipping every manually checked item today.
   local out, names = {}, {}
   local uncheckedCount = 0
   for _, r in ipairs(ranked) do
-    if uncheckedCount >= 5 then break end
+    if uncheckedCount >= TOP_UNCHECKED_PROFITS then break end
     if not excludedIds[r.id] and not (r.itemId and excludedItems[r.itemId]) and not (r.name and excludedNames[r.name]) then
       r.score = nil -- keep SavedVariables compact
       uncheckedCount = uncheckedCount + 1
@@ -1898,7 +1903,7 @@ local function bookSale(rec, drop)
       end
     end
   end
-  addDayItemProfit(rec.d, rec.i, rec.nm, dr - dc)
+  addDayItemProfit(rec.d, rec.i, rec.nm, dr - dc, drop and rec.nm or nil)
   rec.br, rec.bc, rec.bn = rev, cost, booked
 end
 
@@ -2281,13 +2286,23 @@ local function undoBuyerDoubles()
         bookSale(best, true)
         gone[best] = true
       elseif type(me.ahDays) == "table" and type(me.ahDays[todayKey(soldAt)]) == "table" then
+        -- Its records are gone: revenue and count are exact (the mail's amount); for the item's profit
+        -- use the unit cost booked on the nearest remaining sale of that item, else today's estimate.
         local id = resolveTrackedItemId(u.item)
-        local cost = id and math.floor((estimateCraftUnitCost(id) or 0) * (u.count or 1) + 0.5) or 0
+        local unit, gap
+        for _, r in ipairs(type(me.ahSales) == "table" and me.ahSales or {}) do
+          if not gone[r] and sameItem(r, nil, u.item) and tonumber(r.uc) then
+            local dt = math.abs((tonumber(r.t) or 0) - soldAt)
+            if not gap or dt < gap then unit, gap = tonumber(r.uc), dt end
+          end
+        end
+        unit = unit or (id and estimateCraftUnitCost(id)) or 0
+        local cost = math.floor(unit * (u.count or 1) + 0.5)
         local dk = todayKey(soldAt)
         local d = dayEntry(dk)
         d.m = math.max(0, d.m - u.net)
         d.n = math.max(0, d.n - 1)
-        addDayItemProfit(dk, id, u.item, -(u.net - cost))
+        addDayItemProfit(dk, id, u.item, -(u.net - cost), u.item)
       end
     end
   end
@@ -3218,5 +3233,5 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
   end
   local n = 0
   for _ in pairs(ev) do n = n + 1 end
-  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 profit refreshes top 5 craft profits, /w60 chart opens the daily profit tracker.")
+  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 profit refreshes the top 10 craft profits, /w60 chart opens the daily profit tracker.")
 end

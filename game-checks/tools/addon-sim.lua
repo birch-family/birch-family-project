@@ -164,6 +164,12 @@ local ITEMS = {
   [10559] = { "Mithril Tube", nil, 0, 7, 20 }, -- Trade good stackable (fast mover)
   [10561] = { "Mithril Casing", nil, 0, 7, 20 }, -- Trade good stackable (fast mover)
   [18641] = { "Dense Dynamite", nil, 0, 0, 20 }, -- Consumable stackable (6th profitable craft for refill test)
+  [15994] = { "Thorium Widget", nil, 0, 7, 20 }, -- profitable craft #7 (top-10 list)
+  [16000] = { "Thorium Tube", nil, 0, 7, 20 }, -- profitable craft #8 (top-10 list)
+  [10562] = { "Hi-Explosive Bomb", nil, 0, 7, 20 }, -- profitable craft #9 (top-10 list)
+  [10513] = { "Mithril Gyro-Shot", nil, 0, 7, 20 }, -- profitable craft #10 (top-10 list)
+  [15997] = { "Thorium Shells", nil, 0, 7, 20 }, -- profitable craft #11 (top-10 list)
+  [10558] = { "Gold Power Core", nil, 0, 7, 20 }, -- profitable craft #12 (top-10 list)
   [18645] = { "Gnomish Alarm-o-Bot", nil, 0, 0, 10 }, -- Active auction outside top-5 for undercut flag test
   [14047] = { "Runecloth", nil, 0, 7, 20 },
   [8170]  = { "Rugged Leather", nil, 0, 7, 20 },
@@ -234,6 +240,12 @@ local tradeRecipes = {
     { name = "Mithril Tube", kind = "optimal", outId = 10559, yield = 1, mats = { { 12359, 1, "Thorium Bar" } } },
     { name = "Mithril Casing", kind = "optimal", outId = 10561, yield = 1, mats = { { 12359, 1, "Thorium Bar" } } },
     { name = "Dense Dynamite", kind = "optimal", outId = 18641, yield = 2, mats = { { 15992, 2, "Dense Blasting Powder" }, { 14047, 3, "Runecloth" } } },
+    { name = "Thorium Widget", kind = "optimal", outId = 15994, yield = 1, mats = { { 15992, 1, "Dense Blasting Powder" } } },
+    { name = "Thorium Tube", kind = "optimal", outId = 16000, yield = 1, mats = { { 15992, 1, "Dense Blasting Powder" } } },
+    { name = "Hi-Explosive Bomb", kind = "optimal", outId = 10562, yield = 1, mats = { { 15992, 1, "Dense Blasting Powder" } } },
+    { name = "Mithril Gyro-Shot", kind = "optimal", outId = 10513, yield = 1, mats = { { 15992, 1, "Dense Blasting Powder" } } },
+    { name = "Thorium Shells", kind = "optimal", outId = 15997, yield = 1, mats = { { 15992, 1, "Dense Blasting Powder" } } },
+    { name = "Gold Power Core", kind = "optimal", outId = 10558, yield = 1, mats = { { 15992, 1, "Dense Blasting Powder" } } },
     { name = "Dimensional Ripper - Everlook", kind = "optimal", outId = 18984, yield = 1, mats = { { 12359, 2, "Thorium Bar" } } },
     { name = "Ultrasafe Transporter: Gadgetzan", kind = "optimal", outId = 18986, yield = 1, mats = { { 12359, 2, "Thorium Bar" } } },
   },
@@ -691,7 +703,7 @@ for k in pairs(WarlockSixtyDB.diag.errs) do if k:find("simulated Auctionator cha
 check(ahErr and chat[#chat]:find("couldn't make the list", 1, true), "an Auctionator error is shown and saved for Diagnostics")
 WarlockSixtyDB.diag.errs[ahErr] = nil -- keep the fixture's error list to the ones the page tests expect
 
--- ---------- Auctionator top-5 craft profit tracker (Full-Scan-only, checked exclusions, AH ledger & chart) ----------
+-- ---------- Auctionator top-10 craft profit tracker (Full-Scan-only, checked exclusions, AH ledger & chart) ----------
 local aucPrices = {
   [14342] = 500000, -- Mooncloth 50g: huge paper profit, but MUST be excluded (4-day CD)
   [18984] = 600000, -- Dimensional Ripper - Everlook 60g: MUST be excluded
@@ -704,6 +716,12 @@ local aucPrices = {
   [10559] = 35000,  -- Mithril Tube sells 3g50s -> 3g32s; mats 1g -> +2g32s profit
   [10561] = 30000,  -- Mithril Casing sells 3g -> 2g85s; mats 1g -> +1g85s profit
   [18641] = 11000,  -- Dense Dynamite (yield 2) sells 2g20s -> 2g09s; mats 2*20s + 3*15s = 85s -> +1g24s profit (#6 backup)
+  [15994] = 14000, -- Thorium Widget: one 20s powder -> profit below Dense Dynamite's (#7)
+  [16000] = 13000, -- Thorium Tube: one 20s powder -> profit below Dense Dynamite's (#8)
+  [10562] = 12000, -- Hi-Explosive Bomb: one 20s powder -> profit below Dense Dynamite's (#9)
+  [10513] = 11000, -- Mithril Gyro-Shot: one 20s powder -> profit below Dense Dynamite's (#10)
+  [15997] = 10000, -- Thorium Shells: one 20s powder -> profit below Dense Dynamite's (#11)
+  [10558] = 9000, -- Gold Power Core: one 20s powder -> profit below Dense Dynamite's (#12)
   [14047] = 1500,   -- Runecloth 15s
   [8170]  = 5000,   -- Rugged Leather 50s
   [14341] = 8000,   -- Rune Thread 80s on AH (vendor is 50s -> should use vendor price & exclude from AH list)
@@ -763,6 +781,36 @@ local aucHistory = {
     { rawDay = 4, minSeen = 11000, available = 15 },
     { rawDay = 5, minSeen = 10900, available = 14 },
   },
+  ["15994"] = {
+    { rawDay = 1, minSeen = 14000, available = 10 }, { rawDay = 2, minSeen = 14000, available = 10 },
+    { rawDay = 3, minSeen = 14000, available = 10 }, { rawDay = 4, minSeen = 14000, available = 10 },
+    { rawDay = 5, minSeen = 14000, available = 10 },
+  },
+  ["16000"] = {
+    { rawDay = 1, minSeen = 13000, available = 10 }, { rawDay = 2, minSeen = 13000, available = 10 },
+    { rawDay = 3, minSeen = 13000, available = 10 }, { rawDay = 4, minSeen = 13000, available = 10 },
+    { rawDay = 5, minSeen = 13000, available = 10 },
+  },
+  ["10562"] = {
+    { rawDay = 1, minSeen = 12000, available = 10 }, { rawDay = 2, minSeen = 12000, available = 10 },
+    { rawDay = 3, minSeen = 12000, available = 10 }, { rawDay = 4, minSeen = 12000, available = 10 },
+    { rawDay = 5, minSeen = 12000, available = 10 },
+  },
+  ["10513"] = {
+    { rawDay = 1, minSeen = 11000, available = 10 }, { rawDay = 2, minSeen = 11000, available = 10 },
+    { rawDay = 3, minSeen = 11000, available = 10 }, { rawDay = 4, minSeen = 11000, available = 10 },
+    { rawDay = 5, minSeen = 11000, available = 10 },
+  },
+  ["15997"] = {
+    { rawDay = 1, minSeen = 10000, available = 10 }, { rawDay = 2, minSeen = 10000, available = 10 },
+    { rawDay = 3, minSeen = 10000, available = 10 }, { rawDay = 4, minSeen = 10000, available = 10 },
+    { rawDay = 5, minSeen = 10000, available = 10 },
+  },
+  ["10558"] = {
+    { rawDay = 1, minSeen = 9000, available = 10 }, { rawDay = 2, minSeen = 9000, available = 10 },
+    { rawDay = 3, minSeen = 9000, available = 10 }, { rawDay = 4, minSeen = 9000, available = 10 },
+    { rawDay = 5, minSeen = 9000, available = 10 },
+  },
 }
 local vendorPrices = { [14341] = 5000 } -- Rune Thread 50s from vendor
 local aucDbCbs = {}
@@ -801,15 +849,26 @@ aucDbCbs[1]()
 for _, fn in ipairs(timers) do fn() end
 check(not ns.isFullScanArmed(), "full-scan gate immediately disarms after running once")
 check(rows["profit-14156"] and rows["profit-15993"] and rows["profit-16040"] and rows["profit-10559"] and rows["profit-10561"],
-  "top 5 profitable Tailoring/Engineering crafts are added as Daily checklist rows with stable item-ID keys")
+  "the top profitable Tailoring/Engineering crafts are added as Daily checklist rows with stable item-ID keys")
 check(rows["profit-14156"].item.t:find("Runecloth Bag (+5g)", 1, true)
   and rows["profit-15993"].item.t:find("Thorium Grenade (+4g)", 1, true)
   and rows["profit-16040"].item.t:find("Arcane Bomb (+4g 10s)", 1, true)
   and rows["profit-10559"].item.t:find("Mithril Tube", 1, true)
   and rows["profit-10561"].item.t:find("Mithril Casing", 1, true),
-  "top 5 crafts prioritize high-volume active crafts (skipping Mooncloth, Dimensional Transporters, BoP, and stagnant armor bait)")
+  "top crafts prioritize high-volume active crafts (skipping Mooncloth, Dimensional Transporters, BoP, and stagnant armor bait)")
 check(me.profits[1].demand and me.profits[1].demand:find("High demand", 1, true) and rows["profit-14156"].detail.text:find("High demand", 1, true),
   "craft profit rows show AH demand & history summary")
+do
+  local top = {}
+  for k, p in ipairs(me.profits) do top[k] = p.itemId end
+  check(#me.profits == 10 and top[6] == 18641 and top[7] == 15994 and top[10] == 10513,
+    "a Full Scan keeps the top 10 unchecked crafts (#11 and #12 wait their turn)")
+  local leftX, rightX = rows["profit-14156"].px, rows.indemand.px
+  local function at(id, x) return rows[id].shown and rows[id].px == x end
+  check(at("profit-10561", leftX) and at("profit-18641", rightX) and at("profit-10513", rightX) and leftX ~= rightX
+    and rows["profit-18641"].py < rows.indemand.py and rows["profit-10513"].py < rows["profit-18641"].py,
+    "crafts 1-5 sit under Daily, and 6-10 fill the right column under Weekly, in order")
+end
 check(not done("profit-14156"), "craft profit items stay unchecked until manually ticked")
 rows["profit-14156"].ah:Click()
 local bagMats = lists["JB: Craft Runecloth Bag"]
@@ -817,7 +876,7 @@ check(bagMats and #bagMats == 2 and bagMats[1] == "Runecloth 20" and bagMats[2] 
   "clicking AH list on a profitable craft includes purchase quantities in each search term (skipping cheaper vendor mats)")
 
 -- Check off Runecloth Bag, raise Thorium Grenade price, verify browsing does NOT recalc, then run a NEW Full Scan:
--- Runecloth Bag stays excluded/checked, and unchecked crafts refill back to 5 (pulling in Dense Dynamite #6)!
+-- Runecloth Bag stays excluded/checked, and unchecked crafts refill back to 10 (pulling in Thorium Shells #11)!
 T = T + 10; t = GetServerTime()
 rows["profit-14156"].cb:SetChecked(true); rows["profit-14156"].cb:Click()
 check(done("profit-14156"), "checking off a profit item marks it done today")
@@ -834,7 +893,7 @@ aucDbCbs[1]() -- browsing while disarmed
 for _, fn in ipairs(timers) do fn() end
 check(me.profits[1].itemId == 14156, "browsing after a Full Scan never overwrites profits")
 
--- Now run a real second Full Scan: must bring unchecked back to 5 while excluding checked Runecloth Bag!
+-- Now run a real second Full Scan: must bring unchecked back to 10 while excluding checked Runecloth Bag!
 C_AuctionHouse.ReplicateItems()
 timers = {}
 aucDbCbs[1]()
@@ -847,13 +906,13 @@ for _, p in ipairs(me.profits) do
     uncheckedIds[#uncheckedIds + 1] = p.itemId
   end
 end
-check(#uncheckedIds == 5 and #checkedIds == 1 and checkedIds[1] == 14156,
-  "new Full Scan brings unchecked AH crafts back to 5 while leaving checked items excluded")
-check(uncheckedIds[1] == 15993 and rows["profit-18641"] and rows["profit-18641"].shown,
-  "new Full Scan ranks refreshed #1 (Thorium Grenade) and pulls in #6 (Dense Dynamite) to restore 5 unchecked items")
+check(#uncheckedIds == 10 and #checkedIds == 1 and checkedIds[1] == 14156,
+  "new Full Scan brings unchecked AH crafts back to 10 while leaving checked items excluded")
+check(uncheckedIds[1] == 15993 and uncheckedIds[10] == 15997 and rows["profit-15997"] and rows["profit-15997"].shown,
+  "new Full Scan ranks refreshed #1 (Thorium Grenade) and pulls in #11 (Thorium Shells) to restore 10 unchecked items")
 local checkedInUnchecked = false
 for _, id in ipairs(uncheckedIds) do if id == 14156 then checkedInUnchecked = true end end
-check(not checkedInUnchecked, "manually checked Runecloth Bag cannot appear among the 5 unchecked items")
+check(not checkedInUnchecked, "manually checked Runecloth Bag cannot appear among the 10 unchecked items")
 
 -- ---------- Personal AH ledger: active auctions, spend, sales, reconciliation & Daily Profit Chart ----------
 ownedAuctions = {
@@ -1550,9 +1609,15 @@ do
     rec("Thorium Grenade", s2, 190000, 50000), rec("Thorium Grenade", s2, 190000, 50000),
     rec("Thorium Grenade", s3, 190000, 50000), rec("Thorium Grenade", s3 + 1, 190000, 50000),
     rec("Mithril Tube", T - 100, 28500, 10000), -- counted once (its buyer had loaded): stays
+    rec("Arcane Bomb", T - 23400, 60000, 10000), -- an earlier, single Arcane Bomb sale: stays
+    -- doubled, and the item's saved name has since changed to its recipe's name
+    rec("Gnomish Alarm-O-Bot", T - 4000, 81050, 54998, { i = 99001 }), rec("Gnomish Alarm-O-Bot", T - 4000, 81050, 54998, { i = 99001 }),
   }
-  me.ahDays[dk] = { s = 20000, m = 6 * 190000 + 2 * 57000 + 28500, n = 9,
-    by = { ["Thorium Grenade"] = 6 * 140000, ["Arcane Bomb"] = 2 * 57000, ["Mithril Tube"] = 18500 } }
+  me.itemNames = me.itemNames or {}
+  me.itemNames["99001"] = "Alarm-O-Bot"
+  me.ahDays[dk] = { s = 20000, m = 6 * 190000 + 2 * 57000 + 28500 + 60000 + 2 * 81050, n = 12,
+    by = { ["Thorium Grenade"] = 6 * 140000, ["Arcane Bomb"] = 2 * 27000 + 50000, ["Mithril Tube"] = 18500,
+      ["Gnomish Alarm-O-Bot"] = 2 * 26052 } }
   local A = 30 * 86400
   me.ahMail = {
     { k = "seller|Thorium Grenade||190000|1", a = s1 + A, v = 0 }, { k = "seller|Thorium Grenade|Buyer A|190000|1", a = s1 + A + 3, v = 0 },
@@ -1560,6 +1625,8 @@ do
     { k = "seller|Thorium Grenade||190000|1", a = s3 + A, v = 0 }, { k = "seller|Thorium Grenade|Buyer C|190000|1", a = s3 + A + 1, v = 0 },
     { k = "seller|Arcane Bomb||57000|3", a = T - 9000 + A, v = 0 }, { k = "seller|Arcane Bomb|Buyer D|57000|3", a = T - 9000 + A, v = 0 },
     { k = "seller|Mithril Tube|Buyer E|28500|1", a = T - 100 + A, v = 0 },
+    { k = "seller|Arcane Bomb|Buyer F|60000|1", a = T - 23400 + A, v = 0 },
+    { k = "seller|Gnomish Alarm-O-Bot||81050|1", a = T - 4000 + A, v = 0 }, { k = "seller|Gnomish Alarm-O-Bot|Buyer G|81050|1", a = T - 4000 + A, v = 0 },
   }
   ns.migrateLedger()
   local d7 = me.ahDays[dk]
@@ -1567,18 +1634,23 @@ do
   for _, r in ipairs(me.ahSales) do
     if r.nm == "Thorium Grenade" then grenades = grenades + 1; keepsSold = keepsSold or r.a == "111" end
   end
-  check(d7.n == 5 and d7.m == 3 * 190000 + 57000 + 28500 and d7.s == 20000,
-    "1.9.0's doubled sales are taken back out of the day: 5 sales, not 9; spending untouched")
-  check(grenades == 3 and keepsSold and #me.ahSales == 4 and d7.by["Thorium Grenade"] == 3 * 140000 and d7.by["Mithril Tube"] == 18500,
+  local m7 = 3 * 190000 + 57000 + 28500 + 60000 + 81050
+  check(d7.n == 7 and d7.m == m7 and d7.s == 20000,
+    "1.9.0's doubled sales are taken back out of the day: 7 sales, not 12; spending untouched")
+  check(grenades == 3 and keepsSold and #me.ahSales == 6 and d7.by["Thorium Grenade"] == 3 * 140000 and d7.by["Mithril Tube"] == 18500,
     "...one record per sale is left (the one also seen as Sold is kept), and per-item profit follows")
-  check(#me.ahMail == 5 and not me.ahMail[1].k:find("Buyer"), "...and the mail index keeps one buyer-free entry per mail")
+  check(d7.by["Gnomish Alarm-O-Bot"] == 26052 and d7.by["Alarm-O-Bot"] == nil,
+    "...taken off the name the sale was booked under, even after the item's saved name changed")
+  check(d7.by["Arcane Bomb"] == 50000 + 27000,
+    "...and a double whose records were pruned uses the cost booked on the item's remaining sale")
+  check(#me.ahMail == 7 and not me.ahMail[1].k:find("Buyer"), "...and the mail index keeps one buyer-free entry per mail")
   inboxMails = {
     { invoiceType = "seller", itemName = "Thorium Grenade", money = 190000, count = 1, daysLeft = 30 - (T - s1) / 86400, playerName = "Buyer A" },
     { invoiceType = "seller", itemName = "Thorium Grenade", money = 190000, count = 1, daysLeft = 30 - (T - s2) / 86400, playerName = "" },
     { invoiceType = "seller", itemName = "Arcane Bomb", money = 57000, count = 3, daysLeft = 30 - 9000 / 86400 },
   }
   visit(); ns.migrateLedger()
-  check(me.ahDays[dk].n == 5 and me.ahDays[dk].m == 3 * 190000 + 57000 + 28500,
+  check(me.ahDays[dk].n == 7 and me.ahDays[dk].m == m7,
     "...after which those mails, named or not, aren't counted again, and the repair doesn't run twice")
 
   T = saved.T
