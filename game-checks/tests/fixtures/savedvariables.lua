@@ -61,17 +61,17 @@ WarlockSixtyDB = {
 			["ahMail"] = {
 				[1] = {
 					["a"] = 1799891377,
-					["k"] = "seller|Thorium Grenade|Buyer|192000|1",
+					["k"] = "seller|Thorium Grenade|192000|1",
 					["v"] = 0,
 				},
 				[2] = {
 					["a"] = 1797303697,
-					["k"] = "seller_temp_invoice|Runecloth Bag|Buyer|95000|1",
+					["k"] = "seller_temp_invoice|Runecloth Bag|95000|1",
 					["v"] = 0,
 				},
 				[3] = {
 					["a"] = 1799891377,
-					["k"] = "seller|Runecloth Bag|Buyer|95000|1",
+					["k"] = "seller|Runecloth Bag|95000|1",
 					["v"] = 0,
 				},
 			},
@@ -124,8 +124,11 @@ WarlockSixtyDB = {
 				["spell:dreadsteed"] = 1797300000,
 			},
 			["itemNames"] = {
+				["10513"] = "Mithril Gyro-Shot",
+				["10558"] = "Gold Power Core",
 				["10559"] = "Mithril Tube",
 				["10561"] = "Mithril Casing",
+				["10562"] = "Hi-Explosive Bomb",
 				["12359"] = "Thorium Bar",
 				["12360"] = "Arcanite Bar",
 				["13867"] = "Runecloth Gloves",
@@ -134,10 +137,14 @@ WarlockSixtyDB = {
 				["14341"] = "Rune Thread",
 				["15992"] = "Dense Blasting Powder",
 				["15993"] = "Thorium Grenade",
+				["15994"] = "Thorium Widget",
+				["15997"] = "Thorium Shells",
+				["16000"] = "Thorium Tube",
 				["16040"] = "Arcane Bomb",
 				["18641"] = "Dense Dynamite",
 				["18645"] = "Gnomish Alarm-o-Bot",
 				["8170"] = "Rugged Leather",
+				["99001"] = "Gnomish Alarm-O-Bot",
 			},
 			["lastOwnedScanAt"] = 1797300241,
 			["level"] = 60,
@@ -294,7 +301,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.9.0",
+		["addon"] = "1.9.1",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -308,7 +315,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.9.0",
+		["errsFor"] = "1.9.1",
 		["features"] = "checklist on, revive on (2 picks)",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",

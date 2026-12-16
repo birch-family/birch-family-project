@@ -31,7 +31,9 @@ local RAID_IDS = { barrow = true, hyjal = true, onyraid = true }
 local MOONCLOTH_HEADSUP = 4 * 3600 -- pop up with a heads-up badge within 4 hours of ready
 
 local win, scroll, content, summary, foot, hideDone
-local profitBar, profitBarTitle, profitTrackerBtn, profitEmpty, undercutStrip, undercutText
+local profitBar, profitBarTitle, profitTrackerBtn, profitEmpty, profitMore, undercutStrip, undercutText
+-- AH craft rows shown under Daily (left column); the rest (6-10) go in the right column under Weekly.
+local PROFIT_LEFT = 5
 local chartWin, chartSummary, chartTotals, chartEmpty, chartZero, chartMaxLbl, chartZeroLbl, chartMinLbl
 local chartCols = {}
 local heads, groups, rows = {}, {}, {}
@@ -382,8 +384,11 @@ local function build()
   end)
   profitTrackerBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
   profitEmpty = fs(content, "GameFontDisableSmall", COL_W)
-  profitEmpty:SetText("Run an Auctionator Full Scan to populate top 5 crafts.")
+  profitEmpty:SetText("Run an Auctionator Full Scan to populate the top 10 crafts.")
   profitEmpty:Hide()
+  profitMore = fs(content, "GameFontNormalSmall", COL_W)
+  profitMore:SetTextColor(unpack(COLORS.group))
+  profitMore:Hide()
 
   undercutStrip = CreateFrame("Frame", nil, content)
   undercutStrip:SetWidth(COL_W)
@@ -572,6 +577,8 @@ function refresh()
   for _, g in pairs(groups) do g:Hide() end
   if profitBar then profitBar:Hide() end
   if profitEmpty then profitEmpty:Hide() end
+  if profitMore then profitMore:Hide() end
+  local profitRight = {} -- craft rows 6+ (open first, then done), placed under Weekly
   if undercutStrip then undercutStrip:Hide() end
 
   local function renderRow(e, x, y)
@@ -651,9 +658,13 @@ function refresh()
           placeAt(profitEmpty, x, y)
           y = y + 18
         else
-          for _, e in ipairs(profitOpen) do y = renderRow(e, x, y) end
+          local shown = {}
+          for _, e in ipairs(profitOpen) do shown[#shown + 1] = e end
           if not hide then
-            for _, e in ipairs(profitDone) do y = renderRow(e, x, y) end
+            for _, e in ipairs(profitDone) do shown[#shown + 1] = e end
+          end
+          for k, e in ipairs(shown) do
+            if k <= PROFIT_LEFT then y = renderRow(e, x, y) else profitRight[#profitRight + 1] = e end
           end
         end
       end
@@ -665,6 +676,14 @@ function refresh()
   -- Top row: Daily (left column) and Weekly (right column) side by side.
   local yDaily = renderSimpleSec("daily", 1)
   local yWeekly = renderSimpleSec("weekly", 2)
+  if #profitRight > 0 and profitMore then
+    local x = COL_X[2]
+    yWeekly = yWeekly + 6
+    profitMore:SetText(("AH Craft Profits %d-%d"):format(PROFIT_LEFT + 1, PROFIT_LEFT + #profitRight))
+    placeAt(profitMore, x, yWeekly)
+    yWeekly = yWeekly + 18
+    for _, e in ipairs(profitRight) do yWeekly = renderRow(e, x, yWeekly) end
+  end
   local yOnce = math.max(yDaily, yWeekly) + 6
 
   -- Bottom section: One-time full-width header, then groups balanced across both columns.

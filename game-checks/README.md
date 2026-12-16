@@ -157,9 +157,10 @@ stays folded), with done counts, reset countdowns, and live in-game status badge
 standing `X/Y`, Engineering/Tailoring profession skill levels, Mooncloth 4-day cooldown with `<4h`
 heads-up badge, **AH Craft Profits** on the Daily tab — strictly recalculated **only** when you run
 an Auctionator **Full Scan** (never on opening/browsing the AH, keeping CPU and server load zero),
-picking up to **5 unchecked** profitable Tailoring/Engineering crafts (excluding Mooncloth,
+picking up to **10 unchecked** profitable Tailoring/Engineering crafts (1-5 under Daily, 6-10 in the
+right column under Weekly; excluding Mooncloth,
 dimensional transporters, BoP/long-CD, stale listings, and any profit items you manually checked
-today so a new Full Scan refills you back to 5 unchecked crafts while keeping checked items out of
+today so a new Full Scan refills you back to 10 unchecked crafts while keeping checked items out of
 the unchecked pool), displaying **live personal AH metrics** next to every checked or unchecked
 profit item (active auctions, # sold today, today's gold profit from tracked AH/vendor mat spend and
 reconciled sale mail revenue), flagging **any active auctions undercut** after a Full Scan with the
@@ -316,11 +317,19 @@ money. The addon keeps one record per sale (`ahSales`, kept for up to 3 days):
 - each record keeps its best amount (mail > temp invoice > Sold listing > chat estimate) and books
   only the change into the day (`ahDays`) and today's item totals (`ahItems`), so seeing a signal
   again never counts a sale twice, and a late mail for yesterday's sale only fixes yesterday;
-- sale mails already counted are remembered in `ahMail` by item, buyer, amount and expiry time, and
-  forgotten once they expire or have been missing from two mailbox visits.
+- sale mails already counted are remembered in `ahMail` by item, amount, count and expiry time, and
+  forgotten once they expire or have been missing from two mailbox visits. Not by buyer: WoW gives a
+  mail's buyer as "" until its invoice loads, so up to 1.9.0 (which keyed on the buyer) every sale
+  mail was counted twice. 1.9.1 takes those extra sales back out of the saved days once, at login,
+  for every doubled mail still in the mail index (until it's been gone from two mailbox visits):
+  each day's Made and sale count exactly, and each item's profit under the name it was booked
+  under. Where both copies' records were already pruned, the item's profit uses the cost booked on
+  its nearest remaining sale (or today's estimate), so it can be off by a little; the day's totals
+  can't. The simulator checks all of this.
 
 Money spent at the AH (and on craft reagents at vendors) is the day's **Spent**; the page's profit is
-Made − Spent.
+Made − Spent. It is AH trading profit, not your gold: it doesn't include the gold you started with,
+repairs, training, or anything bought away from the AH that isn't a tracked craft reagent.
 
 ## When a WoW patch breaks something
 

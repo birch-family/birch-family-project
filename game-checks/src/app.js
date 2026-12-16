@@ -378,7 +378,7 @@ function render() {
       const pCount = pTotal ? `<span>${pOpen.length} open · ${pDone.length} done</span>` : '';
       const pList = pTotal
         ? `<ul>${pOpen.concat(pDone).map((i) => row(i, now)).join('')}</ul>`
-        : '<p class="profit-empty">Run an Auctionator Full Scan in game to populate your top 5 crafts.</p>';
+        : '<p class="profit-empty">Run an Auctionator Full Scan in game to populate your top 10 crafts.</p>';
       const profitIds = new Set(pOpen.concat(pDone).map((i) => i.itemId).filter(Boolean));
       body = `<ul>${regular.map((i) => row(i, now)).join('')}</ul>`
         + `<div class="profit-head"><h4>AH Craft Profits${pCount}</h4><button type="button" id="profitTrackerBtn" class="profit-btn">Profit tracker</button></div>`
