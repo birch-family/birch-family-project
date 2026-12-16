@@ -61,17 +61,17 @@ WarlockSixtyDB = {
 			["ahMail"] = {
 				[1] = {
 					["a"] = 1799891377,
-					["k"] = "seller|Thorium Grenade|Buyer|192000|1",
+					["k"] = "seller|Thorium Grenade|192000|1",
 					["v"] = 0,
 				},
 				[2] = {
 					["a"] = 1797303697,
-					["k"] = "seller_temp_invoice|Runecloth Bag|Buyer|95000|1",
+					["k"] = "seller_temp_invoice|Runecloth Bag|95000|1",
 					["v"] = 0,
 				},
 				[3] = {
 					["a"] = 1799891377,
-					["k"] = "seller|Runecloth Bag|Buyer|95000|1",
+					["k"] = "seller|Runecloth Bag|95000|1",
 					["v"] = 0,
 				},
 			},
@@ -294,7 +294,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.9.0",
+		["addon"] = "1.9.1",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -308,7 +308,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.9.0",
+		["errsFor"] = "1.9.1",
 		["features"] = "checklist on, revive on (2 picks)",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",

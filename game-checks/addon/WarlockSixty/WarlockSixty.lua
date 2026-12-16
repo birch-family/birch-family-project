@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.9.0"
+local VERSION = "1.9.1"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -1874,10 +1874,12 @@ local function pruneSales(t)
 end
 
 -- Make the day and item totals match this record: add what changed since it was last booked.
-local function bookSale(rec)
-  local rev = math.max(0, math.floor((tonumber(rec.rv) or 0) + 0.5))
-  local cost = math.floor((tonumber(rec.uc) or 0) * math.max(1, tonumber(rec.q) or 1) + 0.5)
-  local dr, dc, dn = rev - (rec.br or 0), cost - (rec.bc or 0), 1 - (rec.bn or 0)
+-- With `drop`, take the record back out of them instead (a sale that was counted twice).
+local function bookSale(rec, drop)
+  local rev = drop and 0 or math.max(0, math.floor((tonumber(rec.rv) or 0) + 0.5))
+  local cost = drop and 0 or math.floor((tonumber(rec.uc) or 0) * math.max(1, tonumber(rec.q) or 1) + 0.5)
+  local booked = drop and 0 or 1
+  local dr, dc, dn = rev - (rec.br or 0), cost - (rec.bc or 0), booked - (rec.bn or 0)
   if dr == 0 and dc == 0 and dn == 0 then return end
   local d = dayEntry(rec.d)
   d.m = math.max(0, d.m + dr)
@@ -1897,7 +1899,7 @@ local function bookSale(rec)
     end
   end
   addDayItemProfit(rec.d, rec.i, rec.nm, dr - dc)
-  rec.br, rec.bc, rec.bn = rev, cost, 1
+  rec.br, rec.bc, rec.bn = rev, cost, booked
 end
 
 -- The item has one auction fewer: once per sale, and only if the owned-list scan didn't already see it go.
@@ -2071,7 +2073,7 @@ scanOwnedAuctions = function(fromEvent)
 end
 
 -- Sale mails stay in the mailbox for up to 30 days and are read again on every visit, so each one
--- that has been counted is kept in me.ahMail: { k = kind|item|buyer|net|count, a = anchor, v = visits
+-- that has been counted is kept in me.ahMail: { k = kind|item|net|count, a = anchor, v = visits
 -- it was missing from }. The anchor is when the mail expires (or, for a 1-hour temp invoice, when it
 -- turns into a real mail): now + daysLeft, which stays put while daysLeft counts down, so it is matched
 -- within MAIL_SLACK seconds rather than rounded into time buckets (whose edges used to recount a
@@ -2086,9 +2088,11 @@ local function mailAnchor(m, t)
   return math.floor(t + left * 86400 + 0.5)
 end
 
+-- No buyer in the key: WoW gives a mail's buyer as "" until its invoice has loaded, so up to 1.9.0
+-- (which keyed on the buyer) every sale mail was counted twice, once before and once after. Two
+-- sales of the same item at the same price are still told apart by their anchors.
 local function mailKey(m, net)
-  return table.concat({ tostring(m.invoiceType), tostring(m.itemName or "?"), tostring(m.playerName or "?"),
-    tostring(net), tostring(m.count or 1) }, "|")
+  return table.concat({ tostring(m.invoiceType), tostring(m.itemName or "?"), tostring(net), tostring(m.count or 1) }, "|")
 end
 
 -- Find (and claim, for this pass) the index entry of a mail we've counted before.
@@ -2233,6 +2237,73 @@ end
 -- Saved data from addon 1.8.3 and older (before 1.9.0): ahPending (sales waiting for their mail) becomes sale
 -- records that are already booked, and ahSeenMail fingerprints become mail-index entries, so
 -- nothing is counted again after the update. ahSeenSold isn't needed any more.
+-- Up to 1.9.0 a mail index key held the buyer (kind|item|buyer|net|count), and every sale mail was
+-- counted twice: once while WoW still gave its buyer as "", once after. Rewrite the keys without the
+-- buyer and, for each mail that has both an unnamed and a named entry, take the extra sale back out:
+-- the record of that item nearest the mail's sale time, preferring one only that mail made. If the
+-- record has already been pruned, take the mail's amount off its day directly.
+local function undoBuyerDoubles()
+  local unnamed, named, kept = {}, {}, {}
+  for _, e in ipairs(me.ahMail) do
+    local kind, item, buyer, net, count
+    if type(e) == "table" then kind, item, buyer, net, count = tostring(e.k):match("^([^|]*)|(.*)|([^|]*)|(%d+)|(%d+)$") end
+    if kind then
+      e.k = table.concat({ kind, item, net, count }, "|")
+      local list = (buyer == "" or buyer == "?") and unnamed or named
+      list[#list + 1] = { e = e, kind = kind, item = item, net = tonumber(net), count = tonumber(count) }
+    end
+  end
+  local used, dropped, gone = {}, {}, {}
+  for _, u in ipairs(unnamed) do
+    local twin
+    for _, n in ipairs(named) do
+      if not used[n] and n.e.k == u.e.k
+        and math.abs((tonumber(n.e.a) or 0) - (tonumber(u.e.a) or 0)) <= math.max(tonumber(n.e.w) or MAIL_SLACK, tonumber(u.e.w) or MAIL_SLACK) then
+        twin = n
+        break
+      end
+    end
+    if twin then
+      used[twin], dropped[u.e] = true, true
+      local temp = u.kind == "seller_temp_invoice"
+      local soldAt = (tonumber(twin.e.a) or 0) - (temp and 3600 or 30 * 86400)
+      local best, bestScore
+      for _, r in ipairs(type(me.ahSales) == "table" and me.ahSales or {}) do
+        if not gone[r] and (temp and r.tm or (not temp and r.m)) and sameItem(r, nil, u.item)
+          and math.abs((tonumber(r.t) or 0) - soldAt) <= SALE_WINDOW then
+          local score = math.abs((tonumber(r.t) or 0) - soldAt)
+          if (tonumber(r.rv) or 0) ~= u.net then score = score + 1e6 end
+          if r.c or r.a or (temp and r.m) or (not temp and r.tm) then score = score + 1e5 end
+          if not bestScore or score < bestScore then best, bestScore = r, score end
+        end
+      end
+      if best then
+        bookSale(best, true)
+        gone[best] = true
+      elseif type(me.ahDays) == "table" and type(me.ahDays[todayKey(soldAt)]) == "table" then
+        local id = resolveTrackedItemId(u.item)
+        local cost = id and math.floor((estimateCraftUnitCost(id) or 0) * (u.count or 1) + 0.5) or 0
+        local dk = todayKey(soldAt)
+        local d = dayEntry(dk)
+        d.m = math.max(0, d.m - u.net)
+        d.n = math.max(0, d.n - 1)
+        addDayItemProfit(dk, id, u.item, -(u.net - cost))
+      end
+    end
+  end
+  for _, e in ipairs(me.ahMail) do
+    if not dropped[e] then kept[#kept + 1] = e end
+  end
+  me.ahMail = kept
+  if type(me.ahSales) == "table" and next(gone) then
+    local sales = {}
+    for _, r in ipairs(me.ahSales) do
+      if not gone[r] then sales[#sales + 1] = r end
+    end
+    me.ahSales = sales
+  end
+end
+
 local function migrateLedger()
   if not me then return end
   local t = now()
@@ -2266,6 +2337,7 @@ local function migrateLedger()
     me.ahSeenMail = nil
   end
   me.ahSeenSold = nil
+  if type(me.ahMail) == "table" then undoBuyerDoubles() end
   if type(me.ahSales) == "table" then pruneSales(t) end
   if type(me.ahMail) == "table" then pruneMailIndex(t) end
 end

@@ -1519,6 +1519,68 @@ do
   visit()
   check(day(T).n == 1 and day(T).m == 95000, "...and its delivered mail settles that same sale")
 
+  -- 6. WoW gives a mail's buyer as "" until its invoice loads. Up to 1.9.0 the buyer was part of the
+  --    mail's key, so the same mail read before and after counted as two sales (JB's ledger doubled).
+  fresh()
+  T = R.lastDaily(T) + 11 * 3600
+  inboxMails = {
+    { invoiceType = "seller", itemName = "Thorium Grenade", money = 190000, count = 1, daysLeft = 29.99, playerName = "" },
+    { invoiceType = "seller_temp_invoice", itemName = "Arcane Bomb", buyout = 60000, consignment = 3000, count = 3, daysLeft = 0.03, playerName = "" },
+  }
+  fire("MAIL_SHOW"); fire("MAIL_INBOX_UPDATE")
+  inboxMails[1].playerName, inboxMails[2].playerName = "Buyer One", "Buyer Two"
+  T = T + 2; fire("MAIL_INBOX_UPDATE"); fire("MAIL_CLOSED")
+  T = T + 60; visit()
+  check(day(T).n == 2 and day(T).m == 190000 + 57000 and #me.ahSales == 2 and #me.ahMail == 2,
+    "a mail read before and after its buyer loads is one sale, not two")
+
+  -- 7. Saved data from 1.9.0 with those doubles: each mail has an unnamed and a named index entry and
+  --    two booked records (or, once pruned, only the doubled day total). The update takes one back out.
+  fresh()
+  T = R.lastDaily(T) + 13 * 3600
+  dk = ns.todayKey(T)
+  local function rec(name, t, rv, uc, extra)
+    local r = { nm = name, q = 1, t = t, d = dk, rv = rv, rq = 4, uc = uc, m = true, ad = true, br = rv, bc = uc, bn = 1 }
+    for k, v in pairs(extra or {}) do r[k] = v end
+    return r
+  end
+  local s1, s2, s3 = T - 7200, T - 6000, T - 3000 -- three grenade sales; the first also seen as Sold
+  me.ahSales = {
+    rec("Thorium Grenade", s1 - 400, 190000, 50000, { a = "111" }), rec("Thorium Grenade", s1, 190000, 50000),
+    rec("Thorium Grenade", s2, 190000, 50000), rec("Thorium Grenade", s2, 190000, 50000),
+    rec("Thorium Grenade", s3, 190000, 50000), rec("Thorium Grenade", s3 + 1, 190000, 50000),
+    rec("Mithril Tube", T - 100, 28500, 10000), -- counted once (its buyer had loaded): stays
+  }
+  me.ahDays[dk] = { s = 20000, m = 6 * 190000 + 2 * 57000 + 28500, n = 9,
+    by = { ["Thorium Grenade"] = 6 * 140000, ["Arcane Bomb"] = 2 * 57000, ["Mithril Tube"] = 18500 } }
+  local A = 30 * 86400
+  me.ahMail = {
+    { k = "seller|Thorium Grenade||190000|1", a = s1 + A, v = 0 }, { k = "seller|Thorium Grenade|Buyer A|190000|1", a = s1 + A + 3, v = 0 },
+    { k = "seller|Thorium Grenade||190000|1", a = s2 + A, v = 0 }, { k = "seller|Thorium Grenade|Buyer B|190000|1", a = s2 + A, v = 0 },
+    { k = "seller|Thorium Grenade||190000|1", a = s3 + A, v = 0 }, { k = "seller|Thorium Grenade|Buyer C|190000|1", a = s3 + A + 1, v = 0 },
+    { k = "seller|Arcane Bomb||57000|3", a = T - 9000 + A, v = 0 }, { k = "seller|Arcane Bomb|Buyer D|57000|3", a = T - 9000 + A, v = 0 },
+    { k = "seller|Mithril Tube|Buyer E|28500|1", a = T - 100 + A, v = 0 },
+  }
+  ns.migrateLedger()
+  local d7 = me.ahDays[dk]
+  local grenades, keepsSold = 0, false
+  for _, r in ipairs(me.ahSales) do
+    if r.nm == "Thorium Grenade" then grenades = grenades + 1; keepsSold = keepsSold or r.a == "111" end
+  end
+  check(d7.n == 5 and d7.m == 3 * 190000 + 57000 + 28500 and d7.s == 20000,
+    "1.9.0's doubled sales are taken back out of the day: 5 sales, not 9; spending untouched")
+  check(grenades == 3 and keepsSold and #me.ahSales == 4 and d7.by["Thorium Grenade"] == 3 * 140000 and d7.by["Mithril Tube"] == 18500,
+    "...one record per sale is left (the one also seen as Sold is kept), and per-item profit follows")
+  check(#me.ahMail == 5 and not me.ahMail[1].k:find("Buyer"), "...and the mail index keeps one buyer-free entry per mail")
+  inboxMails = {
+    { invoiceType = "seller", itemName = "Thorium Grenade", money = 190000, count = 1, daysLeft = 30 - (T - s1) / 86400, playerName = "Buyer A" },
+    { invoiceType = "seller", itemName = "Thorium Grenade", money = 190000, count = 1, daysLeft = 30 - (T - s2) / 86400, playerName = "" },
+    { invoiceType = "seller", itemName = "Arcane Bomb", money = 57000, count = 3, daysLeft = 30 - 9000 / 86400 },
+  }
+  visit(); ns.migrateLedger()
+  check(me.ahDays[dk].n == 5 and me.ahDays[dk].m == 3 * 190000 + 57000 + 28500,
+    "...after which those mails, named or not, aren't counted again, and the repair doesn't run twice")
+
   T = saved.T
   me.ahDays, me.ahItems, me.ahSales, me.ahMail = saved.days, saved.items, saved.sales, saved.mail
   inboxMails = {}
