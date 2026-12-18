@@ -192,9 +192,20 @@ function GetItemInfo(id)
   if i then return i[1], "|cffffffff|Hitem:" .. id .. ":0:0:0|h[" .. i[1] .. "]|h|r", 1, 1, 1, "", "", i[5] or 1, "", 134000 + id, 0, i[4] or 0, 0, i[3] or 0 end
 end
 function GetItemSpell(id) local i = ITEMS[id]; if i and i[2] then return "Gather", i[2] end end
+local bagSlots = { 99001, 2589 } -- backpack contents, by slot
+local bagSlotNames = {} -- [itemID] = name, for items the ITEMS table doesn't know (e.g. a new Forever ID)
 C_Container = {
-  GetContainerNumSlots = function(bag) return bag == 0 and 2 or 0 end,
-  GetContainerItemID = function(_, slot) return ({ 99001, 2589 })[slot] end,
+  GetContainerNumSlots = function(bag) return bag == 0 and #bagSlots or 0 end,
+  GetContainerItemID = function(bag, slot) return bag == 0 and bagSlots[slot] or nil end,
+  GetContainerItemLink = function(bag, slot)
+    local id = bag == 0 and bagSlots[slot]
+    local name = id and (bagSlotNames[id] or (ITEMS[id] and ITEMS[id][1]))
+    if name then return "|cffffffff|Hitem:" .. id .. ":0:0:0|h[" .. name .. "]|h|r" end
+  end,
+  GetContainerItemInfo = function(bag, slot)
+    local id = bag == 0 and bagSlots[slot]
+    if id then return { itemID = id, stackCount = bags[id] or 1 } end
+  end,
 }
 function GetNumSpellTabs() return 1 end
 function GetSpellTabInfo() return "Demonology", nil, 0, 2 end
@@ -1300,6 +1311,29 @@ check(byId.armor.attrs.macrotext == "/cast Demon Armor" and byId.armor.glow.show
   "Demon Armor clicks to cast and glows while missing even solo")
 check(byId.spellstone.count.text == "1" and byId.spellstone.attrs.macrotext == "/use item:13603\n/use 16\n/click StaticPopup1Button1" and byId.spellstone.glow.shown,
   "Major Spellstone uses item ID, applies to main hand with replace-confirm, and glows while missing")
+-- Forever can give the stone an item ID that isn't in the list: found by name in the bags, it is
+-- applied like Wizard Oil (by its own ID); with none in the bags the click creates one.
+do
+  local had = bags[13603]
+  bags[13603] = nil
+  bagSlotNames[260013] = "Major Spellstone"
+  bagSlots[#bagSlots + 1] = 260013
+  bags[260013] = 1
+  T = T + 5; fire("BAG_UPDATE_DELAYED"); for _, fn in ipairs(timers) do fn() end; timers = {}
+  check(byId.spellstone.count.text == "1"
+    and byId.spellstone.attrs.macrotext == "/use item:260013\n/use 16\n/click StaticPopup1Button1",
+    "a spellstone with an unlisted item ID is found by name in the bags and applied to the main hand like Wizard Oil")
+  check(WarlockSixtyDB.diag.spellstone == "Major Spellstone (item 260013) x1: click applies it",
+    "...and Diagnostics notes which stone the button found")
+  table.remove(bagSlots); bags[260013] = nil
+  T = T + 5; fire("BAG_UPDATE_DELAYED"); for _, fn in ipairs(timers) do fn() end; timers = {}
+  check(byId.spellstone.attrs.macrotext == "/cast Create Spellstone" and byId.spellstone.count.text == "0"
+    and WarlockSixtyDB.diag.spellstone == "none in bags: click casts Create Spellstone",
+    "with no spellstone in the bags, the click creates one")
+  bags[13603] = had
+  T = T + 5; fire("BAG_UPDATE_DELAYED"); for _, fn in ipairs(timers) do fn() end; timers = {}
+  check(byId.spellstone.attrs.macrotext == "/use item:13603\n/use 16\n/click StaticPopup1Button1", "...and a listed stone is used by its ID again")
+end
 check(byId.oil.count.text == "10" and byId.oil.attrs.macrotext == "/use item:20749\n/use 16\n/click StaticPopup1Button1" and byId.oil.glow.shown,
   "Wizard Oil shows total charges across bottles (10) and uses item ID + /use 16 + StaticPopup1Button1")
 -- If targeting cursor stays active after clicking Wizard Oil, Character panel opens as fallback

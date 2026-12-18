@@ -125,6 +125,7 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   assert.match(text, /Addon features: checklist on, revive on \(2 picks\)/);
   assert.match(text, /Gamepad mode: on/);
   assert.match(text, /Spellbook reader: GetSpellTabInfo: 2 spells/);
+  assert.match(text, /Spellstone button: Major Spellstone \(item 13603\) x1: click applies it/);
   assert.match(text, /blocked by WoW: SimulatedProtectedCall\(\) \(last JB action:/);
   assert.match(text, /simulated API change/);
   assert.match(text, /94265 Craftsman's Writ - Goblin Rocket Fuel/);

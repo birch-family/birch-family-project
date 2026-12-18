@@ -209,7 +209,10 @@ quests). Tasks you added on the page sync live via `Board.lua` and show under **
 - **Checklist** opens the checklist window.
 - **Raid buffs bar** (on/off, `/w60 buffs`). A vertical column of clickable boxes on the left edge of
   the screen tuned for an Affliction Warlock in Forever: **Flask of Supreme Power**, **Elixir of
-  Shadow Power**, **Demonic Sacrifice**, **Demon Armor**, **Major Spellstone**, **Wizard Oil**
+  Shadow Power**, **Demonic Sacrifice**, **Demon Armor**, **Major Spellstone** (with none in your
+  bags it casts Create Spellstone; with one, it applies it to your main hand like Wizard Oil. Any
+  bag item named "…Spellstone…" counts, whatever its item ID, and Diagnostics shows which stone it
+  found), **Wizard Oil**
   (applied straight to main hand), **Food (Well Fed / Spotted Yellowtail)**, **Soulstone**
   (tracks target + 30-minute cooldown), and a color-coded **Raid group buffs**
   summary (`X/6`, green/yellow/red; hover to see which raid buffs—including variants like Arcane

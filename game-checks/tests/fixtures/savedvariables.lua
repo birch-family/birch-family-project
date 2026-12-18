@@ -163,9 +163,9 @@ WarlockSixtyDB = {
 				},
 			},
 			["mooncloth"] = {
-				["checkedAt"] = 1797300336,
+				["checkedAt"] = 1797300351,
 				["known"] = true,
-				["readyAt"] = 1797309336,
+				["readyAt"] = 1797309351,
 			},
 			["profits"] = {
 				[1] = {
@@ -244,13 +244,13 @@ WarlockSixtyDB = {
 				["barrow"] = {
 					["locked"] = true,
 					["progress"] = 2,
-					["resetAt"] = 1797700336,
+					["resetAt"] = 1797700351,
 					["total"] = 5,
 				},
 				["onyraid"] = {
 					["locked"] = true,
 					["progress"] = 1,
-					["resetAt"] = 1797700336,
+					["resetAt"] = 1797700351,
 					["total"] = 1,
 				},
 			},
@@ -301,7 +301,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.9.1",
+		["addon"] = "1.9.2",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -315,7 +315,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.9.1",
+		["errsFor"] = "1.9.2",
 		["features"] = "checklist on, revive on (2 picks)",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",
@@ -324,6 +324,7 @@ WarlockSixtyDB = {
 		["profUI"] = "ProfessionsFrame: Thorium Grenade (2 mats, anchor=region)",
 		["profit"] = "T=1 E=2 sell=3 excl=0 stale=0 matMiss=0 prof=3 top=3 checked=0",
 		["spellbook"] = "GetSpellTabInfo: 2 spells",
+		["spellstone"] = "Major Spellstone (item 13603) x1: click applies it",
 		["toc"] = 16001,
 		["undercut"] = "checked=3 undercut=2 src=scan",
 	},
