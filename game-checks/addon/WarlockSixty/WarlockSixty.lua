@@ -162,6 +162,72 @@ local function checkOwned(atBank)
   if ns.changed then ns.changed() end
 end
 
+-- Weekly Rank Points cap. Forever keeps Rank Points as a currency with a weekly maximum: find it by
+-- name in the currency list (then by its remembered ID, which still works if its header is folded),
+-- save this week's earnings for the checklist window, and tick "rankcap" once they reach the cap.
+-- (One table, not four locals: this file is near Lua 5.1's limit of 200 locals in one function.)
+local rankPoints = {}
+function rankPoints.info()
+  local C = C_CurrencyInfo
+  if not C then return nil, "no currency API" end
+  local id = tonumber(me.rankPtsId)
+  if id and C.GetCurrencyInfo then
+    local ok, c = pcall(C.GetCurrencyInfo, id)
+    if ok and type(c) == "table" and type(c.name) == "string" and not isSecret(c.name) then return c, nil, id end
+  end
+  if not C.GetCurrencyListSize or not C.GetCurrencyListInfo then return nil, "no currency list" end
+  local okN, n = pcall(C.GetCurrencyListSize)
+  if not okN or type(n) ~= "number" then return nil, "currency list unreadable" end
+  for i = 1, n do
+    local ok, c = pcall(C.GetCurrencyListInfo, i)
+    local name = ok and type(c) == "table" and not c.isHeader and c.name
+    if type(name) == "string" and not isSecret(name) and name:lower():find("rank point", 1, true) then
+      local cid = tonumber(c.currencyID)
+      if not cid and C.GetCurrencyListLink then
+        local okL, link = pcall(C.GetCurrencyListLink, i)
+        if okL and type(link) == "string" and not isSecret(link) then cid = tonumber(link:match("currency:(%d+)")) end
+      end
+      return c, nil, cid
+    end
+  end
+  return nil, ("no Rank Points in the currency list (%d entries; open the Currency tab once)"):format(n)
+end
+
+function rankPoints.check()
+  if not me then return end
+  local c, why, id = rankPoints.info()
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if not c then
+    if diag then diag.rankcap = why end
+    return
+  end
+  if id then me.rankPtsId = id end
+  local week = plainNum(c.quantityEarnedThisWeek) or 0
+  local cap = plainNum(c.maxWeeklyQuantity) or 0
+  local total = plainNum(c.quantity) or 0
+  me.rankPts = { w = week, m = cap, q = total, at = now() }
+  if diag then
+    diag.rankcap = ("%s (id %s): %d/%d this week, %d total"):format(c.name, tostring(id or "?"), week, cap, total)
+  end
+  local weekStart = (ns.rules and ns.rules.lastWeekly) and ns.rules.lastWeekly(now()) or 0
+  if cap > 0 and week >= cap and (tonumber(ev.rankcap) or 0) < weekStart then
+    mark("rankcap", "the weekly Rank Points cap")
+  end
+  if ns.changed then ns.changed() end
+end
+
+-- Currency updates come in bursts (every kill in a battleground): check once, 2 seconds after the first.
+function rankPoints.queue()
+  if rankPoints.queued then return end
+  if not (C_Timer and C_Timer.After) then rankPoints.check(); return end
+  rankPoints.queued = true
+  C_Timer.After(2, function()
+    rankPoints.queued = false
+    local ok, err = pcall(rankPoints.check)
+    if not ok and ns.noteError then ns.noteError("checkRankPoints", err) end
+  end)
+end
+
 local function checkReps()
   if not me then return end
   local reps = {}
@@ -2845,6 +2911,7 @@ local function refreshLive()
   hookLedgerApis()
   checkOwned(false)
   checkReps()
+  rankPoints.check()
   checkProfs()
   checkMooncloth()
   checkWeeklyQuests(true)
@@ -3042,6 +3109,7 @@ handlers.BANKFRAME_OPENED = function() checkOwned(true) end
 handlers.PLAYERBANKSLOTS_CHANGED = function() checkOwned(true) end
 handlers.SPELLS_CHANGED = function() checkOwned(false) end
 handlers.UPDATE_FACTION = checkReps
+handlers.CURRENCY_DISPLAY_UPDATE = rankPoints.queue
 handlers.SKILL_LINES_CHANGED = function() checkProfs(); checkMooncloth() end
 handlers.TRADE_SKILL_SHOW = function() onTradeSkillEvent(true) end
 handlers.TRADE_SKILL_UPDATE = function() onTradeSkillEvent(false) end

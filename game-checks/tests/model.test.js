@@ -142,11 +142,11 @@ test('the newest tick wins, whether made on a device or in the in-game window', 
 
 test('ticks made in the in-game window come through the upload', () => {
   const g = readGame(parseSavedVariables(fixture));
-  // The simulator ticked "ah" and unticked "dungeon" and "bg" in the window.
-  assert.equal(g.checks.ah.d, true);
+  // The simulator ticked "fieldhonor" and unticked "dungeon" and "bg" in the window.
+  assert.equal(g.checks.fieldhonor.d, true);
   assert.equal(g.checks.dungeon.d, false);
   assert.equal(g.checks.bg.d, false);
-  assert.ok(g.checks.ah.a > 1e12, 'milliseconds, like the page');
+  assert.ok(g.checks.fieldhonor.a > 1e12, 'milliseconds, like the page');
   // The board the Deck wrote for the game sits after WarlockSixtyDB and doesn't confuse the parser.
   assert.match(fixture, /^WarlockSixtyBoard = \{/m);
   const board = parseSavedVariables(fixture, 'WarlockSixtyBoard');

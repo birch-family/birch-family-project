@@ -424,6 +424,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     `Undercut check: ${d.undercut || 'not checked yet'}`,
     `Profession UI: ${d.profUI || 'not opened yet'}`,
     `Spellstone button: ${d.spellstone || 'not checked yet'}`,
+    `Rank Points: ${d.rankcap || 'not checked yet'}`,
     `Deck sync script: ${(upload && upload.dv) || '?'}`,
     `Ticks made in game: ${Object.keys((game && game.checks) || {}).length}`,
     `Last upload: ${upload && upload.up ? new Date(upload.up).toISOString() : 'never'}`,

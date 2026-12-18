@@ -9,7 +9,7 @@
     {
       "path": "addon/WarlockSixty/Data.lua",
       "to": "addon",
-      "sha256": "c6b1774df86e3bf3e40a38f51554dc52c79d754922e603098c80472996a9aadb"
+      "sha256": "60a320ad2b21f836e430de7abf12c8ebef0bf0be63212b271bbb21eb6242f65c"
     },
     {
       "path": "addon/WarlockSixty/Board.lua",
@@ -24,7 +24,7 @@
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "b2f31ec23bd831d2d370079008dd6183d08841568638508167000205176771d4"
+      "sha256": "90ba69e17b9df2ee5358716be80a905de189b93bc4ec472751abac3f8abfaa6a"
     },
     {
       "path": "addon/WarlockSixty/Shopping.lua",
@@ -34,7 +34,7 @@
     {
       "path": "addon/WarlockSixty/Checklist.lua",
       "to": "addon",
-      "sha256": "5ebee13bf5a312b38589b00ab165b43da4617e91233283c318155e990276282d"
+      "sha256": "2da8aa2ea6413cac1744c57e95c103c87e01bdf8d721e51ed8651c7fafac2993"
     },
     {
       "path": "addon/WarlockSixty/RaidBuffs.lua",

@@ -167,8 +167,11 @@ reconciled sale mail revenue), flagging **any active auctions undercut** after a
 exact competitor item count and copper amount (e.g. `1 item (-1c)` vs `20 items (-1g)`), and a
 **Profit tracker** button right above the profit list that opens a **Daily AH Profit Tracker** chart
 (Spent, Made, and Net Profit by day, in game via `/w60 chart` and on the web app), Seal of Ascension
-gems 1–3 from bags and bank, raid lockout progress in red/green, and already-completed weekly
-quests). Tasks you added on the page sync live via `Board.lua` and show under **My tasks**. Press
+gems 1–3 from bags and bank, raid lockout progress in red/green, already-completed weekly
+quests, and this week's **Rank Points** `X/Y` toward the weekly cap). **Hit the Rank Points cap**
+ticks itself: the addon reads the game's Rank Points currency (on login, `/reload` and currency
+changes, at most once every 2 seconds) and ticks the weekly when this week's points reach the cap;
+Diagnostics shows the currency it found. The daily Soul Shards and mail/AH reminders were removed. Tasks you added on the page sync live via `Board.lua` and show under **My tasks**. Press
 **B** on the Steam Deck controller (or **Esc**) to close any addon window.
 - **Tick or untick anything.** It's saved straight away and reaches the page when you log out or
   `/reload`. Ticks made on the page show up at your next login. Wherever a tick was made, the newest

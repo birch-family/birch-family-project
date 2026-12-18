@@ -192,6 +192,15 @@ function GetItemInfo(id)
   if i then return i[1], "|cffffffff|Hitem:" .. id .. ":0:0:0|h[" .. i[1] .. "]|h|r", 1, 1, 1, "", "", i[5] or 1, "", 134000 + id, 0, i[4] or 0, 0, i[3] or 0 end
 end
 function GetItemSpell(id) local i = ITEMS[id]; if i and i[2] then return "Gather", i[2] end end
+-- Forever's Rank Points: a currency with a weekly cap, under a header in the currency list.
+local rankPts = { name = "Rank Points", quantityEarnedThisWeek = 3000, maxWeeklyQuantity = 5000, quantity = 12000 }
+local currencyList = { { name = "Player vs. Player", isHeader = true }, rankPts }
+C_CurrencyInfo = {
+  GetCurrencyListSize = function() return #currencyList end,
+  GetCurrencyListInfo = function(i) return currencyList[i] end,
+  GetCurrencyListLink = function(i) if currencyList[i] == rankPts then return "|cffffffff|Hcurrency:1901:0|h[Rank Points]|h|r" end end,
+  GetCurrencyInfo = function(id) if id == 1901 then return rankPts end end,
+}
 local bagSlots = { 99001, 2589 } -- backpack contents, by slot
 local bagSlotNames = {} -- [itemID] = name, for items the ITEMS table doesn't know (e.g. a new Forever ID)
 C_Container = {
@@ -384,7 +393,7 @@ WarlockSixtyBoard = {
   checks = {
     bg = { d = true, a = (T - 600) * 1000 },           -- ticked on the phone ten minutes ago
     legacy = { d = false, a = (T - 2 * 86400) * 1000 }, -- unticked on the phone (it starts ticked)
-    shards = "not a record",                            -- junk is ignored
+    rankcap = "not a record",                           -- junk is ignored
   },
   custom = {
     m0sim00001 = { t = "Farm Major Healing Potions", s = "weekly", a = 5 },
@@ -602,7 +611,7 @@ check(not done("legacy"), "a phone untick newer than the default wins")
 check(done("bg") and rows.bg.cb.checked, "a phone tick from today shows as done")
 check(not done("writ-gz") and rows["writ-gz"].detail.text:find("ReadyCheck%-Ready") and rows["writ-gz"].detail.text:find("ReadyCheck%-Waiting"),
   "a writ run with one of four turned in isn't done, and its list shows which one")
-check(not done("shards") and done("dungeon"), "a junk phone record is ignored; today's dungeon kill counts")
+check(not done("rankcap") and done("dungeon"), "a junk phone record is ignored; today's dungeon kill counts")
 -- live status badges: reputations, professions, Seal of Ascension gems (bank), weekly quests & raid lockouts, plus 2-column layout
 check(ui.win.width == 780 and ui.heads.daily.px == 0 and ui.heads.weekly.px > 300,
   "the in-game checklist opens in a wide 2-column window with Daily and Weekly side by side")
@@ -634,8 +643,9 @@ fire("TRADE_SKILL_SHOW")
 cl.refresh()
 
 -- tick and untick in game
-rows.ah.cb:SetChecked(true); rows.ah.cb:Click()
-check(WarlockSixtyDB.checks.ah and WarlockSixtyDB.checks.ah.d == true and WarlockSixtyDB.checks.ah.a == t * 1000 and done("ah"),
+check(not done("fieldhonor"), "the Field of Honor weekly starts undone")
+rows.fieldhonor.cb:SetChecked(true); rows.fieldhonor.cb:Click()
+check(WarlockSixtyDB.checks.fieldhonor and WarlockSixtyDB.checks.fieldhonor.d == true and WarlockSixtyDB.checks.fieldhonor.a == t * 1000 and done("fieldhonor"),
   "a tick in game is saved, in milliseconds like the page's")
 check(ui.foot.text:find("log out or /reload", 1, true), "and the window says when it reaches the phone")
 T = T + 30; t = GetServerTime()
@@ -650,13 +660,34 @@ check(not done("bg"), "an in-game untick newer than the phone's tick wins")
 
 -- sections fold, done items hide
 ui.heads.daily:Click()
-check(WarlockSixtyDB.opt.clClosed.daily and not rows.dungeon.shown and not rows.ah.shown and rows.legacy.shown and rows["writ-gz"].shown,
+check(WarlockSixtyDB.opt.clClosed.daily and not rows.dungeon.shown and not rows.bg.shown and rows.legacy.shown and rows["writ-gz"].shown,
   "a section folds away and stays folded (the writs are one-time now, so they stay)")
 ui.heads.daily:Click()
 check(rows.dungeon.shown, "and opens again")
 ui.hideDone:SetChecked(true); ui.hideDone:Click()
-check(not rows.ah.shown and rows.legacy.shown and WarlockSixtyDB.opt.clHide, "Hide done hides what's done")
+check(not rows.fieldhonor.shown and rows.legacy.shown and WarlockSixtyDB.opt.clHide, "Hide done hides what's done")
 ui.hideDone:SetChecked(false); ui.hideDone:Click()
+
+-- the weekly Rank Points cap ticks itself from the game's currency, and the row shows the progress
+check(rows.shards == nil and rows.ah == nil, "the Soul Shards and mail/AH daily reminders are gone")
+check(not done("rankcap") and rows.rankcap.detail.text:find("Rank Points 3000/5000 this week", 1, true)
+  and WarlockSixtyDB.diag.rankcap == "Rank Points (id 1901): 3000/5000 this week, 12000 total",
+  "below the weekly cap, Rank Points shows this week's progress and stays undone")
+rankPts.quantityEarnedThisWeek = 5000
+timers = {}
+for _ = 1, 8 do fire("CURRENCY_DISPLAY_UPDATE") end
+local rankTimers = #timers
+for _, fn in ipairs(timers) do fn() end; timers = {}
+cl.refresh()
+check(rankTimers == 1 and done("rankcap") and me.ev.rankcap == T and rows.rankcap.detail.text:find("5000/5000", 1, true),
+  "reaching the cap ticks the weekly item, once for a burst of currency updates")
+currencyList = { { name = "Player vs. Player", isHeader = true, isHeaderExpanded = false } } -- header folded
+local tickedAt = me.ev.rankcap
+T = T + 60; fire("CURRENCY_DISPLAY_UPDATE"); for _, fn in ipairs(timers) do fn() end; timers = {}
+check(me.ev.rankcap == tickedAt and me.rankPts.w == 5000, "with its header folded it's still read by its remembered ID, and isn't ticked twice")
+check(not cl.isDone(rows.rankcap.item, ns.rules.nextWeekly(T) + 60), "and it's undone again after the weekly reset")
+currencyList = { { name = "Player vs. Player", isHeader = true }, rankPts }
+rankPts.quantityEarnedThisWeek = 3000
 
 -- every item with Auctionator searches gets an AH list button, from the item data
 local withAh, buttonsOk = 0, true

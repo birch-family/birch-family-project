@@ -464,6 +464,12 @@ local function liveDetail(item, done, t)
     if st >= 8 then return color .. "Exalted|r" end
     return ("%s%s %d/%d|r"):format(color, label, rep.cur or 0, rep.max or 0)
   end
+  -- This week's Rank Points against the weekly cap (the item ticks itself at the cap)
+  if item.id == "rankcap" and live and type(live.rankPts) == "table" and (tonumber(live.rankPts.m) or 0) > 0 then
+    local w, m = tonumber(live.rankPts.w) or 0, tonumber(live.rankPts.m) or 0
+    local color = w >= m and "|cff7ee35f" or "|cffe6c34d"
+    return ("%sRank Points %d/%d this week|r"):format(color, w, m)
+  end
   -- Primary professions skill levels (e.g. Engineering 300/300 (done) · Tailoring 265/300)
   if item.id == "profs" and live and type(live.profs) == "table" and #live.profs > 0 then
     local parts = {}

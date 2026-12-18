@@ -31,7 +31,7 @@ export function demoSavedVariables(now = Date.now()) {
     v: 1,
     // Ticked in the in-game window (including one completed AH craft profit item).
     checks: {
-      shards: { d: true, a: now - 4 * 6e4 },
+      'ubrs-run': { d: true, a: now - 4 * 6e4 },
       'profit-14156': { d: true, a: now - 30 * 6e4 },
     },
     diag: {

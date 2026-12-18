@@ -50,12 +50,10 @@ ns.ITEMS = {
   { id = "hyjal", s = "weekly", t = "Hyjal Summit", n = "20-player raid, 13 bosses.", ev = { "raid:hyjal" } },
   { id = "onyraid", s = "weekly", t = "Onyxia's Lair", n = "40-player raid. In Forever it resets weekly, not every 5 days.", ev = { "raid:onyxia" } },
   { id = "mooncloth", s = "weekly", t = "Craft Mooncloth (4-day CD)", n = "Tailoring 250+ cooldown (4 days, not Tuesday reset). Pops up automatically when ready or within 4 hours of coming off cooldown." },
-  { id = "rankcap", s = "weekly", t = "Hit the Rank Points cap", n = "Rank Points have a weekly cap.", v = true },
+  { id = "rankcap", s = "weekly", t = "Hit the Rank Points cap", n = "Rank Points have a weekly cap. Ticks itself when the game shows this week's Rank Points at the cap; the in-game checklist shows how far you are.", ev = { "rankcap" } },
   { id = "dungeon", s = "daily", t = "Run a level 60 dungeon", n = "For Undermine Reals, pre-raid gear and Watchers or Legacy progress. You can reset dungeons at most 5 times an hour.", ev = { "dungeon" }, h = true },
   { id = "ubrs-run", s = "daily", t = "Upper Blackrock Spire run", n = "Farm pre-raid gear and General Drakkisath, who counts toward the Blackrock Legal Records version of the In Demand weekly. Someone in the group needs a Seal of Ascension.", ev = { "kill:drakkisath" }, h = true },
   { id = "bg", s = "daily", t = "Play a battleground", n = "Earns Honor and Rank Points toward the weekly cap and progresses the Field of Honor quest.", ev = { "bg" }, h = true },
-  { id = "shards", s = "daily", t = "Restock Soul Shards and reagents", n = "Carry enough for a Soulstone, Healthstones and a night of raiding.", h = true },
-  { id = "ah", s = "daily", t = "Check mail and the Auction House", n = "Collect sales and look for cheap pre-raid gear or materials.", h = true },
 }
 
 -- Done before the checklist moved to the hub, so they start ticked.
