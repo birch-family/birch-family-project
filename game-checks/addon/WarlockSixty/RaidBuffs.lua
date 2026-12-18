@@ -59,6 +59,9 @@ local SLOTS = {
     items = { { 13603, "Major Spellstone" }, { 13602, "Greater Spellstone" }, { 5522, "Spellstone" } },
     auras = { "spellstone" },
     weaponMatch = "spellstone",
+    -- Forever can give a stone an ID that isn't in the list above: any bag item whose name contains
+    -- this is used instead, by its own item ID, so the click applies it like Wizard Oil.
+    bagMatch = "spellstone",
     fallbackSpell = "Create Spellstone",
     icon = "Interface\\Icons\\INV_Misc_Gem_Sapphire_01",
   },
@@ -461,7 +464,44 @@ local function scanItemsNow(list, includeCharges)
   return total, bestName, bestIcon, bestId
 end
 
-local function scanItems(list, includeCharges)
+-- Bag items whose name contains `match` (lower case): total count, then the first one's name, icon
+-- and item ID. Only runs when none of a slot's listed items is in the bags, and is cached like them.
+local function scanBagsByName(match)
+  local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+  local getLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
+  local getId = (C_Container and C_Container.GetContainerItemID) or GetContainerItemID
+  local getInfo = C_Container and C_Container.GetContainerItemInfo
+  if not numSlots or not getLink then return 0, nil, nil, nil end
+  local total, bestName, bestIcon, bestId = 0, nil, nil, nil
+  for bag = 0, 4 do
+    local okN, n = pcall(numSlots, bag)
+    if okN and type(n) == "number" then
+      for slot = 1, n do
+        local okL, link = pcall(getLink, bag, slot)
+        link = okL and safeStr(link) or nil
+        local name = link and link:match("%[(.-)%]")
+        if name and name:lower():find(match, 1, true) then
+          local count = 1
+          if getInfo then
+            local okI, info = pcall(getInfo, bag, slot)
+            if okI and type(info) == "table" and safeNum(info.stackCount) > 0 then count = safeNum(info.stackCount) end
+          end
+          total = total + count
+          if not bestName then
+            local okId, id = false, nil
+            if getId then okId, id = pcall(getId, bag, slot) end
+            bestId = (okId and safeNum(id) > 0) and safeNum(id) or tonumber(link:match("item:(%d+)"))
+            bestName = name
+            bestIcon = bestId and itemIcon(bestId) or nil
+          end
+        end
+      end
+    end
+  end
+  return total, bestName, bestIcon, bestId
+end
+
+local function scanItems(list, includeCharges, bagMatch)
   if not list then return 0, nil, nil, nil end
   local key = includeCharges and "c" or "n"
   local byList = bagCache[list]
@@ -469,8 +509,15 @@ local function scanItems(list, includeCharges)
   local hit = byList[key]
   if not hit then
     hit = { scanItemsNow(list, includeCharges) }
-    -- An icon can be missing until the item's data loads: don't cache that answer.
-    if hit[3] or hit[1] > 0 then byList[key] = hit end
+    local scannedBags = false
+    if hit[1] == 0 and bagMatch then
+      local n, name, icon, id = scanBagsByName(bagMatch)
+      if n > 0 then hit = { n, name, icon or hit[3], id } end
+      scannedBags = true
+    end
+    -- An icon can be missing until the item's data loads: don't cache that answer, unless the bags
+    -- were walked (that answer only changes with the bags, and BAG_UPDATE_DELAYED clears the cache).
+    if hit[3] or hit[1] > 0 or scannedBags then byList[key] = hit end
   end
   return hit[1], hit[2], hit[3], hit[4]
 end
@@ -582,13 +629,18 @@ local function refresh()
         st.macro = "/use " .. ref .. "\n/use 16\n/click StaticPopup1Button1"
       end
     elseif slot.kind == "spellstone" then
-      local n, best, ic, bestId = scanItems(slot.items, slot.countCharges)
+      local n, best, ic, bestId = scanItems(slot.items, slot.countCharges, slot.bagMatch)
       st.count, st.bestName = n, best
       st.icon = (not slot.fixedIcon and ic) or slot.icon
       if best then
         local ref = bestId and ("item:" .. bestId) or best
         st.macro = "/use " .. ref .. "\n/use 16\n/click StaticPopup1Button1"
       elseif slot.fallbackSpell then st.macro = "/cast " .. slot.fallbackSpell end
+      -- What the button found, for the checklist page's Diagnostics (written only when it changes).
+      local seen = best and ("%s (item %s) x%d: click applies it"):format(best, tostring(bestId or "?"), n)
+        or ("none in bags: click casts " .. tostring(slot.fallbackSpell))
+      local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+      if diag and diag.spellstone ~= seen then diag.spellstone = seen end
     elseif slot.kind == "soulstone" then
       local n, best, ic, bestId = scanItems(slot.items, false)
       st.count, st.bestName = n, best
