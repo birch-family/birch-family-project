@@ -60,17 +60,17 @@ WarlockSixtyDB = {
 			},
 			["ahMail"] = {
 				[1] = {
-					["a"] = 1799891437,
+					["a"] = 1799891497,
 					["k"] = "seller|Thorium Grenade|192000|1",
 					["v"] = 0,
 				},
 				[2] = {
-					["a"] = 1797303757,
+					["a"] = 1797303817,
 					["k"] = "seller_temp_invoice|Runecloth Bag|95000|1",
 					["v"] = 0,
 				},
 				[3] = {
-					["a"] = 1799891437,
+					["a"] = 1799891497,
 					["k"] = "seller|Runecloth Bag|95000|1",
 					["v"] = 0,
 				},
@@ -93,7 +93,7 @@ WarlockSixtyDB = {
 					["q"] = 1,
 					["rq"] = 4,
 					["rv"] = 192000,
-					["t"] = 1797300301,
+					["t"] = 1797300361,
 					["uc"] = 36000,
 				},
 				[2] = {
@@ -108,7 +108,7 @@ WarlockSixtyDB = {
 					["q"] = 1,
 					["rq"] = 4,
 					["rv"] = 95000,
-					["t"] = 1797300301,
+					["t"] = 1797300361,
 					["tm"] = true,
 					["uc"] = 45000,
 				},
@@ -147,7 +147,7 @@ WarlockSixtyDB = {
 				["8170"] = "Rugged Leather",
 				["99001"] = "Gnomish Alarm-O-Bot",
 			},
-			["lastOwnedScanAt"] = 1797300301,
+			["lastOwnedScanAt"] = 1797300361,
 			["level"] = 60,
 			["log"] = {
 				[1] = {
@@ -164,9 +164,9 @@ WarlockSixtyDB = {
 				},
 			},
 			["mooncloth"] = {
-				["checkedAt"] = 1797300411,
+				["checkedAt"] = 1797300471,
 				["known"] = true,
-				["readyAt"] = 1797309411,
+				["readyAt"] = 1797309471,
 			},
 			["profits"] = {
 				[1] = {
@@ -228,7 +228,7 @@ WarlockSixtyDB = {
 					["yield"] = 3,
 				},
 			},
-			["profitsAt"] = 1797300301,
+			["profitsAt"] = 1797300361,
 			["profs"] = {
 				[1] = {
 					["max"] = 300,
@@ -245,18 +245,18 @@ WarlockSixtyDB = {
 				["barrow"] = {
 					["locked"] = true,
 					["progress"] = 2,
-					["resetAt"] = 1797700411,
+					["resetAt"] = 1797700471,
 					["total"] = 5,
 				},
 				["onyraid"] = {
 					["locked"] = true,
 					["progress"] = 1,
-					["resetAt"] = 1797700411,
+					["resetAt"] = 1797700471,
 					["total"] = 1,
 				},
 			},
 			["rankPts"] = {
-				["at"] = 1797300411,
+				["at"] = 1797300471,
 				["m"] = 5000,
 				["q"] = 12000,
 				["w"] = 3000,
@@ -309,7 +309,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.9.2",
+		["addon"] = "1.9.3",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -323,11 +323,12 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.9.2",
+		["errsFor"] = "1.9.3",
 		["features"] = "checklist on, revive on (2 picks)",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",
 		["iface"] = 16001,
+		["mainhand"] = "enchant 2628: Wizard Oil box (remembered)",
 		["owned"] = "C_AuctionHouse: 5 active, 0 sold",
 		["profUI"] = "ProfessionsFrame: Thorium Grenade (2 mats, anchor=region)",
 		["profit"] = "T=1 E=2 sell=3 excl=0 stale=0 matMiss=0 prof=3 top=3 checked=0",
@@ -344,6 +345,12 @@ WarlockSixtyDB = {
 	["opt"] = {
 		["checklist"] = true,
 		["clClosed"] = {
+		},
+		["mhKinds"] = {
+			[2628] = "oil",
+			[7777] = "oil",
+			[7778] = "spellstone",
+			[9001] = "spellstone",
 		},
 		["mm"] = 200,
 		["raidBuffs"] = true,

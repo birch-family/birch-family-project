@@ -442,6 +442,68 @@ local function mainHandText()
   return mhTextCache
 end
 
+-- Wizard Oil and a spellstone both go on the main hand and replace each other, so exactly one of the
+-- two boxes owns the main-hand timer. Which one is decided once per new enchant (a new enchant ID or
+-- a re-application): the tooltip naming it, else what that enchant ID was the last time, else which
+-- of the two boxes was clicked just before it appeared, else the classic oil enchant IDs, else oil.
+local OIL_ENCHANTS = { [2623] = true, [2626] = true, [2627] = true, [2628] = true, [2685] = true }
+local MH_KIND_LABEL = { oil = "Wizard Oil box", spellstone = "Spellstone box" }
+local mhSeen = { exp = 0 }  -- the main-hand enchant last seen: id, absolute expiry, kind, how
+local applying               -- { kind, at }: the oil or spellstone box was just clicked to apply
+
+local function enchantKinds()
+  local o = opt()
+  if type(o.mhKinds) ~= "table" then o.mhKinds = {} end
+  return o.mhKinds
+end
+
+-- The tooltip's temporary-enchant line, without its "(25 min)" timer, for Diagnostics.
+local function enchantLine(text)
+  for line in (text or ""):gmatch("[^\n]+") do
+    if line:find("%(%d+ min%)") or line:find("%(%d+ sec%)") or line:find("%(%d+ hours?%)") then
+      return (line:gsub("%s*%(.-%)", ""))
+    end
+  end
+end
+
+local function mainHandKind(hasMH, mhExpMs, mhId, now)
+  if not hasMH or (mhExpMs or 0) <= 0 then
+    mhSeen.id, mhSeen.exp, mhSeen.kind = nil, 0, nil
+    return nil
+  end
+  local exp = now + mhExpMs / 1000
+  local fresh = mhId ~= mhSeen.id or exp > mhSeen.exp + 5 or not mhSeen.kind
+  mhSeen.id, mhSeen.exp = mhId, exp
+  if not fresh then return mhSeen.kind end
+  mhTextCache = nil
+  local text = mainHandText()
+  local kinds = enchantKinds()
+  local clicked = applying and now - applying.at <= 20 and applying.kind or nil
+  applying = nil
+  local kind, how
+  if text:find("spellstone", 1, true) then kind, how = "spellstone", "tooltip"
+  elseif text:find("wizard oil", 1, true) then kind, how = "oil", "tooltip"
+  elseif clicked then kind, how = clicked, "box clicked"
+  elseif mhId and kinds[mhId] then kind, how = kinds[mhId], "remembered"
+  elseif mhId and OIL_ENCHANTS[mhId] then kind, how = "oil", "classic oil ID"
+  else kind, how = "oil", "unknown, assumed oil" end
+  if mhId and how ~= "unknown, assumed oil" then kinds[mhId] = kind end
+  mhSeen.kind = kind
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if diag then
+    local line = enchantLine(text)
+    diag.mainhand = ("enchant %s%s: %s (%s)"):format(tostring(mhId or "?"),
+      line and (" \"" .. line .. "\"") or "", MH_KIND_LABEL[kind], how)
+  end
+  return kind
+end
+
+-- The oil and spellstone boxes call this just before their click applies an item.
+local function noteApplying(kind)
+  local st = state[kind]
+  if st and st.bestName then applying = { kind = kind, at = (GetTime and GetTime()) or 0 } end
+end
+
 -- Count items (or total charges when includeCharges is true) from a priority list; returns total, best owned item name, icon, and item ID.
 local function scanItemsNow(list, includeCharges)
   local total, bestName, bestIcon, bestId = 0, nil, nil, nil
@@ -599,12 +661,14 @@ local function refresh()
   local now = (GetTime and GetTime()) or 0
   local auras, hadSecret = readPlayerAuras()
   local inCombat = (InCombatLockdown and InCombatLockdown()) and true or false
-  local hasMH, mhExpMs, _, _, hasOH, ohExpMs = false, 0, nil, nil, false, 0
+  local hasMH, mhExpMs, mhId, hasOH, ohExpMs = false, 0, nil, false, 0
   if GetWeaponEnchantInfo then
     local ok, a, b, c, d, e, f = pcall(GetWeaponEnchantInfo)
-    if ok then hasMH, mhExpMs, hasOH, ohExpMs = a, safeNum(b), e, safeNum(f) end
+    if ok then hasMH, mhExpMs, mhId, hasOH, ohExpMs = a, safeNum(b), safeNum(d), e, safeNum(f) end
+    if mhId == 0 then mhId = nil end
   end
-  local mhText = (hasMH and mainHandText()) or ""
+  if isSecret(hasMH) then hasMH = false end
+  local mhKind = mainHandKind(hasMH, mhExpMs, mhId, now)
 
   for i, slot in ipairs(SLOTS) do
     local prev = state[slot.id]
@@ -720,7 +784,7 @@ local function refresh()
         st.exp = prevExp
         st.dur = prevDur
         st.matched = prevMatched
-      elseif slot.weaponMatch and hasMH and mhText:find(slot.weaponMatch, 1, true) then
+      elseif slot.weaponMatch and mhKind == "spellstone" then
         local rem = (mhExpMs or 0) / 1000
         st.active = rem > 0
         st.exp = now + rem
@@ -732,16 +796,13 @@ local function refresh()
         st.exp = now + rem
         st.dur = math.max(rem, 1800)
         st.matched = slot.label
-      elseif slot.weaponEnchant and hasMH and (mhExpMs or 0) > 0 then
-        -- Active main-hand temporary enchant (Wizard Oil). Ignore only if tooltip exclusively names Spellstone.
-        local onlyStone = mhText ~= "" and mhText:find("spellstone", 1, true) and not mhText:find("wizard oil", 1, true)
-        if not onlyStone then
-          local rem = (mhExpMs or 0) / 1000
-          st.active = rem > 0
-          st.exp = now + rem
-          st.dur = math.max(rem, slot.defaultDur or 1800)
-          st.matched = st.bestName or slot.label
-        end
+      elseif slot.weaponEnchant and mhKind == "oil" then
+        -- Active main-hand temporary enchant that is Wizard Oil (see mainHandKind).
+        local rem = (mhExpMs or 0) / 1000
+        st.active = rem > 0
+        st.exp = now + rem
+        st.dur = math.max(rem, slot.defaultDur or 1800)
+        st.matched = st.bestName or slot.label
       end
     end
 
@@ -992,6 +1053,7 @@ local function build()
     if slot.kind == "oil" or slot.kind == "spellstone" then
       -- Fallback: if the weapon-imbue targeting cursor stays active after clicking, pop open the
       -- Character panel so the weapon can be clicked right away.
+      b:HookScript("PreClick", function() noteApplying(slot.kind) end)
       b:HookScript("PostClick", function()
         if SpellIsTargeting and SpellIsTargeting() then
           if ToggleCharacter and not (CharacterFrame and CharacterFrame:IsShown()) then

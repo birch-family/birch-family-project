@@ -686,6 +686,15 @@ local tickedAt = me.ev.rankcap
 T = T + 60; fire("CURRENCY_DISPLAY_UPDATE"); for _, fn in ipairs(timers) do fn() end; timers = {}
 check(me.ev.rankcap == tickedAt and me.rankPts.w == 5000, "with its header folded it's still read by its remembered ID, and isn't ticked twice")
 check(not cl.isDone(rows.rankcap.item, ns.rules.nextWeekly(T) + 60), "and it's undone again after the weekly reset")
+-- When nothing is called Rank Points, Diagnostics lists what the currency list does hold
+local savedRankId = me.rankPtsId
+me.rankPtsId = nil
+currencyList = { { name = "Player vs. Player", isHeader = true }, { name = "Honor Points", quantity = 900 },
+  { name = "Conquest", quantityEarnedThisWeek = 250, maxWeeklyQuantity = 1000 } }
+T = T + 60; fire("CURRENCY_DISPLAY_UPDATE"); for _, fn in ipairs(timers) do fn() end; timers = {}
+check(WarlockSixtyDB.diag.rankcap == "no Rank Points in the currency list (3 entries: Honor Points, Conquest (weekly 250/1000))",
+  "without a Rank Points currency, Diagnostics names every currency and its weekly cap")
+me.rankPtsId = savedRankId
 currencyList = { { name = "Player vs. Player", isHeader = true }, rankPts }
 rankPts.quantityEarnedThisWeek = 3000
 
@@ -1429,6 +1438,61 @@ check(not byId.armor.glow.shown and byId.armor.timer.text == "20m",
   "active Demon Armor stops glowing and shows countdown")
 check(not byId.oil.glow.shown and byId.oil.timer.text == "25m",
   "active main-hand Wizard Oil stops glowing and shows countdown")
+
+-- Wizard Oil and a spellstone share the main hand and replace each other: exactly one box shows the
+-- main-hand timer, also when the game's tooltip doesn't name the enchant.
+do
+  local tip = {} -- the main-hand tooltip's lines
+  W.SetInventoryItem = function(self)
+    self.nlines = #tip
+    for i, t in ipairs(tip) do widget(self.name .. "TextLeft" .. i).text = t end
+  end
+  W.NumLines = function(self) return self.nlines or 0 end
+  local rbs = rbUi.state
+  local function mh(id, mins, lines)
+    weaponEnchant = { id ~= nil, (mins or 0) * 60000, 0, id or 0, false, 0, 0, 0 }
+    tip = lines or {}
+  end
+  local function owner() return (rbs.oil.active and "oil" or "") .. (rbs.spellstone.active and "spellstone" or "") end
+  check(owner() == "oil" and WarlockSixtyDB.diag.mainhand == "enchant 2628: Wizard Oil box (classic oil ID)",
+    "a classic Wizard Oil enchant belongs to the Wizard Oil box only")
+
+  -- Applying the spellstone over the oil: the tooltip doesn't name it, but the Spellstone box was clicked
+  byId.spellstone.scripts.PreClick(byId.spellstone, "LeftButton")
+  mh(9001, 60)
+  fire("UNIT_INVENTORY_CHANGED", "player"); settle()
+  check(owner() == "spellstone" and byId.oil.timer.text ~= "1h00" and byId.spellstone.cd.cdDur == 3600
+    and WarlockSixtyDB.diag.mainhand == "enchant 9001: Spellstone box (box clicked)"
+    and WarlockSixtyDB.opt.mhKinds[9001] == "spellstone",
+    "a spellstone applied over Wizard Oil moves the timer to the Spellstone box, not both")
+
+  byId.oil.scripts.PreClick(byId.oil, "LeftButton")
+  mh(2628, 30)
+  fire("UNIT_INVENTORY_CHANGED", "player"); settle()
+  check(owner() == "oil", "Wizard Oil applied over the spellstone moves the timer back to the oil box")
+
+  mh(9001, 60)
+  fire("UNIT_INVENTORY_CHANGED", "player"); settle()
+  check(owner() == "spellstone" and WarlockSixtyDB.diag.mainhand == "enchant 9001: Spellstone box (remembered)",
+    "a spellstone applied from the bags (no box click) is recognized by its remembered enchant ID")
+
+  -- The tooltip names it: that wins, and a refresh without an inventory event still reads it fresh
+  mh(7777, 25, { "Brilliant Wizard Oil (25 min)" })
+  fire("UNIT_AURA", "player"); settle()
+  check(owner() == "oil", "an oil the tooltip names belongs to the oil box")
+  mh(7778, 60, { "Arcanite Reaper", "Spellstone (60 min)" })
+  fire("UNIT_AURA", "player"); settle()
+  check(owner() == "spellstone" and WarlockSixtyDB.diag.mainhand == 'enchant 7778 "spellstone": Spellstone box (tooltip)',
+    "a new enchant re-reads the tooltip at once instead of using the cached text")
+
+  mh(nil)
+  fire("UNIT_INVENTORY_CHANGED", "player"); settle()
+  check(owner() == "", "with no main-hand enchant neither box shows a timer")
+
+  W.SetInventoryItem, W.NumLines = nil, nil
+  mh(2628, 25)
+  fire("UNIT_INVENTORY_CHANGED", "player"); settle()
+end
 check(not byId.food.glow.shown and byId.food.timer.text == "15m" and byId.food.icon.texture == "Interface\\Icons\\Spell_Misc_Food",
   "Well Fed stops glowing, keeps the Swiss cheese icon, and shows countdown")
 check(byId.elixir.glow.shown, "still-missing Elixir of Shadow Power keeps glowing in raid")
