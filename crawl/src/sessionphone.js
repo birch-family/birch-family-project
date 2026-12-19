@@ -7,7 +7,7 @@
 import { h, btn, portrait, modText, asset } from './ui.js';
 import { STAT_NAMES, STAT_KEYS } from './pack.js';
 import {
-  STEPS, STEP_TITLES, BUILDER_DEFAULTS, CUSTOM_KIT_SLOTS, combatChoices, attackFor, previewSheet, draftProblems,
+  STEPS, STEP_TITLES, BUILDER_DEFAULTS, CUSTOM_KIT_SLOTS, combatChoices, combatLabel, combatFormula, attackFor, previewSheet, draftProblems,
   stagesFor, takenSkills, skillLabel, skillDetail, formatNumber,
 } from './campaign/builder.js';
 
@@ -329,20 +329,20 @@ export function createSessionPhone(env) {
     const choices = combatChoices(draft, t);
     const unarmed = t.unarmed?.[draft.kind === 'animal' ? 'animal' : 'human'];
     const line = (def) => {
-      if (!haveStats) return '';
+      if (!haveStats) return combatFormula(def);
       const a = attackFor(def, { ...BUILDER_DEFAULTS, ...(rules || {}) }.combatRank, values, rules);
-      return `Hit d20${modText(a.rank + a.statMod)} · ${a.damage}${a.range ? ` · ${a.range} ft` : ''}${a.mana ? ` · ${a.mana} mana` : ''}`;
+      return `Hit d20${modText(a.rank + a.statMod)} (${String(a.hitStat).toUpperCase()}) · ${a.damage}${a.range ? ` · ${a.range} ft` : ''}${a.mana ? ` · ${a.mana} mana` : ''}`;
     };
     return [
-      h('p', null, `Everyone fights with ${unarmed?.name || 'their hands'} at rank 3. Choose one more way to fight, also at rank 3.`),
-      haveStats ? null : h('p', { class: 'muted small' }, 'Set your stats first to see your numbers.'),
-      unarmed ? h('div', { class: 'card sz-given' }, h('b', null, `✓ ${unarmed.name}`), h('div', { class: 'muted small' }, line(unarmed))) : null,
+      h('p', null, `Everyone fights with ${unarmed ? combatLabel(unarmed) : 'their hands'} at rank 3. Choose one more way to fight, also at rank 3.`),
+      haveStats ? null : h('p', { class: 'muted small' }, 'Set your stats first to see your exact modifiers.'),
+      unarmed ? h('div', { class: 'card sz-given' }, h('b', null, `✓ ${combatLabel(unarmed)}`), h('div', { class: 'muted small' }, line(unarmed))) : null,
       ['weapon', 'style', 'spell'].map((kind) => {
         const list = choices.filter((c) => c.kind === kind);
         if (!list.length) return null;
         return h('section', null, h('h3', { class: 'display' }, KIND_LABEL[kind]),
           list.map((c) => btn([
-            h('span', null, h('b', null, c.name), c.blurb ? h('div', { class: 'muted small' }, c.blurb) : null, c.effect ? h('div', { class: 'small' }, `${c.effect.name}: ${c.effect.notes || ''}`) : null, !c.ok ? h('div', { class: 'small warn' }, c.why) : null),
+            h('span', null, h('b', null, combatLabel(c)), c.blurb ? h('div', { class: 'muted small' }, c.blurb) : null, c.effect ? h('div', { class: 'small' }, `${c.effect.name}: ${c.effect.notes || ''}`) : null, !c.ok ? h('div', { class: 'small warn' }, c.why) : null),
             h('span', { class: 'small sz-nums' }, line(c)),
           ], () => set(cp, (d) => { d.combat = { id: c.id }; }), { class: `sz-option sz-combat${draft.combat?.id === c.id ? ' on' : ''}`, 'aria-pressed': String(draft.combat?.id === c.id), disabled: !c.ok })));
       }),

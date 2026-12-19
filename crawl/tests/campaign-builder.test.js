@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCrawler, draftProblems, draftReady, backgroundSkills, rollStats, statProblems, rankDie, attackFor, combatChoices, rollCrawlerNumber, formatNumber, previewSheet, takenSkills, skillLabel, skillDetail } from '../src/campaign/builder.js';
+import { buildCrawler, draftProblems, draftReady, backgroundSkills, rollStats, statProblems, rankDie, attackFor, combatChoices, combatLabel, combatFormula, rollCrawlerNumber, formatNumber, previewSheet, takenSkills, skillLabel, skillDetail } from '../src/campaign/builder.js';
 import { createRng } from '../src/campaign/rng.js';
 import { validatePack } from '../src/pack.js';
 import { TABLES, draft } from './campaign-fixture.js';
@@ -192,4 +192,18 @@ test('skillLabel and skillDetail format stat tags, passive skills, and rules not
   assert.equal(skillDetail({ name: 'Stealth', stat: 'dex' }, tables), 'INT-Opposed · Go unnoticed out of sight.');
   assert.equal(skillDetail({ name: 'Catcher', stat: null }, tables), 'Take a hit meant for an adjacent ally.');
   assert.equal(skillDetail({ name: 'Unknown', stat: 'str' }, tables), '');
+});
+
+test('combatLabel and combatFormula always show the to-hit stat and damage formula', () => {
+  const crossbow = { name: 'Crossbow', die: '1d8', hit: 'dex', dmg: null, range: 50 };
+  const bow = { name: 'Bow', die: '1d6', hit: 'dex', dmg: 'str', range: 100 };
+  const club = { name: 'Club', die: '1d6', hit: 'str', dmg: 'str' };
+  const spell = { name: 'Dirt Clod', die: '1d2', hit: 'int', dmg: 'int', range: 100, mana: 1 };
+  assert.equal(combatLabel(crossbow), 'Crossbow (DEX)');
+  assert.equal(combatLabel(bow), 'Bow (DEX)');
+  assert.equal(combatLabel(club), 'Club (STR)');
+  assert.equal(combatLabel(spell), 'Dirt Clod (INT)');
+  assert.equal(combatFormula(crossbow), 'DEX to hit · 1d8 · 50 ft');
+  assert.equal(combatFormula(bow), 'DEX to hit · 1d6+STR · 100 ft');
+  assert.equal(combatFormula(spell), 'INT to hit · 1d2+INT · 100 ft · 1 mana');
 });

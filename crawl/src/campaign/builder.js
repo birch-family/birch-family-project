@@ -191,6 +191,23 @@ const hitStatOf = (def) => def.hit ?? def.stat ?? (def.range && def.range > 10 ?
 /** Its damage stat: `dmg` (null for none), else the to-hit stat when the old single `stat` is used, else STR. */
 const dmgStatOf = (def) => ('dmg' in def ? def.dmg : def.stat ?? 'str');
 
+/** Display label for a combat choice with its to-hit stat: "Crossbow (DEX)", "Longsword (STR)". */
+export function combatLabel(def) {
+  if (!def?.name) return '';
+  const hit = hitStatOf(def);
+  return hit ? `${def.name} (${String(hit).toUpperCase()})` : def.name;
+}
+
+/** Formula summary for a combat choice before stats are set: "DEX to hit · 1d8 · 50 ft". */
+export function combatFormula(def) {
+  if (!def) return '';
+  const hit = hitStatOf(def);
+  const dmg = dmgStatOf(def);
+  const base = def.die || '1d4';
+  const dmgText = dmg ? `${base}+${String(dmg).toUpperCase()}` : base;
+  return `${String(hit).toUpperCase()} to hit · ${dmgText}${def.range ? ` · ${def.range} ft` : ''}${def.mana ? ` · ${def.mana} mana` : ''}`;
+}
+
 /** One attack line on the sheet: to-hit = rank + the to-hit stat's mod; damage = base dice + the damage stat's mod. */
 export function attackFor(def, rank, values, rules) {
   const r = rulesOf(rules);
