@@ -40,7 +40,7 @@ export function tvStage(view, { narrating = false } = {}) {
   // a chase is the board: everyone running the route, with its cards on top
   if ((view.chase || view.staging) && onMap) return out('map');
   const talking = view.table?.mode === 'npc' && !!view.table?.npc && !!view.table?.line;
-  if (view.prompt || narrating || talking || view.rest?.vote || view.rest?.resting) return out('story');
+  if (view.prompt || narrating || talking || view.rest?.vote || view.rest?.resting || view.campaign?.crossroads) return out('story');
   return out(onMap ? 'map' : 'story');
 }
 

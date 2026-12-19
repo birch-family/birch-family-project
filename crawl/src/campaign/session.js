@@ -20,7 +20,10 @@
 
 import { createRng } from './rng.js';
 import { buildCrawler, rollCrawlerNumber, rollStats, stagesFor, STEPS, BUILDER_DEFAULTS } from './builder.js';
-import { tally } from './crossroads.js';
+import { createClock, spend, elapsed, dayOf, formatHours } from './clock.js';
+import { createWorld, applyEffects, passTime, attitudeOf } from './world.js';
+import { resolveOption } from './storylet.js';
+import { tally, decide, record } from './crossroads.js';
 import { liveCrawler, reduce } from '../state.js';
 
 export const PHASES = ['gather', 'reveal', 'announce', 'countdown', 'stairs', 'door', 'play'];
@@ -48,9 +51,14 @@ const tablesOf = (idx) => builderOf(idx).tables || {};
 /** A fresh Session Zero for a campaign pack's game state. */
 export function createCampaign(pack, { seed = Date.now() } = {}) {
   const c = pack.campaign || {};
+  const floor = c.floor ?? 1;
+  const hours = c.collapseHours ?? pack.rules?.floorHours?.[floor] ?? 150;
+  const dayHours = pack.rules?.dayHours ?? 30;
+  const quests = {};
+  for (const q of c.quests || []) quests[q.id] = { done: false, doneAt: 0 };
   return {
     v: 1,
-    floor: c.floor ?? 1,
+    floor,
     phase: 'gather',
     rng: createRng(seed).state(),
     roster: [],
@@ -60,6 +68,14 @@ export function createCampaign(pack, { seed = Date.now() } = {}) {
     veils: [],
     countdownUntil: 0,
     door: { votes: {}, result: null },
+    clock: createClock({ hours, dayHours, marks: c.clockMarks || [] }),
+    world: createWorld(c),
+    crossroads: null,
+    lastDecision: null,
+    decisions: [],
+    quests,
+    hudUnlocked: !c.hudLock,
+    guide: null,
     changedAt: 0,
   };
 }
@@ -88,12 +104,200 @@ export const openingOf = (idx) => idx.campaign?.opening || {};
 /** Voters at the door: crawlers held by a phone. */
 const doorVoters = (campaign) => playersOf(campaign).filter((p) => p.crawlerId).map((p) => p.crawlerId);
 
+/** Voters during live play: present crawlers held by an active phone (or all present if none on phone). */
+function playVoters(state) {
+  const present = Object.entries(state.crawlers || {}).filter(([, c]) => !c.absent);
+  const phones = present.filter(([, c]) => c.claimedBy && !c.away).map(([cid]) => cid);
+  return phones.length ? phones : present.map(([cid]) => cid);
+}
+
+/** Find a Crossroads definition in the campaign pack. */
+const crossroadsDef = (idx, id) => (idx.campaign?.crossroads || []).find((x) => x.id === id) || null;
+
+/** Ensure older saved campaign states have the play-mode fields initialized. */
+function ensurePlayState(s, idx) {
+  const cp = s.campaign;
+  const c = idx.campaign || {};
+  if (!cp.clock) cp.clock = createClock({ hours: c.collapseHours ?? idx.rules?.floorHours?.[cp.floor ?? 1] ?? 150, dayHours: idx.rules?.dayHours ?? 30, marks: c.clockMarks || [] });
+  if (!cp.world) cp.world = createWorld(c);
+  if (!cp.decisions) cp.decisions = [];
+  if (!cp.quests) {
+    cp.quests = {};
+    for (const q of c.quests || []) cp.quests[q.id] = { done: false, doneAt: 0 };
+  }
+  if (typeof cp.hudUnlocked !== 'boolean') cp.hudUnlocked = !c.hudLock;
+}
+
+/** Run a standard reduce() action onto mutable state `s` and collect its fx. */
+function stepGame(s, idx, action, fx, now) {
+  const r = reduce(s, idx, action, now);
+  if (r.error) return r;
+  Object.assign(s, r.state);
+  fx.push(...r.fx);
+  return r;
+}
+
+/** Spend hours on the campaign clock, tick timed world clocks, and keep state.clock in sync. */
+function spendCampaignHours(s, idx, hours, why, fx, now) {
+  ensurePlayState(s, idx);
+  const cp = s.campaign;
+  if (!(hours > 0)) return;
+  const from = elapsed(cp.clock);
+  const res = spend(cp.clock, hours, why);
+  cp.clock = res.clock;
+  const to = elapsed(cp.clock);
+  s.clock = { ...(s.clock || { floor: cp.floor }), floor: cp.floor, hoursLeft: cp.clock.left };
+  const ticked = passTime(cp.world, from, to);
+  cp.world = ticked.world;
+  for (const ev of res.events) {
+    if (ev.type === 'day') fx.push({ id: `fx${(s.seq += 1)}`, at: now, kind: 'announce', title: `Day ${ev.day}`, text: `${formatHours(cp.clock.left)} left before the floor collapses.` });
+    if (ev.type === 'mark') fx.push({ id: `fx${(s.seq += 1)}`, at: now, kind: 'announce', title: ev.label, text: `${formatHours(cp.clock.left)} left on Floor ${cp.floor}.` });
+  }
+}
+
+/** Complete a tutorial quest if it hasn't been completed yet, awarding its achievement/loot. */
+function completeQuest(s, idx, questId, fx, now) {
+  ensurePlayState(s, idx);
+  const cp = s.campaign;
+  const def = (idx.campaign?.quests || []).find((q) => q.id === questId);
+  if (!def) return false;
+  cp.quests[questId] ??= { done: false, doneAt: 0 };
+  if (cp.quests[questId].done) return false;
+  cp.quests[questId] = { done: true, doneAt: now };
+  const ids = Object.entries(s.crawlers || {}).filter(([, c]) => !c.absent).map(([cid]) => cid);
+  if (def.achievement && idx.achievements.has(def.achievement) && ids.length) {
+    stepGame(s, idx, { type: 'award-achievement', achievementId: def.achievement, crawlerIds: ids }, fx, now);
+  } else if (def.lootBoxId && idx.lootBoxes.has(def.lootBoxId)) {
+    for (const cid of ids) stepGame(s, idx, { type: 'give-loot', crawlerId: cid, lootBoxId: def.lootBoxId }, fx, now);
+  } else {
+    stepGame(s, idx, { type: 'announce', title: `Quest complete: ${def.title}`, text: def.doneText || def.hint || '' }, fx, now);
+  }
+  return true;
+}
+
+/** Apply campaign world + concrete game effects (from a Crossroads option or door choice). */
+function applyCampaignEffects(s, idx, effects, why, fx, now) {
+  ensurePlayState(s, idx);
+  const cp = s.campaign;
+  const out = applyEffects(cp.world, effects || []);
+  cp.world = out.world;
+  const presentIds = () => Object.entries(s.crawlers || {}).filter(([, c]) => !c.absent).map(([cid]) => cid);
+  for (const ev of out.events) {
+    if (ev.type !== 'effect') continue;
+    const e = ev.effect;
+    if (e.hours) spendCampaignHours(s, idx, e.hours, why, fx, now);
+    if (e.unlockHud && !cp.hudUnlocked) {
+      cp.hudUnlocked = true;
+      stepGame(s, idx, { type: 'announce', title: 'Crawler Interface Unlocked', text: 'Your full Health Bar, Mana, Heal spell, minimap and loot boxes are now online.' }, fx, now);
+    }
+    if (e.guide && idx.npcs.has(e.guide)) {
+      cp.guide = e.guide;
+      const npc = idx.npcs.get(e.guide);
+      stepGame(s, idx, { type: 'table', mode: 'npc', npcId: e.guide, line: npc.lines?.[0] || '' }, fx, now);
+      if (e.guideFavor) {
+        for (const cid of presentIds()) if ((s.crawlers[cid]?.favor ?? 0) === 0) stepGame(s, idx, { type: 'favor', crawlerId: cid, delta: 1 }, fx, now);
+      }
+    }
+    if (e.give) {
+      for (const it of Array.isArray(e.give) ? e.give : [e.give]) {
+        if (!it?.itemId || !idx.items.has(it.itemId)) continue;
+        for (const cid of presentIds()) stepGame(s, idx, { type: 'give-item', crawlerId: cid, itemId: it.itemId, qty: it.qty ?? 1 }, fx, now);
+      }
+    }
+    if (e.favor) {
+      for (const cid of presentIds()) stepGame(s, idx, { type: 'favor', crawlerId: cid, delta: e.favor }, fx, now);
+    }
+    if (e.achievement && idx.achievements.has(e.achievement) && presentIds().length) {
+      stepGame(s, idx, { type: 'award-achievement', achievementId: e.achievement, crawlerIds: presentIds() }, fx, now);
+    }
+    if (e.loot && idx.lootBoxes.has(e.loot)) {
+      for (const cid of presentIds()) stepGame(s, idx, { type: 'give-loot', crawlerId: cid, lootBoxId: e.loot }, fx, now);
+    }
+    if (e.announce) {
+      stepGame(s, idx, { type: 'announce', title: e.announce.title || 'The System', text: e.announce.text || '' }, fx, now);
+    }
+    if (e.rest) {
+      stepGame(s, idx, { type: 'rest', kind: e.rest }, fx, now);
+    }
+    if (e.scene && idx.scenes.has(e.scene)) {
+      stepGame(s, idx, { type: 'set-scene', sceneId: e.scene }, fx, now);
+      if (idx.campaign?.guildScene && e.scene === idx.campaign.guildScene) {
+        if (!cp.hudUnlocked) {
+          cp.hudUnlocked = true;
+          stepGame(s, idx, { type: 'announce', title: 'Crawler Interface Unlocked', text: 'Your full Health Bar, Mana, Heal spell, minimap and loot boxes are now online.' }, fx, now);
+        }
+        completeQuest(s, idx, 'find-guild', fx, now);
+      }
+    }
+    if (e.encounter) {
+      const targetScene = e.scene || s.sceneId;
+      stepGame(s, idx, { type: 'encounter-start', sceneId: targetScene, encounterId: e.encounter, surprise: e.surprise || null }, fx, now);
+    }
+  }
+}
+
+/** Commit a settled Crossroads vote: log it, mark its beat done, spend hours, apply option effects. */
+function commitCrossroads(s, idx, cr, decision, fx, now) {
+  const cp = s.campaign;
+  const opt = (cr.options || []).find((o) => o.id === decision.choice);
+  const rec = record(cr, decision, elapsed(cp.clock));
+  cp.decisions = [...(cp.decisions || []), rec];
+  cp.lastDecision = { id: cr.id, title: cr.title || cr.question, optionId: opt?.id, label: opt?.label || decision.choice, how: decision.how, at: now };
+  const beatScene = cp.crossroads?.sceneId || s.sceneId;
+  const beatIndex = cp.crossroads?.beatIndex;
+  cp.crossroads = null;
+  if (Number.isInteger(beatIndex) && beatScene) {
+    stepGame(s, idx, { type: 'beat', sceneId: beatScene, index: beatIndex, done: true }, fx, now);
+  }
+  fx.push({ id: `fx${(s.seq += 1)}`, at: now, kind: 'crossroads-done', idRef: cr.id, title: cr.title || cr.question, choice: opt?.label || decision.choice, how: decision.how });
+  s.log.push({ t: now, text: `Crossroads (${cr.title || cr.id}): ${opt?.label || decision.choice}` });
+  if (s.log.length > 60) s.log.splice(0, s.log.length - 60);
+  if (opt) applyCampaignEffects(s, idx, resolveOption(opt), opt.label, fx, now);
+}
+
+/** Sync campaign clock, HUD unlock, and tutorial quests after any normal game action during play. */
+function postPlayHooks(prev, s, fx, idx, action, now) {
+  ensurePlayState(s, idx);
+  const cp = s.campaign;
+  // keep campaign clock synced if rest or GM clock action spent hours
+  if (Number.isFinite(prev.clock?.hoursLeft) && Number.isFinite(s.clock?.hoursLeft) && s.clock.hoursLeft < prev.clock.hoursLeft) {
+    spendCampaignHours(s, idx, prev.clock.hoursLeft - s.clock.hoursLeft, action.type, fx, now);
+  }
+  // entering the Tutorial Guild unlocks the HUD and completes Find a Tutorial Guild
+  if (idx.campaign?.guildScene && s.sceneId === idx.campaign.guildScene && prev.sceneId !== s.sceneId) {
+    if (!cp.hudUnlocked) {
+      cp.hudUnlocked = true;
+      stepGame(s, idx, { type: 'announce', title: 'Crawler Interface Unlocked', text: 'Your full Health Bar, Mana, Heal spell, minimap and loot boxes are now online.' }, fx, now);
+    }
+    completeQuest(s, idx, 'find-guild', fx, now);
+  }
+  // automatic tutorial quests from combat/actions
+  if (fx.some((f) => f.kind === 'damage' && f.amount > 0 && !String(f.targetId || '').startsWith('c:'))) {
+    completeQuest(s, idx, 'use-weapon', fx, now);
+  }
+  if (fx.some((f) => f.kind === 'down' && f.monster)) {
+    completeQuest(s, idx, 'kill-mob', fx, now);
+  }
+  if ((action.type === 'use-item' && idx.items.get(action.itemId)?.use?.manaCost) || (action.type === 'submit' && action.action?.kind === 'attack' && action.action?.mana)) {
+    completeQuest(s, idx, 'cast-spell', fx, now);
+  }
+}
+
 /**
  * Handle a campaign/* action. Anything else goes to the game's own reduce(). Returns
  * { state, fx, error } like reduce().
  */
 export function reduceCampaign(prev, idx, action, now = Date.now()) {
-  if (!String(action?.type || '').startsWith('campaign/')) return reduce(prev, idx, action, now);
+  if (!String(action?.type || '').startsWith('campaign/')) {
+    const r = reduce(prev, idx, action, now);
+    if (!r.error && r.state?.campaign?.phase === 'play') {
+      const s = structuredClone(r.state);
+      const fx = [...r.fx];
+      postPlayHooks(prev, s, fx, idx, action, now);
+      return { state: s, fx, error: null };
+    }
+    return r;
+  }
   const by = action.by ?? 'gm';
   if (!prev.campaign) return { state: prev, fx: [], error: 'this game isn’t a campaign' };
   if (by !== 'gm' && !PLAYER_SESSION_TYPES.has(action.type)) return { state: prev, fx: [], error: `${action.type} is GM-only` };
@@ -292,18 +496,71 @@ export function reduceCampaign(prev, idx, action, now = Date.now()) {
     }
     case 'campaign/vote': {
       const p = me();
-      if (!p?.crawlerId) return fail('you need a crawler to vote');
-      if (cp.phase !== 'door') return fail('nothing to vote on yet');
-      if (cp.door.result) return fail('the party has already decided');
-      const q = openingOf(idx).door;
-      if (!q?.options?.some((o) => o.id === action.option)) return fail('that isn’t one of the choices');
-      cp.door.votes[p.crawlerId] = action.option;
-      const t = tally(q, cp.door.votes, doorVoters(cp));
-      if (!t.missing.length) {
-        cp.door.result = { at: now, counts: t.counts, votes: { ...cp.door.votes } };
-        emit({ kind: 'session-door', counts: t.counts });
-        log(`At the door: ${Object.entries(t.counts).map(([k, n]) => `${n} ${k}`).join(', ')}`);
+      const cid = p?.crawlerId || Object.entries(s.crawlers || {}).find(([, c]) => c.claimedBy === by)?.[0];
+      if (!cid) return fail('you need a crawler to vote');
+      if (cp.phase === 'door') {
+        if (cp.door.result) return fail('the party has already decided');
+        const q = openingOf(idx).door;
+        if (!q?.options?.some((o) => o.id === action.option)) return fail('that isn’t one of the choices');
+        cp.door.votes[cid] = action.option;
+        const t = tally(q, cp.door.votes, doorVoters(cp));
+        if (!t.missing.length) {
+          cp.door.result = { at: now, counts: t.counts, votes: { ...cp.door.votes } };
+          emit({ kind: 'session-door', counts: t.counts });
+          log(`At the door: ${Object.entries(t.counts).map(([k, n]) => `${n} ${k}`).join(', ')}`);
+        }
+        break;
       }
+      if (cp.phase === 'play' && cp.crossroads && !cp.crossroads.result) {
+        const cr = crossroadsDef(idx, cp.crossroads.id);
+        if (!cr?.options?.some((o) => o.id === action.option)) return fail('that isn’t one of the choices');
+        cp.crossroads.votes[cid] = action.option;
+        const voters = playVoters(s);
+        const decision = decide(cr, cp.crossroads.votes, voters, { rng: s.autopilot?.on ? rng : null });
+        if (decision) {
+          commitCrossroads(s, idx, cr, decision, fx, now);
+          save();
+        }
+        break;
+      }
+      return fail('nothing to vote on yet');
+    }
+    case 'campaign/crossroads-open': {
+      if (cp.phase !== 'play') return fail('the campaign hasn’t entered the floor yet');
+      const cr = crossroadsDef(idx, action.crossroadsId);
+      if (!cr) return fail(`unknown crossroads "${action.crossroadsId}"`);
+      cp.crossroads = { id: cr.id, sceneId: action.sceneId || s.sceneId, beatIndex: Number.isInteger(action.beatIndex) ? action.beatIndex : null, votes: {}, result: null, startedAt: now };
+      emit({ kind: 'crossroads', id: cr.id, title: cr.title || cr.question, question: cr.question });
+      log(`Crossroads: ${cr.title || cr.question}`);
+      break;
+    }
+    case 'campaign/crossroads-decide': {
+      if (!cp.crossroads) return fail('no Crossroads is open');
+      const cr = crossroadsDef(idx, cp.crossroads.id);
+      if (!cr) return fail('Crossroads definition missing');
+      const voters = playVoters(s);
+      const votes = { ...cp.crossroads.votes };
+      if (!Object.keys(votes).length && action.option && cr.options.some((o) => o.id === action.option)) {
+        const decision = { choice: action.option, how: 'ruling', rolls: null, dissent: [], canSplit: false };
+        commitCrossroads(s, idx, cr, decision, fx, now);
+        save();
+        break;
+      }
+      const decision = decide(cr, votes, voters, { close: true, ruling: action.option, rng });
+      if (!decision) return fail('pick an option to decide the Crossroads');
+      commitCrossroads(s, idx, cr, decision, fx, now);
+      save();
+      break;
+    }
+    case 'campaign/unlock-hud':
+      ensurePlayState(s, idx);
+      cp.hudUnlocked = action.on !== false;
+      if (cp.hudUnlocked) stepGame(s, idx, { type: 'announce', title: 'Crawler Interface Unlocked', text: 'Your full Health Bar, Mana, Heal spell, minimap and loot boxes are now online.' }, fx, now);
+      break;
+    case 'campaign/spend-hours': {
+      const h = Number(action.hours);
+      if (!(h > 0)) return fail('hours must be positive');
+      spendCampaignHours(s, idx, h, clean(action.why || 'time passes', 80), fx, now);
       break;
     }
 
@@ -330,7 +587,8 @@ export function reduceCampaign(prev, idx, action, now = Date.now()) {
     case 'campaign/phase': {
       const to = action.type === 'campaign/phase' ? action.phase : PHASES[PHASES.indexOf(cp.phase) + 1];
       if (!PHASES.includes(to)) return fail('no such step');
-      if (to === 'play') return fail('the floor itself isn’t built yet: this is where Session Zero ends for now');
+      const op = openingOf(idx);
+      if (to === 'play' && !(op.firstScene && idx.scenes.has(op.firstScene))) return fail('the floor itself isn’t built yet: this is where Session Zero ends for now');
       const from = cp.phase;
       if (from === 'gather' && PHASES.indexOf(to) > 0) {
         if (!cp.roster.length) return fail('nobody has a crawler yet');
@@ -340,12 +598,27 @@ export function reduceCampaign(prev, idx, action, now = Date.now()) {
         for (const p of waiting) delete cp.players[p.dev];
       }
       cp.phase = to;
-      const op = openingOf(idx);
       if (to === 'announce' && op.announceScene && idx.scenes.has(op.announceScene)) s.sceneId = op.announceScene;
       if (to === 'stairs' && op.stairsScene && idx.scenes.has(op.stairsScene)) s.sceneId = op.stairsScene;
       if (to === 'countdown') cp.countdownUntil = now + (op.countdown ?? 18) * 1000;
       if (to === 'door') cp.door = { votes: {}, result: null };
       if (to === 'gather') { cp.countdownUntil = 0; for (const p of Object.values(cp.players)) p.seen = {}; }
+      if (to === 'play') {
+        ensurePlayState(s, idx);
+        // carry the door vote's flags and time cost into Floor One
+        if (op.door && cp.door?.votes && Object.keys(cp.door.votes).length) {
+          const d = decide(op.door, cp.door.votes, doorVoters(cp), { close: true, rng });
+          const opt = d && (op.door.options || []).find((o) => o.id === d.choice);
+          if (opt) {
+            cp.decisions = [...(cp.decisions || []), record(op.door, d, elapsed(cp.clock))];
+            applyCampaignEffects(s, idx, resolveOption(opt), opt.label, fx, now);
+          }
+        }
+        s.clock = { floor: cp.floor, hoursLeft: cp.clock.left };
+        stepGame(s, idx, { type: 'set-scene', sceneId: op.firstScene }, fx, now);
+        completeQuest(s, idx, 'party-time', fx, now);
+        save();
+      }
       s.tv = { mode: to === 'gather' ? 'lobby' : 'scene' };
       emit({ kind: 'session-phase', phase: to, from });
       log(`Session Zero: ${PHASE_TITLES[to]}`);
@@ -391,6 +664,10 @@ export function sessionMove(state, idx, { now = Date.now(), auto = false, narrat
     if (narrating) return { ...idle, why: 'the voice is reading' };
     return notSeen(cp).length ? { ...idle, why: 'waiting for everyone to tap Continue' } : next('everyone’s seen it');
   }
+  if (cp.phase === 'door' && cp.door?.result && op.firstScene && idx.scenes.has(op.firstScene)) {
+    const settle = (cp.door.result.at || cp.changedAt || 0) + 3000;
+    return settle > now ? { at: settle, acts: [], why: 'stepping through the door' } : next('through the door');
+  }
   return idle;
 }
 
@@ -419,9 +696,47 @@ export function publicCampaign(state, idx, pack) {
       voted: Object.keys(cp.door.votes),
       missing: t.missing,
       result: cp.door.result ? { counts: cp.door.result.counts, votes: cp.door.result.votes } : null,
-      teaser: cp.door.result ? (op.door.teaser || null) : null,
+      teaser: cp.door.result && !op.firstScene ? (op.door.teaser || null) : null,
+      hasPlay: !!(op.firstScene && idx.scenes.has(op.firstScene)),
     };
   })() : null;
+  const activeCr = cp.phase === 'play' && cp.crossroads ? (() => {
+    const cr = crossroadsDef(idx, cp.crossroads.id);
+    if (!cr) return null;
+    const voters = playVoters(state);
+    const t = tally(cr, cp.crossroads.votes, voters);
+    return {
+      id: cr.id,
+      kind: cr.kind || null,
+      title: cr.title || cr.question,
+      question: cr.question,
+      text: cr.text || '',
+      options: (cr.options || []).map((o) => ({
+        id: o.id,
+        label: o.label,
+        hint: o.hint || '',
+        hours: o.cost?.hours || 0,
+        costText: o.cost?.hours ? formatHours(o.cost.hours) : '',
+      })),
+      counts: t.counts,
+      votes: { ...(cp.crossroads.votes || {}) },
+      voted: Object.keys(cp.crossroads.votes || {}),
+      missing: t.missing,
+      leaders: t.leaders,
+      tie: t.tie,
+    };
+  })() : null;
+  const clockView = cp.clock ? {
+    total: cp.clock.total,
+    left: cp.clock.left,
+    elapsed: elapsed(cp.clock),
+    day: dayOf(cp.clock),
+    dayHours: cp.clock.dayHours,
+    text: formatHours(cp.clock.left),
+  } : null;
+  const quests = (c.quests || []).map((q) => ({ id: q.id, title: q.title, hint: q.hint || '', done: !!cp.quests?.[q.id]?.done }));
+  const worldClocks = Object.entries(cp.world?.clocks || {}).filter(([, x]) => x.visible).map(([id, x]) => ({ id, label: x.label, filled: x.filled, segments: x.segments, done: !!x.done }));
+  const factions = Object.keys(cp.world?.factions || {}).map((id) => ({ id, label: (c.factions || []).find((f) => f.id === id)?.label || id, attitude: attitudeOf(cp.world, id) }));
   return {
     phase: cp.phase,
     phases: PHASES.filter((p) => p !== 'play').map((p) => ({ id: p, title: PHASE_TITLES[p] })),
@@ -446,5 +761,14 @@ export function publicCampaign(state, idx, pack) {
     stairs: stairs && reached('stairs') ? { title: stairs.title || '', lines: stairs.readAloud || [], image: stairs.image || '', sceneId: stairs.id } : null,
     door,
     notSeen: SEEN_PHASES.has(cp.phase) ? notSeen(cp) : [],
+    clock: clockView,
+    hudLocked: cp.phase === 'play' && !cp.hudUnlocked,
+    guide: cp.guide ? { id: cp.guide, name: idx.npcs.get(cp.guide)?.name || cp.guide } : null,
+    crossroads: activeCr,
+    lastDecision: cp.lastDecision || null,
+    quests,
+    clocks: worldClocks,
+    factions,
+    flags: Object.keys(cp.world?.flags || {}),
   };
 }
