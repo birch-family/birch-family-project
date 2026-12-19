@@ -239,6 +239,31 @@ export const CUSTOM_KIT_SLOTS = [
   { key: 'weird', label: 'Weird stuff', hint: 'Whatever was in your pockets (the GM may say no)' },
 ];
 
+/** Animal custom kit slots (animals aren't wearing human clothes or carrying pocket stuff). */
+export const ANIMAL_KIT_SLOTS = [
+  { key: 'clothes', label: 'Collar, harness, or markings', hint: 'What you had on (or "Just fur" / "Nothing")' },
+  { key: 'useful', label: 'Something useful', hint: 'A tag, leash, harness pocket, or something you carried' },
+  { key: 'weird', label: 'Weird stuff', hint: 'A squeaky toy, shiny junk, half a treat (the GM may say no)' },
+];
+
+/** Book Table 10 animal sizes. */
+export const ANIMAL_SIZES = [
+  { value: 'Tiny (1)', hint: 'Rat, Scatterer' },
+  { value: 'Small (2)', hint: 'Cat, Raccoon' },
+  { value: 'Petite (3)', hint: 'Dog, Boar' },
+  { value: 'Medium (4)', hint: 'Chimpanzee, Wolf' },
+  { value: 'Large (5)', hint: 'Horse' },
+];
+
+/** Custom kit slots for this crawler (human or animal). */
+export const customKitSlotsFor = (draft) => (kindOf(draft) === 'animal' ? ANIMAL_KIT_SLOTS : CUSTOM_KIT_SLOTS);
+
+/** Starting kits available for this crawler (human or animal). */
+export const kitsFor = (draft, tables) => {
+  const kind = kindOf(draft);
+  return (tables?.kits || []).filter((k) => !k.kinds || k.kinds.includes(kind));
+};
+
 /** Problems per step: { identity: [...], backgrounds: [...], … } (an empty list is a finished step). */
 export function draftProblems(draft, tables, rules) {
   const r = rulesOf(rules);
@@ -265,8 +290,11 @@ export function draftProblems(draft, tables, rules) {
     if ((tables?.personal?.[key] || []).length && !String(draft?.personal?.[key] || '').trim()) out.personal.push(`choose ${label}`);
   }
   if (draft?.kit === 'custom') {
-    for (const s of CUSTOM_KIT_SLOTS) if (!String(draft?.custom?.[s.key] || '').trim()) out.kit.push(`write your ${s.label.toLowerCase()}`);
-  } else if ((tables?.kits || []).length && !tables.kits.some((k) => k.id === draft?.kit)) out.kit.push('choose your starting stuff');
+    for (const s of customKitSlotsFor(draft)) if (!String(draft?.custom?.[s.key] || '').trim()) out.kit.push(`write your ${s.label.toLowerCase()}`);
+  } else {
+    const kits = kitsFor(draft, tables);
+    if (kits.length && !kits.some((k) => k.id === draft?.kit)) out.kit.push('choose your starting stuff');
+  }
   return out;
 }
 
@@ -321,14 +349,14 @@ export function buildCrawler(draft, tables, rules, opts = {}) {
     else skills.push({ name: g.name, rank: g.rank ?? 1, ...(g.stat ? { stat: g.stat } : {}), type: g.type ?? 'Passive', ...(g.notes ? { notes: g.notes } : {}) });
   }
   if (draft.kit === 'custom') {
-    for (const s of CUSTOM_KIT_SLOTS) {
+    for (const s of customKitSlotsFor(draft)) {
       const name = String(draft.custom[s.key]).trim();
       const itemId = `${id}-${s.key}`;
       newItems.push({ id: itemId, name, kind: s.key === 'clothes' ? 'apparel' : 'misc', text: `${s.label}: brought into the dungeon.`, ...(s.key === 'clothes' ? { equippable: true } : {}) });
       addInv(inventory, { itemId, qty: 1, ...(s.key === 'clothes' ? { equipped: true } : {}) });
     }
   } else {
-    const kit = tables?.kits?.find((k) => k.id === draft.kit);
+    const kit = kitsFor(draft, tables).find((k) => k.id === draft.kit);
     for (const it of kit?.items || []) addInv(inventory, it);
   }
 

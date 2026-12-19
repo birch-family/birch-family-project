@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCrawler, draftProblems, draftReady, backgroundSkills, rollStats, statProblems, rankDie, attackFor, combatChoices, combatLabel, combatFormula, rollCrawlerNumber, formatNumber, previewSheet, takenSkills, skillLabel, skillDetail } from '../src/campaign/builder.js';
+import { buildCrawler, draftProblems, draftReady, backgroundSkills, rollStats, statProblems, rankDie, attackFor, combatChoices, combatLabel, combatFormula, kitsFor, customKitSlotsFor, rollCrawlerNumber, formatNumber, previewSheet, takenSkills, skillLabel, skillDetail } from '../src/campaign/builder.js';
 import { createRng } from '../src/campaign/rng.js';
 import { validatePack } from '../src/pack.js';
 import { TABLES, draft } from './campaign-fixture.js';
@@ -206,4 +206,21 @@ test('combatLabel and combatFormula always show the to-hit stat and damage formu
   assert.equal(combatFormula(crossbow), 'DEX to hit · 1d8 · 50 ft');
   assert.equal(combatFormula(bow), 'DEX to hit · 1d6+STR · 100 ft');
   assert.equal(combatFormula(spell), 'INT to hit · 1d2+INT · 100 ft · 1 mana');
+});
+
+test('kitsFor and customKitSlotsFor separate human and animal starting stuff', () => {
+  const tables = {
+    ...TABLES,
+    kits: [
+      { id: 'athlete', name: 'Athlete', kinds: ['human'], items: [{ itemId: 'flashlight', qty: 1 }] },
+      { id: 'house-pet', name: 'House Pet', kinds: ['animal'], items: [{ itemId: 'trail-mix', qty: 1 }] },
+      { id: 'either', name: 'Either', items: [] },
+    ],
+  };
+  assert.deepEqual(kitsFor({ kind: 'human' }, tables).map((k) => k.id), ['athlete', 'either']);
+  assert.deepEqual(kitsFor({ kind: 'animal' }, tables).map((k) => k.id), ['house-pet', 'either']);
+  assert.equal(customKitSlotsFor({ kind: 'human' })[0].label, 'Clothes');
+  assert.match(customKitSlotsFor({ kind: 'animal' })[0].label, /Collar/i);
+  const badAnimal = { ...draft({ kind: 'animal', species: 'Cat', size: 'Small (2)', kit: 'athlete' }), backgrounds: { pup: { option: 'barn', skills: ['Sniffing', 'Hiding'] } } };
+  assert.deepEqual(draftProblems(badAnimal, tables).kit, ['choose your starting stuff']);
 });

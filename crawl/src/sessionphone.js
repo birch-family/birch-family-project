@@ -7,7 +7,7 @@
 import { h, btn, portrait, modText, asset } from './ui.js';
 import { STAT_NAMES, STAT_KEYS } from './pack.js';
 import {
-  STEPS, STEP_TITLES, BUILDER_DEFAULTS, CUSTOM_KIT_SLOTS, combatChoices, combatLabel, combatFormula, attackFor, previewSheet, draftProblems,
+  STEPS, STEP_TITLES, BUILDER_DEFAULTS, ANIMAL_SIZES, customKitSlotsFor, kitsFor, combatChoices, combatLabel, combatFormula, attackFor, previewSheet, draftProblems,
   stagesFor, takenSkills, skillLabel, skillDetail, formatNumber,
 } from './campaign/builder.js';
 
@@ -210,11 +210,12 @@ export function createSessionPhone(env) {
 
   function identityStep(cp) {
     const animalsOk = cp.allowAnimals;
+    const isAnimal = draft.kind === 'animal';
     const rules = { ...BUILDER_DEFAULTS, ...(cp.builder?.rules || {}) };
     const rolled = meP(cp)?.rolls?.number !== undefined;
     return [
       h('p', null, 'Who were you, the night the world ended? Talk it over with the table as you go.'),
-      field('Your crawler’s name', textIn(cp, draft.name, (x) => { draft.name = x; }, { maxlength: '40', placeholder: 'First and last name' })),
+      field('Your crawler’s name', textIn(cp, draft.name, (x) => { draft.name = x; }, { maxlength: '40', placeholder: isAnimal ? 'e.g. Princess Donut, Barnaby' : 'First and last name' })),
       h('div', { class: 'sz-field' }, h('span', null, 'Pronouns'),
         h('div', { class: 'sz-chips' }, PRONOUNS.map((p) => chip(p, draft.pronouns === p, () => set(cp, (d) => { d.pronouns = p; }))),
           chip('other…', !PRONOUNS.includes(draft.pronouns), () => set(cp, (d) => { if (PRONOUNS.includes(d.pronouns)) d.pronouns = ''; }))),
@@ -225,14 +226,18 @@ export function createSessionPhone(env) {
         h('small', { class: 'muted' }, 'Everyone who went down gets a number: roughly how many crawlers entered before you.')),
       h('div', { class: 'sz-field' }, h('span', null, 'You are…'),
         h('div', { class: 'sz-chips' },
-          chip('🧑 Human', draft.kind !== 'animal', () => set(cp, (d) => { d.kind = 'human'; d.backgrounds = {}; })),
-          chip('🐾 An animal', draft.kind === 'animal', () => set(cp, (d) => { d.kind = 'animal'; d.backgrounds = {}; }), { disabled: !animalsOk && draft.kind !== 'animal' })),
-        animalsOk ? null : h('small', { class: 'muted' }, 'Animal crawlers need the GM’s OK (one per party, and they give up AI Favor).')),
-      draft.kind === 'animal' ? [
-        field('What kind of animal?', textIn(cp, draft.species, (x) => { draft.species = x; }, { maxlength: '30', placeholder: 'e.g. Beagle, House cat, Goat' })),
-        field('Size', textIn(cp, draft.size, (x) => { draft.size = x; }, { maxlength: '20', placeholder: 'Ask the GM, e.g. Small (2)' })),
+          chip('🧑 Human', !isAnimal, () => set(cp, (d) => { if (d.kind !== 'human') { d.kind = 'human'; d.backgrounds = {}; d.combat = null; d.kit = null; } })),
+          chip('🐾 An animal', isAnimal, () => set(cp, (d) => { if (d.kind !== 'animal') { d.kind = 'animal'; d.backgrounds = {}; d.combat = null; d.kit = null; } }), { disabled: !animalsOk && !isAnimal })),
+        isAnimal
+          ? h('small', { class: 'muted' }, 'You were always an Earth animal (a pet or tame animal) who went down the stairs and got enhanced to talk. You start with 0 AI Favor.')
+          : animalsOk ? null : h('small', { class: 'muted' }, 'Animal crawlers need the GM’s OK (one per party, and they give up AI Favor).')),
+      isAnimal ? [
+        field('What kind of animal?', textIn(cp, draft.species, (x) => { draft.species = x; }, { maxlength: '30', placeholder: 'e.g. Persian cat, Beagle, Goat' })),
+        h('div', { class: 'sz-field' }, h('span', null, 'Size'),
+          h('div', { class: 'sz-chips' }, ANIMAL_SIZES.map((s) => chip(`${s.value} · ${s.hint}`, draft.size === s.value, () => set(cp, (d) => { d.size = s.value; })))),
+          textIn(cp, draft.size, (x) => { draft.size = x; }, { maxlength: '20', placeholder: 'Or type a size, e.g. Small (2)', 'aria-label': 'Animal size' })),
       ] : null,
-      field('Describe your crawler', textIn(cp, draft.blurb, (x) => { draft.blurb = x; }, { rows: '3', maxlength: '280', placeholder: 'What do people notice first? What were you wearing, carrying, worrying about?' })),
+      field('Describe your crawler', textIn(cp, draft.blurb, (x) => { draft.blurb = x; }, { rows: '3', maxlength: '280', placeholder: isAnimal ? 'Breed, markings, collar, attitude — what do people notice first?' : 'What do people notice first? What were you wearing, carrying, worrying about?' })),
     ];
   }
 
@@ -340,7 +345,8 @@ export function createSessionPhone(env) {
       ['weapon', 'style', 'spell'].map((kind) => {
         const list = choices.filter((c) => c.kind === kind);
         if (!list.length) return null;
-        return h('section', null, h('h3', { class: 'display' }, KIND_LABEL[kind]),
+        const head = kind === 'weapon' && draft.kind === 'animal' ? '🐾 Natural attacks' : KIND_LABEL[kind];
+        return h('section', null, h('h3', { class: 'display' }, head),
           list.map((c) => btn([
             h('span', null, h('b', null, combatLabel(c)), c.blurb ? h('div', { class: 'muted small' }, c.blurb) : null, c.effect ? h('div', { class: 'small' }, `${c.effect.name}: ${c.effect.notes || ''}`) : null, !c.ok ? h('div', { class: 'small warn' }, c.why) : null),
             h('span', { class: 'small sz-nums' }, line(c)),
@@ -352,41 +358,66 @@ export function createSessionPhone(env) {
 
   function personalStep(cp) {
     const t = cp.builder?.tables || {};
+    const isAnimal = draft.kind === 'animal';
+    const ANIMAL_PH = {
+      trauma: 'e.g. Realizing I was owned like property, or left at the shelter',
+      looseEnd: 'e.g. Wonder if my human really loved me, or the squirrel that got away',
+      regret: 'e.g. Robbed of a blue ribbon, or chewed up the wrong shoe',
+    };
     return [
-      h('p', null, 'Three things you carried down the stairs. Choose, or roll on the TV.'),
+      h('p', null, 'Three things you carried down the stairs. Choose, roll on the TV, or write your own.'),
+      isAnimal ? h('p', { class: 'muted small' }, 'The book’s tables are written for humans—pick one if it fits your animal, or choose “Write my own…” below.') : null,
       PERSONAL.map(({ key, label, hint }) => {
         const list = t.personal?.[key] || [];
         if (!list.length) return null;
         const rolled = !!draft.personal.rolled?.[key];
+        const cur = draft.personal[key] || '';
+        const customOn = !rolled && (ui.customPersonal?.[key] || (cur && !list.includes(cur)));
         return h('section', { class: 'card' },
-          h('div', { class: 'row' }, h('h3', { class: 'display' }, label), h('span', { class: 'spacer' }), rolled ? h('span', { class: 'muted small' }, '🎲 rolled') : dieBtn(`Roll 1d${list.length}`, () => roll(`personal:${key}`))),
+          h('div', { class: 'row' }, h('h3', { class: 'display' }, label), h('span', { class: 'spacer' }), rolled ? h('span', { class: 'muted small' }, '🎲 rolled') : dieBtn(`Roll 1d${list.length}`, () => { if (ui.customPersonal) ui.customPersonal[key] = false; roll(`personal:${key}`); })),
           h('p', { class: 'muted small' }, hint),
-          h('select', { 'aria-label': label, disabled: rolled, onchange: (e) => set(cp, (d) => { d.personal[key] = e.target.value; }) },
+          h('select', { 'aria-label': label, disabled: rolled, onchange: (e) => {
+            if (e.target.value === '__custom__') {
+              ui.customPersonal = { ...(ui.customPersonal || {}), [key]: true };
+              set(cp, (d) => { if (list.includes(d.personal[key])) d.personal[key] = ''; });
+            } else {
+              if (ui.customPersonal) ui.customPersonal[key] = false;
+              set(cp, (d) => { d.personal[key] = e.target.value; });
+            }
+          } },
             h('option', { value: '' }, 'Choose…'),
-            list.map((x, i) => h('option', { value: x, selected: draft.personal[key] === x }, `${i + 1}. ${x}`))),
+            list.map((x, i) => h('option', { value: x, selected: !customOn && cur === x }, `${i + 1}. ${x}`)),
+            h('option', { value: '__custom__', selected: customOn }, '✏️ Write my own…')),
+          customOn ? textIn(cp, cur, (x) => { draft.personal[key] = x; }, { maxlength: '160', placeholder: isAnimal ? ANIMAL_PH[key] : `Write your own ${label.toLowerCase()}…`, 'aria-label': `Custom ${label}` }) : null,
           h('label', { class: 'sz-check' }, h('input', { type: 'checkbox', checked: !!draft.personal.secret?.[key], onchange: (e) => set(cp, (d) => { d.personal.secret = { ...(d.personal.secret || {}), [key]: e.target.checked }; }) }), h('span', { class: 'small' }, 'Keep this to myself (the GM still knows)')));
       }),
     ];
   }
 
   function storyStep(cp) {
+    const isAnimal = draft.kind === 'animal';
     return [
       h('p', null, 'Say these out loud at the table, then jot down your answers. They help the GM weave you in.'),
-      field('Why were you outside when it happened?', textIn(cp, draft.story.outside, (x) => { draft.story.outside = x; }, { rows: '3', maxlength: '280', placeholder: 'Taking out the trash? Walking the dog? Something you shouldn’t have been doing?' })),
-      field('How do you know the others?', textIn(cp, draft.story.party, (x) => { draft.story.party = x; }, { rows: '3', maxlength: '280', placeholder: 'Neighbors, coworkers, family, strangers on the same street…' })),
+      field('Why were you outside when it happened?', textIn(cp, draft.story.outside, (x) => { draft.story.outside = x; }, { rows: '3', maxlength: '280', placeholder: isAnimal ? 'Chasing something? Let out at 2 AM? Carried outside by your human?' : 'Taking out the trash? Walking the dog? Something you shouldn’t have been doing?' })),
+      field('How do you know the others?', textIn(cp, draft.story.party, (x) => { draft.story.party = x; }, { rows: '3', maxlength: '280', placeholder: isAnimal ? 'Who was your human? Which crawler gave you the Enhanced Pet Biscuit?' : 'Neighbors, coworkers, family, strangers on the same street…' })),
       h('p', { class: 'muted small' }, 'Both are optional.'),
     ];
   }
 
   function kitStep(cp) {
     const t = cp.builder?.tables || {};
+    const isAnimal = draft.kind === 'animal';
+    const slots = customKitSlotsFor(draft);
+    const kits = kitsFor(draft, t);
     const choice = (draft.combat && combatChoices(draft, t).find((c) => c.id === draft.combat.id)) || null;
     return [
-      h('p', null, 'What you had on you. Your weapon comes with your fighting choice; this is the rest.'),
+      h('p', null, isAnimal
+        ? 'What you had on you when you went down the stairs (a collar, harness, favorite toy, or nothing fancy).'
+        : 'What you had on you. Your weapon comes with your fighting choice; this is the rest.'),
       choice?.items?.length ? h('p', { class: 'muted small' }, `From ${choice.name}: ${choice.items.map((i) => `${i.qty > 1 ? `${i.qty}× ` : ''}${i.itemId.replace(/-/g, ' ')}`).join(', ')}.`) : null,
-      (t.kits || []).map((k) => btn([h('b', null, k.name), k.blurb ? h('div', { class: 'muted small' }, k.blurb) : null], () => set(cp, (d) => { d.kit = k.id; }), { class: `sz-option${draft.kit === k.id ? ' on' : ''}`, 'aria-pressed': String(draft.kit === k.id) })),
-      btn([h('b', null, '✏️ Make your own'), h('div', { class: 'muted small' }, 'Clothes, one useful thing, and something weird. The GM can say no.')], () => set(cp, (d) => { d.kit = 'custom'; }), { class: `sz-option${draft.kit === 'custom' ? ' on' : ''}`, 'aria-pressed': String(draft.kit === 'custom') }),
-      draft.kit === 'custom' ? h('div', { class: 'card' }, CUSTOM_KIT_SLOTS.map((s) => field(s.label, textIn(cp, draft.custom[s.key], (x) => { draft.custom[s.key] = x; }, { maxlength: '60', placeholder: s.hint })))) : null,
+      kits.map((k) => btn([h('b', null, k.name), k.blurb ? h('div', { class: 'muted small' }, k.blurb) : null], () => set(cp, (d) => { d.kit = k.id; }), { class: `sz-option${draft.kit === k.id ? ' on' : ''}`, 'aria-pressed': String(draft.kit === k.id) })),
+      btn([h('b', null, '✏️ Make your own'), h('div', { class: 'muted small' }, isAnimal ? 'Collar/harness (or nothing), one useful thing, and something weird. The GM can say no.' : 'Clothes, one useful thing, and something weird. The GM can say no.')], () => set(cp, (d) => { d.kit = 'custom'; }), { class: `sz-option${draft.kit === 'custom' ? ' on' : ''}`, 'aria-pressed': String(draft.kit === 'custom') }),
+      draft.kit === 'custom' ? h('div', { class: 'card' }, slots.map((s) => field(s.label, textIn(cp, draft.custom[s.key], (x) => { draft.custom[s.key] = x; }, { maxlength: '60', placeholder: s.hint })))) : null,
     ];
   }
 
@@ -394,7 +425,7 @@ export function createSessionPhone(env) {
   function sheetPeek(cp, full = false) {
     const t = cp.builder?.tables || {};
     const pv = previewSheet(draft, t, cp.builder?.rules);
-    const kit = draft.kit === 'custom' ? CUSTOM_KIT_SLOTS.map((s) => draft.custom[s.key]).filter(Boolean).join(', ') : t.kits?.find((k) => k.id === draft.kit)?.name;
+    const kit = draft.kit === 'custom' ? customKitSlotsFor(draft).map((s) => draft.custom[s.key]).filter(Boolean).join(', ') : kitsFor(draft, t).find((k) => k.id === draft.kit)?.name;
     const body = [
       h('div', { class: 'row' }, h('b', null, pv.name || 'No name yet'), h('span', { class: 'muted small' }, [pv.kind === 'animal' ? pv.species || 'Animal' : 'Human', draft.pronouns, pv.crawlerNumber ? `#${pv.crawlerNumber}` : ''].filter(Boolean).join(' · '))),
       pv.stats ? h('div', { class: 'sz-statline' }, pv.stats.map((s) => h('span', null, h('small', null, s.key.toUpperCase()), h('b', null, String(s.score)), h('small', null, modText(s.mod))))) : null,
