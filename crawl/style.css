@@ -1167,6 +1167,9 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .sz-combat { justify-content: space-between; }
 .sz-nums { text-align: right; flex: none; max-width: 42%; font-weight: 700; }
 .sz-skillpick { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.sz-skill { justify-content: space-between; align-items: center; }
+.sz-skill .mark { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--line); font-weight: 800; color: transparent; }
+.sz-skill.on .mark { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
 .sz-stats { display: grid; gap: 8px; }
 .sz-stat { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 10px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); }
 .sz-vals { display: flex; gap: 4px; }

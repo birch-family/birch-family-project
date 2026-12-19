@@ -15,9 +15,10 @@
 // it, record cuts each batch after each line's last word and keeps only clips that say their line;
 // without it, record cuts at the pauses and checks only each clip's length.
 //
-// Options: --content <folder> (default ../rpg-gamemaster). The API key comes from GEMINI_API_KEY or
-// ~/.config/gemini-api/api-key.txt and is never written anywhere. Clips hold the adventure's words,
-// so this refuses to write inside this public repo.
+// Options: --content <folder> (default ../rpg-gamemaster), --pack <file> (default pack.json, e.g.
+// floor-one.json). The API key comes from GEMINI_API_KEY or ~/.config/gemini-api/api-key.txt and
+// is never written anywhere. Clips hold the adventure's words, so this refuses to write inside this
+// public repo.
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, mkdtempSync, rmSync, unlinkSync, statSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -48,8 +49,9 @@ let ears = null; // can we listen (crawl/tools/hear.py)? null until tried
 const MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
 const PAUSE = ' <long pause> <long pause> ';
 
-const packFile = join(CONTENT, 'pack.json');
-if (!existsSync(packFile)) { console.error(`No pack.json in ${CONTENT}. Use --content <folder>.`); process.exit(1); }
+const packName = arg('pack', 'pack.json');
+const packFile = join(CONTENT, packName);
+if (!existsSync(packFile)) { console.error(`No ${packName} in ${CONTENT}. Use --content <folder> / --pack <file>.`); process.exit(1); }
 const pack = JSON.parse(readFileSync(packFile, 'utf8'));
 const audioDir = join(CONTENT, 'audio');
 const have = new Set(existsSync(audioDir) ? readdirSync(audioDir).map((f) => f.replace(/\.[^.]+$/, '')) : []);

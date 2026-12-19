@@ -148,6 +148,24 @@ export function takenSkills(draft, tables, exceptStage = null) {
   return out;
 }
 
+/** Display label for a skill with its governing stat: "Streetwise (CHA)", or "Catcher (Passive)". */
+export function skillLabel(skill, tables) {
+  if (!skill?.name) return '';
+  const info = tables?.skills?.[skill.name] || {};
+  const stat = skill.stat ?? info.stat ?? null;
+  const tag = stat ? String(stat).toUpperCase() : info.type || 'Passive';
+  return `${skill.name} (${tag})`;
+}
+
+/** Short context line for a skill during character creation: opposed check type + rules note. */
+export function skillDetail(skill, tables) {
+  const info = tables?.skills?.[skill?.name] || {};
+  const parts = [];
+  if (info.type && info.type !== 'Passive' && info.type !== 'Unopposed') parts.push(info.type);
+  if (info.notes) parts.push(info.notes);
+  return parts.join(' · ');
+}
+
 /**
  * Combat choices this crawler can take: weapons, hand-to-hand styles, and starting spells
  * (ok: false with a reason when the stat isn't there).
@@ -172,6 +190,23 @@ const modOf = (values, key, r) => (key ? statModFor(values?.[key] ?? 0, r.statMo
 const hitStatOf = (def) => def.hit ?? def.stat ?? (def.range && def.range > 10 ? 'dex' : 'str');
 /** Its damage stat: `dmg` (null for none), else the to-hit stat when the old single `stat` is used, else STR. */
 const dmgStatOf = (def) => ('dmg' in def ? def.dmg : def.stat ?? 'str');
+
+/** Display label for a combat choice with its to-hit stat: "Crossbow (DEX)", "Longsword (STR)". */
+export function combatLabel(def) {
+  if (!def?.name) return '';
+  const hit = hitStatOf(def);
+  return hit ? `${def.name} (${String(hit).toUpperCase()})` : def.name;
+}
+
+/** Formula summary for a combat choice before stats are set: "DEX to hit · 1d8 · 50 ft". */
+export function combatFormula(def) {
+  if (!def) return '';
+  const hit = hitStatOf(def);
+  const dmg = dmgStatOf(def);
+  const base = def.die || '1d4';
+  const dmgText = dmg ? `${base}+${String(dmg).toUpperCase()}` : base;
+  return `${String(hit).toUpperCase()} to hit · ${dmgText}${def.range ? ` · ${def.range} ft` : ''}${def.mana ? ` · ${def.mana} mana` : ''}`;
+}
 
 /** One attack line on the sheet: to-hit = rank + the to-hit stat's mod; damage = base dice + the damage stat's mod. */
 export function attackFor(def, rank, values, rules) {
@@ -204,6 +239,31 @@ export const CUSTOM_KIT_SLOTS = [
   { key: 'weird', label: 'Weird stuff', hint: 'Whatever was in your pockets (the GM may say no)' },
 ];
 
+/** Animal custom kit slots (animals aren't wearing human clothes or carrying pocket stuff). */
+export const ANIMAL_KIT_SLOTS = [
+  { key: 'clothes', label: 'Collar, harness, or markings', hint: 'What you had on (or "Just fur" / "Nothing")' },
+  { key: 'useful', label: 'Something useful', hint: 'A tag, leash, harness pocket, or something you carried' },
+  { key: 'weird', label: 'Weird stuff', hint: 'A squeaky toy, shiny junk, half a treat (the GM may say no)' },
+];
+
+/** Book Table 10 animal sizes. */
+export const ANIMAL_SIZES = [
+  { value: 'Tiny (1)', hint: 'Rat, Scatterer' },
+  { value: 'Small (2)', hint: 'Cat, Raccoon' },
+  { value: 'Petite (3)', hint: 'Dog, Boar' },
+  { value: 'Medium (4)', hint: 'Chimpanzee, Wolf' },
+  { value: 'Large (5)', hint: 'Horse' },
+];
+
+/** Custom kit slots for this crawler (human or animal). */
+export const customKitSlotsFor = (draft) => (kindOf(draft) === 'animal' ? ANIMAL_KIT_SLOTS : CUSTOM_KIT_SLOTS);
+
+/** Starting kits available for this crawler (human or animal). */
+export const kitsFor = (draft, tables) => {
+  const kind = kindOf(draft);
+  return (tables?.kits || []).filter((k) => !k.kinds || k.kinds.includes(kind));
+};
+
 /** Problems per step: { identity: [...], backgrounds: [...], … } (an empty list is a finished step). */
 export function draftProblems(draft, tables, rules) {
   const r = rulesOf(rules);
@@ -230,8 +290,11 @@ export function draftProblems(draft, tables, rules) {
     if ((tables?.personal?.[key] || []).length && !String(draft?.personal?.[key] || '').trim()) out.personal.push(`choose ${label}`);
   }
   if (draft?.kit === 'custom') {
-    for (const s of CUSTOM_KIT_SLOTS) if (!String(draft?.custom?.[s.key] || '').trim()) out.kit.push(`write your ${s.label.toLowerCase()}`);
-  } else if ((tables?.kits || []).length && !tables.kits.some((k) => k.id === draft?.kit)) out.kit.push('choose your starting stuff');
+    for (const s of customKitSlotsFor(draft)) if (!String(draft?.custom?.[s.key] || '').trim()) out.kit.push(`write your ${s.label.toLowerCase()}`);
+  } else {
+    const kits = kitsFor(draft, tables);
+    if (kits.length && !kits.some((k) => k.id === draft?.kit)) out.kit.push('choose your starting stuff');
+  }
   return out;
 }
 
@@ -286,14 +349,14 @@ export function buildCrawler(draft, tables, rules, opts = {}) {
     else skills.push({ name: g.name, rank: g.rank ?? 1, ...(g.stat ? { stat: g.stat } : {}), type: g.type ?? 'Passive', ...(g.notes ? { notes: g.notes } : {}) });
   }
   if (draft.kit === 'custom') {
-    for (const s of CUSTOM_KIT_SLOTS) {
+    for (const s of customKitSlotsFor(draft)) {
       const name = String(draft.custom[s.key]).trim();
       const itemId = `${id}-${s.key}`;
       newItems.push({ id: itemId, name, kind: s.key === 'clothes' ? 'apparel' : 'misc', text: `${s.label}: brought into the dungeon.`, ...(s.key === 'clothes' ? { equippable: true } : {}) });
       addInv(inventory, { itemId, qty: 1, ...(s.key === 'clothes' ? { equipped: true } : {}) });
     }
   } else {
-    const kit = tables?.kits?.find((k) => k.id === draft.kit);
+    const kit = kitsFor(draft, tables).find((k) => k.id === draft.kit);
     for (const it of kit?.items || []) addInv(inventory, it);
   }
 
