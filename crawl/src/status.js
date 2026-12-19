@@ -66,6 +66,8 @@ export function roomStatus(view) {
   const r = view.rest;
   if (r?.resting) return { icon: '😴', text: `Resting: hour ${Math.min(r.resting.done + 1, r.resting.hours)} of ${r.resting.hours}`, hot: false };
   if (r?.vote) return { icon: '😴', text: r.vote.status === 'gm' ? 'Everyone wants to rest. The GM is deciding…' : `Rest vote: ${r.vote.votes.filter((v) => !v.yes).map((v) => v.name).join(', ') || 'nobody'} still to vote`, hot: true };
+  const cr = view.campaign?.crossroads;
+  if (cr) return { icon: '🧭', text: cr.missing?.length ? `Crossroads: ${names(cr.missing.map((cid) => nameOf(view, cid)))} still deciding` : cr.tie ? 'Crossroads tied: over to the GM' : 'Crossroads settled…', hot: true };
   const rolls = view.rolls || [];
   if (rolls.length) return { icon: '🎲', text: `Waiting on ${names([...new Set(rolls.map((x) => nameOf(view, x.crawlerId)))])} to roll`, hot: true };
   if (p && !p.continued) {
@@ -110,6 +112,13 @@ export function myStatus(view, c) {
   if (c.away) return { icon: '💤', text: 'You’ve stepped away. Tap “I’m back” when you are.', hot: true, tab: 'turn' };
   if (c.down) return { icon: '☠️', text: c.dying ? `You’re dying: ${c.dying} round${c.dying === 1 ? '' : 's'} for a friend to heal you` : 'You’re down. Talk to the GM.', hot: true, tab: 'turn' };
   if ((view.rolls || []).some((x) => x.crawlerId === c.id)) return { icon: '🎲', text: 'Roll! Your dice are waiting.', hot: true, tab: 'turn' };
+  const cr = view.campaign?.crossroads;
+  if (cr) {
+    const myVote = cr.votes?.[c.id];
+    return myVote
+      ? { icon: '🧭', text: cr.missing?.length ? `You voted · waiting on ${names(cr.missing.map((cid) => nameOf(view, cid)))}` : 'Crossroads tied · waiting on the GM', hot: false, tab: 'turn' }
+      : { icon: '🧭', text: `Crossroads: ${cr.question}`, hot: true, tab: 'turn' };
+  }
   if (r?.vote && r.vote.status === 'voting' && r.vote.votes.some((v) => v.id === c.id && !v.yes)) return { icon: '😴', text: 'Vote: does the party rest?', hot: true, tab: 'turn' };
   if (r?.resting) return { icon: '😴', text: 'Resting…', hot: false, tab: 'turn' };
   if (enc?.phase === 'react' && enc.attacks.some((a) => a.targetId === `c:${c.id}` && (a.status === 'declared' || a.retry))) return { icon: '🛡️', text: 'You’re being attacked! Evade or take it.', hot: true, tab: 'turn' };

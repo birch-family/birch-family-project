@@ -183,3 +183,12 @@ export function momentSpeed(f, pace = DEFAULT_PACE) {
   return f?.kind === 'roll' && !f.byPlayer ? Math.max(sp, OTHERS_SPEED) : sp;
 }
 const OTHERS_SPEED = 1.6;
+
+const BABOON_RE = /\b(baboon|kong|ape|chimp|gorilla|monkey)s?\b/i;
+
+/** Which sound plays when someone goes down: primate shriek + gory splat + fanfare for baboons/apes,
+ *  gory splat + fanfare for other monsters, and the ominous drop for a downed crawler. */
+export function downSound(f) {
+  if (!f?.monster) return 'down';
+  return BABOON_RE.test(String(f.name || '')) ? 'baboon-kill' : 'monster-kill';
+}

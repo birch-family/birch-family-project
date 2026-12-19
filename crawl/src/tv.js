@@ -290,6 +290,7 @@ const render = scheduler(() => {
   if (mode === 'session') { lastQr = ''; sessionTv.render(view); return; }
   sessionTv.reset();
   if (mode === 'lobby') renderLobby();
+  else if (view.campaign?.crossroads) renderCrossroads(view.campaign.crossroads);
   else { fill(midEl); lastQr = ''; }
 
   const enc = pv.encounter;
@@ -307,7 +308,7 @@ const render = scheduler(() => {
     })) : null,
     // anything else swinging this round (a crawler turned, a trap)
     ...enc.attacks.filter((x) => !enc.monsters.some((m) => m.id === x.attackerId)).map((a) => h('div', { class: `atk ${a.status}` }, h('span', null, `${a.attacker} → ${a.target}`), h('small', null, ATTACK_STATUS[a.status] ?? ''))),
-  ] : null);
+  ] : campaignRail());
 
   cards.clear();
   fill(partyEl, pv.crawlers.filter((c) => !c.absent).map((c) => {
@@ -480,8 +481,56 @@ function renderClock() {
   if (!c || c.hoursLeft === null || c.hoursLeft === undefined || view.timer?.race) { clockEl.hidden = true; return; }
   clockEl.hidden = false;
   const day = c.dayHours || 24;
-  const d = Math.floor(c.hoursLeft / day);
-  fill(clockEl, h('small', null, `Floor ${c.floor} collapses in`), `${d ? `${d}d ` : ''}${c.hoursLeft % day}h`);
+  const totalMins = Math.max(0, Math.round(c.hoursLeft * 60));
+  const d = Math.floor(totalMins / (day * 60));
+  const rem = totalMins - d * day * 60;
+  const hrs = Math.floor(rem / 60);
+  const mins = rem % 60;
+  fill(clockEl, h('small', null, `Floor ${c.floor} collapses in`), `${d ? `${d}d ` : ''}${hrs}h${mins ? ` ${mins}m` : ''}`);
+}
+
+function renderCrossroads(cr) {
+  lastQr = '';
+  const byOpt = new Map(cr.options.map((o) => [o.id, []]));
+  for (const [cid, oid] of Object.entries(cr.votes || {})) {
+    const nm = view.crawlers.find((c) => c.id === cid)?.name;
+    if (nm && byOpt.has(oid)) byOpt.get(oid).push(nm);
+  }
+  const top = Math.max(0, ...Object.values(cr.counts || {}));
+  fill(midEl, h('div', { class: 'sz-tv sz-tv-door tv-crossroads' },
+    cr.kind ? h('div', { class: 'kicker' }, `🧭 CROSSROADS · ${String(cr.kind).toUpperCase()}`) : null,
+    h('h1', { class: 'sz-tv-question' }, cr.question),
+    cr.text ? h('p', { class: 'sz-tv-blurb' }, cr.text) : null,
+    h('div', { class: 'sz-tv-votes' },
+      cr.options.map((o) => {
+        const n = cr.counts[o.id] || 0;
+        const who = byOpt.get(o.id) || [];
+        return h('div', { class: `sz-tv-option${top && n === top ? ' lead' : ''}` },
+          h('b', null, o.label),
+          o.costText ? h('span', { class: 'pill cr-cost' }, `⏱ ${o.costText}`) : null,
+          o.hint ? h('small', null, o.hint) : null,
+          who.length ? h('div', { class: 'who' }, who.map((w) => h('span', { class: 'pill ok' }, w))) : null);
+      }),
+      h('p', { class: 'sz-tv-count' }, cr.missing.length ? `Vote on your phone · waiting for ${cr.missing.length}` : cr.tie ? 'Tied vote · GM decides!' : 'All votes in!'))));
+}
+
+function campaignRail() {
+  const cp = view?.campaign;
+  if (!cp || cp.phase !== 'play') return null;
+  const bits = [];
+  if (cp.guide) bits.push(h('div', { class: 'tv-rail-item' }, h('small', null, 'Game Guide'), h('b', null, `🎓 ${cp.guide.name}`)));
+  if (cp.quests?.length) {
+    const done = cp.quests.filter((q) => q.done).length;
+    bits.push(h('div', { class: 'tv-rail-item' },
+      h('small', null, `Tutorial Quests (${done}/${cp.quests.length})`),
+      h('ul', { class: 'tv-rail-list' }, cp.quests.map((q) => h('li', { class: q.done ? 'done' : '' }, `${q.done ? '✓' : '○'} ${q.title}`)))));
+  }
+  if (cp.clocks?.length) {
+    bits.push(h('div', { class: 'tv-rail-item' },
+      h('small', null, 'Floor Clocks'),
+      h('ul', { class: 'tv-rail-list' }, cp.clocks.map((c) => h('li', null, `${c.label} (${c.filled}/${c.segments})`)))));
+  }
+  return bits.length ? h('div', { class: 'tv-campaign-rail' }, bits) : null;
 }
 
 function renderLobby() {

@@ -160,6 +160,54 @@
    }
   }
  ],
+ "monsters": [
+  {
+   "id": "mop-slime",
+   "name": "Mop Slime",
+   "level": 1,
+   "portrait": "img/pigeon.svg",
+   "blurb": "A bucket of floor wax that grew teeth.",
+   "health": {
+    "max": 8,
+    "boxes": 4
+   },
+   "evade": 3,
+   "armor": 0,
+   "move": 20,
+   "size": "Small (3)",
+   "attacks": [
+    {
+     "name": "Soggy slap",
+     "range": 5,
+     "difficulty": 9,
+     "damage": "1d4",
+     "effects": "Leaves a slippery puddle."
+    }
+   ],
+   "tactics": "Slides at the nearest dry shoes."
+  }
+ ],
+ "npcs": [
+  {
+   "id": "bernie",
+   "name": "Bernie the Guide",
+   "role": "Breakroom guide",
+   "portrait": "img/gary.svg",
+   "voice": "Tired night-shift supervisor.",
+   "lines": [
+    "Clock is at 150 hours. Grab a smoothie and let me turn your HUD on.",
+    "Two wings ahead: the Laundry Loop or the Loading Dock. Pick your poison."
+   ]
+  }
+ ],
+ "achievements": [
+  {
+   "id": "demo-breakroom",
+   "title": "Coffee Break",
+   "text": "You found the breakroom before anything ate your shoes.",
+   "reward": "Bronze Weapon Box"
+  }
+ ],
  "lootBoxes": [
   {
    "id": "bronze-weapon-box",
@@ -209,6 +257,129 @@
     "Ask each player what their crawler does on the way down: one sentence each.",
     "Then ask the question, and let them decide together."
    ]
+  },
+  {
+   "id": "basement-hall",
+   "title": "The Service Hallway",
+   "subtitle": "Fluorescent tubes flicker over wet tile.",
+   "image": "img/scene-food-court.svg",
+   "map": "img/map-food-court.svg",
+   "readAloud": [
+    "Beyond the door is a long cinder-block corridor smelling of floor wax. Ahead, something wet sloshes out of a janitor's closet.",
+    "Down a side passage, a warm yellow sign reads BREAKROOM."
+   ],
+   "gmNotes": [
+    "Demo Night 1 scene: lets you test Crossroads, the 150-hour clock, combat, and moving to the saferoom."
+   ],
+   "encounters": [
+    {
+     "id": "slime-ambush",
+     "label": "Mop Slime Ambush",
+     "monsters": [
+      {
+       "monsterId": "mop-slime",
+       "count": 2
+      }
+     ]
+    }
+   ],
+   "grid": {
+    "type": "hex",
+    "cols": 16,
+    "width": 1600,
+    "height": 900,
+    "party": [
+     [1, 7],
+     [2, 7],
+     [1, 8],
+     [2, 8]
+    ],
+    "foes": [
+     [7, 2],
+     [8, 2]
+    ]
+   },
+   "beats": [
+    {
+     "text": "Read the hallway aloud.",
+     "do": {
+      "narrate": true
+     }
+    },
+    {
+     "text": "Ask the party how they handle the hallway.",
+     "do": {
+      "crossroads": "hall-choice"
+     }
+    },
+    {
+     "text": "Fight the mop slimes.",
+     "do": {
+      "fight": "slime-ambush"
+     }
+    }
+   ],
+   "next": "breakroom"
+  },
+  {
+   "id": "breakroom",
+   "title": "The Breakroom (Saferoom)",
+   "subtitle": "Warm coffee, working HUD, safe for now.",
+   "image": "img/scene-mall.svg",
+   "map": "img/map-food-court.svg",
+   "readAloud": [
+    "A golden glow seals the doorway behind you. Your HUD flickers to life, showing numbers and a 150-hour countdown.",
+    "Behind a chipped counter sits Bernie with a thermos and a stack of clipboards."
+   ],
+   "gmNotes": [
+    "Demo saferoom: HUD unlocks automatically on entry and completes the Find the Breakroom quest."
+   ],
+   "npcs": [
+    "bernie"
+   ],
+   "grid": {
+    "type": "hex",
+    "cols": 16,
+    "width": 1600,
+    "height": 900,
+    "party": [
+     [2, 7],
+     [3, 7],
+     [2, 8],
+     [3, 8]
+    ],
+    "foes": [],
+    "npcs": {
+     "bernie": [10, 4]
+    }
+   },
+   "beats": [
+    {
+     "text": "Read the breakroom aloud.",
+     "do": {
+      "narrate": true
+     }
+    },
+    {
+     "text": "Introduce Bernie.",
+     "do": {
+      "npc": "bernie"
+     }
+    },
+    {
+     "text": "Hand out the Bronze Weapon Box.",
+     "do": {
+      "loot": "bronze-weapon-box"
+     }
+    },
+    {
+     "text": "Vote on which wing to explore next.",
+     "do": {
+      "crossroads": "next-wing"
+     }
+    }
+   ],
+   "next": null
   }
  ],
  "campaign": {
@@ -1990,10 +2161,107 @@
     }
    ]
   },
+  "hudLock": true,
+  "guildScene": "breakroom",
+  "quests": [
+   {
+    "id": "party-time",
+    "title": "Party Time",
+    "text": "Step through the first door together.",
+    "reward": "Bronze box"
+   },
+   {
+    "id": "use-weapon",
+    "title": "Swing Something",
+    "text": "Attack a monster in the hallway.",
+    "reward": "XP"
+   },
+   {
+    "id": "kill-mob",
+    "title": "Clean Up",
+    "text": "Defeat a mop slime.",
+    "reward": "XP"
+   },
+   {
+    "id": "find-guild",
+    "title": "Find the Breakroom",
+    "text": "Reach the saferoom to bring your HUD online.",
+    "reward": "HUD unlocked"
+   }
+  ],
+  "crossroads": [
+   {
+    "id": "hall-choice",
+    "kind": "risk",
+    "question": "Something sloshes ahead. What do you do?",
+    "text": "Two mop slimes block the hall while a side door glows gold.",
+    "options": [
+     {
+      "id": "fight",
+      "label": "Clear the hallway",
+      "hint": "Fight the mop slimes head-on.",
+      "cost": 0.25,
+      "effects": [
+       {
+        "flag": "demo.cleared-hall"
+       },
+       {
+        "fight": "slime-ambush"
+       }
+      ]
+     },
+     {
+      "id": "dash",
+      "label": "Duck into the Breakroom",
+      "hint": "Slip past them straight into the saferoom.",
+      "cost": 0.25,
+      "effects": [
+       {
+        "flag": "demo.dashed-guild"
+       },
+       {
+        "scene": "breakroom"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "next-wing",
+    "kind": "route",
+    "question": "Where to next?",
+    "text": "Bernie taps two hallways on his clipboard.",
+    "options": [
+     {
+      "id": "laundry",
+      "label": "Laundry Loop",
+      "hint": "Steamy, noisy, lots of loot.",
+      "cost": 0.5,
+      "effects": [
+       {
+        "flag": "demo.route-laundry"
+       }
+      ]
+     },
+     {
+      "id": "dock",
+      "label": "Loading Dock",
+      "hint": "Wide open space with heavy crates.",
+      "cost": 0.5,
+      "effects": [
+       {
+        "flag": "demo.route-dock"
+       }
+      ]
+     }
+    ]
+   }
+  ],
   "opening": {
    "announceScene": "announcement",
    "countdown": 18,
    "stairsScene": "staircase",
+   "firstScene": "basement-hall",
    "door": {
     "id": "first-door",
     "kind": "risk",
@@ -2003,23 +2271,37 @@
      {
       "id": "together",
       "label": "Go in together",
-      "hint": "All at once, weapons out."
+      "hint": "All at once, weapons out.",
+      "cost": 0.25,
+      "effects": [
+       {
+        "flag": "door.together"
+       }
+      ]
      },
      {
       "id": "scout",
       "label": "Send one in first",
-      "hint": "Someone peeks; the rest wait."
+      "hint": "Someone peeks; the rest wait.",
+      "cost": 0.25,
+      "effects": [
+       {
+        "flag": "door.scout"
+       }
+      ]
      },
      {
       "id": "wait",
       "label": "Wait and listen",
-      "hint": "It might come to you."
+      "hint": "It might come to you.",
+      "cost": 0.5,
+      "effects": [
+       {
+        "flag": "door.wait"
+       }
+      ]
      }
-    ],
-    "teaser": {
-     "title": "To be continued…",
-     "text": "The first floor is still being built. What happens through that door comes next."
-    }
+    ]
    }
   }
  }

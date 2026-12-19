@@ -536,6 +536,7 @@ export function createSessionPhone(env) {
         d.options.map((o) => btn([h('b', null, o.label), o.hint ? h('div', { class: 'muted small' }, o.hint) : null, d.result || voted ? h('span', { class: 'pill' }, `${d.counts[o.id] || 0}`) : null],
           () => send({ type: 'campaign/vote', option: o.id }).catch(() => {}), { class: `sz-option sz-vote${myVote === o.id ? ' on' : ''}`, disabled: !!d.result })),
         d.teaser ? h('div', { class: 'card sz-teaser' }, h('h3', { class: 'display' }, d.teaser.title || 'To be continued'), d.teaser.text ? h('p', null, d.teaser.text) : null) : null,
+        d.result && d.hasPlay ? h('p', { class: 'muted small sz-wait' }, 'The door swings open… stepping onto Floor One.') : null,
       ];
     }
     return [h('p', { class: 'empty' }, 'Look up at the TV…')];

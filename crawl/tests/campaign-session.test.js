@@ -7,8 +7,7 @@ import { campaignPack, draft } from './campaign-fixture.js';
 
 // A Session Zero game the way the GM console runs one: the game state is made from the pack
 // with the campaign's roster in, and re-indexed whenever the roster changes.
-function setup() {
-  const pack = campaignPack();
+function setup(pack = campaignPack()) {
   const state = createGame(withRoster(pack, { roster: [], items: [] }));
   state.campaign = createCampaign(pack, { seed: 7 });
   const g = { pack, state, fx: [], errors: [] };
@@ -244,4 +243,83 @@ test('anything that isn’t a campaign action goes to the game', () => {
   const r = reduceCampaign(g.state, g.idx(), { type: 'hp', targetId: 'c:pat', delta: -3 }, 2000);
   assert.ok(!r.error);
   assert.equal(r.state.crawlers.pat.hp, 17);
+});
+
+test('play phase: door steps into Floor One, Crossroads votes spend hours and launch fights, quests and HUD unlock at the guild', () => {
+  const pack = campaignPack();
+  pack.monsters = [{ id: 'rat', name: 'Tunnel Rat', size: 'Tiny (1)', evade: 11, move: 20, dr: 0, health: { max: 2, boxes: 1 }, attacks: [{ name: 'Bite', difficulty: 12, damage: '1d4+1' }] }];
+  pack.npcs = [{ id: 'guide', name: 'Mordecai', description: 'Grumpy guide', lines: ['Stay alive.'] }];
+  pack.achievements = [
+    { id: 'ach-party', title: 'It’s Party Time!', text: 'You entered together.' },
+    { id: 'ach-guild', title: 'Orientation', text: 'Found a Tutorial Guild.', lootBoxId: 'bronze-weapon-box' },
+    { id: 'ach-kill', title: 'First Blood', text: 'Killed a mob.' },
+  ];
+  pack.scenes.push(
+    { id: 'hallway', title: 'The Hallway', encounters: [{ id: 'rats', label: 'Rat Ambush', monsters: [{ monsterId: 'rat', count: 1 }] }], beats: [{ text: 'Fork', do: { crossroads: 'fork' } }] },
+    { id: 'guild', title: 'Tutorial Guild', saferoom: true, npcs: ['guide'] },
+  );
+  pack.campaign.hudLock = true;
+  pack.campaign.guildScene = 'guild';
+  pack.campaign.opening.firstScene = 'hallway';
+  pack.campaign.opening.door.options = [
+    { id: 'in', label: 'Go in', effects: [{ flag: 'wentIn' }] },
+    { id: 'wait', label: 'Wait', cost: { hours: 0.25 }, effects: [{ flag: 'lingered' }] },
+  ];
+  pack.campaign.clocks = [{ id: 'rumors', label: 'Floor Rumors', segments: 4, tickEvery: 1 }];
+  pack.campaign.quests = [
+    { id: 'party-time', title: 'It’s Party Time!', achievement: 'ach-party' },
+    { id: 'find-guild', title: 'Find a Tutorial Guild', achievement: 'ach-guild' },
+    { id: 'kill-mob', title: 'Kill a Mob', achievement: 'ach-kill' },
+  ];
+  pack.campaign.crossroads = [
+    { id: 'fork', kind: 'approach', title: 'Down the Hall', question: 'What do you do?', options: [
+      { id: 'fight', label: 'Charge in', cost: { hours: 0.5 }, effects: [{ flag: 'brave' }, { encounter: 'rats', surprise: 'crawlers' }] },
+      { id: 'guild', label: 'Head to the Guild', cost: { hours: 1 }, effects: [{ scene: 'guild' }, { guide: 'guide' }] },
+    ] },
+  ];
+  assert.equal(validatePack(pack).ok, true);
+
+  const g = setup(pack);
+  g.act({ type: 'campaign/join', name: 'Alex', by: 'a' });
+  g.act({ type: 'campaign/pick-pregen', pregenId: 'pat', by: 'a' });
+  g.act({ type: 'campaign/join', name: 'Sam', by: 'b' });
+  g.act({ type: 'campaign/pick-pregen', pregenId: 'sam', by: 'b' });
+  g.act({ type: 'campaign/phase', phase: 'door' });
+  g.act({ type: 'campaign/vote', option: 'wait', by: 'a' });
+  g.act({ type: 'campaign/vote', option: 'wait', by: 'b' });
+  g.act({ type: 'campaign/next' });
+
+  assert.equal(g.state.campaign.phase, 'play');
+  assert.equal(g.state.sceneId, 'hallway');
+  assert.equal(g.state.campaign.world.flags.lingered, true);
+  assert.equal(g.state.clock.hoursLeft, 149.75);
+  assert.equal(g.state.campaign.hudUnlocked, false);
+  assert.equal(g.state.campaign.quests['party-time'].done, true);
+
+  // open Crossroads: one vote holds, tie holds for GM, GM breaks tie and launches ambush fight
+  g.act({ type: 'campaign/crossroads-open', crossroadsId: 'fork', sceneId: 'hallway', beatIndex: 0 });
+  assert.ok(publicCampaign(g.state, g.idx(), g.pack).crossroads);
+  g.act({ type: 'campaign/vote', option: 'fight', by: 'a' });
+  assert.ok(g.state.campaign.crossroads, 'waits for second player');
+  g.act({ type: 'campaign/vote', option: 'guild', by: 'b' });
+  assert.ok(g.state.campaign.crossroads, 'tie waits for GM when autopilot is off');
+  g.act({ type: 'campaign/crossroads-decide', option: 'fight' });
+  assert.equal(g.state.campaign.crossroads, null);
+  assert.equal(g.state.campaign.world.flags.brave, true);
+  assert.equal(g.state.clock.hoursLeft, 149.25);
+  assert.ok(g.state.encounter, 'Crossroads launched the ambush fight');
+  assert.equal(g.state.encounter.phase, 'surprise');
+
+  // killing the mob auto-completes Kill a Mob
+  const mid = Object.keys(g.state.encounter.monsters)[0];
+  g.act({ type: 'hp', targetId: mid, delta: -5 });
+  assert.equal(g.state.campaign.quests['kill-mob'].done, true);
+  g.act({ type: 'encounter-end' });
+
+  // entering the Tutorial Guild unlocks the HUD and awards Find a Tutorial Guild + loot box
+  g.act({ type: 'set-scene', sceneId: 'guild' });
+  assert.equal(g.state.campaign.hudUnlocked, true);
+  assert.equal(g.state.campaign.quests['find-guild'].done, true);
+  assert.ok(g.state.crawlers.pat.pendingLoot.some((l) => l.lootBoxId === 'bronze-weapon-box'));
+  assert.equal(publicCampaign(g.state, g.idx(), g.pack).hudLocked, false);
 });

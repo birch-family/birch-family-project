@@ -598,9 +598,36 @@ function validateCampaignPack(pack) {
     for (const k of t.kits || []) for (const it of k.items || []) if (!idx.items.has(it.itemId)) errors.push(`kit "${k.id}": unknown item "${it.itemId}"`);
   }
   const op = c.opening || {};
-  for (const key of ['announceScene', 'stairsScene']) if (op[key] && !idx.scenes.has(op[key])) errors.push(`campaign.opening.${key}: unknown scene "${op[key]}"`);
+  for (const key of ['announceScene', 'stairsScene', 'firstScene']) if (op[key] && !idx.scenes.has(op[key])) errors.push(`campaign.opening.${key}: unknown scene "${op[key]}"`);
+  if (c.guildScene && !idx.scenes.has(c.guildScene)) errors.push(`campaign.guildScene: unknown scene "${c.guildScene}"`);
   if (op.countdown !== undefined && !(Number(op.countdown) > 0)) errors.push('campaign.opening.countdown is a number of seconds');
   if (op.door && !(op.door.question && op.door.options?.length >= 2)) errors.push('campaign.opening.door needs a question and at least two options');
+  const crIds = new Set();
+  for (const cr of c.crossroads || []) {
+    if (!cr?.id || !cr.question || !(cr.options?.length >= 2)) { errors.push(`campaign.crossroads "${cr?.id || '?'}": needs id, question and at least two options`); continue; }
+    if (crIds.has(cr.id)) errors.push(`campaign.crossroads: id "${cr.id}" is used twice`);
+    crIds.add(cr.id);
+    for (const o of cr.options) {
+      if (!o?.id || !o.label) errors.push(`crossroads "${cr.id}": every option needs id and label`);
+      for (const eff of o.effects || []) {
+        if (eff?.scene && !idx.scenes.has(eff.scene)) errors.push(`crossroads "${cr.id}" option "${o.id}": unknown scene "${eff.scene}"`);
+        if (eff?.loot && !idx.lootBoxes.has(eff.loot)) errors.push(`crossroads "${cr.id}" option "${o.id}": unknown loot box "${eff.loot}"`);
+        if (eff?.achievement && !idx.achievements.has(eff.achievement)) errors.push(`crossroads "${cr.id}" option "${o.id}": unknown achievement "${eff.achievement}"`);
+        if (eff?.guide && !idx.npcs.has(eff.guide)) errors.push(`crossroads "${cr.id}" option "${o.id}": unknown guide "${eff.guide}"`);
+      }
+    }
+  }
+  for (const s of pack.scenes || []) {
+    for (const b of s.beats || []) {
+      const cid = b.do?.crossroads ?? b.auto?.do?.crossroads;
+      if (cid && !crIds.has(cid)) errors.push(`scene "${s.id}": unknown crossroads "${cid}"`);
+    }
+  }
+  for (const q of c.quests || []) {
+    if (!q?.id || !q.title) errors.push(`campaign.quests: every quest needs id and title`);
+    if (q?.achievement && !idx.achievements.has(q.achievement)) errors.push(`quest "${q.id}": unknown achievement "${q.achievement}"`);
+    if (q?.lootBoxId && !idx.lootBoxes.has(q.lootBoxId)) errors.push(`quest "${q.id}": unknown loot box "${q.lootBoxId}"`);
+  }
   if (!pregens.length) warnings.push('campaign has no ready-made crawlers: everyone will have to build one');
   return { ok: errors.length === 0, errors, warnings };
 }

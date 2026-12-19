@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { indexPack } from '../src/pack.js';
 import { createGame, reduce } from '../src/state.js';
 import { nextMove } from '../src/autopilot.js';
-import { tallySteps, verdictOf, showMs, rollMs, paceSpeed, stakesOf, MOMENT_MS } from '../src/showtime.js';
+import { tallySteps, verdictOf, showMs, rollMs, paceSpeed, stakesOf, MOMENT_MS, downSound } from '../src/showtime.js';
 
 const pack = JSON.parse(readFileSync(new URL('../demo/pack.json', import.meta.url), 'utf8'));
 const idx = indexPack(pack);
@@ -112,4 +112,12 @@ test('autopilot waits for the TV to finish showing a fight before its next move'
   const calm = { ...s, encounter: null, showUntil: 99_999_999 };
   const m2 = nextMove(calm, idx, { now: 5000 });
   assert.ok(!m2 || m2.at === null || m2.at < 99_999_999);
+});
+
+test('downSound picks primate gory splat for baboons/apes, monster splat for other mobs, and down for crawlers', () => {
+  assert.equal(downSound({ kind: 'down', monster: true, name: 'Battle Baboon 1' }), 'baboon-kill');
+  assert.equal(downSound({ kind: 'down', monster: true, name: 'General Kong' }), 'baboon-kill');
+  assert.equal(downSound({ kind: 'down', monster: true, name: 'Pretzel Goblin 2' }), 'monster-kill');
+  assert.equal(downSound({ kind: 'down', monster: false, name: 'Carl' }), 'down');
+  assert.equal(downSound({ kind: 'down', name: 'Yolanda' }), 'down');
 });

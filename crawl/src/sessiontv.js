@@ -146,9 +146,14 @@ export function createSessionTv(el, { demo = false } = {}) {
       // before everyone has voted the TV shows how many have, not who chose what
       d.result ? h('div', { class: 'who' }, voters.filter((c) => d.result.votes[c.id] === o.id).map((c) => portrait(v.assetBase, c.portrait, c.name))) : null)),
       d.result ? null : h('p', { class: 'sz-tv-count' }, `${d.voted.length} of ${voters.length} have voted`));
-    if (d.teaser && !live.teaser.firstChild) {
-      fill(live.teaser, h('div', { class: 'sz-tv-banner' }, h('b', null, d.teaser.title || 'To be continued…'), d.teaser.text ? h('small', null, d.teaser.text) : null));
-      play('achievement');
+    if (d.result && !live.teaser.firstChild) {
+      if (d.teaser) {
+        fill(live.teaser, h('div', { class: 'sz-tv-banner' }, h('b', null, d.teaser.title || 'To be continued…'), d.teaser.text ? h('small', null, d.teaser.text) : null));
+        play('achievement');
+      } else if (d.hasPlay) {
+        fill(live.teaser, h('div', { class: 'sz-tv-banner' }, h('b', null, 'The door swings open…'), h('small', null, 'Welcome to Floor One.')));
+        play('reveal');
+      }
     }
   }
 
