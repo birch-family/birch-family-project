@@ -16,7 +16,7 @@ import { REPO_VERSION, applyVersionPills } from '../../shared/version.js';
 
 applyVersionPills();
 import { createBoardView, CRAWLER_COLORS } from './boardview.js';
-import { showMs, showsInFight, paceSpeed } from './showtime.js';
+import { showMs, showsInFight, paceSpeed, downSound } from './showtime.js';
 import { attackRange, rangeText, howToReach } from './range.js';
 import { distance, center } from './board.js';
 import { startLog, logBug } from './log.js';
@@ -140,7 +140,7 @@ function onFx(f) {
   else if (f.kind === 'damage' && f.attacker === c.name && f.targetId !== meT) {
     const kill = myKills.delete(f.targetId);
     pop(kill ? '☠️ Down!' : `${attackLook(f.attack || {}).icon} Hit!`, `${f.name} −${f.amount}`, kill ? `Your hit took it out of the fight.${soaked(f) ? ` ${soaked(f)}` : ''}` : soaked(f) || 'Nice.');
-    play('hit'); buzz(kill ? [60, 40, 60, 40, 120] : [40, 30, 40]);
+    play(kill ? downSound({ monster: true, name: f.name }) : 'hit'); buzz(kill ? [60, 40, 60, 40, 120] : [40, 30, 40]);
   }
   else if (f.kind === 'down' && f.monster && f.byId === meT) { myKills.add(f.targetId); }
   else if (f.kind === 'miss' && f.attacker === c.name) { pop('💨 Missed', `${f.target} got out of the way.`, ''); play('miss'); }

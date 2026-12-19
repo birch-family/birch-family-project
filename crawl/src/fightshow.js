@@ -13,7 +13,7 @@
 import { h, fill } from './ui.js';
 import { play } from './sound.js';
 import { attackLook } from './icons.js';
-import { tallySteps, verdictOf, showsInFight, rollMs, stakesOf, MOMENT_MS, DICE_MS, DIE_MS, STEP_MS, momentSpeed } from './showtime.js';
+import { tallySteps, verdictOf, showsInFight, rollMs, stakesOf, MOMENT_MS, DICE_MS, DIE_MS, STEP_MS, momentSpeed, downSound } from './showtime.js';
 import { CRAWLER_COLORS } from './boardview.js';
 
 const SHOW_KINDS = new Set(['encounter', 'boss', 'declare', 'moved', 'roll', 'degree', 'hit', 'miss', 'evaded', 'damage', 'heal', 'down', 'intervened', 'phase', 'encounter-end']);
@@ -180,7 +180,7 @@ export function createFightShow(arena, hud, { getView, onIdle = () => {}, onBusy
     },
     down(f) {
       arena.fall(f.targetId);
-      play('down');
+      play(downSound(f));
       stamp({ text: f.monster ? `${f.name} IS DOWN!` : `${f.name} IS DYING`, tone: f.monster ? 'good' : 'bad', small: f.monster ? '' : `${f.rounds} round${f.rounds === 1 ? '' : 's'} to save them` });
       return MOMENT_MS.down;
     },
