@@ -8,7 +8,7 @@ import { h, btn, portrait, modText, asset } from './ui.js';
 import { STAT_NAMES, STAT_KEYS } from './pack.js';
 import {
   STEPS, STEP_TITLES, BUILDER_DEFAULTS, CUSTOM_KIT_SLOTS, combatChoices, attackFor, previewSheet, draftProblems,
-  stagesFor, takenSkills, formatNumber,
+  stagesFor, takenSkills, skillLabel, skillDetail, formatNumber,
 } from './campaign/builder.js';
 
 const ALL_STEPS = [...STEPS, 'review'];
@@ -252,20 +252,28 @@ export function createSessionPhone(env) {
         return h('section', { class: 'card sz-stage' },
           h('div', { class: 'row' }, h('h3', { class: 'display' }, st.label[0].toUpperCase() + st.label.slice(1)), h('span', { class: 'pill' }, `rank ${st.rank}`), h('span', { class: 'spacer' }),
             rolledHere ? h('span', { class: 'muted small' }, '🎲 rolled') : dieBtn(`Roll 1d${sides}`, () => roll(`bg:${st.id}`, { kind: draft.kind }))),
-          h('div', { class: 'sz-options' }, st.options.filter((o) => !option || ui.openStage === st.id || o.id === option.id).map((o) => btn([h('small', { class: 'n' }, String(st.options.indexOf(o) + 1)), h('span', null, h('b', null, o.name), h('span', { class: 'muted small' }, ` ${o.skills.map((s) => s.name).join(', ')}`))],
+          h('div', { class: 'sz-options' }, st.options.filter((o) => !option || ui.openStage === st.id || o.id === option.id).map((o) => btn([h('small', { class: 'n' }, String(st.options.indexOf(o) + 1)), h('span', null, h('b', null, o.name), h('div', { class: 'muted small' }, o.skills.map((s) => skillLabel(s, t)).join(', ')))],
             () => { ui.openStage = null; if (o.id !== pick.option) set(cp, (d) => { d.backgrounds[st.id] = { option: o.id, skills: [] }; }); else rerender(); },
             { class: `sz-option${o.id === pick.option ? ' on' : ''}`, 'aria-pressed': String(o.id === pick.option), disabled: rolledHere && o.id !== pick.option }))),
           option && !rolledHere && ui.openStage !== st.id ? btn('Choose a different one', () => { ui.openStage = st.id; rerender(); }, { class: 'ghost small' }) : null,
           option ? h('div', { class: 'sz-skillpick' },
             h('p', { class: 'small' }, `${option.name}: pick ${need}.`),
-            h('div', { class: 'sz-chips' }, option.skills.map((s) => {
+            h('div', { class: 'sz-options' }, option.skills.map((s) => {
               const on = (pick.skills || []).includes(s.name);
               const dup = taken[s.name];
-              return chip(`${s.name} (${String(s.stat || '').toUpperCase()})${dup ? ' ⚠️' : ''}`, on, () => set(cp, (d) => {
+              const dupLabel = dup ? stages.find((x) => x.id === dup)?.label || dup : '';
+              const detail = skillDetail(s, t);
+              return btn([
+                h('span', null,
+                  h('b', null, skillLabel(s, t)),
+                  dup ? h('span', { class: 'small warn' }, ` · ⚠️ already from ${dupLabel}`) : null,
+                  detail ? h('div', { class: 'muted small' }, detail) : null),
+                h('span', { class: 'mark', 'aria-hidden': 'true' }, on ? '✓' : ''),
+              ], () => set(cp, (d) => {
                 const list = new Set(d.backgrounds[st.id].skills || []);
                 if (list.has(s.name)) list.delete(s.name); else if (list.size < need) list.add(s.name); else { toast(`Only ${need}: untick one first.`); return; }
                 d.backgrounds[st.id].skills = [...list];
-              }), { title: dup ? `You already have ${s.name} from your ${stages.find((x) => x.id === dup)?.label}` : '' });
+              }), { class: `sz-option sz-skill${on ? ' on' : ''}`, 'aria-pressed': String(on) });
             })),
             option.skills.some((s) => taken[s.name]) ? h('p', { class: 'muted small' }, `⚠️ = you already have it from another part of your life.`) : null) : null);
       }),
@@ -392,7 +400,7 @@ export function createSessionPhone(env) {
       pv.stats ? h('div', { class: 'sz-statline' }, pv.stats.map((s) => h('span', null, h('small', null, s.key.toUpperCase()), h('b', null, String(s.score)), h('small', null, modText(s.mod))))) : null,
       pv.health ? h('p', { class: 'small' }, `❤️ ${pv.health.max} health · 🔷 ${pv.mana} mana · Evade ${modText(pv.evade)} · AI Favor ${pv.aiFavor} · ${pv.size}`) : null,
       pv.attacks.length ? h('p', { class: 'small' }, pv.attacks.map((a) => `${a.name}: d20${modText(a.toHit)}, ${a.damage}`).join(' · ')) : null,
-      pv.skills.length ? h('p', { class: 'small' }, `Skills: ${pv.skills.map((s) => `${s.name} ${s.rank}`).join(', ')}`) : null,
+      pv.skills.length ? h('p', { class: 'small' }, `Skills: ${pv.skills.map((s) => `${skillLabel(s, t)} ${s.rank}`).join(', ')}`) : null,
       full && kit ? h('p', { class: 'small' }, `Starting stuff: ${kit}`) : null,
       full ? PERSONAL.map(({ key, label }) => (draft.personal[key] ? h('p', { class: 'small' }, `${label}: ${draft.personal[key]}${draft.personal.secret?.[key] ? ' 🤫' : ''}`) : null)) : null,
     ];

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCrawler, draftProblems, draftReady, backgroundSkills, rollStats, statProblems, rankDie, attackFor, combatChoices, rollCrawlerNumber, formatNumber, previewSheet, takenSkills } from '../src/campaign/builder.js';
+import { buildCrawler, draftProblems, draftReady, backgroundSkills, rollStats, statProblems, rankDie, attackFor, combatChoices, rollCrawlerNumber, formatNumber, previewSheet, takenSkills, skillLabel, skillDetail } from '../src/campaign/builder.js';
 import { createRng } from '../src/campaign/rng.js';
 import { validatePack } from '../src/pack.js';
 import { TABLES, draft } from './campaign-fixture.js';
@@ -175,4 +175,21 @@ test('the live preview works on a half-made draft', () => {
   assert.equal(full.mana, 3);
   assert.deepEqual(full.attacks.map((a) => [a.name, a.toHit, a.damage]), [['Scrapping', 5, '1d4+2'], ['Frying Pan (Pan)', 5, '1d6+2']]);
   assert.equal(takenSkills(draft(), TABLES, 'job').Endurance, 'teens');
+});
+
+test('skillLabel and skillDetail format stat tags, passive skills, and rules notes', () => {
+  const tables = {
+    skills: {
+      Streetwise: { type: 'Unopposed', notes: 'Rumors and who is in charge.' },
+      Stealth: { type: 'INT-Opposed', notes: 'Go unnoticed out of sight.' },
+      Catcher: { type: 'Passive', notes: 'Take a hit meant for an adjacent ally.' },
+    },
+  };
+  assert.equal(skillLabel({ name: 'Streetwise', stat: 'cha' }, tables), 'Streetwise (CHA)');
+  assert.equal(skillLabel({ name: 'Catcher', stat: null }, tables), 'Catcher (Passive)');
+  assert.equal(skillLabel({ name: 'Mystery', stat: null }, tables), 'Mystery (Passive)');
+  assert.equal(skillDetail({ name: 'Streetwise', stat: 'cha' }, tables), 'Rumors and who is in charge.');
+  assert.equal(skillDetail({ name: 'Stealth', stat: 'dex' }, tables), 'INT-Opposed · Go unnoticed out of sight.');
+  assert.equal(skillDetail({ name: 'Catcher', stat: null }, tables), 'Take a hit meant for an adjacent ally.');
+  assert.equal(skillDetail({ name: 'Unknown', stat: 'str' }, tables), '');
 });

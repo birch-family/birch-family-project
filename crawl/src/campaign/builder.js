@@ -148,6 +148,24 @@ export function takenSkills(draft, tables, exceptStage = null) {
   return out;
 }
 
+/** Display label for a skill with its governing stat: "Streetwise (CHA)", or "Catcher (Passive)". */
+export function skillLabel(skill, tables) {
+  if (!skill?.name) return '';
+  const info = tables?.skills?.[skill.name] || {};
+  const stat = skill.stat ?? info.stat ?? null;
+  const tag = stat ? String(stat).toUpperCase() : info.type || 'Passive';
+  return `${skill.name} (${tag})`;
+}
+
+/** Short context line for a skill during character creation: opposed check type + rules note. */
+export function skillDetail(skill, tables) {
+  const info = tables?.skills?.[skill?.name] || {};
+  const parts = [];
+  if (info.type && info.type !== 'Passive' && info.type !== 'Unopposed') parts.push(info.type);
+  if (info.notes) parts.push(info.notes);
+  return parts.join(' · ');
+}
+
 /**
  * Combat choices this crawler can take: weapons, hand-to-hand styles, and starting spells
  * (ok: false with a reason when the stat isn't there).
