@@ -667,6 +667,7 @@ function doLabel(d) {
   if (d.effect) return `▼ ${idx.effects.get(d.effect)?.name ?? 'Effect'}${d.on === 'all' ? ' on everyone' : ''}`;
   if (d.endFight) return 'End fight';
   if (d.roam) return `🧭 Start free roam${d.roam.label ? ` (meet at ${d.roam.label})` : ''}`;
+  if (d.crossroads) return '🧭 Open Crossroads vote';
   if (d.sitOut) return '💤 Sit out the ones with no phone';
   return 'Do it';
 }
@@ -693,8 +694,8 @@ function doIt(d, scene, after = () => {}) {
     });
     return;
   }
-  // free roam holds its step open: ending the roam ticks it (state.js roam-end)
-  if (d.roam) return void doNow(d, scene);
+  // free roam and Crossroads hold their step open until resolved
+  if (d.roam || d.crossroads) return void doNow(d, scene);
   if (doNow(d, scene)) after();
 }
 
@@ -757,6 +758,7 @@ function doNow(d, scene) {
   if (d.endFight) return confirm('End this fight? Injuries from it land now.') && dispatch({ type: 'encounter-end' });
   // free roam (roam.js): the phones move without asking until you end it (the Scene tab's button)
   if (d.roam) return dispatch({ type: 'roam', sceneId: scene.id, index: (scene.beats || []).findIndex((b) => b.do === d), gate: d.roam.gate || [], label: d.roam.label || '', minutes: Number(d.roam.minutes) || 0, text: d.roam.text || '', title: d.roam.title || 'Free roam' });
+  if (d.crossroads) return dispatch({ type: 'campaign/crossroads-open', crossroadsId: d.crossroads, sceneId: scene.id, beatIndex: (scene.beats || []).findIndex((b) => b.do === d) });
   if (d.sitOut) {
     const idle = presentCrawlers().filter((c) => !state.crawlers[c.id].claimedBy);
     if (!idle.length) { toast('Everyone here has a phone'); return true; }
@@ -1234,7 +1236,8 @@ function sessionTab() {
   const players = playersOf(cp);
   const waiting = players.filter((p) => !p.ready);
   const next = SESSION_PHASES[at + 1];
-  const nextLabel = { reveal: '🎭 Reveal the party', announce: '📣 The Announcement', countdown: '⏱ Start the countdown', stairs: '🚪 The doors open', door: '⬇️ Down to the door' }[next];
+  const hasPlay = !!(op.firstScene && idx.scenes.has(op.firstScene));
+  const nextLabel = { reveal: '🎭 Reveal the party', announce: '📣 The Announcement', countdown: '⏱ Start the countdown', stairs: '🚪 The doors open', door: '⬇️ Down to the door', ...(hasPlay ? { play: '🚪 Step through the door → Floor One' } : {}) }[next];
   const go = () => {
     if (cp.phase === 'gather' && waiting.length) {
       if (!confirm(`Still making crawlers: ${waiting.map(sessionWho).join(', ')}. Go on without them? (They can join in later.)`)) return;
@@ -1274,7 +1277,9 @@ function sessionTab() {
       doorView.text ? h('p', null, doorView.text) : null,
       h('ul', null, doorView.options.map((o) => h('li', null, `${o.label}: ${doorView.counts[o.id] || 0}`))),
       h('p', { class: 'muted small' }, doorView.result ? 'Everyone has voted.' : `Waiting on: ${doorView.missing.map((cid) => idx.crawlers.get(cid)?.name || cid).join(', ') || 'nobody'}`),
-      h('p', { class: 'small' }, '🚧 This is where the build stops for now: the floor itself comes next.')) : null,
+      hasPlay
+        ? h('p', { class: 'small' }, doorView.result ? 'Ready to step inside! Press “Step through the door → Floor One” above.' : 'Once everyone votes, step through the door to start Floor One.')
+        : h('p', { class: 'small' }, '🚧 This is where the build stops for now: the floor itself comes next.')) : null,
     scene(cp.phase === 'stairs' ? op.stairsScene : op.announceScene)?.gmNotes?.length && ['announce', 'stairs'].includes(cp.phase)
       ? h('section', null, h('h3', null, 'GM notes'), h('ul', { class: 'gm-notes' }, scene(cp.phase === 'stairs' ? op.stairsScene : op.announceScene).gmNotes.map((n) => h('li', null, n)))) : null,
   ];
@@ -1543,6 +1548,7 @@ function renderLive() {
 
   fill(liveEl,
     state.autopilot?.on ? apStatusEl : null,
+    campaignLive(),
     state.prompt ? promptCard() : null,
     groupLive(),
     enc ? h('div', { class: 'live-item attn' },
@@ -1658,6 +1664,44 @@ function movingCard(scene) {
     h('div', { class: 'row' }, h('span', { class: 'small' }, 'It’s obvious that…'), input,
       btn('📣 Send', () => { const t = ui.nudgeText.trim(); if (!t) return; sendNudge({ title: '🧭 It’s obvious that…', text: t.startsWith('…') ? t : `…${t}` }); ui.nudgeText = ''; renderPane(); }, { class: 'primary' }),
       btn('⏳ No time for that', () => sendNudge({ title: '🧭 There’s no time for that', text: 'Keep moving, crawlers. The floor won’t wait.' }), { class: 'ghost' })));
+}
+
+/** Live panel (Floor One campaign play): active Crossroads vote + 150 h clock, HUD, quests & clocks. */
+function campaignLive() {
+  const cp = state.campaign;
+  if (!cp || cp.phase !== 'play') return null;
+  const pub = publicCampaign(state, idx, rawPack);
+  const out = [];
+  const cr = pub?.crossroads;
+  if (cr) {
+    out.push(h('div', { class: 'live-item attn' },
+      h('b', null, `🧭 Crossroads: ${cr.title}`),
+      cr.text ? h('div', { class: 'small' }, cr.text) : null,
+      h('div', { class: 'bank', style: { marginTop: '6px' } }, cr.options.map((o) => h('div', { class: 'bank-item' },
+        h('div', null,
+          h('div', { class: 't' }, o.label, o.costText ? h('span', { class: 'pill', style: { marginLeft: '6px' } }, `⏱ ${o.costText}`) : null),
+          o.hint ? h('div', { class: 'x' }, o.hint) : null),
+        h('div', { class: 'row' },
+          h('span', { class: 'pill' }, `${cr.counts[o.id] || 0}`),
+          btn('Pick', () => dispatch({ type: 'campaign/crossroads-decide', option: o.id, close: true }), { class: cr.leaders.includes(o.id) ? 'primary small' : 'ghost small', title: 'Commit this choice' }))))),
+      h('div', { class: 'muted small' }, cr.missing.length ? `Waiting on: ${cr.missing.map((cid) => crawlerName(cid)).join(', ')}` : cr.tie ? 'Tied! Pick an option above to break the tie.' : 'All votes in.')));
+  }
+  const clk = pub?.clock;
+  const doneQ = (pub?.quests || []).filter((q) => q.done).length;
+  out.push(h('details', { class: 'live-item', open: cr ? null : true },
+    h('summary', null, h('b', null, `⏳ Floor ${cp.floor}${clk ? ` · Day ${clk.day} · ${clk.text} left` : ''}`)),
+    h('div', { class: 'row wrap', style: { marginTop: '6px' } },
+      btn('+15 min', () => dispatch({ type: 'campaign/spend-hours', hours: 0.25, why: 'GM clock' }), { class: 'ghost small' }),
+      btn('+1 h', () => dispatch({ type: 'campaign/spend-hours', hours: 1, why: 'GM clock' }), { class: 'ghost small' }),
+      btn(pub?.hudLocked ? '🔓 Unlock HUD' : '✓ HUD online', () => dispatch({ type: 'campaign/unlock-hud', on: !!pub?.hudLocked }), { class: pub?.hudLocked ? 'primary small' : 'ghost small' })),
+    pub?.guide ? h('div', { class: 'small', style: { marginTop: '6px' } }, `🎓 Guide: ${pub.guide.name}`) : null,
+    pub?.quests?.length ? h('div', { class: 'small', style: { marginTop: '6px' } },
+      h('b', null, `Quests (${doneQ}/${pub.quests.length}): `),
+      pub.quests.map((q) => `${q.done ? '✓' : '○'} ${q.title}`).join(' · ')) : null,
+    pub?.clocks?.length ? h('div', { class: 'muted small', style: { marginTop: '4px' } },
+      pub.clocks.map((c) => `⏱ ${c.label}: ${c.filled}/${c.segments}`).join(' · ')) : null,
+    pub?.flags?.length ? h('div', { class: 'muted small', style: { marginTop: '4px' } }, `Flags: ${pub.flags.join(', ')}`) : null));
+  return out;
 }
 
 /** Live panel: a rest vote, the party's rest request, a rest under way, a takeover, a suggested nudge. */

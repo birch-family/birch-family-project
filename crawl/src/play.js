@@ -280,9 +280,15 @@ function renderTop(c) {
     );
     return;
   }
+  const locked = !!view.campaign?.hudLocked;
+  const pct = c.maxHp ? c.hp / c.maxHp : 1;
+  const feel = c.down ? '☠️ Down' : pct > 0.75 ? '🟢 Feeling solid' : pct > 0.45 ? '🟡 Bruised & bleeding' : '🔴 Badly hurt';
   fill(topEl,
     portrait(view.assetBase, c.portrait, c.name),
-    h('div', { class: 'who' }, h('b', null, c.name), h('div', { class: 'row' }, healthBar({ hp: c.hp, max: c.maxHp, label: 'Your health' }), manaPips(c.mana, c.maxMana), view.encounter ? actionPips(c.actions) : null)),
+    h('div', { class: 'who' }, h('b', null, c.name), h('div', { class: 'row' },
+      locked ? h('span', { class: 'pill', title: 'Reach a Tutorial Guild to unlock exact numbers' }, feel) : healthBar({ hp: c.hp, max: c.maxHp, label: 'Your health' }),
+      locked ? null : manaPips(c.mana, c.maxMana),
+      view.encounter ? actionPips(c.actions) : null)),
     btn('❓', () => tour.start(), { class: 'tour-btn', 'aria-label': 'Phone tour: how to play', title: 'How to play' }),
     h('span', { class: `status-dot${online ? ' online' : ''}`, id: 'dot', title: online ? 'Connected' : 'Reconnecting' }),
     nowEl, // the "what's happening" line rides along under the header
@@ -482,7 +488,9 @@ function needsMe(c) {
   const enc = view.encounter;
   const p = view.prompt;
   const v = view.rest?.vote;
-  return (!!p && ((p.question && !p.answer) || (p.canContinue && !(p.readyIds || []).includes(c.id)) || (p.picking && !(p.stations || []).some((x) => x.crew.some((m) => m.id === c.id)))))
+  const cr = view.campaign?.crossroads;
+  return (!!cr && !cr.votes?.[c.id])
+    || (!!p && ((p.question && !p.answer) || (p.canContinue && !(p.readyIds || []).includes(c.id)) || (p.picking && !(p.stations || []).some((x) => x.crew.some((m) => m.id === c.id)))))
     || (v?.status === 'voting' && v.votes.some((x) => x.id === c.id && !x.yes))
     || (view.takeovers || []).some((t) => t.crawlerId === c.id)
     || myAttacks(c).some(canReact)
@@ -500,10 +508,37 @@ const PHASE_TEXT = {
   cleanup: ['Clean up', 'End of the round.'],
 };
 
+function crossroadsCard(c) {
+  const cr = view.campaign?.crossroads;
+  if (!cr) return null;
+  const myVote = cr.votes?.[c.id] || null;
+  return h('div', { class: 'card attn cr-card' },
+    h('div', { class: 'muted small' }, `🧭 Crossroads${cr.kind ? ` · ${cr.kind}` : ''}`),
+    h('h3', { class: 'display', style: { margin: '2px 0 4px' } }, cr.question),
+    cr.text ? h('p', { class: 'prompt-text' }, cr.text) : null,
+    h('div', { class: 'sz-options' }, cr.options.map((o) => btn([
+      h('span', null,
+        h('b', null, o.label),
+        o.costText ? h('span', { class: 'pill cr-cost' }, `⏱ ${o.costText}`) : null,
+        o.hint ? h('div', { class: 'muted small' }, o.hint) : null),
+      h('span', { class: 'pill' }, `${cr.counts[o.id] || 0}`),
+    ], () => { unlock(); send({ type: 'campaign/vote', option: o.id }).catch(() => {}); },
+    { class: `sz-option cr-opt${myVote === o.id ? ' on' : ''}`, 'aria-pressed': String(myVote === o.id) }))),
+    h('p', { class: 'muted small', style: { marginTop: '6px' } },
+      myVote ? (cr.missing.length ? `Your vote is in · waiting on ${cr.missing.length} more (tap another choice to switch).` : cr.tie ? 'Vote is tied — waiting on the GM to decide.' : 'Settling…')
+        : 'Discuss with the party, then tap your choice.'));
+}
+
 /** The panel under the map: whatever is on you right now, most urgent first, then your actions. */
 function onYou(c) {
   const enc = view.encounter;
   const out = [];
+  if (view.campaign?.hudLocked) {
+    out.push(h('div', { class: 'card hud-lock-note' },
+      h('b', null, '🔒 Crawler Interface offline'),
+      h('div', { class: 'muted small' }, 'Find a Tutorial Guild to unlock exact Health numbers, Mana, Heal & loot boxes.')));
+  }
+  if (view.campaign?.crossroads) out.push(crossroadsCard(c));
   out.push(...groupCards(c));
   out.push(...incomingCards(c));
   if (view.prompt) out.push(promptCard(c));
@@ -840,7 +875,15 @@ function youTab(c) {
 /** Your journal: what you found (yours alone until you tell the party), and your achievements. */
 function journalTab(c) {
   const finds = (view.finds || []).filter((f) => f.crawlerId === c.id && f.status === 'done' && f.ok).reverse();
+  const cp = view.campaign;
+  const quests = cp?.quests || [];
   return [
+    quests.length ? h('div', { class: 'card' },
+      h('h3', { class: 'display' }, `📋 First-Floor Quests (${quests.filter((q) => q.done).length}/${quests.length})`),
+      cp.guide ? h('p', { class: 'small' }, `🎓 Game Guide: `, h('b', null, cp.guide.name)) : null,
+      h('ul', { class: 'quest-list' }, quests.map((q) => h('li', { class: q.done ? 'done' : '' },
+        h('b', null, `${q.done ? '✓' : '○'} ${q.title}`),
+        q.hint ? h('div', { class: 'muted small' }, q.hint) : null)))) : null,
     h('div', { class: 'card' }, h('h3', { class: 'display' }, `🔍 What you found (${finds.length})`),
       finds.length ? finds.map((f) => findCard(f, true)) : h('p', { class: 'muted' }, 'Nothing yet. On the map, 🔍 marks something worth a look: walk next to it and search it. What you find shows only on your phone.')),
     h('div', { class: 'card ach-card' }, h('h3', { class: 'display' }, `🏆 Your achievements (${c.achievements.length})`),
