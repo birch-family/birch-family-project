@@ -902,6 +902,7 @@ with the real adventure loaded, the screenshots show it.
 | `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log and sends it. With `--tunnel`, the join-link door, the tunnel and the polled message log. |
 | `src/narrator.js`, `src/narration.js` | The narrator: speaking (browser) and the pure parts (sentence pieces, choosing a voice; tested). |
 | `src/range.js` | Distances in a fight by the book: reach, Step, Move, who blocks whom, and what it takes to hit a target (pure, tested). |
+| `src/campaign/` | The Floor One campaign layer (not wired into the game yet; Par is untouched): a seeded random-number generator (`rng.js`), character creation into a normal crawler sheet (`builder.js`), the hours-until-collapse Clock (`clock.js`), world flags, clocks, faction attitudes and the play-style ledger (`world.js`), storylets that come up when their conditions match (`storylet.js`), and party-vote Crossroads (`crossroads.js`). All content comes from a campaign pack. Pure, tested (`tests/campaign-*.test.js`). |
 | `src/relaylog.js`, `src/nightlog.js`, `src/logfetch.js` | The website's debug log: sealed pieces and their keys (pure, tested), the GM console's collector, and `logs.mjs fetch`. |
 | `src/log.js`, `src/logcore.js`, `src/logship.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), sending to the private repo's `crawl-logs` branch (tested), and the reader. |
 | `gm.js`, `tv.js`, `table.js`, `play.js`, `home.js` | One per screen. |
