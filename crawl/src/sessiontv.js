@@ -22,7 +22,29 @@ export function createSessionTv(el, { demo = false } = {}) {
   let bannerTimer = null;
   let lastSecs = null;
 
-  function stopTick() { clearInterval(tick); tick = null; }
+  let lineTimer = null;
+  function stopTick() { clearInterval(tick); tick = null; clearTimeout(lineTimer); lineTimer = null; }
+
+  /**
+   * Read-aloud lines that come in one at a time, each waiting about as long as the one before
+   * takes to read out. The box has a fixed height and keeps the newest line at the bottom, so a
+   * long announcement scrolls up instead of running off the TV. Timers, not a frame loop.
+   */
+  function linesIn(lines, { first = 800, min = 3200, perChar = 45 } = {}) {
+    const ps = lines.map((l) => h('p', null, l));
+    const body = h('div', { class: 'sz-tv-lines' }, ps);
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let i = 0;
+    const next = () => {
+      const p = ps[i++];
+      if (!p) return;
+      p.classList.add('on');
+      lineTimer = setTimeout(next, Math.max(min, p.textContent.length * perChar));
+    };
+    if (reduce) ps.forEach((p) => p.classList.add('on'));
+    else lineTimer = setTimeout(next, first);
+    return body;
+  }
 
   function gather(v, cp) {
     const url = !demo && v.joinUrl ? v.joinUrl : '';
@@ -82,7 +104,7 @@ export function createSessionTv(el, { demo = false } = {}) {
     return h('div', { class: 'sz-tv sz-tv-announce' },
       h('div', { class: 'sz-terminal big' },
         h('div', { class: 'hd' }, a.terminal?.header || 'SYSTEM MESSAGE', a.terminal?.stamp ? h('span', null, a.terminal.stamp) : null),
-        a.lines.map((l, i) => h('p', { style: { '--i': String(i) } }, l))));
+        linesIn(a.lines)));
   }
 
   function countdown(v, cp) {
@@ -102,7 +124,7 @@ export function createSessionTv(el, { demo = false } = {}) {
     const st = cp.stairs;
     if (!st) return h('div');
     return h('div', { class: 'sz-tv sz-tv-stairs' },
-      h('div', { class: 'sz-tv-read' }, st.lines.map((l, i) => h('p', { style: { '--i': String(i) } }, l))));
+      h('div', { class: 'sz-tv-read' }, linesIn(st.lines, { first: 600, min: 5000, perChar: 55 })));
   }
 
   function door(v, cp) {

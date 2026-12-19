@@ -1235,7 +1235,12 @@ button.linkish { background: none; border: 0; padding: 4px 0; text-align: left; 
 @keyframes sz-flip { from { opacity: 0; transform: rotateY(90deg) scale(0.8); } to { opacity: 1; transform: none; } }
 @keyframes sz-in { from { opacity: 0; transform: translateY(1.5vh); } to { opacity: 1; transform: none; } }
 .sz-terminal.big { font-size: clamp(1rem, 1.7vw, 2.2rem); padding: 2vw 2.6vw; border-width: 3px; border-radius: 1vw; max-width: 1400px; margin: 0 auto; }
-.sz-terminal.big p { opacity: 0; animation: sz-type 0.8s steps(12) both; animation-delay: calc(0.8s + var(--i, 0) * 3.2s); }
+.sz-terminal.big { display: flex; flex-direction: column; max-height: 82vh; box-sizing: border-box; }
+/* lines arrive one at a time (sessiontv.js linesIn); the newest stays at the bottom and older ones scroll up out of the box */
+.sz-tv-lines { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 3em); mask-image: linear-gradient(to bottom, transparent 0, #000 3em); }
+.sz-tv-lines p { display: none; flex: none; }
+.sz-tv-lines p.on { display: block; }
+.sz-terminal.big .sz-tv-lines p.on { animation: sz-type 0.8s steps(12) both; }
 @keyframes sz-type { from { opacity: 0; clip-path: inset(0 100% 0 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
 .sz-tv-countdown { display: grid; justify-items: center; text-align: center; width: max-content; max-width: 100%; }
 .sz-tv-countdown small { font-size: clamp(1.2rem, 2.4vw, 3rem); text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); }
@@ -1243,7 +1248,9 @@ button.linkish { background: none; border: 0; padding: 4px 0; text-align: left; 
 .sz-tv-countdown .secs.low { color: var(--accent); text-shadow: 0 0 4vw rgba(255, 77, 61, 0.55); animation: sz-pulse 1s ease-in-out infinite; }
 @keyframes sz-pulse { 50% { transform: scale(1.06); } }
 .sz-tv-read { max-width: 1300px; margin: 0 auto; padding: 2vw 2.6vw; border-radius: 1.4vw; background: rgba(8, 7, 14, 0.84); font-size: clamp(1.1rem, 1.9vw, 2.4rem); line-height: 1.4; }
-.sz-tv-read p { margin: 0.5em 0; opacity: 0; animation: sz-in 1.2s ease both; animation-delay: calc(0.6s + var(--i, 0) * 5s); }
+.sz-tv-read { display: flex; flex-direction: column; max-height: 82vh; box-sizing: border-box; }
+.sz-tv-read p { margin: 0.5em 0; }
+.sz-tv-read .sz-tv-lines p.on { animation: sz-in 1.2s ease both; }
 .sz-tv-door { text-align: center; padding: 3vh 3vw; border-radius: 2vw; background: rgba(8, 7, 14, 0.8); }
 .sz-tv-question { font-family: var(--display); font-size: clamp(2.6rem, 6vw, 7.6rem); text-transform: uppercase; color: var(--gold); margin: 0; animation: sz-in 1.4s ease both; }
 .sz-tv-votes { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.4vw; margin-top: 3vh; }
@@ -1259,7 +1266,7 @@ button.linkish { background: none; border: 0; padding: 4px 0; text-align: left; 
 .sz-tv-pop { position: fixed; left: 50%; top: 3vh; transform: translate(-50%, -2vh); opacity: 0; padding: 1vh 2vw; border-radius: 99px; background: rgba(9, 7, 16, 0.94); border: 2px solid var(--ok); font-size: clamp(1rem, 1.6vw, 2rem); font-weight: 800; transition: opacity 0.4s, transform 0.4s; pointer-events: none; z-index: 6; }
 .sz-tv-pop.on { opacity: 1; transform: translate(-50%, 0); }
 @media (max-width: 760px) { .sz-tv-gather { grid-template-columns: 1fr; } .sz-tv-join { width: 60vw; margin: 0 auto; } }
-@media (prefers-reduced-motion: reduce) { .sz-tv-card, .sz-tv-read p, .sz-terminal.big p, .sz-tv-player, .sz-tv-question, .sz-tv-banner { animation: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .sz-tv-card, .sz-tv-lines p.on, .sz-tv-player, .sz-tv-question, .sz-tv-banner { animation: none; opacity: 1; } }
 
 /* the GM console */
 .session-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 10px 0 4px; counter-reset: sz; }
