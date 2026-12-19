@@ -39,10 +39,13 @@ export const TABLES = {
     { id: 'pan', skill: 'Pan', name: 'Frying Pan (Pan)', die: '1d6', stat: 'str', damageType: 'Bludgeoning', items: [{ itemId: 'frying-pan', equipped: true }] },
     { id: 'sling', skill: 'Sling', name: 'Sling', die: '1d4', stat: 'dex', damageType: 'Bludgeoning', range: 60, items: [{ itemId: 'sling', equipped: true }] },
   ],
+  styles: [
+    { id: 'slap', skill: 'Slapfighting', name: 'Slapfighting', die: '1d2', hit: 'dex', dmg: 'str', damageType: 'Bludgeoning', effect: { name: 'Big Slap', notes: 'Add a rank damage die.' }, loot: ['bronze-weapon-box'] },
+  ],
   spells: [
     { id: 'zap', skill: 'Static Zap', name: 'Static Zap', die: '1d6', stat: 'int', damageType: 'Shock', range: 30, mana: 1, needs: { int: 4 }, items: [{ itemId: 'blue-soda', qty: 3 }] },
   ],
-  grants: [{ name: 'Patch Up', rank: 1, type: 'Passive', notes: 'Self only.' }],
+  grants: [{ name: 'Patch Up', rank: 1, type: 'Passive', notes: 'Self only.' }, { itemId: 'patch-up-spell', qty: 1 }],
   personal: {
     trauma: ['Lost in a corn maze'],
     looseEnd: ['Left the oven on'],
@@ -93,3 +96,40 @@ export const STORYLETS = [
   { id: 'late', where: 'town', when: { hour: [100, null] }, options: [] },
   { id: 'rats-angry', where: 'town', when: { factions: { rats: [null, -1] }, notFlags: ['ratsPaid'] }, options: [] },
 ];
+
+const sheet = (id, name) => ({
+  id, name, race: 'Human', pronouns: 'they/them', level: 1, crawlerNumber: '2,000,001', floor: 1,
+  stats: Object.fromEntries(['str', 'int', 'con', 'dex', 'cha'].map((k) => [k, { enhanced: 4, unenhanced: 4, mod: 2 }])),
+  health: { max: 20, boxes: 10 }, evade: 2, armor: 0, move: 20, step: 10, aiFavor: 1, size: 'Medium (4)', mana: { max: 4 },
+  attacks: [{ name: 'Scrapping', rank: 3, statMod: 2, damage: '1d4+2', effects: 'Bludgeoning damage' }],
+  inventory: [{ itemId: 'flashlight', qty: 1 }],
+  skills: [{ name: 'Perception', rank: 1, stat: 'int', type: 'Unopposed' }],
+});
+
+/** A small campaign pack (crawl-pack/2) around TABLES, for the Session Zero tests. */
+export const campaignPack = () => ({
+  format: 'crawl-pack/2',
+  kind: 'campaign',
+  id: 'test-campaign',
+  title: 'Test Campaign',
+  crawlers: [],
+  items: ['frying-pan', 'sling', 'blue-soda', 'patch-up-spell', 'flashlight', 'trail-mix', 'rusty-fork'].map((id) => ({ id, name: id, kind: 'misc', text: '' })),
+  lootBoxes: [{ id: 'bronze-weapon-box', name: 'Bronze Weapon Box', tier: 'bronze', items: [{ itemId: 'rusty-fork', qty: 1 }] }],
+  scenes: [
+    { id: 'announce', title: 'The Announcement', readAloud: ['Attention, everyone.', 'The doors open soon.'] },
+    { id: 'stairs', title: 'The Stairs', readAloud: ['A staircase goes down.'] },
+  ],
+  campaign: {
+    floor: 1,
+    blurb: 'A test.',
+    builder: { tables: TABLES },
+    pregens: [sheet('pat', 'Pat Ready'), sheet('sam', 'Sam Ready')],
+    safety: { warning: 'Grim stuff ahead.', veils: [{ id: 'spiders', label: 'Spiders' }, { id: 'gore', label: 'Gore' }] },
+    opening: {
+      announceScene: 'announce',
+      countdown: 18,
+      stairsScene: 'stairs',
+      door: { id: 'door', kind: 'risk', question: 'Go in?', options: [{ id: 'in', label: 'Go in' }, { id: 'wait', label: 'Wait' }], teaser: { title: 'To be continued' } },
+    },
+  },
+});

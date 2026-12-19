@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCrawler, draftProblems, draftReady, backgroundSkills, rollStats, statProblems, rankDie, attackFor, combatChoices } from '../src/campaign/builder.js';
+import { buildCrawler, draftProblems, draftReady, backgroundSkills, rollStats, statProblems, rankDie, attackFor, combatChoices, rollCrawlerNumber, formatNumber, previewSheet, takenSkills } from '../src/campaign/builder.js';
 import { createRng } from '../src/campaign/rng.js';
 import { validatePack } from '../src/pack.js';
 import { TABLES, draft } from './campaign-fixture.js';
@@ -23,21 +23,28 @@ test('a finished draft builds a sheet the fight engine already reads', () => {
   assert.deepEqual(errors.filter((e) => /crawler/.test(e)), []);
 });
 
-test('attacks: base die + rank die + stat mod, unarmed always included', () => {
+test('attacks: to-hit is rank + stat mod, damage is base dice + damage stat mod (no rank die)', () => {
   const c = buildCrawler(draft(), TABLES);
   const [unarmed, pan] = c.attacks;
   assert.equal(unarmed.name, 'Scrapping');
   assert.equal(unarmed.rank, 3);
-  assert.equal(unarmed.damage, '1d4+1d2+2', 'rank 3 adds 1d2; STR 5 is +2');
-  assert.equal(pan.damage, '1d6+1d2+2');
+  assert.equal(unarmed.statMod, 2, 'STR 5 is +2');
+  assert.equal(unarmed.damage, '1d4+2', 'the printed Level 1 sheets add no rank die (only effects like that do)');
+  assert.equal(pan.damage, '1d6+2');
   assert.equal(pan.baseDamage, '1d6');
-  assert.equal(pan.rankDie, '1d2', 'kept apart so a critical can double only the base dice later');
   assert.deepEqual(c.inventory.find((i) => i.itemId === 'frying-pan'), { itemId: 'frying-pan', qty: 1, equipped: true });
+  // the rank damage die, for effects that add one
   assert.equal(rankDie(0), '');
   assert.equal(rankDie(1), '1');
+  assert.equal(rankDie(3), '1d2');
   assert.equal(rankDie(5), '1d4');
   assert.equal(rankDie(11), '1d10');
-  assert.equal(attackFor({ name: 'x', die: '1d4', stat: 'str' }, 1, { str: 5 }).damage, '1d4+3', 'a flat rank bonus folds into the mod');
+  // to-hit and damage can use different stats, and some damage adds no stat at all
+  const bow = attackFor({ name: 'Bow', die: '1d6', hit: 'dex', dmg: 'str', range: 100 }, 3, { str: 2, dex: 6 });
+  assert.equal(bow.statMod, 3, 'DEX 6 to hit');
+  assert.equal(bow.damage, '1d6+1', 'STR 2 on damage');
+  assert.equal(attackFor({ name: 'Gun', die: '1d8', hit: 'dex', dmg: null, range: 150 }, 3, { dex: 5 }).damage, '1d8');
+  assert.equal(attackFor({ name: 'Rock', die: '1d4', range: 40 }, 3, { str: 2, dex: 6 }).hitStat, 'dex', 'ranged defaults to DEX');
 });
 
 test('the same skill from two backgrounds does not stack; the higher rank wins', () => {
@@ -67,23 +74,27 @@ test('starting spells need the stat; granted skills and kits are added', () => {
   const ok = draft({ combat: { id: 'zap' }, stats: { method: 'array', values: { str: 2, int: 6, con: 5, dex: 4, cha: 3 } } });
   const c = buildCrawler(ok, TABLES);
   const zap = c.attacks.find((a) => a.name === 'Static Zap');
-  assert.equal(zap.damage, '1d6+1d2+3');
+  assert.equal(zap.damage, '1d6+3');
   assert.equal(zap.mana, 1);
   assert.equal(c.mana.max, 6);
   assert.ok(c.skills.some((s) => s.name === 'Patch Up' && s.type === 'Passive'));
-  assert.deepEqual(c.inventory.map((i) => i.itemId), ['blue-soda', 'flashlight', 'trail-mix']);
+  assert.deepEqual(c.inventory.map((i) => i.itemId), ['blue-soda', 'patch-up-spell', 'flashlight', 'trail-mix']);
   assert.equal(c.inventory.find((i) => i.itemId === 'trail-mix').qty, 2);
 });
 
 test('personal hooks and backgrounds become sheet notes', () => {
   const c = buildCrawler(draft(), TABLES);
   assert.deepEqual(c.notes.map((n) => n.title), ['Before the dungeon', 'Past trauma', 'Loose end', 'Regret']);
+  const told = buildCrawler(draft({ story: { outside: 'Walking the dog', party: '' }, personal: { ...draft().personal, secret: { regret: true } } }), TABLES);
+  assert.deepEqual(told.notes.map((n) => n.title), ['Before the dungeon', 'Past trauma', 'Loose end', 'Regret', 'Why I was outside']);
+  assert.equal(told.notes.find((n) => n.title === 'Regret').secret, true, 'a hook kept private is marked');
   assert.equal(c.notes[0].text, 'Paper Route Kid · Band Camp · Baker · Kayaking');
 });
 
 test('unfinished drafts list what is missing, step by step', () => {
   const p = draftProblems({ kind: 'human', stats: {} }, TABLES);
-  assert.deepEqual(p.identity, ['give your crawler a name']);
+  assert.deepEqual(p.identity, ['give your crawler a name', 'pick or roll a crawler number']);
+  assert.deepEqual(p.story, [], 'the session-zero questions are optional');
   assert.equal(p.backgrounds.length, 4);
   assert.deepEqual(p.stats, ['set every stat (missing str, int, con, dex, cha)']);
   assert.equal(p.combat.length, 1);
@@ -113,10 +124,55 @@ test('stats: the standard array once each, or rolled dice rerolling 1s', () => {
 });
 
 test('animal crawlers use their own tables and start with no AI Favor', () => {
+  assert.deepEqual(draftProblems({ ...draft(), kind: 'animal', backgrounds: {} }, TABLES).identity, ['say what kind of animal you are']);
   const d = { ...draft(), kind: 'animal', species: 'Goat', size: 'Petite (3)', backgrounds: { pup: { option: 'barn', skills: ['Sniffing', 'Hiding'] } } };
   const c = buildCrawler(d, TABLES);
   assert.equal(c.race, 'Goat');
   assert.equal(c.aiFavor, 0);
   assert.equal(c.size, 'Petite (3)');
   assert.equal(c.attacks[0].name, 'Nip');
+});
+
+test('a hand-to-hand style brings its damage effect and a weapon box', () => {
+  const c = buildCrawler(draft({ combat: { id: 'slap' } }), TABLES);
+  const slap = c.attacks.find((a) => a.skill === 'Slapfighting');
+  assert.equal(slap.rank, 3);
+  assert.equal(slap.statMod, 2, 'DEX 4 to hit');
+  assert.equal(slap.damage, '1d2+2', 'STR 5 on damage');
+  assert.deepEqual(c.skills.find((s) => s.name === 'Big Slap'), { name: 'Big Slap', rank: 3, type: 'Passive', notes: 'Add a rank damage die.' });
+  assert.deepEqual(c.startLoot, ['bronze-weapon-box']);
+});
+
+test('a combat choice is required, and unknown ones are refused', () => {
+  assert.match(draftProblems(draft({ combat: null }), TABLES).combat[0], /choose a weapon, a fighting style or a starting spell/);
+  assert.match(draftProblems(draft({ combat: { id: 'laser' } }), TABLES).combat[0], /choose/);
+});
+
+test('custom starting stuff becomes items of its own', () => {
+  const d = draft({ kit: 'custom', custom: { clothes: 'Pajamas', useful: 'A road flare', weird: '' } });
+  assert.deepEqual(draftProblems(d, TABLES).kit, ['write your weird stuff']);
+  const c = buildCrawler({ ...d, custom: { ...d.custom, weird: 'A rubber duck' } }, TABLES);
+  assert.deepEqual(c.newItems.map((i) => [i.id, i.name]), [['pat-example-clothes', 'Pajamas'], ['pat-example-useful', 'A road flare'], ['pat-example-weird', 'A rubber duck']]);
+  assert.equal(c.inventory.find((i) => i.itemId === 'pat-example-clothes').equipped, true);
+});
+
+test('crawler numbers: rolled in range and written with commas', () => {
+  const rng = createRng('number');
+  for (let i = 0; i < 50; i += 1) {
+    const n = rollCrawlerNumber(rng);
+    assert.ok(n >= 500000 && n <= 12900000);
+  }
+  assert.equal(formatNumber('4102577'), '4,102,577');
+  assert.equal(formatNumber(''), '');
+});
+
+test('the live preview works on a half-made draft', () => {
+  const p = previewSheet({ name: 'Pat', stats: {} }, TABLES);
+  assert.equal(p.stats, null);
+  assert.equal(p.health, null);
+  const full = previewSheet(draft(), TABLES);
+  assert.deepEqual(full.health, { max: 30, slots: 10, perSlot: 3 });
+  assert.equal(full.mana, 3);
+  assert.deepEqual(full.attacks.map((a) => [a.name, a.toHit, a.damage]), [['Scrapping', 5, '1d4+2'], ['Frying Pan (Pan)', 5, '1d6+2']]);
+  assert.equal(takenSkills(draft(), TABLES, 'job').Endurance, 'teens');
 });
