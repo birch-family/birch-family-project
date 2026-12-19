@@ -226,7 +226,7 @@ Diagnostics shows the currency it found, or lists every currency the game has if
   and click to post any missing buffs to `/p` and `/ra`).
   Consumables show bag counts (total charges across bottles for Wizard Oil), active buffs show
   radial cooldown sweeps + remaining duration, and missing or <5m buffs pulse gold (Flask & Elixir
-  glow only while in a raid group). Right-drag to reposition; `/w60 buffs debug` lists active buff
+  glow only while in a raid group). Left and right click do the same thing on every box (right click acts on release, so a right-drag only moves the bar). Right-drag to reposition; `/w60 buffs debug` lists active buff
   names and spell IDs.
 - Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 revive` (a test run), `/w60 ah`
   (the Auctionator lists of every unfinished item that has one), `/w60 buffs` (toggle the raid buffs

@@ -1038,6 +1038,9 @@ local function build()
   head:SetPoint("TOP", 0, -4)
   head:SetText("BUFFS")
 
+  -- Left and right click do the same thing (the secure "type"/"macrotext" attributes have no
+  -- button suffix, so they apply to both). Right click fires on release even with key-down casting,
+  -- so a right-drag that moves the bar doesn't also use the box.
   local keyDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
   local clickEvent = keyDown and "LeftButtonDown" or "LeftButtonUp"
 
@@ -1046,7 +1049,7 @@ local function build()
     local b = CreateFrame("Button", "JBRaidBuffsBtn" .. i, bar, "SecureActionButtonTemplate")
     b:SetSize(SIZE, SIZE)
     b:SetPoint("TOPLEFT", PAD, y)
-    b:RegisterForClicks(clickEvent)
+    b:RegisterForClicks(clickEvent, "RightButtonUp")
     b:SetAttribute("type", "macro")
     b:SetAttribute("macrotext", "")
     attachDrag(b)
@@ -1112,7 +1115,7 @@ local function build()
   raidBtn:SetSize(SIZE, SIZE)
   raidBtn:SetPoint("TOPLEFT", PAD, ry)
   raidBtn:EnableMouse(true)
-  raidBtn:RegisterForClicks("LeftButtonUp")
+  raidBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   raidBtn:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
   attachDrag(raidBtn)
 

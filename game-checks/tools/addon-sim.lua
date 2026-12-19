@@ -64,6 +64,7 @@ function W:GetRegions() return unpack(self.regions or {}) end
 function W:GetChildren() return unpack(self.children or {}) end
 function W:GetFrameLevel() return self.frameLevel or 1 end
 function W:SetFrameLevel(l) self.frameLevel = l end
+function W:RegisterForClicks(...) self.clicks = { ... } end
 function W:Click() if self.scripts.OnClick then self.scripts.OnClick(self, "LeftButton") end end
 function CreateFrame(_, name, parent)
   local w = widget(name)
@@ -1339,6 +1340,17 @@ Auctionator = nil
 local rbMod = ns.raidBuffs
 local rbUi = rbMod.ui()
 check(rbUi.bar and rbUi.bar.shown and #rbUi.buttons == 8 and rbUi.raidBtn, "the raid buffs bar shows on login with all 8 buff boxes plus the raid-buffs summary")
+do -- left and right click do the same thing on every box (right fires on release, so right-drag still moves the bar)
+  local both = true
+  for _, b in ipairs(rbUi.buttons) do
+    local c = table.concat(b.clicks or {}, ",")
+    if not (c:find("LeftButton", 1, true) and c:find("RightButtonUp", 1, true))
+      or b.attrs.type ~= "macro" or b.attrs.type1 or b.attrs.type2 or b.attrs.macrotext1 or b.attrs.macrotext2 then both = false end
+  end
+  local r = table.concat(rbUi.raidBtn.clicks or {}, ",")
+  check(both and r:find("LeftButtonUp", 1, true) and r:find("RightButtonUp", 1, true),
+    "every buff box and the raid-buffs summary answer right click the same as left click")
+end
 local byId = {}
 for _, b in ipairs(rbUi.buttons) do byId[b.slot.id] = b end
 check(byId.flask.count.text == "2" and byId.flask.attrs.macrotext == "/use item:13512" and not byId.flask.glow.shown,

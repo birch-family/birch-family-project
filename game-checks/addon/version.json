@@ -39,7 +39,7 @@
     {
       "path": "addon/WarlockSixty/RaidBuffs.lua",
       "to": "addon",
-      "sha256": "acbb785cecea23ca596707ebb189aa1531603cb17f1be0677344050079699144"
+      "sha256": "181f54d9e2b344f40813f1e2ffb756f3f6052bf6b4d205175e55ff4e561a9102"
     },
     {
       "path": "addon/WarlockSixty/JB.lua",
