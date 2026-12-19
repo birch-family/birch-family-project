@@ -69,6 +69,8 @@ test('build a crawler: rolls happen on the GM side and the sheet joins the roste
   // rolled stats can't be swapped for better ones
   const cheat = draft({ crawlerNumber: String(n), stats: { method: 'roll', values: { str: 6, int: 6, con: 6, dex: 6, cha: 6 } } });
   if (Object.values(rolled).some((v) => v !== 6)) assert.match(g.act({ type: 'campaign/submit', draft: cheat, by: 'p' }).error, /ones you rolled/);
+  // nor for the standard array once rolled
+  assert.match(g.act({ type: 'campaign/submit', draft: draft(), by: 'p' }).error, /those are the ones/);
   g.errors.length = 0;
   g.act({ type: 'campaign/submit', draft: draft({ stats: { method: 'roll', values: rolled }, combat: { id: 'slap' } }), by: 'p' });
   assert.deepEqual(g.errors, []);

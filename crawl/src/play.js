@@ -26,6 +26,7 @@ import { myStatus, toneOf, stillToAct, names, visiblePois, searchable, roamText 
 import { attackLook, skillIcon, STAT_ICON } from './icons.js';
 import { healHint } from './advice.js';
 import { mergeHeard } from './transcript.js';
+import { createSessionPhone } from './sessionphone.js';
 
 startLog('play');
 keepAwake(); // the screen stays on while the game is open (awake.js)
@@ -101,6 +102,8 @@ const screenOf = (t) => (YOU_PAGES.includes(t) ? 'you' : t === 'turn' || t === '
 
 const send = (action) => net.send({ type: 'intent', by: me, action }).catch((e) => { toast(`Not sent: ${e.message}`); throw e; });
 const mine = () => view?.crawlers.find((c) => c.claimedBy === me) || null;
+// a campaign's Session Zero: join, make a crawler, the opening (sessionphone.js)
+const session = createSessionPhone({ send, me, toast: (t) => toast(t), rerender: () => render(), unlock: () => unlock() });
 
 // ------------------------------------------------------------------ effects aimed at me
 /** "Rolled 9: armor soaked 3", when less got through than was rolled. */
@@ -208,6 +211,15 @@ function renderAll() {
   const a = document.activeElement;
   if (a && mainEl.contains(a) && a.matches('textarea, input, select')) { pendingMain = true; return; }
   if (!view) { fill(mainEl, h('div', { class: 'empty' }, h('p', null, online ? 'Waiting for the Game Master to open the console…' : 'Connecting…'), btn('↻ Try again', () => location.reload()))); return; }
+  const zero = session.screen(view, c, sheetTab);
+  if (zero) {
+    tabsEl.hidden = true;
+    nowEl.hidden = true;
+    lastNow = '';
+    mainEl.dataset.screen = 'session';
+    fill(mainEl, zero);
+    return;
+  }
   if (!c) { fill(mainEl, pickScreen()); return; }
   const screens = { play: playTab, you: youTab, feed: feedTab };
   mainEl.dataset.screen = tab;
@@ -263,7 +275,7 @@ function renderTop(c) {
     fill(
       topEl,
       h('span', { class: `status-dot${online ? ' online' : ''}`, id: 'dot' }),
-      h('div', { class: 'who' }, h('b', null, view?.packTitle || 'Crawl Night'), h('span', { class: 'muted small' }, online ? 'Pick your crawler' : 'Connecting…')),
+      h('div', { class: 'who' }, h('b', null, view?.packTitle || 'Crawl Night'), h('span', { class: 'muted small' }, online ? session.topNote(view) || 'Pick your crawler' : 'Connecting…')),
       h('span', { class: 'pill version-pill', 'data-repo-version': '', title: 'Birch Family Hub build version' }, REPO_VERSION),
     );
     return;

@@ -96,6 +96,9 @@ export async function sealContent(opts) {
   const audio = {};
   for (const rel of filesUnder(content, 'audio')) audio[rel.slice('audio/'.length)] = await put(keys.gm, rel);
   const pack = await put(keys.gm, 'pack.json');
+  // campaign packs beside it (src/campaign/): sealed with the GM's key like pack.json
+  const packs = {};
+  for (const id of ['floor-one']) if (existsSync(join(content, `${id}.json`))) packs[id] = await put(keys.gm, `${id}.json`);
   // the two lists: the players' (pictures) and the GM's (everything else, and the players' key)
   const manifest = async (name, key, body) => {
     const path = join(opts.out, name);
@@ -107,13 +110,13 @@ export async function sealContent(opts) {
     added += 1;
   };
   await manifest('players.bin', keys.players, { v: 1, img });
-  await manifest('gm.bin', keys.gm, { v: 1, pack, audio, players: keys.players, firebase: keys.firebase?.apiKey ? { apiKey: keys.firebase.apiKey } : null });
+  await manifest('gm.bin', keys.gm, { v: 1, pack, packs, audio, players: keys.players, firebase: keys.firebase?.apiKey ? { apiKey: keys.firebase.apiKey } : null });
   let removed = 0;
   for (const name of readdirSync(opts.out)) {
     if (name.endsWith('.bin') && !keep.has(name)) { unlinkSync(join(opts.out, name)); removed += 1; }
   }
   const counts = { pictures: Object.keys(img).length, clips: Object.keys(audio).length, added, removed, addedMB: +(bytes / 1048576).toFixed(1) };
-  say(`🔒 Sealed ${counts.pictures} pictures, ${counts.clips} clips and pack.json into ${relative(process.cwd(), opts.out) || '.'} (${added} new or changed file${added === 1 ? '' : 's'}, ${counts.addedMB} MB; ${removed} old removed).`);
+  say(`🔒 Sealed ${counts.pictures} pictures, ${counts.clips} clips, pack.json${Object.keys(packs).length ? ` and ${Object.keys(packs).map((id) => `${id}.json`).join(', ')}` : ''} into ${relative(process.cwd(), opts.out) || '.'} (${added} new or changed file${added === 1 ? '' : 's'}, ${counts.addedMB} MB; ${removed} old removed).`);
   if (!keys.firebase?.apiKey) say('⚠️  No Firebase web key yet: add one with --firebase-key, or game night can’t start.');
   return { link, keyFile, ...counts };
 }

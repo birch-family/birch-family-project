@@ -20,6 +20,7 @@ import { wordRanges, estimateChar } from './narration.js';
 import { roomStatus, toneOf } from './status.js';
 import { tvStage, cardDock } from './tvstage.js';
 import { GFX_CHOICES } from './gfxauto.js';
+import { createSessionTv } from './sessiontv.js';
 
 startLog('tv');
 keepAwake(); // the screen stays on while the game is open (awake.js)
@@ -42,6 +43,7 @@ const startEl = $('start');
 const boardEl = $('board');
 const boardView = createBoardView(boardEl, { label: 'Battle map with everyone\'s position' });
 const miniView = createBoardView(miniEl, { label: 'Minimap: where everyone is' });
+const sessionTv = createSessionTv(midEl, { demo: MODE === 'demo' });
 
 let view = null;
 let frozen = null; // while the fight show plays, the rail and party show the game as it was (fightshow.js)
@@ -126,6 +128,7 @@ function route(f) {
     show.push(f);
     return;
   }
+  if (String(f.kind).startsWith('session-')) { if (stageMode === 'session') sessionTv.fx(f); return; }
   if (rollShow.wants(f)) { rollShow.push(f); return; }
   stage.handle(f);
 }
@@ -257,7 +260,7 @@ const render = scheduler(() => {
   if (mode !== stageMode) { stageMode = mode; tvEl.dataset.stage = mode; if (!cardEl.hidden) fitCard(); }
   const scene = view.scene;
   // the picture behind the story and the lobby (it drifts slowly; CSS does that, not a frame loop)
-  const art = mode === 'story' || mode === 'lobby' ? st.art : '';
+  const art = mode === 'story' || mode === 'lobby' || mode === 'session' ? st.art : '';
   if (art !== lastArt) {
     lastArt = art;
     artEl.style.backgroundImage = art ? `url("${asset(view.assetBase, art)}")` : '';
@@ -281,9 +284,11 @@ const render = scheduler(() => {
   if (st.minimap) miniView.update(view.board, scene.map, view.assetBase, { hint, exits, pois });
   renderCast(st);
   preloadArt();
-  titleEl.textContent = mode === 'lobby' ? view.packTitle : scene?.title || view.packTitle;
-  subEl.textContent = mode === 'lobby' ? '' : scene?.subtitle || '';
+  titleEl.textContent = mode === 'lobby' || mode === 'session' ? view.packTitle : scene?.title || view.packTitle;
+  subEl.textContent = mode === 'session' ? view.campaign.phases.find((p) => p.id === view.campaign.phase)?.title || '' : mode === 'lobby' ? '' : scene?.subtitle || '';
 
+  if (mode === 'session') { lastQr = ''; sessionTv.render(view); return; }
+  sessionTv.reset();
   if (mode === 'lobby') renderLobby();
   else { fill(midEl); lastQr = ''; }
 

@@ -146,9 +146,10 @@ export function reduceCampaign(prev, idx, action, now = Date.now()) {
       const p = me();
       if (!p) return fail('join first');
       if (!gathering()) return fail('the party has already set off');
-      if (!['pregen', 'build'].includes(action.mode)) return fail('choose ready-made or build');
+      const mode = action.mode ?? null; // null: back to the choice
+      if (![null, 'pregen', 'build'].includes(mode)) return fail('choose ready-made or build');
       if (p.crawlerId) drop(p.crawlerId);
-      p.mode = action.mode;
+      p.mode = mode;
       p.ready = false;
       break;
     }
@@ -162,6 +163,7 @@ export function reduceCampaign(prev, idx, action, now = Date.now()) {
       if (holder && holder !== by) return fail(`${def.name} is already taken`);
       if (p.crawlerId && p.crawlerId !== def.id) drop(p.crawlerId);
       if (!cp.roster.some((c) => c.id === def.id)) add(structuredClone(def), by);
+      else s.crawlers[def.id].claimedBy = by;
       p.mode = 'pregen';
       p.crawlerId = def.id;
       p.ready = true;
@@ -200,7 +202,7 @@ export function reduceCampaign(prev, idx, action, now = Date.now()) {
         if (p.rolls.stats) return fail('your stats are already rolled (the GM can allow a reroll)');
         const values = rollStats(rng, rules);
         p.rolls.stats = values;
-        for (const [k, v] of Object.entries(values)) rollFx(p, `${k.toUpperCase()} (1s are rolled again)`, rules.rollSides, v, { stat: k });
+        for (const [k, v] of Object.entries(values)) rollFx(p, `${k.toUpperCase()}${rules.rerollBelow === 2 ? ' (1s roll again)' : rules.rerollBelow > 2 ? ` (under ${rules.rerollBelow} rolls again)` : ''}`, rules.rollSides, v, { stat: k });
         log(`${who(p)} rolled stats: ${Object.values(values).join(' ')}`);
       } else if (what.startsWith('bg:')) {
         const stage = stagesFor({ kind: action.kind }, tables).find((st) => st.id === what.slice(3));
@@ -227,10 +229,12 @@ export function reduceCampaign(prev, idx, action, now = Date.now()) {
       if (!p) return fail('join first');
       if (!gathering()) return fail('the party has already set off');
       const draft = action.draft || {};
+      if (JSON.stringify(draft).length > 20000) return fail('that crawler is too long to send');
       if (draft.kind === 'animal') {
         if (!cp.allowAnimals) return fail('animal crawlers need the GM’s OK');
         if (cp.roster.some((c) => c.race !== 'Human' && c.id !== p.crawlerId && c.built)) return fail('only one animal crawler per party');
       }
+      if (p.rolls?.stats && draft.stats?.method !== 'roll') return fail('you rolled your stats, so those are the ones you use (the GM can allow a reroll)');
       if (draft.stats?.method === 'roll') {
         const rolled = p.rolls?.stats;
         if (!rolled || Object.entries(rolled).some(([k, v]) => draft.stats.values?.[k] !== v)) return fail('rolled stats have to be the ones you rolled');
@@ -436,7 +440,7 @@ export function publicCampaign(state, idx, pack) {
       skills: (d.skills || []).slice(0, 12).map((x) => `${x.name} ${x.rank}`),
       takenBy: holderOf(d.id),
     })) : [],
-    builder: cp.phase === 'gather' ? { rules: { ...BUILDER_DEFAULTS, ...(c.builder?.rules || {}), statMods: undefined }, tables: c.builder?.tables || {} } : null,
+    builder: cp.phase === 'gather' ? { rules: c.builder?.rules || {}, tables: c.builder?.tables || {} } : null,
     announcement: announce && reached('announce') ? { title: announce.title || '', lines: announce.readAloud || [], terminal: announce.terminal || null, sceneId: announce.id } : null,
     countdown: { seconds: op.countdown ?? 18, until: cp.phase === 'countdown' ? cp.countdownUntil : 0 },
     stairs: stairs && reached('stairs') ? { title: stairs.title || '', lines: stairs.readAloud || [], image: stairs.image || '', sceneId: stairs.id } : null,
