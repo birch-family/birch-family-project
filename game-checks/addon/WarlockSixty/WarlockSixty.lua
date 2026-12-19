@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.9.2"
+local VERSION = "1.9.3"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -178,9 +178,15 @@ function rankPoints.info()
   if not C.GetCurrencyListSize or not C.GetCurrencyListInfo then return nil, "no currency list" end
   local okN, n = pcall(C.GetCurrencyListSize)
   if not okN or type(n) ~= "number" then return nil, "currency list unreadable" end
+  local seen = {}
   for i = 1, n do
     local ok, c = pcall(C.GetCurrencyListInfo, i)
     local name = ok and type(c) == "table" and not c.isHeader and c.name
+    if type(name) == "string" and not isSecret(name) then
+      -- Every currency's name and weekly cap, so Diagnostics shows what the game calls Rank Points.
+      local cap = plainNum(c.maxWeeklyQuantity) or 0
+      seen[#seen + 1] = cap > 0 and ("%s (weekly %d/%d)"):format(name, plainNum(c.quantityEarnedThisWeek) or 0, cap) or name
+    end
     if type(name) == "string" and not isSecret(name) and name:lower():find("rank point", 1, true) then
       local cid = tonumber(c.currencyID)
       if not cid and C.GetCurrencyListLink then
@@ -190,7 +196,8 @@ function rankPoints.info()
       return c, nil, cid
     end
   end
-  return nil, ("no Rank Points in the currency list (%d entries; open the Currency tab once)"):format(n)
+  return nil, ("no Rank Points in the currency list (%d entries: %s)"):format(n,
+    #seen > 0 and table.concat(seen, ", "):sub(1, 300) or "none readable; open the Currency tab once")
 end
 
 function rankPoints.check()

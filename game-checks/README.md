@@ -171,7 +171,7 @@ gems 1–3 from bags and bank, raid lockout progress in red/green, already-compl
 quests, and this week's **Rank Points** `X/Y` toward the weekly cap). **Hit the Rank Points cap**
 ticks itself: the addon reads the game's Rank Points currency (on login, `/reload` and currency
 changes, at most once every 2 seconds) and ticks the weekly when this week's points reach the cap;
-Diagnostics shows the currency it found. The daily Soul Shards and mail/AH reminders were removed. Tasks you added on the page sync live via `Board.lua` and show under **My tasks**. Press
+Diagnostics shows the currency it found, or lists every currency the game has if none is called Rank Points. The daily Soul Shards and mail/AH reminders were removed. Tasks you added on the page sync live via `Board.lua` and show under **My tasks**. Press
 **B** on the Steam Deck controller (or **Esc**) to close any addon window.
 - **Tick or untick anything.** It's saved straight away and reaches the page when you log out or
   `/reload`. Ticks made on the page show up at your next login. Wherever a tick was made, the newest
@@ -216,14 +216,17 @@ Diagnostics shows the currency it found. The daily Soul Shards and mail/AH remin
   bags it casts Create Spellstone; with one, it applies it to your main hand like Wizard Oil. Any
   bag item named "…Spellstone…" counts, whatever its item ID, and Diagnostics shows which stone it
   found), **Wizard Oil**
-  (applied straight to main hand), **Food (Well Fed / Spotted Yellowtail)**, **Soulstone**
+  (applied straight to main hand; the oil and a spellstone replace each other on the main hand, so
+  only the box whose enchant is on the weapon shows the timer. The addon tells them apart by the
+  weapon tooltip, else by the enchant's ID, which it learns from the box you clicked just before
+  it appeared; Diagnostics shows "Main-hand enchant: …"), **Food (Well Fed / Spotted Yellowtail)**, **Soulstone**
   (tracks target + 30-minute cooldown), and a color-coded **Raid group buffs**
   summary (`X/6`, green/yellow/red; hover to see which raid buffs—including variants like Arcane
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing,
   and click to post any missing buffs to `/p` and `/ra`).
   Consumables show bag counts (total charges across bottles for Wizard Oil), active buffs show
   radial cooldown sweeps + remaining duration, and missing or <5m buffs pulse gold (Flask & Elixir
-  glow only while in a raid group). Right-drag to reposition; `/w60 buffs debug` lists active buff
+  glow only while in a raid group). Left and right click do the same thing on every box (right click acts on release, so a right-drag only moves the bar). Right-drag to reposition; `/w60 buffs debug` lists active buff
   names and spell IDs.
 - Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 revive` (a test run), `/w60 ah`
   (the Auctionator lists of every unfinished item that has one), `/w60 buffs` (toggle the raid buffs
