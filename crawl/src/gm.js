@@ -2,7 +2,7 @@
 // saves to this browser, and broadcasts the public view + show effects to the other screens.
 
 import { connect, serverInfo, gmKey, sendLogsNow, MODE } from './net.js';
-import { validatePack, indexPack, applySheetSet, sheetSetsOf, DEFAULT_SHEETS, STAT_KEYS, STAT_NAMES } from './pack.js';
+import { validatePack, indexPack, applySheetSet, sheetSetsOf, DEFAULT_SHEETS, STAT_KEYS, STAT_NAMES, isCampaignPack } from './pack.js';
 import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION, lootOpensHere } from './state.js';
 import { publicView } from './view.js';
 import { createBoardView } from './boardview.js';
@@ -30,6 +30,8 @@ import { FIGHT_PACES } from './showtime.js';
 import { nextMove, handoffNote, rollRequest, WAIT_CHOICES, approachGap, repeatCount, REPEAT_LIMIT, closeIn } from './autopilot.js';
 import { vetLine, VET_HELLO } from './veteran.js';
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
+import { createCampaign, reduceCampaign, sessionMove, publicCampaign, withRoster, playersOf, everyoneReady, notSeen, PHASES as SESSION_PHASES, PHASE_TITLES } from './campaign/session.js';
+import { STEP_TITLES } from './campaign/builder.js';
 
 startLog('gm');
 keepAwake(); // the screen stays on while the game is open (awake.js)
@@ -47,6 +49,18 @@ let state = null;
 let info = null;
 let packProblems = { errors: [], warnings: [] };
 let packSource = 'demo';
+// Which campaign tonight is (index.html's "Host tonight" buttons pass ?campaign=): 'classic' is the
+// original one-shot (pack.json), anything else a campaign pack beside it (src/campaign/session.js).
+const CAMPAIGNS = ['classic', 'floor-one'];
+const CAMPAIGN = (() => {
+  const q = new URLSearchParams(location.search).get('campaign');
+  try {
+    if (q && CAMPAIGNS.includes(q)) { localStorage.setItem('crawl-campaign', q); return q; }
+    const kept = localStorage.getItem('crawl-campaign');
+    return CAMPAIGNS.includes(kept) ? kept : 'classic';
+  } catch { return CAMPAIGNS.includes(q) ? q : 'classic'; }
+})();
+let campaignNote = ''; // why the chosen campaign couldn't load (and the original one did)
 let online = false;
 const ui = { restSay: null, nudgeText: '', tab: 'scene', achTargets: new Set(), giveItem: {}, lootTo: '', monsterTarget: {}, monsterAdv: {}, attackAdv: {}, amount: {}, customFight: { monsterId: '', count: 1, ambush: false }, announceTitle: '', announceText: '', npcLine: '' };
 const rollPads = new Map();
@@ -89,7 +103,9 @@ async function loadPack() {
     try {
       const key = gmSealKey();
       const list = await openGmList(key);
-      pack = await openSealedJson(key, list.pack);
+      const sealedCampaign = CAMPAIGN !== 'classic' ? list.packs?.[CAMPAIGN] : null;
+      if (CAMPAIGN !== 'classic' && !sealedCampaign) campaignNote = 'That campaign isn’t in the sealed copy yet (run crawl/seal.mjs again and publish). Here’s the original.';
+      pack = await openSealedJson(key, sealedCampaign || list.pack);
       await loadPictures(list.players);
       base = SEALED;
       packSource = 'private';
@@ -106,7 +122,9 @@ async function loadPack() {
   }
   if (MODE === 'party' && info?.content?.found) {
     try {
-      const r = await fetch('/content/pack.json', { cache: 'no-store' });
+      const wanted = CAMPAIGN !== 'classic' && (info.content.campaigns || []).includes(CAMPAIGN) ? `${CAMPAIGN}.json` : 'pack.json';
+      if (CAMPAIGN !== 'classic' && wanted === 'pack.json') campaignNote = `There’s no ${CAMPAIGN}.json in your content folder yet. Here’s the original.`;
+      const r = await fetch(`/content/${wanted}`, { cache: 'no-store' });
       if (!r.ok) throw new Error(`the server said ${r.status}`);
       pack = await r.json();
       base = '/content/';
@@ -116,7 +134,7 @@ async function loadPack() {
     }
   }
   if (!pack) {
-    pack = await (await fetch('demo/pack.json', { cache: 'no-cache' })).json();
+    pack = await (await fetch(CAMPAIGN !== 'classic' ? `demo/${CAMPAIGN}.json` : 'demo/pack.json', { cache: 'no-cache' })).json();
     base = 'demo/';
     packSource = 'demo';
   }
@@ -130,9 +148,17 @@ async function loadPack() {
     return;
   }
   rawPack = pack;
-  const saved = loadSave();
-  useSheets(saved?.sheets);
-  state = saved || createGame(pack, { sheets: DEFAULT_SHEETS });
+  let saved;
+  if (isCampaignPack(rawPack)) {
+    // a campaign: no crawlers yet; Session Zero makes them (src/campaign/session.js)
+    saved = loadCampaignSave();
+    state = saved || newCampaignGame();
+    useCampaign();
+  } else {
+    saved = loadSave();
+    useSheets(saved?.sheets);
+    state = saved || createGame(pack, { sheets: DEFAULT_SHEETS });
+  }
   snapshot(saved ? 'loaded the saved game' : 'new game');
   $('packTitle').textContent = pack.title;
   broadcastView();
@@ -145,6 +171,26 @@ function useSheets(sheets) {
   pack = applySheetSet(rawPack, sheets || DEFAULT_SHEETS);
   idx = indexPack(pack);
 }
+
+/** A campaign's pack as the game sees it: the crawlers made in Session Zero, and their made-up items. */
+function useCampaign() {
+  pack = withRoster(rawPack, state.campaign);
+  idx = indexPack(pack);
+}
+function newCampaignGame() {
+  const s = createGame(withRoster(rawPack, { roster: [], items: [] }));
+  s.sceneId = null; // no scene until the announcement
+  s.campaign = createCampaign(rawPack);
+  return s;
+}
+function loadCampaignSave() {
+  try {
+    const s = JSON.parse(localStorage.getItem(`crawl-game:${rawPack.id}`) || 'null');
+    if (s?.v === SAVE_VERSION && s.packId === rawPack.id && s.campaign?.roster?.every((c) => s.crawlers[c.id])) return s;
+  } catch { /* corrupt save: start fresh */ }
+  return null;
+}
+const inSession = () => !!(state?.campaign && state.campaign.phase !== 'play');
 
 const saveKey = () => `crawl-game:${pack.id}`;
 function loadSave() {
@@ -176,7 +222,7 @@ function dispatch(action) {
   if (!state) return false;
   let r;
   try {
-    r = reduce(state, idx, action);
+    r = state.campaign ? reduceCampaign(state, idx, action) : reduce(state, idx, action);
   } catch (err) {
     // a bug in the rules code: keep the game as it was, and say so
     logError('action-crashed', { action, error: err });
@@ -193,6 +239,7 @@ function dispatch(action) {
   }
   const before = state;
   state = r.state;
+  if (state.campaign && String(action.type).startsWith('campaign/')) useCampaign(); // the roster may have changed
   actionCount += 1;
   log('action', { type: action.type, action, fx: r.fx.map((f) => f.kind), changed: summarizeChange(before, state) });
   if (SNAPSHOT_ON.has(action.type) || actionCount % SNAPSHOT_EVERY === 0) snapshot(action.type);
@@ -213,6 +260,7 @@ function broadcastView() {
   view.assetBase = base;
   view.mode = MODE;
   view.joinUrl = info?.joinUrl || '';
+  if (state.campaign) view.campaign = publicCampaign(state, idx, rawPack);
   view.joinAnywhere = !!info?.tunnel; // the web tunnel: any network, private link
   if (night) {
     view.joinUrl = night.status().joinUrl;
@@ -244,6 +292,8 @@ function gmFx(f) {
   if (f.kind === 'submitted' || f.kind === 'joined') { play('ping'); toast(f.kind === 'joined' ? `${f.name} joined` : `${f.name}: ${f.summary}`); }
   if (f.kind === 'roll' && f.crawlerId) play('ping');
   if (f.kind === 'move-proposed') { play('ping'); toast(`${f.name} wants to move. Accept it on the board.`); }
+  if (f.kind === 'session-joined') { play('ping'); toast(`${f.name || 'A phone'} joined`); }
+  if (f.kind === 'session-ready') { play('ping'); toast(`${f.name} is ready${f.how === 'pregen' ? ' (ready-made)' : ''}`); }
   if (f.kind === 'favor') toast(`${f.name} spends AI Favor to reroll`);
   if (f.kind === 'intervening') toast(`${f.name} intervenes for ${f.for}`);
 }
@@ -481,6 +531,7 @@ function narratorCard() {
 
 // ---------------- Scene
 function sceneTab() {
+  if (inSession()) return sessionTab();
   const scene = idx.scenes.get(state.sceneId) || pack.scenes?.[0];
   const list = h('div', { class: 'scene-list' }, (pack.scenes || []).map((s) => btn(s.title, () => dispatch({ type: 'set-scene', sceneId: s.id }), { class: s.id === state.sceneId ? 'on' : '' })));
   if (!scene) return [list, h('p', { class: 'empty' }, 'This pack has no scenes yet.')];
@@ -1139,6 +1190,117 @@ function rulesTab() {
   ];
 }
 
+// ---------------- Session Zero (a campaign's start: src/campaign/session.js)
+// The Scene tab while a campaign's crawlers are being made and the opening plays: who's joined,
+// how far each phone has got, and the button for the next part.
+
+/** Runs every second (and on autopilot's beat): the countdown, and autopilot's Session Zero moves. */
+function sessionStep() {
+  const read = {};
+  for (const [sid, list] of Object.entries(state.readAloud || {})) read[sid] = list.length >= (idx.scenes.get(sid)?.readAloud?.length || 1);
+  let m;
+  try {
+    m = sessionMove(state, idx, { now: Date.now(), auto: !!state.autopilot?.on, narrating: !!narrator.current, read });
+  } catch (err) { logError('session-crashed', { error: err }); return; }
+  if (state.autopilot?.on) { apMove = m; paintAutopilot(); }
+  if (m.narrate) doNow({ narrate: m.narrate.paras }, idx.scenes.get(m.narrate.sceneId));
+  if (m.at !== null && m.at <= Date.now()) for (const a of m.acts) { log('session', { why: m.why, act: a.type }); dispatch({ ...a, auto: true }); }
+  if (state.campaign?.phase === 'countdown' && ui.tab === 'scene') renderPane();
+}
+
+const sessionWho = (p) => p.summary?.name || p.name || 'New player';
+function sessionPlayerRow(p) {
+  const cp = state.campaign;
+  const status = p.ready && p.crawlerId
+    ? `✓ ${idx.crawlers.get(p.crawlerId)?.name || p.crawlerId}${p.mode === 'pregen' ? ' (ready-made)' : ''}`
+    : p.mode === 'build' ? `Building: ${STEP_TITLES[p.step] || 'Review'}`
+      : p.mode === 'pregen' ? 'Looking at the ready-made crawlers' : 'Just joined';
+  const rolled = Object.keys(p.rolls || {}).filter((k) => k !== 'number');
+  return h('div', { class: 'bank-item' },
+    h('div', null,
+      h('div', { class: 't' }, p.name || 'A phone', ' ', p.ready ? h('span', { class: 'pill ok' }, 'ready') : null),
+      h('div', { class: 'x' }, status),
+      p.summary?.skills?.length && !p.ready ? h('div', { class: 'muted small' }, p.summary.skills.join(' · ')) : null,
+      cp.phase !== 'gather' && SESSION_PHASES.includes(cp.phase) && notSeen(cp).includes(p.dev) ? h('div', { class: 'muted small' }, '⏳ hasn’t tapped Continue') : null),
+    cp.phase === 'gather' ? h('div', { class: 'row' },
+      rolled.length ? btn('Allow a reroll', () => dispatch({ type: 'campaign/reroll-ok', dev: p.dev }), { class: 'small ghost', title: `Clears their rolls (${rolled.join(', ')}) so they can roll again` }) : null,
+      btn('Remove', () => { if (confirm(`Remove ${p.name || 'this phone'} from tonight?`)) dispatch({ type: 'campaign/kick', dev: p.dev }); }, { class: 'small ghost' })) : null);
+}
+
+function sessionTab() {
+  const cp = state.campaign;
+  const op = idx.campaign?.opening || {};
+  const at = SESSION_PHASES.indexOf(cp.phase);
+  const players = playersOf(cp);
+  const waiting = players.filter((p) => !p.ready);
+  const next = SESSION_PHASES[at + 1];
+  const nextLabel = { reveal: '🎭 Reveal the party', announce: '📣 The Announcement', countdown: '⏱ Start the countdown', stairs: '🚪 The doors open', door: '⬇️ Down to the door' }[next];
+  const go = () => {
+    if (cp.phase === 'gather' && waiting.length) {
+      if (!confirm(`Still making crawlers: ${waiting.map(sessionWho).join(', ')}. Go on without them? (They can join in later.)`)) return;
+      dispatch({ type: 'campaign/next', force: true });
+    } else dispatch({ type: 'campaign/next' });
+  };
+  const scene = (id) => (id ? idx.scenes.get(id) : null);
+  const secs = cp.phase === 'countdown' ? Math.max(0, Math.ceil((cp.countdownUntil - Date.now()) / 1000)) : 0;
+  const unseen = ['reveal', 'announce', 'stairs'].includes(cp.phase) ? notSeen(cp).map((dev) => sessionWho(players.find((p) => p.dev === dev) || {})) : [];
+  const doorView = cp.phase === 'door' ? publicCampaign(state, idx, rawPack).door : null;
+  return [
+    h('div', { class: 'card' },
+      h('div', { class: 'row' },
+        h('div', null, h('h2', null, `🎬 ${rawPack.title}: Session Zero`), h('p', { class: 'muted' }, PHASE_TITLES[cp.phase])),
+        h('span', { class: 'spacer' }),
+        at > 0 ? btn(`◀ ${PHASE_TITLES[SESSION_PHASES[at - 1]]}`, () => dispatch({ type: 'campaign/phase', phase: SESSION_PHASES[at - 1] }), { class: 'ghost small', title: 'Go back a step' }) : null,
+        nextLabel ? btn(nextLabel, go, { class: 'primary', disabled: cp.phase === 'gather' && !cp.roster.length }) : null),
+      h('ol', { class: 'session-steps' }, SESSION_PHASES.filter((p) => p !== 'play').map((p, i) => h('li', { class: i < at ? 'done' : i === at ? 'now' : '' }, PHASE_TITLES[p]))),
+      cp.phase === 'gather' ? h('p', { class: 'muted small' }, players.length
+        ? `${players.length - waiting.length} of ${players.length} ready. ${everyoneReady(cp) ? 'Everyone’s ready: reveal the party when the table is.' : 'Players join from the QR code on the TV.'}`
+        : 'Nobody yet. Players scan the QR code on the TV to join.') : null,
+      unseen.length ? h('p', { class: 'muted small' }, `Waiting for Continue from: ${unseen.join(', ')}`) : null),
+    cp.phase === 'gather' ? [
+      h('section', null, h('h3', null, `Players (${players.length})`), players.length ? h('div', { class: 'bank' }, players.map(sessionPlayerRow)) : h('p', { class: 'empty' }, 'No one has joined yet.')),
+      h('section', { class: 'card' },
+        h('h3', null, 'Table rules'),
+        h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: cp.allowAnimals, onchange: (e) => dispatch({ type: 'campaign/allow-animals', on: e.target.checked }) }), 'Allow an animal crawler (one per party, no AI Favor)'),
+        cp.veils.length ? h('p', { class: 'small' }, `Someone asked to keep these off-screen: ${cp.veils.map((v) => (idx.campaign?.safety?.veils || []).find((x) => x.id === v)?.label || v).join(', ')}.`) : h('p', { class: 'muted small' }, 'No one has asked to keep anything off-screen.')),
+    ] : null,
+    cp.phase === 'reveal' ? h('section', null, h('h3', null, 'The party'), h('div', { class: 'bank' }, pack.crawlers.map((c) => h('div', { class: 'bank-item' },
+      h('div', null, h('div', { class: 't' }, c.name), h('div', { class: 'x' }, `${c.race} · #${c.crawlerNumber || '?'} · ${c.health.max} HP · ${c.attacks.map((a) => a.name).join(', ')}`)))))) : null,
+    cp.phase === 'announce' && scene(op.announceScene) ? readAloudBlock(scene(op.announceScene)) : null,
+    cp.phase === 'countdown' ? h('div', { class: 'card attn' }, h('h2', null, `⏱ ${secs} s`), h('p', { class: 'muted' }, 'The doors open by themselves when it reaches zero.')) : null,
+    cp.phase === 'stairs' && scene(op.stairsScene) ? readAloudBlock(scene(op.stairsScene)) : null,
+    doorView ? h('div', { class: 'card' },
+      h('h2', null, doorView.question),
+      doorView.text ? h('p', null, doorView.text) : null,
+      h('ul', null, doorView.options.map((o) => h('li', null, `${o.label}: ${doorView.counts[o.id] || 0}`))),
+      h('p', { class: 'muted small' }, doorView.result ? 'Everyone has voted.' : `Waiting on: ${doorView.missing.map((cid) => idx.crawlers.get(cid)?.name || cid).join(', ') || 'nobody'}`),
+      h('p', { class: 'small' }, '🚧 This is where the build stops for now: the floor itself comes next.')) : null,
+    scene(cp.phase === 'stairs' ? op.stairsScene : op.announceScene)?.gmNotes?.length && ['announce', 'stairs'].includes(cp.phase)
+      ? h('section', null, h('h3', null, 'GM notes'), h('ul', { class: 'gm-notes' }, scene(cp.phase === 'stairs' ? op.stairsScene : op.announceScene).gmNotes.map((n) => h('li', null, n)))) : null,
+  ];
+}
+
+/** Tonight's campaign: the original one-shot, or a campaign that starts with making crawlers. */
+function campaignCard() {
+  const choices = [
+    { id: 'classic', title: 'The original one-shot', note: 'Six ready-made crawlers, straight into the story.' },
+    { id: 'floor-one', title: 'Floor One, from Level 1', note: 'Players build a crawler or take a ready-made one, then the first floor, one decision at a time.' },
+  ];
+  const pick = (id) => {
+    if (id === CAMPAIGN) return;
+    const u = new URL(location.href);
+    u.searchParams.set('campaign', id);
+    location.assign(u.toString()); // each campaign keeps its own save
+  };
+  return h('section', { class: 'card' },
+    h('h3', null, '🗺️ Campaign'),
+    choices.map((c) => h('label', { class: 'sheet-opt' },
+      h('input', { type: 'radio', name: 'campaign', checked: c.id === CAMPAIGN, onchange: () => pick(c.id) }),
+      h('span', null, h('b', null, c.title), h('span', { class: 'muted small' }, ` ${c.note}`)))),
+    campaignNote ? h('p', { class: 'small' }, `⚠️ ${campaignNote}`) : null,
+    h('p', { class: 'muted small' }, 'Each campaign keeps its own saved game in this browser. Switching reloads this screen; the phones and TV follow.'));
+}
+
 // ---------------- Setup
 /** Which crawler sheets tonight's game uses. Changing them starts the game over. */
 function sheetsCard() {
@@ -1299,7 +1461,7 @@ function nightCard() {
 }
 
 function setupTab() {
-  const out = [];
+  const out = [campaignCard()];
   if (night) out.push(nightCard(), nightLogCard());
   if (MODE === 'party' && info) {
     out.push(h('section', { class: 'card' },
@@ -1341,8 +1503,8 @@ function setupTab() {
       try {
         const s = JSON.parse(await e.target.files[0].text());
         if (s?.v !== SAVE_VERSION || s.packId !== pack.id) throw new Error('that save is for a different adventure');
-        useSheets(s.sheets);
         state = s;
+        if (state.campaign) useCampaign(); else useSheets(s.sheets);
         save();
         broadcastView();
         renderAll();
@@ -1362,7 +1524,7 @@ function setupTab() {
           setTimeout(() => URL.revokeObjectURL(a.href), 1000);
         }),
         file,
-        btn('🔄 Reset game', () => { if (confirm('Start over? Health, loot, achievements and phones all reset.')) { snapshot('before a reset'); state = createGame(pack, { sheets: state.sheets }); log('reset'); save(); broadcastView(); renderAll(); } }, { class: 'danger' }),
+        btn('🔄 Reset game', () => { if (confirm('Start over? Health, loot, achievements and phones all reset.')) { snapshot('before a reset'); if (state.campaign) { state = newCampaignGame(); useCampaign(); } else state = createGame(pack, { sheets: state.sheets }); log('reset'); save(); broadcastView(); renderAll(); } }, { class: 'danger' }),
       ),
     ));
   }
@@ -1592,6 +1754,7 @@ const apClock = (() => {
 let nudgeShown = false;
 function onTick() {
   if (!state) return;
+  if (inSession()) { sessionStep(); return; }
   for (const a of chores(state, idx, Date.now())) dispatch({ ...a, auto: true });
   if (state.autopilot?.on) { if (!apTimer) autopilotTick(); return; }
   const due = !!nudgeDue(state, idx, Date.now(), { narrating: !!narrator.current });
@@ -1609,6 +1772,7 @@ function autopilotSoon(ms = 0) {
 
 function autopilotTick() {
   if (!state?.autopilot?.on) { apMove = null; return; }
+  if (inSession()) { sessionStep(); return; }
   let m;
   try {
     // a voice: the browser's, or this scene's recorded narration

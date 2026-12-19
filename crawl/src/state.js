@@ -29,25 +29,28 @@ const MAX_LOG = 60;
 const MAX_DONE_ROLLS = 12;
 const D20_PURPOSES = new Set(['check', 'to-hit', 'evade']);
 
+/** A crawler's live state at the start of a game (or when a campaign adds them to the roster). */
+export function liveCrawler(c, idx) {
+  return {
+    hp: c.health.max,
+    mana: c.mana?.max ?? 0,
+    effects: [],
+    inventory: (c.inventory || []).map((s) => ({ itemId: s.itemId, qty: s.qty ?? 1, equipped: !!s.equipped })),
+    achievements: [],
+    pendingLoot: [],
+    pendingInjuries: [],
+    claimedBy: null,
+    absent: false,
+    actions: idx.rules.actionsPerRound,
+    favor: Number(c.aiFavor) || 0,
+  };
+}
+
 /** A new game. `sheets` records which sheet set's crawlers it was made with (pack.js applySheetSet). */
 export function createGame(pack, { sheets = 'default' } = {}) {
   const idx = indexPack(pack);
   const crawlers = {};
-  for (const c of pack.crawlers) {
-    crawlers[c.id] = {
-      hp: c.health.max,
-      mana: c.mana?.max ?? 0,
-      effects: [],
-      inventory: (c.inventory || []).map((s) => ({ itemId: s.itemId, qty: s.qty ?? 1, equipped: !!s.equipped })),
-      achievements: [],
-      pendingLoot: [],
-      pendingInjuries: [],
-      claimedBy: null,
-      absent: false,
-      actions: idx.rules.actionsPerRound,
-      favor: Number(c.aiFavor) || 0,
-    };
-  }
+  for (const c of pack.crawlers) crawlers[c.id] = liveCrawler(c, idx);
   const floor = Number(pack.startFloor ?? pack.crawlers[0]?.floor ?? 1) || 1;
   return {
     v: SAVE_VERSION,

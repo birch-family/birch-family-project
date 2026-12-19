@@ -18,7 +18,7 @@
 <body class="page-home">
   <div class="home-top">
     <span class="spacer"></span>
-    <span class="pill version-pill" data-repo-version title="Birch Family Hub build version">v0.6.26</span>
+    <span class="pill version-pill" data-repo-version title="Birch Family Hub build version">v0.7.0</span>
     <span class="pill" id="modePill">Sample mode</span>
   </div>
   <main>
@@ -27,28 +27,56 @@
       <p>A game-master companion for tabletop RPG nights. The TV is the world, the tablet is the monsters, every phone is a crawler's HUD, and the GM runs the show.</p>
     </div>
 
-    <nav class="roles" aria-label="Choose this screen's job">
-      <a class="card role big" href="play.html">
+    <section class="home-join" aria-labelledby="joinHead">
+      <h2 class="display home-kicker" id="joinHead">Playing tonight?</h2>
+      <a class="card role big join" href="play.html">
         <span class="ico" aria-hidden="true">📱</span>
-        <h2>I'm a player</h2>
-        <span class="muted">Pick your crawler. Act on your turn, roll dice, open loot.</span>
+        <span><b class="role-title">I'm a player</b>
+        <span class="muted">Scan the code on the TV, or tap here. Then make your crawler or pick one that's ready to go.</span></span>
       </a>
-      <a class="card role" href="tv.html">
-        <span class="ico" aria-hidden="true">📺</span>
-        <h2>TV</h2>
-        <span class="muted">The world: scenes, maps, the party's health, every big moment.</span>
-      </a>
-      <a class="card role" href="table.html">
-        <span class="ico" aria-hidden="true">👹</span>
-        <h2>Table tablet</h2>
-        <span class="muted">What you're facing: monsters in a fight, or the NPC you're talking to.</span>
-      </a>
-      <a class="card role" href="gm.html">
-        <span class="ico" aria-hidden="true">🎛️</span>
-        <h2>Game Master</h2>
-        <span class="muted">The console. Runs on the GM's MacBook.</span>
-      </a>
-    </nav>
+    </section>
+
+    <section aria-labelledby="hostHead">
+      <h2 class="display home-kicker" id="hostHead">Hosting tonight? Pick the campaign</h2>
+      <nav class="campaigns" aria-label="Choose tonight's campaign">
+        <a class="card campaign" href="gm.html?campaign=classic" data-campaign="classic">
+          <span class="ico" aria-hidden="true">🎬</span>
+          <h3>The original one-shot</h3>
+          <span class="muted">Six ready-made crawlers, straight into the story. One evening, start to finish.</span>
+          <span class="tags"><span class="pill">ready-made crawlers</span><span class="pill">one night</span></span>
+          <span class="last pill ok" hidden>last time</span>
+        </a>
+        <a class="card campaign" href="gm.html?campaign=floor-one" data-campaign="floor-one">
+          <span class="ico" aria-hidden="true">🗝️</span>
+          <h3>Floor One, from Level 1</h3>
+          <span class="muted">Everyone builds a crawler together (or takes a ready-made one), then the first floor, one decision at a time. Choices change what happens next.</span>
+          <span class="tags"><span class="pill">build your crawler</span><span class="pill">many nights</span><span class="pill">new</span></span>
+          <span class="last pill ok" hidden>last time</span>
+        </a>
+      </nav>
+      <p class="muted small home-note">This opens the Game Master's console on this computer. Each campaign keeps its own saved game.</p>
+    </section>
+
+    <section aria-labelledby="screensHead">
+      <h2 class="display home-kicker" id="screensHead">The other screens</h2>
+      <nav class="roles" aria-label="Choose this screen's job">
+        <a class="card role" href="tv.html">
+          <span class="ico" aria-hidden="true">📺</span>
+          <h2>TV</h2>
+          <span class="muted">The world: scenes, maps, the party's health, every big moment.</span>
+        </a>
+        <a class="card role" href="table.html">
+          <span class="ico" aria-hidden="true">👹</span>
+          <h2>Table tablet</h2>
+          <span class="muted">What you're facing: monsters in a fight, or the NPC you're talking to.</span>
+        </a>
+        <a class="card role" href="gm.html">
+          <span class="ico" aria-hidden="true">🎛️</span>
+          <h2>Game Master</h2>
+          <span class="muted">The console, on the campaign it had last. Runs on the GM's MacBook.</span>
+        </a>
+      </nav>
+    </section>
 
     <section class="card mode-note" id="modeNote">
       <h2 class="display">Sample mode</h2>

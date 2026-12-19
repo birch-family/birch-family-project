@@ -83,3 +83,12 @@ test('tvStage: crawlers sitting out leave the stage; whoever is rolling steps fo
   assert.ok(!st.cast.includes(b.id));
   assert.deepEqual(st.focus, [a.id]);
 });
+
+test('a campaign in Session Zero gets its own stage, over the cover and then the stairs', () => {
+  const view = { tv: { mode: 'lobby' }, cover: 'img/cover.svg', crawlers: [], campaign: { phase: 'gather', stairs: null } };
+  assert.equal(tvStage(view).mode, 'session');
+  assert.equal(tvStage(view).art, 'img/cover.svg');
+  const door = { ...view, campaign: { phase: 'door', stairs: { image: 'img/stairs.svg' } } };
+  assert.equal(tvStage(door).art, 'img/stairs.svg');
+  assert.equal(tvStage({ ...view, campaign: { phase: 'play' } }).mode, 'lobby');
+});
