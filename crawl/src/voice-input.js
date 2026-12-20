@@ -25,8 +25,8 @@ export function matchCrawlerFromSpeech(transcript, crawlers = []) {
   let bestPos = Infinity;
   for (const c of active) {
     const full = String(c.name || '').trim().toLowerCase();
-    const first = full.split(/\s+/)[0] || '';
-    for (const token of [full, first]) {
+    const parts = full.split(/\s+/).filter((w) => w.length >= 3);
+    for (const token of [full, ...parts]) {
       if (!token || token.length < 2) continue;
       const re = new RegExp(`\\b${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:['’]s)?\\b`, 'i');
       const m = re.exec(lower);
