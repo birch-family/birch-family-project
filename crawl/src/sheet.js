@@ -205,13 +205,13 @@ function pageCombat({ view, c, incoming, rerollable, callbacks }) {
     const f = attackFormula(a);
     const canStrike = hasFoes && attackPhase && c.actions > 0 && !c.down;
     return btn([
-      h('span', { class: 'atk-col-name ink-val' }, a.name),
+      h('span', { class: 'atk-col-name ink-val' }, a.fromItem ? `${a.name} 🎒` : a.name),
       h('span', { class: 'atk-col-hit ink-val' }, f.rank !== null && f.statMod !== null ? `${f.rank} + ${f.statMod}` : modText(f.hitTotal)),
       h('span', { class: 'atk-col-dmg ink-val' }, f.dmgMod !== null ? `${f.dice} ${f.dmgMod >= 0 ? '+' : '−'} ${Math.abs(f.dmgMod)}` : f.dice),
       h('span', { class: 'atk-col-fx ink-val small' }, a.effects || (a.range ? `Range ${a.range} ft` : 'Melee')),
     ], () => callbacks.onAttack?.(a.index), {
       class: `dcc-atk-row${canStrike ? ' ready' : ''}`,
-      title: canStrike ? `Attack with ${a.name}` : `${a.name} (${a.toHit}, ${a.damage})`,
+      title: canStrike ? `Attack with ${a.name}` : `${a.name} (${a.toHit}, ${a.damage})${a.fromItem ? ' · equipped gear' : ''}`,
     });
   });
 
@@ -362,11 +362,11 @@ function pageSkills({ c, checkedSkills, toggleSkillCheck, callbacks }) {
     const checked = checkedSkills.has(k.name);
     return h('div', { class: 'dcc-skill-row' },
       btn([
-        h('span', { class: 'sk-name ink-val' }, k.name),
+        h('span', { class: 'sk-name ink-val' }, k.fromItem ? `${k.name} 🎒` : k.name),
         h('span', { class: 'sk-rank ink-val' }, String(k.rank ?? 1)),
         h('span', { class: 'sk-stat ink-val' }, statText),
         h('span', { class: 'sk-type ink-val' }, k.type || 'Unopposed'),
-        h('span', { class: 'sk-notes ink-val small' }, k.notes || ''),
+        h('span', { class: 'sk-notes ink-val small' }, k.fromItem && !String(k.notes || '').includes(k.fromItem) ? `${k.notes ? `${k.notes} · ` : ''}From ${k.fromItem}` : (k.notes || '')),
       ], () => callbacks.onSkillRoll?.(k), {
         class: 'dcc-skill-btn',
         disabled: k.check === null,

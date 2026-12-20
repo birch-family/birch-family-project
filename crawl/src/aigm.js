@@ -8,6 +8,7 @@ import { difficultyFor, degreeName, slotSize } from './rules.js';
 import { withMod } from './dice.js';
 import { castFor } from './voices.js';
 import { applyPronunciations, pronunciationStyleHint } from './pronounce.js';
+import { getItemDef, effectiveCrawler, sanitizeCustomItem } from './gear.js';
 
 export const AI_GM_MODELS = [
   { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Fast · Free & Paid)' },
@@ -92,6 +93,7 @@ export function buildAiContext(state, idx, pack, target) {
     .filter(([, c]) => !c.absent)
     .map(([cid, c]) => {
       const def = idx.crawlers.get(cid);
+      const eff = def ? effectiveCrawler(def, c, state, idx) : null;
       return {
         id: cid,
         name: def?.name || cid,
@@ -101,9 +103,9 @@ export function buildAiContext(state, idx, pack, target) {
         mana: c.mana,
         favor: c.favor,
         effects: (c.effects || []).map((e) => e.name),
-        stats: Object.fromEntries(STAT_KEYS.map((k) => [k, def?.stats?.[k]?.mod ?? 0])),
-        skills: (def?.skills || []).slice(0, 12).map((s) => `${s.name} (rank ${s.rank}, ${s.stat || 'passive'})`),
-        items: (c.inventory || []).slice(0, 10).map((sl) => `${idx.items.get(sl.itemId)?.name || sl.itemId}${sl.qty > 1 ? ` ×${sl.qty}` : ''}`),
+        stats: Object.fromEntries(STAT_KEYS.map((k) => [k, eff?.stats?.[k]?.mod ?? def?.stats?.[k]?.mod ?? 0])),
+        skills: (eff?.skills || def?.skills || []).slice(0, 14).map((s) => `${s.name} (rank ${s.rank}, ${s.stat || 'passive'})`),
+        items: (c.inventory || []).slice(0, 12).map((sl) => `${getItemDef(state, idx, sl.itemId)?.name || sl.itemId}${sl.equipped ? ' [equipped]' : ''}${sl.qty > 1 ? ` ×${sl.qty}` : ''}`),
       };
     });
   const npcsHere = (scene?.npcs || [])
@@ -166,16 +168,27 @@ const EFFECT_ITEM_SCHEMA = {
   properties: {
     type: {
       type: 'string',
-      enum: ['hp', 'favor', 'give-item', 'effect-add', 'spend-hours', 'flag', 'encounter-start', 'crossroads-open', 'set-scene'],
+      enum: ['hp', 'favor', 'give-item', 'create-item', 'effect-add', 'spend-hours', 'flag', 'encounter-start', 'crossroads-open', 'set-scene'],
     },
     targetId: { type: 'string', description: 'Crawler id (e.g. "c:<crawlerId>") or monster id (e.g. "m1") for hp/effect-add.' },
-    crawlerId: { type: 'string', description: 'Crawler id (without c:) for favor/give-item.' },
+    crawlerId: { type: 'string', description: 'Crawler id (without c:) for favor/give-item/create-item.' },
     delta: { type: 'number', description: 'HP change, favor delta (-1..1), or hours spent (0.25..1).' },
     itemId: { type: 'string', description: 'Valid itemId from validIds.itemIds.' },
     qty: { type: 'integer' },
-    name: { type: 'string', description: 'Short buff/debuff name for effect-add.' },
-    kind: { type: 'string', enum: ['buff', 'debuff'] },
+    name: { type: 'string', description: 'Short name for effect-add or create-item.' },
+    kind: { type: 'string', enum: ['buff', 'debuff', 'weapon', 'armor', 'consumable', 'misc'] },
+    rarity: { type: 'string', enum: ['common', 'uncommon', 'rare'] },
+    icon: { type: 'string' },
     text: { type: 'string' },
+    dr: { type: 'integer' },
+    evade: { type: 'integer' },
+    damage: { type: 'string', description: 'Weapon damage for create-item, e.g. "1d4 + STR" or "1d6".' },
+    hitStat: { type: 'string', enum: ['str', 'int', 'con', 'dex', 'cha'] },
+    damageType: { type: 'string' },
+    statBonusKey: { type: 'string', enum: ['str', 'int', 'con', 'dex', 'cha'] },
+    statBonusVal: { type: 'integer' },
+    grantSkillName: { type: 'string' },
+    grantSkillStat: { type: 'string', enum: ['str', 'int', 'con', 'dex', 'cha'] },
     adv: { type: 'string', enum: ['adv', 'dis'] },
     rounds: { type: 'integer' },
     flag: { type: 'string', description: 'Campaign flag key for flag effect.' },
@@ -233,7 +246,7 @@ const SYSTEM_INSTRUCTION = [
   'DCC Floor One rules: checks roll 1d20 + skill rank + stat mod vs Difficulty (10 easy, 12 standard, 14 hard, 16 very hard). Natural 20 or beat by 5+ = Major Success; Natural 1 or miss by 5+ = Major Fail.',
   'Never break the story or soft-lock the party. Say "yes, and…" or "roll for it" when an outcome is uncertain or dramatic; resolve directly without a roll if it is trivial, purely dialogue with an NPC, or obviously impossible.',
   'If the player speaks to an NPC present in npcsHere, set speaker="npc" and npcId to that NPC id and answer in character.',
-  'Only use IDs that appear verbatim in validIds or party/encounter. Keep mechanical effects fair and modest for Floor One (small damage, small buffs/debuffs, +1 AI Favor for hilarious/heroic plays, 0.25–0.5h time cost when appropriate).',
+  'Only use IDs that appear verbatim in validIds or party/encounter. For custom improvised loot (like a hidden dagger or quirky magic trinket found during a search), use type="create-item" with modest Floor-appropriate stats (1d4–1d8 weapon, optional +1 stat/DR/evade, optional Rank 1 skill). Keep mechanical effects fair and modest for Floor One.',
   'Return valid JSON matching the requested schema only.',
 ].join('\n');
 
@@ -289,11 +302,12 @@ export function compileAiRuling(raw, target, state, idx) {
   const gmNote = str(raw.gmNote, 240);
 
   if (target.kind === 'prompt' && raw.decision === 'roll' && raw.roll && cid && cDef) {
+    const eff = effectiveCrawler(cDef, state.crawlers[cid], state, idx);
     const rSpec = raw.roll;
     const skillName = str(rSpec.skill, 50);
-    const matchedSkill = skillName ? (cDef.skills || []).find((k) => k.name.toLowerCase() === skillName.toLowerCase()) : null;
+    const matchedSkill = skillName ? (eff.skills || []).find((k) => k.name.toLowerCase() === skillName.toLowerCase()) : null;
     const statKey = STAT_KEYS.includes(rSpec.stat) ? rSpec.stat : (matchedSkill?.stat || 'dex');
-    const statMod = cDef.stats?.[statKey]?.mod ?? 0;
+    const statMod = eff.stats?.[statKey]?.mod ?? 0;
     const expr = matchedSkill?.stat
       ? withMod('1d20', (matchedSkill.rank || 0) + statMod)
       : withMod('1d20', statMod);
@@ -386,7 +400,7 @@ export function compileAiRuling(raw, target, state, idx) {
       }
       case 'give-item': {
         const tcid = (ef.crawlerId && state.crawlers?.[ef.crawlerId] ? ef.crawlerId : cid);
-        const item = ef.itemId && idx.items.get(ef.itemId);
+        const item = ef.itemId && getItemDef(state, idx, ef.itemId);
         if (!tcid || !item) { warnings.push(`Skipped unknown item ${ef.itemId}`); break; }
         if (BLOCKED_RARITIES.has(String(item.rarity || '').toLowerCase())) {
           warnings.push(`Blocked high-tier item ${item.id} on Floor ${floor}`);
@@ -394,6 +408,34 @@ export function compileAiRuling(raw, target, state, idx) {
         }
         const qty = Math.max(1, Math.min(2, Math.round(Number(ef.qty) || 1)));
         pushMech({ type: 'give-item', crawlerId: tcid, itemId: item.id, qty });
+        break;
+      }
+      case 'create-item': {
+        const tcid = (ef.crawlerId && state.crawlers?.[ef.crawlerId] ? ef.crawlerId : cid);
+        if (!tcid || !ef.name) { warnings.push('Skipped incomplete custom item'); break; }
+        const statMods = STAT_KEYS.includes(ef.statBonusKey) && Number(ef.statBonusVal) > 0
+          ? { [ef.statBonusKey]: Number(ef.statBonusVal) }
+          : undefined;
+        const grantsSkills = ef.grantSkillName
+          ? [{ name: ef.grantSkillName, rank: 1, stat: STAT_KEYS.includes(ef.grantSkillStat) ? ef.grantSkillStat : 'dex' }]
+          : undefined;
+        const clean = sanitizeCustomItem({
+          name: ef.name,
+          kind: ef.kind,
+          rarity: ef.rarity,
+          icon: ef.icon,
+          text: ef.text,
+          dr: ef.dr,
+          evade: ef.evade,
+          damage: ef.damage,
+          hitStat: ef.hitStat,
+          damageType: ef.damageType,
+          statMods,
+          grantsSkills,
+        }, { floor });
+        if (!clean) { warnings.push('Skipped invalid custom item'); break; }
+        const qty = Math.max(1, Math.min(2, Math.round(Number(ef.qty) || 1)));
+        pushMech({ type: 'create-item', crawlerId: tcid, item: clean, qty });
         break;
       }
       case 'effect-add': {

@@ -18,7 +18,7 @@
 <body class="page-home">
   <div class="home-top">
     <span class="spacer"></span>
-    <span class="pill version-pill" data-repo-version title="Birch Family Hub build version">v0.10.1</span>
+    <span class="pill version-pill" data-repo-version title="Birch Family Hub build version">v0.11.1</span>
     <span class="pill" id="modePill">Sample mode</span>
   </div>
   <main>
@@ -29,6 +29,25 @@
 
     <section class="home-join" aria-labelledby="joinHead">
       <h2 class="display home-kicker" id="joinHead">Playing tonight?</h2>
+      <div class="card home-code-card" id="homeCodeCard" hidden>
+        <div class="row wrap" style="align-items:center;justify-content:space-between">
+          <div>
+            <b>🔑 Have a 4-character room code?</b>
+            <div class="muted small">Type the code from the GM screen or TV to unlock tonight’s game.</div>
+          </div>
+          <form id="homeCodeForm" class="row" novalidate>
+            <input type="text" id="homeCodeInput" class="code-input" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7MP" aria-label="4-character room code">
+            <button type="submit" class="primary" id="homeCodeSubmit">Join</button>
+          </form>
+        </div>
+        <p class="small" id="homeCodeErr" style="color:var(--accent);margin:6px 0 0" hidden role="alert"></p>
+        <div class="row wrap" id="homeCodeRoles" style="margin-top:8px" hidden>
+          <a class="primary btn-link" id="homeCodeTv" href="tv.html">📺 Join as TV</a>
+          <a class="primary btn-link" id="homeCodePlayer" href="play.html">🎭 Join as Player</a>
+          <a class="ghost btn-link" id="homeCodeSheet" href="play.html?view=sheet">💻 Paper Sheet</a>
+          <a class="ghost btn-link" id="homeCodePhone" href="play.html?view=phone">📱 Phone HUD</a>
+        </div>
+      </div>
       <div class="join-choices">
         <a class="card role big join" href="play.html?view=phone">
           <span class="ico" aria-hidden="true">📱</span>

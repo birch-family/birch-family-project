@@ -36,6 +36,7 @@ import {
   AI_GM_MODELS, AI_GM_DEFAULTS, cleanAiSettings, aiTarget, buildAiRequest,
   compileAiRuling, aiVoiceFor, callGeminiAiGm, callGeminiLiveTts, testGeminiKey,
 } from './aigm.js';
+import { createVoiceListener, matchCrawlerFromSpeech } from './voice-input.js';
 
 startLog('gm');
 keepAwake(); // the screen stays on while the game is open (awake.js)
@@ -66,7 +67,7 @@ const CAMPAIGN = (() => {
 })();
 let campaignNote = ''; // why the chosen campaign couldn't load (and the original one did)
 let online = false;
-const ui = { restSay: null, nudgeText: '', tab: 'scene', achTargets: new Set(), giveItem: {}, lootTo: '', monsterTarget: {}, monsterAdv: {}, attackAdv: {}, amount: {}, customFight: { monsterId: '', count: 1, ambush: false }, announceTitle: '', announceText: '', npcLine: '' };
+const ui = { restSay: null, nudgeText: '', tab: 'play', playSub: 'scene', tableMicWho: 'auto', tableMicText: '', tableMicListening: false, achTargets: new Set(), giveItem: {}, lootTo: '', monsterTarget: {}, monsterAdv: {}, attackAdv: {}, amount: {}, customFight: { monsterId: '', count: 1, ambush: false }, announceTitle: '', announceText: '', npcLine: '' };
 const rollPads = new Map();
 // autopilot (see the autopilot section below)
 const AP_WAIT = (Number(new URLSearchParams(location.search).get('autopilotWait')) || 0) * 1000 || undefined; // ?autopilotWait=3 for testing; otherwise the Setup tab's choice
@@ -303,7 +304,9 @@ function broadcastView() {
     : { on: false, mode: 'copilot', busy: false, note: '' };
   view.joinAnywhere = !!info?.tunnel; // the web tunnel: any network, private link
   if (night) {
-    view.joinUrl = night.status().joinUrl;
+    const ns = night.status();
+    view.joinUrl = ns.joinUrl;
+    view.roomCode = ns.code || '';
     view.joinAnywhere = true;
     if (base === SEALED) view.sealKey = info.sealKey; // the players' key: opens the pictures (the view itself is sealed)
   }
@@ -382,12 +385,36 @@ function typing() {
 }
 paneEl.addEventListener('focusout', () => setTimeout(() => { if (panePending && !typing()) { panePending = false; renderPane(); } }, 0));
 
+function playTab() {
+  if (inSession()) return sessionTab();
+  const hasFight = !!state?.encounter;
+  const sub = ui.playSub === 'fight' || ui.playSub === 'map' ? ui.playSub : 'scene';
+  const switcher = h('div', { class: 'play-subnav', role: 'tablist', 'aria-label': 'Play view' },
+    btn('📜 Scene', () => { ui.playSub = 'scene'; renderAll(); }, { class: sub === 'scene' ? 'on' : 'ghost', role: 'tab', 'aria-selected': String(sub === 'scene') }),
+    btn('🗺️ Map', () => { ui.playSub = 'map'; renderAll(); }, { class: sub === 'map' ? 'on' : 'ghost', role: 'tab', 'aria-selected': String(sub === 'map') }),
+    btn(hasFight ? '⚔️ Fight (live)' : '⚔️ Fight', () => { ui.playSub = 'fight'; renderAll(); }, { class: sub === 'fight' ? 'on' : hasFight ? 'primary' : 'ghost', role: 'tab', 'aria-selected': String(sub === 'fight') }),
+  );
+  const body = sub === 'fight' ? fightTab() : sub === 'map' ? boardTab() : sceneTab();
+  return [switcher, ...(Array.isArray(body) ? body : [body])];
+}
+
+function stageTab() {
+  const show = showTab();
+  const rules = rulesTab();
+  return [
+    ...(Array.isArray(show) ? show : [show]),
+    h('details', { class: 'card gm-drawer' },
+      h('summary', null, '📖 Quick Rules Reference'),
+      h('div', { class: 'gm-drawer-body' }, ...(Array.isArray(rules) ? rules : [rules]))),
+  ];
+}
+
 function renderPane() {
   if (typing()) { panePending = true; return; }
   const scroll = window.scrollY;
   if (!state) { fill(paneEl, ui.tab === 'setup' ? setupTab() : h('p', { class: 'empty' }, 'Loading…')); return; }
-  const tabs = { scene: sceneTab, board: boardTab, fight: fightTab, crawlers: crawlersTab, show: showTab, rules: rulesTab, setup: setupTab };
-  fill(paneEl, tabs[ui.tab]());
+  const tabs = { play: playTab, party: crawlersTab, stage: stageTab, setup: setupTab };
+  fill(paneEl, (tabs[ui.tab] || playTab)());
   window.scrollTo(0, scroll);
 }
 
@@ -598,8 +625,8 @@ function sceneTab() {
     scene.encounters?.length ? h('section', null, h('h3', null, 'Fights'), h('div', { class: 'bank' }, scene.encounters.map((e) => h('div', { class: 'bank-item' },
       h('div', null, h('div', { class: 't' }, e.label || e.id), h('div', { class: 'x' }, e.monsters.map((g) => `${g.perCrawler ? `${encounterSize(g, playingNow())} (${g.perCrawler} per crawler${g.count ? ` + ${g.count}` : ''})` : `${g.count ?? 1}×`} ${idx.monsters.get(g.monsterId)?.name}`).join(', '))),
       h('div', { class: 'row' },
-        btn('⚔️ Start fight', () => { if (dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: e.id })) { ui.tab = 'fight'; render(); } }, { class: 'primary', title: 'The mobs act first' }),
-        btn('🗡️ Ambush', () => { if (dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: e.id, surprise: 'crawlers' })) { ui.tab = 'fight'; render(); } }, { title: 'The crawlers got the drop on them: one free action each first' })),
+        btn('⚔️ Start fight', () => { if (dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: e.id })) { ui.tab = 'play'; ui.playSub = 'fight'; render(); } }, { class: 'primary', title: 'The mobs act first' }),
+        btn('🗡️ Ambush', () => { if (dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: e.id, surprise: 'crawlers' })) { ui.tab = 'play'; ui.playSub = 'fight'; render(); } }, { title: 'The crawlers got the drop on them: one free action each first' })),
     )))) : null,
   ];
 }
@@ -783,7 +810,7 @@ function doNow(d, scene) {
     return ok;
   }
   if (d.announce) { const a = idx.announcements.get(d.announce); const ok = dispatch({ type: 'announce', title: a.title, text: a.text }); if (ok) playClip(`announce-${a.id}`, a.text, '📣 The System'); return ok; }
-  if (d.fight) { const ok = dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: d.fight, surprise: d.ambush ? 'crawlers' : null }); if (ok) { ui.tab = 'fight'; render(); } return ok; }
+  if (d.fight) { const ok = dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: d.fight, surprise: d.ambush ? 'crawlers' : null }); if (ok) { ui.tab = 'play'; ui.playSub = 'fight'; render(); } return ok; }
   if (d.achievement) { const ok = dispatch({ type: 'award-achievement', crawlerIds: who(), achievementId: d.achievement }); if (ok) playClip(`ach-${d.achievement}`, '', '📣 The System'); return ok; }
   if (d.loot) return who().map((cid) => dispatch({ type: 'give-loot', crawlerId: cid, lootBoxId: d.loot })).every(Boolean);
   if (d.bossIntro) { const ok = dispatch({ type: 'boss-intro', monsterId: d.bossIntro }); if (ok) playClip(`boss-${d.bossIntro}`, '', '👑 Boss'); return ok; }
@@ -791,7 +818,7 @@ function doNow(d, scene) {
   if (d.timer === 'off') return dispatch({ type: 'timer', clear: true });
   if (d.timer) return dispatch({ type: 'timer', minutes: Number(d.timer), label: d.label || (d.race ? 'Time left' : 'Brain break'), ...(d.race ? { race: true, done: d.done } : {}) });
   if (d.rest) { const r = idx.rules.rests[d.rest]; return confirm(`${r.label}: everyone present rests ${r.hours} hour(s)?`) && dispatch({ type: 'rest', kind: d.rest }); }
-  if (d.scene) { const ok = dispatch({ type: 'set-scene', sceneId: d.scene }); if (ok) { dispatch({ type: 'tv', mode: 'scene' }); ui.tab = 'scene'; window.scrollTo(0, 0); render(); } return ok; }
+  if (d.scene) { const ok = dispatch({ type: 'set-scene', sceneId: d.scene }); if (ok) { dispatch({ type: 'tv', mode: 'scene' }); ui.tab = 'play'; ui.playSub = 'scene'; window.scrollTo(0, 0); render(); } return ok; }
   if (d.heal) return dispatch({ type: 'hp', targetId: d.heal, delta: Number(d.amount) || 0 });
   if (d.effect) return dispatch({ type: 'effect-add', targetId: d.targetId, effectId: d.effect });
   if (d.endFight) return confirm('End this fight? Injuries from it land now.') && dispatch({ type: 'encounter-end' });
@@ -1246,7 +1273,7 @@ function sessionStep() {
   if (state.autopilot?.on) { apMove = m; paintAutopilot(); }
   if (m.narrate) doNow({ narrate: m.narrate.paras }, idx.scenes.get(m.narrate.sceneId));
   if (m.at !== null && m.at <= Date.now()) for (const a of m.acts) { log('session', { why: m.why, act: a.type }); dispatch({ ...a, auto: true }); }
-  if (state.campaign?.phase === 'countdown' && ui.tab === 'scene') renderPane();
+  if (state.campaign?.phase === 'countdown' && ui.tab === 'play') renderPane();
 }
 
 const sessionWho = (p) => p.summary?.name || p.name || 'New player';
@@ -1488,13 +1515,17 @@ function nightCard() {
   const ends = new Date(n.expires).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   return h('section', { class: 'card' },
     h('h3', null, `🌐 Game night · ends ${ends} (${minutesLeft(n.expires)} left)`),
+    n.code ? h('div', { class: 'gm-room-code-bar' },
+      h('div', null,
+        h('div', { class: 'muted small' }, '4-CHARACTER ROOM CODE (BIRCH FAMILY HUB)'),
+        h('div', { class: 'gm-room-code' }, n.code)),
+      btn('📋 Copy code', () => { navigator.clipboard?.writeText(n.code).then(() => toast(`Copied room code ${n.code}`), () => {}); }, { class: 'ghost small' })) : null,
     h('div', { class: 'row', style: { alignItems: 'flex-start' } },
       h('div', { class: 'qr-small' }, qrSvg(n.joinUrl)),
       h('div', null,
-        h('p', null, 'Players scan this on phones or open the link on a computer. The TV shows it in Lobby mode.'),
-        h('p', { class: 'muted small' }, 'This code is tonight’s key: share it only with the players. Everything that passes through the relay is sealed with it.'),
+        h('p', null, n.code ? 'Players & TV can open the Birch Family Hub, tap Crawl Night, and enter the 4-character code — or scan this QR code.' : 'Players scan this on phones or open the link on a computer. The TV shows it in Lobby mode.'),
+        h('p', { class: 'muted small' }, 'The Birch Family Hub automatically shows a live Crawl Night card while time is loaded, and hides it when you end or time expires.'),
         h('p', null, h('a', { href: n.tvUrl, target: '_blank' }, '📺 Open the TV screen ↗')),
-        h('p', { class: 'muted small' }, 'For the TV: open the link on this computer and share/mirror the screen, or send the link to the TV browser (it’s the same key).'),
       ),
     ),
     problem,
@@ -1505,43 +1536,51 @@ function nightCard() {
 }
 
 function setupTab() {
-  const out = [campaignCard()];
-  if (night) out.push(nightCard(), nightLogCard());
-  if (MODE === 'party' && info) {
+  const out = [];
+  // 1. Connect Screens / Game Night & Room Code
+  if (night) out.push(nightCard());
+  else if (MODE === 'party' && info) {
     out.push(h('section', { class: 'card' },
-      h('h3', null, '📶 Party mode'),
+      h('h3', null, '📶 Party mode · Connect screens'),
       h('div', { class: 'row', style: { alignItems: 'flex-start' } },
         h('div', { class: 'qr-small' }, qrSvg(info.joinUrl)),
         h('div', null,
           h('p', null, info.tunnel ? 'Player phones and computers join (from any network) at:' : 'Player phones and computers join at:'),
           h('p', { class: info.tunnel ? 'small' : null, style: { wordBreak: 'break-all' } }, h('b', null, info.joinUrl)),
-          h('p', { class: 'muted small' }, info.tunnel
-            ? 'Web tunnel: this link is tonight’s key. Anyone with it can join, so share it only with the players. Restarting the server makes a new one. The TV shows this QR code in Lobby mode.'
-            : 'Everyone must be on the same Wi-Fi as this Mac. The TV shows this QR code in Lobby mode.'),
+          h('p', { class: 'muted small' }, info.tunnel ? 'Web tunnel: share only with players. The TV shows this QR code in Lobby mode.' : 'Everyone must be on the same Wi-Fi as this Mac. The TV shows this QR code in Lobby mode.'),
           h('p', null, h('a', { href: 'tv.html', target: '_blank' }, '📺 Open the TV screen ↗')),
         ),
       ),
     ));
-    out.push(logsCard());
-  } else if (MODE !== 'cloud') {
+  } else {
     out.push(h('section', { class: 'card' },
-      h('h3', null, '🧪 Sample mode'),
+      h('h3', null, '🧪 Sample mode · Connect screens'),
       h('p', null, 'Everything runs inside this browser. Open the other screens as tabs or windows:'),
-      h('p', { class: 'row' }, h('a', { href: 'tv.html', target: '_blank' }, '📺 TV ↗'), h('a', { href: 'play.html?view=sheet', target: '_blank' }, '💻 Computer Sheet ↗'), h('a', { href: 'play.html?view=phone', target: '_blank' }, '📱 Phone HUD ↗')),
-      h('p', { class: 'muted small' }, 'For a real game night, run "node crawl/server.mjs" on the Mac (see crawl/README.md).'),
+      h('p', { class: 'row wrap' }, h('a', { href: 'tv.html', target: '_blank' }, '📺 TV ↗'), h('a', { href: 'play.html?view=sheet', target: '_blank' }, '💻 Computer Sheet ↗'), h('a', { href: 'play.html?view=phone', target: '_blank' }, '📱 Phone HUD ↗')),
+      h('p', { class: 'muted small' }, 'For a real game night, open from GitHub Pages (Website mode) or run "node crawl/server.mjs" on the Mac.'),
     ));
   }
-  out.push(h('section', { class: 'card' },
-    h('h3', null, '📦 Content'),
+
+  // 2. Game Mode, AI GM, Voice & Pacing (unified card)
+  if (state) {
+    const aiCard = aiGmCard();
+    aiCard.append(
+      h('details', { class: 'gm-subdrawer' },
+        h('summary', null, '⚙️ Pacing, Autopilot Timer & Veteran Companion'),
+        h('div', { class: 'gm-drawer-body' }, autopilotCard(), fightPaceCard(), veteranCard())));
+    out.push(aiCard);
+  }
+
+  // 3. Adventure, Save & Offline Fallback (unified card)
+  const advCard = h('section', { class: 'card' },
+    h('h3', null, '📦 Adventure, Save & Fallback'),
     h('p', null, h('b', null, pack?.title || 'No pack'), ' ', h('span', { class: `pill ${packSource === 'private' ? 'ok' : ''}` }, packSource !== 'private' ? 'sample' : MODE === 'cloud' ? 'sealed copy' : 'private folder')),
     pack ? h('p', { class: 'muted small' }, ['crawlers', 'scenes', 'monsters', 'npcs', 'items', 'achievements', 'lootBoxes'].map((k) => `${(pack[k] || []).length} ${k}`).join(' · ')) : null,
-    MODE === 'party' && info && !info.content?.found ? h('p', { class: 'muted small' }, `No pack.json found in ${info.content?.folder || 'the content folder'}.`) : null,
     packProblems.errors.length ? [h('p', null, h('b', null, 'Problems (fix these):')), h('ul', { class: 'problems' }, packProblems.errors.map((e) => h('li', null, e)))] : null,
     packProblems.warnings.length ? [h('p', null, h('b', null, 'To check:')), h('ul', { class: 'problems warn' }, packProblems.warnings.map((e) => h('li', null, e)))] : null,
-    pack?.rules?.notes ? h('p', { class: 'muted small' }, `Rules notes: ${pack.rules.notes}`) : null,
-  ));
-  if (state && sheetSetsOf(rawPack).length > 1) out.push(sheetsCard());
-  out.push(narratorCard());
+    campaignCard(),
+    state && sheetSetsOf(rawPack).length > 1 ? sheetsCard() : null,
+  );
   if (state) {
     const file = h('input', { type: 'file', accept: 'application/json', 'aria-label': 'Load a saved game', onchange: async (e) => {
       try {
@@ -1555,24 +1594,29 @@ function setupTab() {
         toast('Game loaded');
       } catch (err) { toast(`Couldn't load: ${err.message}`); }
     } });
-      out.push(autopilotCard());
-      out.push(aiGmCard());
-      out.push(fightPaceCard());
-      out.push(veteranCard());
-  out.push(h('section', { class: 'card' },
-      h('h3', null, '💾 This game'),
-      h('p', { class: 'muted small' }, 'The game saves itself in this browser after every change. Download a copy before the party ends if you want to continue another night.'),
-      h('div', { class: 'row' },
+    advCard.append(
+      h('div', { class: 'row wrap', style: { marginTop: '10px' } },
         btn('⬇️ Download save', () => {
           const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(state, null, 1)], { type: 'application/json' })), download: `crawl-save-${pack.id}-${new Date().toISOString().slice(0, 10)}.json` });
           a.click();
           setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-        }),
+        }, { class: 'ghost small' }),
         file,
-        btn('🔄 Reset game', () => { if (confirm('Start over? Health, loot, achievements and phones all reset.')) { snapshot('before a reset'); if (state.campaign) { state = newCampaignGame(); useCampaign(); } else state = createGame(pack, { sheets: state.sheets }); log('reset'); save(); broadcastView(); renderAll(); } }, { class: 'danger' }),
+        btn('🔄 Reset game', () => { if (confirm('Start over? Health, loot, achievements and phones all reset.')) { snapshot('before a reset'); if (state.campaign) { state = newCampaignGame(); useCampaign(); } else state = createGame(pack, { sheets: state.sheets }); log('reset'); save(); broadcastView(); renderAll(); } }, { class: 'danger small' }),
       ),
-    ));
+    );
   }
+  advCard.append(
+    h('details', { class: 'gm-subdrawer' },
+      h('summary', null, '🎙️ Offline Computer Fallback Voice'),
+      h('div', { class: 'gm-drawer-body' }, narratorCard())),
+  );
+  if (night) {
+    advCard.append(h('details', { class: 'gm-subdrawer' }, h('summary', null, '📤 Game Night Debug Log'), h('div', { class: 'gm-drawer-body' }, nightLogCard())));
+  } else if (MODE === 'party' && info) {
+    advCard.append(h('details', { class: 'gm-subdrawer' }, h('summary', null, '📤 Game Night Debug Log'), h('div', { class: 'gm-drawer-body' }, logsCard())));
+  }
+  out.push(advCard);
   return out;
 }
 
@@ -1596,7 +1640,7 @@ function renderLive() {
       h('div', { class: 'row' }, h('span', { class: 'muted' }, enc.round ? `Round ${enc.round}` : 'Surprise round'), h('span', { class: 'spacer' }), btn('Next step ▶', () => dispatch({ type: 'phase-next' }), { class: `primary${fightGuide(state, idx)?.ready ? ' ready' : ''}` })),
       h('div', { class: 'big' }, phaseName(enc.phase, idx.rules)),
       fightCoach(true),
-    ) : liveNextUp(),
+    ) : (ui.tab === 'play' && ui.playSub === 'scene' ? null : liveNextUp()),
 
     decisions.length ? h('section', { class: 'live-section' }, h('h3', null, '🎯 Decide'), decisions.map(decisionCard)) : null,
 
@@ -1633,7 +1677,7 @@ function liveNextUp() {
     h('div', { class: 'row' },
       b?.do ? btn(doLabel(b.do), () => doIt(b.do, scene, () => dispatch({ type: 'beat', sceneId: scene.id, index: b.index })), { class: 'primary small' }) : null,
       b ? btn('✓ Done', () => dispatch({ type: 'beat', sceneId: scene.id, index: b.index }), { class: 'ghost small' }) : g.next ? btn(`▶ ${g.next.title}`, () => doIt({ scene: g.next.id }, scene), { class: 'primary small' }) : null,
-      ui.tab !== 'scene' ? btn('Open the scene', () => { ui.tab = 'scene'; renderTop(); renderPane(); }, { class: 'ghost small' }) : null));
+      ui.tab !== 'play' || ui.playSub !== 'scene' ? btn('Open the scene', () => { ui.tab = 'play'; ui.playSub = 'scene'; renderTop(); renderPane(); }, { class: 'ghost small' }) : null));
 }
 
 function rollMath(r) {
@@ -1780,7 +1824,7 @@ function groupLive() {
       h('b', null, `😴 ${z.label}: hour ${Math.min(z.done + 1, z.hours)} of ${z.hours}`),
       z.plan ? h('div', { class: 'muted small' }, `Planned: ${z.plan.encounterId ? (scene?.encounters?.find((e) => e.id === z.plan.encounterId)?.label || z.plan.encounterId) : 'something'} finds them after ${z.plan.at} h.`) : null,
       h('div', { class: 'row wrap' },
-        (scene?.encounters || []).map((e) => btn(`⚔️ Ambush now: ${e.label || e.id}`, () => { if (dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: e.id, restReason: 'Ambush!' })) { ui.tab = 'fight'; render(); } }, { class: 'primary' })),
+        (scene?.encounters || []).map((e) => btn(`⚔️ Ambush now: ${e.label || e.id}`, () => { if (dispatch({ type: 'encounter-start', sceneId: scene.id, encounterId: e.id, restReason: 'Ambush!' })) { ui.tab = 'play'; ui.playSub = 'fight'; render(); } }, { class: 'primary' })),
         btn('⚠️ Something’s coming (wake them)', () => dispatch({ type: 'rest-interrupt', reason: 'Something’s coming! You pack up and move on.' }), { class: 'ghost' }),
         btn('⏩ Finish now', () => { for (let i = z.done; i < z.hours; i += 1) dispatch({ type: 'rest-hour', force: true }); }, { class: 'ghost' }))));
   }
@@ -1792,7 +1836,7 @@ function groupLive() {
   const nd = !state.autopilot?.on && nudgeDue(state, idx, Date.now(), { narrating: !!narrator.current });
   if (nd) {
     out.push(h('div', { class: 'live-item attn' }, h('b', null, `🧭 ${nd.why}`), h('div', { class: 'muted small' }, 'A nudge might help.'),
-      h('div', { class: 'row' }, btn(`📣 ${nd.nudge.title}`, () => sendNudge(nd.nudge), { class: 'primary small', title: nd.nudge.text || nd.nudge.line }), btn('More nudges', () => { ui.tab = 'scene'; renderTop(); renderPane(); }, { class: 'ghost small' }))));
+      h('div', { class: 'row' }, btn(`📣 ${nd.nudge.title}`, () => sendNudge(nd.nudge), { class: 'primary small', title: nd.nudge.text || nd.nudge.line }), btn('More nudges', () => { ui.tab = 'play'; ui.playSub = 'scene'; renderTop(); renderPane(); }, { class: 'ghost small' }))));
   }
   return out;
 }
@@ -1929,7 +1973,7 @@ function renderHandoff() {
       h('h2', null, '🧑 You’re the GM now'),
       h('span', { class: 'muted' }, `Autopilot handed over at ${new Date(hand.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${hand.reason ? `: ${hand.reason}` : '.'}`),
       h('span', { class: 'spacer' }),
-      btn('▶ Open the scene', () => { ui.tab = state.encounter ? 'fight' : 'scene'; renderTop(); renderPane(); }, { class: 'ghost' }),
+      btn('▶ Open the scene', () => { ui.tab = 'play'; ui.playSub = state.encounter ? 'fight' : 'scene'; renderTop(); renderPane(); }, { class: 'ghost' }),
       btn('✓ Got it', () => { dispatch({ type: 'autopilot-ack' }); handoffShown = null; }, { class: 'primary' })),
     h('div', { class: 'handoff-cols' },
       h('div', null, h('h3', null, 'Where things stand'), h('ul', null, (hand.lines || []).map((l) => h('li', null, l)))),
@@ -1979,29 +2023,33 @@ function aiGmCard() {
     'aria-label': 'Gemini model',
     onchange: (e) => { ai.settings = cleanAiSettings({ ...ai.settings, model: e.target.value }); saveAiSettings(); renderPane(); },
   }, AI_GM_MODELS.map((m) => h('option', { value: m.id, selected: s.model === m.id }, m.label)));
+  const setMode = (mode) => {
+    if (mode === 'manual') {
+      ai.settings = cleanAiSettings({ ...ai.settings, enabled: false });
+      if (state?.autopilot?.on) autopilotOff('Switched to Manual GM.');
+    } else if (mode === 'copilot') {
+      ai.settings = cleanAiSettings({ ...ai.settings, enabled: true, mode: 'copilot' });
+    } else {
+      ai.settings = cleanAiSettings({ ...ai.settings, enabled: true, mode: 'auto' });
+      if (state && !state.autopilot?.on) dispatch({ type: 'autopilot', on: true, wait: AP_WAIT });
+    }
+    saveAiSettings();
+    broadcastView();
+    renderAll();
+    if (aiGmActive()) aiGmTick();
+  };
+  const curMode = !s.enabled ? 'manual' : s.mode === 'auto' ? 'auto' : 'copilot';
   return h('section', { class: 'card ai-gm-card' },
     h('div', { class: 'row' },
-      h('h3', { style: { margin: 0 } }, '🤖 AI Game Master (Gemini)'),
+      h('h3', { style: { margin: 0 } }, '🤖 Game Mode, AI GM & Voice'),
       h('span', { class: 'spacer' }),
       h('span', { class: `pill${aiGmActive() ? ' ok' : ''}` }, statusLabel)),
     h('p', { class: 'muted small' },
-      'Lets Gemini adjudicate unexpected player prompts, request real DCC skill/stat rolls, and narrate tailored outcomes while regular Autopilot keeps fights and scripted beats fast. Your key stays only in this browser’s localStorage — never committed or sent to phones.'),
-    h('label', { class: 'row small' },
-      h('input', {
-        type: 'checkbox',
-        checked: s.enabled,
-        onchange: (e) => {
-          ai.settings = cleanAiSettings({ ...ai.settings, enabled: e.target.checked });
-          saveAiSettings();
-          broadcastView();
-          renderAll();
-          if (aiGmActive()) aiGmTick();
-        },
-      }),
-      h('b', null, 'Enable AI Game Master for unexpected prompts & custom rolls')),
-    h('div', { class: 'row wrap', style: { marginTop: '8px' } },
-      btn('🧑‍✈️ Co-Pilot (draft & Approve)', () => { ai.settings = cleanAiSettings({ ...ai.settings, mode: 'copilot' }); saveAiSettings(); broadcastView(); renderAll(); }, { class: s.mode === 'copilot' ? 'primary small' : 'ghost small', 'aria-pressed': String(s.mode === 'copilot') }),
-      btn('🤖 Full Auto (hands-off)', () => { ai.settings = cleanAiSettings({ ...ai.settings, mode: 'auto' }); saveAiSettings(); broadcastView(); renderAll(); if (aiGmActive()) aiGmTick(); }, { class: s.mode === 'auto' ? 'primary small' : 'ghost small', 'aria-pressed': String(s.mode === 'auto') })),
+      'Pick how hands-on you want to be tonight. In Co-Pilot or Full Auto, Gemini adjudicates unexpected player prompts, calls real DCC rolls, invents bounded loot, and speaks with Live Gemini TTS. Your key stays strictly in this browser’s localStorage.'),
+    h('div', { class: 'row wrap', style: { marginTop: '6px' } },
+      btn('🧑 Manual GM', () => setMode('manual'), { class: curMode === 'manual' ? 'primary small' : 'ghost small', 'aria-pressed': String(curMode === 'manual') }),
+      btn('🧑‍✈️ AI Co-Pilot (draft & Approve)', () => setMode('copilot'), { class: curMode === 'copilot' ? 'primary small' : 'ghost small', 'aria-pressed': String(curMode === 'copilot') }),
+      btn('🤖 Full Auto (AI + Autopilot)', () => setMode('auto'), { class: curMode === 'auto' ? 'primary small' : 'ghost small', 'aria-pressed': String(curMode === 'auto') })),
     h('div', { class: 'row wrap', style: { marginTop: '8px' } },
       h('span', { class: 'small', style: { minWidth: '88px' } }, 'Gemini key'),
       keyInput,
@@ -2060,7 +2108,8 @@ function summarizeAiAction(a) {
     case 'request-roll': return `🎲 Roll: ${a.label} (${a.expr}${Number.isFinite(a.difficulty) ? ` vs ${a.difficulty}` : ''}${a.adv ? `, ${a.adv}` : ''})`;
     case 'hp': return `❤️ HP ${a.delta > 0 ? `+${a.delta}` : a.delta} → ${describeTarget(state, idx, a.targetId)?.name || a.targetId}`;
     case 'favor': return `✨ AI Favor ${a.delta > 0 ? `+${a.delta}` : a.delta} → ${crawlerName(a.crawlerId)}`;
-    case 'give-item': return `🎒 Give ${a.qty > 1 ? `${a.qty}× ` : ''}${idx.items.get(a.itemId)?.name || a.itemId} → ${crawlerName(a.crawlerId)}`;
+    case 'give-item': return `🎒 Give ${a.qty > 1 ? `${a.qty}× ` : ''}${idx.items.get(a.itemId)?.name || state?.customItems?.[a.itemId]?.name || a.itemId} → ${crawlerName(a.crawlerId)}`;
+    case 'create-item': return `✨ Create & Give ${a.item?.name || 'Item'} (${a.item?.rarity || 'uncommon'}) → ${crawlerName(a.crawlerId)}`;
     case 'effect-add': return `⚡ Effect: ${a.name} (${a.rounds} rds) → ${describeTarget(state, idx, a.targetId)?.name || a.targetId}`;
     case 'campaign/spend-hours': return `⏳ Spend ${a.hours} h on Floor clock`;
     case 'campaign/set-flag': return `🚩 Set flag: ${a.flag}`;
@@ -2071,8 +2120,60 @@ function summarizeAiAction(a) {
   }
 }
 
+const tableVoice = createVoiceListener({
+  onInterim: (txt) => { ui.tableMicText = txt; const inp = document.getElementById('gmTablePrompt'); if (inp) inp.value = txt; },
+  onFinal: (txt) => { ui.tableMicText = txt; submitTablePrompt(txt); },
+  onError: (msg) => toast(msg),
+  onState: (on) => { ui.tableMicListening = on; renderLive(); },
+});
+
+function submitTablePrompt(rawText) {
+  const text = String(rawText ?? ui.tableMicText ?? '').trim();
+  if (!text || !state) return;
+  const active = presentCrawlers().map((c) => ({ id: c.id, name: c.name, claimed: !!state.crawlers[c.id]?.claimedBy, absent: false }));
+  const chosen = ui.tableMicWho !== 'auto'
+    ? active.find((c) => c.id === ui.tableMicWho)
+    : matchCrawlerFromSpeech(text, active);
+  if (!chosen) { toast('No active crawler in the party yet.'); return; }
+  ui.tableMicText = '';
+  const ok = dispatch({ type: 'submit', by: 'gm', crawlerId: chosen.id, action: { kind: 'other', text } });
+  if (ok) toast(`🎙️ Sent for ${chosen.name}: “${text.slice(0, 60)}”`);
+}
+
 function aiGmLive() {
   const out = [];
+  if (aiGmActive() && !inSession()) {
+    const active = presentCrawlers();
+    const whoSel = h('select', {
+      class: 'table-mic-who',
+      'aria-label': 'Who is acting',
+      onchange: (e) => { ui.tableMicWho = e.target.value; },
+    }, [
+      h('option', { value: 'auto', selected: ui.tableMicWho === 'auto' }, 'Auto-detect crawler'),
+      ...active.map((c) => h('option', { value: c.id, selected: ui.tableMicWho === c.id }, c.name)),
+    ]);
+    const input = h('input', {
+      id: 'gmTablePrompt',
+      type: 'text',
+      class: 'table-mic-input',
+      value: ui.tableMicText,
+      placeholder: 'Speak or type what a player says (“Prepotente checks the bookcase”)…',
+      'aria-label': 'Living-room AI GM prompt',
+      oninput: (e) => { ui.tableMicText = e.target.value; },
+      onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); submitTablePrompt(input.value); } },
+    });
+    out.push(h('div', { class: 'live-item table-mic-bar' },
+      h('div', { class: 'row' },
+        h('b', { class: 'small' }, '🎙️ Table Mic / Quick Prompt'),
+        h('span', { class: 'spacer' }),
+        whoSel),
+      h('div', { class: 'row', style: { marginTop: '6px' } },
+        tableVoice.supported
+          ? btn(ui.tableMicListening ? '🔴 Listening…' : '🎙️ Speak', () => tableVoice.toggle(), { class: ui.tableMicListening ? 'primary small' : 'ghost small', 'aria-pressed': String(ui.tableMicListening) })
+          : null,
+        input,
+        btn('Send', () => submitTablePrompt(input.value), { class: 'primary small' }))));
+  }
   if (ai.busy) {
     out.push(h('div', { class: 'live-item ai-live busy', role: 'status' },
       h('b', null, '🤖 AI Game Master thinking…'),
