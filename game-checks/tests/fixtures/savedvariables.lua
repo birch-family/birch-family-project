@@ -1,6 +1,182 @@
 
 WarlockSixtyDB = {
 	["chars"] = {
+		["Testhunt - Forever"] = {
+			["activeWeekly"] = {
+			},
+			["checks"] = {
+				["h-pet"] = {
+					["a"] = 1797300471000,
+					["d"] = true,
+				},
+			},
+			["class"] = "HUNTER",
+			["ev"] = {
+				["has:drakefire"] = 1797300471,
+				["indemand"] = 1797300471,
+				["raid:onyxia"] = 1797300471,
+				["spell:tamebeast"] = 1797300471,
+			},
+			["level"] = 11,
+			["log"] = {
+				[1] = {
+					["npc"] = "Testhunt",
+					["q"] = 1483,
+					["t"] = 1797300471,
+					["title"] = "",
+				},
+				[10] = {
+					["npc"] = "Testhunt",
+					["q"] = 887,
+					["t"] = 1797300471,
+					["title"] = "",
+				},
+				[11] = {
+					["npc"] = "Testhunt",
+					["q"] = 424242,
+					["t"] = 1797300471,
+					["title"] = "",
+				},
+				[12] = {
+					["npc"] = "Testhunt",
+					["q"] = 751,
+					["t"] = 1797300471,
+					["title"] = "",
+				},
+				[2] = {
+					["npc"] = "Testhunt",
+					["q"] = 858,
+					["t"] = 1797300471,
+					["title"] = "",
+				},
+				[3] = {
+					["npc"] = "Testhunt",
+					["q"] = 865,
+					["t"] = 1797300471,
+					["title"] = "",
+				},
+				[4] = {
+					["npc"] = "Testhunt",
+					["q"] = 901,
+					["t"] = 1797300471,
+					["title"] = "",
+				},
+				[5] = {
+					["npc"] = "Testhunt",
+					["q"] = 900,
+					["t"] = 1797300471,
+					["title"] = "",
+				},
+				[6] = {
+					["npc"] = "Testhunt",
+					["q"] = 894,
+					["t"] = 1797300471,
+					["title"] = "",
+				},
+				[7] = {
+					["npc"] = "Testhunt",
+					["q"] = 895,
+					["t"] = 1797300471,
+					["title"] = "",
+				},
+				[8] = {
+					["npc"] = "Testhunt",
+					["q"] = 892,
+					["t"] = 1797300471,
+					["title"] = "",
+				},
+				[9] = {
+					["npc"] = "Testhunt",
+					["q"] = 890,
+					["t"] = 1797300471,
+					["title"] = "",
+				},
+			},
+			["mooncloth"] = {
+				["checkedAt"] = 1797300471,
+				["known"] = true,
+				["readyAt"] = 1797309471,
+			},
+			["profs"] = {
+				[1] = {
+					["max"] = 300,
+					["name"] = "Engineering",
+					["rank"] = 300,
+				},
+				[2] = {
+					["max"] = 300,
+					["name"] = "Tailoring",
+					["rank"] = 265,
+				},
+			},
+			["qdone"] = {
+				[1483] = true,
+				[749] = true,
+				[751] = true,
+				[769] = true,
+				[770] = true,
+				[858] = true,
+				[865] = true,
+				[887] = true,
+				[890] = true,
+				[892] = true,
+				[894] = true,
+				[895] = true,
+				[900] = true,
+				[901] = true,
+				[99079] = true,
+				[99081] = true,
+				[99101] = true,
+			},
+			["raids"] = {
+				["barrow"] = {
+					["locked"] = true,
+					["progress"] = 2,
+					["resetAt"] = 1797700471,
+					["total"] = 5,
+				},
+				["onyraid"] = {
+					["locked"] = true,
+					["progress"] = 1,
+					["resetAt"] = 1797700471,
+					["total"] = 1,
+				},
+			},
+			["rankPts"] = {
+				["at"] = 1797300471,
+				["m"] = 5000,
+				["q"] = 12000,
+				["w"] = 3000,
+			},
+			["rankPtsId"] = 1901,
+			["reps"] = {
+				["frostwolf"] = {
+					["cur"] = 8000,
+					["max"] = 21000,
+					["name"] = "Frostwolf Clan",
+					["standing"] = 7,
+				},
+				["guardians"] = {
+					["cur"] = 1500,
+					["max"] = 6000,
+					["name"] = "Guardians of Hyjal",
+					["standing"] = 5,
+				},
+				["watchers"] = {
+					["cur"] = 4200,
+					["max"] = 12000,
+					["name"] = "The Watchers",
+					["standing"] = 6,
+				},
+			},
+			["seal"] = {
+				["gem1"] = true,
+				["gem2"] = false,
+				["gem3"] = true,
+				["unadorned"] = false,
+			},
+			["updated"] = 1797300471,
+		},
 		["Testlock - Forever"] = {
 			["activeWeekly"] = {
 			},
@@ -309,7 +485,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.9.3",
+		["addon"] = "1.10.0",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -323,7 +499,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.9.3",
+		["errsFor"] = "1.10.0",
 		["features"] = "checklist on, revive on (2 picks)",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",
@@ -357,6 +533,8 @@ WarlockSixtyDB = {
 		["revive"] = true,
 	},
 	["revive"] = {
+		["Testhunt - Forever"] = {
+		},
 		["Testlock - Forever"] = {
 			[1] = {
 				["icon"] = 141500,

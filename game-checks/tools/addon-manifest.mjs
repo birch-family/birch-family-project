@@ -20,6 +20,7 @@ export const DECK_FILES = [
   { path: 'addon/WarlockSixty/Board.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/Rules.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/WarlockSixty.lua', to: 'addon' },
+  { path: 'addon/WarlockSixty/Hunter.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/Shopping.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/Checklist.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/RaidBuffs.lua', to: 'addon' },

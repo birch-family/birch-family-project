@@ -426,6 +426,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     `Spellstone button: ${d.spellstone || 'not checked yet'}`,
     `Rank Points: ${d.rankcap || 'not checked yet'}`,
     `Main-hand enchant: ${d.mainhand || 'none seen yet'}`,
+    ...(d.hunterBar ? [`Hunter buffs bar: ${d.hunterBar}`] : []),
     `Deck sync script: ${(upload && upload.dv) || '?'}`,
     `Ticks made in game: ${Object.keys((game && game.checks) || {}).length}`,
     `Last upload: ${upload && upload.up ? new Date(upload.up).toISOString() : 'never'}`,

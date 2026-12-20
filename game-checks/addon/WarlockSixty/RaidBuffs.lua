@@ -10,6 +10,11 @@
 --   8. Soulstone                   (tracks cast/target + 30m cooldown; click to use or create)
 --   9. Raid group buffs (X/Y)      (green/yellow/red summary; hover for missing list, click to post to /p & /ra)
 --
+-- On a Hunter the bar shows Hunter boxes instead (HUNTER_SLOTS below), which follow what the
+-- character knows as it levels: Aspect (Hawk, or Monkey before 10), Pet (call, revive, feed or
+-- mend), Ammo (count, click to equip the best), Agility (elixir or scroll) and Food (the bag food
+-- with the most Agility, else Attack Power, else Stamina, read from its tooltip).
+--
 -- Clickable boxes use Blizzard's SecureActionButtonTemplate so clicking never taints the UI.
 -- Secure macro attributes only update out of combat; timers, counts and glows update anytime.
 -- Right-drag anywhere on the bar to move it; toggle with /w60 buffs or the JB right-click menu.
@@ -102,6 +107,54 @@ local SLOTS = {
   },
 }
 
+-- Hunter boxes. spells: candidates, best first, each with every rank's spell ID (the first one the
+-- character knows is cast). learn: what the tooltip says before any is known.
+local HUNTER_SLOTS = {
+  {
+    id = "aspect", label = "Aspect", kind = "spell",
+    spells = {
+      { name = "Aspect of the Hawk", ids = { 13165, 14318, 14319, 14320, 14321, 14322, 25296 } },
+      { name = "Aspect of the Monkey", ids = { 13163 } },
+    },
+    learn = "Aspect of the Monkey at level 4, Aspect of the Hawk at 10",
+    auras = { "aspect of the hawk", "aspect of the monkey" },
+    icon = "Interface\\Icons\\Spell_Nature_RavenForm",
+  },
+  {
+    id = "pet", label = "Pet", kind = "pet",
+    learn = "Tame Beast and Call Pet from the hunter pet quests at level 10",
+    fixedIcon = true,
+    icon = "Interface\\Icons\\Ability_Hunter_BeastCall",
+  },
+  {
+    id = "ammo", label = "Ammo", kind = "ammo",
+    lowAmmo = 200,
+    icon = "Interface\\Icons\\INV_Ammo_Arrow_01",
+  },
+  {
+    id = "agility", label = "Agility (elixir or scroll)", kind = "item",
+    items = {
+      { 13452, "Elixir of the Mongoose" }, { 9187, "Elixir of Greater Agility" }, { 8949, "Elixir of Agility" },
+      { 3390, "Elixir of Lesser Agility" }, { 2457, "Elixir of Minor Agility" },
+      { 10309, "Scroll of Agility IV" }, { 4425, "Scroll of Agility III" }, { 1477, "Scroll of Agility II" },
+      { 3012, "Scroll of Agility" },
+    },
+    auras = { "mongoose", "agility" },
+    raidOnlyGlow = true,
+    icon = "Interface\\Icons\\INV_Potion_32",
+  },
+  {
+    id = "food", label = "Food (Well Fed)", kind = "food",
+    auras = { "well fed" },
+    fixedIcon = true,
+    icon = "Interface\\Icons\\Spell_Misc_Food",
+  },
+}
+local PET_SPELLS = {
+  call = { 883 }, revive = { 982 }, feed = { 6991 },
+  mend = { 136, 3111, 3661, 3662, 13542, 13543, 13544 },
+}
+
 local SOULSTONE_SPELLS = {
   [20765] = true, [20764] = true, [20763] = true, [20762] = true, [20707] = true,
 }
@@ -139,6 +192,16 @@ local RAID_BUFFS = {
     match = { "blessing of wisdom", "greater blessing of wisdom", "blessing of salvation", "greater blessing of salvation" },
     spellIDs = { 19742, 19850, 19852, 19853, 19854, 25290, 25894, 25918, 1038, 25895, 27142, 27143, 48936, 48938 },
   },
+}
+
+-- Hunters swap Divine Spirit (Spirit) for Blessing of Might.
+local HUNTER_RAID_BUFFS = { RAID_BUFFS[1], RAID_BUFFS[2], RAID_BUFFS[3], RAID_BUFFS[5],
+  {
+    name = "Blessing of Might",
+    match = { "blessing of might", "greater blessing of might" },
+    spellIDs = { 19740, 19834, 19835, 19836, 19837, 19838, 25291, 25782, 25916 },
+  },
+  RAID_BUFFS[6],
 }
 
 local bar, raidBtn
@@ -412,14 +475,35 @@ local function findSoulstoneHolder()
 end
 
 -- Hidden scanning tooltip to inspect main-hand weapon imbue text when needed (e.g. Wizard Oil vs Spellstone).
-local function readMainHandText()
-  if not CreateFrame or not UIParent then return "" end
-  if not scanTip then
+local function ensureScanTip()
+  if scanTip == nil and CreateFrame and UIParent then
     local ok, tip = pcall(CreateFrame, "GameTooltip", "JBRaidBuffsScanTip", nil, "GameTooltipTemplate")
     scanTip = ok and tip or false
     if scanTip and scanTip.SetOwner then scanTip:SetOwner(UIParent, "ANCHOR_NONE") end
   end
-  if not scanTip or not scanTip.SetInventoryItem then return "" end
+  return scanTip or nil
+end
+
+-- The scanning tooltip's lines, in lower case, after `set` filled it.
+local function scanTipText(set, ...)
+  local tip = ensureScanTip()
+  if not tip or not tip[set] then return "" end
+  tip:ClearLines()
+  local ok = pcall(tip[set], tip, ...)
+  if not ok then return "" end
+  local lines = {}
+  local n = (tip.NumLines and tonumber(tip:NumLines())) or 0
+  for i = 1, n do
+    local fs = _G["JBRaidBuffsScanTipTextLeft" .. i]
+    local t = fs and fs.GetText and fs:GetText()
+    if type(t) == "string" and t ~= "" and not isSecret(t) then lines[#lines + 1] = t:lower() end
+  end
+  return table.concat(lines, "\n")
+end
+
+local function readMainHandText()
+  if not CreateFrame or not UIParent then return "" end
+  if not ensureScanTip() or not scanTip.SetInventoryItem then return "" end
   scanTip:ClearLines()
   local ok = pcall(scanTip.SetInventoryItem, scanTip, "player", 16)
   if not ok then return "" end
@@ -584,6 +668,187 @@ local function scanItems(list, includeCharges, bagMatch)
   return hit[1], hit[2], hit[3], hit[4]
 end
 
+-- ---------- Hunter boxes ----------
+local function knownSpell(ids)
+  for _, id in ipairs(ids or {}) do
+    if (IsPlayerSpell and IsPlayerSpell(id)) or (IsSpellKnown and IsSpellKnown(id)) then return true end
+  end
+  return false
+end
+
+-- The first spell of a box's candidates the character knows (spells are listed best first).
+local function bestKnownSpell(slot)
+  for _, sp in ipairs(slot.spells or {}) do
+    if knownSpell(sp.ids) then return sp end
+  end
+end
+
+-- Every item in the bags once: item ID -> stack total (cached until the bags change).
+local function bagContents()
+  if bagCache.contents then return bagCache.contents end
+  local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+  local getId = (C_Container and C_Container.GetContainerItemID) or GetContainerItemID
+  local getInfo = C_Container and C_Container.GetContainerItemInfo
+  local out = {}
+  if numSlots and getId then
+    for bag = 0, 4 do
+      local okN, n = pcall(numSlots, bag)
+      if okN and type(n) == "number" then
+        for slot = 1, n do
+          local okId, id = pcall(getId, bag, slot)
+          id = okId and safeNum(id) or 0
+          if id > 0 then
+            local count = 1
+            if getInfo then
+              local okI, info = pcall(getInfo, bag, slot)
+              if okI and type(info) == "table" and safeNum(info.stackCount) > 0 then count = safeNum(info.stackCount) end
+            end
+            out[id] = (out[id] or 0) + count
+          end
+        end
+      end
+    end
+  end
+  bagCache.contents = out
+  return out
+end
+
+-- itemID, type, subType, equipLoc, icon, classID, subclassID (the instant, always-cached item info).
+local function itemClass(id)
+  if not (C_Item and C_Item.GetItemInfoInstant) and not GetItemInfoInstant then return nil end
+  local ok, _, _, _, _, icon, classID, subclassID = pcall((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant, id)
+  if not ok then return nil end
+  return safeNum(classID), safeNum(subclassID), icon
+end
+
+local function itemLevelAndReq(id)
+  local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  if not get then return 0, 0, nil end
+  local ok, name, _, _, ilvl, req = pcall(get, id)
+  if not ok then return 0, 0, nil end
+  return safeNum(ilvl), safeNum(req), safeStr(name)
+end
+
+-- Ammo for the ranged weapon: whether it uses any, the best usable ammo in the bags (highest item
+-- level) and how many of that kind are left. Bows and crossbows take arrows, guns take bullets.
+local AMMO_FOR = { [2] = 2, [18] = 2, [3] = 3 } -- weapon subclass (bow, crossbow, gun) -> projectile subclass
+local function ammoInfo()
+  if bagCache.ammo then return bagCache.ammo end
+  local info = { uses = false, count = 0 }
+  local okW, ranged = pcall(GetInventoryItemID or function() end, "player", 18)
+  ranged = okW and safeNum(ranged) or 0
+  local wClass, wSub = itemClass(ranged)
+  local want = ranged > 0 and wClass == 2 and AMMO_FOR[wSub] or nil
+  if want then
+    info.uses = true
+    local lvl = (UnitLevel and safeNum(UnitLevel("player"))) or 0
+    local bestLvl = -1
+    for id, n in pairs(bagContents()) do
+      local c, sub, icon = itemClass(id)
+      if c == 6 and sub == want then
+        local ilvl, req, name = itemLevelAndReq(id)
+        if not name then info.incomplete = true end
+        if req <= lvl or lvl == 0 then
+          info.count = info.count + n
+          if ilvl > bestLvl or (ilvl == bestLvl and info.bestId and id > info.bestId) then
+            bestLvl, info.bestId, info.bestName, info.icon = ilvl, id, name, icon
+          end
+        end
+      end
+    end
+    local okA, eq = pcall(GetInventoryItemID or function() end, "player", 0)
+    info.equipped = okA and safeNum(eq) > 0 and safeNum(eq) or nil
+  end
+  if not info.incomplete then bagCache.ammo = info end
+  return info
+end
+
+-- A food's Well Fed stats from its tooltip, e.g. "...become well fed and gain 10 Agility" or
+-- "...increases your Stamina and Spirit by 4". Item tooltips don't change, so each is read once.
+local foodStats = {}
+local FOOD_STATS = { "agility", "attack power", "stamina" }
+local function readFoodStats(id)
+  if foodStats[id] then return foodStats[id] end
+  local text = ""
+  if C_TooltipInfo and C_TooltipInfo.GetItemByID then
+    local ok, data = pcall(C_TooltipInfo.GetItemByID, id)
+    if ok and type(data) == "table" and type(data.lines) == "table" then
+      local parts = {}
+      for _, l in ipairs(data.lines) do
+        local t = l and safeStr(l.leftText)
+        if t then parts[#parts + 1] = t:lower() end
+      end
+      text = table.concat(parts, "\n")
+    end
+  end
+  if text == "" then text = scanTipText("SetItemByID", id) end
+  if text == "" then return nil end -- not loaded yet: try again on the next bag update
+  local stats = {}
+  for line in text:gmatch("[^\n]+") do
+    if line:find("well fed", 1, true) or line:find("if you spend at least", 1, true) then
+      for _, stat in ipairs(FOOD_STATS) do
+        if line:find(stat, 1, true) then
+          local n = line:match("(%d+) " .. stat) or line:match(stat .. "[%a%s]-by (%d+)")
+          if n then stats[stat] = math.max(stats[stat] or 0, tonumber(n)) end
+        end
+      end
+    end
+  end
+  foodStats[id] = stats
+  return stats
+end
+
+-- The food to eat: the most Agility, else the most Attack Power, else the most Stamina.
+local function bestFood()
+  if bagCache.food then return bagCache.food end
+  local best = { count = 0 }
+  local bestRank, bestAmount = 0, 0
+  local lvl = (UnitLevel and safeNum(UnitLevel("player"))) or 0
+  for id, n in pairs(bagContents()) do
+    local c, sub, icon = itemClass(id)
+    local _, req, name = itemLevelAndReq(id)
+    if c == 0 and sub == 5 and (lvl == 0 or req <= lvl) then -- Consumable: Food & Drink you can eat
+      local stats = readFoodStats(id)
+      if not stats then best.incomplete = true end
+      if stats then
+        for rank, stat in ipairs(FOOD_STATS) do
+          local amount = stats[stat]
+          local score = amount and (#FOOD_STATS - rank + 1) or 0
+          if amount and (score > bestRank or (score == bestRank and amount > bestAmount)) then
+            bestRank, bestAmount = score, amount
+            best = { id = id, count = n, icon = icon, stat = stat, amount = amount, name = name or ("item " .. id),
+              incomplete = best.incomplete }
+          end
+          if amount then break end -- a food's best stat in this order is the one that ranks it
+        end
+      end
+    end
+  end
+  -- An item whose tooltip hasn't loaded yet is read again on the next refresh.
+  if not best.incomplete then bagCache.food = best end
+  return best
+end
+
+-- Pet state for the Pet box. A pet that died stays dead through a relog, when the game no longer
+-- shows it at all: remember that on the character so the click revives instead of calling.
+local function petState()
+  local exists = UnitExists and UnitExists("pet") and true or false
+  local dead = exists and UnitIsDead and UnitIsDead("pet") and true or false
+  local c = ns.live and ns.live() or nil
+  if c then
+    if dead then c.petDead = true elseif exists then c.petDead = nil end
+  end
+  local happy
+  if exists and not dead and GetPetHappiness then
+    local ok, h = pcall(GetPetHappiness)
+    if ok then happy = safeNum(h) > 0 and safeNum(h) or nil end
+  end
+  local hp, hpMax = 0, 0
+  if exists and UnitHealth then hp, hpMax = safeNum(UnitHealth("pet")), safeNum(UnitHealthMax and UnitHealthMax("pet")) end
+  return { exists = exists, dead = dead or (not exists and c ~= nil and c.petDead == true),
+    happy = happy, hp = hpMax > 0 and hp / hpMax or nil, name = exists and safeStr(UnitName and UnitName("pet")) or nil }
+end
+
 -- Format remaining seconds compactly to fit inside a 36px box (like WoW action button cooldowns).
 local function fmtTime(secs)
   if not secs or secs <= 0 then return "" end
@@ -626,6 +891,8 @@ local function updateTimers(now)
     if b and st then
       local rem = (st.active and st.exp and st.exp > 0) and (st.exp - now) or 0
       local low = not st.active or (not slot.noLowGlow and st.exp and st.exp > 0 and rem <= LOW_SECS)
+      -- Nothing to do about a box you can't use yet, or Well Fed with no stat food in the bags.
+      if st.unknown or (slot.kind == "food" and (st.count or 0) == 0) then low = false end
       local shouldGlow = low and (not slot.raidOnlyGlow or raid)
       st.rem = rem
       st.low = low
@@ -650,7 +917,7 @@ local function updateTimers(now)
         setBorder(b, 0.35, 0.30, 0.48, 0.9)
       end
       if b.icon and b.icon.SetDesaturated then
-        b.icon:SetDesaturated((not st.active and st.count == 0 and slot.kind ~= "spell" and slot.kind ~= "spellstone" and slot.kind ~= "soulstone") and true or false)
+        b.icon:SetDesaturated((st.unknown or (not st.active and st.count == 0 and slot.kind ~= "spell" and slot.kind ~= "spellstone" and slot.kind ~= "soulstone")) and true or false)
       end
     end
   end
@@ -677,6 +944,7 @@ local function refresh()
     local wasActive, prevExp, prevDur, prevMatched = st.active, st.exp or 0, st.dur or 0, st.matched
     st.active, st.exp, st.dur, st.matched, st.target = false, 0, 0, nil, nil
     st.count, st.bestName, st.macro = nil, nil, ""
+    st.unknown, st.spell, st.pet, st.food = nil, nil, nil, nil
 
     -- Bag count & click macro
     if slot.kind == "item" then
@@ -714,8 +982,54 @@ local function refresh()
         st.macro = "/use " .. ref
       elseif slot.fallbackSpell then st.macro = "/cast " .. slot.fallbackSpell end
     elseif slot.kind == "spell" then
-      st.icon = (not slot.fixedIcon and spellIcon(slot.spellID, slot.spell)) or slot.icon
-      st.macro = "/cast " .. slot.spell
+      local name, id = slot.spell, slot.spellID
+      if slot.spells then
+        local sp = bestKnownSpell(slot)
+        name, id = sp and sp.name, sp and sp.ids[1]
+      end
+      st.spell = name
+      if name then
+        st.icon = (not slot.fixedIcon and spellIcon(id, name)) or slot.icon
+        st.macro = "/cast " .. name
+      else
+        st.unknown = true -- not learned yet: no click, no glow
+        st.icon = slot.icon
+      end
+    elseif slot.kind == "pet" then
+      st.icon = slot.icon
+      if not knownSpell(PET_SPELLS.call) then
+        st.unknown = true
+      else
+        local p = petState()
+        st.pet = p
+        if p.dead then
+          st.macro = "/cast Revive Pet"
+        elseif p.exists and p.happy and p.happy < 3 and knownSpell(PET_SPELLS.feed) then
+          st.macro = "/cast Feed Pet" -- then click a food your pet eats
+        else
+          -- Still right if the pet dies or is dismissed in combat, when the click can't change.
+          st.macro = "/cast [@pet,dead] Revive Pet; [nopet] Call Pet"
+            .. (knownSpell(PET_SPELLS.mend) and "; Mend Pet" or "")
+        end
+        st.active = p.exists and not p.dead and (p.happy == nil or p.happy >= 3)
+        st.matched = p.name
+      end
+    elseif slot.kind == "ammo" then
+      local a = ammoInfo()
+      st.icon = a.icon or slot.icon
+      if not a.uses then
+        st.unknown = true
+      else
+        st.count, st.bestName = a.count, a.bestName
+        if a.bestId then st.macro = "/use item:" .. a.bestId end -- using ammo equips it
+        st.active = a.count >= (slot.lowAmmo or 200)
+      end
+    elseif slot.kind == "food" then
+      local f = bestFood()
+      st.food = f
+      st.count, st.bestName = f.count, f.name
+      st.icon = slot.icon
+      if f.id then st.macro = "/use item:" .. f.id end
     end
 
     -- Active buff / weapon imbue / Soulstone cooldown detection
@@ -885,6 +1199,16 @@ local function refresh()
     end
   end
 
+  if SLOTS == HUNTER_SLOTS then
+    -- What the Hunter boxes found, for the page's Diagnostics (written only when it changes).
+    local a, f, p = state.ammo or {}, (state.food and state.food.food) or {}, (state.pet and state.pet.pet) or {}
+    local seen = ("ammo %s; food %s; pet %s"):format(
+      a.unknown and "not used by this weapon" or ("%d (%s)"):format(a.count or 0, tostring(a.bestName or "none")),
+      f.id and ("%s +%d %s"):format(f.name, f.amount, f.stat) or "no Well Fed food",
+      state.pet and state.pet.unknown and "not learned" or (p.dead and "dead") or (p.exists and ("out, happiness " .. tostring(p.happy or "?"))) or "none out")
+    local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+    if diag and diag.hunterBar ~= seen then diag.hunterBar = seen end
+  end
   applyMacros()
   updateTimers(now)
 end
@@ -934,7 +1258,33 @@ local function showSlotTooltip(self, slot)
   local now = (GetTime and GetTime()) or 0
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
   GameTooltip:SetText(slot.label, 1, 0.82, 0)
-  if st.active then
+  if st.unknown then
+    GameTooltip:AddLine(slot.kind == "ammo" and "Your ranged weapon doesn't use ammo."
+      or ("Not learned yet: " .. tostring(slot.learn or slot.label)), 0.75, 0.75, 0.75, true)
+    GameTooltip:AddLine("Right-drag to move · /w60 buffs to hide", 0.65, 0.65, 0.65)
+    GameTooltip:Show()
+    return
+  end
+  local HAPPY = { "Unhappy (75% damage): feed it", "Content: feed it to make it Happy", "Happy (125% damage)" }
+  if slot.kind == "pet" then
+    local p = st.pet or {}
+    if p.dead then
+      GameTooltip:AddLine("Your pet is dead.", 1, 0.35, 0.35)
+    elseif not p.exists then
+      GameTooltip:AddLine("No pet out.", 1, 0.35, 0.35)
+    else
+      GameTooltip:AddLine(tostring(p.name or "Pet") .. (p.hp and (" · %d%% health"):format(math.floor(p.hp * 100 + 0.5)) or ""), 1, 1, 1)
+      if p.happy then
+        local good = p.happy >= 3
+        GameTooltip:AddLine(HAPPY[p.happy] or "", good and 0.35 or 1, good and 1 or 0.82, good and 0.45 or 0.2)
+      end
+    end
+  elseif slot.kind == "ammo" then
+    local good = st.active
+    GameTooltip:AddLine(("%d in bags%s"):format(st.count or 0, st.bestName and (" · best: " .. st.bestName) or ""),
+      good and 1 or 1, good and 1 or 0.45, good and 1 or 0.45)
+    if not good then GameTooltip:AddLine(("Under %d: buy more at a general goods or gun vendor."):format(slot.lowAmmo or 200), 1, 0.82, 0.2, true) end
+  elseif st.active then
     local rem = (st.exp and st.exp > now) and fmtTime(st.exp - now) or "active"
     if slot.kind == "soulstone" then
       local onWho = st.target and (" on " .. st.target) or ""
@@ -948,7 +1298,15 @@ local function showSlotTooltip(self, slot)
       or (slot.raidOnlyGlow and not inRaid() and "Not active (glows in raid)" or "Missing!")
     GameTooltip:AddLine(missText, 1, 0.35, 0.35)
   end
-  if st.count ~= nil then
+  if slot.kind == "food" then
+    local f = st.food or {}
+    if f.id then
+      GameTooltip:AddLine(("Best food: %s (+%d %s)"):format(f.name, f.amount, f.stat), 1, 1, 1)
+      GameTooltip:AddLine(("In bags: %d"):format(f.count or 0), 1, 1, 1)
+    else
+      GameTooltip:AddLine("No Well Fed food in bags. It picks the most Agility, then Attack Power, then Stamina.", 1, 0.45, 0.45, true)
+    end
+  elseif st.count ~= nil and slot.kind ~= "ammo" then
     local what = slot.countCharges and "Charges in bags" or "In bags"
     if st.count > 0 then
       GameTooltip:AddLine(("%s: %d (%s)"):format(what, st.count, st.bestName or slot.label), 1, 1, 1)
@@ -957,7 +1315,12 @@ local function showSlotTooltip(self, slot)
     end
   end
   if st.macro and st.macro ~= "" then
-    local action = slot.kind == "spell" and ("Click to cast " .. slot.spell)
+    local action = slot.kind == "spell" and ("Click to cast " .. tostring(st.spell or slot.spell))
+      or (slot.kind == "pet" and ((st.macro == "/cast Revive Pet" and "Click to revive your pet")
+        or (st.macro == "/cast Feed Pet" and "Click for Feed Pet, then click a food your pet eats")
+        or "Click to call your pet (or revive it, or Mend Pet when it's out)"))
+      or (slot.kind == "ammo" and ("Click to equip " .. tostring(st.bestName or "your best ammo")))
+      or (slot.kind == "food" and ("Click to eat " .. tostring(st.bestName)))
       or (slot.kind == "spellstone" and (st.bestName and ("Click to apply " .. st.bestName) or "Click to create Spellstone"))
       or (slot.kind == "soulstone" and (st.bestName and ("Click to cast " .. st.bestName .. " on target") or "Click to create Soulstone"))
       or (slot.kind == "oil" and ("Click to apply " .. (st.bestName or "Wizard Oil") .. " to main hand"))
@@ -1016,6 +1379,12 @@ end
 
 local function build()
   if bar then return end
+  local _, class = UnitClass("player")
+  if class == "HUNTER" then
+    SLOTS, RAID_BUFFS = HUNTER_SLOTS, HUNTER_RAID_BUFFS
+    raidState.total = #RAID_BUFFS
+    ns.raidBuffs.SLOTS, ns.raidBuffs.RAID_BUFFS = SLOTS, RAID_BUFFS
+  end
   local totalSlots = #SLOTS + 1
   local w = SIZE + PAD * 2
   local h = PAD + HEAD + totalSlots * (SIZE + GAP) - GAP + PAD
@@ -1253,9 +1622,18 @@ evFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
   if event == "UNIT_AURA" and arg1 ~= "player" then return end
   if event == "UNIT_INVENTORY_CHANGED" and arg1 ~= "player" then return end
   if event == "UNIT_SPELLCAST_SUCCEEDED" and arg1 ~= "player" then return end
+  if (event == "UNIT_HEALTH" or event == "UNIT_HAPPINESS") and arg1 ~= "pet" then return end
+  if event == "UNIT_PET" and arg1 ~= "player" then return end
   local ok, err = pcall(function()
     if event == "PLAYER_LOGIN" then
       build()
+      if SLOTS == HUNTER_SLOTS then
+        -- Only a Hunter watches its pet (pet health changes often: only the pet's own events).
+        for _, e in ipairs({ "UNIT_HEALTH", "UNIT_HAPPINESS" }) do
+          if not pcall(evFrame.RegisterUnitEvent, evFrame, e, "pet") then pcall(evFrame.RegisterEvent, evFrame, e) end
+        end
+        pcall(evFrame.RegisterEvent, evFrame, "UNIT_PET")
+      end
       placeBar()
       if opt().raidBuffs then refresh(); bar:Show() else bar:Hide() end
       return
