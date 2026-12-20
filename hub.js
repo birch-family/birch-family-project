@@ -27,7 +27,7 @@ try {
 const padBadge = document.getElementById('hubPadBadge');
 
 const nav = createGamepadMenuNav({
-  getItems: () => Array.from(document.querySelectorAll('main .card-link:not([hidden]), #refreshBtn')),
+  getItems: () => Array.from(document.querySelectorAll('main .card-link:not([hidden]):not(:disabled), #refreshBtn')),
   getInitialItem: (items) => items.find((el) => el.classList.contains('card-link')) || items[0] || null,
   wrapRow: true,
   wrapColumn: true,
@@ -124,6 +124,10 @@ if (isApp && indicator) {
 // ---------------------------------------------------------------- Crawl Night live game card + 4-char join modal
 const crawlLiveCard = document.getElementById('crawlLiveCard');
 const crawlLiveTag = document.getElementById('crawlLiveTag');
+const crawlLiveHeading = document.getElementById('crawlLiveHeading');
+const crawlLiveDesc = document.getElementById('crawlLiveDesc');
+const crawlBannerKicker = document.getElementById('crawlBannerKicker');
+const crawlBannerSub = document.getElementById('crawlBannerSub');
 const crawlJoinModal = document.getElementById('crawlJoinModal');
 const crawlJoinClose = document.getElementById('crawlJoinClose');
 const crawlCodeForm = document.getElementById('crawlCodeForm');
@@ -144,10 +148,23 @@ const crawlDemoLive = hubParams.get('crawlLive') === 'demo';
 
 function setCrawlLiveUI({ live, expires = 0 }) {
   if (!crawlLiveCard) return;
-  crawlLiveCard.hidden = !live;
-  if (live && crawlLiveTag) {
-    const left = expires ? formatMinutesLeft(expires) : '';
-    crawlLiveTag.textContent = left ? `● LIVE · ${left}` : '● LIVE NOW';
+  const isLive = !!live;
+  crawlLiveCard.disabled = !isLive;
+  crawlLiveCard.setAttribute('aria-disabled', String(!isLive));
+  crawlLiveCard.classList.toggle('card-crawl-offline', !isLive);
+  if (crawlLiveTag) {
+    crawlLiveTag.classList.toggle('tag-live', isLive);
+    crawlLiveTag.classList.toggle('tag-offline', !isLive);
+    const left = isLive && expires ? formatMinutesLeft(expires) : '';
+    crawlLiveTag.textContent = isLive ? (left ? `● LIVE · ${left}` : '● LIVE NOW') : 'Offline';
+  }
+  if (crawlBannerKicker) crawlBannerKicker.textContent = isLive ? 'DUNGEON CRAWL · LIVE SESSION' : 'DUNGEON CRAWL · TABLETOP RPG';
+  if (crawlBannerSub) crawlBannerSub.textContent = isLive ? 'Enter 4-character room code to join' : 'Waiting for GM to open a session';
+  if (crawlLiveHeading) crawlLiveHeading.textContent = isLive ? 'Crawl Night — Game Open!' : 'Crawl Night';
+  if (crawlLiveDesc) {
+    crawlLiveDesc.innerHTML = isLive
+      ? 'A dungeon crawl is live right now. Tap here, enter the 4-character code from the GM screen, and join as <strong>TV</strong> or <strong>Player</strong>.'
+      : 'No game session is open right now. When the Game Master starts a game night, this card lights up so you can enter the 4-character code and join as <strong>TV</strong> or <strong>Player</strong>.';
   }
 }
 
@@ -180,7 +197,7 @@ function showRoleStep(code, secret) {
 }
 
 function openCrawlModal() {
-  if (!crawlJoinModal) return;
+  if (!crawlJoinModal || crawlLiveCard?.disabled) return;
   crawlJoinModal.hidden = false;
   showCodeStep();
 }

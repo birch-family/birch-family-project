@@ -65,11 +65,11 @@
       </div>
 
       <div class="grid">
-        <button type="button" class="card card-crawl card-link" id="crawlLiveCard" hidden aria-haspopup="dialog" aria-controls="crawlJoinModal">
+        <button type="button" class="card card-crawl card-crawl-offline card-link" id="crawlLiveCard" disabled aria-disabled="true" aria-haspopup="dialog" aria-controls="crawlJoinModal">
           <div class="card-thumb card-crawl-banner" aria-hidden="true">
-            <span class="crawl-banner-kicker">DUNGEON CRAWL · LIVE SESSION</span>
+            <span class="crawl-banner-kicker" id="crawlBannerKicker">DUNGEON CRAWL · TABLETOP RPG</span>
             <strong class="crawl-banner-title">CRAWL NIGHT</strong>
-            <span class="crawl-banner-sub">Enter 4-character room code to join</span>
+            <span class="crawl-banner-sub" id="crawlBannerSub">Waiting for GM to open a session</span>
           </div>
           <div class="card-top">
             <span class="card-icon card-icon-crawl" aria-hidden="true">
@@ -79,11 +79,11 @@
                 <line x1="12" y1="22" x2="12" y2="12"/>
               </svg>
             </span>
-            <span class="tag tag-live" id="crawlLiveTag">● LIVE NOW</span>
+            <span class="tag tag-offline" id="crawlLiveTag">Offline</span>
           </div>
-          <h3>Crawl Night — Game Open!</h3>
-          <p>
-            A dungeon crawl is live right now. Tap here, enter the 4-character code from the GM screen, and join as <strong>TV</strong> or <strong>Player</strong>.
+          <h3 id="crawlLiveHeading">Crawl Night</h3>
+          <p id="crawlLiveDesc">
+            No game session is open right now. When the Game Master starts a game night, this card lights up so you can enter the 4-character code and join as <strong>TV</strong> or <strong>Player</strong>.
           </p>
         </button>
 

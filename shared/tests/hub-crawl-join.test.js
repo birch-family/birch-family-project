@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-test('Birch Family Hub contains hidden Crawl Night live card and 4-char join modal wired to TV and Player', () => {
+test('Birch Family Hub shows Crawl Night card grayed/disabled until live, with 4-char join modal for TV and Player', () => {
   const html = readFileSync(join(root, 'index.html'), 'utf8');
-  assert.match(html, /id="crawlLiveCard"[^>]*hidden/, 'Hub live card stays hidden until a game night is open');
+  assert.match(html, /id="crawlLiveCard"[^>]*disabled/, 'Hub Crawl Night card starts disabled/unclickable until a game night is live');
+  assert.match(html, /class="[^"]*card-crawl-offline[^"]*"[^>]*id="crawlLiveCard"/, 'Hub Crawl Night card starts with offline gray styling');
   assert.match(html, /id="crawlJoinModal"[^>]*hidden/, 'Join modal stays hidden until opened');
   assert.match(html, /id="crawlCodeInput"[^>]*maxlength="4"/, 'Room code input accepts 4 characters');
   assert.match(html, /id="crawlJoinTv"/, 'Join modal offers TV choice');

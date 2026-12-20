@@ -363,8 +363,26 @@ html.is-app .app-only {
   color: rgba(255, 255, 255, 0.82);
 }
 
-.card-crawl[hidden] {
-  display: none;
+.card-crawl.card-crawl-offline,
+.card-crawl:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+  filter: grayscale(0.85);
+  border-top-color: var(--border);
+  border-color: var(--border);
+  background: var(--surface-tint);
+}
+
+.card-crawl.card-crawl-offline:hover,
+.card-crawl:disabled:hover {
+  transform: none;
+  border-color: var(--border);
+}
+
+.tag-offline {
+  background: rgba(107, 114, 128, 0.16);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
 }
 
 .card-icon-crawl {
