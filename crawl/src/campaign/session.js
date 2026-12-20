@@ -560,7 +560,15 @@ export function reduceCampaign(prev, idx, action, now = Date.now()) {
     case 'campaign/spend-hours': {
       const h = Number(action.hours);
       if (!(h > 0)) return fail('hours must be positive');
-      spendCampaignHours(s, idx, h, clean(action.why || 'time passes', 80), fx, now);
+      spendCampaignHours(s, idx, h, clean(action.why || action.reason || 'time passes', 80), fx, now);
+      break;
+    }
+    case 'campaign/set-flag': {
+      ensurePlayState(s, idx);
+      const key = clean(action.flag, 60).replace(/[^a-zA-Z0-9._-]/g, '');
+      if (!key) return fail('flag needs a name');
+      cp.world = { ...cp.world, flags: { ...(cp.world?.flags || {}), [key]: action.value ?? true } };
+      log(`Flag set: ${key}`);
       break;
     }
 

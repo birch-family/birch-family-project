@@ -32,6 +32,10 @@ import { vetLine, VET_HELLO } from './veteran.js';
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
 import { createCampaign, reduceCampaign, sessionMove, publicCampaign, withRoster, playersOf, everyoneReady, notSeen, PHASES as SESSION_PHASES, PHASE_TITLES } from './campaign/session.js';
 import { STEP_TITLES } from './campaign/builder.js';
+import {
+  AI_GM_MODELS, AI_GM_DEFAULTS, cleanAiSettings, aiTarget, buildAiRequest,
+  compileAiRuling, aiVoiceFor, callGeminiAiGm, callGeminiLiveTts, testGeminiKey,
+} from './aigm.js';
 
 startLog('gm');
 keepAwake(); // the screen stays on while the game is open (awake.js)
@@ -73,6 +77,38 @@ const apStatusEl = h('div', { class: 'live-item ap-status', role: 'status' });
 const autoBtn = $('autoBtn');
 const handoffEl = $('handoff');
 let handoffShown = null;
+
+// ---- AI Game Master (Hybrid Autopilot with Gemini)
+// Settings and API key stay strictly in this GM browser's localStorage — never in state or sent to phones.
+const AI_SETTINGS_KEY = 'crawl-ai-gm';
+const AI_KEY_STORAGE = 'crawl-ai-gm-key';
+const ai = {
+  settings: cleanAiSettings((() => { try { return JSON.parse(localStorage.getItem(AI_SETTINGS_KEY) || 'null'); } catch { return null; } })()),
+  key: (() => { try { return localStorage.getItem(AI_KEY_STORAGE) || ''; } catch { return ''; } })(),
+  showKey: false,
+  busy: null,       // { key, note } while waiting on Gemini
+  draft: null,      // { target, ruling, model, fallback } in Co-Pilot mode
+  error: null,      // { key, text, target } on API error
+  undo: null,       // { state, label } snapshot before last applied AI ruling
+  test: null,       // { busy, ok, text } for Setup "Test key"
+  handledRolls: new Set(),
+  dismissedKeys: new Set(),
+  blobUrls: [],
+};
+const aiGmActive = () => !!(ai.settings.enabled && ai.key.trim());
+function saveAiSettings() {
+  try { localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(ai.settings)); } catch { /* private mode */ }
+}
+function saveAiKey(v) {
+  ai.key = String(v || '').trim();
+  try {
+    if (ai.key) localStorage.setItem(AI_KEY_STORAGE, ai.key);
+    else localStorage.removeItem(AI_KEY_STORAGE);
+  } catch { /* private mode */ }
+}
+function revokeAiBlobs() {
+  while (ai.blobUrls.length > 4) { try { URL.revokeObjectURL(ai.blobUrls.shift()); } catch { /* ignore */ } }
+}
 
 const net = connect({ role: 'gm', onMessage, onStatus: (s) => { online = s === 'online'; renderTop(); } });
 // on the website: tonight's room (cloud.js), started from Setup
@@ -251,6 +287,7 @@ function dispatch(action) {
   }
   render();
   if (state.autopilot?.on && !action.auto) autopilotSoon(0);
+  if (aiGmActive() && !inSession()) queueMicrotask(aiGmTick);
   return true;
 }
 
@@ -261,6 +298,9 @@ function broadcastView() {
   view.mode = MODE;
   view.joinUrl = info?.joinUrl || '';
   if (state.campaign) view.campaign = publicCampaign(state, idx, rawPack);
+  view.aiGm = aiGmActive()
+    ? { on: true, mode: ai.settings.mode, busy: !!ai.busy, note: ai.busy?.note || '' }
+    : { on: false, mode: 'copilot', busy: false, note: '' };
   view.joinAnywhere = !!info?.tunnel; // the web tunnel: any network, private link
   if (night) {
     view.joinUrl = night.status().joinUrl;
@@ -1517,6 +1557,7 @@ function setupTab() {
       } catch (err) { toast(`Couldn't load: ${err.message}`); }
     } });
       out.push(autopilotCard());
+      out.push(aiGmCard());
       out.push(fightPaceCard());
       out.push(veteranCard());
   out.push(h('section', { class: 'card' },
@@ -1548,6 +1589,7 @@ function renderLive() {
 
   fill(liveEl,
     state.autopilot?.on ? apStatusEl : null,
+    aiGmLive(),
     campaignLive(),
     state.prompt ? promptCard() : null,
     groupLive(),
@@ -1800,6 +1842,7 @@ function onTick() {
   if (!state) return;
   if (inSession()) { sessionStep(); return; }
   for (const a of chores(state, idx, Date.now())) dispatch({ ...a, auto: true });
+  if (aiGmActive()) aiGmTick();
   if (state.autopilot?.on) { if (!apTimer) autopilotTick(); return; }
   const due = !!nudgeDue(state, idx, Date.now(), { narrating: !!narrator.current });
   const live = !!(state.takeovers && Object.keys(state.takeovers).length) || state.restVote?.status === 'voting';
@@ -1823,7 +1866,7 @@ function autopilotTick() {
     const voice = !!(narrator.available && (narrator.voice() || sceneAudioUrls(idx.scenes.get(state.sceneId))));
     // everyone has read the card and tapped Ready: don't make them sit through the rest of the voice
     if (narrator.current && narrator.current.key !== 'test' && state.prompt && (state.prompt.continued || readyState(state).all)) { narrator.stop(); log('narration-skipped', { why: 'everyone ready' }); }
-    m = nextMove(state, idx, { now: Date.now(), narrating: !!narrator.current, voice });
+    m = nextMove(state, idx, { now: Date.now(), narrating: !!narrator.current, voice, aiGm: aiGmActive(), aiHandledRolls: ai.handledRolls });
   } catch (err) {
     logError('autopilot-crashed', { error: err });
     autopilotOff(`Autopilot hit a bug (${err.message}). It’s in the log.`);
@@ -1918,6 +1961,251 @@ autoBtn.addEventListener('click', () => {
   if (state.autopilot?.on) { autopilotOff('The GM took over.'); return; }
   if (dispatch({ type: 'autopilot', on: true, wait: AP_WAIT })) { handoffShown = null; autopilotSoon(300); toast('🤖 Autopilot is running the game. Tap it again to take over.'); }
 });
+
+// ------------------------------------------------------------------ AI Game Master (Gemini)
+function aiGmCard() {
+  const s = ai.settings;
+  const hasKey = !!ai.key.trim();
+  const statusLabel = !s.enabled ? 'Off' : !hasKey ? 'Needs API key' : s.mode === 'auto' ? 'Active · Full Auto' : 'Active · Co-Pilot';
+  const keyInput = h('input', {
+    type: ai.showKey ? 'text' : 'password',
+    value: ai.key,
+    placeholder: 'AIza… (from Google AI Studio)',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    'aria-label': 'Gemini API key',
+    oninput: (e) => { saveAiKey(e.target.value); broadcastView(); },
+  });
+  const modelSel = h('select', {
+    'aria-label': 'Gemini model',
+    onchange: (e) => { ai.settings = cleanAiSettings({ ...ai.settings, model: e.target.value }); saveAiSettings(); renderPane(); },
+  }, AI_GM_MODELS.map((m) => h('option', { value: m.id, selected: s.model === m.id }, m.label)));
+  return h('section', { class: 'card ai-gm-card' },
+    h('div', { class: 'row' },
+      h('h3', { style: { margin: 0 } }, '🤖 AI Game Master (Gemini)'),
+      h('span', { class: 'spacer' }),
+      h('span', { class: `pill${aiGmActive() ? ' ok' : ''}` }, statusLabel)),
+    h('p', { class: 'muted small' },
+      'Lets Gemini adjudicate unexpected player prompts, request real DCC skill/stat rolls, and narrate tailored outcomes while regular Autopilot keeps fights and scripted beats fast. Your key stays only in this browser’s localStorage — never committed or sent to phones.'),
+    h('label', { class: 'row small' },
+      h('input', {
+        type: 'checkbox',
+        checked: s.enabled,
+        onchange: (e) => {
+          ai.settings = cleanAiSettings({ ...ai.settings, enabled: e.target.checked });
+          saveAiSettings();
+          broadcastView();
+          renderAll();
+          if (aiGmActive()) aiGmTick();
+        },
+      }),
+      h('b', null, 'Enable AI Game Master for unexpected prompts & custom rolls')),
+    h('div', { class: 'row wrap', style: { marginTop: '8px' } },
+      btn('🧑‍✈️ Co-Pilot (draft & Approve)', () => { ai.settings = cleanAiSettings({ ...ai.settings, mode: 'copilot' }); saveAiSettings(); broadcastView(); renderAll(); }, { class: s.mode === 'copilot' ? 'primary small' : 'ghost small', 'aria-pressed': String(s.mode === 'copilot') }),
+      btn('🤖 Full Auto (hands-off)', () => { ai.settings = cleanAiSettings({ ...ai.settings, mode: 'auto' }); saveAiSettings(); broadcastView(); renderAll(); if (aiGmActive()) aiGmTick(); }, { class: s.mode === 'auto' ? 'primary small' : 'ghost small', 'aria-pressed': String(s.mode === 'auto') })),
+    h('div', { class: 'row wrap', style: { marginTop: '8px' } },
+      h('span', { class: 'small', style: { minWidth: '88px' } }, 'Gemini key'),
+      keyInput,
+      btn(ai.showKey ? 'Hide' : 'Show', () => { ai.showKey = !ai.showKey; renderPane(); }, { class: 'ghost small' }),
+      hasKey ? btn('Clear', () => { saveAiKey(''); ai.test = null; broadcastView(); renderAll(); }, { class: 'ghost small' }) : null),
+    h('div', { class: 'row wrap', style: { marginTop: '8px' } },
+      h('span', { class: 'small', style: { minWidth: '88px' } }, 'Model'),
+      modelSel,
+      btn(ai.test?.busy ? 'Testing…' : '⚡ Test key', async () => {
+        if (!ai.key.trim()) { ai.test = { busy: false, ok: false, text: 'Paste a Gemini API key first.' }; renderPane(); return; }
+        ai.test = { busy: true, ok: false, text: 'Checking Gemini API…' };
+        renderPane();
+        const r = await testGeminiKey({ apiKey: ai.key, model: ai.settings.model });
+        ai.test = r.ok
+          ? { busy: false, ok: true, text: `Connected (${r.model}${r.fallback ? ' — fell back from paid-tier model; link your Google AI Pro $10/mo credits in AI Studio for Gemini 4' : ''}): “${r.reply}”` }
+          : { busy: false, ok: false, text: r.error };
+        renderPane();
+      }, { class: 'ghost small', disabled: !!ai.test?.busy })),
+    h('label', { class: 'row small', style: { marginTop: '8px' } },
+      h('input', {
+        type: 'checkbox',
+        checked: s.liveVoice,
+        onchange: (e) => { ai.settings = cleanAiSettings({ ...ai.settings, liveVoice: e.target.checked }); saveAiSettings(); renderPane(); },
+      }),
+      '🔊 Live Gemini TTS voice for improvised rulings (adds ~2–3 s, uses the same key)'),
+    ai.test ? h('p', { class: `small ${ai.test.ok ? 'ai-ok' : 'ai-err'}`, style: { marginTop: '6px' } }, ai.test.text) : null,
+    h('p', { class: 'muted small', style: { marginTop: '6px' } },
+      'Get or upgrade your key at ',
+      h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noreferrer' }, 'aistudio.google.com/apikey ↗'),
+      ' (Google AI Pro includes $10/month in Gemini API credits under AI Studio → Billing, with private prompts and higher limits).'),
+  );
+}
+
+function summarizeAiAction(a) {
+  switch (a.type) {
+    case 'request-roll': return `🎲 Roll: ${a.label} (${a.expr}${Number.isFinite(a.difficulty) ? ` vs ${a.difficulty}` : ''}${a.adv ? `, ${a.adv}` : ''})`;
+    case 'hp': return `❤️ HP ${a.delta > 0 ? `+${a.delta}` : a.delta} → ${describeTarget(state, idx, a.targetId)?.name || a.targetId}`;
+    case 'favor': return `✨ AI Favor ${a.delta > 0 ? `+${a.delta}` : a.delta} → ${crawlerName(a.crawlerId)}`;
+    case 'give-item': return `🎒 Give ${a.qty > 1 ? `${a.qty}× ` : ''}${idx.items.get(a.itemId)?.name || a.itemId} → ${crawlerName(a.crawlerId)}`;
+    case 'effect-add': return `⚡ Effect: ${a.name} (${a.rounds} rds) → ${describeTarget(state, idx, a.targetId)?.name || a.targetId}`;
+    case 'campaign/spend-hours': return `⏳ Spend ${a.hours} h on Floor clock`;
+    case 'campaign/set-flag': return `🚩 Set flag: ${a.flag}`;
+    case 'encounter-start': return `⚔️ Start fight: ${a.encounterId}`;
+    case 'campaign/crossroads-open': return `🧭 Open Crossroads: ${a.id}`;
+    case 'set-scene': return `🎬 Move to scene: ${idx.scenes.get(a.sceneId)?.title || a.sceneId}`;
+    default: return null;
+  }
+}
+
+function aiGmLive() {
+  const out = [];
+  if (ai.busy) {
+    out.push(h('div', { class: 'live-item ai-live busy', role: 'status' },
+      h('b', null, '🤖 AI Game Master thinking…'),
+      h('div', { class: 'small muted' }, ai.busy.note)));
+  }
+  if (ai.draft) {
+    const { target, ruling, model, fallback } = ai.draft;
+    const who = target.crawlerId ? crawlerName(target.crawlerId) : 'Party';
+    const trigger = target.kind === 'prompt'
+      ? `💬 ${who}: “${target.text}”`
+      : `🎲 ${who} rolled ${target.total} (${target.degreeName || target.degree || 'done'}) on ${target.label}`;
+    const spk = ruling.speaker === 'npc' && ruling.npcId ? `💬 ${idx.npcs.get(ruling.npcId)?.name || ruling.npcId}`
+      : ruling.speaker === 'narrator' ? '📖 Narrator' : '📣 System AI';
+    const mechLines = ruling.actions.map(summarizeAiAction).filter(Boolean);
+    out.push(h('div', { class: 'live-item attn ai-live draft' },
+      h('div', { class: 'row' },
+        h('b', null, '🤖 AI GM Draft (Co-Pilot)'),
+        h('span', { class: 'spacer' }),
+        h('span', { class: 'pill' }, spk)),
+      h('div', { class: 'small muted' }, trigger),
+      h('div', { style: { marginTop: '4px' } }, h('b', null, ruling.title)),
+      ruling.narration ? h('p', { class: 'small prompt-text', style: { margin: '4px 0' } }, `“${ruling.narration}”`) : null,
+      ruling.rollInfo ? h('div', { class: 'small muted' }, `Stakes · ✓ ${ruling.rollInfo.onSuccess} · ✗ ${ruling.rollInfo.onFail}`) : null,
+      mechLines.length ? h('ul', { class: 'ai-mech-list small' }, mechLines.map((l) => h('li', null, l))) : null,
+      ruling.gmNote ? h('div', { class: 'muted small' }, `Why: ${ruling.gmNote}`) : null,
+      ruling.warnings?.length ? h('div', { class: 'small ai-err' }, `Guardrails: ${ruling.warnings.join(' · ')}`) : null,
+      fallback ? h('div', { class: 'muted small' }, `Using ${model} (fallback).`) : null,
+      h('div', { class: 'row wrap', style: { marginTop: '6px' } },
+        btn('✓ Approve & Run', () => { const d = ai.draft; ai.draft = null; applyAiRuling(d.target, d.ruling); }, { class: 'primary small' }),
+        btn('🔄 Re-draft', () => { const t = ai.draft.target; ai.draft = null; runAiGm(t); }, { class: 'ghost small' }),
+        btn('✗ Dismiss', () => { const t = ai.draft.target; ai.dismissedKeys.add(t.key); if (t.kind === 'outcome') ai.handledRolls.add(t.rollId); ai.draft = null; renderLive(); }, { class: 'ghost small' }))));
+  }
+  if (ai.error) {
+    out.push(h('div', { class: 'live-item ai-live err' },
+      h('b', null, '⚠️ AI GM paused'),
+      h('div', { class: 'small' }, ai.error.text),
+      h('div', { class: 'row', style: { marginTop: '4px' } },
+        ai.error.target ? btn('🔄 Retry', () => { const t = ai.error.target; ai.error = null; runAiGm(t); }, { class: 'primary small' }) : null,
+        btn('Dismiss', () => { if (ai.error.target) ai.dismissedKeys.add(ai.error.target.key); ai.error = null; renderLive(); }, { class: 'ghost small' }))));
+  }
+  if (ai.undo) {
+    out.push(h('div', { class: 'live-item ai-undo-bar' },
+      h('div', { class: 'row' },
+        h('span', { class: 'small muted' }, `Last AI ruling: ${ai.undo.label}`),
+        h('span', { class: 'spacer' }),
+        btn('↩ Undo', undoAiRuling, { class: 'ghost small' }))));
+  }
+  return out.length ? out : null;
+}
+
+function undoAiRuling() {
+  if (!ai.undo) return;
+  const label = ai.undo.label;
+  state = ai.undo.state;
+  ai.undo = null;
+  if (state.campaign) useCampaign();
+  save();
+  broadcastView();
+  renderAll();
+  toast(`↩ Undid AI ruling: ${label}`);
+}
+
+function aiGmTick() {
+  if (!state || !aiGmActive() || inSession() || ai.busy || ai.draft || ai.error) return;
+  const target = aiTarget(state, idx, { handledRolls: ai.handledRolls });
+  if (!target || ai.dismissedKeys.has(target.key)) return;
+  runAiGm(target);
+}
+
+async function runAiGm(target) {
+  if (!state || !aiGmActive()) return;
+  const who = target.crawlerId ? crawlerName(target.crawlerId) : 'the party';
+  ai.busy = {
+    key: target.key,
+    note: target.kind === 'prompt' ? `Evaluating ${who}’s plan…` : `Narrating ${who}’s roll…`,
+  };
+  ai.error = null;
+  broadcastView();
+  renderLive();
+  try {
+    const req = buildAiRequest(state, idx, pack, target);
+    const res = await callGeminiAiGm({
+      apiKey: ai.key,
+      model: ai.settings.model,
+      systemInstruction: req.systemInstruction,
+      userPrompt: req.userPrompt,
+      schema: req.schema,
+    });
+    ai.busy = null;
+    if (!res.ok) {
+      ai.error = { key: target.key, text: res.error, target };
+      log('ai-gm', { error: res.error, kind: target.kind }, 'warn');
+      broadcastView();
+      renderLive();
+      return;
+    }
+    const compiled = compileAiRuling(res.data, target, state, idx);
+    if (!compiled.ok) {
+      ai.error = { key: target.key, text: compiled.error, target };
+      broadcastView();
+      renderLive();
+      return;
+    }
+    log('ai-gm', { kind: target.kind, decision: compiled.decision, model: res.model, actions: compiled.actions.map((a) => a.type) });
+    if (ai.settings.mode === 'auto') {
+      applyAiRuling(target, compiled);
+    } else {
+      ai.draft = { target, ruling: compiled, model: res.model, fallback: res.fallback };
+      play('ping');
+      broadcastView();
+      renderLive();
+    }
+  } catch (e) {
+    ai.busy = null;
+    ai.error = { key: target.key, text: e?.message || String(e), target };
+    broadcastView();
+    renderLive();
+  }
+}
+
+function applyAiRuling(target, ruling) {
+  ai.undo = { state: structuredClone(state), label: ruling.title };
+  if (target.kind === 'outcome') ai.handledRolls.add(target.rollId);
+  const auto = ai.settings.mode === 'auto';
+  for (const act of ruling.actions) {
+    dispatch({ ...act, auto });
+  }
+  broadcastView();
+  renderLive();
+  if (ruling.narration) speakAiRuling(ruling);
+}
+
+async function speakAiRuling(ruling) {
+  const whoLabel = ruling.speaker === 'npc' && ruling.npcId
+    ? `💬 ${idx.npcs.get(ruling.npcId)?.name || ruling.npcId}`
+    : ruling.speaker === 'narrator' ? '📖 Narrator' : '📣 The System AI';
+  if (ai.settings.liveVoice && ai.key.trim()) {
+    const v = aiVoiceFor(pack, { speaker: ruling.speaker, npcId: ruling.npcId });
+    const tts = await callGeminiLiveTts({ apiKey: ai.key, text: ruling.narration, voice: v.voice, style: v.style });
+    if (tts.ok) {
+      const url = URL.createObjectURL(new Blob([tts.bytes], { type: 'audio/wav' }));
+      ai.blobUrls.push(url);
+      revokeAiBlobs();
+      narrator.speak(`ai-${Date.now()}`, [ruling.narration], 0, { show: true, audio: [url], who: whoLabel });
+      return;
+    }
+    log('ai-tts', { fallback: tts.error }, 'warn');
+  }
+  if (narrator.available && narrator.voice()) {
+    narrator.speak(`ai-${Date.now()}`, [ruling.narration], 0, { show: true, who: whoLabel });
+  }
+}
 
 // ------------------------------------------------------------------ wiring
 document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { ui.tab = b.dataset.tab; renderTop(); renderPane(); }));
