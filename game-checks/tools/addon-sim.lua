@@ -1912,6 +1912,206 @@ do
   WarlockSixtyDB.diag.errs = errs
 end
 
+-- ---------- log out, and into a level 11 Hunter alt (WoW loads every addon file again) ----------
+do
+  local warlockChecks = WarlockSixtyDB.checks
+  local errsBefore = {}
+  -- Diagnostics are the last character's: logging back onto the Warlock writes them again, so the
+  -- fixture keeps the Warlock's after this session.
+  local warlockDiag = {}
+  for k, v in pairs(WarlockSixtyDB.diag) do warlockDiag[k] = v end
+  for k in pairs(WarlockSixtyDB.diag.errs) do errsBefore[k] = true end
+  local warlockBefore = {}
+  for k, v in pairs(warlockChecks or {}) do warlockBefore[k] = v end
+  for k in pairs(frames) do frames[k] = nil end
+  UnitName = function(u) if u == "pet" then return "Snort" end return "Testhunt" end
+  UnitClass = function() return "Hunter", "HUNTER" end
+  UnitLevel = function() return 11 end
+  local known = { [13163] = true, [13165] = true, [883] = true, [982] = true, [6991] = true, [1515] = true }
+  IsPlayerSpell = function(id) return known[id] == true end
+  local doneQ = { [749] = true, [99079] = true, [99081] = true, [99101] = true, [770] = true, [769] = true }
+  C_QuestLog.IsQuestFlaggedCompleted = function(q) return doneQ[q] == true end
+  -- the pet
+  local pet = { out = false, dead = false, happy = 3, hp = 100 }
+  UnitExists = function(u) return u == "player" or (u == "pet" and pet.out) end
+  UnitIsDead = function(u) return u == "pet" and pet.out and pet.dead end
+  GetPetHappiness = function() if pet.out then return pet.happy end end
+  UnitHealth = function(u) return u == "pet" and pet.hp or 100 end
+  UnitHealthMax = function() return 100 end
+  -- the bow, arrows and food: [id] = { name, classID, subclassID, itemLevel, reqLevel, tooltip line }
+  local items = {
+    [2504] = { "Worn Shortbow", 2, 2, 5, 1 },
+    [2508] = { "Old Blunderbuss", 2, 3, 5, 1 },
+    [2512] = { "Rough Arrow", 6, 2, 5, 1 },
+    [2515] = { "Sharp Arrow", 6, 2, 15, 10 },
+    [2516] = { "Light Shot", 6, 3, 5, 1 },
+    [4592] = { "Longjaw Mud Snapper", 0, 5, 5, 1, "Use: Restores 243 health over 21 sec." },
+    [2680] = { "Spiced Wolf Meat", 0, 5, 5, 1, "Use: Restores 61 health over 15 sec. If you spend at least 10 seconds eating you will become well fed and gain 2 Stamina and Spirit for 15 min." },
+    [900001] = { "Test Attack Power Ribs", 0, 5, 10, 5, "Use: Restores 243 health over 21 sec. If you spend at least 10 seconds eating you will become well fed and gain 8 Attack Power for 15 min." },
+    [900002] = { "Test Agility Jerky", 0, 5, 10, 5, "Use: Restores 243 health over 21 sec. If you spend at least 10 seconds eating you will become well fed and gain 4 Agility for 15 min." },
+    [13928] = { "Grilled Squid", 0, 5, 45, 35, "Use: Restores 874 health over 27 sec. If you spend at least 10 seconds eating you will become well fed and gain 10 Agility for 10 min." },
+  }
+  local gear = { [18] = 2504, [0] = 2512 }
+  GetInventoryItemID = function(_, slot) return gear[slot] end
+  GetItemInfoInstant = function(id) local i = items[id]; if i then return id, "", "", "", 130000 + id, i[2], i[3] end end
+  local realItemInfo = GetItemInfo
+  GetItemInfo = function(id) local i = items[id]; if i then return i[1], "", 1, i[4], i[5] end return realItemInfo(id) end
+  C_TooltipInfo = { GetItemByID = function(id)
+    local i = items[id]
+    if i then return { lines = { { leftText = i[1] }, { leftText = i[6] or "" } } } end
+  end }
+  local hunterBags = { 2512, 2515, 4592, 2680, 900001, 900002, 13928 }
+  for k in pairs(bagSlots) do bagSlots[k] = nil end
+  for k, id in ipairs(hunterBags) do bagSlots[k] = id end
+  bags[2512], bags[2515], bags[4592], bags[2680], bags[900001], bags[900002], bags[13928] = 100, 150, 5, 4, 3, 2, 6
+  auras = {}
+
+  local hns = {}
+  for line in io.lines(dir .. "/WarlockSixty.toc") do
+    line = line:gsub("\r$", "")
+    if line:match("%.lua$") then assert(loadfile(dir .. "/" .. line))("WarlockSixty", hns) end
+  end
+  fire("ADDON_LOADED", "WarlockSixty")
+  fire("PLAYER_LOGIN")
+  fire("PLAYER_ENTERING_WORLD")
+  settle()
+  local hunt = WarlockSixtyDB.chars["Testhunt - Forever"]
+  check(hunt and hunt.class == "HUNTER" and hunt.ev["spell:tamebeast"] and not hunt.ev["spell:dreadsteed"],
+    "the Hunter alt gets its own record, and knowing Tame Beast is recorded (no Warlock spells)")
+  check(hunt.qdone[749] and hunt.qdone[99101] and hunt.qdone[769] and not hunt.qdone[751],
+    "at login the route's quests the game already has as completed are counted")
+
+  -- the checklist shows the Hunter route instead of the level 60 list
+  hns.checklist.toggle()
+  local hui = hns.checklist.ui()
+  local hrows = hui.rows
+  check(hui.hunter and hrows["h-mulgore"] and hrows["h-tame"] and not hrows.dreadsteed and not hrows.bg and not hrows.m0sim00001
+    and not hui.heads.daily and not hui.heads.weekly and hui.heads.once,
+    "on a Hunter the checklist is the leveling route: no Warlock items, no page tasks, no daily or weekly")
+  local mulgore = hrows["h-mulgore"]
+  local _, takeTotal = hns.hunter.progress(mulgore.item)
+  check(mulgore.title.text:find("(6/" .. takeTotal .. ")", 1, true) and mulgore.detail.text:find("Next: |cffffffffThe Ravaged Caravan", 1, true),
+    "a hub shows how many of its quests to take are done, and the next one")
+  check(hrows["h-tame"].cb.checked, "the pet quests item is done once you know Tame Beast")
+  fire("QUEST_TURNED_IN", 751); settle()
+  hns.checklist.refresh()
+  check(hunt.qdone[751] and mulgore.title.text:find("(7/" .. takeTotal .. ")", 1, true)
+    and mulgore.detail.text:find("Next: |cffffffffThe Venture Co.", 1, true),
+    "turning in a route quest counts it and moves on to the next")
+  fire("QUEST_TURNED_IN", 424242); settle()
+  check(not hunt.qdone[424242], "a quest the route doesn't list isn't stored")
+
+  mulgore.scripts.OnMouseUp(mulgore)
+  local qbody = hui.questBody and hui.questBody.text or hns.checklist.ui().questBody.text
+  local qwin = hns.checklist.ui().questWin
+  check(qwin and qwin.shown and qbody:find("Take (7/" .. takeTotal .. " done)", 1, true)
+    and qbody:find("Supervisor Fizsprocket", 1, true) and qbody:find("Skip", 1, true)
+    and qbody:find("Mazzranache|r  |cffaaaaaaa roaming rare", 1, true),
+    "clicking a hub lists its quests: what to take (done ones ticked) and what to skip, with why")
+  mulgore.scripts.OnMouseUp(mulgore)
+  check(not qwin.shown, "clicking the hub again closes the list")
+
+  local ratchet = hrows["h-ratchet"]
+  check(not ratchet.cb.checked, "an unfinished hub isn't ticked")
+  for _, q in ipairs(ratchet.item.qs) do if q.take then fire("QUEST_TURNED_IN", q.q) end end
+  settle(); hns.checklist.refresh()
+  check(ratchet.cb.checked and ratchet.detail.text:find("All the quests to take here are done", 1, true),
+    "a hub ticks itself when every quest to take there is turned in")
+
+  local petRow = hrows["h-pet"]
+  petRow.cb:SetChecked(true); petRow.cb.scripts.OnClick(petRow.cb)
+  check(hunt.checks["h-pet"] and hunt.checks["h-pet"].d == true and WarlockSixtyDB.checks["h-pet"] == nil,
+    "a tick on the Hunter stays on the Hunter, never on the Warlock's checklist or the page")
+  local same = true
+  for k, v in pairs(warlockBefore) do if WarlockSixtyDB.checks[k] ~= v then same = false end end
+  check(same, "the Warlock's ticks are untouched")
+
+  -- the buffs bar shows Hunter boxes
+  local hrb = hns.raidBuffs.ui()
+  local hb = {}
+  for _, b in ipairs(hrb.buttons) do hb[b.slot.id] = b end
+  check(#hrb.buttons == 5 and hb.aspect and hb.pet and hb.ammo and hb.agility and hb.food and not hb.soulstone,
+    "on a Hunter the bar has Aspect, Pet, Ammo, Agility and Food boxes")
+  local mightIn = false
+  for _, rb in ipairs(hns.raidBuffs.RAID_BUFFS) do if rb.name == "Blessing of Might" then mightIn = true end end
+  check(mightIn and hrb.raidState.total == 6, "a Hunter's raid buffs count Blessing of Might instead of Divine Spirit")
+  check(table.concat(hb.food.clicks or {}, ","):find("RightButtonUp", 1, true), "right click works on the Hunter boxes too")
+
+  check(hb.aspect.attrs.macrotext == "/cast Aspect of the Hawk" and hb.aspect.glow.shown,
+    "Aspect casts the best one you know (Hawk) and glows while no aspect is on")
+  auras = { { name = "Aspect of the Hawk", dur = 0, exp = 0 } }
+  fire("UNIT_AURA", "player"); settle()
+  check(not hb.aspect.glow.shown, "with Aspect of the Hawk on, the box stops glowing")
+  auras = { { name = "Aspect of the Cheetah", dur = 0, exp = 0 } }
+  fire("UNIT_AURA", "player"); settle()
+  check(hb.aspect.glow.shown, "Aspect of the Cheetah (travel) doesn't count: it glows to switch back")
+  known[13165] = nil
+  fire("SPELLS_CHANGED"); settle()
+  check(hb.aspect.attrs.macrotext == "/cast Aspect of the Monkey", "before Hawk is learned it casts Aspect of the Monkey")
+  known[13163] = nil
+  fire("SPELLS_CHANGED"); settle()
+  check(hb.aspect.attrs.macrotext == "" and not hb.aspect.glow.shown, "with no aspect learned yet the box does nothing and doesn't glow")
+  known[13163], known[13165] = true, true
+  auras = {}
+
+  fire("SPELLS_CHANGED"); settle()
+  check(hb.pet.attrs.macrotext == "/cast [@pet,dead] Revive Pet; [nopet] Call Pet" and hb.pet.glow.shown,
+    "with no pet out the Pet box calls it (or revives it) and glows")
+  pet.out, pet.happy = true, 3
+  fire("UNIT_PET", "player"); settle()
+  check(not hb.pet.glow.shown, "a happy pet out: no glow")
+  known[136] = true
+  fire("SPELLS_CHANGED"); settle()
+  check(hb.pet.attrs.macrotext == "/cast [@pet,dead] Revive Pet; [nopet] Call Pet; Mend Pet", "once Mend Pet is learned the click mends a pet that's out")
+  pet.happy = 1
+  fire("UNIT_HAPPINESS", "pet"); settle()
+  check(hb.pet.attrs.macrotext == "/cast Feed Pet" and hb.pet.glow.shown, "an unhappy pet: the click starts Feed Pet and the box glows")
+  pet.happy, pet.dead = 3, true
+  fire("UNIT_HEALTH", "pet"); settle()
+  check(hb.pet.attrs.macrotext == "/cast Revive Pet" and hunt.petDead, "a dead pet: the click revives it")
+  pet.out, pet.dead = false, false
+  fire("UNIT_PET", "player"); settle()
+  check(hb.pet.attrs.macrotext == "/cast Revive Pet", "...also after its body is gone (a relog), instead of a Call Pet that fails")
+  pet.out = true
+  fire("UNIT_PET", "player"); settle()
+  check(not hunt.petDead and not hb.pet.glow.shown, "once it's back the Pet box is happy again")
+
+  check(hb.ammo.count.text == "250" and hb.ammo.attrs.macrotext == "/use item:2515" and not hb.ammo.glow.shown,
+    "Ammo counts usable arrows (250) and the click equips the best (Sharp Arrow)")
+  bags[2515] = 50; fire("BAG_UPDATE_DELAYED"); settle()
+  check(hb.ammo.count.text == "150" and hb.ammo.glow.shown, "under 200 arrows the Ammo box glows")
+  gear[18] = 2508; fire("UNIT_INVENTORY_CHANGED", "player"); settle()
+  check(hb.ammo.count.text == "0" and hb.ammo.attrs.macrotext == "" and hb.ammo.glow.shown,
+    "with a gun it counts bullets instead (none in bags)")
+  gear[18] = nil; fire("UNIT_INVENTORY_CHANGED", "player"); settle()
+  check(not hb.ammo.glow.shown and hb.ammo.attrs.macrotext == "", "with no bow or gun the Ammo box rests")
+  gear[18], bags[2515] = 2504, 150; fire("UNIT_INVENTORY_CHANGED", "player"); settle()
+
+  check(hb.food.attrs.macrotext == "/use item:900002" and hb.food.count.text == "2" and hb.food.glow.shown,
+    "Food picks the Agility food you can eat (not Grilled Squid at level 11), and glows while not Well Fed")
+  hb.food.scripts.OnEnter(hb.food)
+  check(table.concat(GameTooltip.lines, "\n"):find("Best food: Test Agility Jerky (+4 agility)", 1, true), "its tooltip says which food and why")
+  table.remove(bagSlots, 6); fire("BAG_UPDATE_DELAYED"); settle()
+  check(hb.food.attrs.macrotext == "/use item:900001", "with no Agility food it picks Attack Power")
+  table.remove(bagSlots, 5); fire("BAG_UPDATE_DELAYED"); settle()
+  check(hb.food.attrs.macrotext == "/use item:2680", "then Stamina")
+  table.remove(bagSlots, 4); fire("BAG_UPDATE_DELAYED"); settle()
+  check(hb.food.attrs.macrotext == "" and not hb.food.glow.shown, "plain food doesn't count, and no stat food means no glow")
+  auras = { { name = "Well Fed", dur = 900, exp = T + 600 } }
+  fire("UNIT_AURA", "player"); settle()
+  check(not hb.food.glow.shown and hb.food.timer.text == "10m", "Well Fed shows its countdown")
+
+  local n = 0
+  for k in pairs(WarlockSixtyDB.diag.errs) do
+    if not errsBefore[k] then n = n + 1; print("     unexpected error: " .. k) end
+  end
+  check(WarlockSixtyDB.diag.hunterBar == "ammo 250 (Sharp Arrow); food no Well Fed food; pet out, happiness 3",
+    "Diagnostics say what the Hunter boxes found")
+  check(n == 0, "the Hunter session runs without errors")
+  auras = {}
+  WarlockSixtyDB.diag = warlockDiag
+end
+
 -- ---------- write SavedVariables like WoW ----------
 local function ser(v, ind)
   if type(v) == "table" then
