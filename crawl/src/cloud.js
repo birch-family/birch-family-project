@@ -16,6 +16,7 @@
 
 import { createRelay, relayChanges } from './relay.js';
 import { nightKeys, sealMessage, openMessage, newKey } from './seal.js';
+import { LIVE_BEACON_ROOM, generateRoomCode, roomCodeKeys, sealRoomCodePayload } from './roomcode.js';
 import { relayConfig, nightSecret, forgetNight, gmRooms, setGmRooms, expiredRooms } from './cloud-config.js';
 import { loadPictures, SEALED } from './vault.js';
 import { log, setLogSink } from './log.js';
@@ -118,7 +119,7 @@ function hostNight({ receive, setStatus }) {
   let viewWanted = null; // the newest view not yet sent (older ones are skipped)
   let line = Promise.resolve(); // sends go one at a time, in order
 
-  const save = () => { try { if (night) localStorage.setItem(GM_NIGHT, JSON.stringify({ secret: night.secret, expires: night.expires })); else localStorage.removeItem(GM_NIGHT); } catch { /* */ } };
+  const save = () => { try { if (night) localStorage.setItem(GM_NIGHT, JSON.stringify({ secret: night.secret, expires: night.expires, code: night.code || '', codeRoom: night.codeRoom || '' })); else localStorage.removeItem(GM_NIGHT); } catch { /* */ } };
   const path = (p) => `rooms/${night.room}/${p}`;
 
   function queue(job) {
@@ -202,9 +203,33 @@ function hostNight({ receive, setStatus }) {
     endTimer = setTimeout(() => { stopUp?.(); stopUp = null; setStatus('offline'); changed(); }, Math.max(0, night.expires - Date.now()) + 500);
   }
 
-  async function use(secret, expires) {
+  async function publishCodeAndBeacon({ secret, expires, code }) {
+    let codeRoom = '';
+    if (code) {
+      try {
+        const ck = await roomCodeKeys(code);
+        codeRoom = ck.room;
+        await relay.put(`rooms/${codeRoom}/meta`, { gm: relay.uid, expires });
+        await relay.put(`rooms/${codeRoom}/pub/view`, { c: await sealRoomCodePayload(ck.msgKey, { secret, expires }) });
+        remember(codeRoom, expires);
+      } catch (e) {
+        log('room-code', { error: e?.message || String(e) }, 'warn');
+        codeRoom = '';
+      }
+    }
+    try {
+      await relay.put(`rooms/${LIVE_BEACON_ROOM}/meta`, { gm: relay.uid, expires });
+      await relay.put(`rooms/${LIVE_BEACON_ROOM}/pub/view`, { c: JSON.stringify({ live: true, expires }) });
+      remember(LIVE_BEACON_ROOM, expires);
+    } catch (e) {
+      log('live-beacon', { error: e?.message || String(e) }, 'warn');
+    }
+    return codeRoom;
+  }
+
+  async function use(secret, expires, { code = '', codeRoom = '' } = {}) {
     const k = await nightKeys(secret);
-    night = { secret, room: k.room, msgKey: k.msgKey, expires };
+    night = { secret, room: k.room, msgKey: k.msgKey, expires, code, codeRoom };
     save();
     hearMoves();
     armTimer();
@@ -233,6 +258,7 @@ function hostNight({ receive, setStatus }) {
       live: !!night && night.expires > Date.now(),
       expires: night?.expires || 0,
       uid: relay.uid,
+      code: night?.code || '',
       joinUrl: night ? linkFor('play.html', night.secret) : '',
       tvUrl: night ? linkFor('tv.html', night.secret) : '',
     }),
@@ -244,14 +270,16 @@ function hostNight({ receive, setStatus }) {
       if (night) await api.end().catch(() => {});
       await clearOldRooms();
       const secret = newKey(16);
+      const code = generateRoomCode();
       const { room } = await nightKeys(secret);
       const expires = Date.now() + HOUR;
       await relay.put(`rooms/${room}/meta`, { gm: relay.uid, expires });
       remember(room, expires);
+      const codeRoom = await publishCodeAndBeacon({ secret, expires, code });
       evIds.length = 0;
-      await use(secret, expires);
+      await use(secret, expires, { code, codeRoom });
       setStatus('online');
-      log('night', { started: true });
+      log('night', { started: true, hasCode: !!codeRoom });
     },
     /** One more hour (never more than six hours from now: the rules' limit). */
     async extend() {
@@ -260,6 +288,19 @@ function hostNight({ receive, setStatus }) {
       await relay.put(path('meta/expires'), expires);
       night.expires = expires;
       remember(night.room, expires);
+      if (night.codeRoom && night.code) {
+        try {
+          const ck = await roomCodeKeys(night.code);
+          await relay.put(`rooms/${night.codeRoom}/meta/expires`, expires);
+          await relay.put(`rooms/${night.codeRoom}/pub/view`, { c: await sealRoomCodePayload(ck.msgKey, { secret: night.secret, expires }) });
+          remember(night.codeRoom, expires);
+        } catch (e) { log('room-code-extend', { error: e?.message || String(e) }, 'warn'); }
+      }
+      try {
+        await relay.put(`rooms/${LIVE_BEACON_ROOM}/meta/expires`, expires);
+        await relay.put(`rooms/${LIVE_BEACON_ROOM}/pub/view`, { c: JSON.stringify({ live: true, expires }) });
+        remember(LIVE_BEACON_ROOM, expires);
+      } catch (e) { log('live-beacon-extend', { error: e?.message || String(e) }, 'warn'); }
       save();
       if (!stopUp) hearMoves();
       armTimer();
@@ -270,10 +311,19 @@ function hostNight({ receive, setStatus }) {
     async end() {
       if (!night) return;
       const n = night;
+      const past = Date.now() - 1000;
       try {
-        await relay.put(`rooms/${n.room}/meta/expires`, Date.now() - 1000);
+        await relay.put(`rooms/${n.room}/meta/expires`, past);
         await relay.remove(`rooms/${n.room}`);
         forget(n.room);
+        if (n.codeRoom) {
+          await relay.put(`rooms/${n.codeRoom}/meta/expires`, past).catch(() => {});
+          await relay.remove(`rooms/${n.codeRoom}`).catch(() => {});
+          forget(n.codeRoom);
+        }
+        await relay.put(`rooms/${LIVE_BEACON_ROOM}/meta/expires`, past).catch(() => {});
+        await relay.remove(`rooms/${LIVE_BEACON_ROOM}`).catch(() => {});
+        forget(LIVE_BEACON_ROOM);
       } finally {
         stopUp?.();
         stopUp = null;
@@ -296,7 +346,9 @@ function hostNight({ receive, setStatus }) {
       }
       await relay.signIn();
       clearOldRooms().catch(() => {});
-      await use(s.secret, s.expires);
+      const code = s.code || generateRoomCode();
+      const codeRoom = s.codeRoom || await publishCodeAndBeacon({ secret: s.secret, expires: s.expires, code });
+      await use(s.secret, s.expires, { code, codeRoom });
       setStatus('online');
       return true;
     },

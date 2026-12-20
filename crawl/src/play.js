@@ -29,6 +29,7 @@ import { mergeHeard } from './transcript.js';
 import { createSessionPhone } from './sessionphone.js';
 import { detectSheetMode } from './sheet-core.js';
 import { renderPaperSheet } from './sheet.js';
+import { createVoiceListener } from './voice-input.js';
 
 startLog('play');
 keepAwake(); // the screen stays on while the game is open (awake.js)
@@ -58,6 +59,25 @@ function setSheetMode(next) {
   renderAll();
 }
 let builder = { kind: null, attack: null, itemId: null, targetId: null, text: '', roll: '' };
+let quickText = '';
+let voiceListening = false;
+const playerVoice = createVoiceListener({
+  onInterim: (txt) => {
+    quickText = txt;
+    if (builder.kind === 'other') builder.text = txt;
+    const el = document.querySelector('#quickPromptInput, textarea[aria-label="What you do"]');
+    if (el) el.value = txt;
+  },
+  onFinal: (txt) => {
+    quickText = txt;
+    if (builder.kind === 'other') builder.text = txt;
+    const el = document.querySelector('#quickPromptInput, textarea[aria-label="What you do"]');
+    if (el) el.value = txt;
+    toast('🎙️ Voice captured — tap Send (or edit first).');
+  },
+  onError: (msg) => toast(msg),
+  onState: (on) => { voiceListening = on; renderAll(); },
+});
 const restUi = { open: false };
 let giveItem = null; // the Gear item being handed to someone
 let answerEdit = null; // the card whose answer this phone is fixing
@@ -378,7 +398,7 @@ function pickFoe(c, m) {
 /** Where your token can go: in a fight a Move Action covers Move + Step (range.js); exploring, the sheet's Move. */
 const moveCells = (c, b) => { const move = view.encounter ? c.moveFt : Number.parseInt(c.move, 10); return move > 0 ? Math.floor(move / b.grid.feet) : 0; };
 /** Your moves need the GM's OK: exploring with a person running the game (or "approve every move"). */
-const movesAsk = (b) => (!view.encounter && !view.roam && !view.explore) || b.approval === 'always';
+const movesAsk = (b) => (!view.encounter && !view.roam && !view.explore && !view.autopilot?.on) || b.approval === 'always';
 
 /** The map at the top of the Play screen. */
 function stage(c) {
@@ -409,6 +429,7 @@ function stage(c) {
     : fightTip ? `Tap an enemy to attack it, or a ${unit} to move (shaded: one Move).`
     : view.encounter ? 'The fight, from where you stand.'
     : view.chase ? 'A chase: your token runs with your rolls. Watch it go.'
+    : view.aiGm?.on ? `Tap any ${unit} to move or inspect — or use 💬/🎙️ below to try anything in the room.`
     : movesAsk(b) ? `Tap a ${unit} to ask the GM to move you there.`
     : `Tap a ${unit} to walk there (shaded: one Move).`;
   return h('div', { class: `stage${mapUi.whole ? ' whole' : ''}` },
@@ -435,8 +456,16 @@ function moveAsk(c) {
     h('b', null, meTok ? `Move here? ${units(far)} (${far * b.grid.feet} ft)` : 'Start here?'),
     far !== null && steps && far > steps ? h('p', { class: 'small muted' }, `That's more than one Move (${units(steps)}).`) : null,
     view.encounter && !asks ? h('p', { class: 'small muted' }, `A Move is 1 action and goes up to ${c.moveFt} ft, around enemies, not through them.`) : null,
-    h('div', { class: 'row' },
+    h('div', { class: 'row wrap' },
       btn(asks ? '✓ Ask the GM' : view.encounter ? '🏃 Move (1 action)' : '✓ Move', () => { const cell = mapUi.target; mapUi.target = null; send({ type: 'move-token', tokenId: `c:${c.id}`, col: cell.col, row: cell.row }).catch(() => {}); render(); }, { class: 'primary', disabled: !!view.encounter && !asks && c.actions < 1 }),
+      !view.encounter ? btn('🔍 Inspect / Try here', () => {
+        const cell = mapUi.target;
+        mapUi.target = null;
+        quickText = `I inspect around (${cell.col + 1}, ${cell.row + 1}) on the map: `;
+        scrollNext = '#quickPromptInput';
+        render();
+        setTimeout(() => { const inp = document.getElementById('quickPromptInput'); inp?.focus(); }, 60);
+      }, { class: 'ghost' }) : null,
       btn('Cancel', () => { mapUi.target = null; render(); })));
 }
 
@@ -712,9 +741,10 @@ function onYou(c) {
   if (view.rest?.resting) return out;
   // nothing to decide yet: before the first scene, or while a card waits for Ready / an answer
   if (!view.scene && !enc) return out;
-  // a card is waiting for Ready / an answer: the action menu folds away behind one small button
+  // a card is waiting for Ready / an answer: keep the quick prompt bar available right below it so players can always improvise!
   if (view.prompt && !view.prompt.continued && (view.prompt.canContinue || view.prompt.question || view.prompt.picking) && !enc && builder.openFor !== view.prompt.id && !builder.kind && !queued.length) {
-    out.push(btn('💬 Do something before moving on…', () => { builder.openFor = view.prompt.id; render(); }, { class: 'ghost fold-btn' }));
+    out.push(quickPromptBar(c));
+    out.push(btn('⚔️ More actions (Attack / Item / Roll picker)…', () => { builder.openFor = view.prompt.id; render(); }, { class: 'ghost fold-btn' }));
     return out;
   }
   if (enc && c.actions < 1) {
@@ -767,22 +797,67 @@ function onYou(c) {
     let sendOther = null;
     const aiOn = !!view.aiGm?.on;
     const ta = h('textarea', {
-      placeholder: aiOn ? 'Try anything, talk to an NPC, or use your keyboard mic…' : 'I sneak behind the counter and grab the cash register…',
+      placeholder: aiOn ? 'Try anything, talk to an NPC, or tap 🎙️ Speak…' : 'I sneak behind the counter and grab the cash register…',
       'aria-label': 'What you do',
       maxlength: '280',
-      oninput: (e) => { builder.text = e.target.value; if (sendOther) sendOther.disabled = !builder.text.trim(); },
+      oninput: (e) => { builder.text = e.target.value; quickText = e.target.value; if (sendOther) sendOther.disabled = !builder.text.trim(); },
     }, builder.text);
     // what they'd roll for it (optional): one of their skills, or a plain stat
     const choices = [['', aiOn ? 'Let the AI GM decide' : 'Not sure / no roll needed'], ...c.skills.filter((k) => k.check !== null).map((k) => [`skill:${k.name}`, `${skillIcon(k)} ${k.name} (d20${modText(k.check)})`]), ...c.stats.map((st) => [`stat:${st.key}`, `${STAT_ICON[st.key] || ''} ${STAT_NAMES[st.key]} (d20${modText(st.mod ?? 0)})`])];
     const sel = h('select', { 'aria-label': 'What you would roll for it', onchange: (e) => { builder.roll = e.target.value; } }, choices.map(([v, l]) => h('option', { value: v, selected: builder.roll === v }, l)));
-    out.push(ta, h('label', { class: 'roll-pick' }, h('span', { class: 'small' }, '🎲 What would you roll for it? (optional)'), sel),
-      (sendOther = sendBtn(!!builder.text?.trim(), () => ({ kind: 'other', text: ta.value, roll: rollChoice(builder.roll) }))),
+    out.push(
+      ta,
+      playerVoice.supported ? h('div', { class: 'row', style: { justifyContent: 'flex-end' } },
+        btn(voiceListening ? '🔴 Listening… (tap to stop)' : '🎙️ Speak prompt', () => playerVoice.toggle(), { class: voiceListening ? 'primary small' : 'ghost small', 'aria-pressed': String(voiceListening) })) : null,
+      h('label', { class: 'roll-pick' }, h('span', { class: 'small' }, '🎲 What would you roll for it? (optional)'), sel),
+      (sendOther = sendBtn(!!builder.text?.trim(), () => { quickText = ''; return { kind: 'other', text: ta.value, roll: rollChoice(builder.roll) }; })),
       builder.text?.trim() ? null : h('p', { class: 'muted small', style: { textAlign: 'center' } }, aiOn ? '🤖 AI GM is live — improvise anything and it will judge rolls & consequences.' : 'Type what you do, then send it.'));
   }
+  if (builder.kind !== 'other') out.push(quickPromptBar(c));
   // with no time limit the round waits for everyone: say when you're done
   if (enc && attackPhase && c.actions > 0) out.push(btn(`✓ I’m done this round (skip ${c.actions} action${c.actions === 1 ? '' : 's'})`, () => { builder = { ...builder, kind: null }; send({ type: 'pass', crawlerId: c.id }).catch(() => {}); }, { class: 'ghost pass-btn' }));
   if (!enc) { const ask = restAsk(c); if (ask) out.push(ask); }
   return out;
+}
+
+/** Always-ready prompt + built-in voice mic bar so players can talk or inspect anything anytime. */
+function quickPromptBar(c) {
+  const aiOn = !!view.aiGm?.on;
+  let sendEl = null;
+  const submitQuick = () => {
+    const txt = (inp.value || '').trim();
+    if (!txt) return;
+    unlock();
+    quickText = '';
+    inp.value = '';
+    if (sendEl) sendEl.disabled = true;
+    send({ type: 'submit', crawlerId: c.id, action: { kind: 'other', text: txt } }).then(() => play('ping'), () => {});
+  };
+  const inp = h('input', {
+    id: 'quickPromptInput',
+    type: 'text',
+    class: 'quick-prompt-input',
+    value: quickText,
+    maxlength: '280',
+    placeholder: aiOn ? 'Say or try anything (e.g. “I check the bookcase”)…' : 'Tell the GM what you do…',
+    'aria-label': 'Quick prompt to GM',
+    oninput: (e) => { quickText = e.target.value; if (sendEl) sendEl.disabled = !quickText.trim(); },
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); submitQuick(); } },
+  });
+  sendEl = btn('Send', submitQuick, { class: 'primary small', disabled: !quickText.trim() });
+  return h('div', { class: 'card quick-prompt-bar' },
+    h('div', { class: 'quick-prompt-row' },
+      playerVoice.supported
+        ? btn(voiceListening ? '🔴' : '🎙️', () => playerVoice.toggle(), {
+            class: `mic-btn${voiceListening ? ' listening' : ''}`,
+            'aria-label': voiceListening ? 'Stop voice dictation' : 'Speak your action',
+            'aria-pressed': String(voiceListening),
+            title: voiceListening ? 'Listening… tap to stop' : 'Speak your action',
+          })
+        : null,
+      inp,
+      sendEl),
+    aiOn ? h('div', { class: 'muted small quick-prompt-hint' }, '🤖 Not just glowing map icons — ask or tap 🎙️ to inspect, loot, talk, or try anything.') : null);
 }
 /** Attacks coming at me: Evade or take it. */
 function incomingCards(c) {

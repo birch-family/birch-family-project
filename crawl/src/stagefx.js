@@ -13,6 +13,7 @@ const BIG = new Set(['announce', 'achievement', 'loot-open', 'boss', 'rest-denie
 export function createStage(layer, { big = true, small = true, onShake = () => {} } = {}) {
   const queue = [];
   let busy = false;
+  let activeAnnounceCancel = null;
   const seen = new Set();
   const rolls = h('div', { class: 'fx-rolls', 'aria-live': 'polite' });
   const ticker = h('div', { class: 'fx-ticker', 'aria-live': 'polite' });
@@ -96,13 +97,25 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
       layer.append(el);
       const text = f.text || '';
       let i = 0;
+      let holdTimer = null;
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        clearInterval(iv);
+        clearTimeout(holdTimer);
+        if (activeAnnounceCancel === finish) activeAnnounceCancel = null;
+        el.remove();
+        done();
+      };
+      activeAnnounceCancel = finish;
       const iv = setInterval(() => {
         i = Math.min(text.length, i + 2);
         textEl.textContent = text.slice(0, i);
         if (i % 6 === 0) play('tick');
         if (i >= text.length) {
           clearInterval(iv);
-          later(Math.max(4500, text.length * 25), () => { el.remove(); done(); });
+          holdTimer = later(Math.max(4500, text.length * 25), finish);
         }
       }, 32);
     },
@@ -230,7 +243,13 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
       if (!f || seen.has(f.id)) return;
       seen.add(f.id);
       if (seen.size > 500) seen.clear();
-      if (BIG.has(f.kind)) { if (big) { queue.push(f); next(); } }
+      if (BIG.has(f.kind)) {
+        if (big) {
+          queue.push(f);
+          if (f.kind === 'announce' && activeAnnounceCancel) activeAnnounceCancel();
+          else next();
+        }
+      }
       else if (small && SMALL_FX[f.kind]) SMALL_FX[f.kind](f);
     },
   };
