@@ -4,9 +4,9 @@
 // boxes, auto-filled Kills/Guilds, and dynamic pose art in the Portrait frame.
 
 import { STAT_NAMES } from './pack.js';
-import { h, btn, asset, modText } from './ui.js';
+import { h, btn, asset, modText, healthBar } from './ui.js';
 import {
-  SHEET_PAGES, healthSlots, attackFormula, hotlistOf, gearSlotsOf, notesBySection, poseArtFor,
+  SHEET_PAGES, attackFormula, hotlistOf, gearSlotsOf, notesBySection, poseArtFor,
 } from './sheet-core.js';
 
 const STORAGE_PREFIX = 'crawl-sheet-notes:';
@@ -70,7 +70,8 @@ export function renderPaperSheet({ view, crawler: c, page = 'combat', incoming =
 // ------------------------------------------------------------------ Page 1: Combat & Vitals
 function pageCombat({ view, c, incoming, rerollable, callbacks }) {
   const hudLocked = !!view.campaign?.hudLocked;
-  const slots = healthSlots(c.hp, c.maxHp, c.boxes || 10);
+  const boxes = Math.max(1, c.boxes || 10);
+  const perSlot = c.maxHp ? (c.maxHp % boxes === 0 ? c.maxHp / boxes : Number((c.maxHp / boxes).toFixed(1))) : 0;
   const dexMod = c.stats.find((s) => s.key === 'dex')?.mod ?? 0;
   const evadeBuffs = (c.evade ?? 0) - dexMod + (c.penalty || 0);
   const evadeTotal = (c.evade ?? 0) + (c.penalty || 0);
@@ -82,6 +83,7 @@ function pageCombat({ view, c, incoming, rerollable, callbacks }) {
   const enc = view.encounter;
   const attackPhase = !enc || enc.phase === 'act' || enc.phase === 'surprise';
   const hasFoes = !!enc?.monsters?.some((m) => !m.down);
+  const logoSrc = view.packLogo ? asset(view.assetBase, view.packLogo) : '';
 
   const statRail = h('div', { class: 'dcc-stat-rail' },
     c.stats.map((st) => {
@@ -105,10 +107,14 @@ function pageCombat({ view, c, incoming, rerollable, callbacks }) {
       });
     }));
 
+  const brandEl = logoSrc
+    ? h('div', { class: 'dcc-logo-wrap' }, h('img', { class: 'dcc-logo-img', src: logoSrc, alt: view.packTitle || 'Dungeon Crawler Carl RPG' }))
+    : h('div', { class: 'dcc-logo-fallback' },
+        h('div', { class: 'dcc-logo-fallback-main' }, view.packTitle || 'Crawl Night'),
+        h('div', { class: 'dcc-logo-fallback-sub' }, 'CHARACTER SHEET'));
+
   const header = h('header', { class: 'dcc-p1-head' },
-    h('div', { class: 'dcc-brand' },
-      h('div', { class: 'dcc-brand-title' }, 'DUNGEON CRAWLER CARL'),
-      h('div', { class: 'dcc-brand-sub' }, 'ROLEPLAYING GAME')),
+    brandEl,
     h('div', { class: 'dcc-id-grid' },
       idField('Name', c.name, 'wide'),
       idField('Race', c.race || 'Human'),
@@ -118,13 +124,17 @@ function pageCombat({ view, c, incoming, rerollable, callbacks }) {
       idField('Class', c.class || '— (chosen on Floor 3)'),
       idField('Floor', String(view.clock?.floor ?? c.floor ?? 1), 'narrow')));
 
+  const hbBar = healthBar({ hp: hudLocked ? c.maxHp : c.hp, max: c.maxHp, text: hudLocked ? 'none' : 'numbers', label: `Health ${c.hp} of ${c.maxHp}` });
+  hbBar.classList.add('dcc-hbar');
+  hbBar.append(h('span', { class: 'dcc-hbar-ticks', 'aria-hidden': 'true' }));
+
   const hbStrip = h('div', { class: `dcc-hb-wrap${hudLocked ? ' locked' : ''}` },
-    h('div', { class: 'dcc-hb-bar', role: 'meter', 'aria-label': `Health ${c.hp} of ${c.maxHp}`, 'aria-valuemin': '0', 'aria-valuemax': String(c.maxHp), 'aria-valuenow': String(c.hp) },
-      slots.map((sl) => h('div', { class: `dcc-hb-cell ${sl.state}`, 'data-pct': String(sl.pct) },
-        h('div', { class: 'dcc-hb-box' },
-          h('span', { class: 'dcc-hb-num ink-val' }, hudLocked ? '•' : String(sl.state === 'partial' ? sl.slotCur : sl.slotMax)),
-          sl.state === 'empty' ? h('span', { class: 'dcc-hb-x', 'aria-hidden': 'true' }) : null),
-        h('span', { class: 'dcc-hb-pct' }, `${sl.pct}%`)))),
+    h('div', { class: 'dcc-bar-meta' },
+      h('span', { class: 'dcc-sub-label', style: { margin: 0 } }, 'HEALTH'),
+      h('span', { class: 'muted small' }, hudLocked ? 'Exact numbers locked' : `${boxes} slots · ${perSlot} HP each`)),
+    hbBar,
+    h('div', { class: 'dcc-hbar-scale', 'aria-hidden': 'true' },
+      h('span', null, '0%'), h('span', null, '25%'), h('span', null, '50%'), h('span', null, '75%'), h('span', null, '100%')),
     hudLocked ? h('div', { class: 'dcc-hud-frost' }, '🔒 Crawler Interface offline — reach a Tutorial Guild to unlock exact HP & Mana') : null);
 
   const evadeRow = h('div', { class: `dcc-eq-row${canEvadeNow ? ' pulse-attn' : ''}` },
@@ -161,13 +171,18 @@ function pageCombat({ view, c, incoming, rerollable, callbacks }) {
     }),
     eqBox(c.size || 'Medium (4)', 'Size'));
 
+  const manaBar = gameMeter({
+    cur: hudLocked ? (c.maxMana || 1) : (c.mana ?? 0),
+    max: c.maxMana ?? 0,
+    cls: 'dcc-mbar',
+    text: hudLocked ? '— / —' : `${c.mana ?? 0} / ${c.maxMana ?? 0}`,
+    label: `Mana ${c.mana ?? 0} of ${c.maxMana ?? 0}`,
+  });
+
   const manaAndBuffs = h('div', { class: 'dcc-vitals-sub' },
     h('div', { class: 'dcc-mana-block' },
-      h('div', { class: 'dcc-mana-labels' }, h('small', null, 'Max Mana'), h('small', null, 'Current')),
-      h('div', { class: 'dcc-mana-box' },
-        h('span', { class: 'ink-val' }, hudLocked ? '—' : String(c.maxMana ?? 0)),
-        h('span', { class: 'dcc-mana-div' }, '/'),
-        h('span', { class: 'ink-val' }, hudLocked ? '—' : String(c.mana ?? 0)))),
+      h('div', { class: 'dcc-sub-label' }, 'Mana'),
+      manaBar),
     h('div', { class: 'dcc-debuffs-block' },
       h('div', { class: 'dcc-sub-label' }, 'Debuffs'),
       debuffs.length
@@ -252,6 +267,23 @@ function eqBox(val, caption, bold = false) {
   return h('span', { class: 'dcc-eq-cell' },
     h('span', { class: `dcc-eq-box ink-val${bold ? ' bold' : ''}` }, val),
     h('small', null, caption));
+}
+
+/** Game-style continuous gradient meter matching .hbar with overlaid white-bordered current / max text. */
+function gameMeter({ cur = 0, max = 0, cls = '', text = null, label = '' }) {
+  const safeMax = Math.max(0, Number(max) || 0);
+  const safeCur = Math.max(0, Math.min(safeMax || cur, Number(cur) || 0));
+  const pct = safeMax > 0 ? Math.round((safeCur / safeMax) * 100) : 0;
+  const shown = text ?? (safeMax > 0 ? `${safeCur} / ${safeMax}` : '—');
+  return h('span', {
+    class: `hbar ${cls}`.trim(),
+    role: 'meter',
+    'aria-valuemin': '0',
+    'aria-valuemax': String(safeMax),
+    'aria-valuenow': String(safeCur),
+    'aria-label': label || shown,
+    style: { '--hb-empty': `${100 - pct}%` },
+  }, h('span', { class: 'hb-empty', 'aria-hidden': 'true' }), h('span', { class: 'hb-text', 'aria-hidden': 'true' }, shown));
 }
 
 // ------------------------------------------------------------------ Page 2: Hotlist, Gear & Story
@@ -376,8 +408,8 @@ function pageInventory({ view, c, callbacks }) {
         h('div', { class: 'row wrap' },
           c.pendingLoot.map((box) => btn(`Open ${box.name}`, () => callbacks.onOpenLoot?.(box.id), {
             class: 'primary small',
-            disabled: !view.lootOpensHere || hudLocked,
-            title: !view.lootOpensHere ? 'Loot boxes open in a saferoom' : hudLocked ? 'Unlock HUD at Tutorial Guild first' : `Open ${box.name}`,
+            disabled: !view.lootOpens || hudLocked,
+            title: !view.lootOpens ? 'Loot boxes open in a saferoom' : hudLocked ? 'Unlock HUD at Tutorial Guild first' : `Open ${box.name}`,
           }))))
     : null;
 
@@ -415,18 +447,30 @@ function pageDossier({ view, c, notes, patchNote }) {
   if (c.achievements?.length) {
     for (const a of c.achievements.slice(-4)) guilds.push(`★ ${a.title}`);
   }
-  const miniHb = () => h('div', { class: 'dcc-mini-hb', 'aria-hidden': 'true' },
-    [10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((pct) => h('span', { class: 'dcc-mini-hb-c', 'data-pct': String(pct) }, `${pct}%`)));
+  const companionBar = (prefix, title) => {
+    const cur = Number(notes[`${prefix}Hp`]);
+    const max = Number(notes[`${prefix}Max`]);
+    const has = Number.isFinite(max) && max > 0;
+    const bar = healthBar({ hp: has ? (Number.isFinite(cur) ? cur : max) : 0, max: has ? max : 10, text: has ? 'numbers' : 'none', label: `${title} health` });
+    bar.classList.add('dcc-hbar', 'compact');
+    if (!has) bar.append(h('span', { class: 'hb-text', 'aria-hidden': 'true' }, '— / —'));
+    return h('div', { class: 'dcc-comp-bar' },
+      bar,
+      h('div', { class: 'dcc-comp-nums' },
+        h('input', { type: 'number', min: '0', placeholder: 'Cur', value: notes[`${prefix}Hp`] ?? '', 'aria-label': `${title} current HP`, onchange: (e) => { patchNote(`${prefix}Hp`, e.target.value); } }),
+        h('span', { class: 'muted' }, '/'),
+        h('input', { type: 'number', min: '0', placeholder: 'Max', value: notes[`${prefix}Max`] ?? '', 'aria-label': `${title} max HP`, onchange: (e) => { patchNote(`${prefix}Max`, e.target.value); } })));
+  };
 
   return h('div', { class: 'dcc-p5-grid' },
     h('div', { class: 'dcc-p5-col' },
       h('div', { class: 'dcc-box-card' },
         h('div', { class: 'dcc-bar' }, 'PET'),
-        miniHb(),
+        companionBar('pet', 'Pet'),
         h('textarea', { class: 'dcc-note-area ink-val small', rows: '4', placeholder: 'Pet stats, attacks & special abilities…', oninput: (e) => patchNote('pet', e.target.value) }, notes.pet || '')),
       h('div', { class: 'dcc-box-card' },
         h('div', { class: 'dcc-bar' }, 'MOUNT / VEHICLE'),
-        miniHb(),
+        companionBar('mount', 'Mount / Vehicle'),
         h('textarea', { class: 'dcc-note-area ink-val small', rows: '4', placeholder: 'Size, Move, DR, Occupants & Accessories…', oninput: (e) => patchNote('mount', e.target.value) }, notes.mount || ''))),
     h('div', { class: 'dcc-p5-col' },
       h('div', { class: 'dcc-box-card grow' },

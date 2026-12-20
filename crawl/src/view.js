@@ -186,6 +186,7 @@ export function publicView(state, idx, pack) {
   return {
     rev: state.rev,
     packTitle: pack.title,
+    packLogo: pack.logo || '',
     cover: pack.cover || '',
     tiers: idx.tiers,
     clock: { floor: state.clock.floor, hoursLeft: state.clock.hoursLeft, dayHours: rules.dayHours },
