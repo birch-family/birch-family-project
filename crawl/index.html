@@ -18,7 +18,7 @@
 <body class="page-home">
   <div class="home-top">
     <span class="spacer"></span>
-    <span class="pill version-pill" data-repo-version title="Birch Family Hub build version">v0.8.1</span>
+    <span class="pill version-pill" data-repo-version title="Birch Family Hub build version">v0.9.0</span>
     <span class="pill" id="modePill">Sample mode</span>
   </div>
   <main>
@@ -29,11 +29,18 @@
 
     <section class="home-join" aria-labelledby="joinHead">
       <h2 class="display home-kicker" id="joinHead">Playing tonight?</h2>
-      <a class="card role big join" href="play.html">
-        <span class="ico" aria-hidden="true">📱</span>
-        <span><b class="role-title">I'm a player</b>
-        <span class="muted">Scan the code on the TV, or tap here. Then make your crawler or pick one that's ready to go.</span></span>
-      </a>
+      <div class="join-choices">
+        <a class="card role big join" href="play.html?view=phone">
+          <span class="ico" aria-hidden="true">📱</span>
+          <span><b class="role-title">I'm on a phone</b>
+          <span class="muted">Scan the code on the TV, or tap here for the compact mobile HUD.</span></span>
+        </a>
+        <a class="card role big join sheet-join" href="play.html?view=sheet">
+          <span class="ico" aria-hidden="true">💻</span>
+          <span><b class="role-title">I'm on a computer</b>
+          <span class="muted">Play with the full 6-page clickable paper character sheet beside the live map &amp; dice.</span></span>
+        </a>
+      </div>
     </section>
 
     <section aria-labelledby="hostHead">
