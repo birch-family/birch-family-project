@@ -77,8 +77,10 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
    It needs no sudo, and it is safe to run again.
    After that, updates need no passcode or folder. They install themselves within a few hours, or
    right away with the panel's **Update the Deck now** button (the Deck must be on and online; WoW
-   needn't be running). The panel shows the Deck's answer, for example "Installed addon 1.3.0 (6
-   files)". From Konsole instead:
+   needn't be running). The Deck says "Got it" within a second or two, so the button reads
+   **Updating the Deck…**, then the panel shows its answer, for example "Installed addon 1.3.0 (6
+   files)". Right after the Deck wakes from sleep, give it a few seconds to get back online. From
+   Konsole instead:
 
    ```bash
    ~/.config/warlocksixty/sync.sh update; ~/.config/warlocksixty/sync.sh status
@@ -123,7 +125,11 @@ Nothing polls. The addon and the sync script only do work when something happens
   most 3 minutes, whether WoW has closed, to write the page's ticks.
 - **"Update the Deck now"** is one idle connection to the family database. The listener sleeps,
   using no CPU, until the button is pressed. Firebase sends a few bytes of keep-alive every 30
-  seconds. If the connection drops, it reconnects 2 minutes later.
+  seconds. If the connection drops it reconnects within a second or two, backing off to every 30
+  seconds while the Deck is offline. When the Deck wakes from sleep, the listener notices within
+  2 seconds (the boot clock jumps ahead of the monotonic clock) and drops the dead connection
+  instead of waiting out its 75-second read timeout. A press made while it was disconnected is acted
+  on as soon as it reconnects.
 
 ## Two version numbers
 

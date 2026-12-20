@@ -59,7 +59,7 @@
     {
       "path": "addon/sync.sh",
       "to": "sync",
-      "sha256": "3f15321f07ca32ef122ccfd612207ec3b595032174782f14da501e3c800668ff"
+      "sha256": "921d06784da46d10bf849f08f252cf72cb2eaa888d6c92b06a8cca5aa7c49449"
     }
   ]
 }
