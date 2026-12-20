@@ -4,12 +4,11 @@ A game-master companion for tabletop RPG nights. The GM runs the game; the app r
 
 | Screen | Page | Who |
 | --- | --- | --- |
-| **GM console** | `gm.html` | The GM's MacBook. Owns the game: scenes, read-aloud text, the battle-map board, fights, rolls, loot, achievements. |
-| **TV** | `tv.html` | The world, picked by itself from the game (see [The TV](#the-tv)): the scene's art with the party standing in it, or the battle map with everyone's token on it like a board game; party health, the round, the foes and the floor clock; the join QR code; and every big moment (System announcements, achievements, loot reveals, boss intros). |
-| **Table tablet** | `table.html` | What the party is facing: monsters with health bars whenever a fight is on, the story card, or the NPC who's talking. |
-| **Phones** | `play.html` | Each player's crawler: their turn, their spot on the map, dice, character sheet, gear, loot boxes, achievements. |
+| **GM console** | `gm.html` | The GM's computer. Owns the game: scenes, read-aloud text, the battle-map board, fights, rolls, loot, achievements, and optional Gemini AI Game Master. |
+| **TV** | `tv.html` | The world, picked by itself from the game (see [The TV](#the-tv)): the scene's art with the party standing in it, speaking NPC spotlights, or the battle map / 3D Fight Arena with everyone's token, party health, foe health & effects, and the floor clock; the join QR code; and every big moment (System announcements, achievements, loot reveals, boss intros). |
+| **Phones & Computers** | `play.html` | Each player's crawler: compact mobile HUD on phones (`?view=phone`) or full 6-page clickable official Paper Character Sheet on computers/tablets (`?view=sheet`). |
 
-**Screens stay on.** Every page (phones, TV, table, GM console) keeps its screen from dimming
+**Screens stay on.** Every page (phones/computers, TV, GM console) keeps its screen from dimming
 and locking while it's open (`src/awake.js`): the browser's Screen Wake Lock where it has one
 (the website is https, so that's most phones and tablets), asked for again whenever the page
 comes back to the front; otherwise a tiny silent looping video, as video players do, which starts on
@@ -25,7 +24,7 @@ short note (`src/mode.js`), and the Family Hub doesn't list the game.
 
 **Sample mode** (a local static server, for trying screens and for the tests): everything runs
 inside one browser with the made-up adventure in `demo/`. From the repo root run
-`python3 -m http.server 8000`, then open `localhost:8000/crawl/gm.html`, `tv.html`, `table.html` and
+`python3 -m http.server 8000`, then open `localhost:8000/crawl/gm.html`, `tv.html`, and
 a couple of `play.html` tabs side by side; they talk over a `BroadcastChannel`. `scripts/smoke.mjs`
 loads the pages this way.
 
@@ -586,6 +585,41 @@ The console is built for a first-time GM. It always says what to do next.
 **Crawler sheets (Setup tab):** a pack can carry other versions of the crawlers (`sheetSets`), for
 example Level 1 sheets. The adventure's own sheets are the default. Switching starts the game over.
 
+## Campaigns and Session Zero
+
+The landing page (`index.html`) has a big **I'm a player** button for phones, and two campaign
+cards for the host:
+
+- **The original one-shot**: the adventure as it has always run (`pack.json`, `crawl-pack/1`).
+- **Floor One, from Level 1**: a longer campaign that starts before anyone has a crawler
+  (`gm.html?campaign=floor-one`). The GM console remembers the last one picked; the Setup tab can
+  switch (that starts a new game).
+
+A campaign starts with **Session Zero** (`src/campaign/session.js`, pure, with tests), in phases
+the GM steps through (or the autopilot does):
+
+1. **Gather.** Players join on their phones (name, then the content warning with anything to keep
+   off-screen, which nobody else sees), then **take a ready-made crawler** or **build their own**.
+   The builder (`src/campaign/builder.js` + `src/sessionphone.js`) walks through who you are,
+   four background tables (roll or pick, two skills each, no double-dipping), stats (the array or
+   1d6 each, rolled on the TV, once), how you fight (a weapon, a hand-to-hand style, or a spell if
+   your INT allows), what haunts you, the night it happened, and what you had on you. Drafts save on
+   the phone. The TV shows the QR code and everyone's progress; the GM can allow a re-roll, allow an
+   animal crawler, or remove a player.
+2. **Reveal.** Each crawler flips up on the TV with who's playing it.
+3. **The Announcement**, on a green System terminal; then a **countdown**.
+4. **The stairs**, read aloud.
+5. **The door**: everyone votes on their phone. For now this ends on a "to be continued" teaser:
+   the floor itself is the next build.
+
+Each phone waits for its player's **Continue** before the next part, like the rest of the game.
+
+The campaign's content is its own pack (`crawl-pack/2`, `kind: "campaign"`): the builder tables,
+ready-made crawlers, items, the opening scenes, the door question and the safety list. The real one
+is `floor-one.json` in the private content folder (sealed into `sealed/` like `pack.json`, served
+to the GM only in party mode). `demo/floor-one.json` is a made-up stand-in with invented tables
+and text, for sample mode and the tests.
+
 ## Content pack format (`pack.json`, format `crawl-pack/1`)
 
 `demo/pack.json` is a complete example. Image paths are relative to the pack (`img/goblin.png`).
@@ -902,6 +936,7 @@ with the real adventure loaded, the screenshots show it.
 | `server.mjs`, `src/server-core.js` | The party-mode server. No dependencies. Writes the debug log and sends it. With `--tunnel`, the join-link door, the tunnel and the polled message log. |
 | `src/narrator.js`, `src/narration.js` | The narrator: speaking (browser) and the pure parts (sentence pieces, choosing a voice; tested). |
 | `src/range.js` | Distances in a fight by the book: reach, Step, Move, who blocks whom, and what it takes to hit a target (pure, tested). |
+| `src/campaign/` | The Floor One campaign layer (not wired into the game yet; Par is untouched): a seeded random-number generator (`rng.js`), character creation into a normal crawler sheet (`builder.js`), the hours-until-collapse Clock (`clock.js`), world flags, clocks, faction attitudes and the play-style ledger (`world.js`), storylets that come up when their conditions match (`storylet.js`), and party-vote Crossroads (`crossroads.js`). All content comes from a campaign pack. Pure, tested (`tests/campaign-*.test.js`). |
 | `src/relaylog.js`, `src/nightlog.js`, `src/logfetch.js` | The website's debug log: sealed pieces and their keys (pure, tested), the GM console's collector, and `logs.mjs fetch`. |
 | `src/log.js`, `src/logcore.js`, `src/logship.js`, `logs.mjs` | The debug log: each screen's logger, the pure helpers (trimming, flood guard, "what changed" summaries; tested), sending to the private repo's `crawl-logs` branch (tested), and the reader. |
 | `gm.js`, `tv.js`, `table.js`, `play.js`, `home.js` | One per screen. |

@@ -1,0 +1,611 @@
+// AI Game Master (Hybrid Autopilot): lets Gemini adjudicate unexpected player prompts, request
+// real DCC skill/stat rolls, and narrate tailored outcomes with strict mechanical guardrails.
+// Pure helpers + browser-safe REST client (POST /v1beta/interactions). API key stays strictly
+// in the GM browser's localStorage and is never stored in game state or sent to phones.
+
+import { STAT_KEYS, STAT_NAMES } from './pack.js';
+import { difficultyFor, degreeName, slotSize } from './rules.js';
+import { withMod } from './dice.js';
+import { castFor } from './voices.js';
+import { applyPronunciations, pronunciationStyleHint } from './pronounce.js';
+
+export const AI_GM_MODELS = [
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Fast · Free & Paid)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Fast · AI Pro / Paid)' },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (Richest GM · AI Pro / Paid)' },
+];
+
+export const AI_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
+
+export const AI_GM_DEFAULTS = {
+  enabled: false,
+  mode: 'copilot', // 'copilot' (draft & tap Approve) | 'auto' (runs hands-off with Autopilot)
+  model: 'gemini-3.8-flash',
+  liveVoice: true,
+};
+
+const INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+const BLOCKED_RARITIES = new Set(['gold', 'legendary', 'celestial', 'mythic']);
+
+export function cleanAiSettings(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const model = AI_GM_MODELS.some((m) => m.id === r.model) ? r.model : AI_GM_DEFAULTS.model;
+  return {
+    enabled: !!r.enabled,
+    mode: r.mode === 'auto' ? 'auto' : 'copilot',
+    model,
+    liveVoice: r.liveVoice !== undefined ? !!r.liveVoice : AI_GM_DEFAULTS.liveVoice,
+  };
+}
+
+/**
+ * Find the next table moment that needs AI GM judgment, or null if deterministic Autopilot / UI
+ * should continue normally.
+ *   1. A settled custom roll that the AI GM requested (r.status === 'done' && r.decided && r.aiPlan)
+ *   2. A pending freeform player prompt (q.status === 'pending' && q.action.kind === 'other')
+ */
+export function aiTarget(state, idx, { handledRolls = new Set(), heldQueueIds = new Set() } = {}) {
+  if (!state || !idx) return null;
+  for (const r of state.rolls || []) {
+    if (r.status === 'done' && r.decided && r.aiPlan && !handledRolls.has(r.id)) {
+      return {
+        kind: 'outcome',
+        key: `r:${r.id}`,
+        rollId: r.id,
+        crawlerId: r.crawlerId || null,
+        label: r.label || 'Custom roll',
+        total: r.total,
+        difficulty: r.difficulty ?? null,
+        degree: r.degree || null,
+        degreeName: r.degree ? degreeName(r.degree, idx.rules) : null,
+        natural: r.result?.natural || null,
+        bonuses: (r.bonuses || []).map((b) => ({ label: b.label, value: b.value })),
+        aiPlan: r.aiPlan,
+      };
+    }
+  }
+  for (const q of state.queue || []) {
+    if (q.status === 'pending' && q.action?.kind === 'other' && !heldQueueIds.has(q.id)) {
+      return {
+        kind: 'prompt',
+        key: `q:${q.id}`,
+        queueId: q.id,
+        crawlerId: q.crawlerId,
+        text: String(q.action.text || q.summary || '').trim(),
+        suggestedRoll: q.action.roll || null,
+        inFight: !!q.inFight,
+      };
+    }
+  }
+  return null;
+}
+
+/** Compact JSON snapshot of the table for Gemini (no secret keys, token-lean). */
+export function buildAiContext(state, idx, pack, target) {
+  const scene = state.sceneId ? idx.scenes.get(state.sceneId) : null;
+  const floor = state.clock?.floor ?? 1;
+  const safeItems = (pack?.items || [])
+    .filter((it) => !BLOCKED_RARITIES.has(String(it.rarity || '').toLowerCase()))
+    .slice(0, 40)
+    .map((it) => ({ id: it.id, name: it.name, kind: it.kind || 'misc' }));
+  const party = Object.entries(state.crawlers || {})
+    .filter(([, c]) => !c.absent)
+    .map(([cid, c]) => {
+      const def = idx.crawlers.get(cid);
+      return {
+        id: cid,
+        name: def?.name || cid,
+        race: def?.race || '',
+        hp: c.hp,
+        maxHp: def?.health?.max ?? 10,
+        mana: c.mana,
+        favor: c.favor,
+        effects: (c.effects || []).map((e) => e.name),
+        stats: Object.fromEntries(STAT_KEYS.map((k) => [k, def?.stats?.[k]?.mod ?? 0])),
+        skills: (def?.skills || []).slice(0, 12).map((s) => `${s.name} (rank ${s.rank}, ${s.stat || 'passive'})`),
+        items: (c.inventory || []).slice(0, 10).map((sl) => `${idx.items.get(sl.itemId)?.name || sl.itemId}${sl.qty > 1 ? ` ×${sl.qty}` : ''}`),
+      };
+    });
+  const npcsHere = (scene?.npcs || [])
+    .map((id) => idx.npcs.get(id))
+    .filter(Boolean)
+    .map((n) => ({ id: n.id, name: n.name, description: n.description || '' }));
+  const enc = state.encounter
+    ? {
+        label: state.encounter.label,
+        round: state.encounter.round,
+        phase: state.encounter.phase,
+        monsters: Object.values(state.encounter.monsters || {}).map((m) => ({
+          id: m.id, monsterId: m.monsterId, name: m.name, hp: m.hp, maxHp: m.maxHp, down: !!m.down,
+        })),
+      }
+    : null;
+  const cp = state.campaign
+    ? {
+        phase: state.campaign.phase,
+        guide: state.campaign.guide || null,
+        hudLocked: !!(idx.campaign?.hudLock && !state.campaign.hudUnlocked),
+        flags: Object.keys(state.campaign.world?.flags || {}),
+        quests: (idx.campaign?.quests || []).map((q) => ({ id: q.id, title: q.title, done: !!state.campaign.quests?.[q.id] })),
+        crossroadsIds: (idx.campaign?.crossroads || []).map((c) => c.id),
+      }
+    : null;
+
+  return {
+    adventure: { title: pack?.title || 'Crawl Night', floor, hoursLeft: state.clock?.hoursLeft ?? null },
+    scene: scene
+      ? {
+          id: scene.id,
+          title: scene.title,
+          goal: scene.goal || '',
+          saferoom: !!scene.saferoom,
+          readAloud: (scene.readAloud || []).slice(0, 3),
+          gmNotes: (scene.gmNotes || []).slice(0, 4),
+          encounters: (scene.encounters || []).map((e) => ({ id: e.id, label: e.label || e.id })),
+          pois: (scene.pois || []).map((p) => ({ id: p.id, label: p.label })),
+        }
+      : null,
+    npcsHere,
+    encounter: enc,
+    campaign: cp,
+    party,
+    validIds: {
+      itemIds: safeItems.map((x) => x.id),
+      npcIds: [...idx.npcs.keys()],
+      encounterIds: (scene?.encounters || []).map((e) => e.id),
+      sceneIds: (pack?.scenes || []).map((s) => s.id),
+      crossroadsIds: (idx.campaign?.crossroads || []).map((c) => c.id),
+    },
+    recentLog: (state.log || []).slice(-10).map((l) => l.text),
+    target,
+  };
+}
+
+const EFFECT_ITEM_SCHEMA = {
+  type: 'object',
+  properties: {
+    type: {
+      type: 'string',
+      enum: ['hp', 'favor', 'give-item', 'effect-add', 'spend-hours', 'flag', 'encounter-start', 'crossroads-open', 'set-scene'],
+    },
+    targetId: { type: 'string', description: 'Crawler id (e.g. "c:<crawlerId>") or monster id (e.g. "m1") for hp/effect-add.' },
+    crawlerId: { type: 'string', description: 'Crawler id (without c:) for favor/give-item.' },
+    delta: { type: 'number', description: 'HP change, favor delta (-1..1), or hours spent (0.25..1).' },
+    itemId: { type: 'string', description: 'Valid itemId from validIds.itemIds.' },
+    qty: { type: 'integer' },
+    name: { type: 'string', description: 'Short buff/debuff name for effect-add.' },
+    kind: { type: 'string', enum: ['buff', 'debuff'] },
+    text: { type: 'string' },
+    adv: { type: 'string', enum: ['adv', 'dis'] },
+    rounds: { type: 'integer' },
+    flag: { type: 'string', description: 'Campaign flag key for flag effect.' },
+    encounterId: { type: 'string', description: 'Valid encounterId from validIds.encounterIds.' },
+    surprise: { type: 'string', enum: ['crawlers', 'mobs', ''] },
+    crossroadsId: { type: 'string', description: 'Valid crossroadsId from validIds.crossroadsIds.' },
+    sceneId: { type: 'string', description: 'Valid sceneId from validIds.sceneIds.' },
+  },
+  required: ['type'],
+};
+
+export const PROMPT_SCHEMA = {
+  type: 'object',
+  properties: {
+    decision: { type: 'string', enum: ['roll', 'resolve'] },
+    speaker: { type: 'string', enum: ['system', 'narrator', 'npc'] },
+    npcId: { type: 'string' },
+    title: { type: 'string' },
+    narration: { type: 'string' },
+    gmNote: { type: 'string' },
+    roll: {
+      type: 'object',
+      properties: {
+        skill: { type: 'string' },
+        stat: { type: 'string', enum: ['str', 'int', 'con', 'dex', 'cha'] },
+        difficulty: { type: 'integer' },
+        adv: { type: 'string', enum: ['adv', 'dis', ''] },
+        label: { type: 'string' },
+        onSuccess: { type: 'string' },
+        onFail: { type: 'string' },
+      },
+      required: ['stat', 'difficulty', 'label', 'onSuccess', 'onFail'],
+    },
+    effects: { type: 'array', items: EFFECT_ITEM_SCHEMA },
+  },
+  required: ['decision', 'speaker', 'title', 'narration', 'gmNote'],
+};
+
+export const OUTCOME_SCHEMA = {
+  type: 'object',
+  properties: {
+    speaker: { type: 'string', enum: ['system', 'narrator', 'npc'] },
+    npcId: { type: 'string' },
+    title: { type: 'string' },
+    narration: { type: 'string' },
+    gmNote: { type: 'string' },
+    effects: { type: 'array', items: EFFECT_ITEM_SCHEMA },
+  },
+  required: ['speaker', 'title', 'narration', 'gmNote'],
+};
+
+const SYSTEM_INSTRUCTION = [
+  'You are the Game Master and darkly funny Dungeon AI host for Crawl Night (Dungeon Crawler Carl tabletop RPG).',
+  'Players are around a family TV + phones. Keep TV narration punchy, vivid, and 1 to 3 short sentences (under 320 chars) so it reads aloud cleanly.',
+  'DCC Floor One rules: checks roll 1d20 + skill rank + stat mod vs Difficulty (10 easy, 12 standard, 14 hard, 16 very hard). Natural 20 or beat by 5+ = Major Success; Natural 1 or miss by 5+ = Major Fail.',
+  'Never break the story or soft-lock the party. Say "yes, and…" or "roll for it" when an outcome is uncertain or dramatic; resolve directly without a roll if it is trivial, purely dialogue with an NPC, or obviously impossible.',
+  'If the player speaks to an NPC present in npcsHere, set speaker="npc" and npcId to that NPC id and answer in character.',
+  'Only use IDs that appear verbatim in validIds or party/encounter. Keep mechanical effects fair and modest for Floor One (small damage, small buffs/debuffs, +1 AI Favor for hilarious/heroic plays, 0.25–0.5h time cost when appropriate).',
+  'Return valid JSON matching the requested schema only.',
+].join('\n');
+
+export function buildAiRequest(state, idx, pack, target) {
+  const ctx = buildAiContext(state, idx, pack, target);
+  const actor = target.crawlerId ? (idx.crawlers.get(target.crawlerId)?.name || target.crawlerId) : 'A crawler';
+  const prompt = target.kind === 'prompt'
+    ? [
+        `Player prompt from ${actor} (id: "${target.crawlerId}"): "${target.text}"`,
+        target.suggestedRoll ? `Player suggested rolling: ${JSON.stringify(target.suggestedRoll)}` : 'Player did not pick a specific roll.',
+        'Decide whether this needs a skill/stat roll ("decision": "roll") or resolves right away ("decision": "resolve").',
+        'If "roll", fill the "roll" object with the best stat (and matching skill name if applicable), Floor-appropriate difficulty (10-16), short label, and concise onSuccess/onFail stakes. Give a short setup narration.',
+        'If "resolve", narrate what happens and include any fair mechanical effects.',
+        `Table state JSON:\n${JSON.stringify(ctx)}`,
+      ].join('\n\n')
+    : [
+        `Custom roll settled for ${actor} (id: "${target.crawlerId}"):`,
+        `Original player prompt: "${target.aiPlan?.promptText || target.label}"`,
+        `Roll: "${target.label}" → total ${target.total}${Number.isFinite(target.difficulty) ? ` vs Difficulty ${target.difficulty}` : ''} → ${target.degreeName || target.degree || 'done'}${target.natural === 'max' ? ' (NATURAL 20!)' : target.natural === 'min' ? ' (NATURAL 1!)' : ''}.`,
+        target.bonuses?.length ? `Bonuses/Intervenes: ${target.bonuses.map((b) => `${b.label} +${b.value}`).join(', ')}` : '',
+        `Planned stakes — On success: ${target.aiPlan?.onSuccess || 'succeeds'} | On fail: ${target.aiPlan?.onFail || 'fails with a snag'}`,
+        'Narrate the vivid outcome in 1-3 punchy sentences and emit fair mechanical effects matching the degree of success/failure so the story keeps moving forward.',
+        `Table state JSON:\n${JSON.stringify(ctx)}`,
+      ].filter(Boolean).join('\n\n');
+
+  return {
+    systemInstruction: SYSTEM_INSTRUCTION,
+    userPrompt: prompt,
+    schema: target.kind === 'prompt' ? PROMPT_SCHEMA : OUTCOME_SCHEMA,
+  };
+}
+
+/**
+ * Validate and compile Gemini's JSON ruling into safe, whitelisted Crawl Night reducer actions.
+ * Pure: enforces Floor 1 safety caps so the LLM can never corrupt state or insta-kill a crawler.
+ */
+export function compileAiRuling(raw, target, state, idx) {
+  if (!raw || typeof raw !== 'object') return { ok: false, error: 'AI returned an empty ruling' };
+  const warnings = [];
+  const actions = [];
+  const floor = state.clock?.floor ?? 1;
+  const rules = idx.rules;
+  const str = (v, n) => String(v ?? '').trim().slice(0, n);
+  const cid = target.crawlerId && state.crawlers?.[target.crawlerId] ? target.crawlerId : null;
+  const cDef = cid ? idx.crawlers.get(cid) : null;
+
+  const speakerRaw = ['system', 'narrator', 'npc'].includes(raw.speaker) ? raw.speaker : 'system';
+  const npcId = speakerRaw === 'npc' && raw.npcId && idx.npcs.has(raw.npcId) ? raw.npcId : null;
+  const speaker = npcId ? 'npc' : (speakerRaw === 'npc' ? 'system' : speakerRaw);
+  const npcDef = npcId ? idx.npcs.get(npcId) : null;
+  const title = str(raw.title || (npcDef ? npcDef.name : '🤖 The System AI'), 70) || '🤖 The System AI';
+  const narration = str(raw.narration, 420);
+  const gmNote = str(raw.gmNote, 240);
+
+  if (target.kind === 'prompt' && raw.decision === 'roll' && raw.roll && cid && cDef) {
+    const rSpec = raw.roll;
+    const skillName = str(rSpec.skill, 50);
+    const matchedSkill = skillName ? (cDef.skills || []).find((k) => k.name.toLowerCase() === skillName.toLowerCase()) : null;
+    const statKey = STAT_KEYS.includes(rSpec.stat) ? rSpec.stat : (matchedSkill?.stat || 'dex');
+    const statMod = cDef.stats?.[statKey]?.mod ?? 0;
+    const expr = matchedSkill?.stat
+      ? withMod('1d20', (matchedSkill.rank || 0) + statMod)
+      : withMod('1d20', statMod);
+    const untrained = !!skillName && !matchedSkill?.stat;
+    const rawDiff = Number(rSpec.difficulty);
+    const fallbackDiff = difficultyFor(matchedSkill ? 'unopposed' : 'stat', floor, 0, rules.difficultyBase);
+    const difficulty = Number.isFinite(rawDiff) ? Math.max(8, Math.min(18, Math.round(rawDiff))) : fallbackDiff;
+    const adv = rSpec.adv === 'adv' ? (untrained ? null : 'adv') : (rSpec.adv === 'dis' || untrained ? 'dis' : null);
+    const label = str(rSpec.label || `${matchedSkill?.name || STAT_NAMES[statKey] || 'Check'}: ${target.text}`, 80);
+
+    if (narration) {
+      if (npcId) actions.push({ type: 'table', mode: 'npc', npcId, line: narration });
+      actions.push({ type: 'announce', title, text: narration });
+    }
+    actions.push({
+      type: 'request-roll',
+      crawlerId: cid,
+      queueId: target.queueId,
+      label,
+      expr,
+      difficulty,
+      adv,
+      statCheck: !matchedSkill,
+      aiPlan: {
+        promptText: str(target.text, 240),
+        onSuccess: str(rSpec.onSuccess || 'It works!', 180),
+        onFail: str(rSpec.onFail || 'It goes sideways.', 180),
+      },
+    });
+    return {
+      ok: true,
+      decision: 'roll',
+      title,
+      narration,
+      speaker,
+      npcId,
+      gmNote,
+      rollInfo: { label, expr, difficulty, adv, onSuccess: str(rSpec.onSuccess, 180), onFail: str(rSpec.onFail, 180) },
+      summary: `Roll ${expr} vs ${difficulty} (${label})`,
+      actions,
+      warnings,
+    };
+  }
+
+  // Otherwise resolve directly (prompt -> resolve, or outcome -> resolve)
+  if (narration) {
+    if (npcId) actions.push({ type: 'table', mode: 'npc', npcId, line: narration });
+    actions.push({ type: 'announce', title, text: narration });
+  }
+
+  const effects = Array.isArray(raw.effects) ? raw.effects : [];
+  let applied = 0;
+  const pushMech = (a) => { actions.push(a); applied += 1; };
+  for (const ef of effects) {
+    if (applied >= 5) break;
+    if (!ef || typeof ef !== 'object') continue;
+    switch (ef.type) {
+      case 'hp': {
+        const tid = str(ef.targetId, 40) || (cid ? `c:${cid}` : '');
+        const delta = Math.round(Number(ef.delta) || 0);
+        if (!tid || !delta) break;
+        if (tid.startsWith('c:')) {
+          const tcid = tid.slice(2);
+          const live = state.crawlers?.[tcid];
+          const def = idx.crawlers.get(tcid);
+          if (!live || !def) { warnings.push(`Skipped unknown crawler ${tid}`); break; }
+          const slot = slotSize(def.health.max, def.health.boxes ?? 10);
+          const cap = Math.max(1, slot * 2);
+          let clamped = Math.max(-cap, Math.min(cap, delta));
+          // Guardrail: an improvised stunt/hazard never drops a standing crawler to 0 HP
+          if (clamped < 0 && live.hp > 1 && live.hp + clamped < 1) {
+            clamped = -(live.hp - 1);
+            warnings.push('Capped hazard damage so crawler stays above 0 HP');
+          }
+          if (clamped) pushMech({ type: 'hp', targetId: tid, delta: clamped });
+        } else if (state.encounter?.monsters?.[tid]) {
+          const m = state.encounter.monsters[tid];
+          if (m.down) break;
+          const cap = Math.max(2, Math.ceil((m.maxHp || 4) * 0.75));
+          const clamped = Math.max(-cap, Math.min(cap, delta));
+          if (clamped) pushMech({ type: 'hp', targetId: tid, delta: clamped });
+        } else warnings.push(`Skipped unknown hp target ${tid}`);
+        break;
+      }
+      case 'favor': {
+        const tcid = (ef.crawlerId && state.crawlers?.[ef.crawlerId] ? ef.crawlerId : cid);
+        const delta = Math.max(-1, Math.min(1, Math.round(Number(ef.delta) || 0)));
+        if (tcid && delta) pushMech({ type: 'favor', crawlerId: tcid, delta });
+        break;
+      }
+      case 'give-item': {
+        const tcid = (ef.crawlerId && state.crawlers?.[ef.crawlerId] ? ef.crawlerId : cid);
+        const item = ef.itemId && idx.items.get(ef.itemId);
+        if (!tcid || !item) { warnings.push(`Skipped unknown item ${ef.itemId}`); break; }
+        if (BLOCKED_RARITIES.has(String(item.rarity || '').toLowerCase())) {
+          warnings.push(`Blocked high-tier item ${item.id} on Floor ${floor}`);
+          break;
+        }
+        const qty = Math.max(1, Math.min(2, Math.round(Number(ef.qty) || 1)));
+        pushMech({ type: 'give-item', crawlerId: tcid, itemId: item.id, qty });
+        break;
+      }
+      case 'effect-add': {
+        const tid = str(ef.targetId, 40) || (cid ? `c:${cid}` : '');
+        const valid = (tid.startsWith('c:') && !!state.crawlers?.[tid.slice(2)]) || !!state.encounter?.monsters?.[tid];
+        const name = str(ef.name, 50);
+        if (!valid || !name) break;
+        const act = {
+          type: 'effect-add',
+          targetId: tid,
+          name,
+          kind: ef.kind === 'buff' ? 'buff' : 'debuff',
+          text: str(ef.text, 160),
+          rounds: Math.max(1, Math.min(3, Math.round(Number(ef.rounds) || 2))),
+        };
+        if (ef.adv === 'adv' || ef.adv === 'dis') act.adv = ef.adv;
+        pushMech(act);
+        break;
+      }
+      case 'spend-hours': {
+        const hrs = Number(ef.delta);
+        if (!Number.isFinite(hrs) || hrs <= 0) break;
+        const clamped = Math.max(0.25, Math.min(1, Math.round(hrs * 4) / 4));
+        if (state.campaign) pushMech({ type: 'campaign/spend-hours', hours: clamped, reason: title });
+        else pushMech({ type: 'clock', delta: -Math.max(1, Math.round(clamped)) });
+        break;
+      }
+      case 'flag': {
+        const key = str(ef.flag, 50).replace(/[^a-zA-Z0-9._-]/g, '');
+        if (state.campaign && key) pushMech({ type: 'campaign/set-flag', flag: key, value: true });
+        break;
+      }
+      case 'encounter-start': {
+        const scene = state.sceneId ? idx.scenes.get(state.sceneId) : null;
+        const encDef = scene?.encounters?.find((e) => e.id === ef.encounterId);
+        if (!state.encounter && encDef) {
+          pushMech({
+            type: 'encounter-start',
+            sceneId: scene.id,
+            encounterId: encDef.id,
+            surprise: ef.surprise === 'crawlers' || ef.surprise === 'mobs' ? ef.surprise : undefined,
+          });
+        } else warnings.push(`Skipped encounter ${ef.encounterId}`);
+        break;
+      }
+      case 'crossroads-open': {
+        if (state.campaign && !state.campaign.crossroads && (idx.campaign?.crossroads || []).some((x) => x.id === ef.crossroadsId)) {
+          pushMech({ type: 'campaign/crossroads-open', id: ef.crossroadsId });
+        } else warnings.push(`Skipped crossroads ${ef.crossroadsId}`);
+        break;
+      }
+      case 'set-scene': {
+        if (ef.sceneId && idx.scenes.has(ef.sceneId) && ef.sceneId !== state.sceneId) {
+          pushMech({ type: 'set-scene', sceneId: ef.sceneId });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  if (target.kind === 'prompt' && target.queueId) {
+    actions.push({ type: 'finish-queue', queueId: target.queueId, note: `AI GM: ${title}` });
+  }
+
+  return {
+    ok: true,
+    decision: 'resolve',
+    title,
+    narration,
+    speaker,
+    npcId,
+    gmNote,
+    summary: narration ? `${title}: ${narration.slice(0, 90)}` : title,
+    actions,
+    warnings,
+  };
+}
+
+/** Pick the Gemini TTS voice & character style for an improvised AI GM line. */
+export function aiVoiceFor(pack, { speaker = 'system', npcId = null } = {}) {
+  const cast = castFor(pack);
+  if (speaker === 'npc' && npcId && cast.npcs?.[npcId]) return cast.npcs[npcId];
+  if (speaker === 'narrator' && cast.narrator) return cast.narrator;
+  return cast.system;
+}
+
+/** Extract the final text string from a Gemini Interactions REST response. */
+export function parseInteractionsText(j) {
+  if (!j || typeof j !== 'object') return '';
+  const steps = Array.isArray(j.steps) ? j.steps : [];
+  const texts = steps
+    .filter((s) => s?.type === 'model_output')
+    .flatMap((s) => s.content || [])
+    .filter((c) => c?.type === 'text' && typeof c.text === 'string')
+    .map((c) => c.text);
+  if (texts.length) return texts.join('\n').trim();
+  const outputs = Array.isArray(j.outputs) ? j.outputs : [];
+  const legacy = outputs.filter((o) => typeof o?.text === 'string').map((o) => o.text);
+  return legacy.join('\n').trim();
+}
+
+/** Extract base64 WAV audio bytes from a Gemini Interactions TTS REST response. */
+export function parseInteractionsAudio(j) {
+  if (!j || typeof j !== 'object') return null;
+  const steps = Array.isArray(j.steps) ? j.steps : [];
+  const audio = steps
+    .filter((s) => s?.type === 'model_output')
+    .flatMap((s) => s.content || [])
+    .filter((c) => c?.type === 'audio' && typeof c.data === 'string')
+    .pop();
+  if (!audio?.data) return null;
+  const bin = atob(audio.data);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  if (bytes.length < 44 || bytes[0] !== 0x52 || bytes[1] !== 0x49 || bytes[2] !== 0x46 || bytes[3] !== 0x46) return null;
+  return bytes;
+}
+
+function parseJsonLoose(text) {
+  const s = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  return JSON.parse(s);
+}
+
+/** Call Gemini Interactions API for a structured JSON GM ruling (with automatic fallback to 3.8-flash). */
+export async function callGeminiAiGm({ apiKey, model = AI_GM_DEFAULTS.model, systemInstruction, userPrompt, schema, fetchImpl = fetch, timeoutMs = 25000 }) {
+  const key = String(apiKey || '').trim();
+  if (!key) return { ok: false, error: 'Missing Gemini API key (paste it in Setup).' };
+  const tries = model === 'gemini-3.8-flash' ? [model] : [model, 'gemini-3.8-flash'];
+  let lastErr = 'No response';
+  for (const m of tries) {
+    try {
+      const res = await fetchImpl(INTERACTIONS_URL, {
+        method: 'POST',
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined,
+        headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: m,
+          system_instruction: systemInstruction,
+          input: userPrompt,
+          response_format: { type: 'text', mime_type: 'application/json', schema },
+        }),
+      });
+      const body = await res.text();
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try { msg = JSON.parse(body)?.error?.message || msg; } catch { /* plain text */ }
+        lastErr = `${m}: ${msg}`;
+        if ((res.status === 429 || res.status === 503) && m !== tries.at(-1)) continue;
+        return { ok: false, error: lastErr, status: res.status };
+      }
+      const parsed = parseJsonLoose(parseInteractionsText(JSON.parse(body)));
+      return { ok: true, data: parsed, model: m, fallback: m !== model };
+    } catch (e) {
+      lastErr = `${m}: ${e?.message || String(e)}`;
+    }
+  }
+  return { ok: false, error: lastErr };
+}
+
+/** Synthesize a single improvised GM/NPC line into a WAV Uint8Array using Gemini Live TTS. */
+export async function callGeminiLiveTts({ apiKey, text, voice = 'laomedeia', style = '', pronunciations = null, fetchImpl = fetch, timeoutMs = 25000 }) {
+  const key = String(apiKey || '').trim();
+  const clean = String(text || '').trim();
+  if (!key || !clean) return { ok: false, error: 'Missing key or text' };
+  const spoken = applyPronunciations(clean, pronunciations);
+  const hint = pronunciationStyleHint(clean, pronunciations);
+  const fullStyle = [style, hint].filter(Boolean).join(' ').trim();
+  let lastErr = 'TTS failed';
+  for (const m of AI_TTS_MODELS) {
+    try {
+      const res = await fetchImpl(INTERACTIONS_URL, {
+        method: 'POST',
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined,
+        headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: m,
+          input: [{ type: 'user_input', content: [{ type: 'text', text: spoken, annotations: fullStyle ? [{ type: 'speech_metadata', style: fullStyle }] : undefined }] }],
+          response_format: { type: 'audio' },
+          generation_config: { speech_config: [{ voice }] },
+        }),
+      });
+      const body = await res.text();
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try { msg = JSON.parse(body)?.error?.message || msg; } catch { /* plain */ }
+        lastErr = `${m}: ${msg}`;
+        if ((res.status === 429 || res.status === 503) && m !== AI_TTS_MODELS.at(-1)) continue;
+        return { ok: false, error: lastErr };
+      }
+      const bytes = parseInteractionsAudio(JSON.parse(body));
+      if (bytes) return { ok: true, bytes, model: m };
+      lastErr = `${m}: no WAV audio returned`;
+    } catch (e) {
+      lastErr = `${m}: ${e?.message || String(e)}`;
+    }
+  }
+  return { ok: false, error: lastErr };
+}
+
+/** Lightweight key & tier verification for the Setup tab's "Test key" button. */
+export async function testGeminiKey({ apiKey, model = AI_GM_DEFAULTS.model, fetchImpl = fetch }) {
+  const r = await callGeminiAiGm({
+    apiKey,
+    model,
+    systemInstruction: 'Return JSON only.',
+    userPrompt: 'Say a 5-word welcome to Floor One.',
+    schema: { type: 'object', properties: { reply: { type: 'string' } }, required: ['reply'] },
+    fetchImpl,
+    timeoutMs: 15000,
+  });
+  if (!r.ok) return { ok: false, error: r.error };
+  return { ok: true, model: r.model, fallback: r.fallback, reply: String(r.data?.reply || 'Ready!') };
+}

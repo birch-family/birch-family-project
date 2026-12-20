@@ -2,6 +2,7 @@
 // lobby the TV follows the game.
 //
 //   lobby  the join code (until the GM or autopilot moves on from the lobby)
+//   session a campaign's start (sessiontv.js): making crawlers, the reveal, the opening
 //   fight  a fight is on: the battle map, big, with the round and the attacks beside it
 //   story  a story card, the narrator or someone talking: the scene's art, the party standing in
 //          front of it, the words over it; the battle map shrinks to a minimap at the side
@@ -15,7 +16,7 @@
 /**
  * @param {object} view publicView()
  * @param {{ narrating?: boolean }} [opts] narrating: the narrator's words are on the TV now
- * @returns {{ mode: 'lobby'|'fight'|'story'|'map', art: string, minimap: boolean, cast: string[], focus: string[] }}
+ * @returns {{ mode: 'lobby'|'session'|'fight'|'story'|'map', art: string, minimap: boolean, cast: string[], focus: string[] }}
  *   art: the picture behind the story (scene art, else the adventure's cover); minimap: show the
  *   battle map small beside it; cast: crawler ids standing on the story stage; focus: the ones
  *   the moment is about (rolling, answering), who step forward.
@@ -29,14 +30,24 @@ export function tvStage(view, { narrating = false } = {}) {
   const rolling = new Set((view?.rolls || []).map((r) => r.crawlerId));
   const named = new Set(view?.prompt?.rolling || []);
   const focus = present.filter((c) => rolling.has(c.id) || named.has(c.name)).map((c) => c.id);
-  const out = (mode) => ({ mode, art, minimap: board && mode === 'story', cast: mode === 'story' ? cast : [], focus: mode === 'story' ? focus : [] });
+  const talking = view.table?.mode === 'npc' && !!view.table?.npc;
+  const out = (mode) => ({
+    mode,
+    art,
+    minimap: board && mode === 'story',
+    cast: mode === 'story' ? cast : [],
+    focus: mode === 'story' ? focus : [],
+    npc: mode === 'story' && talking && !view.encounter && !view.campaign?.crossroads ? view.table.npc : null,
+  });
 
+  // a campaign's Session Zero (campaign/session.js) has a stage of its own, over the cover, then the stairs
+  const cp = view?.campaign;
+  if (cp && cp.phase !== 'play') return { mode: 'session', art: (['stairs', 'door'].includes(cp.phase) && cp.stairs?.image) || view.cover || art, minimap: false, cast: [], focus: [], npc: null };
   if (!view || view.tv?.mode === 'lobby') return out('lobby');
   if (view.encounter) return out(board ? 'fight' : 'story');
   // a chase is the board: everyone running the route, with its cards on top
   if ((view.chase || view.staging) && onMap) return out('map');
-  const talking = view.table?.mode === 'npc' && !!view.table?.npc && !!view.table?.line;
-  if (view.prompt || narrating || talking || view.rest?.vote || view.rest?.resting) return out('story');
+  if (view.prompt || narrating || talking || view.rest?.vote || view.rest?.resting || view.campaign?.crossroads) return out('story');
   return out(onMap ? 'map' : 'story');
 }
 

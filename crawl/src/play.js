@@ -16,7 +16,7 @@ import { REPO_VERSION, applyVersionPills } from '../../shared/version.js';
 
 applyVersionPills();
 import { createBoardView, CRAWLER_COLORS } from './boardview.js';
-import { showMs, showsInFight, paceSpeed } from './showtime.js';
+import { showMs, showsInFight, paceSpeed, downSound } from './showtime.js';
 import { attackRange, rangeText, howToReach } from './range.js';
 import { distance, center } from './board.js';
 import { startLog, logBug } from './log.js';
@@ -26,6 +26,9 @@ import { myStatus, toneOf, stillToAct, names, visiblePois, searchable, roamText 
 import { attackLook, skillIcon, STAT_ICON } from './icons.js';
 import { healHint } from './advice.js';
 import { mergeHeard } from './transcript.js';
+import { createSessionPhone } from './sessionphone.js';
+import { detectSheetMode } from './sheet-core.js';
+import { renderPaperSheet } from './sheet.js';
 
 startLog('play');
 keepAwake(); // the screen stays on while the game is open (awake.js)
@@ -41,6 +44,19 @@ let view = null;
 let online = false;
 let tab = 'play'; // 'play' | 'you' | 'feed'
 let youPage = 'sheet'; // the You screen's page: 'sheet' | 'gear' | 'journal'
+const VIEW_KEY = 'crawl-play-view';
+let sheetMode = detectSheetMode({
+  search: location.search,
+  stored: (() => { try { return localStorage.getItem(VIEW_KEY) || ''; } catch { return ''; } })(),
+  width: window.innerWidth,
+});
+let sheetPage = 'combat'; // 'combat' | 'hotlist' | 'skills' | 'inventory' | 'dossier' | 'abilities'
+let drawerTab = 'play'; // 'play' | 'feed' inside desktop live drawer
+function setSheetMode(next) {
+  sheetMode = next === 'sheet' ? 'sheet' : 'phone';
+  try { localStorage.setItem(VIEW_KEY, sheetMode); } catch { /* private mode */ }
+  renderAll();
+}
 let builder = { kind: null, attack: null, itemId: null, targetId: null, text: '', roll: '' };
 const restUi = { open: false };
 let giveItem = null; // the Gear item being handed to someone
@@ -101,6 +117,8 @@ const screenOf = (t) => (YOU_PAGES.includes(t) ? 'you' : t === 'turn' || t === '
 
 const send = (action) => net.send({ type: 'intent', by: me, action }).catch((e) => { toast(`Not sent: ${e.message}`); throw e; });
 const mine = () => view?.crawlers.find((c) => c.claimedBy === me) || null;
+// a campaign's Session Zero: join, make a crawler, the opening (sessionphone.js)
+const session = createSessionPhone({ send, me, toast: (t) => toast(t), rerender: () => render(), unlock: () => unlock() });
 
 // ------------------------------------------------------------------ effects aimed at me
 /** "Rolled 9: armor soaked 3", when less got through than was rolled. */
@@ -137,7 +155,7 @@ function onFx(f) {
   else if (f.kind === 'damage' && f.attacker === c.name && f.targetId !== meT) {
     const kill = myKills.delete(f.targetId);
     pop(kill ? '☠️ Down!' : `${attackLook(f.attack || {}).icon} Hit!`, `${f.name} −${f.amount}`, kill ? `Your hit took it out of the fight.${soaked(f) ? ` ${soaked(f)}` : ''}` : soaked(f) || 'Nice.');
-    play('hit'); buzz(kill ? [60, 40, 60, 40, 120] : [40, 30, 40]);
+    play(kill ? downSound({ monster: true, name: f.name }) : 'hit'); buzz(kill ? [60, 40, 60, 40, 120] : [40, 30, 40]);
   }
   else if (f.kind === 'down' && f.monster && f.byId === meT) { myKills.add(f.targetId); }
   else if (f.kind === 'miss' && f.attacker === c.name) { pop('💨 Missed', `${f.target} got out of the way.`, ''); play('miss'); }
@@ -201,14 +219,37 @@ function renderAll() {
   $('dot').classList.toggle('online', online);
   const c = mine();
   renderTop(c);
-  tabsEl.hidden = !c;
-  if (c) renderTabs(c);
+  const desktopSheet = !!(c && sheetMode === 'sheet');
+  document.body.classList.toggle('mode-sheet', desktopSheet);
+  tabsEl.hidden = !c || desktopSheet;
+  if (c && !desktopSheet) renderTabs(c);
   renderRollSheet(c);
   renderNow(c);
   const a = document.activeElement;
   if (a && mainEl.contains(a) && a.matches('textarea, input, select')) { pendingMain = true; return; }
   if (!view) { fill(mainEl, h('div', { class: 'empty' }, h('p', null, online ? 'Waiting for the Game Master to open the console…' : 'Connecting…'), btn('↻ Try again', () => location.reload()))); return; }
-  if (!c) { fill(mainEl, pickScreen()); return; }
+  const zero = session.screen(view, c, sheetTab);
+  if (zero) {
+    document.body.classList.remove('mode-sheet');
+    tabsEl.hidden = true;
+    nowEl.hidden = true;
+    lastNow = '';
+    mainEl.dataset.screen = 'session';
+    fill(mainEl, zero);
+    return;
+  }
+  if (!c) { document.body.classList.remove('mode-sheet'); fill(mainEl, pickScreen()); return; }
+  if (desktopSheet) {
+    mainEl.dataset.screen = 'sheet';
+    mainEl.dataset.busy = '';
+    fill(mainEl, desktopSheetScreen(c));
+    if (scrollNext) {
+      const el = mainEl.querySelector(scrollNext);
+      scrollNext = null;
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    return;
+  }
   const screens = { play: playTab, you: youTab, feed: feedTab };
   mainEl.dataset.screen = tab;
   mainEl.dataset.busy = '';
@@ -263,14 +304,24 @@ function renderTop(c) {
     fill(
       topEl,
       h('span', { class: `status-dot${online ? ' online' : ''}`, id: 'dot' }),
-      h('div', { class: 'who' }, h('b', null, view?.packTitle || 'Crawl Night'), h('span', { class: 'muted small' }, online ? 'Pick your crawler' : 'Connecting…')),
+      h('div', { class: 'who' }, h('b', null, view?.packTitle || 'Crawl Night'), h('span', { class: 'muted small' }, online ? session.topNote(view) || 'Pick your crawler' : 'Connecting…')),
       h('span', { class: 'pill version-pill', 'data-repo-version': '', title: 'Birch Family Hub build version' }, REPO_VERSION),
     );
     return;
   }
+  const locked = !!view.campaign?.hudLocked;
+  const pct = c.maxHp ? c.hp / c.maxHp : 1;
+  const feel = c.down ? '☠️ Down' : pct > 0.75 ? '🟢 Feeling solid' : pct > 0.45 ? '🟡 Bruised & bleeding' : '🔴 Badly hurt';
   fill(topEl,
     portrait(view.assetBase, c.portrait, c.name),
-    h('div', { class: 'who' }, h('b', null, c.name), h('div', { class: 'row' }, healthBar({ hp: c.hp, max: c.maxHp, label: 'Your health' }), manaPips(c.mana, c.maxMana), view.encounter ? actionPips(c.actions) : null)),
+    h('div', { class: 'who' }, h('b', null, c.name), h('div', { class: 'row' },
+      locked ? h('span', { class: 'pill', title: 'Reach a Tutorial Guild to unlock exact numbers' }, feel) : healthBar({ hp: c.hp, max: c.maxHp, label: 'Your health' }),
+      locked ? null : manaPips(c.mana, c.maxMana),
+      view.encounter ? actionPips(c.actions) : null)),
+    btn(sheetMode === 'sheet' ? '📱 Compact' : '📄 Paper Sheet', () => setSheetMode(sheetMode === 'sheet' ? 'phone' : 'sheet'), {
+      class: 'ghost small view-switch-btn',
+      title: sheetMode === 'sheet' ? 'Switch to compact mobile HUD' : 'Switch to full 6-page official Paper Character Sheet',
+    }),
     btn('❓', () => tour.start(), { class: 'tour-btn', 'aria-label': 'Phone tour: how to play', title: 'How to play' }),
     h('span', { class: `status-dot${online ? ' online' : ''}`, id: 'dot', title: online ? 'Connected' : 'Reconnecting' }),
     nowEl, // the "what's happening" line rides along under the header
@@ -399,6 +450,71 @@ function playTab(c) {
   ];
 }
 
+/** Wide-screen Desktop mode: official 6-page clickable Paper Sheet beside the Live Table Drawer. */
+function desktopSheetScreen(c) {
+  const incoming = myAttacks(c).filter(canReact);
+  const rerollable = view.openRolls.find((r) => r.crawlerId === c.id && r.canFavor && c.favor > 0) || null;
+  const foes = view.encounter ? view.encounter.monsters.filter((m) => !m.down) : [];
+  const callbacks = {
+    onPage: (id) => { sheetPage = id; renderAll(); },
+    onRerender: () => renderAll(),
+    onAttack: (atkIndex) => {
+      drawerTab = 'play';
+      if (!foes.length) { toast('No active enemies to attack right now.'); return; }
+      builder = { ...builder, kind: 'attack', attack: atkIndex, targetId: foes.length === 1 ? foes[0].id : null };
+      scrollNext = foes.length === 1 ? '.send-btn' : '.opt-list.targets';
+      renderAll();
+    },
+    onUseItem: (itemId, targetId) => {
+      unlock();
+      send({ type: 'submit', crawlerId: c.id, action: { kind: 'item', itemId, targetId } })
+        .then(() => { play('ping'); toast('Sent item use to the table.'); }, () => {});
+    },
+    onEquip: (itemId, equipped) => {
+      send({ type: 'equip', crawlerId: c.id, itemId, equipped }).catch(() => {});
+    },
+    onGive: (itemId) => {
+      const allies = view.crawlers.filter((x) => !x.absent && x.id !== c.id);
+      if (!allies.length) { toast('No other crawlers here to give it to.'); return; }
+      const pick = allies.length === 1 ? allies[0] : allies.find((a) => a.name.toLowerCase() === String(prompt(`Give to who? (${allies.map((a) => a.name).join(', ')})`) || '').trim().toLowerCase());
+      if (pick) send({ type: 'give', crawlerId: c.id, toId: pick.id, itemId, qty: 1 }).then(() => toast(`Gave item to ${pick.name}.`), () => {});
+    },
+    onOpenLoot: (pendingId) => {
+      unlock();
+      send({ type: 'open-loot', crawlerId: c.id, pendingId }).catch(() => {});
+    },
+    onEvade: (inc) => {
+      if (!inc) return;
+      unlock();
+      send({ type: 'evade', incomingId: inc.id }).catch(() => {});
+    },
+    onReroll: (r) => {
+      if (r && confirm('Spend 1 AI Favor to reroll this d20?')) send({ type: 'reroll', rollId: r.id }).catch(() => {});
+    },
+    onSkillRoll: (k) => {
+      drawerTab = 'play';
+      builder = { ...builder, kind: 'other', roll: `skill:${k.name}`, text: builder.text || `Using ${k.name}: ` };
+      scrollNext = '.roll-pick';
+      renderAll();
+    },
+    onStatRoll: (statKey, note = '') => {
+      drawerTab = 'play';
+      builder = { ...builder, kind: 'other', roll: `stat:${statKey}`, text: note ? `${note}: ` : builder.text };
+      scrollNext = '.roll-pick';
+      renderAll();
+    },
+  };
+
+  const sheetEl = renderPaperSheet({ view, crawler: c, page: sheetPage, incoming, rerollable, callbacks });
+  const drawer = h('aside', { class: 'sheet-drawer', 'aria-label': 'Live table controls' },
+    h('div', { class: 'sheet-drawer-tabs' },
+      btn('🎮 Table & Dice', () => { drawerTab = 'play'; renderAll(); }, { class: drawerTab === 'play' ? 'primary small' : 'ghost small', 'aria-pressed': String(drawerTab === 'play') }),
+      btn(`💬 Chat${heard.length ? ` (${heard.length})` : ''}`, () => { drawerTab = 'feed'; chatOpened = true; renderAll(); }, { class: drawerTab === 'feed' ? 'primary small' : 'ghost small', 'aria-pressed': String(drawerTab === 'feed') })),
+    drawerTab === 'play' ? playTab(c) : feedTab(c));
+
+  return h('div', { class: 'play-desktop-grid' }, sheetEl, drawer);
+}
+
 /** Something has to be read or answered before the map matters again: the panel comes up over it. */
 function waitsOnMe(c) {
   const p = view.prompt;
@@ -470,7 +586,9 @@ function needsMe(c) {
   const enc = view.encounter;
   const p = view.prompt;
   const v = view.rest?.vote;
-  return (!!p && ((p.question && !p.answer) || (p.canContinue && !(p.readyIds || []).includes(c.id)) || (p.picking && !(p.stations || []).some((x) => x.crew.some((m) => m.id === c.id)))))
+  const cr = view.campaign?.crossroads;
+  return (!!cr && !cr.votes?.[c.id])
+    || (!!p && ((p.question && !p.answer) || (p.canContinue && !(p.readyIds || []).includes(c.id)) || (p.picking && !(p.stations || []).some((x) => x.crew.some((m) => m.id === c.id)))))
     || (v?.status === 'voting' && v.votes.some((x) => x.id === c.id && !x.yes))
     || (view.takeovers || []).some((t) => t.crawlerId === c.id)
     || myAttacks(c).some(canReact)
@@ -488,10 +606,42 @@ const PHASE_TEXT = {
   cleanup: ['Clean up', 'End of the round.'],
 };
 
+function crossroadsCard(c) {
+  const cr = view.campaign?.crossroads;
+  if (!cr) return null;
+  const myVote = cr.votes?.[c.id] || null;
+  return h('div', { class: 'card attn cr-card' },
+    h('div', { class: 'muted small' }, `🧭 Crossroads${cr.kind ? ` · ${cr.kind}` : ''}`),
+    h('h3', { class: 'display', style: { margin: '2px 0 4px' } }, cr.question),
+    cr.text ? h('p', { class: 'prompt-text' }, cr.text) : null,
+    h('div', { class: 'sz-options' }, cr.options.map((o) => btn([
+      h('span', null,
+        h('b', null, o.label),
+        o.costText ? h('span', { class: 'pill cr-cost' }, `⏱ ${o.costText}`) : null,
+        o.hint ? h('div', { class: 'muted small' }, o.hint) : null),
+      h('span', { class: 'pill' }, `${cr.counts[o.id] || 0}`),
+    ], () => { unlock(); send({ type: 'campaign/vote', option: o.id }).catch(() => {}); },
+    { class: `sz-option cr-opt${myVote === o.id ? ' on' : ''}`, 'aria-pressed': String(myVote === o.id) }))),
+    h('p', { class: 'muted small', style: { marginTop: '6px' } },
+      myVote ? (cr.missing.length ? `Your vote is in · waiting on ${cr.missing.length} more (tap another choice to switch).` : cr.tie ? 'Vote is tied — waiting on the GM to decide.' : 'Settling…')
+        : 'Discuss with the party, then tap your choice.'));
+}
+
 /** The panel under the map: whatever is on you right now, most urgent first, then your actions. */
 function onYou(c) {
   const enc = view.encounter;
   const out = [];
+  if (view.campaign?.hudLocked) {
+    out.push(h('div', { class: 'card hud-lock-note' },
+      h('b', null, '🔒 Crawler Interface offline'),
+      h('div', { class: 'muted small' }, 'Find a Tutorial Guild to unlock exact Health numbers, Mana, Heal & loot boxes.')));
+  }
+  if (view.aiGm?.busy) {
+    out.push(h('div', { class: 'card ai-thinking-phone', role: 'status' },
+      h('b', null, '🤖 AI Game Master is deciding…'),
+      h('div', { class: 'muted small' }, view.aiGm.note || 'Weighing what happens next…')));
+  }
+  if (view.campaign?.crossroads) out.push(crossroadsCard(c));
   out.push(...groupCards(c));
   out.push(...incomingCards(c));
   if (view.prompt) out.push(promptCard(c));
@@ -591,7 +741,7 @@ function onYou(c) {
   out.push(h('div', { class: 'big-choice' },
     btn([h('span', { 'aria-hidden': 'true' }, '⚔️'), 'Attack'], () => { builder = { ...builder, kind: 'attack', attack: null, targetId: null }; scrollNext = '.opt-list'; render(); }, { class: builder.kind === 'attack' ? 'on' : '', disabled: !foes.length || !c.attacks.length || !attackPhase, title: !foes.length ? 'Nothing to attack right now' : attackPhase ? '' : 'Attacks happen on your move' }),
     btn([h('span', { 'aria-hidden': 'true' }, '🧪'), 'Use item'], () => { builder = { ...builder, kind: 'item', itemId: null, targetId: null }; scrollNext = '.opt-list'; render(); }, { class: builder.kind === 'item' ? 'on' : '', disabled: !c.inventory.length }),
-    btn([h('span', { 'aria-hidden': 'true' }, '💬'), 'Other'], () => { builder = { ...builder, kind: 'other' }; render(); }, { class: builder.kind === 'other' ? 'on' : '' }),
+    btn([h('span', { 'aria-hidden': 'true' }, '💬'), view.aiGm?.on ? 'Try / Say' : 'Other'], () => { builder = { ...builder, kind: 'other' }; render(); }, { class: builder.kind === 'other' ? 'on' : '' }),
   ));
   if ((!foes.length || !attackPhase) && builder.kind === 'attack') builder.kind = null;
 
@@ -615,13 +765,19 @@ function onYou(c) {
   } else if (builder.kind === 'other') {
     // Send wakes up as soon as there's something to send (typing doesn't re-render the tab)
     let sendOther = null;
-    const ta = h('textarea', { placeholder: 'I sneak behind the counter and grab the cash register…', 'aria-label': 'What you do', maxlength: '280', oninput: (e) => { builder.text = e.target.value; if (sendOther) sendOther.disabled = !builder.text.trim(); } }, builder.text);
+    const aiOn = !!view.aiGm?.on;
+    const ta = h('textarea', {
+      placeholder: aiOn ? 'Try anything, talk to an NPC, or use your keyboard mic…' : 'I sneak behind the counter and grab the cash register…',
+      'aria-label': 'What you do',
+      maxlength: '280',
+      oninput: (e) => { builder.text = e.target.value; if (sendOther) sendOther.disabled = !builder.text.trim(); },
+    }, builder.text);
     // what they'd roll for it (optional): one of their skills, or a plain stat
-    const choices = [['', 'Not sure / no roll needed'], ...c.skills.filter((k) => k.check !== null).map((k) => [`skill:${k.name}`, `${skillIcon(k)} ${k.name} (d20${modText(k.check)})`]), ...c.stats.map((st) => [`stat:${st.key}`, `${STAT_ICON[st.key] || ''} ${STAT_NAMES[st.key]} (d20${modText(st.mod ?? 0)})`])];
+    const choices = [['', aiOn ? 'Let the AI GM decide' : 'Not sure / no roll needed'], ...c.skills.filter((k) => k.check !== null).map((k) => [`skill:${k.name}`, `${skillIcon(k)} ${k.name} (d20${modText(k.check)})`]), ...c.stats.map((st) => [`stat:${st.key}`, `${STAT_ICON[st.key] || ''} ${STAT_NAMES[st.key]} (d20${modText(st.mod ?? 0)})`])];
     const sel = h('select', { 'aria-label': 'What you would roll for it', onchange: (e) => { builder.roll = e.target.value; } }, choices.map(([v, l]) => h('option', { value: v, selected: builder.roll === v }, l)));
     out.push(ta, h('label', { class: 'roll-pick' }, h('span', { class: 'small' }, '🎲 What would you roll for it? (optional)'), sel),
       (sendOther = sendBtn(!!builder.text?.trim(), () => ({ kind: 'other', text: ta.value, roll: rollChoice(builder.roll) }))),
-      builder.text?.trim() ? null : h('p', { class: 'muted small', style: { textAlign: 'center' } }, 'Type what you do, then send it.'));
+      builder.text?.trim() ? null : h('p', { class: 'muted small', style: { textAlign: 'center' } }, aiOn ? '🤖 AI GM is live — improvise anything and it will judge rolls & consequences.' : 'Type what you do, then send it.'));
   }
   // with no time limit the round waits for everyone: say when you're done
   if (enc && attackPhase && c.actions > 0) out.push(btn(`✓ I’m done this round (skip ${c.actions} action${c.actions === 1 ? '' : 's'})`, () => { builder = { ...builder, kind: null }; send({ type: 'pass', crawlerId: c.id }).catch(() => {}); }, { class: 'ghost pass-btn' }));
@@ -828,7 +984,15 @@ function youTab(c) {
 /** Your journal: what you found (yours alone until you tell the party), and your achievements. */
 function journalTab(c) {
   const finds = (view.finds || []).filter((f) => f.crawlerId === c.id && f.status === 'done' && f.ok).reverse();
+  const cp = view.campaign;
+  const quests = cp?.quests || [];
   return [
+    quests.length ? h('div', { class: 'card' },
+      h('h3', { class: 'display' }, `📋 First-Floor Quests (${quests.filter((q) => q.done).length}/${quests.length})`),
+      cp.guide ? h('p', { class: 'small' }, `🎓 Game Guide: `, h('b', null, cp.guide.name)) : null,
+      h('ul', { class: 'quest-list' }, quests.map((q) => h('li', { class: q.done ? 'done' : '' },
+        h('b', null, `${q.done ? '✓' : '○'} ${q.title}`),
+        q.hint ? h('div', { class: 'muted small' }, q.hint) : null)))) : null,
     h('div', { class: 'card' }, h('h3', { class: 'display' }, `🔍 What you found (${finds.length})`),
       finds.length ? finds.map((f) => findCard(f, true)) : h('p', { class: 'muted' }, 'Nothing yet. On the map, 🔍 marks something worth a look: walk next to it and search it. What you find shows only on your phone.')),
     h('div', { class: 'card ach-card' }, h('h3', { class: 'display' }, `🏆 Your achievements (${c.achievements.length})`),

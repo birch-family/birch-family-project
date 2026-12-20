@@ -9,6 +9,9 @@ import { gridOf, inBounds, isOpen } from './board.js';
 import { BODIES, EXTRAS } from './look.js';
 
 export const PACK_FORMAT = 'crawl-pack/1';
+/** A campaign pack (src/campaign/): crawlers are made at the table, so its own list starts empty. */
+export const CAMPAIGN_FORMAT = 'crawl-pack/2';
+export const isCampaignPack = (pack) => pack?.format === CAMPAIGN_FORMAT && pack?.kind === 'campaign';
 export const STAT_KEYS = ['str', 'int', 'con', 'dex', 'cha'];
 export const STAT_NAMES = { str: 'Strength', int: 'Intelligence', con: 'Constitution', dex: 'Dexterity', cha: 'Charisma' };
 
@@ -89,6 +92,7 @@ export function indexPack(pack) {
   idx.effects = new Map([...DEFAULT_EFFECTS.map((e) => [e.id, e]), ...idx.effects]);
   idx.tiers = { ...DEFAULT_TIERS, ...(pack.tiers || {}) };
   idx.veteran = pack.veteran && typeof pack.veteran === 'object' ? pack.veteran : {};
+  idx.campaign = pack.campaign && typeof pack.campaign === 'object' ? pack.campaign : null;
   return idx;
 }
 
@@ -100,6 +104,7 @@ export function validatePack(pack) {
   const errors = [];
   const warnings = [];
   if (!pack || typeof pack !== 'object') return { ok: false, errors: ['pack is not a JSON object'], warnings };
+  if (isCampaignPack(pack)) return validateCampaignPack(pack);
   if (pack.format !== PACK_FORMAT) errors.push(`format must be "${PACK_FORMAT}" (got ${JSON.stringify(pack.format)})`);
   if (!pack.id) errors.push('pack needs an id');
   if (!pack.title) errors.push('pack needs a title');
@@ -554,3 +559,78 @@ export function validatePack(pack) {
   if (unsure) warnings.push(`${unsure.length} spot(s) marked [?] still need checking against the book`);
   return { ok: errors.length === 0, errors, warnings };
 }
+
+/**
+ * A campaign pack: everything a classic pack checks, with its ready-made crawlers (campaign.pregens)
+ * standing in for the crawler list, plus the campaign's own parts (builder tables, the opening).
+ */
+function validateCampaignPack(pack) {
+  const c = pack.campaign;
+  if (!c || typeof c !== 'object') return { ok: false, errors: ['a campaign pack needs a "campaign" section'], warnings: [] };
+  if (pack.crawlers?.length) return { ok: false, errors: ['a campaign pack’s crawlers are made at the table: leave "crawlers" empty and put ready-made ones in campaign.pregens'], warnings: [] };
+  const pregens = c.pregens || [];
+  const base = validatePack({ ...pack, format: PACK_FORMAT, kind: undefined, crawlers: pregens.length ? pregens : [STAND_IN] });
+  const errors = base.errors.map((e) => e.replace(/^crawlers/, 'campaign.pregens'));
+  const warnings = [...base.warnings];
+  if (!base.ok && errors.length) return { ok: false, errors, warnings };
+  const idx = indexPack(pack);
+  const t = c.builder?.tables;
+  if (!t || typeof t !== 'object') errors.push('campaign.builder.tables is missing');
+  else {
+    for (const kind of ['human']) if (!t.backgrounds?.[kind]?.length) errors.push(`campaign.builder.tables.backgrounds.${kind} needs at least one stage`);
+    for (const [kind, stages] of Object.entries(t.backgrounds || {})) {
+      for (const st of stages || []) {
+        const w = `background ${kind}/${st.id}`;
+        if (!st.id || !st.options?.length) { errors.push(`${w}: needs an id and options`); continue; }
+        if (!Number.isInteger(st.rank)) errors.push(`${w}: rank must be a whole number`);
+        for (const o of st.options) if (!o.id || !o.name || !(o.skills?.length >= (st.pick ?? 2))) errors.push(`${w}: option "${o.id || o.name}" needs an id, a name and at least ${st.pick ?? 2} skills`);
+      }
+    }
+    for (const list of ['weapons', 'styles', 'spells']) {
+      for (const w of t[list] || []) {
+        if (!w.id || !w.name || !w.skill) errors.push(`${list} "${w.id || w.name}": needs an id, a name and a skill`);
+        if (w.die) { try { parseDice(w.die); } catch (e) { errors.push(`${list} "${w.id}": ${e.message}`); } }
+        for (const it of w.items || []) if (!idx.items.has(it.itemId)) errors.push(`${list} "${w.id}": unknown item "${it.itemId}"`);
+        for (const b of w.loot || []) if (!idx.lootBoxes.has(b)) errors.push(`${list} "${w.id}": unknown loot box "${b}"`);
+      }
+    }
+    for (const g of t.grants || []) if (g.itemId && !idx.items.has(g.itemId)) errors.push(`grants: unknown item "${g.itemId}"`);
+    for (const k of t.kits || []) for (const it of k.items || []) if (!idx.items.has(it.itemId)) errors.push(`kit "${k.id}": unknown item "${it.itemId}"`);
+  }
+  const op = c.opening || {};
+  for (const key of ['announceScene', 'stairsScene', 'firstScene']) if (op[key] && !idx.scenes.has(op[key])) errors.push(`campaign.opening.${key}: unknown scene "${op[key]}"`);
+  if (c.guildScene && !idx.scenes.has(c.guildScene)) errors.push(`campaign.guildScene: unknown scene "${c.guildScene}"`);
+  if (op.countdown !== undefined && !(Number(op.countdown) > 0)) errors.push('campaign.opening.countdown is a number of seconds');
+  if (op.door && !(op.door.question && op.door.options?.length >= 2)) errors.push('campaign.opening.door needs a question and at least two options');
+  const crIds = new Set();
+  for (const cr of c.crossroads || []) {
+    if (!cr?.id || !cr.question || !(cr.options?.length >= 2)) { errors.push(`campaign.crossroads "${cr?.id || '?'}": needs id, question and at least two options`); continue; }
+    if (crIds.has(cr.id)) errors.push(`campaign.crossroads: id "${cr.id}" is used twice`);
+    crIds.add(cr.id);
+    for (const o of cr.options) {
+      if (!o?.id || !o.label) errors.push(`crossroads "${cr.id}": every option needs id and label`);
+      for (const eff of o.effects || []) {
+        if (eff?.scene && !idx.scenes.has(eff.scene)) errors.push(`crossroads "${cr.id}" option "${o.id}": unknown scene "${eff.scene}"`);
+        if (eff?.loot && !idx.lootBoxes.has(eff.loot)) errors.push(`crossroads "${cr.id}" option "${o.id}": unknown loot box "${eff.loot}"`);
+        if (eff?.achievement && !idx.achievements.has(eff.achievement)) errors.push(`crossroads "${cr.id}" option "${o.id}": unknown achievement "${eff.achievement}"`);
+        if (eff?.guide && !idx.npcs.has(eff.guide)) errors.push(`crossroads "${cr.id}" option "${o.id}": unknown guide "${eff.guide}"`);
+      }
+    }
+  }
+  for (const s of pack.scenes || []) {
+    for (const b of s.beats || []) {
+      const cid = b.do?.crossroads ?? b.auto?.do?.crossroads;
+      if (cid && !crIds.has(cid)) errors.push(`scene "${s.id}": unknown crossroads "${cid}"`);
+    }
+  }
+  for (const q of c.quests || []) {
+    if (!q?.id || !q.title) errors.push(`campaign.quests: every quest needs id and title`);
+    if (q?.achievement && !idx.achievements.has(q.achievement)) errors.push(`quest "${q.id}": unknown achievement "${q.achievement}"`);
+    if (q?.lootBoxId && !idx.lootBoxes.has(q.lootBoxId)) errors.push(`quest "${q.id}": unknown loot box "${q.lootBoxId}"`);
+  }
+  if (!pregens.length) warnings.push('campaign has no ready-made crawlers: everyone will have to build one');
+  return { ok: errors.length === 0, errors, warnings };
+}
+
+// so a campaign with no ready-made crawlers still gets the rest of its pack checked
+const STAND_IN = { id: '__stand-in', name: 'Stand-in', stats: { str: { enhanced: 3, mod: 2 }, int: { enhanced: 3, mod: 2 }, con: { enhanced: 3, mod: 2 }, dex: { enhanced: 3, mod: 2 }, cha: { enhanced: 3, mod: 2 } }, health: { max: 20, boxes: 10 }, attacks: [], skills: [], inventory: [] };

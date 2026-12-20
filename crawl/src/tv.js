@@ -20,6 +20,8 @@ import { wordRanges, estimateChar } from './narration.js';
 import { roomStatus, toneOf } from './status.js';
 import { tvStage, cardDock } from './tvstage.js';
 import { GFX_CHOICES } from './gfxauto.js';
+import { createSessionTv } from './sessiontv.js';
+import { poseArtFor } from './sheet-core.js';
 
 startLog('tv');
 keepAwake(); // the screen stays on while the game is open (awake.js)
@@ -42,6 +44,7 @@ const startEl = $('start');
 const boardEl = $('board');
 const boardView = createBoardView(boardEl, { label: 'Battle map with everyone\'s position' });
 const miniView = createBoardView(miniEl, { label: 'Minimap: where everyone is' });
+const sessionTv = createSessionTv(midEl, { demo: MODE === 'demo' });
 
 let view = null;
 let frozen = null; // while the fight show plays, the rail and party show the game as it was (fightshow.js)
@@ -126,6 +129,7 @@ function route(f) {
     show.push(f);
     return;
   }
+  if (String(f.kind).startsWith('session-')) { if (stageMode === 'session') sessionTv.fx(f); return; }
   if (rollShow.wants(f)) { rollShow.push(f); return; }
   stage.handle(f);
 }
@@ -257,7 +261,7 @@ const render = scheduler(() => {
   if (mode !== stageMode) { stageMode = mode; tvEl.dataset.stage = mode; if (!cardEl.hidden) fitCard(); }
   const scene = view.scene;
   // the picture behind the story and the lobby (it drifts slowly; CSS does that, not a frame loop)
-  const art = mode === 'story' || mode === 'lobby' ? st.art : '';
+  const art = mode === 'story' || mode === 'lobby' || mode === 'session' ? st.art : '';
   if (art !== lastArt) {
     lastArt = art;
     artEl.style.backgroundImage = art ? `url("${asset(view.assetBase, art)}")` : '';
@@ -281,28 +285,34 @@ const render = scheduler(() => {
   if (st.minimap) miniView.update(view.board, scene.map, view.assetBase, { hint, exits, pois });
   renderCast(st);
   preloadArt();
-  titleEl.textContent = mode === 'lobby' ? view.packTitle : scene?.title || view.packTitle;
-  subEl.textContent = mode === 'lobby' ? '' : scene?.subtitle || '';
+  titleEl.textContent = mode === 'lobby' || mode === 'session' ? view.packTitle : scene?.title || view.packTitle;
+  subEl.textContent = mode === 'session' ? view.campaign.phases.find((p) => p.id === view.campaign.phase)?.title || '' : mode === 'lobby' ? '' : scene?.subtitle || '';
 
+  if (mode === 'session') { lastQr = ''; sessionTv.render(view); return; }
+  sessionTv.reset();
   if (mode === 'lobby') renderLobby();
+  else if (view.campaign?.crossroads) renderCrossroads(view.campaign.crossroads);
+  else if (st.npc && !view.prompt) renderNpcSpotlight(st.npc, view.table?.line || '');
   else { fill(midEl); lastQr = ''; }
 
   const enc = pv.encounter;
   fill(orderEl, enc ? [
     h('div', { class: 'tv-round' }, enc.round ? `Round ${enc.round}` : 'Ambush!'),
     h('ol', { class: 'tv-steps' }, enc.phases.map((p) => h('li', { class: p.key === enc.phase ? 'now' : '' }, p.name))),
-    // one row per foe: its health, and who it's swinging at this round (and how that went)
+    // one row per foe: portrait, health, who it's swinging at, and active buffs/debuffs
     enc.monsters.length ? h('div', { class: 'tv-foes' }, enc.monsters.map((m) => {
       const atk = enc.attacks.filter((x) => x.attackerId === m.id);
       return h('div', { class: `foe${m.down ? ' down' : ''}${m.boss ? ' boss' : ''}` },
-        // a long name shortens but keeps its number ("Feral Mall P… 3"), so five of them stay apart
-        h('span', { class: 'nm', title: m.name }, ...(([, base, num]) => [h('span', { class: 'b' }, base), num ? h('span', { class: 'n' }, num) : null])(m.name.match(/^(.*?)(\s+\d+)?$/))),
+        h('div', { class: 'foe-head' },
+          m.portrait ? portrait(view.assetBase, m.portrait, m.name, 'portrait foe-face') : null,
+          h('span', { class: 'nm', title: m.name }, ...(([, base, num]) => [h('span', { class: 'b' }, base), num ? h('span', { class: 'n' }, num) : null])(m.name.match(/^(.*?)(\s+\d+)?$/)))),
         m.down ? h('span', { class: 'ko' }, '☠ down') : healthBar({ hp: m.hp, max: m.maxHp, label: `${m.name} health` }),
-        atk.length ? h('span', { class: 'tg' }, atk.map((x) => `→ ${x.target} ${ATTACK_STATUS[x.status] ?? ''}`).join(' · ')) : null);
+        atk.length ? h('span', { class: 'tg' }, atk.map((x) => `→ ${x.target} ${ATTACK_STATUS[x.status] ?? ''}`).join(' · ')) : null,
+        m.effects?.length && !m.down ? h('div', { class: 'foe-fx' }, m.effects.map((e) => h('span', { class: `pill tag-${e.kind}` }, `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}`))) : null);
     })) : null,
     // anything else swinging this round (a crawler turned, a trap)
     ...enc.attacks.filter((x) => !enc.monsters.some((m) => m.id === x.attackerId)).map((a) => h('div', { class: `atk ${a.status}` }, h('span', null, `${a.attacker} → ${a.target}`), h('small', null, ATTACK_STATUS[a.status] ?? ''))),
-  ] : null);
+  ] : campaignRail());
 
   cards.clear();
   fill(partyEl, pv.crawlers.filter((c) => !c.absent).map((c) => {
@@ -340,12 +350,16 @@ function preloadArt() {
 // CSS animation). Whoever the moment is about steps forward; anyone down slumps.
 let castKey = '';
 function renderCast(st) {
-  const key = st.cast.join(',');
+  const key = st.cast.map((id) => {
+    const c = view.crawlers.find((x) => x.id === id);
+    return `${id}:${poseArtFor(c)}`;
+  }).join(',');
   if (key !== castKey) {
     castKey = key;
     fill(castEl, st.cast.map((id, i) => {
       const c = view.crawlers.find((x) => x.id === id);
-      const img = h('img', { src: asset(view.assetBase, c.art), alt: '', decoding: 'async' });
+      const src = poseArtFor(c);
+      const img = h('img', { src: asset(view.assetBase, src), alt: '', decoding: 'async' });
       // a wide picture (a cat, say) stands lower than a person; measured once, when it loads
       img.addEventListener('load', () => { if (img.naturalWidth > img.naturalHeight * 0.9) img.parentElement?.classList.add('wide'); }, { once: true });
       return h('div', { class: 'fig', 'data-id': id, style: { '--i': String(i) } }, img);
@@ -443,13 +457,20 @@ let lastGroup = '';
 function renderGroup() {
   const r = view.rest;
   const ro = view.roam;
-  const key = JSON.stringify([r?.vote, r?.resting, ro]);
+  const ai = view.aiGm?.busy ? view.aiGm : null;
+  const key = JSON.stringify([r?.vote, r?.resting, ro, ai]);
   if (key === lastGroup) return;
   lastGroup = key;
   const v = r?.vote;
   const z = r?.resting;
-  groupEl.hidden = !v && !z && !ro;
-  if (ro && !z && !v) {
+  groupEl.hidden = !v && !z && !ro && !ai;
+  groupEl.classList.toggle('ai-busy', !!ai);
+  if (ai) {
+    fill(groupEl,
+      h('div', { class: 'kicker' }, '🤖 THE SYSTEM AI'),
+      h('b', null, ai.note || 'Evaluating your questionable life choices…'),
+      h('small', null, 'Hold tight — deciding rolls and consequences…'));
+  } else if (ro && !z && !v) {
     // free roam (roam.js): everyone on their own; where to meet, and who's ready to move on
     fill(groupEl, h('div', { class: 'kicker' }, `🧭 ${ro.title || 'Free roam'}`),
       ro.text ? h('b', null, ro.text) : null,
@@ -475,8 +496,67 @@ function renderClock() {
   if (!c || c.hoursLeft === null || c.hoursLeft === undefined || view.timer?.race) { clockEl.hidden = true; return; }
   clockEl.hidden = false;
   const day = c.dayHours || 24;
-  const d = Math.floor(c.hoursLeft / day);
-  fill(clockEl, h('small', null, `Floor ${c.floor} collapses in`), `${d ? `${d}d ` : ''}${c.hoursLeft % day}h`);
+  const totalMins = Math.max(0, Math.round(c.hoursLeft * 60));
+  const d = Math.floor(totalMins / (day * 60));
+  const rem = totalMins - d * day * 60;
+  const hrs = Math.floor(rem / 60);
+  const mins = rem % 60;
+  fill(clockEl, h('small', null, `Floor ${c.floor} collapses in`), `${d ? `${d}d ` : ''}${hrs}h${mins ? ` ${mins}m` : ''}`);
+}
+
+function renderNpcSpotlight(npc, line) {
+  lastQr = '';
+  fill(midEl, h('div', { class: 'tv-npc-spotlight' },
+    portrait(view.assetBase, npc.portrait, npc.name, 'portrait tv-npc-face'),
+    h('div', { class: 'tv-npc-body' },
+      h('div', { class: 'kicker' }, '💬 SPEAKING'),
+      h('h2', null, npc.name),
+      npc.description ? h('p', { class: 'tv-npc-desc' }, npc.description) : null,
+      line ? h('blockquote', { class: 'tv-npc-line', role: 'status' }, `“${line}”`) : null)));
+}
+
+function renderCrossroads(cr) {
+  lastQr = '';
+  const byOpt = new Map(cr.options.map((o) => [o.id, []]));
+  for (const [cid, oid] of Object.entries(cr.votes || {})) {
+    const nm = view.crawlers.find((c) => c.id === cid)?.name;
+    if (nm && byOpt.has(oid)) byOpt.get(oid).push(nm);
+  }
+  const top = Math.max(0, ...Object.values(cr.counts || {}));
+  fill(midEl, h('div', { class: 'sz-tv sz-tv-door tv-crossroads' },
+    cr.kind ? h('div', { class: 'kicker' }, `🧭 CROSSROADS · ${String(cr.kind).toUpperCase()}`) : null,
+    h('h1', { class: 'sz-tv-question' }, cr.question),
+    cr.text ? h('p', { class: 'sz-tv-blurb' }, cr.text) : null,
+    h('div', { class: 'sz-tv-votes' },
+      cr.options.map((o) => {
+        const n = cr.counts[o.id] || 0;
+        const who = byOpt.get(o.id) || [];
+        return h('div', { class: `sz-tv-option${top && n === top ? ' lead' : ''}` },
+          h('b', null, o.label),
+          o.costText ? h('span', { class: 'pill cr-cost' }, `⏱ ${o.costText}`) : null,
+          o.hint ? h('small', null, o.hint) : null,
+          who.length ? h('div', { class: 'who' }, who.map((w) => h('span', { class: 'pill ok' }, w))) : null);
+      }),
+      h('p', { class: 'sz-tv-count' }, cr.missing.length ? `Vote on your phone · waiting for ${cr.missing.length}` : cr.tie ? 'Tied vote · GM decides!' : 'All votes in!'))));
+}
+
+function campaignRail() {
+  const cp = view?.campaign;
+  if (!cp || cp.phase !== 'play') return null;
+  const bits = [];
+  if (cp.guide) bits.push(h('div', { class: 'tv-rail-item' }, h('small', null, 'Game Guide'), h('b', null, `🎓 ${cp.guide.name}`)));
+  if (cp.quests?.length) {
+    const done = cp.quests.filter((q) => q.done).length;
+    bits.push(h('div', { class: 'tv-rail-item' },
+      h('small', null, `Tutorial Quests (${done}/${cp.quests.length})`),
+      h('ul', { class: 'tv-rail-list' }, cp.quests.map((q) => h('li', { class: q.done ? 'done' : '' }, `${q.done ? '✓' : '○'} ${q.title}`)))));
+  }
+  if (cp.clocks?.length) {
+    bits.push(h('div', { class: 'tv-rail-item' },
+      h('small', null, 'Floor Clocks'),
+      h('ul', { class: 'tv-rail-list' }, cp.clocks.map((c) => h('li', null, `${c.label} (${c.filled}/${c.segments})`)))));
+  }
+  return bits.length ? h('div', { class: 'tv-campaign-rail' }, bits) : null;
 }
 
 function renderLobby() {

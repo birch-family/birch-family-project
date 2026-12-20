@@ -1,0 +1,2308 @@
+{
+ "format": "crawl-pack/2",
+ "kind": "campaign",
+ "id": "demo-floor-one",
+ "title": "Sample Campaign: Floor One",
+ "about": "A made-up first floor for trying the campaign mode. Real campaigns live in the private content folder.",
+ "cover": "img/scene-stairs.svg",
+ "rules": {
+  "statMods": true,
+  "healthSlotIsConMod": true
+ },
+ "tiers": {
+  "bronze": {
+   "label": "Bronze",
+   "color": "#c98a4b"
+  }
+ },
+ "crawlers": [],
+ "items": [
+  {
+   "id": "baseball-bat",
+   "name": "Baseball bat",
+   "kind": "weapon",
+   "icon": "🏏",
+   "text": "Aluminum. Dented.",
+   "equippable": true
+  },
+  {
+   "id": "kitchen-knife",
+   "name": "Kitchen knife",
+   "kind": "weapon",
+   "icon": "🔪",
+   "text": "From the block on the counter.",
+   "equippable": true
+  },
+  {
+   "id": "hatchet",
+   "name": "Hatchet",
+   "kind": "weapon",
+   "icon": "🪓",
+   "text": "For kindling. Mostly.",
+   "equippable": true
+  },
+  {
+   "id": "recurve-bow",
+   "name": "Recurve bow",
+   "kind": "weapon",
+   "icon": "🏹",
+   "text": "Summer-camp quality.",
+   "equippable": true
+  },
+  {
+   "id": "arrows",
+   "name": "Arrows",
+   "kind": "ammo",
+   "icon": "➶",
+   "text": "Field points."
+  },
+  {
+   "id": "slingshot",
+   "name": "Slingshot",
+   "kind": "weapon",
+   "icon": "🪃",
+   "text": "Surgical tubing and a forked stick.",
+   "equippable": true
+  },
+  {
+   "id": "broom-handle",
+   "name": "Broom handle",
+   "kind": "weapon",
+   "icon": "🧹",
+   "text": "The broom part is gone.",
+   "equippable": true
+  },
+  {
+   "id": "rusty-pipe",
+   "name": "Rusty pipe",
+   "kind": "weapon",
+   "icon": "🔧",
+   "text": "Heavy. Leaves orange marks on your hands (−1 to grip checks).",
+   "equippable": true
+  },
+  {
+   "id": "mana-soda",
+   "name": "Mana soda",
+   "kind": "potion",
+   "icon": "🥤",
+   "text": "Fizzy and blue. Restores mana.",
+   "use": {
+    "mana": 3
+   }
+  },
+  {
+   "id": "scrubs",
+   "name": "Scrubs",
+   "kind": "apparel",
+   "icon": "🩺",
+   "text": "Comfortable. Pockets everywhere.",
+   "equippable": true
+  },
+  {
+   "id": "track-suit",
+   "name": "Track suit",
+   "kind": "apparel",
+   "icon": "👟",
+   "text": "Swishes when you walk.",
+   "equippable": true
+  },
+  {
+   "id": "pajamas",
+   "name": "Pajamas",
+   "kind": "apparel",
+   "icon": "🛌",
+   "text": "Flannel, with moons on.",
+   "equippable": true
+  },
+  {
+   "id": "flashlight",
+   "name": "Flashlight",
+   "kind": "tool",
+   "icon": "🔦",
+   "text": "Good batteries, for now."
+  },
+  {
+   "id": "granola-bar",
+   "name": "Granola bar",
+   "kind": "food",
+   "icon": "🍫",
+   "text": "Crushed, still edible."
+  },
+  {
+   "id": "water-bottle",
+   "name": "Water bottle",
+   "kind": "food",
+   "icon": "💧",
+   "text": "Half full."
+  },
+  {
+   "id": "athletic-tape",
+   "name": "Athletic tape",
+   "kind": "tool",
+   "icon": "🩹",
+   "text": "Tapes up a sprain (or a door)."
+  },
+  {
+   "id": "phone-charger",
+   "name": "Phone charger",
+   "kind": "misc",
+   "icon": "🔌",
+   "text": "There is nowhere to plug it in."
+  },
+  {
+   "id": "smoothie",
+   "name": "Smoothie",
+   "kind": "potion",
+   "icon": "🥤",
+   "text": "Heals a health slot.",
+   "use": {
+    "healSlots": 1
+   }
+  }
+ ],
+ "monsters": [
+  {
+   "id": "mop-slime",
+   "name": "Mop Slime",
+   "level": 1,
+   "portrait": "img/pigeon.svg",
+   "blurb": "A bucket of floor wax that grew teeth.",
+   "health": {
+    "max": 8,
+    "boxes": 4
+   },
+   "evade": 3,
+   "armor": 0,
+   "move": 20,
+   "size": "Small (3)",
+   "attacks": [
+    {
+     "name": "Soggy slap",
+     "range": 5,
+     "difficulty": 9,
+     "damage": "1d4",
+     "effects": "Leaves a slippery puddle."
+    }
+   ],
+   "tactics": "Slides at the nearest dry shoes."
+  }
+ ],
+ "npcs": [
+  {
+   "id": "bernie",
+   "name": "Bernie the Guide",
+   "role": "Breakroom guide",
+   "portrait": "img/gary.svg",
+   "voice": "Tired night-shift supervisor.",
+   "lines": [
+    "Clock is at 150 hours. Grab a smoothie and let me turn your HUD on.",
+    "Two wings ahead: the Laundry Loop or the Loading Dock. Pick your poison."
+   ]
+  }
+ ],
+ "achievements": [
+  {
+   "id": "demo-breakroom",
+   "title": "Coffee Break",
+   "text": "You found the breakroom before anything ate your shoes.",
+   "reward": "Bronze Weapon Box"
+  }
+ ],
+ "lootBoxes": [
+  {
+   "id": "bronze-weapon-box",
+   "name": "Bronze Weapon Box",
+   "tier": "bronze",
+   "items": [
+    {
+     "itemId": "rusty-pipe",
+     "qty": 1
+    }
+   ]
+  }
+ ],
+ "scenes": [
+  {
+   "id": "announcement",
+   "title": "The Announcement",
+   "subtitle": "Every screen in the city lights up at once.",
+   "image": "img/scene-mall.svg",
+   "terminal": {
+    "header": "SYSTEM MESSAGE",
+    "stamp": "Day 1 · 3:14 AM"
+   },
+   "readAloud": [
+    "Attention, residents. This is a recorded message, and it will not be repeated.",
+    "The surface is closing. Every structure above ground will be gone shortly. Anyone still outside has one option left: go down.",
+    "Stairwells have opened near you. Below them is the game. It is dangerous, it is televised, and it is the only way to stay alive.",
+    "The way down opens in a few moments. Stay close to the people you trust."
+   ],
+   "gmNotes": [
+    "Let it land. Nobody needs to say anything yet.",
+    "The countdown runs by itself on the TV."
+   ]
+  },
+  {
+   "id": "staircase",
+   "title": "The Staircase",
+   "subtitle": "Down, and down, and down.",
+   "image": "img/scene-stairs.svg",
+   "readAloud": [
+    "The street behind you folds up like paper. In front of you, a staircase of pale stone leads down into the dark.",
+    "You walk for a long time. The air gets cooler and smells of wet pennies. Your footsteps echo off walls you can’t see.",
+    "At the bottom is a heavy wooden door with an iron ring for a handle. Light flickers under it. Something on the other side is humming a tune you almost know.",
+    "Everyone stops on the last step. Nobody reaches for the ring yet."
+   ],
+   "gmNotes": [
+    "Ask each player what their crawler does on the way down: one sentence each.",
+    "Then ask the question, and let them decide together."
+   ]
+  },
+  {
+   "id": "basement-hall",
+   "title": "The Service Hallway",
+   "subtitle": "Fluorescent tubes flicker over wet tile.",
+   "image": "img/scene-food-court.svg",
+   "map": "img/map-food-court.svg",
+   "readAloud": [
+    "Beyond the door is a long cinder-block corridor smelling of floor wax. Ahead, something wet sloshes out of a janitor's closet.",
+    "Down a side passage, a warm yellow sign reads BREAKROOM."
+   ],
+   "gmNotes": [
+    "Demo Night 1 scene: lets you test Crossroads, the 150-hour clock, combat, and moving to the saferoom."
+   ],
+   "encounters": [
+    {
+     "id": "slime-ambush",
+     "label": "Mop Slime Ambush",
+     "monsters": [
+      {
+       "monsterId": "mop-slime",
+       "count": 2
+      }
+     ]
+    }
+   ],
+   "grid": {
+    "type": "hex",
+    "cols": 16,
+    "width": 1600,
+    "height": 900,
+    "party": [
+     [1, 7],
+     [2, 7],
+     [1, 8],
+     [2, 8]
+    ],
+    "foes": [
+     [7, 2],
+     [8, 2]
+    ]
+   },
+   "beats": [
+    {
+     "text": "Read the hallway aloud.",
+     "do": {
+      "narrate": true
+     }
+    },
+    {
+     "text": "Ask the party how they handle the hallway.",
+     "do": {
+      "crossroads": "hall-choice"
+     }
+    },
+    {
+     "text": "Fight the mop slimes.",
+     "do": {
+      "fight": "slime-ambush"
+     }
+    }
+   ],
+   "next": "breakroom"
+  },
+  {
+   "id": "breakroom",
+   "title": "The Breakroom (Saferoom)",
+   "subtitle": "Warm coffee, working HUD, safe for now.",
+   "image": "img/scene-mall.svg",
+   "map": "img/map-food-court.svg",
+   "readAloud": [
+    "A golden glow seals the doorway behind you. Your HUD flickers to life, showing numbers and a 150-hour countdown.",
+    "Behind a chipped counter sits Bernie with a thermos and a stack of clipboards."
+   ],
+   "gmNotes": [
+    "Demo saferoom: HUD unlocks automatically on entry and completes the Find the Breakroom quest."
+   ],
+   "npcs": [
+    "bernie"
+   ],
+   "grid": {
+    "type": "hex",
+    "cols": 16,
+    "width": 1600,
+    "height": 900,
+    "party": [
+     [2, 7],
+     [3, 7],
+     [2, 8],
+     [3, 8]
+    ],
+    "foes": [],
+    "npcs": {
+     "bernie": [10, 4]
+    }
+   },
+   "beats": [
+    {
+     "text": "Read the breakroom aloud.",
+     "do": {
+      "narrate": true
+     }
+    },
+    {
+     "text": "Introduce Bernie.",
+     "do": {
+      "npc": "bernie"
+     }
+    },
+    {
+     "text": "Hand out the Bronze Weapon Box.",
+     "do": {
+      "loot": "bronze-weapon-box"
+     }
+    },
+    {
+     "text": "Vote on which wing to explore next.",
+     "do": {
+      "crossroads": "next-wing"
+     }
+    }
+   ],
+   "next": null
+  }
+ ],
+ "campaign": {
+  "floor": 1,
+  "blurb": "Make a crawler, or take a ready-made one. Then the first floor, one decision at a time.",
+  "builder": {
+   "rules": {},
+   "tables": {
+    "backgrounds": {
+     "human": [
+      {
+       "id": "childhood",
+       "label": "childhood",
+       "rank": 1,
+       "pick": 2,
+       "die": 6,
+       "options": [
+        {
+         "id": "tree-fort",
+         "name": "Tree Fort Builder",
+         "skills": [
+          {
+           "name": "Climbing",
+           "stat": "str"
+          },
+          {
+           "name": "Repair",
+           "stat": "int"
+          },
+          {
+           "name": "Lookout",
+           "stat": "int"
+          }
+         ]
+        },
+        {
+         "id": "only-child",
+         "name": "Only Child",
+         "skills": [
+          {
+           "name": "Daydreaming",
+           "stat": "int"
+          },
+          {
+           "name": "Charm",
+           "stat": "cha"
+          },
+          {
+           "name": "Hiding",
+           "stat": "dex"
+          }
+         ]
+        },
+        {
+         "id": "paper-route",
+         "name": "Paper Route",
+         "skills": [
+          {
+           "name": "Running",
+           "stat": "dex"
+          },
+          {
+           "name": "Endurance",
+           "stat": "con"
+          },
+          {
+           "name": "Haggling",
+           "stat": "cha"
+          }
+         ]
+        },
+        {
+         "id": "farm-kid",
+         "name": "Farm Kid",
+         "skills": [
+          {
+           "name": "Animal Handling",
+           "stat": "cha"
+          },
+          {
+           "name": "Lifting",
+           "stat": "str"
+          },
+          {
+           "name": "Endurance",
+           "stat": "con"
+          }
+         ]
+        },
+        {
+         "id": "library-rat",
+         "name": "Library Regular",
+         "skills": [
+          {
+           "name": "Trivia",
+           "stat": "int"
+          },
+          {
+           "name": "Sneaking",
+           "stat": "dex"
+          },
+          {
+           "name": "Research",
+           "stat": "int"
+          }
+         ]
+        },
+        {
+         "id": "class-clown",
+         "name": "Class Clown",
+         "skills": [
+          {
+           "name": "Performance",
+           "stat": "cha"
+          },
+          {
+           "name": "Bluffing",
+           "stat": "cha"
+          },
+          {
+           "name": "Tumbling",
+           "stat": "dex"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "adolescence",
+       "label": "teen years",
+       "rank": 1,
+       "pick": 2,
+       "die": 6,
+       "options": [
+        {
+         "id": "marching-band",
+         "name": "Marching Band",
+         "skills": [
+          {
+           "name": "Performance",
+           "stat": "cha"
+          },
+          {
+           "name": "Endurance",
+           "stat": "con"
+          },
+          {
+           "name": "Rhythm",
+           "stat": "dex"
+          }
+         ]
+        },
+        {
+         "id": "skate-park",
+         "name": "Skate Park",
+         "skills": [
+          {
+           "name": "Tumbling",
+           "stat": "dex"
+          },
+          {
+           "name": "Balance",
+           "stat": "dex"
+          },
+          {
+           "name": "Repair",
+           "stat": "int"
+          }
+         ]
+        },
+        {
+         "id": "mathletes",
+         "name": "Mathletes",
+         "skills": [
+          {
+           "name": "Trivia",
+           "stat": "int"
+          },
+          {
+           "name": "Tactics",
+           "stat": "int"
+          },
+          {
+           "name": "Bluffing",
+           "stat": "cha"
+          }
+         ]
+        },
+        {
+         "id": "swim-team",
+         "name": "Swim Team",
+         "skills": [
+          {
+           "name": "Swimming",
+           "stat": "str"
+          },
+          {
+           "name": "Endurance",
+           "stat": "con"
+          },
+          {
+           "name": "Breath Holding",
+           "stat": "con"
+          }
+         ]
+        },
+        {
+         "id": "drama-club",
+         "name": "Drama Club",
+         "skills": [
+          {
+           "name": "Performance",
+           "stat": "cha"
+          },
+          {
+           "name": "Disguise",
+           "stat": "cha"
+          },
+          {
+           "name": "Charm",
+           "stat": "cha"
+          }
+         ]
+        },
+        {
+         "id": "mall-job",
+         "name": "Mall Food Court",
+         "skills": [
+          {
+           "name": "Cooking",
+           "stat": "int"
+          },
+          {
+           "name": "Haggling",
+           "stat": "cha"
+          },
+          {
+           "name": "Lookout",
+           "stat": "int"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "career",
+       "label": "career",
+       "rank": 3,
+       "pick": 2,
+       "die": 6,
+       "options": [
+        {
+         "id": "night-nurse",
+         "name": "Night Nurse",
+         "skills": [
+          {
+           "name": "First Aid",
+           "stat": "int"
+          },
+          {
+           "name": "Endurance",
+           "stat": "con"
+          },
+          {
+           "name": "Calm Voice",
+           "stat": "cha"
+          }
+         ]
+        },
+        {
+         "id": "bus-driver",
+         "name": "Bus Driver",
+         "skills": [
+          {
+           "name": "Driving",
+           "stat": "dex"
+          },
+          {
+           "name": "Lookout",
+           "stat": "int"
+          },
+          {
+           "name": "Intimidate",
+           "stat": "str"
+          }
+         ]
+        },
+        {
+         "id": "line-cook",
+         "name": "Line Cook",
+         "skills": [
+          {
+           "name": "Cooking",
+           "stat": "int"
+          },
+          {
+           "name": "Knife Work",
+           "stat": "dex"
+          },
+          {
+           "name": "Endurance",
+           "stat": "con"
+          }
+         ]
+        },
+        {
+         "id": "locksmith",
+         "name": "Locksmith",
+         "skills": [
+          {
+           "name": "Lockpicking",
+           "stat": "dex"
+          },
+          {
+           "name": "Repair",
+           "stat": "int"
+          },
+          {
+           "name": "Sneaking",
+           "stat": "dex"
+          }
+         ]
+        },
+        {
+         "id": "mover",
+         "name": "Furniture Mover",
+         "skills": [
+          {
+           "name": "Lifting",
+           "stat": "str"
+          },
+          {
+           "name": "Endurance",
+           "stat": "con"
+          },
+          {
+           "name": "Climbing",
+           "stat": "str"
+          }
+         ]
+        },
+        {
+         "id": "substitute",
+         "name": "Substitute Teacher",
+         "skills": [
+          {
+           "name": "Trivia",
+           "stat": "int"
+          },
+          {
+           "name": "Calm Voice",
+           "stat": "cha"
+          },
+          {
+           "name": "Intimidate",
+           "stat": "str"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "hobby",
+       "label": "hobby",
+       "rank": 2,
+       "pick": 2,
+       "die": 6,
+       "options": [
+        {
+         "id": "birdwatching",
+         "name": "Birdwatching",
+         "skills": [
+          {
+           "name": "Lookout",
+           "stat": "int"
+          },
+          {
+           "name": "Sneaking",
+           "stat": "dex"
+          },
+          {
+           "name": "Patience",
+           "stat": "con"
+          }
+         ]
+        },
+        {
+         "id": "rock-climbing",
+         "name": "Rock Climbing",
+         "skills": [
+          {
+           "name": "Climbing",
+           "stat": "str"
+          },
+          {
+           "name": "Balance",
+           "stat": "dex"
+          },
+          {
+           "name": "Rope Work",
+           "stat": "dex"
+          }
+         ]
+        },
+        {
+         "id": "poker",
+         "name": "Poker Night",
+         "skills": [
+          {
+           "name": "Bluffing",
+           "stat": "cha"
+          },
+          {
+           "name": "Read People",
+           "stat": "int"
+          },
+          {
+           "name": "Haggling",
+           "stat": "cha"
+          }
+         ]
+        },
+        {
+         "id": "gardening",
+         "name": "Gardening",
+         "skills": [
+          {
+           "name": "Plant Lore",
+           "stat": "int"
+          },
+          {
+           "name": "Patience",
+           "stat": "con"
+          },
+          {
+           "name": "Lifting",
+           "stat": "str"
+          }
+         ]
+        },
+        {
+         "id": "karaoke",
+         "name": "Karaoke",
+         "skills": [
+          {
+           "name": "Performance",
+           "stat": "cha"
+          },
+          {
+           "name": "Charm",
+           "stat": "cha"
+          },
+          {
+           "name": "Breath Holding",
+           "stat": "con"
+          }
+         ]
+        },
+        {
+         "id": "model-trains",
+         "name": "Model Trains",
+         "skills": [
+          {
+           "name": "Repair",
+           "stat": "int"
+          },
+          {
+           "name": "Research",
+           "stat": "int"
+          },
+          {
+           "name": "Patience",
+           "stat": "con"
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "animal": [
+      {
+       "id": "young",
+       "label": "young days",
+       "rank": 1,
+       "pick": 2,
+       "die": 3,
+       "options": [
+        {
+         "id": "shelter",
+         "name": "Shelter Pup",
+         "skills": [
+          {
+           "name": "Begging",
+           "stat": "cha"
+          },
+          {
+           "name": "Sniffing",
+           "stat": "int"
+          },
+          {
+           "name": "Hiding",
+           "stat": "dex"
+          }
+         ]
+        },
+        {
+         "id": "barn",
+         "name": "Barn Born",
+         "skills": [
+          {
+           "name": "Running",
+           "stat": "dex"
+          },
+          {
+           "name": "Sniffing",
+           "stat": "int"
+          },
+          {
+           "name": "Climbing",
+           "stat": "str"
+          }
+         ]
+        },
+        {
+         "id": "alley",
+         "name": "Alley Born",
+         "skills": [
+          {
+           "name": "Scavenging",
+           "stat": "int"
+          },
+          {
+           "name": "Hiding",
+           "stat": "dex"
+          },
+          {
+           "name": "Running",
+           "stat": "dex"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "home",
+       "label": "home life",
+       "rank": 1,
+       "pick": 2,
+       "die": 3,
+       "options": [
+        {
+         "id": "couch",
+         "name": "Couch Royalty",
+         "skills": [
+          {
+           "name": "Charm",
+           "stat": "cha"
+          },
+          {
+           "name": "Napping",
+           "stat": "con"
+          },
+          {
+           "name": "Begging",
+           "stat": "cha"
+          }
+         ]
+        },
+        {
+         "id": "yard",
+         "name": "Backyard Patrol",
+         "skills": [
+          {
+           "name": "Lookout",
+           "stat": "int"
+          },
+          {
+           "name": "Digging",
+           "stat": "str"
+          },
+          {
+           "name": "Barking",
+           "stat": "cha"
+          }
+         ]
+        },
+        {
+         "id": "shop",
+         "name": "Shop Mascot",
+         "skills": [
+          {
+           "name": "Charm",
+           "stat": "cha"
+          },
+          {
+           "name": "Performance",
+           "stat": "cha"
+          },
+          {
+           "name": "Lookout",
+           "stat": "int"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "job",
+       "label": "job",
+       "rank": 3,
+       "pick": 2,
+       "die": 3,
+       "options": [
+        {
+         "id": "therapy",
+         "name": "Therapy Animal",
+         "skills": [
+          {
+           "name": "Calm Presence",
+           "stat": "cha"
+          },
+          {
+           "name": "Read People",
+           "stat": "int"
+          },
+          {
+           "name": "Patience",
+           "stat": "con"
+          }
+         ]
+        },
+        {
+         "id": "mouser",
+         "name": "Mouser",
+         "skills": [
+          {
+           "name": "Pouncing",
+           "stat": "dex"
+          },
+          {
+           "name": "Sneaking",
+           "stat": "dex"
+          },
+          {
+           "name": "Lookout",
+           "stat": "int"
+          }
+         ]
+        },
+        {
+         "id": "herder",
+         "name": "Herder",
+         "skills": [
+          {
+           "name": "Running",
+           "stat": "dex"
+          },
+          {
+           "name": "Barking",
+           "stat": "cha"
+          },
+          {
+           "name": "Endurance",
+           "stat": "con"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "pastime",
+       "label": "pastime",
+       "rank": 2,
+       "pick": 2,
+       "die": 3,
+       "options": [
+        {
+         "id": "fetch",
+         "name": "Fetch",
+         "skills": [
+          {
+           "name": "Running",
+           "stat": "dex"
+          },
+          {
+           "name": "Catching",
+           "stat": "dex"
+          },
+          {
+           "name": "Endurance",
+           "stat": "con"
+          }
+         ]
+        },
+        {
+         "id": "squirrels",
+         "name": "Chasing Squirrels",
+         "skills": [
+          {
+           "name": "Climbing",
+           "stat": "str"
+          },
+          {
+           "name": "Pouncing",
+           "stat": "dex"
+          },
+          {
+           "name": "Lookout",
+           "stat": "int"
+          }
+         ]
+        },
+        {
+         "id": "sunbeams",
+         "name": "Sunbeams",
+         "skills": [
+          {
+           "name": "Napping",
+           "stat": "con"
+          },
+          {
+           "name": "Patience",
+           "stat": "con"
+          },
+          {
+           "name": "Charm",
+           "stat": "cha"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    "skills": {
+     "Lookout": {
+      "type": "Unopposed"
+     },
+     "Sneaking": {
+      "type": "Opposed"
+     },
+     "Bluffing": {
+      "type": "Opposed"
+     },
+     "Intimidate": {
+      "type": "Opposed"
+     }
+    },
+    "unarmed": {
+     "human": {
+      "skill": "Unarmed Combat",
+      "name": "Unarmed Combat",
+      "die": "1d4",
+      "stat": "str",
+      "damageType": "Bludgeoning"
+     },
+     "animal": {
+      "skill": "Claws and Teeth",
+      "name": "Claws and Teeth",
+      "die": "1d4",
+      "hit": "dex",
+      "dmg": "str",
+      "damageType": "Slashing"
+     }
+    },
+    "weapons": [
+     {
+      "id": "club",
+      "skill": "Club",
+      "name": "Baseball Bat (Club)",
+      "die": "1d6",
+      "stat": "str",
+      "damageType": "Bludgeoning",
+      "items": [
+       {
+        "itemId": "baseball-bat",
+        "equipped": true
+       }
+      ],
+      "blurb": "Bashing. Simple and loud."
+     },
+     {
+      "id": "dagger",
+      "skill": "Dagger",
+      "name": "Kitchen Knife (Dagger)",
+      "die": "1d4",
+      "hit": "dex",
+      "dmg": "str",
+      "damageType": "Piercing",
+      "items": [
+       {
+        "itemId": "kitchen-knife",
+        "equipped": true
+       }
+      ],
+      "blurb": "Edged. Quick: hits with DEX."
+     },
+     {
+      "id": "hatchet",
+      "skill": "Axe",
+      "name": "Hatchet (Axe)",
+      "die": "1d6",
+      "stat": "str",
+      "damageType": "Slashing",
+      "items": [
+       {
+        "itemId": "hatchet",
+        "equipped": true
+       }
+      ],
+      "blurb": "Edged."
+     },
+     {
+      "id": "bow",
+      "skill": "Bow",
+      "name": "Recurve Bow",
+      "die": "1d6",
+      "hit": "dex",
+      "dmg": "str",
+      "damageType": "Piercing",
+      "range": 100,
+      "hands": 2,
+      "items": [
+       {
+        "itemId": "recurve-bow",
+        "equipped": true
+       },
+       {
+        "itemId": "arrows",
+        "qty": 12
+       }
+      ],
+      "blurb": "Ranged, 100 ft. Two hands."
+     },
+     {
+      "id": "slingshot",
+      "skill": "Slingshot",
+      "name": "Slingshot",
+      "die": "1d2",
+      "hit": "dex",
+      "dmg": "str",
+      "damageType": "Bludgeoning",
+      "range": 30,
+      "items": [
+       {
+        "itemId": "slingshot",
+        "equipped": true
+       }
+      ],
+      "blurb": "Ranged, 30 ft. Pockets full of gravel."
+     },
+     {
+      "id": "staff",
+      "skill": "Quarterstaff",
+      "name": "Broom Handle (Quarterstaff)",
+      "die": "1d6",
+      "stat": "str",
+      "damageType": "Bludgeoning",
+      "range": 10,
+      "hands": 2,
+      "items": [
+       {
+        "itemId": "broom-handle",
+        "equipped": true
+       }
+      ],
+      "blurb": "Reach, 10 ft. Two hands."
+     }
+    ],
+    "styles": [
+     {
+      "id": "boxing",
+      "skill": "Boxing",
+      "name": "Boxing",
+      "die": "1d4",
+      "hit": "dex",
+      "dmg": "str",
+      "damageType": "Bludgeoning",
+      "effect": {
+       "name": "Heavy Hands",
+       "notes": "Once a turn, add your rank damage die to an unarmed hit."
+      },
+      "loot": [
+       "bronze-weapon-box"
+      ],
+      "blurb": "Hand-to-hand. Starts with a Bronze Weapon Box (whatever is inside has a catch)."
+     },
+     {
+      "id": "grappling",
+      "skill": "Grappling",
+      "name": "Grappling",
+      "die": "1d4",
+      "stat": "str",
+      "damageType": "Bludgeoning",
+      "effect": {
+       "name": "Pin",
+       "notes": "On a hit, the target can’t move away until it beats you in an opposed STR check."
+      },
+      "loot": [
+       "bronze-weapon-box"
+      ],
+      "blurb": "Hand-to-hand. Starts with a Bronze Weapon Box."
+     }
+    ],
+    "spells": [
+     {
+      "id": "spark",
+      "skill": "Spark",
+      "name": "Spark",
+      "die": "1d2",
+      "stat": "int",
+      "damageType": "Electric",
+      "range": 30,
+      "mana": 2,
+      "needs": {
+       "int": 4
+      },
+      "items": [
+       {
+        "itemId": "mana-soda",
+        "qty": 5
+       }
+      ],
+      "blurb": "Spell, 30 ft, 2 mana. Needs INT 4. Starts with 5 mana sodas."
+     },
+     {
+      "id": "frostbite",
+      "skill": "Frostbite",
+      "name": "Frostbite",
+      "die": "1d4",
+      "stat": "int",
+      "damageType": "Ice",
+      "mana": 2,
+      "needs": {
+       "int": 4
+      },
+      "items": [
+       {
+        "itemId": "mana-soda",
+        "qty": 5
+       }
+      ],
+      "blurb": "Spell, touch, 2 mana. Needs INT 4. Starts with 5 mana sodas."
+     }
+    ],
+    "grants": [
+     {
+      "name": "Mend",
+      "rank": 1,
+      "type": "Spell",
+      "notes": "Self only, 2 mana: heal 2 health slots."
+     }
+    ],
+    "personal": {
+     "trauma": [
+      "A house fire when you were small",
+      "Lost in the woods for a night",
+      "Your best friend moved away without a word",
+      "A car wreck you walked away from",
+      "Stuck in an elevator for six hours",
+      "A storm took your family’s home"
+     ],
+     "looseEnd": [
+      "A sister you haven’t called in years",
+      "A library book ten years overdue",
+      "Money you owe the wrong people",
+      "A dog at the kennel, waiting",
+      "An apology you never made",
+      "A job interview at 9 AM"
+     ],
+     "regret": [
+      "You never learned to swim",
+      "You quit the band right before it got good",
+      "You said something cruel at a funeral",
+      "You didn’t go to the reunion",
+      "You let someone else take the blame",
+      "You sold your grandfather’s watch"
+     ]
+    },
+    "kits": [
+     {
+      "id": "night-shift",
+      "name": "Night shift",
+      "blurb": "Scrubs, sneakers, a penlight and a granola bar.",
+      "items": [
+       {
+        "itemId": "scrubs",
+        "equipped": true
+       },
+       {
+        "itemId": "flashlight",
+        "qty": 1
+       },
+       {
+        "itemId": "granola-bar",
+        "qty": 2
+       }
+      ]
+     },
+     {
+      "id": "gym-bag",
+      "name": "Gym bag",
+      "blurb": "Track suit, water bottle, a roll of athletic tape.",
+      "items": [
+       {
+        "itemId": "track-suit",
+        "equipped": true
+       },
+       {
+        "itemId": "water-bottle",
+        "qty": 1
+       },
+       {
+        "itemId": "athletic-tape",
+        "qty": 1
+       }
+      ]
+     },
+     {
+      "id": "pajamas",
+      "name": "Out of bed",
+      "blurb": "Pajamas, slippers, and whatever was on the nightstand.",
+      "items": [
+       {
+        "itemId": "pajamas",
+        "equipped": true
+       },
+       {
+        "itemId": "phone-charger",
+        "qty": 1
+       },
+       {
+        "itemId": "smoothie",
+        "qty": 1
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "pregens": [
+   {
+    "id": "pre-marisol",
+    "name": "Marisol Ortega",
+    "race": "Human",
+    "pronouns": "she/her",
+    "level": 1,
+    "crawlerNumber": "3,418,902",
+    "class": "Not yet assigned",
+    "floor": 1,
+    "portrait": "img/rosa.svg",
+    "blurb": "Night-shift nurse. Was walking to her car when the sky went wrong.",
+    "stats": {
+     "str": {
+      "enhanced": 3,
+      "unenhanced": 3,
+      "mod": 2
+     },
+     "int": {
+      "enhanced": 6,
+      "unenhanced": 6,
+      "mod": 3
+     },
+     "con": {
+      "enhanced": 5,
+      "unenhanced": 5,
+      "mod": 2
+     },
+     "dex": {
+      "enhanced": 4,
+      "unenhanced": 4,
+      "mod": 2
+     },
+     "cha": {
+      "enhanced": 2,
+      "unenhanced": 2,
+      "mod": 1
+     }
+    },
+    "health": {
+     "max": 20,
+     "boxes": 10
+    },
+    "evade": 2,
+    "armor": 0,
+    "move": 20,
+    "step": 10,
+    "aiFavor": 1,
+    "size": "Medium (4)",
+    "mana": {
+     "max": 6
+    },
+    "attacks": [
+     {
+      "name": "Unarmed Combat",
+      "skill": "Unarmed Combat",
+      "rank": 3,
+      "statMod": 2,
+      "hitStat": "str",
+      "dmgStat": "str",
+      "damage": "1d4+2",
+      "baseDamage": "1d4",
+      "effects": "Bludgeoning damage"
+     },
+     {
+      "name": "Frostbite",
+      "skill": "Frostbite",
+      "rank": 3,
+      "statMod": 3,
+      "hitStat": "int",
+      "dmgStat": "int",
+      "damage": "1d4+3",
+      "baseDamage": "1d4",
+      "effects": "Ice damage",
+      "mana": 2
+     }
+    ],
+    "inventory": [
+     {
+      "itemId": "mana-soda",
+      "qty": 5
+     },
+     {
+      "itemId": "scrubs",
+      "qty": 1,
+      "equipped": true
+     },
+     {
+      "itemId": "flashlight",
+      "qty": 1
+     },
+     {
+      "itemId": "granola-bar",
+      "qty": 2
+     }
+    ],
+    "skills": [
+     {
+      "name": "Trivia",
+      "rank": 1,
+      "stat": "int",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Research",
+      "rank": 1,
+      "stat": "int",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Swimming",
+      "rank": 1,
+      "stat": "str",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Endurance",
+      "rank": 1,
+      "stat": "con",
+      "type": "Unopposed"
+     },
+     {
+      "name": "First Aid",
+      "rank": 3,
+      "stat": "int",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Calm Voice",
+      "rank": 3,
+      "stat": "cha",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Lookout",
+      "rank": 2,
+      "stat": "int",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Patience",
+      "rank": 2,
+      "stat": "con",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Mend",
+      "rank": 1,
+      "type": "Spell",
+      "notes": "Self only, 2 mana: heal 2 health slots."
+     }
+    ],
+    "notes": [
+     {
+      "title": "Before the dungeon",
+      "text": "Library Regular · Swim Team · Night Nurse · Birdwatching"
+     },
+     {
+      "title": "Past trauma",
+      "text": "Lost in the woods for a night"
+     },
+     {
+      "title": "Loose end",
+      "text": "A dog at the kennel, waiting"
+     },
+     {
+      "title": "Regret",
+      "text": "You never learned to swim"
+     },
+     {
+      "title": "Why I was outside",
+      "text": "Walking to her car after a double shift."
+     },
+     {
+      "title": "How I know the others",
+      "text": "Patched up half of this street at some point."
+     }
+    ]
+   },
+   {
+    "id": "pre-dev",
+    "name": "Dev Okafor",
+    "race": "Human",
+    "pronouns": "he/him",
+    "level": 1,
+    "crawlerNumber": "9,002,117",
+    "class": "Not yet assigned",
+    "floor": 1,
+    "portrait": "img/theo.svg",
+    "blurb": "Furniture mover with a soft spot for strays.",
+    "stats": {
+     "str": {
+      "enhanced": 6,
+      "unenhanced": 6,
+      "mod": 3
+     },
+     "int": {
+      "enhanced": 2,
+      "unenhanced": 2,
+      "mod": 1
+     },
+     "con": {
+      "enhanced": 5,
+      "unenhanced": 5,
+      "mod": 2
+     },
+     "dex": {
+      "enhanced": 4,
+      "unenhanced": 4,
+      "mod": 2
+     },
+     "cha": {
+      "enhanced": 3,
+      "unenhanced": 3,
+      "mod": 2
+     }
+    },
+    "health": {
+     "max": 20,
+     "boxes": 10
+    },
+    "evade": 2,
+    "armor": 0,
+    "move": 20,
+    "step": 10,
+    "aiFavor": 1,
+    "size": "Medium (4)",
+    "mana": {
+     "max": 2
+    },
+    "attacks": [
+     {
+      "name": "Unarmed Combat",
+      "skill": "Unarmed Combat",
+      "rank": 3,
+      "statMod": 3,
+      "hitStat": "str",
+      "dmgStat": "str",
+      "damage": "1d4+3",
+      "baseDamage": "1d4",
+      "effects": "Bludgeoning damage"
+     },
+     {
+      "name": "Baseball Bat (Club)",
+      "skill": "Club",
+      "rank": 3,
+      "statMod": 3,
+      "hitStat": "str",
+      "dmgStat": "str",
+      "damage": "1d6+3",
+      "baseDamage": "1d6",
+      "effects": "Bludgeoning damage"
+     }
+    ],
+    "inventory": [
+     {
+      "itemId": "baseball-bat",
+      "qty": 1,
+      "equipped": true
+     },
+     {
+      "itemId": "track-suit",
+      "qty": 1,
+      "equipped": true
+     },
+     {
+      "itemId": "water-bottle",
+      "qty": 1
+     },
+     {
+      "itemId": "athletic-tape",
+      "qty": 1
+     }
+    ],
+    "skills": [
+     {
+      "name": "Animal Handling",
+      "rank": 1,
+      "stat": "cha",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Lifting",
+      "rank": 1,
+      "stat": "str",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Tumbling",
+      "rank": 1,
+      "stat": "dex",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Balance",
+      "rank": 1,
+      "stat": "dex",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Climbing",
+      "rank": 3,
+      "stat": "str",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Endurance",
+      "rank": 3,
+      "stat": "con",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Performance",
+      "rank": 2,
+      "stat": "cha",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Charm",
+      "rank": 2,
+      "stat": "cha",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Mend",
+      "rank": 1,
+      "type": "Spell",
+      "notes": "Self only, 2 mana: heal 2 health slots."
+     }
+    ],
+    "notes": [
+     {
+      "title": "Before the dungeon",
+      "text": "Farm Kid · Skate Park · Furniture Mover · Karaoke"
+     },
+     {
+      "title": "Past trauma",
+      "text": "Stuck in an elevator for six hours"
+     },
+     {
+      "title": "Loose end",
+      "text": "A sister you haven’t called in years"
+     },
+     {
+      "title": "Regret",
+      "text": "You quit the band right before it got good"
+     },
+     {
+      "title": "Why I was outside",
+      "text": "Taking the trash out in a hurry."
+     },
+     {
+      "title": "How I know the others",
+      "text": "Moved everyone’s couch at least once."
+     }
+    ]
+   },
+   {
+    "id": "pre-june",
+    "name": "June Whitlock",
+    "race": "Human",
+    "pronouns": "she/her",
+    "level": 1,
+    "crawlerNumber": "1,250,664",
+    "class": "Not yet assigned",
+    "floor": 1,
+    "portrait": "img/wren.svg",
+    "blurb": "Substitute teacher. Has a whistle and will use it.",
+    "stats": {
+     "str": {
+      "enhanced": 2,
+      "unenhanced": 2,
+      "mod": 1
+     },
+     "int": {
+      "enhanced": 5,
+      "unenhanced": 5,
+      "mod": 2
+     },
+     "con": {
+      "enhanced": 4,
+      "unenhanced": 4,
+      "mod": 2
+     },
+     "dex": {
+      "enhanced": 6,
+      "unenhanced": 6,
+      "mod": 3
+     },
+     "cha": {
+      "enhanced": 3,
+      "unenhanced": 3,
+      "mod": 2
+     }
+    },
+    "health": {
+     "max": 20,
+     "boxes": 10
+    },
+    "evade": 3,
+    "armor": 0,
+    "move": 20,
+    "step": 10,
+    "aiFavor": 1,
+    "size": "Medium (4)",
+    "mana": {
+     "max": 5
+    },
+    "attacks": [
+     {
+      "name": "Unarmed Combat",
+      "skill": "Unarmed Combat",
+      "rank": 3,
+      "statMod": 1,
+      "hitStat": "str",
+      "dmgStat": "str",
+      "damage": "1d4+1",
+      "baseDamage": "1d4",
+      "effects": "Bludgeoning damage"
+     },
+     {
+      "name": "Slingshot",
+      "skill": "Slingshot",
+      "rank": 3,
+      "statMod": 3,
+      "hitStat": "dex",
+      "dmgStat": "str",
+      "damage": "1d2+1",
+      "baseDamage": "1d2",
+      "effects": "Bludgeoning damage",
+      "range": 30
+     }
+    ],
+    "inventory": [
+     {
+      "itemId": "slingshot",
+      "qty": 1,
+      "equipped": true
+     },
+     {
+      "itemId": "pajamas",
+      "qty": 1,
+      "equipped": true
+     },
+     {
+      "itemId": "phone-charger",
+      "qty": 1
+     },
+     {
+      "itemId": "smoothie",
+      "qty": 1
+     }
+    ],
+    "skills": [
+     {
+      "name": "Performance",
+      "rank": 1,
+      "stat": "cha",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Bluffing",
+      "rank": 1,
+      "stat": "cha",
+      "type": "Opposed"
+     },
+     {
+      "name": "Trivia",
+      "rank": 1,
+      "stat": "int",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Tactics",
+      "rank": 1,
+      "stat": "int",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Calm Voice",
+      "rank": 3,
+      "stat": "cha",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Intimidate",
+      "rank": 3,
+      "stat": "str",
+      "type": "Opposed"
+     },
+     {
+      "name": "Read People",
+      "rank": 2,
+      "stat": "int",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Haggling",
+      "rank": 2,
+      "stat": "cha",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Mend",
+      "rank": 1,
+      "type": "Spell",
+      "notes": "Self only, 2 mana: heal 2 health slots."
+     }
+    ],
+    "notes": [
+     {
+      "title": "Before the dungeon",
+      "text": "Class Clown · Mathletes · Substitute Teacher · Poker Night"
+     },
+     {
+      "title": "Past trauma",
+      "text": "Your best friend moved away without a word"
+     },
+     {
+      "title": "Loose end",
+      "text": "A job interview at 9 AM"
+     },
+     {
+      "title": "Regret",
+      "text": "You didn’t go to the reunion"
+     },
+     {
+      "title": "Why I was outside",
+      "text": "Chasing a raccoon off the porch."
+     },
+     {
+      "title": "How I know the others",
+      "text": "Taught somebody’s kid long division."
+     }
+    ]
+   },
+   {
+    "id": "pre-tomasz",
+    "name": "Tomasz Reyes",
+    "race": "Human",
+    "pronouns": "they/them",
+    "level": 1,
+    "crawlerNumber": "6,777,031",
+    "class": "Not yet assigned",
+    "floor": 1,
+    "portrait": "img/gary.svg",
+    "blurb": "Line cook and amateur boxer. Smells like garlic.",
+    "stats": {
+     "str": {
+      "enhanced": 5,
+      "unenhanced": 5,
+      "mod": 2
+     },
+     "int": {
+      "enhanced": 3,
+      "unenhanced": 3,
+      "mod": 2
+     },
+     "con": {
+      "enhanced": 6,
+      "unenhanced": 6,
+      "mod": 3
+     },
+     "dex": {
+      "enhanced": 4,
+      "unenhanced": 4,
+      "mod": 2
+     },
+     "cha": {
+      "enhanced": 2,
+      "unenhanced": 2,
+      "mod": 1
+     }
+    },
+    "health": {
+     "max": 30,
+     "boxes": 10
+    },
+    "evade": 2,
+    "armor": 0,
+    "move": 20,
+    "step": 10,
+    "aiFavor": 1,
+    "size": "Medium (4)",
+    "mana": {
+     "max": 3
+    },
+    "attacks": [
+     {
+      "name": "Unarmed Combat",
+      "skill": "Unarmed Combat",
+      "rank": 3,
+      "statMod": 2,
+      "hitStat": "str",
+      "dmgStat": "str",
+      "damage": "1d4+2",
+      "baseDamage": "1d4",
+      "effects": "Bludgeoning damage"
+     },
+     {
+      "name": "Boxing",
+      "skill": "Boxing",
+      "rank": 3,
+      "statMod": 2,
+      "hitStat": "dex",
+      "dmgStat": "str",
+      "damage": "1d4+2",
+      "baseDamage": "1d4",
+      "effects": "Bludgeoning damage"
+     }
+    ],
+    "inventory": [
+     {
+      "itemId": "track-suit",
+      "qty": 1,
+      "equipped": true
+     },
+     {
+      "itemId": "water-bottle",
+      "qty": 1
+     },
+     {
+      "itemId": "athletic-tape",
+      "qty": 1
+     }
+    ],
+    "skills": [
+     {
+      "name": "Running",
+      "rank": 1,
+      "stat": "dex",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Haggling",
+      "rank": 1,
+      "stat": "cha",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Cooking",
+      "rank": 1,
+      "stat": "int",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Lookout",
+      "rank": 1,
+      "stat": "int",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Knife Work",
+      "rank": 3,
+      "stat": "dex",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Endurance",
+      "rank": 3,
+      "stat": "con",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Climbing",
+      "rank": 2,
+      "stat": "str",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Rope Work",
+      "rank": 2,
+      "stat": "dex",
+      "type": "Unopposed"
+     },
+     {
+      "name": "Heavy Hands",
+      "rank": 3,
+      "type": "Passive",
+      "notes": "Once a turn, add your rank damage die to an unarmed hit."
+     },
+     {
+      "name": "Mend",
+      "rank": 1,
+      "type": "Spell",
+      "notes": "Self only, 2 mana: heal 2 health slots."
+     }
+    ],
+    "notes": [
+     {
+      "title": "Before the dungeon",
+      "text": "Paper Route · Mall Food Court · Line Cook · Rock Climbing"
+     },
+     {
+      "title": "Past trauma",
+      "text": "A house fire when you were small"
+     },
+     {
+      "title": "Loose end",
+      "text": "Money you owe the wrong people"
+     },
+     {
+      "title": "Regret",
+      "text": "You sold your grandfather’s watch"
+     },
+     {
+      "title": "Why I was outside",
+      "text": "Smoke break behind the diner."
+     },
+     {
+      "title": "How I know the others",
+      "text": "Feeds the whole block on Sundays."
+     }
+    ]
+   }
+  ],
+  "safety": {
+   "warning": "This game has monsters, injuries, death and dark jokes. Tell the GM (or tick a box below, nobody sees who) if anything should stay off-screen.",
+   "veils": [
+    {
+     "id": "spiders",
+     "label": "Spiders and bugs"
+    },
+    {
+     "id": "gore",
+     "label": "Detailed gore"
+    },
+    {
+     "id": "animals",
+     "label": "Animals getting hurt"
+    },
+    {
+     "id": "kids",
+     "label": "Children in danger"
+    },
+    {
+     "id": "drowning",
+     "label": "Drowning and tight spaces"
+    }
+   ]
+  },
+  "hudLock": true,
+  "guildScene": "breakroom",
+  "quests": [
+   {
+    "id": "party-time",
+    "title": "Party Time",
+    "text": "Step through the first door together.",
+    "reward": "Bronze box"
+   },
+   {
+    "id": "use-weapon",
+    "title": "Swing Something",
+    "text": "Attack a monster in the hallway.",
+    "reward": "XP"
+   },
+   {
+    "id": "kill-mob",
+    "title": "Clean Up",
+    "text": "Defeat a mop slime.",
+    "reward": "XP"
+   },
+   {
+    "id": "find-guild",
+    "title": "Find the Breakroom",
+    "text": "Reach the saferoom to bring your HUD online.",
+    "reward": "HUD unlocked"
+   }
+  ],
+  "crossroads": [
+   {
+    "id": "hall-choice",
+    "kind": "risk",
+    "question": "Something sloshes ahead. What do you do?",
+    "text": "Two mop slimes block the hall while a side door glows gold.",
+    "options": [
+     {
+      "id": "fight",
+      "label": "Clear the hallway",
+      "hint": "Fight the mop slimes head-on.",
+      "cost": 0.25,
+      "effects": [
+       {
+        "flag": "demo.cleared-hall"
+       },
+       {
+        "fight": "slime-ambush"
+       }
+      ]
+     },
+     {
+      "id": "dash",
+      "label": "Duck into the Breakroom",
+      "hint": "Slip past them straight into the saferoom.",
+      "cost": 0.25,
+      "effects": [
+       {
+        "flag": "demo.dashed-guild"
+       },
+       {
+        "scene": "breakroom"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "next-wing",
+    "kind": "route",
+    "question": "Where to next?",
+    "text": "Bernie taps two hallways on his clipboard.",
+    "options": [
+     {
+      "id": "laundry",
+      "label": "Laundry Loop",
+      "hint": "Steamy, noisy, lots of loot.",
+      "cost": 0.5,
+      "effects": [
+       {
+        "flag": "demo.route-laundry"
+       }
+      ]
+     },
+     {
+      "id": "dock",
+      "label": "Loading Dock",
+      "hint": "Wide open space with heavy crates.",
+      "cost": 0.5,
+      "effects": [
+       {
+        "flag": "demo.route-dock"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "opening": {
+   "announceScene": "announcement",
+   "countdown": 18,
+   "stairsScene": "staircase",
+   "firstScene": "basement-hall",
+   "door": {
+    "id": "first-door",
+    "kind": "risk",
+    "question": "Do you open the door?",
+    "text": "The humming stops. Everyone’s phone shows the same question.",
+    "options": [
+     {
+      "id": "together",
+      "label": "Go in together",
+      "hint": "All at once, weapons out.",
+      "cost": 0.25,
+      "effects": [
+       {
+        "flag": "door.together"
+       }
+      ]
+     },
+     {
+      "id": "scout",
+      "label": "Send one in first",
+      "hint": "Someone peeks; the rest wait.",
+      "cost": 0.25,
+      "effects": [
+       {
+        "flag": "door.scout"
+       }
+      ]
+     },
+     {
+      "id": "wait",
+      "label": "Wait and listen",
+      "hint": "It might come to you.",
+      "cost": 0.5,
+      "effects": [
+       {
+        "flag": "door.wait"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ }
+}

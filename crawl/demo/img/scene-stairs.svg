@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <radialGradient id="glow" cx="0.5" cy="0.38" r="0.35"><stop offset="0" stop-color="#ffcf7a" stop-opacity="0.55"/><stop offset="1" stop-color="#ffcf7a" stop-opacity="0"/></radialGradient>
+    <linearGradient id="dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#05040a"/><stop offset="1" stop-color="#1b1424"/></linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#dark)"/>
+  <rect x="250" y="862" width="1100" height="38" fill="rgb(90,82,100)" stroke="#000" stroke-opacity="0.35"/><rect x="278" y="824" width="1043" height="38" fill="rgb(86,78,96)" stroke="#000" stroke-opacity="0.35"/><rect x="307" y="786" width="987" height="38" fill="rgb(82,74,92)" stroke="#000" stroke-opacity="0.35"/><rect x="335" y="748" width="930" height="38" fill="rgb(79,71,89)" stroke="#000" stroke-opacity="0.35"/><rect x="363" y="710" width="874" height="38" fill="rgb(75,67,85)" stroke="#000" stroke-opacity="0.35"/><rect x="391" y="672" width="817" height="38" fill="rgb(72,64,82)" stroke="#000" stroke-opacity="0.35"/><rect x="420" y="634" width="761" height="38" fill="rgb(68,60,78)" stroke="#000" stroke-opacity="0.35"/><rect x="448" y="596" width="704" height="38" fill="rgb(65,57,75)" stroke="#000" stroke-opacity="0.35"/><rect x="476" y="558" width="647" height="38" fill="rgb(61,53,71)" stroke="#000" stroke-opacity="0.35"/><rect x="505" y="520" width="591" height="38" fill="rgb(57,49,67)" stroke="#000" stroke-opacity="0.35"/><rect x="533" y="482" width="534" height="38" fill="rgb(54,46,64)" stroke="#000" stroke-opacity="0.35"/><rect x="561" y="444" width="478" height="38" fill="rgb(50,42,60)" stroke="#000" stroke-opacity="0.35"/><rect x="589" y="406" width="421" height="38" fill="rgb(47,39,57)" stroke="#000" stroke-opacity="0.35"/><rect x="618" y="368" width="365" height="38" fill="rgb(43,35,53)" stroke="#000" stroke-opacity="0.35"/>
+  <rect x="700" y="210" width="200" height="190" rx="8" fill="#3b2414" stroke="#1a0f08" stroke-width="8"/>
+  <path d="M700 300 A100 100 0 0 1 900 300" fill="none" stroke="#1a0f08" stroke-width="6"/>
+  <circle cx="860" cy="320" r="14" fill="none" stroke="#8a8f99" stroke-width="5"/>
+  <rect x="700" y="396" width="200" height="6" fill="#ffcf7a" opacity="0.8"/>
+  <rect width="1600" height="900" fill="url(#glow)"/>
+</svg>

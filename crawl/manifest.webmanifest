@@ -1,7 +1,7 @@
 {
   "name": "Crawl Night",
   "short_name": "Crawl",
-  "description": "Game-master companion for tabletop RPG nights: TV, table tablet, player phones and a GM console.",
+  "description": "Game-master companion for tabletop RPG nights: TV stage, phone/computer character sheets, and a GM console.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#07060a",

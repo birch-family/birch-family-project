@@ -2,7 +2,7 @@
 // saves to this browser, and broadcasts the public view + show effects to the other screens.
 
 import { connect, serverInfo, gmKey, sendLogsNow, MODE } from './net.js';
-import { validatePack, indexPack, applySheetSet, sheetSetsOf, DEFAULT_SHEETS, STAT_KEYS, STAT_NAMES } from './pack.js';
+import { validatePack, indexPack, applySheetSet, sheetSetsOf, DEFAULT_SHEETS, STAT_KEYS, STAT_NAMES, isCampaignPack } from './pack.js';
 import { createGame, reduce, describeTarget, damagePreview, crawlerTarget, effectPenalty, SAVE_VERSION, lootOpensHere } from './state.js';
 import { publicView } from './view.js';
 import { createBoardView } from './boardview.js';
@@ -30,6 +30,12 @@ import { FIGHT_PACES } from './showtime.js';
 import { nextMove, handoffNote, rollRequest, WAIT_CHOICES, approachGap, repeatCount, REPEAT_LIMIT, closeIn } from './autopilot.js';
 import { vetLine, VET_HELLO } from './veteran.js';
 import { chores, restDecision, restPolicy, nudgeDue, readyState } from './group.js';
+import { createCampaign, reduceCampaign, sessionMove, publicCampaign, withRoster, playersOf, everyoneReady, notSeen, PHASES as SESSION_PHASES, PHASE_TITLES } from './campaign/session.js';
+import { STEP_TITLES } from './campaign/builder.js';
+import {
+  AI_GM_MODELS, AI_GM_DEFAULTS, cleanAiSettings, aiTarget, buildAiRequest,
+  compileAiRuling, aiVoiceFor, callGeminiAiGm, callGeminiLiveTts, testGeminiKey,
+} from './aigm.js';
 
 startLog('gm');
 keepAwake(); // the screen stays on while the game is open (awake.js)
@@ -47,6 +53,18 @@ let state = null;
 let info = null;
 let packProblems = { errors: [], warnings: [] };
 let packSource = 'demo';
+// Which campaign tonight is (index.html's "Host tonight" buttons pass ?campaign=): 'classic' is the
+// original one-shot (pack.json), anything else a campaign pack beside it (src/campaign/session.js).
+const CAMPAIGNS = ['classic', 'floor-one'];
+const CAMPAIGN = (() => {
+  const q = new URLSearchParams(location.search).get('campaign');
+  try {
+    if (q && CAMPAIGNS.includes(q)) { localStorage.setItem('crawl-campaign', q); return q; }
+    const kept = localStorage.getItem('crawl-campaign');
+    return CAMPAIGNS.includes(kept) ? kept : 'classic';
+  } catch { return CAMPAIGNS.includes(q) ? q : 'classic'; }
+})();
+let campaignNote = ''; // why the chosen campaign couldn't load (and the original one did)
 let online = false;
 const ui = { restSay: null, nudgeText: '', tab: 'scene', achTargets: new Set(), giveItem: {}, lootTo: '', monsterTarget: {}, monsterAdv: {}, attackAdv: {}, amount: {}, customFight: { monsterId: '', count: 1, ambush: false }, announceTitle: '', announceText: '', npcLine: '' };
 const rollPads = new Map();
@@ -59,6 +77,38 @@ const apStatusEl = h('div', { class: 'live-item ap-status', role: 'status' });
 const autoBtn = $('autoBtn');
 const handoffEl = $('handoff');
 let handoffShown = null;
+
+// ---- AI Game Master (Hybrid Autopilot with Gemini)
+// Settings and API key stay strictly in this GM browser's localStorage — never in state or sent to phones.
+const AI_SETTINGS_KEY = 'crawl-ai-gm';
+const AI_KEY_STORAGE = 'crawl-ai-gm-key';
+const ai = {
+  settings: cleanAiSettings((() => { try { return JSON.parse(localStorage.getItem(AI_SETTINGS_KEY) || 'null'); } catch { return null; } })()),
+  key: (() => { try { return localStorage.getItem(AI_KEY_STORAGE) || ''; } catch { return ''; } })(),
+  showKey: false,
+  busy: null,       // { key, note } while waiting on Gemini
+  draft: null,      // { target, ruling, model, fallback } in Co-Pilot mode
+  error: null,      // { key, text, target } on API error
+  undo: null,       // { state, label } snapshot before last applied AI ruling
+  test: null,       // { busy, ok, text } for Setup "Test key"
+  handledRolls: new Set(),
+  dismissedKeys: new Set(),
+  blobUrls: [],
+};
+const aiGmActive = () => !!(ai.settings.enabled && ai.key.trim());
+function saveAiSettings() {
+  try { localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(ai.settings)); } catch { /* private mode */ }
+}
+function saveAiKey(v) {
+  ai.key = String(v || '').trim();
+  try {
+    if (ai.key) localStorage.setItem(AI_KEY_STORAGE, ai.key);
+    else localStorage.removeItem(AI_KEY_STORAGE);
+  } catch { /* private mode */ }
+}
+function revokeAiBlobs() {
+  while (ai.blobUrls.length > 4) { try { URL.revokeObjectURL(ai.blobUrls.shift()); } catch { /* ignore */ } }
+}
 
 const net = connect({ role: 'gm', onMessage, onStatus: (s) => { online = s === 'online'; renderTop(); } });
 // on the website: tonight's room (cloud.js), started from Setup
@@ -89,7 +139,9 @@ async function loadPack() {
     try {
       const key = gmSealKey();
       const list = await openGmList(key);
-      pack = await openSealedJson(key, list.pack);
+      const sealedCampaign = CAMPAIGN !== 'classic' ? list.packs?.[CAMPAIGN] : null;
+      if (CAMPAIGN !== 'classic' && !sealedCampaign) campaignNote = 'That campaign isn’t in the sealed copy yet (run crawl/seal.mjs again and publish). Here’s the original.';
+      pack = await openSealedJson(key, sealedCampaign || list.pack);
       await loadPictures(list.players);
       base = SEALED;
       packSource = 'private';
@@ -106,7 +158,9 @@ async function loadPack() {
   }
   if (MODE === 'party' && info?.content?.found) {
     try {
-      const r = await fetch('/content/pack.json', { cache: 'no-store' });
+      const wanted = CAMPAIGN !== 'classic' && (info.content.campaigns || []).includes(CAMPAIGN) ? `${CAMPAIGN}.json` : 'pack.json';
+      if (CAMPAIGN !== 'classic' && wanted === 'pack.json') campaignNote = `There’s no ${CAMPAIGN}.json in your content folder yet. Here’s the original.`;
+      const r = await fetch(`/content/${wanted}`, { cache: 'no-store' });
       if (!r.ok) throw new Error(`the server said ${r.status}`);
       pack = await r.json();
       base = '/content/';
@@ -116,7 +170,7 @@ async function loadPack() {
     }
   }
   if (!pack) {
-    pack = await (await fetch('demo/pack.json', { cache: 'no-cache' })).json();
+    pack = await (await fetch(CAMPAIGN !== 'classic' ? `demo/${CAMPAIGN}.json` : 'demo/pack.json', { cache: 'no-cache' })).json();
     base = 'demo/';
     packSource = 'demo';
   }
@@ -130,9 +184,17 @@ async function loadPack() {
     return;
   }
   rawPack = pack;
-  const saved = loadSave();
-  useSheets(saved?.sheets);
-  state = saved || createGame(pack, { sheets: DEFAULT_SHEETS });
+  let saved;
+  if (isCampaignPack(rawPack)) {
+    // a campaign: no crawlers yet; Session Zero makes them (src/campaign/session.js)
+    saved = loadCampaignSave();
+    state = saved || newCampaignGame();
+    useCampaign();
+  } else {
+    saved = loadSave();
+    useSheets(saved?.sheets);
+    state = saved || createGame(pack, { sheets: DEFAULT_SHEETS });
+  }
   snapshot(saved ? 'loaded the saved game' : 'new game');
   $('packTitle').textContent = pack.title;
   broadcastView();
@@ -145,6 +207,26 @@ function useSheets(sheets) {
   pack = applySheetSet(rawPack, sheets || DEFAULT_SHEETS);
   idx = indexPack(pack);
 }
+
+/** A campaign's pack as the game sees it: the crawlers made in Session Zero, and their made-up items. */
+function useCampaign() {
+  pack = withRoster(rawPack, state.campaign);
+  idx = indexPack(pack);
+}
+function newCampaignGame() {
+  const s = createGame(withRoster(rawPack, { roster: [], items: [] }));
+  s.sceneId = null; // no scene until the announcement
+  s.campaign = createCampaign(rawPack);
+  return s;
+}
+function loadCampaignSave() {
+  try {
+    const s = JSON.parse(localStorage.getItem(`crawl-game:${rawPack.id}`) || 'null');
+    if (s?.v === SAVE_VERSION && s.packId === rawPack.id && s.campaign?.roster?.every((c) => s.crawlers[c.id])) return s;
+  } catch { /* corrupt save: start fresh */ }
+  return null;
+}
+const inSession = () => !!(state?.campaign && state.campaign.phase !== 'play');
 
 const saveKey = () => `crawl-game:${pack.id}`;
 function loadSave() {
@@ -176,7 +258,7 @@ function dispatch(action) {
   if (!state) return false;
   let r;
   try {
-    r = reduce(state, idx, action);
+    r = state.campaign ? reduceCampaign(state, idx, action) : reduce(state, idx, action);
   } catch (err) {
     // a bug in the rules code: keep the game as it was, and say so
     logError('action-crashed', { action, error: err });
@@ -193,6 +275,7 @@ function dispatch(action) {
   }
   const before = state;
   state = r.state;
+  if (state.campaign && String(action.type).startsWith('campaign/')) useCampaign(); // the roster may have changed
   actionCount += 1;
   log('action', { type: action.type, action, fx: r.fx.map((f) => f.kind), changed: summarizeChange(before, state) });
   if (SNAPSHOT_ON.has(action.type) || actionCount % SNAPSHOT_EVERY === 0) snapshot(action.type);
@@ -204,6 +287,7 @@ function dispatch(action) {
   }
   render();
   if (state.autopilot?.on && !action.auto) autopilotSoon(0);
+  if (aiGmActive() && !inSession()) queueMicrotask(aiGmTick);
   return true;
 }
 
@@ -213,6 +297,10 @@ function broadcastView() {
   view.assetBase = base;
   view.mode = MODE;
   view.joinUrl = info?.joinUrl || '';
+  if (state.campaign) view.campaign = publicCampaign(state, idx, rawPack);
+  view.aiGm = aiGmActive()
+    ? { on: true, mode: ai.settings.mode, busy: !!ai.busy, note: ai.busy?.note || '' }
+    : { on: false, mode: 'copilot', busy: false, note: '' };
   view.joinAnywhere = !!info?.tunnel; // the web tunnel: any network, private link
   if (night) {
     view.joinUrl = night.status().joinUrl;
@@ -244,6 +332,8 @@ function gmFx(f) {
   if (f.kind === 'submitted' || f.kind === 'joined') { play('ping'); toast(f.kind === 'joined' ? `${f.name} joined` : `${f.name}: ${f.summary}`); }
   if (f.kind === 'roll' && f.crawlerId) play('ping');
   if (f.kind === 'move-proposed') { play('ping'); toast(`${f.name} wants to move. Accept it on the board.`); }
+  if (f.kind === 'session-joined') { play('ping'); toast(`${f.name || 'A phone'} joined`); }
+  if (f.kind === 'session-ready') { play('ping'); toast(`${f.name} is ready${f.how === 'pregen' ? ' (ready-made)' : ''}`); }
   if (f.kind === 'favor') toast(`${f.name} spends AI Favor to reroll`);
   if (f.kind === 'intervening') toast(`${f.name} intervenes for ${f.for}`);
 }
@@ -451,7 +541,7 @@ function narrateParas(scene, list) {
 }
 
 function narratorCard() {
-  if (!narrator.available) return h('section', { class: 'card' }, h('h3', null, '🎙️ Narrator'), h('p', { class: 'muted' }, 'This browser can’t speak. Try Safari or Chrome on the Mac.'));
+  if (!narrator.available) return h('section', { class: 'card' }, h('h3', null, '🎙️ Fallback Computer Voice'), h('p', { class: 'muted' }, 'This browser can’t speak. Try Safari or Chrome on the Mac.'));
   const list = narrator.voices();
   const voice = narrator.voice();
   const s = narrator.settings;
@@ -461,26 +551,26 @@ function narratorCard() {
     h('span', { class: 'muted small' }, `${s[key].toFixed(2)} ${hint}`));
   const plain = !voice || !isMaleVoice(voice) || !/enhanced|premium|natural|neural/i.test(voice.name);
   return h('section', { class: 'card' },
-    h('h3', null, '🎙️ Narrator'),
-    h('p', { class: 'muted small' }, 'Reads the Read aloud boxes (🎙️ Narrate on the Scene tab). The voice plays from this Mac: to hear it on the TV speakers, pick the TV as the Mac’s sound output (Control Center → Sound).'),
+    h('h3', null, '🎙️ Fallback Computer Voice'),
+    h('p', { class: 'muted small' }, 'Offline fallback only — used when no Gemini pre-recorded clip or Live Gemini TTS audio is available. Recorded & Live Gemini voices always play at native studio speed (1.0×).'),
     list.length
-      ? h('label', { class: 'narr-slider' }, h('span', null, 'Voice'), h('select', { 'aria-label': 'Narrator voice', onchange: (e) => narrator.setSettings({ voiceURI: e.target.value }) },
+      ? h('label', { class: 'narr-slider' }, h('span', null, 'Voice'), h('select', { 'aria-label': 'Fallback narrator voice', onchange: (e) => narrator.setSettings({ voiceURI: e.target.value }) },
         list.map((v, i) => h('option', { value: v.voiceURI, selected: v.voiceURI === voice?.voiceURI }, `${i === 0 ? '★ ' : ''}${v.name} (${v.lang})`))))
       : h('p', { class: 'muted' }, 'No English voices found yet. They can take a moment to load; if none appear, see the tip below.'),
-    slider('Speed', 'rate', '0.6', '1.3', '(1 = normal)'),
-    slider('Pitch', 'pitch', '0.5', '1.2', '(lower = deeper)'),
+    slider('Fallback speed', 'rate', '0.6', '1.3', '(1 = normal)'),
+    slider('Fallback pitch', 'pitch', '0.5', '1.2', '(lower = deeper)'),
     h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.showOnTv, onchange: (e) => narrator.setSettings({ showOnTv: e.target.checked }) }), 'Show the words on the TV as they’re spoken'),
     h('div', { class: 'row' },
-      narrator.current?.key === 'test' ? btn('⏹ Stop', () => narrator.stop()) : btn('▶ Test the voice', () => narrator.speak('test', [NARRATOR_SAMPLE]), { class: 'primary' }),
+      narrator.current?.key === 'test' ? btn('⏹ Stop', () => narrator.stop()) : btn('▶ Test computer fallback', () => narrator.speak('test', [NARRATOR_SAMPLE], 0, { pronunciations: pack?.pronunciations }), { class: 'ghost' }),
       btn('Reset speed and pitch', () => narrator.setSettings({ rate: NARRATION_DEFAULTS.rate, pitch: NARRATION_DEFAULTS.pitch }), { class: 'ghost' })),
-    plain ? h('p', { class: 'small' }, '💡 For a richer, deeper voice, add one to the Mac: System Settings → Accessibility → Spoken Content → System voice → Manage Voices… → English, and download a male voice marked Enhanced or Premium (for example Evan or Nathan). Then reload this page and pick it here.') : null,
-    info?.audio?.length ? h('p', { class: 'small' }, `🎧 Found ${info.audio.length} recorded clip${info.audio.length === 1 ? '' : 's'} in the private audio/ folder. Matching Read aloud paragraphs play those automatically (Speed still adjusts playback pace).`) : null,
-    h('p', { class: 'muted small' }, '★ = the best narrator voice found. Only voices installed on this Mac (plus any local recordings in audio/) are used at game time.'),
+    plain ? h('p', { class: 'small' }, '💡 Tip: For the best voice, use Gemini pre-recorded clips + Live Gemini TTS above (instead of the computer fallback).') : null,
+    info?.audio?.length ? h('p', { class: 'small' }, `🎧 Found ${info.audio.length} studio Gemini clip${info.audio.length === 1 ? '' : 's'} in audio/ — matching Read aloud & System lines play those automatically at native 1.0× speed.`) : null,
   );
 }
 
 // ---------------- Scene
 function sceneTab() {
+  if (inSession()) return sessionTab();
   const scene = idx.scenes.get(state.sceneId) || pack.scenes?.[0];
   const list = h('div', { class: 'scene-list' }, (pack.scenes || []).map((s) => btn(s.title, () => dispatch({ type: 'set-scene', sceneId: s.id }), { class: s.id === state.sceneId ? 'on' : '' })));
   if (!scene) return [list, h('p', { class: 'empty' }, 'This pack has no scenes yet.')];
@@ -569,12 +659,12 @@ function playLines(who, texts) {
 function npcCard(npc) {
   if (!npc) return null;
   const onTable = state.table.mode === 'npc' && state.table.npcId === npc.id;
-  const lineInput = h('input', { type: 'text', placeholder: 'Type a line for the table…', value: '', 'aria-label': `Line for ${npc.name}` });
+  const lineInput = h('input', { type: 'text', placeholder: 'Type a line for the TV…', value: '', 'aria-label': `Line for ${npc.name}` });
   return h('div', { class: 'card', style: { marginBottom: '8px' } },
     h('div', { class: 'row' },
       portrait(base, npc.portrait, npc.name),
       h('div', { style: { flex: '1', minWidth: '0' } }, h('b', null, npc.name), h('div', { class: 'muted small' }, npc.description || '')),
-      btn(onTable ? '✓ On table (tap to clear)' : '👤 Show on table', () => dispatch(onTable ? { type: 'table', mode: 'idle' } : { type: 'table', mode: 'npc', npcId: npc.id, line: '' }), { class: onTable ? 'on' : '' }),
+      btn(onTable ? '✓ On TV (tap to clear)' : '👤 Show on TV', () => dispatch(onTable ? { type: 'table', mode: 'idle' } : { type: 'table', mode: 'npc', npcId: npc.id, line: '' }), { class: onTable ? 'on' : '' }),
     ),
     npc.gmNotes ? h('p', { class: 'gm-notes small' }, npc.gmNotes) : null,
     npc.lines?.length ? h('div', { class: 'bank' }, npc.lines.map((line, i) => {
@@ -616,6 +706,7 @@ function doLabel(d) {
   if (d.effect) return `▼ ${idx.effects.get(d.effect)?.name ?? 'Effect'}${d.on === 'all' ? ' on everyone' : ''}`;
   if (d.endFight) return 'End fight';
   if (d.roam) return `🧭 Start free roam${d.roam.label ? ` (meet at ${d.roam.label})` : ''}`;
+  if (d.crossroads) return '🧭 Open Crossroads vote';
   if (d.sitOut) return '💤 Sit out the ones with no phone';
   return 'Do it';
 }
@@ -642,8 +733,8 @@ function doIt(d, scene, after = () => {}) {
     });
     return;
   }
-  // free roam holds its step open: ending the roam ticks it (state.js roam-end)
-  if (d.roam) return void doNow(d, scene);
+  // free roam and Crossroads hold their step open until resolved
+  if (d.roam || d.crossroads) return void doNow(d, scene);
   if (doNow(d, scene)) after();
 }
 
@@ -706,6 +797,7 @@ function doNow(d, scene) {
   if (d.endFight) return confirm('End this fight? Injuries from it land now.') && dispatch({ type: 'encounter-end' });
   // free roam (roam.js): the phones move without asking until you end it (the Scene tab's button)
   if (d.roam) return dispatch({ type: 'roam', sceneId: scene.id, index: (scene.beats || []).findIndex((b) => b.do === d), gate: d.roam.gate || [], label: d.roam.label || '', minutes: Number(d.roam.minutes) || 0, text: d.roam.text || '', title: d.roam.title || 'Free roam' });
+  if (d.crossroads) return dispatch({ type: 'campaign/crossroads-open', crossroadsId: d.crossroads, sceneId: scene.id, beatIndex: (scene.beats || []).findIndex((b) => b.do === d) });
   if (d.sitOut) {
     const idle = presentCrawlers().filter((c) => !state.crawlers[c.id].claimedBy);
     if (!idle.length) { toast('Everyone here has a phone'); return true; }
@@ -1139,6 +1231,120 @@ function rulesTab() {
   ];
 }
 
+// ---------------- Session Zero (a campaign's start: src/campaign/session.js)
+// The Scene tab while a campaign's crawlers are being made and the opening plays: who's joined,
+// how far each phone has got, and the button for the next part.
+
+/** Runs every second (and on autopilot's beat): the countdown, and autopilot's Session Zero moves. */
+function sessionStep() {
+  const read = {};
+  for (const [sid, list] of Object.entries(state.readAloud || {})) read[sid] = list.length >= (idx.scenes.get(sid)?.readAloud?.length || 1);
+  let m;
+  try {
+    m = sessionMove(state, idx, { now: Date.now(), auto: !!state.autopilot?.on, narrating: !!narrator.current, read });
+  } catch (err) { logError('session-crashed', { error: err }); return; }
+  if (state.autopilot?.on) { apMove = m; paintAutopilot(); }
+  if (m.narrate) doNow({ narrate: m.narrate.paras }, idx.scenes.get(m.narrate.sceneId));
+  if (m.at !== null && m.at <= Date.now()) for (const a of m.acts) { log('session', { why: m.why, act: a.type }); dispatch({ ...a, auto: true }); }
+  if (state.campaign?.phase === 'countdown' && ui.tab === 'scene') renderPane();
+}
+
+const sessionWho = (p) => p.summary?.name || p.name || 'New player';
+function sessionPlayerRow(p) {
+  const cp = state.campaign;
+  const status = p.ready && p.crawlerId
+    ? `✓ ${idx.crawlers.get(p.crawlerId)?.name || p.crawlerId}${p.mode === 'pregen' ? ' (ready-made)' : ''}`
+    : p.mode === 'build' ? `Building: ${STEP_TITLES[p.step] || 'Review'}`
+      : p.mode === 'pregen' ? 'Looking at the ready-made crawlers' : 'Just joined';
+  const rolled = Object.keys(p.rolls || {}).filter((k) => k !== 'number');
+  return h('div', { class: 'bank-item' },
+    h('div', null,
+      h('div', { class: 't' }, p.name || 'A phone', ' ', p.ready ? h('span', { class: 'pill ok' }, 'ready') : null),
+      h('div', { class: 'x' }, status),
+      p.summary?.skills?.length && !p.ready ? h('div', { class: 'muted small' }, p.summary.skills.join(' · ')) : null,
+      cp.phase !== 'gather' && SESSION_PHASES.includes(cp.phase) && notSeen(cp).includes(p.dev) ? h('div', { class: 'muted small' }, '⏳ hasn’t tapped Continue') : null),
+    cp.phase === 'gather' ? h('div', { class: 'row' },
+      rolled.length ? btn('Allow a reroll', () => dispatch({ type: 'campaign/reroll-ok', dev: p.dev }), { class: 'small ghost', title: `Clears their rolls (${rolled.join(', ')}) so they can roll again` }) : null,
+      btn('Remove', () => { if (confirm(`Remove ${p.name || 'this phone'} from tonight?`)) dispatch({ type: 'campaign/kick', dev: p.dev }); }, { class: 'small ghost' })) : null);
+}
+
+function sessionTab() {
+  const cp = state.campaign;
+  const op = idx.campaign?.opening || {};
+  const at = SESSION_PHASES.indexOf(cp.phase);
+  const players = playersOf(cp);
+  const waiting = players.filter((p) => !p.ready);
+  const next = SESSION_PHASES[at + 1];
+  const hasPlay = !!(op.firstScene && idx.scenes.has(op.firstScene));
+  const nextLabel = { reveal: '🎭 Reveal the party', announce: '📣 The Announcement', countdown: '⏱ Start the countdown', stairs: '🚪 The doors open', door: '⬇️ Down to the door', ...(hasPlay ? { play: '🚪 Step through the door → Floor One' } : {}) }[next];
+  const go = () => {
+    if (cp.phase === 'gather' && waiting.length) {
+      if (!confirm(`Still making crawlers: ${waiting.map(sessionWho).join(', ')}. Go on without them? (They can join in later.)`)) return;
+      dispatch({ type: 'campaign/next', force: true });
+    } else dispatch({ type: 'campaign/next' });
+  };
+  const scene = (id) => (id ? idx.scenes.get(id) : null);
+  const secs = cp.phase === 'countdown' ? Math.max(0, Math.ceil((cp.countdownUntil - Date.now()) / 1000)) : 0;
+  const unseen = ['reveal', 'announce', 'stairs'].includes(cp.phase) ? notSeen(cp).map((dev) => sessionWho(players.find((p) => p.dev === dev) || {})) : [];
+  const doorView = cp.phase === 'door' ? publicCampaign(state, idx, rawPack).door : null;
+  return [
+    h('div', { class: 'card' },
+      h('div', { class: 'row' },
+        h('div', null, h('h2', null, `🎬 ${rawPack.title}: Session Zero`), h('p', { class: 'muted' }, PHASE_TITLES[cp.phase])),
+        h('span', { class: 'spacer' }),
+        at > 0 ? btn(`◀ ${PHASE_TITLES[SESSION_PHASES[at - 1]]}`, () => dispatch({ type: 'campaign/phase', phase: SESSION_PHASES[at - 1] }), { class: 'ghost small', title: 'Go back a step' }) : null,
+        nextLabel ? btn(nextLabel, go, { class: 'primary', disabled: cp.phase === 'gather' && !cp.roster.length }) : null),
+      h('ol', { class: 'session-steps' }, SESSION_PHASES.filter((p) => p !== 'play').map((p, i) => h('li', { class: i < at ? 'done' : i === at ? 'now' : '' }, PHASE_TITLES[p]))),
+      cp.phase === 'gather' ? h('p', { class: 'muted small' }, players.length
+        ? `${players.length - waiting.length} of ${players.length} ready. ${everyoneReady(cp) ? 'Everyone’s ready: reveal the party when the table is.' : 'Players join from the QR code on the TV.'}`
+        : 'Nobody yet. Players scan the QR code on the TV to join.') : null,
+      unseen.length ? h('p', { class: 'muted small' }, `Waiting for Continue from: ${unseen.join(', ')}`) : null),
+    cp.phase === 'gather' ? [
+      h('section', null, h('h3', null, `Players (${players.length})`), players.length ? h('div', { class: 'bank' }, players.map(sessionPlayerRow)) : h('p', { class: 'empty' }, 'No one has joined yet.')),
+      h('section', { class: 'card' },
+        h('h3', null, 'Table rules'),
+        h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: cp.allowAnimals, onchange: (e) => dispatch({ type: 'campaign/allow-animals', on: e.target.checked }) }), 'Allow an animal crawler (one per party, no AI Favor)'),
+        cp.veils.length ? h('p', { class: 'small' }, `Someone asked to keep these off-screen: ${cp.veils.map((v) => (idx.campaign?.safety?.veils || []).find((x) => x.id === v)?.label || v).join(', ')}.`) : h('p', { class: 'muted small' }, 'No one has asked to keep anything off-screen.')),
+    ] : null,
+    cp.phase === 'reveal' ? h('section', null, h('h3', null, 'The party'), h('div', { class: 'bank' }, pack.crawlers.map((c) => h('div', { class: 'bank-item' },
+      h('div', null, h('div', { class: 't' }, c.name), h('div', { class: 'x' }, `${c.race} · #${c.crawlerNumber || '?'} · ${c.health.max} HP · ${c.attacks.map((a) => a.name).join(', ')}`)))))) : null,
+    cp.phase === 'announce' && scene(op.announceScene) ? readAloudBlock(scene(op.announceScene)) : null,
+    cp.phase === 'countdown' ? h('div', { class: 'card attn' }, h('h2', null, `⏱ ${secs} s`), h('p', { class: 'muted' }, 'The doors open by themselves when it reaches zero.')) : null,
+    cp.phase === 'stairs' && scene(op.stairsScene) ? readAloudBlock(scene(op.stairsScene)) : null,
+    doorView ? h('div', { class: 'card' },
+      h('h2', null, doorView.question),
+      doorView.text ? h('p', null, doorView.text) : null,
+      h('ul', null, doorView.options.map((o) => h('li', null, `${o.label}: ${doorView.counts[o.id] || 0}`))),
+      h('p', { class: 'muted small' }, doorView.result ? 'Everyone has voted.' : `Waiting on: ${doorView.missing.map((cid) => idx.crawlers.get(cid)?.name || cid).join(', ') || 'nobody'}`),
+      hasPlay
+        ? h('p', { class: 'small' }, doorView.result ? 'Ready to step inside! Press “Step through the door → Floor One” above.' : 'Once everyone votes, step through the door to start Floor One.')
+        : h('p', { class: 'small' }, '🚧 This is where the build stops for now: the floor itself comes next.')) : null,
+    scene(cp.phase === 'stairs' ? op.stairsScene : op.announceScene)?.gmNotes?.length && ['announce', 'stairs'].includes(cp.phase)
+      ? h('section', null, h('h3', null, 'GM notes'), h('ul', { class: 'gm-notes' }, scene(cp.phase === 'stairs' ? op.stairsScene : op.announceScene).gmNotes.map((n) => h('li', null, n)))) : null,
+  ];
+}
+
+/** Tonight's campaign: the original one-shot, or a campaign that starts with making crawlers. */
+function campaignCard() {
+  const choices = [
+    { id: 'classic', title: 'The original one-shot', note: 'Six ready-made crawlers, straight into the story.' },
+    { id: 'floor-one', title: 'Floor One, from Level 1', note: 'Players build a crawler or take a ready-made one, then the first floor, one decision at a time.' },
+  ];
+  const pick = (id) => {
+    if (id === CAMPAIGN) return;
+    const u = new URL(location.href);
+    u.searchParams.set('campaign', id);
+    location.assign(u.toString()); // each campaign keeps its own save
+  };
+  return h('section', { class: 'card' },
+    h('h3', null, '🗺️ Campaign'),
+    choices.map((c) => h('label', { class: 'sheet-opt' },
+      h('input', { type: 'radio', name: 'campaign', checked: c.id === CAMPAIGN, onchange: () => pick(c.id) }),
+      h('span', null, h('b', null, c.title), h('span', { class: 'muted small' }, ` ${c.note}`)))),
+    campaignNote ? h('p', { class: 'small' }, `⚠️ ${campaignNote}`) : null,
+    h('p', { class: 'muted small' }, 'Each campaign keeps its own saved game in this browser. Switching reloads this screen; the phones and TV follow.'));
+}
+
 // ---------------- Setup
 /** Which crawler sheets tonight's game uses. Changing them starts the game over. */
 function sheetsCard() {
@@ -1275,7 +1481,7 @@ function nightCard() {
   if (!n.live) {
     return h('section', { class: 'card' },
       h('h3', null, '🌐 Game night'),
-      h('p', null, 'Start tonight’s room: phones, the TV and the table join with a QR code that works for one hour (add more time as you go, up to six). When it ends, the code opens nothing.'),
+      h('p', null, 'Start tonight’s room: player phones/computers and the TV join with a QR code that works for one hour (add more time as you go, up to six). When it ends, the code opens nothing.'),
       problem,
       btn(nightBusy ? 'Starting…' : '▶ Start game night (1 hour)', doing(() => night.start()), { class: 'primary', disabled: nightBusy }));
   }
@@ -1285,10 +1491,10 @@ function nightCard() {
     h('div', { class: 'row', style: { alignItems: 'flex-start' } },
       h('div', { class: 'qr-small' }, qrSvg(n.joinUrl)),
       h('div', null,
-        h('p', null, 'Phones scan this (any network). The TV shows it in Lobby mode.'),
+        h('p', null, 'Players scan this on phones or open the link on a computer. The TV shows it in Lobby mode.'),
         h('p', { class: 'muted small' }, 'This code is tonight’s key: share it only with the players. Everything that passes through the relay is sealed with it.'),
-        h('p', null, h('a', { href: n.tvUrl, target: '_blank' }, '📺 Open the TV screen ↗'), ' · ', h('a', { href: n.tableUrl, target: '_blank' }, '👹 Table ↗')),
-        h('p', { class: 'muted small' }, 'For a TV or tablet browser: open the link on this Mac and share the screen, or send the link to that device (it’s the same key).'),
+        h('p', null, h('a', { href: n.tvUrl, target: '_blank' }, '📺 Open the TV screen ↗')),
+        h('p', { class: 'muted small' }, 'For the TV: open the link on this computer and share/mirror the screen, or send the link to the TV browser (it’s the same key).'),
       ),
     ),
     problem,
@@ -1299,7 +1505,7 @@ function nightCard() {
 }
 
 function setupTab() {
-  const out = [];
+  const out = [campaignCard()];
   if (night) out.push(nightCard(), nightLogCard());
   if (MODE === 'party' && info) {
     out.push(h('section', { class: 'card' },
@@ -1307,12 +1513,12 @@ function setupTab() {
       h('div', { class: 'row', style: { alignItems: 'flex-start' } },
         h('div', { class: 'qr-small' }, qrSvg(info.joinUrl)),
         h('div', null,
-          h('p', null, info.tunnel ? 'Phones and the table tablet join (from any network) at:' : 'Phones and the table tablet join at:'),
+          h('p', null, info.tunnel ? 'Player phones and computers join (from any network) at:' : 'Player phones and computers join at:'),
           h('p', { class: info.tunnel ? 'small' : null, style: { wordBreak: 'break-all' } }, h('b', null, info.joinUrl)),
           h('p', { class: 'muted small' }, info.tunnel
             ? 'Web tunnel: this link is tonight’s key. Anyone with it can join, so share it only with the players. Restarting the server makes a new one. The TV shows this QR code in Lobby mode.'
             : 'Everyone must be on the same Wi-Fi as this Mac. The TV shows this QR code in Lobby mode.'),
-          h('p', null, h('a', { href: 'tv.html', target: '_blank' }, 'Open the TV screen ↗'), ' · ', h('a', { href: 'table.html', target: '_blank' }, 'Table ↗')),
+          h('p', null, h('a', { href: 'tv.html', target: '_blank' }, '📺 Open the TV screen ↗')),
         ),
       ),
     ));
@@ -1321,7 +1527,7 @@ function setupTab() {
     out.push(h('section', { class: 'card' },
       h('h3', null, '🧪 Sample mode'),
       h('p', null, 'Everything runs inside this browser. Open the other screens as tabs or windows:'),
-      h('p', { class: 'row' }, h('a', { href: 'tv.html', target: '_blank' }, '📺 TV ↗'), h('a', { href: 'table.html', target: '_blank' }, '👹 Table ↗'), h('a', { href: 'play.html', target: '_blank' }, '📱 Player ↗ (open one per crawler)')),
+      h('p', { class: 'row' }, h('a', { href: 'tv.html', target: '_blank' }, '📺 TV ↗'), h('a', { href: 'play.html?view=sheet', target: '_blank' }, '💻 Computer Sheet ↗'), h('a', { href: 'play.html?view=phone', target: '_blank' }, '📱 Phone HUD ↗')),
       h('p', { class: 'muted small' }, 'For a real game night, run "node crawl/server.mjs" on the Mac (see crawl/README.md).'),
     ));
   }
@@ -1341,8 +1547,8 @@ function setupTab() {
       try {
         const s = JSON.parse(await e.target.files[0].text());
         if (s?.v !== SAVE_VERSION || s.packId !== pack.id) throw new Error('that save is for a different adventure');
-        useSheets(s.sheets);
         state = s;
+        if (state.campaign) useCampaign(); else useSheets(s.sheets);
         save();
         broadcastView();
         renderAll();
@@ -1350,6 +1556,7 @@ function setupTab() {
       } catch (err) { toast(`Couldn't load: ${err.message}`); }
     } });
       out.push(autopilotCard());
+      out.push(aiGmCard());
       out.push(fightPaceCard());
       out.push(veteranCard());
   out.push(h('section', { class: 'card' },
@@ -1362,7 +1569,7 @@ function setupTab() {
           setTimeout(() => URL.revokeObjectURL(a.href), 1000);
         }),
         file,
-        btn('🔄 Reset game', () => { if (confirm('Start over? Health, loot, achievements and phones all reset.')) { snapshot('before a reset'); state = createGame(pack, { sheets: state.sheets }); log('reset'); save(); broadcastView(); renderAll(); } }, { class: 'danger' }),
+        btn('🔄 Reset game', () => { if (confirm('Start over? Health, loot, achievements and phones all reset.')) { snapshot('before a reset'); if (state.campaign) { state = newCampaignGame(); useCampaign(); } else state = createGame(pack, { sheets: state.sheets }); log('reset'); save(); broadcastView(); renderAll(); } }, { class: 'danger' }),
       ),
     ));
   }
@@ -1381,6 +1588,8 @@ function renderLive() {
 
   fill(liveEl,
     state.autopilot?.on ? apStatusEl : null,
+    aiGmLive(),
+    campaignLive(),
     state.prompt ? promptCard() : null,
     groupLive(),
     enc ? h('div', { class: 'live-item attn' },
@@ -1498,6 +1707,44 @@ function movingCard(scene) {
       btn('⏳ No time for that', () => sendNudge({ title: '🧭 There’s no time for that', text: 'Keep moving, crawlers. The floor won’t wait.' }), { class: 'ghost' })));
 }
 
+/** Live panel (Floor One campaign play): active Crossroads vote + 150 h clock, HUD, quests & clocks. */
+function campaignLive() {
+  const cp = state.campaign;
+  if (!cp || cp.phase !== 'play') return null;
+  const pub = publicCampaign(state, idx, rawPack);
+  const out = [];
+  const cr = pub?.crossroads;
+  if (cr) {
+    out.push(h('div', { class: 'live-item attn' },
+      h('b', null, `🧭 Crossroads: ${cr.title}`),
+      cr.text ? h('div', { class: 'small' }, cr.text) : null,
+      h('div', { class: 'bank', style: { marginTop: '6px' } }, cr.options.map((o) => h('div', { class: 'bank-item' },
+        h('div', null,
+          h('div', { class: 't' }, o.label, o.costText ? h('span', { class: 'pill', style: { marginLeft: '6px' } }, `⏱ ${o.costText}`) : null),
+          o.hint ? h('div', { class: 'x' }, o.hint) : null),
+        h('div', { class: 'row' },
+          h('span', { class: 'pill' }, `${cr.counts[o.id] || 0}`),
+          btn('Pick', () => dispatch({ type: 'campaign/crossroads-decide', option: o.id, close: true }), { class: cr.leaders.includes(o.id) ? 'primary small' : 'ghost small', title: 'Commit this choice' }))))),
+      h('div', { class: 'muted small' }, cr.missing.length ? `Waiting on: ${cr.missing.map((cid) => crawlerName(cid)).join(', ')}` : cr.tie ? 'Tied! Pick an option above to break the tie.' : 'All votes in.')));
+  }
+  const clk = pub?.clock;
+  const doneQ = (pub?.quests || []).filter((q) => q.done).length;
+  out.push(h('details', { class: 'live-item', open: cr ? null : true },
+    h('summary', null, h('b', null, `⏳ Floor ${cp.floor}${clk ? ` · Day ${clk.day} · ${clk.text} left` : ''}`)),
+    h('div', { class: 'row wrap', style: { marginTop: '6px' } },
+      btn('+15 min', () => dispatch({ type: 'campaign/spend-hours', hours: 0.25, why: 'GM clock' }), { class: 'ghost small' }),
+      btn('+1 h', () => dispatch({ type: 'campaign/spend-hours', hours: 1, why: 'GM clock' }), { class: 'ghost small' }),
+      btn(pub?.hudLocked ? '🔓 Unlock HUD' : '✓ HUD online', () => dispatch({ type: 'campaign/unlock-hud', on: !!pub?.hudLocked }), { class: pub?.hudLocked ? 'primary small' : 'ghost small' })),
+    pub?.guide ? h('div', { class: 'small', style: { marginTop: '6px' } }, `🎓 Guide: ${pub.guide.name}`) : null,
+    pub?.quests?.length ? h('div', { class: 'small', style: { marginTop: '6px' } },
+      h('b', null, `Quests (${doneQ}/${pub.quests.length}): `),
+      pub.quests.map((q) => `${q.done ? '✓' : '○'} ${q.title}`).join(' · ')) : null,
+    pub?.clocks?.length ? h('div', { class: 'muted small', style: { marginTop: '4px' } },
+      pub.clocks.map((c) => `⏱ ${c.label}: ${c.filled}/${c.segments}`).join(' · ')) : null,
+    pub?.flags?.length ? h('div', { class: 'muted small', style: { marginTop: '4px' } }, `Flags: ${pub.flags.join(', ')}`) : null));
+  return out;
+}
+
 /** Live panel: a rest vote, the party's rest request, a rest under way, a takeover, a suggested nudge. */
 function groupLive() {
   const out = [];
@@ -1592,7 +1839,9 @@ const apClock = (() => {
 let nudgeShown = false;
 function onTick() {
   if (!state) return;
+  if (inSession()) { sessionStep(); return; }
   for (const a of chores(state, idx, Date.now())) dispatch({ ...a, auto: true });
+  if (aiGmActive()) aiGmTick();
   if (state.autopilot?.on) { if (!apTimer) autopilotTick(); return; }
   const due = !!nudgeDue(state, idx, Date.now(), { narrating: !!narrator.current });
   const live = !!(state.takeovers && Object.keys(state.takeovers).length) || state.restVote?.status === 'voting';
@@ -1609,13 +1858,14 @@ function autopilotSoon(ms = 0) {
 
 function autopilotTick() {
   if (!state?.autopilot?.on) { apMove = null; return; }
+  if (inSession()) { sessionStep(); return; }
   let m;
   try {
     // a voice: the browser's, or this scene's recorded narration
     const voice = !!(narrator.available && (narrator.voice() || sceneAudioUrls(idx.scenes.get(state.sceneId))));
     // everyone has read the card and tapped Ready: don't make them sit through the rest of the voice
     if (narrator.current && narrator.current.key !== 'test' && state.prompt && (state.prompt.continued || readyState(state).all)) { narrator.stop(); log('narration-skipped', { why: 'everyone ready' }); }
-    m = nextMove(state, idx, { now: Date.now(), narrating: !!narrator.current, voice });
+    m = nextMove(state, idx, { now: Date.now(), narrating: !!narrator.current, voice, aiGm: aiGmActive(), aiHandledRolls: ai.handledRolls });
   } catch (err) {
     logError('autopilot-crashed', { error: err });
     autopilotOff(`Autopilot hit a bug (${err.message}). It’s in the log.`);
@@ -1710,6 +1960,272 @@ autoBtn.addEventListener('click', () => {
   if (state.autopilot?.on) { autopilotOff('The GM took over.'); return; }
   if (dispatch({ type: 'autopilot', on: true, wait: AP_WAIT })) { handoffShown = null; autopilotSoon(300); toast('🤖 Autopilot is running the game. Tap it again to take over.'); }
 });
+
+// ------------------------------------------------------------------ AI Game Master (Gemini)
+function aiGmCard() {
+  const s = ai.settings;
+  const hasKey = !!ai.key.trim();
+  const statusLabel = !s.enabled ? 'Off' : !hasKey ? 'Needs API key' : s.mode === 'auto' ? 'Active · Full Auto' : 'Active · Co-Pilot';
+  const keyInput = h('input', {
+    type: ai.showKey ? 'text' : 'password',
+    value: ai.key,
+    placeholder: 'AIza… (from Google AI Studio)',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    'aria-label': 'Gemini API key',
+    oninput: (e) => { saveAiKey(e.target.value); broadcastView(); },
+  });
+  const modelSel = h('select', {
+    'aria-label': 'Gemini model',
+    onchange: (e) => { ai.settings = cleanAiSettings({ ...ai.settings, model: e.target.value }); saveAiSettings(); renderPane(); },
+  }, AI_GM_MODELS.map((m) => h('option', { value: m.id, selected: s.model === m.id }, m.label)));
+  return h('section', { class: 'card ai-gm-card' },
+    h('div', { class: 'row' },
+      h('h3', { style: { margin: 0 } }, '🤖 AI Game Master (Gemini)'),
+      h('span', { class: 'spacer' }),
+      h('span', { class: `pill${aiGmActive() ? ' ok' : ''}` }, statusLabel)),
+    h('p', { class: 'muted small' },
+      'Lets Gemini adjudicate unexpected player prompts, request real DCC skill/stat rolls, and narrate tailored outcomes while regular Autopilot keeps fights and scripted beats fast. Your key stays only in this browser’s localStorage — never committed or sent to phones.'),
+    h('label', { class: 'row small' },
+      h('input', {
+        type: 'checkbox',
+        checked: s.enabled,
+        onchange: (e) => {
+          ai.settings = cleanAiSettings({ ...ai.settings, enabled: e.target.checked });
+          saveAiSettings();
+          broadcastView();
+          renderAll();
+          if (aiGmActive()) aiGmTick();
+        },
+      }),
+      h('b', null, 'Enable AI Game Master for unexpected prompts & custom rolls')),
+    h('div', { class: 'row wrap', style: { marginTop: '8px' } },
+      btn('🧑‍✈️ Co-Pilot (draft & Approve)', () => { ai.settings = cleanAiSettings({ ...ai.settings, mode: 'copilot' }); saveAiSettings(); broadcastView(); renderAll(); }, { class: s.mode === 'copilot' ? 'primary small' : 'ghost small', 'aria-pressed': String(s.mode === 'copilot') }),
+      btn('🤖 Full Auto (hands-off)', () => { ai.settings = cleanAiSettings({ ...ai.settings, mode: 'auto' }); saveAiSettings(); broadcastView(); renderAll(); if (aiGmActive()) aiGmTick(); }, { class: s.mode === 'auto' ? 'primary small' : 'ghost small', 'aria-pressed': String(s.mode === 'auto') })),
+    h('div', { class: 'row wrap', style: { marginTop: '8px' } },
+      h('span', { class: 'small', style: { minWidth: '88px' } }, 'Gemini key'),
+      keyInput,
+      btn(ai.showKey ? 'Hide' : 'Show', () => { ai.showKey = !ai.showKey; renderPane(); }, { class: 'ghost small' }),
+      hasKey ? btn('Clear', () => { saveAiKey(''); ai.test = null; broadcastView(); renderAll(); }, { class: 'ghost small' }) : null),
+    h('div', { class: 'row wrap', style: { marginTop: '8px' } },
+      h('span', { class: 'small', style: { minWidth: '88px' } }, 'Model'),
+      modelSel,
+      btn(ai.test?.busy ? 'Testing…' : '⚡ Test key', async () => {
+        if (!ai.key.trim()) { ai.test = { busy: false, ok: false, text: 'Paste a Gemini API key first.' }; renderPane(); return; }
+        ai.test = { busy: true, ok: false, text: 'Checking Gemini API…' };
+        renderPane();
+        const r = await testGeminiKey({ apiKey: ai.key, model: ai.settings.model });
+        ai.test = r.ok
+          ? { busy: false, ok: true, text: `Connected (${r.model}${r.fallback ? ' — fell back from paid-tier model; link your Google AI Pro $10/mo credits in AI Studio for Gemini 4' : ''}): “${r.reply}”` }
+          : { busy: false, ok: false, text: r.error };
+        renderPane();
+      }, { class: 'ghost small', disabled: !!ai.test?.busy }),
+      btn(ai.voiceTestBusy ? 'Synthesizing…' : '🔊 Audition Gemini Voice', async () => {
+        if (!ai.key.trim()) { ai.test = { busy: false, ok: false, text: 'Paste a Gemini API key first to audition the live Gemini TTS voice.' }; renderPane(); return; }
+        ai.voiceTestBusy = true;
+        ai.test = { busy: true, ok: false, text: 'Generating live Gemini 3.8 Flash TTS sample…' };
+        renderPane();
+        const v = aiVoiceFor(pack, { speaker: 'narrator' });
+        const sample = 'Welcome to Floor One, Prepotente! The Dungeon AI is watching closely—try not to scream at the System.';
+        const tts = await callGeminiLiveTts({ apiKey: ai.key, text: sample, voice: v.voice, style: v.style, pronunciations: pack?.pronunciations });
+        ai.voiceTestBusy = false;
+        if (tts.ok) {
+          const url = URL.createObjectURL(new Blob([tts.bytes], { type: 'audio/wav' }));
+          ai.blobUrls.push(url);
+          revokeAiBlobs();
+          narrator.speak(`ai-audition-${Date.now()}`, [sample], 0, { show: false, audio: [url], who: '📖 Narrator', pronunciations: pack?.pronunciations });
+          ai.test = { busy: false, ok: true, text: `Playing live Gemini voice (${tts.model} · ${v.voice}) — checking “Prepotente” pronunciation.` };
+        } else {
+          ai.test = { busy: false, ok: false, text: `Gemini TTS failed: ${tts.error}` };
+        }
+        renderPane();
+      }, { class: 'ghost small', disabled: !!ai.voiceTestBusy })),
+    h('label', { class: 'row small', style: { marginTop: '8px' } },
+      h('input', {
+        type: 'checkbox',
+        checked: s.liveVoice,
+        onchange: (e) => { ai.settings = cleanAiSettings({ ...ai.settings, liveVoice: e.target.checked }); saveAiSettings(); renderPane(); },
+      }),
+      '🔊 Live Gemini TTS voice for improvised rulings (adds ~2–3 s, uses the same key)'),
+    ai.test ? h('p', { class: `small ${ai.test.ok ? 'ai-ok' : 'ai-err'}`, style: { marginTop: '6px' } }, ai.test.text) : null,
+    h('p', { class: 'muted small', style: { marginTop: '6px' } },
+      'Get or upgrade your key at ',
+      h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noreferrer' }, 'aistudio.google.com/apikey ↗'),
+      ' (Google AI Pro includes $10/month in Gemini API credits under AI Studio → Billing, with private prompts and higher limits).'),
+  );
+}
+
+function summarizeAiAction(a) {
+  switch (a.type) {
+    case 'request-roll': return `🎲 Roll: ${a.label} (${a.expr}${Number.isFinite(a.difficulty) ? ` vs ${a.difficulty}` : ''}${a.adv ? `, ${a.adv}` : ''})`;
+    case 'hp': return `❤️ HP ${a.delta > 0 ? `+${a.delta}` : a.delta} → ${describeTarget(state, idx, a.targetId)?.name || a.targetId}`;
+    case 'favor': return `✨ AI Favor ${a.delta > 0 ? `+${a.delta}` : a.delta} → ${crawlerName(a.crawlerId)}`;
+    case 'give-item': return `🎒 Give ${a.qty > 1 ? `${a.qty}× ` : ''}${idx.items.get(a.itemId)?.name || a.itemId} → ${crawlerName(a.crawlerId)}`;
+    case 'effect-add': return `⚡ Effect: ${a.name} (${a.rounds} rds) → ${describeTarget(state, idx, a.targetId)?.name || a.targetId}`;
+    case 'campaign/spend-hours': return `⏳ Spend ${a.hours} h on Floor clock`;
+    case 'campaign/set-flag': return `🚩 Set flag: ${a.flag}`;
+    case 'encounter-start': return `⚔️ Start fight: ${a.encounterId}`;
+    case 'campaign/crossroads-open': return `🧭 Open Crossroads: ${a.id}`;
+    case 'set-scene': return `🎬 Move to scene: ${idx.scenes.get(a.sceneId)?.title || a.sceneId}`;
+    default: return null;
+  }
+}
+
+function aiGmLive() {
+  const out = [];
+  if (ai.busy) {
+    out.push(h('div', { class: 'live-item ai-live busy', role: 'status' },
+      h('b', null, '🤖 AI Game Master thinking…'),
+      h('div', { class: 'small muted' }, ai.busy.note)));
+  }
+  if (ai.draft) {
+    const { target, ruling, model, fallback } = ai.draft;
+    const who = target.crawlerId ? crawlerName(target.crawlerId) : 'Party';
+    const trigger = target.kind === 'prompt'
+      ? `💬 ${who}: “${target.text}”`
+      : `🎲 ${who} rolled ${target.total} (${target.degreeName || target.degree || 'done'}) on ${target.label}`;
+    const spk = ruling.speaker === 'npc' && ruling.npcId ? `💬 ${idx.npcs.get(ruling.npcId)?.name || ruling.npcId}`
+      : ruling.speaker === 'narrator' ? '📖 Narrator' : '📣 System AI';
+    const mechLines = ruling.actions.map(summarizeAiAction).filter(Boolean);
+    out.push(h('div', { class: 'live-item attn ai-live draft' },
+      h('div', { class: 'row' },
+        h('b', null, '🤖 AI GM Draft (Co-Pilot)'),
+        h('span', { class: 'spacer' }),
+        h('span', { class: 'pill' }, spk)),
+      h('div', { class: 'small muted' }, trigger),
+      h('div', { style: { marginTop: '4px' } }, h('b', null, ruling.title)),
+      ruling.narration ? h('p', { class: 'small prompt-text', style: { margin: '4px 0' } }, `“${ruling.narration}”`) : null,
+      ruling.rollInfo ? h('div', { class: 'small muted' }, `Stakes · ✓ ${ruling.rollInfo.onSuccess} · ✗ ${ruling.rollInfo.onFail}`) : null,
+      mechLines.length ? h('ul', { class: 'ai-mech-list small' }, mechLines.map((l) => h('li', null, l))) : null,
+      ruling.gmNote ? h('div', { class: 'muted small' }, `Why: ${ruling.gmNote}`) : null,
+      ruling.warnings?.length ? h('div', { class: 'small ai-err' }, `Guardrails: ${ruling.warnings.join(' · ')}`) : null,
+      fallback ? h('div', { class: 'muted small' }, `Using ${model} (fallback).`) : null,
+      h('div', { class: 'row wrap', style: { marginTop: '6px' } },
+        btn('✓ Approve & Run', () => { const d = ai.draft; ai.draft = null; applyAiRuling(d.target, d.ruling); }, { class: 'primary small' }),
+        btn('🔄 Re-draft', () => { const t = ai.draft.target; ai.draft = null; runAiGm(t); }, { class: 'ghost small' }),
+        btn('✗ Dismiss', () => { const t = ai.draft.target; ai.dismissedKeys.add(t.key); if (t.kind === 'outcome') ai.handledRolls.add(t.rollId); ai.draft = null; renderLive(); }, { class: 'ghost small' }))));
+  }
+  if (ai.error) {
+    out.push(h('div', { class: 'live-item ai-live err' },
+      h('b', null, '⚠️ AI GM paused'),
+      h('div', { class: 'small' }, ai.error.text),
+      h('div', { class: 'row', style: { marginTop: '4px' } },
+        ai.error.target ? btn('🔄 Retry', () => { const t = ai.error.target; ai.error = null; runAiGm(t); }, { class: 'primary small' }) : null,
+        btn('Dismiss', () => { if (ai.error.target) ai.dismissedKeys.add(ai.error.target.key); ai.error = null; renderLive(); }, { class: 'ghost small' }))));
+  }
+  if (ai.undo) {
+    out.push(h('div', { class: 'live-item ai-undo-bar' },
+      h('div', { class: 'row' },
+        h('span', { class: 'small muted' }, `Last AI ruling: ${ai.undo.label}`),
+        h('span', { class: 'spacer' }),
+        btn('↩ Undo', undoAiRuling, { class: 'ghost small' }))));
+  }
+  return out.length ? out : null;
+}
+
+function undoAiRuling() {
+  if (!ai.undo) return;
+  const label = ai.undo.label;
+  state = ai.undo.state;
+  ai.undo = null;
+  if (state.campaign) useCampaign();
+  save();
+  broadcastView();
+  renderAll();
+  toast(`↩ Undid AI ruling: ${label}`);
+}
+
+function aiGmTick() {
+  if (!state || !aiGmActive() || inSession() || ai.busy || ai.draft || ai.error) return;
+  const target = aiTarget(state, idx, { handledRolls: ai.handledRolls });
+  if (!target || ai.dismissedKeys.has(target.key)) return;
+  runAiGm(target);
+}
+
+async function runAiGm(target) {
+  if (!state || !aiGmActive()) return;
+  const who = target.crawlerId ? crawlerName(target.crawlerId) : 'the party';
+  ai.busy = {
+    key: target.key,
+    note: target.kind === 'prompt' ? `Evaluating ${who}’s plan…` : `Narrating ${who}’s roll…`,
+  };
+  ai.error = null;
+  broadcastView();
+  renderLive();
+  try {
+    const req = buildAiRequest(state, idx, pack, target);
+    const res = await callGeminiAiGm({
+      apiKey: ai.key,
+      model: ai.settings.model,
+      systemInstruction: req.systemInstruction,
+      userPrompt: req.userPrompt,
+      schema: req.schema,
+    });
+    ai.busy = null;
+    if (!res.ok) {
+      ai.error = { key: target.key, text: res.error, target };
+      log('ai-gm', { error: res.error, kind: target.kind }, 'warn');
+      broadcastView();
+      renderLive();
+      return;
+    }
+    const compiled = compileAiRuling(res.data, target, state, idx);
+    if (!compiled.ok) {
+      ai.error = { key: target.key, text: compiled.error, target };
+      broadcastView();
+      renderLive();
+      return;
+    }
+    log('ai-gm', { kind: target.kind, decision: compiled.decision, model: res.model, actions: compiled.actions.map((a) => a.type) });
+    if (ai.settings.mode === 'auto') {
+      applyAiRuling(target, compiled);
+    } else {
+      ai.draft = { target, ruling: compiled, model: res.model, fallback: res.fallback };
+      play('ping');
+      broadcastView();
+      renderLive();
+    }
+  } catch (e) {
+    ai.busy = null;
+    ai.error = { key: target.key, text: e?.message || String(e), target };
+    broadcastView();
+    renderLive();
+  }
+}
+
+function applyAiRuling(target, ruling) {
+  ai.undo = { state: structuredClone(state), label: ruling.title };
+  if (target.kind === 'outcome') ai.handledRolls.add(target.rollId);
+  const auto = ai.settings.mode === 'auto';
+  for (const act of ruling.actions) {
+    dispatch({ ...act, auto });
+  }
+  broadcastView();
+  renderLive();
+  if (ruling.narration) speakAiRuling(ruling);
+}
+
+async function speakAiRuling(ruling) {
+  const whoLabel = ruling.speaker === 'npc' && ruling.npcId
+    ? `💬 ${idx.npcs.get(ruling.npcId)?.name || ruling.npcId}`
+    : ruling.speaker === 'narrator' ? '📖 Narrator' : '📣 The System AI';
+  if (ai.settings.liveVoice && ai.key.trim()) {
+    const v = aiVoiceFor(pack, { speaker: ruling.speaker, npcId: ruling.npcId });
+    const tts = await callGeminiLiveTts({ apiKey: ai.key, text: ruling.narration, voice: v.voice, style: v.style, pronunciations: pack?.pronunciations });
+    if (tts.ok) {
+      const url = URL.createObjectURL(new Blob([tts.bytes], { type: 'audio/wav' }));
+      ai.blobUrls.push(url);
+      revokeAiBlobs();
+      narrator.speak(`ai-${Date.now()}`, [ruling.narration], 0, { show: true, audio: [url], who: whoLabel, pronunciations: pack?.pronunciations });
+      return;
+    }
+    log('ai-tts', { fallback: tts.error }, 'warn');
+    toast(`⚠️ Live Gemini voice unavailable (${tts.error}) — using computer fallback voice.`);
+  }
+  if (narrator.available && narrator.voice()) {
+    narrator.speak(`ai-${Date.now()}`, [ruling.narration], 0, { show: true, who: whoLabel, pronunciations: pack?.pronunciations });
+  }
+}
 
 // ------------------------------------------------------------------ wiring
 document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { ui.tab = b.dataset.tab; renderTop(); renderPane(); }));

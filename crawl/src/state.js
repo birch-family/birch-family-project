@@ -29,25 +29,29 @@ const MAX_LOG = 60;
 const MAX_DONE_ROLLS = 12;
 const D20_PURPOSES = new Set(['check', 'to-hit', 'evade']);
 
+/** A crawler's live state at the start of a game (or when a campaign adds them to the roster). */
+export function liveCrawler(c, idx) {
+  return {
+    hp: c.health.max,
+    mana: c.mana?.max ?? 0,
+    effects: [],
+    inventory: (c.inventory || []).map((s) => ({ itemId: s.itemId, qty: s.qty ?? 1, equipped: !!s.equipped })),
+    achievements: [],
+    kills: [],
+    pendingLoot: [],
+    pendingInjuries: [],
+    claimedBy: null,
+    absent: false,
+    actions: idx.rules.actionsPerRound,
+    favor: Number(c.aiFavor) || 0,
+  };
+}
+
 /** A new game. `sheets` records which sheet set's crawlers it was made with (pack.js applySheetSet). */
 export function createGame(pack, { sheets = 'default' } = {}) {
   const idx = indexPack(pack);
   const crawlers = {};
-  for (const c of pack.crawlers) {
-    crawlers[c.id] = {
-      hp: c.health.max,
-      mana: c.mana?.max ?? 0,
-      effects: [],
-      inventory: (c.inventory || []).map((s) => ({ itemId: s.itemId, qty: s.qty ?? 1, equipped: !!s.equipped })),
-      achievements: [],
-      pendingLoot: [],
-      pendingInjuries: [],
-      claimedBy: null,
-      absent: false,
-      actions: idx.rules.actionsPerRound,
-      favor: Number(c.aiFavor) || 0,
-    };
-  }
+  for (const c of pack.crawlers) crawlers[c.id] = liveCrawler(c, idx);
   const floor = Number(pack.startFloor ?? pack.crawlers[0]?.floor ?? 1) || 1;
   return {
     v: SAVE_VERSION,
@@ -394,6 +398,10 @@ export function reduce(prev, idx, action, now = Date.now()) {
       if (next <= 0 && !t.down) {
         // remembered for the GM's prompts: "whoever kills the first mob gets marked"
         s.encounter.downs = [...(s.encounter.downs || []), { id: tid, monsterId: m.monsterId, by, round: s.encounter.round }];
+        if (String(by || '').startsWith('c:') && live(by.slice(2))) {
+          const killer = live(by.slice(2));
+          killer.kills = [...(killer.kills || []), { name: t.name, monsterId: m.monsterId, scene: idx.scenes.get(s.sceneId)?.title || '', t: now }].slice(-40);
+        }
         emit({ kind: 'down', targetId: tid, name: t.name, monster: true, byId: by });
         log(`${t.name} is down!`);
       }
@@ -1577,7 +1585,10 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const bonus = action.bonus && Number.isFinite(Number(action.bonus.value)) ? [{ by: 'gm', label: String(action.bonus.label || 'Help').slice(0, 60), value: Math.round(Number(action.bonus.value)) }] : [];
         const q = action.queueId ? s.queue.find((x) => x.id === action.queueId) : null;
         if (q) q.status = 'rolling';
-        requestRoll({ crawlerId: action.crawlerId || null, label: action.label || 'Roll', expr: action.expr, purpose: 'check', difficulty, queueId: q?.id ?? null, statCheck: !!action.statCheck, bonuses: bonus, promptId: s.prompt && (action.promptId === s.prompt.id || action.promptId === 'current') ? s.prompt.id : null, lead: action.lead ? String(action.lead) : null }, { rollerCid: action.crawlerId && action.applyEffects !== false ? action.crawlerId : null, on: 'check', adv: action.adv });
+        const aiPlan = action.aiPlan && typeof action.aiPlan === 'object'
+          ? { promptText: String(action.aiPlan.promptText || '').slice(0, 240), onSuccess: String(action.aiPlan.onSuccess || '').slice(0, 180), onFail: String(action.aiPlan.onFail || '').slice(0, 180) }
+          : null;
+        requestRoll({ crawlerId: action.crawlerId || null, label: action.label || 'Roll', expr: action.expr, purpose: 'check', difficulty, queueId: q?.id ?? null, statCheck: !!action.statCheck, bonuses: bonus, promptId: s.prompt && (action.promptId === s.prompt.id || action.promptId === 'current') ? s.prompt.id : null, lead: action.lead ? String(action.lead) : null, ...(aiPlan ? { aiPlan } : {}) }, { rollerCid: action.crawlerId && action.applyEffects !== false ? action.crawlerId : null, on: 'check', adv: action.adv });
         break;
       }
       case 'roll-result': {

@@ -62,7 +62,7 @@ export function facesFor(expr, rng = secureRandomInt) {
   return rollDice(parseDice(expr), rng).faces.map((f) => f.value);
 }
 
-export function nextMove(state, idx, { now = Date.now(), narrating = false, voice = true, rng = secureRandomInt } = {}) {
+export function nextMove(state, idx, { now = Date.now(), narrating = false, voice = true, rng = secureRandomInt, aiGm = false, aiHandledRolls = null } = {}) {
   if (!state?.autopilot?.on) return null;
   if (state.clock?.hoursLeft === 0) return { stop: 'The floor clock ran out. You decide what happens to anyone still on the floor.', why: 'The floor clock ran out' };
   const wait = state.autopilot.wait ?? AUTOPILOT_WAIT;
@@ -74,6 +74,20 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
   const act = (acts, ms, why) => ({ acts: Array.isArray(acts) ? acts : [acts], at: Math.max(t0 + ms, shown), why });
   const hold = (why, waitingOn = []) => ({ at: null, why, waitingOn });
   const present = presentOf(state);
+  // a live campaign Crossroads always waits for the table to vote (never resolved behind their back)
+  if (state.campaign?.crossroads && !state.campaign.crossroads.result) {
+    const voters = present.filter(([, c]) => onPhone(c)).map(([cid]) => cid);
+    if (!voters.length) {
+      const def = (idx.campaign?.crossroads || []).find((x) => x.id === state.campaign.crossroads.id);
+      return act({ type: 'campaign/crossroads-decide', option: def?.options?.[0]?.id, close: true }, PACE.step, 'Crossroads (no phones)');
+    }
+    const missing = voters.filter((cid) => !state.campaign.crossroads.votes?.[cid]);
+    return hold(missing.length ? `Crossroads: waiting for ${missing.map(name).join(', ')} to vote` : 'Crossroads: tied — waiting for GM ruling', missing);
+  }
+  if (aiGm) {
+    const aiRoll = (state.rolls || []).find((r) => r.status === 'done' && r.decided && r.aiPlan && !aiHandledRolls?.has(r.id));
+    if (aiRoll) return hold(`AI GM is narrating ${name(aiRoll.crawlerId)}’s roll`);
+  }
   const enc = state.encounter;
   // Moves that wait on a player: done at their deadline unless something else comes first.
   const waits = [];
@@ -144,6 +158,9 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
     if (a.kind === 'attack') {
       if (!enc || enc.phase === 'act' || enc.phase === 'surprise') return act({ type: 'resolve-queue', queueId: q.id }, PACE.quick, `${name(q.crawlerId)}: ${q.summary}`);
       continue;
+    }
+    if (a.kind === 'other' && aiGm) {
+      return hold(`AI GM is judging ${name(q.crawlerId)}’s move`);
     }
     if (a.kind === 'other' && a.roll) {
       // the player said what they'd roll for it: ask for that roll; how it went settles the action
@@ -691,6 +708,15 @@ function sceneMove(state, idx, { t0, act, hold, present, voice, rng, wait = 0 })
   // once its question has picked who goes (the riggers cross the bridge)
   const walkLater = walkNeedsAnswer(auto.walk);
   const walkNow = auto.walk && !walkLater && !mine ? walkActs(state, idx, scene.id, auto.walk, null, i) : [];
+  if (d?.crossroads && state.campaign) {
+    const cr = state.campaign.crossroads;
+    if (!cr || cr.id !== d.crossroads) {
+      return act({ type: 'campaign/crossroads-open', crossroadsId: d.crossroads, sceneId: scene.id, beatIndex: i }, PACE.step, `${step}: Crossroads`);
+    }
+    const voters = present.filter(([, c]) => onPhone(c)).map(([cid]) => cid);
+    const missing = voters.filter((cid) => !cr.votes?.[cid]);
+    return hold(`Crossroads: waiting for ${missing.map(name).join(', ') || 'the GM'} to vote`, missing);
+  }
   if (d?.roam) {
     // free roam (roam.js): the story stops waiting on Ready; everyone moves and searches on their
     // own until they all reach the gate, someone says "Let's move on" (and the time to finish up
@@ -917,7 +943,7 @@ function lingerAfter(state, idx, scene, i, t0, carded = false) {
   return t0 + PACE.step;
 }
 
-const shortDo = (d, idx) => (d.approach ? `${idx.npcs.get(d.approach)?.name ?? 'someone'} walks up` : d.npc ? `${idx.npcs.get(d.npc)?.name ?? 'someone'} speaks` : d.announce ? 'a System message' : d.fight ? 'the fight starts' : d.achievement ? `achievement: ${idx.achievements.get(d.achievement)?.title}` : d.loot ? `loot: ${idx.lootBoxes.get(d.loot)?.name}` : d.tv ? 'the TV' : d.bossIntro ? 'the boss arrives' : d.timer ? 'a timer' : d.rest ? 'a rest' : 'done');
+const shortDo = (d, idx) => (d.crossroads ? 'a Crossroads vote' : d.approach ? `${idx.npcs.get(d.approach)?.name ?? 'someone'} walks up` : d.npc ? `${idx.npcs.get(d.npc)?.name ?? 'someone'} speaks` : d.announce ? 'a System message' : d.fight ? 'the fight starts' : d.achievement ? `achievement: ${idx.achievements.get(d.achievement)?.title}` : d.loot ? `loot: ${idx.lootBoxes.get(d.loot)?.name}` : d.tv ? 'the TV' : d.bossIntro ? 'the boss arrives' : d.timer ? 'a timer' : d.rest ? 'a rest' : 'done');
 
 /** The reducer actions for a checklist step's or fight prompt's `do` (gm.js doNow, without dialogs). */
 export function doActions(d, state, idx, { sceneId = state.sceneId, ids = null } = {}) {

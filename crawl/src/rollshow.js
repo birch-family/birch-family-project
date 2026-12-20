@@ -10,7 +10,7 @@ import { play } from './sound.js';
 import { tallySteps, verdictOf, rollMs, momentSpeed, DICE_MS, DIE_MS, STEP_MS } from './showtime.js';
 import { CRAWLER_COLORS } from './boardview.js';
 
-const WHY = { 'to-hit': '🎯 To hit', evade: '🛡️ Evade', damage: '💥 Damage', check: '🎲 Check', intervene: '🤝 Intervene' };
+const WHY = { 'to-hit': '🎯 To hit', evade: '🛡️ Evade', damage: '💥 Damage', check: '🎲 Check', intervene: '🤝 Intervene', build: '🛠️ Making a crawler' };
 
 /**
  * @param {HTMLElement} layer the stage overlay (gets the arena-hud classes, so it looks the same)

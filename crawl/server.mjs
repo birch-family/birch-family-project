@@ -62,6 +62,9 @@ const AUDIO_EXT = new Set(['.wav', '.mp3', '.ogg', '.m4a']);
 const lanIps = () => Object.values(networkInterfaces()).flat().filter((n) => n && n.family === 'IPv4' && !n.internal).map((n) => n.address);
 const joinUrl = () => (TUNNELED && publicUrl ? `${publicUrl}/crawl/?join=${JOIN_KEY}` : `http://${lanIps()[0] || 'localhost'}:${PORT}/crawl/`);
 const contentFound = () => existsSync(join(CONTENT, 'pack.json'));
+// campaign packs (src/campaign/) beside pack.json, by id: floor-one.json → "floor-one"
+const CAMPAIGN_IDS = ['floor-one'];
+const campaignsFound = () => CAMPAIGN_IDS.filter((id) => existsSync(join(CONTENT, `${id}.json`)));
 const availableAudio = () => {
   try {
     return readdirSync(join(CONTENT, 'audio')).filter((f) => !f.startsWith('.') && AUDIO_EXT.has(extname(f).toLowerCase())).sort();
@@ -340,15 +343,15 @@ async function handle(req, res) {
 
   if (path === '/api/info') {
     const gm = isGm(req, url);
-    json(res, 200, { joinUrl: joinUrl(), tunnel: TUNNELED, lanIps: lanIps(), port: PORT, content: { found: contentFound(), folder: gm ? CONTENT : undefined }, audio: gm ? availableAudio() : undefined, gm, clients: clientCount(), logs: gm ? { sending: SEND_LOGS, branch: LOG_BRANCH, last: lastSend } : undefined });
+    json(res, 200, { joinUrl: joinUrl(), tunnel: TUNNELED, lanIps: lanIps(), port: PORT, content: { found: contentFound(), campaigns: campaignsFound(), folder: gm ? CONTENT : undefined }, audio: gm ? availableAudio() : undefined, gm, clients: clientCount(), logs: gm ? { sending: SEND_LOGS, branch: LOG_BRANCH, last: lastSend } : undefined });
     return;
   }
 
   if (path.startsWith('/content/')) {
     const rel = path.slice('/content/'.length);
-    if (rel === 'pack.json') {
+    if (rel === 'pack.json' || CAMPAIGN_IDS.some((id) => rel === `${id}.json`)) {
       if (!isGm(req, url)) { json(res, 403, { error: 'GM only' }); return; }
-      await sendFile(req, res, join(CONTENT, 'pack.json'));
+      await sendFile(req, res, join(CONTENT, rel));
       return;
     }
     if (rel.startsWith('audio/') && AUDIO_EXT.has(extname(rel).toLowerCase())) {
@@ -510,7 +513,7 @@ function banner() {
 
   The local network is off while the tunnel is on: only this Mac and those links reach the game.${TUNNEL ? '' : `
   Your tunnel must forward ${publicUrl} to http://127.0.0.1:${TUNNEL_PORT}.`}`
-    : `  Phones and the table tablet (same Wi-Fi), or scan the QR code on the TV:
+    : `  Player phones and computers (same Wi-Fi), or scan the QR code on the TV:
     ${joinUrl()}
 
   GM console from another device (keep this link private):

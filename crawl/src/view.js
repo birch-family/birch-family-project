@@ -51,6 +51,8 @@ export function publicView(state, idx, pack) {
       floor: def.floor ?? 1,
       portrait: def.portrait || '',
       art: def.art || '', // full-body picture for the TV's story stage
+      poses: def.poses || null,
+      hotlist: def.hotlist || null,
       blurb: def.blurb || '',
       stats: STAT_KEYS.map((k) => ({ key: k, ...(def.stats?.[k] || {}) })),
       evade: def.evade ?? 0,
@@ -69,7 +71,7 @@ export function publicView(state, idx, pack) {
       penalty: pen,
       effects: live.effects.map(publicEffect),
       actions: live.actions,
-      attacks: (def.attacks || []).map((a, i) => ({ index: i, name: a.name, toHit: toHitExpr(idx, a, pen), damage: a.damage, effects: a.effects || '', type: a.type || null, icon: a.icon || null, range: a.range ?? null })),
+      attacks: (def.attacks || []).map((a, i) => ({ index: i, name: a.name, rank: a.rank ?? null, statMod: a.statMod ?? null, mana: a.mana ?? null, toHit: toHitExpr(idx, a, pen), damage: a.damage, effects: a.effects || '', type: a.type || null, icon: a.icon || null, range: a.range ?? null })),
       moveFt: moveActionFt(def),
       stepFt: stepFt(def),
       skills: (def.skills || []).map((k) => {
@@ -79,9 +81,10 @@ export function publicView(state, idx, pack) {
       notes: (def.notes || []).map((n) => ({ title: n.title, text: n.text })),
       inventory: live.inventory.map((slot) => {
         const it = idx.items.get(slot.itemId) || {};
-        return { itemId: slot.itemId, qty: slot.qty, equipped: slot.equipped, name: it.name || slot.itemId, kind: it.kind || 'misc', rarity: it.rarity || '', icon: it.icon || '', text: it.text || '', equippable: !!it.equippable, usable: !!it.usable, heal: it.use?.healSlots ? { manaCost: it.use.manaCost || 0 } : null };
+        return { itemId: slot.itemId, qty: slot.qty, equipped: slot.equipped, name: it.name || slot.itemId, kind: it.kind || 'misc', slot: it.slot || '', rarity: it.rarity || '', icon: it.icon || '', text: it.text || '', equippable: !!it.equippable, usable: !!it.usable, heal: it.use?.healSlots ? { manaCost: it.use.manaCost || 0 } : null };
       }),
       achievements: live.achievements,
+      kills: live.kills || [],
       pendingLoot: live.pendingLoot.map((p) => {
         const box = idx.lootBoxes.get(p.lootBoxId) || {};
         return { id: p.id, name: box.name || 'Loot box', tier: box.tier || 'bronze' };
@@ -183,6 +186,7 @@ export function publicView(state, idx, pack) {
   return {
     rev: state.rev,
     packTitle: pack.title,
+    packLogo: pack.logo || '',
     cover: pack.cover || '',
     tiers: idx.tiers,
     clock: { floor: state.clock.floor, hoursLeft: state.clock.hoursLeft, dayHours: rules.dayHours },

@@ -15,9 +15,10 @@
 // it, record cuts each batch after each line's last word and keeps only clips that say their line;
 // without it, record cuts at the pauses and checks only each clip's length.
 //
-// Options: --content <folder> (default ../rpg-gamemaster). The API key comes from GEMINI_API_KEY or
-// ~/.config/gemini-api/api-key.txt and is never written anywhere. Clips hold the adventure's words,
-// so this refuses to write inside this public repo.
+// Options: --content <folder> (default ../rpg-gamemaster), --pack <file> (default pack.json, e.g.
+// floor-one.json). The API key comes from GEMINI_API_KEY or ~/.config/gemini-api/api-key.txt and
+// is never written anywhere. Clips hold the adventure's words, so this refuses to write inside this
+// public repo.
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, mkdtempSync, rmSync, unlinkSync, statSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -25,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { homedir, tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { clipPlan } from './src/voices.js';
+import { applyPronunciations, pronunciationStyleHint } from './src/pronounce.js';
 import { readWav, wavBytes, splitLines, plausible, cutAt, quietSeconds } from './src/wavsplit.js';
 import { alignLines, cutsBetween, saysLine } from './src/align.js';
 import { isInside } from './src/server-core.js';
@@ -48,8 +50,9 @@ let ears = null; // can we listen (crawl/tools/hear.py)? null until tried
 const MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
 const PAUSE = ' <long pause> <long pause> ';
 
-const packFile = join(CONTENT, 'pack.json');
-if (!existsSync(packFile)) { console.error(`No pack.json in ${CONTENT}. Use --content <folder>.`); process.exit(1); }
+const packName = arg('pack', 'pack.json');
+const packFile = join(CONTENT, packName);
+if (!existsSync(packFile)) { console.error(`No ${packName} in ${CONTENT}. Use --content <folder> / --pack <file>.`); process.exit(1); }
 const pack = JSON.parse(readFileSync(packFile, 'utf8'));
 const audioDir = join(CONTENT, 'audio');
 const have = new Set(existsSync(audioDir) ? readdirSync(audioDir).map((f) => f.replace(/\.[^.]+$/, '')) : []);
@@ -229,6 +232,9 @@ async function hearWav(wav, batch) {
 
 async function speak(c) {
   let capped = 0;
+  const spokenText = applyPronunciations(c.text, pack?.pronunciations);
+  const pHint = pronunciationStyleHint(c.text, pack?.pronunciations);
+  const fullStyle = [c.style, pHint].filter(Boolean).join(' ').trim();
   for (const model of MODELS) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       let res;
@@ -239,7 +245,7 @@ async function speak(c) {
           headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             model,
-            input: [{ type: 'user_input', content: [{ type: 'text', text: c.text, annotations: [{ type: 'speech_metadata', style: c.style }] }] }],
+            input: [{ type: 'user_input', content: [{ type: 'text', text: spokenText, annotations: [{ type: 'speech_metadata', style: fullStyle }] }] }],
             response_format: { type: 'audio' },
             generation_config: { speech_config: [{ voice: c.voice }] },
           }),

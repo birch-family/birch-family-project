@@ -4,6 +4,7 @@
 
 import { h, portrait, asset } from './ui.js';
 import { play } from './sound.js';
+import { downSound } from './showtime.js';
 import { attackLook } from './icons.js';
 import { monsterLook } from './look.js';
 
@@ -203,7 +204,7 @@ export function createStage(layer, { big = true, small = true, onShake = () => {
     down(f) {
       // the killing blow's own card comes first (it arrives just after this): the callout waits
       // for the blows on screen to finish instead of showing behind them
-      const show = () => { play('down'); callout(`${f.name}`, 'down', f.monster ? 'is down!' : `is dying! ${f.rounds} round${f.rounds === 1 ? '' : 's'} to save them`); onShake(f.targetId); };
+      const show = () => { play(downSound(f)); callout(`${f.name}`, 'down', f.monster ? 'is down!' : `is dying! ${f.rounds} round${f.rounds === 1 ? '' : 's'} to save them`); onShake(f.targetId); };
       later(60, () => (clashing ? afterClashes.push(show) : show()));
     },
     dead(f) { play('down'); callout(`${f.name}`, 'down', 'has died.'); },
