@@ -3,6 +3,7 @@
 // stats, Difficulties or anything the players haven't been shown yet. Pure: no DOM.
 
 import { describeTarget, toHitExpr, evadeExpr, effectPenalty, boardKey, lootOpensHere } from './state.js';
+import { getItemDef, effectiveCrawler } from './gear.js';
 import { STAT_KEYS } from './pack.js';
 import { PHASES, phaseName, degreeName, isSuccess } from './rules.js';
 import { hasD20 } from './dice.js';
@@ -26,8 +27,9 @@ function incomingAdvice(state, idx, a) {
   const m = state.encounter?.monsters[a.attackerId];
   const atk = m && idx.monsters.get(m.monsterId)?.attacks?.[a.attack];
   if (!live || !def || !atk) return null;
+  const eff = effectiveCrawler(def, live, state, idx);
   return evadeAdvice({
-    evadeMod: (def.evade ?? 0) + effectPenalty(live.effects), difficulty: a.difficulty, damage: atk.damage, area: a.area,
+    evadeMod: (eff.evade ?? 0) + effectPenalty(live.effects), difficulty: a.difficulty, damage: atk.damage, area: a.area,
     free: a.free && a.tries === 0, hp: live.hp, floor: state.clock?.floor ?? 1, bigMargin: idx.rules.bigMargin,
   });
 }
@@ -40,6 +42,7 @@ export function publicView(state, idx, pack) {
   const crawlers = pack.crawlers.map((def) => {
     const live = state.crawlers[def.id];
     const pen = effectPenalty(live.effects);
+    const eff = effectiveCrawler(def, live, state, idx);
     return {
       id: def.id,
       name: def.name,
@@ -54,10 +57,10 @@ export function publicView(state, idx, pack) {
       poses: def.poses || null,
       hotlist: def.hotlist || null,
       blurb: def.blurb || '',
-      stats: STAT_KEYS.map((k) => ({ key: k, ...(def.stats?.[k] || {}) })),
-      evade: def.evade ?? 0,
-      evadeExpr: evadeExpr(idx, def, pen),
-      armor: def.armor ?? 0,
+      stats: STAT_KEYS.map((k) => ({ key: k, ...(eff.stats?.[k] || def.stats?.[k] || {}) })),
+      evade: eff.evade ?? 0,
+      evadeExpr: evadeExpr(idx, { ...def, evade: eff.evade }, pen),
+      armor: eff.armor ?? 0,
       move: def.move ?? '',
       step: def.step ?? '',
       aiFavor: def.aiFavor ?? '',
@@ -71,17 +74,17 @@ export function publicView(state, idx, pack) {
       penalty: pen,
       effects: live.effects.map(publicEffect),
       actions: live.actions,
-      attacks: (def.attacks || []).map((a, i) => ({ index: i, name: a.name, rank: a.rank ?? null, statMod: a.statMod ?? null, mana: a.mana ?? null, toHit: toHitExpr(idx, a, pen), damage: a.damage, effects: a.effects || '', type: a.type || null, icon: a.icon || null, range: a.range ?? null })),
+      attacks: (eff.attacks || []).map((a, i) => ({ index: i, name: a.name, rank: a.rank ?? null, statMod: a.statMod ?? null, mana: a.mana ?? null, toHit: toHitExpr(idx, a, pen), damage: a.damage, effects: a.effects || '', type: a.type || null, icon: a.icon || null, range: a.range ?? null, fromItem: a.fromItem || null, fromItemName: a.fromItemName || null })),
       moveFt: moveActionFt(def),
       stepFt: stepFt(def),
-      skills: (def.skills || []).map((k) => {
-        const mod = k.stat ? def.stats?.[k.stat]?.mod ?? 0 : 0;
-        return { name: k.name, rank: k.rank, stat: k.stat || '', mod, check: k.stat ? k.rank + mod + pen : null, type: k.type || (k.stat ? '' : 'Passive'), notes: k.notes || '' };
+      skills: (eff.skills || []).map((k) => {
+        const mod = k.stat ? eff.stats?.[k.stat]?.mod ?? 0 : 0;
+        return { name: k.name, rank: k.rank, stat: k.stat || '', mod, check: k.stat ? k.rank + mod + pen : null, type: k.type || (k.stat ? '' : 'Passive'), notes: k.notes || '', fromItem: k.fromItem || null };
       }),
       notes: (def.notes || []).map((n) => ({ title: n.title, text: n.text })),
       inventory: live.inventory.map((slot) => {
-        const it = idx.items.get(slot.itemId) || {};
-        return { itemId: slot.itemId, qty: slot.qty, equipped: slot.equipped, name: it.name || slot.itemId, kind: it.kind || 'misc', slot: it.slot || '', rarity: it.rarity || '', icon: it.icon || '', text: it.text || '', equippable: !!it.equippable, usable: !!it.usable, heal: it.use?.healSlots ? { manaCost: it.use.manaCost || 0 } : null };
+        const it = getItemDef(state, idx, slot.itemId) || {};
+        return { itemId: slot.itemId, qty: slot.qty, equipped: slot.equipped, name: it.name || slot.itemId, kind: it.kind || 'misc', slot: it.slot || '', rarity: it.rarity || '', icon: it.icon || '', text: it.text || '', equippable: !!it.equippable, usable: !!it.usable, custom: !!it.custom, heal: it.use?.healSlots ? { manaCost: it.use.manaCost || 0 } : null };
       }),
       achievements: live.achievements,
       kills: live.kills || [],

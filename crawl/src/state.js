@@ -18,6 +18,7 @@ import { attackRange, rangeText, feetBetween, inRange, moveActionFt, stepFt, mob
 import { newLines, appendSaid } from './transcript.js';
 import { showMs, DEFAULT_PACE, FIGHT_PACES, showCapMs } from './showtime.js';
 import { poisOf, cantSearch, ROAM_LEAVE_MS } from './roam.js';
+import { getItemDef, applyEquipSlotRules, effectiveCrawler, sanitizeCustomItem } from './gear.js';
 
 /** Requests a player's phone may send. Everything else is GM-only. */
 export const PLAYER_TYPES = new Set(['claim', 'release', 'submit', 'cancel-submit', 'pass', 'roll-result', 'equip', 'open-loot', 'evade', 'take-hit', 'reroll', 'intervene', 'move-token', 'cancel-move', 'continue', 'answer',
@@ -60,6 +61,7 @@ export function createGame(pack, { sheets = 'default' } = {}) {
     rev: 0,
     seq: 0,
     crawlers,
+    customItems: {},
     sceneId: pack.scenes?.[0]?.id ?? null,
     tv: { mode: 'lobby' },
     table: { mode: 'idle', npcId: null, line: '' },
@@ -155,9 +157,10 @@ export function describeTarget(state, idx, targetId) {
     const def = idx.crawlers.get(id);
     const live = state.crawlers[id];
     if (!def || !live) return null;
+    const eff = effectiveCrawler(def, live, state, idx);
     return {
       kind: 'crawler', id: targetId, crawlerId: id, name: def.name, hp: live.hp, maxHp: def.health.max,
-      slot: slotSize(def.health.max, def.health.boxes ?? 10), evade: def.evade ?? 0, dr: def.armor ?? 0,
+      slot: slotSize(def.health.max, def.health.boxes ?? 10), evade: eff.evade ?? 0, dr: eff.armor ?? 0,
       resist: def.resist || [], immune: def.immune || [], vulnerable: def.vulnerable || [], down: live.hp <= 0,
     };
   }
@@ -235,6 +238,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
   if (by !== 'gm' && !PLAYER_TYPES.has(action.type)) return { state: prev, fx: [], error: `${action.type} is GM-only` };
   const s = structuredClone(prev);
   s.board ??= {};
+  s.customItems ??= {};
   s.proposals ??= {};
   s.moveApproval ??= 'auto';
   s.autopilot ??= { on: false, wait: 0, handoff: null };
@@ -271,7 +275,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
   const live = (cid) => s.crawlers[cid];
   // A phone may only act for the crawler it has claimed.
   const owns = (cid) => by === 'gm' || (live(cid) && live(cid).claimedBy === by);
-  const itemName = (itemId) => idx.items.get(itemId)?.name ?? itemId;
+  const itemName = (itemId) => getItemDef(s, idx, itemId)?.name ?? itemId;
   const targetName = (tid) => describeTarget(s, idx, tid)?.name ?? 'someone';
   const floor = () => s.clock.floor;
   const enc = () => s.encounter;
@@ -1101,18 +1105,26 @@ export function reduce(prev, idx, action, now = Date.now()) {
 
       // ------------------------------------------------------------------ gear
       case 'give-item':
-        if (!live(action.crawlerId) || !idx.items.has(action.itemId)) return fail('no such crawler or item');
+        if (!live(action.crawlerId) || !getItemDef(s, idx, action.itemId)) return fail('no such crawler or item');
         addItem(action.crawlerId, action.itemId, action.qty || 1);
         log(`${crawlerDef(action.crawlerId).name} got ${itemName(action.itemId)}`);
         break;
+      case 'create-item': {
+        if (!live(action.crawlerId)) return fail('no such crawler');
+        const clean = sanitizeCustomItem(action.item, { floor: floor(), idPrefix: `ai${s.seq + 1}` });
+        if (!clean) return fail('invalid item');
+        s.customItems[clean.id] = clean;
+        addItem(action.crawlerId, clean.id, Math.max(1, Math.min(5, Math.round(Number(action.qty) || 1))));
+        log(`${crawlerDef(action.crawlerId).name} acquired ${clean.name} (${clean.rarity})`);
+        break;
+      }
       case 'remove-item':
         if (!live(action.crawlerId) || !removeItem(action.crawlerId, action.itemId, action.qty || 1)) return fail('item not in inventory');
         break;
       case 'equip': {
         if (!owns(action.crawlerId)) return fail('not your crawler');
-        const slot = live(action.crawlerId).inventory.find((x) => x.itemId === action.itemId);
-        if (!slot) return fail('item not in inventory');
-        slot.equipped = !!action.equipped;
+        const eq = applyEquipSlotRules(live(action.crawlerId).inventory, action.itemId, !!action.equipped, (itemId) => getItemDef(s, idx, itemId));
+        if (!eq.ok) return fail(eq.error);
         break;
       }
 
@@ -1447,8 +1459,9 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (!(a.free && a.tries === 0)) spendAction(cid, 'an Evade');
         a.tries += 1;
         const def = crawlerDef(cid);
+        const eff = effectiveCrawler(def, live(cid), s, idx);
         const attacker = describeTarget(s, idx, a.attackerId);
-        const r = requestRoll({ crawlerId: cid, label: `Evade ${attacker?.name ?? 'the attack'} · ${a.attackName}`, expr: withMod(rules.attackDie, def.evade ?? 0), purpose: 'evade', difficulty: a.difficulty, incomingId: a.id, attackerId: a.attackerId, targetId: a.targetId }, { rollerCid: cid, on: 'evade', vsId: a.attackerId });
+        const r = requestRoll({ crawlerId: cid, label: `Evade ${attacker?.name ?? 'the attack'} · ${a.attackName}`, expr: withMod(rules.attackDie, eff.evade ?? 0), purpose: 'evade', difficulty: a.difficulty, incomingId: a.id, attackerId: a.attackerId, targetId: a.targetId }, { rollerCid: cid, on: 'evade', vsId: a.attackerId });
         a.status = 'evading';
         a.rollId = r.id;
         emit({ kind: 'evading', targetId: a.targetId, name: def.name, attacker: attacker?.name });
@@ -1482,11 +1495,12 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (!owns(cid)) return fail('not your crawler');
         const a = action.action || {};
         const def = crawlerDef(cid);
+        const eff = effectiveCrawler(def, live(cid), s, idx);
         const e = enc();
         if (e && live(cid).hp <= 0) return fail('You’re at 0 health: no actions until someone heals you');
         let summary;
         if (a.kind === 'attack') {
-          const atk = def.attacks?.[a.attack];
+          const atk = eff.attacks?.[a.attack];
           if (!atk) return fail('no such attack');
           if (!describeTarget(s, idx, a.targetId)) return fail('pick a target');
           if (e && e.phase !== 'act' && e.phase !== 'surprise') return fail(`Attacks happen in “${phaseName('act', rules)}”`);
@@ -1513,8 +1527,8 @@ export function reduce(prev, idx, action, now = Date.now()) {
           if (!text) return fail('say what you do');
           a.text = text;
           summary = text;
-          // what they'd roll for it, if they picked something: a skill on their sheet, or a stat
-          const sk = a.roll?.skill ? (def.skills || []).find((k) => k.name.toLowerCase() === String(a.roll.skill).toLowerCase()) : null;
+          // what they'd roll for it, if they picked something: a skill on their sheet (including gear-granted), or a stat
+          const sk = a.roll?.skill ? (eff.skills || []).find((k) => k.name.toLowerCase() === String(a.roll.skill).toLowerCase()) : null;
           if (sk) a.roll = { skill: sk.name };
           else if (a.roll?.stat && STAT_KEYS.includes(a.roll.stat)) a.roll = { stat: a.roll.stat };
           else delete a.roll;
@@ -1542,7 +1556,9 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const q = s.queue.find((x) => x.id === action.queueId);
         if (!q) return fail('no such action');
         if (q.action.kind !== 'attack') return fail('only attacks roll automatically');
-        const atk = crawlerDef(q.crawlerId).attacks[q.action.attack];
+        const effQ = effectiveCrawler(crawlerDef(q.crawlerId), live(q.crawlerId), s, idx);
+        const atk = effQ.attacks[q.action.attack];
+        if (!atk) return fail('no such attack');
         const target = describeTarget(s, idx, q.action.targetId);
         if (!target) return fail('the target is gone');
         if (target.down) {
