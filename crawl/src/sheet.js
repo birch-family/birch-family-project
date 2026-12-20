@@ -390,7 +390,7 @@ function pageInventory({ view, c, callbacks }) {
       h('span', { class: 'inv-acts' },
         it.usable || it.heal ? btn('Use', () => callbacks.onUseItem?.(it.itemId, `c:${c.id}`), { class: 'ghost small', disabled: hudLocked && !!it.heal }) : null,
         it.equippable ? btn(it.equipped ? 'Unequip' : 'Equip', () => callbacks.onEquip?.(it.itemId, !it.equipped), { class: 'ghost small' }) : null,
-        btn('Give', () => callbacks.onGive?.(it.itemId), { class: 'ghost small' }))));
+        btn('Give', () => callbacks.onGive?.(it.itemId), { class: 'ghost small' })))));
   while (rows.length < 15) {
     rows.push(h('div', { class: 'dcc-inv-row blank', 'aria-hidden': 'true' },
       h('span', { class: 'inv-name' }), h('span', { class: 'inv-qty' }), h('span', { class: 'inv-notes' })));
