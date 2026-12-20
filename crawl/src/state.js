@@ -1580,7 +1580,10 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const bonus = action.bonus && Number.isFinite(Number(action.bonus.value)) ? [{ by: 'gm', label: String(action.bonus.label || 'Help').slice(0, 60), value: Math.round(Number(action.bonus.value)) }] : [];
         const q = action.queueId ? s.queue.find((x) => x.id === action.queueId) : null;
         if (q) q.status = 'rolling';
-        requestRoll({ crawlerId: action.crawlerId || null, label: action.label || 'Roll', expr: action.expr, purpose: 'check', difficulty, queueId: q?.id ?? null, statCheck: !!action.statCheck, bonuses: bonus, promptId: s.prompt && (action.promptId === s.prompt.id || action.promptId === 'current') ? s.prompt.id : null, lead: action.lead ? String(action.lead) : null }, { rollerCid: action.crawlerId && action.applyEffects !== false ? action.crawlerId : null, on: 'check', adv: action.adv });
+        const aiPlan = action.aiPlan && typeof action.aiPlan === 'object'
+          ? { promptText: String(action.aiPlan.promptText || '').slice(0, 240), onSuccess: String(action.aiPlan.onSuccess || '').slice(0, 180), onFail: String(action.aiPlan.onFail || '').slice(0, 180) }
+          : null;
+        requestRoll({ crawlerId: action.crawlerId || null, label: action.label || 'Roll', expr: action.expr, purpose: 'check', difficulty, queueId: q?.id ?? null, statCheck: !!action.statCheck, bonuses: bonus, promptId: s.prompt && (action.promptId === s.prompt.id || action.promptId === 'current') ? s.prompt.id : null, lead: action.lead ? String(action.lead) : null, ...(aiPlan ? { aiPlan } : {}) }, { rollerCid: action.crawlerId && action.applyEffects !== false ? action.crawlerId : null, on: 'check', adv: action.adv });
         break;
       }
       case 'roll-result': {

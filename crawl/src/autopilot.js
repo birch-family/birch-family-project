@@ -62,7 +62,7 @@ export function facesFor(expr, rng = secureRandomInt) {
   return rollDice(parseDice(expr), rng).faces.map((f) => f.value);
 }
 
-export function nextMove(state, idx, { now = Date.now(), narrating = false, voice = true, rng = secureRandomInt } = {}) {
+export function nextMove(state, idx, { now = Date.now(), narrating = false, voice = true, rng = secureRandomInt, aiGm = false, aiHandledRolls = null } = {}) {
   if (!state?.autopilot?.on) return null;
   if (state.clock?.hoursLeft === 0) return { stop: 'The floor clock ran out. You decide what happens to anyone still on the floor.', why: 'The floor clock ran out' };
   const wait = state.autopilot.wait ?? AUTOPILOT_WAIT;
@@ -83,6 +83,10 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
     }
     const missing = voters.filter((cid) => !state.campaign.crossroads.votes?.[cid]);
     return hold(missing.length ? `Crossroads: waiting for ${missing.map(name).join(', ')} to vote` : 'Crossroads: tied — waiting for GM ruling', missing);
+  }
+  if (aiGm) {
+    const aiRoll = (state.rolls || []).find((r) => r.status === 'done' && r.decided && r.aiPlan && !aiHandledRolls?.has(r.id));
+    if (aiRoll) return hold(`AI GM is narrating ${name(aiRoll.crawlerId)}’s roll`);
   }
   const enc = state.encounter;
   // Moves that wait on a player: done at their deadline unless something else comes first.
@@ -154,6 +158,9 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
     if (a.kind === 'attack') {
       if (!enc || enc.phase === 'act' || enc.phase === 'surprise') return act({ type: 'resolve-queue', queueId: q.id }, PACE.quick, `${name(q.crawlerId)}: ${q.summary}`);
       continue;
+    }
+    if (a.kind === 'other' && aiGm) {
+      return hold(`AI GM is judging ${name(q.crawlerId)}’s move`);
     }
     if (a.kind === 'other' && a.roll) {
       // the player said what they'd roll for it: ask for that roll; how it went settles the action

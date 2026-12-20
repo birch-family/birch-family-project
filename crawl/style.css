@@ -1288,3 +1288,13 @@ button.linkish { background: none; border: 0; padding: 4px 0; text-align: left; 
 .session-steps li::before { content: counter(sz) '. '; }
 .session-steps li.done { color: var(--ok); border-color: var(--ok); }
 .session-steps li.now { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 700; }
+
+/* AI Game Master (Hybrid Autopilot) */
+.ai-gm-card input[type="password"], .ai-gm-card input[type="text"], .ai-gm-card select { flex: 1 1 200px; min-width: 140px; }
+.ai-ok { color: var(--ok); font-weight: 600; }
+.ai-err { color: var(--accent); font-weight: 600; }
+.ai-live.busy, .ai-thinking-phone { border-color: var(--hud, var(--gold)); }
+.ai-live.err { border-color: var(--accent); }
+.ai-mech-list { margin: 6px 0; padding-left: 18px; display: grid; gap: 2px; }
+.ai-undo-bar { padding: 8px 10px; }
+.tv-group.ai-busy { border-color: var(--gold); box-shadow: 0 0 2vw rgba(242, 201, 76, 0.35); }

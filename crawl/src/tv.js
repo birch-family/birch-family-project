@@ -449,13 +449,20 @@ let lastGroup = '';
 function renderGroup() {
   const r = view.rest;
   const ro = view.roam;
-  const key = JSON.stringify([r?.vote, r?.resting, ro]);
+  const ai = view.aiGm?.busy ? view.aiGm : null;
+  const key = JSON.stringify([r?.vote, r?.resting, ro, ai]);
   if (key === lastGroup) return;
   lastGroup = key;
   const v = r?.vote;
   const z = r?.resting;
-  groupEl.hidden = !v && !z && !ro;
-  if (ro && !z && !v) {
+  groupEl.hidden = !v && !z && !ro && !ai;
+  groupEl.classList.toggle('ai-busy', !!ai);
+  if (ai) {
+    fill(groupEl,
+      h('div', { class: 'kicker' }, '🤖 THE SYSTEM AI'),
+      h('b', null, ai.note || 'Evaluating your questionable life choices…'),
+      h('small', null, 'Hold tight — deciding rolls and consequences…'));
+  } else if (ro && !z && !v) {
     // free roam (roam.js): everyone on their own; where to meet, and who's ready to move on
     fill(groupEl, h('div', { class: 'kicker' }, `🧭 ${ro.title || 'Free roam'}`),
       ro.text ? h('b', null, ro.text) : null,

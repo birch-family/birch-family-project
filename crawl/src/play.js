@@ -538,6 +538,11 @@ function onYou(c) {
       h('b', null, '🔒 Crawler Interface offline'),
       h('div', { class: 'muted small' }, 'Find a Tutorial Guild to unlock exact Health numbers, Mana, Heal & loot boxes.')));
   }
+  if (view.aiGm?.busy) {
+    out.push(h('div', { class: 'card ai-thinking-phone', role: 'status' },
+      h('b', null, '🤖 AI Game Master is deciding…'),
+      h('div', { class: 'muted small' }, view.aiGm.note || 'Weighing what happens next…')));
+  }
   if (view.campaign?.crossroads) out.push(crossroadsCard(c));
   out.push(...groupCards(c));
   out.push(...incomingCards(c));
@@ -638,7 +643,7 @@ function onYou(c) {
   out.push(h('div', { class: 'big-choice' },
     btn([h('span', { 'aria-hidden': 'true' }, '⚔️'), 'Attack'], () => { builder = { ...builder, kind: 'attack', attack: null, targetId: null }; scrollNext = '.opt-list'; render(); }, { class: builder.kind === 'attack' ? 'on' : '', disabled: !foes.length || !c.attacks.length || !attackPhase, title: !foes.length ? 'Nothing to attack right now' : attackPhase ? '' : 'Attacks happen on your move' }),
     btn([h('span', { 'aria-hidden': 'true' }, '🧪'), 'Use item'], () => { builder = { ...builder, kind: 'item', itemId: null, targetId: null }; scrollNext = '.opt-list'; render(); }, { class: builder.kind === 'item' ? 'on' : '', disabled: !c.inventory.length }),
-    btn([h('span', { 'aria-hidden': 'true' }, '💬'), 'Other'], () => { builder = { ...builder, kind: 'other' }; render(); }, { class: builder.kind === 'other' ? 'on' : '' }),
+    btn([h('span', { 'aria-hidden': 'true' }, '💬'), view.aiGm?.on ? 'Try / Say' : 'Other'], () => { builder = { ...builder, kind: 'other' }; render(); }, { class: builder.kind === 'other' ? 'on' : '' }),
   ));
   if ((!foes.length || !attackPhase) && builder.kind === 'attack') builder.kind = null;
 
@@ -662,13 +667,19 @@ function onYou(c) {
   } else if (builder.kind === 'other') {
     // Send wakes up as soon as there's something to send (typing doesn't re-render the tab)
     let sendOther = null;
-    const ta = h('textarea', { placeholder: 'I sneak behind the counter and grab the cash register…', 'aria-label': 'What you do', maxlength: '280', oninput: (e) => { builder.text = e.target.value; if (sendOther) sendOther.disabled = !builder.text.trim(); } }, builder.text);
+    const aiOn = !!view.aiGm?.on;
+    const ta = h('textarea', {
+      placeholder: aiOn ? 'Try anything, talk to an NPC, or use your keyboard mic…' : 'I sneak behind the counter and grab the cash register…',
+      'aria-label': 'What you do',
+      maxlength: '280',
+      oninput: (e) => { builder.text = e.target.value; if (sendOther) sendOther.disabled = !builder.text.trim(); },
+    }, builder.text);
     // what they'd roll for it (optional): one of their skills, or a plain stat
-    const choices = [['', 'Not sure / no roll needed'], ...c.skills.filter((k) => k.check !== null).map((k) => [`skill:${k.name}`, `${skillIcon(k)} ${k.name} (d20${modText(k.check)})`]), ...c.stats.map((st) => [`stat:${st.key}`, `${STAT_ICON[st.key] || ''} ${STAT_NAMES[st.key]} (d20${modText(st.mod ?? 0)})`])];
+    const choices = [['', aiOn ? 'Let the AI GM decide' : 'Not sure / no roll needed'], ...c.skills.filter((k) => k.check !== null).map((k) => [`skill:${k.name}`, `${skillIcon(k)} ${k.name} (d20${modText(k.check)})`]), ...c.stats.map((st) => [`stat:${st.key}`, `${STAT_ICON[st.key] || ''} ${STAT_NAMES[st.key]} (d20${modText(st.mod ?? 0)})`])];
     const sel = h('select', { 'aria-label': 'What you would roll for it', onchange: (e) => { builder.roll = e.target.value; } }, choices.map(([v, l]) => h('option', { value: v, selected: builder.roll === v }, l)));
     out.push(ta, h('label', { class: 'roll-pick' }, h('span', { class: 'small' }, '🎲 What would you roll for it? (optional)'), sel),
       (sendOther = sendBtn(!!builder.text?.trim(), () => ({ kind: 'other', text: ta.value, roll: rollChoice(builder.roll) }))),
-      builder.text?.trim() ? null : h('p', { class: 'muted small', style: { textAlign: 'center' } }, 'Type what you do, then send it.'));
+      builder.text?.trim() ? null : h('p', { class: 'muted small', style: { textAlign: 'center' } }, aiOn ? '🤖 AI GM is live — improvise anything and it will judge rolls & consequences.' : 'Type what you do, then send it.'));
   }
   // with no time limit the round waits for everyone: say when you're done
   if (enc && attackPhase && c.actions > 0) out.push(btn(`✓ I’m done this round (skip ${c.actions} action${c.actions === 1 ? '' : 's'})`, () => { builder = { ...builder, kind: null }; send({ type: 'pass', crawlerId: c.id }).catch(() => {}); }, { class: 'ghost pass-btn' }));
