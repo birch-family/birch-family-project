@@ -36,7 +36,6 @@ const PAGES = [
   { name: 'crawl-gm', path: '/crawl/gm.html' },
   { name: 'crawl-play', path: '/crawl/play.html' },
   { name: 'crawl-tv', path: '/crawl/tv.html' },
-  { name: 'crawl-table', path: '/crawl/table.html' },
   { name: 'game-checks', path: '/game-checks/' },
   { name: 'game-checks-demo', path: '/game-checks/?demo' },
 ];

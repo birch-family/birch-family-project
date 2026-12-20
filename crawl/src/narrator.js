@@ -5,6 +5,7 @@
 // Only local voices and private local recordings are used at game time.
 
 import { speechPlan, chooseVoice, rankVoices, cleanSettings, audioCharAt, audioSyncRate } from './narration.js';
+import { applyPronunciations } from './pronounce.js';
 import { log, logWarn } from './log.js';
 
 const KEY = 'crawl-narrator';
@@ -69,7 +70,7 @@ export function createNarrator({ onChange = () => {}, onCue = () => {} } = {}) {
    * can show which block and paragraph is playing). `audio` is an optional array parallel to
    * `paragraphs` of pre-recorded audio URLs (null/empty entries fall back to speech synthesis).
    */
-  function speak(key, paragraphs, from = 0, { show = false, audio = null, who = null } = {}) {
+  function speak(key, paragraphs, from = 0, { show = false, audio = null, who = null, pronunciations = null } = {}) {
     const hasClips = hasAudioPlayer && Array.isArray(audio) && audio.slice(from).some(Boolean);
     if (!synth && !hasClips) return false;
     stop(true);
@@ -104,7 +105,7 @@ export function createNarrator({ onChange = () => {}, onCue = () => {} } = {}) {
       onChange();
       const sv = voice();
       plan.pieces.forEach((text, j) => {
-        const u = new SpeechSynthesisUtterance(text);
+        const u = new SpeechSynthesisUtterance(applyPronunciations(text, pronunciations));
         if (sv) { u.voice = sv; u.lang = sv.lang; }
         u.rate = settings.rate;
         u.pitch = settings.pitch;
@@ -151,7 +152,9 @@ export function createNarrator({ onChange = () => {}, onCue = () => {} } = {}) {
       current = { key, para: i, mode: 'audio' };
       onChange();
       const a = new Audio(url);
-      a.playbackRate = settings.rate;
+      // Recorded and live Gemini TTS clips are already naturally paced — play at native 1.0x
+      // so browser time-stretching doesn't add robotic pitch/warble artifacts.
+      a.playbackRate = 1;
       activeAudio = a;
       let paraSent = false;
       let lastCueAt = 0;
@@ -222,7 +225,6 @@ export function createNarrator({ onChange = () => {}, onCue = () => {} } = {}) {
 
   function setSettings(next) {
     settings = cleanSettings({ ...settings, ...next });
-    if (activeAudio) activeAudio.playbackRate = settings.rate;
     try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* private mode */ }
     log('narrator-settings', { voice: voice()?.name, rate: settings.rate, pitch: settings.pitch });
     onChange();

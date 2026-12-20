@@ -92,3 +92,17 @@ test('a campaign in Session Zero gets its own stage, over the cover and then the
   assert.equal(tvStage(door).art, 'img/stairs.svg');
   assert.equal(tvStage({ ...view, campaign: { phase: 'play' } }).mode, 'lobby');
 });
+
+test('tvStage: spotlighting an NPC switches the TV to story mode and exposes st.npc', () => {
+  const p = artPack();
+  const { run, scene } = game(p);
+  const npcId = p.npcs[0].id;
+  let v = run({ type: 'set-scene', sceneId: scene.id }, { type: 'tv', mode: 'scene' });
+  assert.equal(tvStage(v).mode, 'map');
+  assert.equal(tvStage(v).npc, null);
+
+  v = run({ type: 'table', mode: 'npc', npcId, line: 'Watch your step!' });
+  const st = tvStage(v);
+  assert.equal(st.mode, 'story');
+  assert.equal(st.npc?.id, npcId);
+});

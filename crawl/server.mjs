@@ -513,7 +513,7 @@ function banner() {
 
   The local network is off while the tunnel is on: only this Mac and those links reach the game.${TUNNEL ? '' : `
   Your tunnel must forward ${publicUrl} to http://127.0.0.1:${TUNNEL_PORT}.`}`
-    : `  Phones and the table tablet (same Wi-Fi), or scan the QR code on the TV:
+    : `  Player phones and computers (same Wi-Fi), or scan the QR code on the TV:
     ${joinUrl()}
 
   GM console from another device (keep this link private):

@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { homedir, tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { clipPlan } from './src/voices.js';
+import { applyPronunciations, pronunciationStyleHint } from './src/pronounce.js';
 import { readWav, wavBytes, splitLines, plausible, cutAt, quietSeconds } from './src/wavsplit.js';
 import { alignLines, cutsBetween, saysLine } from './src/align.js';
 import { isInside } from './src/server-core.js';
@@ -231,6 +232,9 @@ async function hearWav(wav, batch) {
 
 async function speak(c) {
   let capped = 0;
+  const spokenText = applyPronunciations(c.text, pack?.pronunciations);
+  const pHint = pronunciationStyleHint(c.text, pack?.pronunciations);
+  const fullStyle = [c.style, pHint].filter(Boolean).join(' ').trim();
   for (const model of MODELS) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       let res;
@@ -241,7 +245,7 @@ async function speak(c) {
           headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             model,
-            input: [{ type: 'user_input', content: [{ type: 'text', text: c.text, annotations: [{ type: 'speech_metadata', style: c.style }] }] }],
+            input: [{ type: 'user_input', content: [{ type: 'text', text: spokenText, annotations: [{ type: 'speech_metadata', style: fullStyle }] }] }],
             response_format: { type: 'audio' },
             generation_config: { speech_config: [{ voice: c.voice }] },
           }),

@@ -292,20 +292,23 @@ const render = scheduler(() => {
   sessionTv.reset();
   if (mode === 'lobby') renderLobby();
   else if (view.campaign?.crossroads) renderCrossroads(view.campaign.crossroads);
+  else if (st.npc && !view.prompt) renderNpcSpotlight(st.npc, view.table?.line || '');
   else { fill(midEl); lastQr = ''; }
 
   const enc = pv.encounter;
   fill(orderEl, enc ? [
     h('div', { class: 'tv-round' }, enc.round ? `Round ${enc.round}` : 'Ambush!'),
     h('ol', { class: 'tv-steps' }, enc.phases.map((p) => h('li', { class: p.key === enc.phase ? 'now' : '' }, p.name))),
-    // one row per foe: its health, and who it's swinging at this round (and how that went)
+    // one row per foe: portrait, health, who it's swinging at, and active buffs/debuffs
     enc.monsters.length ? h('div', { class: 'tv-foes' }, enc.monsters.map((m) => {
       const atk = enc.attacks.filter((x) => x.attackerId === m.id);
       return h('div', { class: `foe${m.down ? ' down' : ''}${m.boss ? ' boss' : ''}` },
-        // a long name shortens but keeps its number ("Feral Mall P… 3"), so five of them stay apart
-        h('span', { class: 'nm', title: m.name }, ...(([, base, num]) => [h('span', { class: 'b' }, base), num ? h('span', { class: 'n' }, num) : null])(m.name.match(/^(.*?)(\s+\d+)?$/))),
+        h('div', { class: 'foe-head' },
+          m.portrait ? portrait(view.assetBase, m.portrait, m.name, 'portrait foe-face') : null,
+          h('span', { class: 'nm', title: m.name }, ...(([, base, num]) => [h('span', { class: 'b' }, base), num ? h('span', { class: 'n' }, num) : null])(m.name.match(/^(.*?)(\s+\d+)?$/)))),
         m.down ? h('span', { class: 'ko' }, '☠ down') : healthBar({ hp: m.hp, max: m.maxHp, label: `${m.name} health` }),
-        atk.length ? h('span', { class: 'tg' }, atk.map((x) => `→ ${x.target} ${ATTACK_STATUS[x.status] ?? ''}`).join(' · ')) : null);
+        atk.length ? h('span', { class: 'tg' }, atk.map((x) => `→ ${x.target} ${ATTACK_STATUS[x.status] ?? ''}`).join(' · ')) : null,
+        m.effects?.length && !m.down ? h('div', { class: 'foe-fx' }, m.effects.map((e) => h('span', { class: `pill tag-${e.kind}` }, `${e.kind === 'buff' ? '▲' : '▼'} ${e.name}`))) : null);
     })) : null,
     // anything else swinging this round (a crawler turned, a trap)
     ...enc.attacks.filter((x) => !enc.monsters.some((m) => m.id === x.attackerId)).map((a) => h('div', { class: `atk ${a.status}` }, h('span', null, `${a.attacker} → ${a.target}`), h('small', null, ATTACK_STATUS[a.status] ?? ''))),
@@ -499,6 +502,17 @@ function renderClock() {
   const hrs = Math.floor(rem / 60);
   const mins = rem % 60;
   fill(clockEl, h('small', null, `Floor ${c.floor} collapses in`), `${d ? `${d}d ` : ''}${hrs}h${mins ? ` ${mins}m` : ''}`);
+}
+
+function renderNpcSpotlight(npc, line) {
+  lastQr = '';
+  fill(midEl, h('div', { class: 'tv-npc-spotlight' },
+    portrait(view.assetBase, npc.portrait, npc.name, 'portrait tv-npc-face'),
+    h('div', { class: 'tv-npc-body' },
+      h('div', { class: 'kicker' }, '💬 SPEAKING'),
+      h('h2', null, npc.name),
+      npc.description ? h('p', { class: 'tv-npc-desc' }, npc.description) : null,
+      line ? h('blockquote', { class: 'tv-npc-line', role: 'status' }, `“${line}”`) : null)));
 }
 
 function renderCrossroads(cr) {

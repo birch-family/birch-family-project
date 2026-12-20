@@ -27,7 +27,6 @@ const APP_PAGES = [
   'crawl/gm.html',
   'crawl/play.html',
   'crawl/tv.html',
-  'crawl/table.html',
   'game-checks/index.html',
 ];
 

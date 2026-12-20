@@ -188,15 +188,21 @@ test('Gemini REST parsers, model fallback, and Live TTS extraction work cleanly'
   assert.equal(res.fallback, true);
   assert.equal(res.data.decision, 'resolve');
 
-  // Live TTS fallback to lite model
+  // Live TTS fallback to lite model + automatic Prepotente pronunciation lexicon
   const ttsSeen = [];
+  let sentText = '';
+  let sentStyle = '';
   const tts = await callGeminiLiveTts({
     apiKey: 'test-key',
-    text: 'Welcome to Floor One!',
+    text: 'Welcome to Floor One, Prepotente!',
     voice: aiVoiceFor(demoPack, { speaker: 'system' }).voice,
+    style: 'Gleeful host.',
     fetchImpl: async (_url, init) => {
       const body = JSON.parse(init.body);
       ttsSeen.push(body.model);
+      const part = body.input?.[0]?.content?.[0];
+      sentText = part?.text || '';
+      sentStyle = part?.annotations?.[0]?.style || '';
       if (body.model === 'gemini-3.8-flash-tts') {
         return { ok: false, status: 429, text: async () => JSON.stringify({ error: { message: 'daily quota' } }) };
       }
@@ -208,6 +214,8 @@ test('Gemini REST parsers, model fallback, and Live TTS extraction work cleanly'
     },
   });
   assert.deepEqual(ttsSeen, ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']);
+  assert.equal(sentText, 'Welcome to Floor One, Prep-oh-ten-tay!');
+  assert.match(sentStyle, /PREH-poh-TEN-tay/);
   assert.equal(tts.ok, true);
   assert.equal(tts.bytes.length, 48);
 });
