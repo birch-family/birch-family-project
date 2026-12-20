@@ -196,6 +196,40 @@ Diagnostics shows the currency it found, or lists every currency the game has if
 - Open it from the JB button, the menu's **Checklist** button, `/w60 list`, or a key (or Deck
   button) bound under **Key Bindings → AddOns → Open or close the checklist**.
 
+### On a Hunter alt
+
+Log into a Hunter and the addon adapts. Nothing changes on the Warlock, and the page keeps showing
+the Warlock.
+
+- **The checklist is a 10-20 leveling route** (`src/hunter.js`, generated into `Data.lua`): the pet
+  taming quests, then quest hubs in route order: Mulgore, the Crossroads (two rounds), Ratchet and
+  Camp Taurajo, and the move to Stonetalon or Ashenvale at 20.
+  - **Counts:** each hub shows how many of its quests to take are done (`Crossroads: first round
+    (4/15)`) and the next one. Turn-ins are counted as you make them (`QUEST_TURNED_IN`), and at
+    login the game's completed-quest flags are read for the route's quests only.
+  - **Ticks:** a hub ticks itself when every quest to take there is done. The pet item ticks when
+    you know Tame Beast.
+  - **Click a hub** for its quest list: what to take (done ones ticked), where each one is, and what
+    to skip and why (elite, a rare drop, Tauren only, not on the route).
+  - **Sources:** quest IDs are Forever's, from the Forever quest database (outof.games). A few
+    Classic IDs that no Forever source listed are marked *verify*. The take/skip calls are ours: the
+    guides list quests without ranking them.
+  - **Ticks stay on the Hunter** (`chars[...].checks` and `.qdone`). They never reach the Warlock's
+    checklist or the page.
+- **The buffs bar shows Hunter boxes**, following what you know as you level:
+  - **Aspect:** casts Aspect of the Hawk, or Monkey before 10. It glows while no combat aspect is
+    on, including Cheetah after travel.
+  - **Pet:** calls the pet, revives it (also after a relog), starts Feed Pet when it's not Happy,
+    and casts Mend Pet once learned. The tooltip shows happiness and health.
+  - **Ammo:** counts arrows (bow, crossbow) or bullets (gun) you can use, glows under 200, and
+    the click equips the best (highest item level).
+  - **Agility:** the best Agility elixir or scroll in your bags. It glows only in a raid.
+  - **Food:** reads each bag food's Well Fed bonus from its tooltip and eats the one with the most
+    Agility, else Attack Power, else Stamina. It skips food above your level and plain food, and
+    doesn't glow when you have no stat food.
+  - **Raid buffs:** the summary counts Blessing of Might instead of Divine Spirit.
+- Diagnostics gets a "Hunter buffs bar" line saying what those boxes found.
+
 ### The menu (right-click)
 
 - **Record checklist progress** (on/off). While it's off, nothing new reaches the checklist, and the
@@ -374,10 +408,11 @@ Other places to look:
 | --- | --- |
 | `index.html`, `style.css`, `src/app.js` | The page |
 | `src/items.js` | The checklist itself: items, notes, writ routes, which game events tick each one |
+| `src/hunter.js` | The Hunter alt's 10-20 leveling route (in game only): hubs, quests to take and skip |
 | `src/model.js` | Reset times, game vs manual ticks, newest tick wins, SavedVariables (Lua) parser, diagnostics |
 | `src/sync.js` | Passcode → key, Firebase REST + live stream, "Update the Deck now", demo store |
 | `src/demo.js` | Made-up sample data for `?demo` and tests |
-| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `Checklist.lua` window, `Rules.lua`, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator list, generated `Data.lua`, key bindings), `sync.sh` (upload, page ticks into the game, updates, the update-now listener), `install-steamdeck.sh`, `version.json` |
+| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `Checklist.lua` window, `Rules.lua`, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator list, `Hunter.lua` Hunter route progress, generated `Data.lua`, key bindings), `sync.sh` (upload, page ticks into the game, updates, the update-now listener), `install-steamdeck.sh`, `version.json` |
 | `tools/addon-manifest.mjs` | Rebuilds `addon/version.json` |
 | `tools/addon-data.mjs` | Rebuilds `addon/WarlockSixty/Data.lua` from `src/items.js` |
 | `tools/addon-sim.lua` | Plays the addon through a session against a fake WoW API, with checks |

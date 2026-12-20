@@ -87,6 +87,15 @@ test('parser handles escapes, numeric keys, booleans, nil and comments', () => {
   assert.throws(() => parseSavedVariables('WarlockSixtyDB = { ["a"] = '));
 });
 
+test('the page shows the Warlock, not the Hunter alt (whose route stays in game)', () => {
+  const db = parseSavedVariables(readFileSync(new URL('./fixtures/savedvariables.lua', import.meta.url), 'utf8'));
+  assert.equal(db.chars['Testhunt - Forever'].class, 'HUNTER');
+  db.chars['Testhunt - Forever'].updated = Number.MAX_SAFE_INTEGER; // even when played last
+  const g = readGame(db);
+  assert.equal(g.name, 'Testlock');
+  assert.equal(g.ev['spell:tamebeast'], undefined);
+});
+
 test('readGame follows the most recently played Warlock', () => {
   const db = {
     chars: {
@@ -127,6 +136,10 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   assert.match(text, /Spellbook reader: GetSpellTabInfo: 2 spells/);
   assert.match(text, /Spellstone button: Major Spellstone \(item 13603\) x1: click applies it/);
   assert.match(text, /Main-hand enchant: enchant 2628: Wizard Oil box \(remembered\)/);
+  assert.doesNotMatch(text, /Hunter buffs bar/, 'no Hunter line until a Hunter logs in');
+  g.diag = { ...g.diag, hunterBar: 'ammo 250 (Sharp Arrow); food no Well Fed food; pet none out' };
+  assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }),
+    /Hunter buffs bar: ammo 250 \(Sharp Arrow\); food no Well Fed food; pet none out/);
   assert.match(text, /blocked by WoW: SimulatedProtectedCall\(\) \(last JB action:/);
   assert.match(text, /simulated API change/);
   assert.match(text, /94265 Craftsman's Writ - Goblin Rocket Fuel/);

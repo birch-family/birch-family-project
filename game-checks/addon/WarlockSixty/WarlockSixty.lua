@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.9.3"
+local VERSION = "1.10.0"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -72,12 +72,14 @@ local ITEMS = {
 local SPELLS = {
   { 23161, "Summon Dreadsteed", "spell:dreadsteed" },
   { 18540, "Ritual of Doom", "spell:doom" },
+  -- No name check for this one: the game finds a spell by name even when you don't know it.
+  { 1515, false, "spell:tamebeast" },
 }
 
 local NAMES = {
   ["indemand"] = "In Demand weekly", ["fieldhonor"] = "Field of Honor weekly",
   ["kill:drakkisath"] = "General Drakkisath", ["dungeon"] = "a dungeon boss",
-  ["bg"] = "a battleground",
+  ["bg"] = "a battleground", ["spell:tamebeast"] = "Tame Beast",
 }
 
 local function now() return GetServerTime() end
@@ -155,7 +157,7 @@ local function checkOwned(atBank)
   end
   for _, sp in ipairs(SPELLS) do
     local known = (IsPlayerSpell and IsPlayerSpell(sp[1])) or (IsSpellKnown and IsSpellKnown(sp[1]))
-    if not known and GetSpellInfo then known = GetSpellInfo(sp[2]) ~= nil end
+    if not known and GetSpellInfo and sp[2] then known = GetSpellInfo(sp[2]) ~= nil end
     if known then markOnce(sp[3]) end
   end
   checkSeal(atBank)
@@ -2924,6 +2926,7 @@ local function refreshLive()
   checkWeeklyQuests(true)
   if RequestRaidInfo then RequestRaidInfo() end
   checkRaids()
+  if ns.hunter then ns.hunter.scan() end
 end
 
 local function bossKilled(name)
@@ -3160,6 +3163,7 @@ function handlers.QUEST_TURNED_IN(questID)
   title = title or pendingTitle or ""
   pendingTitle = nil
   addLog({ q = questID, title = title, npc = UnitName("npc") })
+  if ns.hunter then ns.hunter.onQuest(questID) end
   -- Craftsman's Writ quests are numbered 94000-94499.
   if questID >= 94000 and questID < 94500 then
     mark("q" .. questID, title ~= "" and title or ("writ " .. questID))

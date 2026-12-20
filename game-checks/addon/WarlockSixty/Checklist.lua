@@ -4,6 +4,10 @@
 -- the page arrive at the next login (WarlockSixtyBoard, written by the Deck while WoW is closed).
 -- The newest tick wins, wherever it was made.
 --
+-- On a Hunter it shows the Hunter leveling route instead (ns.HUNTER, see Hunter.lua): quest hubs
+-- with "done/total" counts from the game's quest log. A Hunter's ticks stay on that character
+-- (they never reach the Warlock's checklist or the page). Click a hub for its quests.
+--
 -- Cheap by design: nothing is built until the window first opens, nothing runs while it's closed,
 -- and while it's open it only redraws on a tick, a game record, or once a minute for the reset
 -- countdowns.
@@ -38,6 +42,19 @@ local chartWin, chartSummary, chartTotals, chartEmpty, chartZero, chartMaxLbl, c
 local chartCols = {}
 local heads, groups, rows = {}, {}, {}
 local items = {}
+-- The Hunter route's quest list for one hub, opened by clicking the hub's row.
+local questWin, questTitle, questBody
+
+-- On a Hunter: the leveling route instead of the level 60 list (decided when the window is built;
+-- the class can't change without a new login, which reloads everything).
+local function hunterMode() return ns.hunter ~= nil and ns.hunter.active() end
+local hunter = false
+local function secsList() return hunter and ns.HUNTER.SECS or ns.SECS or {} end
+local function groupsList() return hunter and ns.HUNTER.GROUPS or ns.GROUPS or {} end
+local function hasSec(id)
+  for _, sec in ipairs(secsList()) do if sec.id == id then return true end end
+  return false
+end
 
 local function say(m) if ns.say then ns.say(m) end end
 local function nowS() return GetServerTime() end
@@ -64,6 +81,7 @@ local function boardCustom()
 end
 
 local function recFor(id)
+  if hunter then return ns.hunter.checks()[id] end
   local mine = WarlockSixtyDB and WarlockSixtyDB.checks and WarlockSixtyDB.checks[id]
   local phone = boardCheck(id)
   local r = R.newest(mine, phone)
@@ -83,6 +101,11 @@ local function moonclothInfo(t)
 end
 
 local function isDone(item, t)
+  -- A Hunter hub is done when every quest to take there is turned in (or ticked by hand).
+  if item.qs and ns.hunter then
+    local done, total = ns.hunter.progress(item)
+    if total > 0 and done >= total then return true end
+  end
   if item.id == "mooncloth" then
     local mc = moonclothInfo(t)
     if mc then
@@ -115,6 +138,11 @@ end
 -- The checklist's items plus the tasks added on the page ("My tasks"), as the Deck last saw them.
 local function loadItems()
   items = {}
+  if hunter then
+    -- Only the route: the page's tasks and the AH crafts belong to the Warlock.
+    for _, i in ipairs(ns.HUNTER.ITEMS or {}) do items[#items + 1] = i end
+    return
+  end
   for _, i in ipairs(ns.ITEMS or {}) do items[#items + 1] = i end
   local mine = {}
   local custom = boardCustom()
@@ -254,11 +282,21 @@ local function makeRow(item)
   end
   r.cb:SetScript("OnClick", function(self)
     local it = r.item or item
-    WarlockSixtyDB.checks = WarlockSixtyDB.checks or {}
-    WarlockSixtyDB.checks[it.id] = { d = self:GetChecked() and true or false, a = nowS() * 1000 }
-    foot:SetText("Saved. It reaches the phone when you log out or /reload.")
+    local rec = { d = self:GetChecked() and true or false, a = nowS() * 1000 }
+    if hunter then
+      ns.hunter.checks()[it.id] = rec
+      foot:SetText("Saved on this character.")
+    else
+      WarlockSixtyDB.checks = WarlockSixtyDB.checks or {}
+      WarlockSixtyDB.checks[it.id] = rec
+      foot:SetText("Saved. It reaches the phone when you log out or /reload.")
+    end
     refresh()
   end)
+  if item.qs then
+    -- Click a Hunter hub for its quests: which to take, which to skip and why.
+    r:SetScript("OnMouseUp", function() if ns.checklist.showQuests then ns.checklist.showQuests(r.item or item) end end)
+  end
   r:SetScript("OnEnter", function(self)
     local it = r.item or item
     local lines = { it.n }
@@ -280,7 +318,8 @@ local function makeRow(item)
     end
     if it.v then lines[#lines + 1] = "|cffe6c34dNot yet confirmed for Forever.|r" end
     if it.h then lines[#lines + 1] = "|cff9d9dffA suggested habit, not a game daily.|r" end
-    if it.ev then lines[#lines + 1] = "|cff7ee35fTicks itself from the game.|r" end
+    if it.ev or it.qs then lines[#lines + 1] = "|cff7ee35fTicks itself from the game.|r" end
+    if it.qs then lines[#lines + 1] = "|cff9dd9ffClick for the quests to take and skip.|r" end
     tooltip(self, it.t, lines)
   end)
   r:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -288,7 +327,75 @@ local function makeRow(item)
   return r
 end
 
+local QW = 400 -- quest list width
+
+local function buildQuestWin()
+  questWin = CreateFrame("Frame", "JBChecklistQuests", UIParent)
+  questWin:SetSize(QW, 200)
+  questWin:SetFrameStrata("DIALOG")
+  questWin:SetFrameLevel((win:GetFrameLevel() or 1) + 20)
+  questWin:SetClampedToScreen(true)
+  questWin:EnableMouse(true)
+  questWin:SetPoint("TOPLEFT", win, "TOPRIGHT", 4, 0)
+  local bg = questWin:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetColorTexture(0.06, 0.04, 0.10, 0.97)
+  local edge = questWin:CreateTexture(nil, "BORDER")
+  edge:SetPoint("TOPLEFT")
+  edge:SetPoint("TOPRIGHT")
+  edge:SetHeight(3)
+  edge:SetColorTexture(0.53, 0.53, 0.93, 1)
+  local close = CreateFrame("Button", nil, questWin, "UIPanelCloseButton")
+  close:SetPoint("TOPRIGHT", 2, 2)
+  questTitle = fs(questWin, "GameFontNormal", QW - 40)
+  questTitle:SetPoint("TOPLEFT", 12, -12)
+  questBody = fs(questWin, "GameFontHighlightSmall", QW - 24)
+  questBody:SetPoint("TOPLEFT", 12, -36)
+  questWin:Hide()
+end
+
+local DONE_ICON = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t "
+local OPEN_ICON = "|TInterface\\RaidFrame\\ReadyCheck-Waiting:12|t "
+local SKIP_ICON = "|TInterface\\RaidFrame\\ReadyCheck-NotReady:12|t "
+
+-- The lines of a Hunter hub's quest list: what to take (done ones ticked), then what to skip.
+local function questLines(item)
+  local lines, skips = {}, {}
+  local done, total = ns.hunter.progress(item)
+  lines[#lines + 1] = ("|cffffd100Take (%d/%d done)|r"):format(done, total)
+  for _, q in ipairs(item.qs or {}) do
+    local note = q.n and ("  |cffaaaaaa" .. q.n .. "|r") or ""
+    if q.take then
+      if ns.hunter.questDone(q.q) then
+        lines[#lines + 1] = DONE_ICON .. "|cff7ee35f" .. q.t .. "|r" .. note
+      else
+        lines[#lines + 1] = OPEN_ICON .. "|cffffffff" .. q.t .. "|r" .. note .. (q.v and " |cffe6c34d(verify)|r" or "")
+      end
+    else
+      skips[#skips + 1] = SKIP_ICON .. "|cffbbbbbb" .. q.t .. "|r  |cffaaaaaa" .. (q.n or "") .. "|r"
+    end
+  end
+  if #skips > 0 then
+    lines[#lines + 1] = " "
+    lines[#lines + 1] = "|cffff9933Skip|r"
+    for _, l in ipairs(skips) do lines[#lines + 1] = l end
+  end
+  return lines
+end
+
+local function showQuests(item)
+  if not win or not item or not item.qs then return end
+  if not questWin then buildQuestWin() end
+  if questWin:IsShown() and questWin.item == item then questWin:Hide(); return end
+  questWin.item = item
+  questTitle:SetText(item.t)
+  questBody:SetText(table.concat(questLines(item), "\n"))
+  questWin:SetHeight(questBody:GetStringHeight() + 52)
+  questWin:Show()
+end
+
 local function build()
+  hunter = hunterMode()
   win = CreateFrame("Frame", "JBChecklist", UIParent)
   win:SetSize(W, H)
   win:SetFrameStrata("DIALOG")
@@ -306,9 +413,11 @@ local function build()
   -- Not in UISpecialFrames (avoids Blizzard panel-manager taint); Esc and Steam Deck B (PAD2) close chart first, then checklist.
   if ns.makeClosable then
     ns.makeClosable(win, function()
-      if chartWin and chartWin:IsShown() then chartWin:Hide() else win:Hide() end
+      if questWin and questWin:IsShown() then questWin:Hide()
+      elseif chartWin and chartWin:IsShown() then chartWin:Hide() else win:Hide() end
     end)
   end
+  win:HookScript("OnHide", function() if questWin then questWin:Hide() end end)
   local bg = win:CreateTexture(nil, "BACKGROUND")
   bg:SetAllPoints()
   bg:SetColorTexture(0.06, 0.04, 0.10, 0.95)
@@ -322,7 +431,7 @@ local function build()
 
   local title = fs(win, "GameFontNormalLarge")
   title:SetPoint("TOPLEFT", 12, -12)
-  title:SetText("|cff8788eeJB|r Level 60 checklist")
+  title:SetText(hunter and "|cff8788eeJB|r Hunter leveling" or "|cff8788eeJB|r Level 60 checklist")
   summary = fs(win, "GameFontHighlightSmall", W - 24)
   summary:SetPoint("TOPLEFT", 12, -34)
 
@@ -355,8 +464,8 @@ local function build()
   foot:SetPoint("BOTTOMLEFT", 12, 10)
 
   loadItems()
-  for _, sec in ipairs(ns.SECS or {}) do heads[sec.id] = makeHead(sec) end
-  for g, name in ipairs(ns.GROUPS or {}) do
+  for _, sec in ipairs(secsList()) do heads[sec.id] = makeHead(sec) end
+  for g, name in ipairs(groupsList()) do
     groups[g] = fs(content, "GameFontNormalSmall", COL_W)
     groups[g]:SetText(name)
     groups[g]:SetTextColor(unpack(COLORS.group))
@@ -543,7 +652,12 @@ local function rowText(r, item, done, t)
   end
   r.title:SetWidth(textW)
   r.detail:SetWidth(textW)
-  r.title:SetText(item.t .. tags)
+  local progress = ""
+  if item.qs and ns.hunter then
+    local d, tot = ns.hunter.progress(item)
+    progress = (" |cff%s(%d/%d)|r"):format(d >= tot and "7ee35f" or "e6c34d", d, tot)
+  end
+  r.title:SetText(item.t .. progress .. tags)
   r.title:SetTextColor(unpack(done and COLORS.done or COLORS.todo))
   r.cb:SetChecked(done)
   if item.w then
@@ -555,6 +669,11 @@ local function rowText(r, item, done, t)
         or "|TInterface\\RaidFrame\\ReadyCheck-Waiting:12|t |cffcccccc") .. line .. "|r"
     end
     r.detail:SetText(table.concat(lines, "\n"))
+    r.detail:Show()
+  elseif item.qs and ns.hunter then
+    local _, _, nextQ = ns.hunter.progress(item)
+    r.detail:SetText(nextQ and ("Next: |cffffffff%s|r%s"):format(nextQ.t, nextQ.n and (" |cffaaaaaa(" .. nextQ.n .. ")|r") or "")
+      or "|cff7ee35fAll the quests to take here are done.|r")
     r.detail:Show()
   else
     local info = liveDetail(item, done, t)
@@ -679,9 +798,9 @@ function refresh()
     return y
   end
 
-  -- Top row: Daily (left column) and Weekly (right column) side by side.
-  local yDaily = renderSimpleSec("daily", 1)
-  local yWeekly = renderSimpleSec("weekly", 2)
+  -- Top row: Daily (left column) and Weekly (right column) side by side (not on a Hunter).
+  local yDaily = hasSec("daily") and renderSimpleSec("daily", 1) or 0
+  local yWeekly = hasSec("weekly") and renderSimpleSec("weekly", 2) or 0
   if #profitRight > 0 and profitMore then
     local x = COL_X[2]
     yWeekly = yWeekly + 6
@@ -690,14 +809,14 @@ function refresh()
     yWeekly = yWeekly + 18
     for _, e in ipairs(profitRight) do yWeekly = renderRow(e, x, yWeekly) end
   end
-  local yOnce = math.max(yDaily, yWeekly) + 6
+  local yOnce = math.max(yDaily, yWeekly) + ((yDaily > 0 or yWeekly > 0) and 6 or 0)
 
   -- Bottom section: One-time full-width header, then groups balanced across both columns.
   local onceDone, onceTotal = 0, 0
   local grouped = {}
   local groupOrder = {}
-  for g = 1, #(ns.GROUPS or {}) do groupOrder[#groupOrder + 1] = g end
-  groupOrder[#groupOrder + 1] = "mine"
+  for g = 1, #groupsList() do groupOrder[#groupOrder + 1] = g end
+  if not hunter then groupOrder[#groupOrder + 1] = "mine" end
   for _, g in ipairs(groupOrder) do grouped[g] = {} end
   for _, i in ipairs(items) do
     if i.s == "once" then
@@ -743,8 +862,18 @@ function refresh()
     end
   end
   content:SetHeight(math.max(1, colY[1], colY[2]))
-  summary:SetText(("%s  |  Today %s  ·  Week %s  ·  One-time %s"):format(
-    (UnitName and UnitName("player")) or "?", counts.daily or "-", counts.weekly or "-", counts.once or "-"))
+  if hunter then
+    local lvl = UnitLevel and UnitLevel("player") or nil
+    summary:SetText(("%s  |  Level %s  ·  Hubs done %s  ·  Click a hub for its quests"):format(
+      (UnitName and UnitName("player")) or "?", tostring(lvl or "?"), counts.once or "-"))
+  else
+    summary:SetText(("%s  |  Today %s  ·  Week %s  ·  One-time %s"):format(
+      (UnitName and UnitName("player")) or "?", counts.daily or "-", counts.weekly or "-", counts.once or "-"))
+  end
+  if questWin and questWin:IsShown() and questWin.item then
+    questBody:SetText(table.concat(questLines(questWin.item), "\n"))
+    questWin:SetHeight(questBody:GetStringHeight() + 52)
+  end
 end
 
 -- ---------- Daily Profit Tracker chart window ----------
@@ -1185,8 +1314,8 @@ local function reloadItems()
 end
 
 ns.checklist = { toggle = toggle, refresh = refresh, reload = reloadItems, isDone = isDone, recFor = recFor,
-  toggleProfitChart = toggleProfitChart,
+  toggleProfitChart = toggleProfitChart, showQuests = showQuests,
   allItems = function() loadItems(); return items end,
   -- for tools/addon-sim.lua
-  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText } end,
+  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, summary = summary, hunter = hunter } end,
   chartUi = function() return { win = chartWin, summary = chartSummary, totals = chartTotals, cols = chartCols, empty = chartEmpty } end }

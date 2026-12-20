@@ -39,6 +39,7 @@ test('the Deck installs every file it is meant to, and the installer uses the sa
     'addon/WarlockSixty/Board.lua',
     'addon/WarlockSixty/Checklist.lua',
     'addon/WarlockSixty/Data.lua',
+    'addon/WarlockSixty/Hunter.lua',
     'addon/WarlockSixty/JB.lua',
     'addon/WarlockSixty/RaidBuffs.lua',
     'addon/WarlockSixty/Rules.lua',
@@ -49,7 +50,7 @@ test('the Deck installs every file it is meant to, and the installer uses the sa
   ]);
   // Every Lua file the game loads is listed in the .toc, and every one of them ships to the Deck.
   const tocFiles = toc.split('\n').map((l) => l.trim()).filter((l) => /\.lua$/.test(l));
-  assert.deepEqual(tocFiles, ['Data.lua', 'Board.lua', 'Rules.lua', 'WarlockSixty.lua', 'Shopping.lua', 'Checklist.lua', 'RaidBuffs.lua', 'JB.lua']);
+  assert.deepEqual(tocFiles, ['Data.lua', 'Board.lua', 'Rules.lua', 'WarlockSixty.lua', 'Hunter.lua', 'Shopping.lua', 'Checklist.lua', 'RaidBuffs.lua', 'JB.lua']);
   for (const f of tocFiles) assert.ok(DECK_FILES.some((d) => d.path === `addon/WarlockSixty/${f}`), f);
   assert.ok(installer.includes(`DB="${CHECKLIST_DB}"`), 'installer DB matches src/config.js');
   assert.ok(installer.includes(`b"${SALT}", ${ITERATIONS}, dklen=${KEY_LEN / 2}`), 'installer key recipe matches src/sync.js');
@@ -256,7 +257,7 @@ test('the Deck writes the page’s ticks into the saved file for the next login,
       },
     }, 'tasks, text and optional AH lists intact');
     assert.equal(after.match(/^WarlockSixtyBoard = /gm).length, 1, 'the old board is replaced, not added to');
-    assert.deepEqual(Object.keys(parseSavedVariables(after).chars), ['Testlock - Forever'], 'WarlockSixtyDB untouched');
+    assert.deepEqual(Object.keys(parseSavedVariables(after).chars).sort(), ['Testhunt - Forever', 'Testlock - Forever'], 'WarlockSixtyDB untouched');
     assert.equal(statSync(d.sv).mode, mode, 'file permissions kept');
     const mtime = statSync(d.sv).mtimeMs;
     d.run('board');
