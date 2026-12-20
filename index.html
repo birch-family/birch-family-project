@@ -65,6 +65,23 @@
       </div>
 
       <div class="grid">
+        <button type="button" class="card card-crawl card-link" id="crawlLiveCard" hidden aria-haspopup="dialog" aria-controls="crawlJoinModal">
+          <div class="card-top">
+            <span class="card-icon card-icon-crawl" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="12 2 21 7 21 17 12 22 3 17 3 7"/>
+                <polyline points="3 7 12 12 21 7"/>
+                <line x1="12" y1="22" x2="12" y2="12"/>
+              </svg>
+            </span>
+            <span class="tag tag-live" id="crawlLiveTag">● LIVE NOW</span>
+          </div>
+          <h3>Crawl Night — Game Open!</h3>
+          <p>
+            A dungeon crawl is live right now. Tap here, enter the 4-character code from the GM screen, and join as <strong>TV</strong> or <strong>Player</strong>.
+          </p>
+        </button>
+
         <a class="card card-game card-link" href="wizard-mutations/">
           <img class="card-thumb" src="thumbs/wizard-mutations.jpg" alt="" width="800" height="450" loading="lazy" decoding="async">
           <div class="card-top">
@@ -176,6 +193,45 @@
       </div>
     </section>
   </main>
+
+  <div class="hub-modal-backdrop" id="crawlJoinModal" role="dialog" aria-modal="true" aria-labelledby="crawlJoinTitle" hidden>
+    <div class="hub-modal">
+      <div class="hub-modal-head">
+        <h2 id="crawlJoinTitle">🎲 Join Crawl Night</h2>
+        <button type="button" class="hub-modal-close" id="crawlJoinClose" aria-label="Close join dialog">✕</button>
+      </div>
+      <div id="crawlJoinStepCode">
+        <p class="hub-modal-copy">Enter the <strong>4-character room code</strong> shown on the Game Master’s screen (or TV lobby).</p>
+        <form id="crawlCodeForm" class="hub-code-form" novalidate>
+          <input type="text" id="crawlCodeInput" class="hub-code-input" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" placeholder="K7MP" aria-label="4-character room code">
+          <button type="submit" class="hub-btn hub-btn-primary" id="crawlCodeSubmit">Unlock Game</button>
+        </form>
+        <p class="hub-modal-err" id="crawlCodeError" role="alert" hidden></p>
+      </div>
+      <div id="crawlJoinStepRole" hidden>
+        <p class="hub-modal-copy" id="crawlJoinFound">✓ Game unlocked! Choose how this screen is joining:</p>
+        <div class="hub-role-grid">
+          <a class="hub-role-btn hub-role-tv" id="crawlJoinTv" href="crawl/tv.html">
+            <span class="hub-role-ico" aria-hidden="true">📺</span>
+            <strong>TV</strong>
+            <span>Big-screen world, map, NPCs &amp; combat</span>
+          </a>
+          <a class="hub-role-btn hub-role-player" id="crawlJoinPlayer" href="crawl/play.html">
+            <span class="hub-role-ico" aria-hidden="true">🎭</span>
+            <strong>Player</strong>
+            <span>Phone HUD or 6-page computer sheet</span>
+          </a>
+        </div>
+        <div class="hub-role-alt">
+          <a id="crawlJoinSheet" href="crawl/play.html?view=sheet">💻 Computer Paper Sheet</a>
+          <span aria-hidden="true">·</span>
+          <a id="crawlJoinPhone" href="crawl/play.html?view=phone">📱 Compact Phone HUD</a>
+          <span aria-hidden="true">·</span>
+          <button type="button" class="hub-link-btn" id="crawlJoinBack">Different code</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <footer class="footer">
     <div class="container footer-inner">

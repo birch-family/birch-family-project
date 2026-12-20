@@ -316,6 +316,232 @@ html.is-app .app-only {
   border-top: 3px solid #38bdf8;
 }
 
+.card-crawl {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  border-top: 3px solid #c2271d;
+  border-color: rgba(194, 39, 29, 0.45);
+  background: linear-gradient(155deg, rgba(194, 39, 29, 0.1), var(--surface) 60%);
+}
+
+.card-crawl[hidden] {
+  display: none;
+}
+
+.card-icon-crawl {
+  background: rgba(194, 39, 29, 0.14);
+  color: #c2271d;
+}
+
+.tag-live {
+  background: rgba(22, 163, 74, 0.15);
+  color: #15803d;
+  border: 1px solid rgba(22, 163, 74, 0.35);
+}
+
+@media (prefers-color-scheme: dark) {
+  .card-icon-crawl {
+    background: rgba(248, 113, 113, 0.18);
+    color: #fca5a5;
+  }
+  .tag-live {
+    background: rgba(34, 197, 94, 0.18);
+    color: #86efac;
+    border-color: rgba(34, 197, 94, 0.4);
+  }
+}
+
+.hub-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(8, 16, 12, 0.72);
+  backdrop-filter: blur(6px);
+}
+
+.hub-modal-backdrop[hidden] {
+  display: none;
+}
+
+.hub-modal {
+  width: min(460px, 100%);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-top: 4px solid #c2271d;
+  border-radius: var(--radius);
+  padding: 1.4rem;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+}
+
+.hub-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.65rem;
+}
+
+.hub-modal-head h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.hub-modal-close {
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.hub-modal-copy {
+  margin: 0 0 1rem;
+  color: var(--text-muted);
+  font-size: 0.94rem;
+}
+
+.hub-code-form {
+  display: flex;
+  gap: 0.65rem;
+  align-items: stretch;
+}
+
+.hub-code-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  padding: 0.5rem 0.75rem;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  background: var(--surface-tint);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.75rem;
+  font-weight: 800;
+  letter-spacing: 0.28em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.hub-code-input:focus {
+  outline: none;
+  border-color: #c2271d;
+}
+
+.hub-btn {
+  min-height: 44px;
+  padding: 0.65rem 1.15rem;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.hub-btn-primary {
+  background: #c2271d;
+  color: #fff;
+}
+
+.hub-btn-primary:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.hub-modal-err {
+  margin: 0.75rem 0 0;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  background: rgba(194, 39, 29, 0.12);
+  color: #b91c1c;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+@media (prefers-color-scheme: dark) {
+  .hub-modal-err {
+    background: rgba(248, 113, 113, 0.16);
+    color: #fca5a5;
+  }
+}
+
+.hub-role-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.hub-role-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.3rem;
+  padding: 1.05rem 0.8rem;
+  border-radius: 12px;
+  border: 2px solid var(--border);
+  background: var(--surface-tint);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.hub-role-btn:hover {
+  border-color: #c2271d;
+  transform: translateY(-2px);
+}
+
+.hub-role-ico {
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.hub-role-btn strong {
+  font-size: 1.05rem;
+}
+
+.hub-role-btn span:last-child {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.hub-role-alt {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.9rem;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.hub-role-alt a,
+.hub-link-btn {
+  color: var(--pine-bright);
+  text-decoration: none;
+  font-weight: 600;
+  background: none;
+  border: 0;
+  padding: 0.25rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.hub-role-alt a:hover,
+.hub-link-btn:hover {
+  text-decoration: underline;
+}
+
 .card-link {
   display: block;
   color: inherit;
