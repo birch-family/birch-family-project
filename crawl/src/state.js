@@ -1196,7 +1196,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         // Out of a fight, a phone's move is a request the GM accepts, except in free roam and while
         // exploring after the story (then it's yours to wander); in a fight it happens on the spot,
         // as a Move Action (it costs an action and goes as far as the crawler's Move + Step).
-        const free = !s.encounter && ((s.roam && s.roam.sceneId === sceneId) || s.exploring === sceneId);
+        const free = !s.encounter && ((s.roam && s.roam.sceneId === sceneId) || s.exploring === sceneId || !!s.autopilot?.on);
         if (by !== 'gm' && (s.moveApproval === 'always' || (!s.encounter && !free))) {
           s.proposals[cid] = { ...cell, sceneId };
           emit({ kind: 'move-proposed', crawlerId: cid, name: crawlerDef(cid).name });
