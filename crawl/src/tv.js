@@ -21,6 +21,7 @@ import { roomStatus, toneOf } from './status.js';
 import { tvStage, cardDock } from './tvstage.js';
 import { GFX_CHOICES } from './gfxauto.js';
 import { createSessionTv } from './sessiontv.js';
+import { poseArtFor } from './sheet-core.js';
 
 startLog('tv');
 keepAwake(); // the screen stays on while the game is open (awake.js)
@@ -346,12 +347,16 @@ function preloadArt() {
 // CSS animation). Whoever the moment is about steps forward; anyone down slumps.
 let castKey = '';
 function renderCast(st) {
-  const key = st.cast.join(',');
+  const key = st.cast.map((id) => {
+    const c = view.crawlers.find((x) => x.id === id);
+    return `${id}:${poseArtFor(c)}`;
+  }).join(',');
   if (key !== castKey) {
     castKey = key;
     fill(castEl, st.cast.map((id, i) => {
       const c = view.crawlers.find((x) => x.id === id);
-      const img = h('img', { src: asset(view.assetBase, c.art), alt: '', decoding: 'async' });
+      const src = poseArtFor(c);
+      const img = h('img', { src: asset(view.assetBase, src), alt: '', decoding: 'async' });
       // a wide picture (a cat, say) stands lower than a person; measured once, when it loads
       img.addEventListener('load', () => { if (img.naturalWidth > img.naturalHeight * 0.9) img.parentElement?.classList.add('wide'); }, { once: true });
       return h('div', { class: 'fig', 'data-id': id, style: { '--i': String(i) } }, img);

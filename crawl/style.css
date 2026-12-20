@@ -1298,3 +1298,213 @@ button.linkish { background: none; border: 0; padding: 4px 0; text-align: left; 
 .ai-mech-list { margin: 6px 0; padding-left: 18px; display: grid; gap: 2px; }
 .ai-undo-bar { padding: 8px 10px; }
 .tv-group.ai-busy { border-color: var(--gold); box-shadow: 0 0 2vw rgba(242, 201, 76, 0.35); }
+
+/* Home dual join cards (Phone HUD vs Desktop Character Sheet) */
+.join-choices { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+
+/* Desktop 6-Page Official Paper Character Sheet mode (play.html?view=sheet) */
+.page-play.mode-sheet { padding-bottom: 24px; }
+.page-play.mode-sheet .play-main { max-width: 1540px; padding: 14px 18px; }
+.view-switch-btn { white-space: nowrap; flex: none; }
+.play-desktop-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 410px); gap: 18px; align-items: start; }
+.sheet-drawer { display: grid; gap: 10px; position: sticky; top: 76px; max-height: calc(100vh - 96px); overflow-y: auto; padding-right: 4px; }
+.sheet-drawer-tabs { display: flex; gap: 6px; }
+.sheet-drawer-tabs button { flex: 1; }
+.sheet-drawer .stage .play-board .board { max-height: 36vh; }
+.sheet-drawer .onyou { padding: 0; }
+
+/* The paper binder */
+.dcc-binder { display: grid; gap: 0; }
+.sheet-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px; }
+.sheet-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1.5px solid var(--line); border-bottom: none; border-radius: 10px 10px 0 0; background: var(--panel); color: var(--muted); font-size: 0.85rem; font-weight: 700; cursor: pointer; }
+.sheet-tab.on { background: var(--paper-bg, #f7f4ee); color: var(--paper-ink, #141414); border-color: var(--paper-border, #2b2723); position: relative; z-index: 2; margin-bottom: -2px; padding-bottom: 8px; }
+.sheet-tab-num { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: rgba(194, 39, 29, 0.14); color: var(--accent); font-size: 0.78rem; }
+.sheet-tab.on .sheet-tab-num { background: var(--accent); color: #fff; }
+
+.dcc-sheet {
+  --paper-bg: #fbfaf7;
+  --paper-surface: #ffffff;
+  --paper-ink: #161513;
+  --paper-muted: #5a554e;
+  --paper-border: #262320;
+  --paper-rule: #b8b1a6;
+  --paper-blue: #1b3f8b;
+  --paper-bar: #161513;
+  --paper-bar-ink: #ffffff;
+  background: var(--paper-bg);
+  color: var(--paper-ink);
+  border: 2px solid var(--paper-border);
+  border-radius: 0 12px 12px 12px;
+  padding: 16px 18px 20px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16), inset 0 0 28px rgba(120, 110, 95, 0.14);
+  display: grid;
+  gap: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  .dcc-sheet, .sheet-tab.on {
+    --paper-bg: #1c1d22;
+    --paper-surface: #24262d;
+    --paper-ink: #f0eee9;
+    --paper-muted: #a6a39c;
+    --paper-border: #555966;
+    --paper-rule: #3f4350;
+    --paper-blue: #8db8ff;
+    --paper-bar: #0c0d11;
+    --paper-bar-ink: #f8f6f0;
+  }
+}
+.dcc-sheet .ink-val { color: var(--paper-blue); font-weight: 700; }
+.dcc-sheet .muted { color: var(--paper-muted); }
+.dcc-bar { background: var(--paper-bar); color: var(--paper-bar-ink); font-family: var(--display); letter-spacing: 0.06em; text-transform: uppercase; text-align: center; font-size: 0.95rem; padding: 3px 10px; border-radius: 3px; }
+.dcc-bar.red { background: #b8251e; color: #fff; }
+.dcc-subhead { font-family: var(--display); text-transform: uppercase; text-align: center; font-size: 0.95rem; letter-spacing: 0.04em; margin-bottom: 4px; color: var(--paper-ink); }
+
+/* Page 1: Header + Identity */
+.dcc-p1-head { display: grid; grid-template-columns: 200px 1fr; gap: 14px; align-items: center; }
+.dcc-brand { background: #141212; border: 2px solid #d93426; border-radius: 8px; padding: 8px 10px; text-align: center; line-height: 1.05; }
+.dcc-brand-title { font-family: var(--display); font-size: 1.15rem; color: #f4d35e; text-shadow: 0 2px 0 #b8251e; letter-spacing: 0.03em; }
+.dcc-brand-sub { font-size: 0.65rem; font-weight: 800; letter-spacing: 0.14em; color: #fff; margin-top: 2px; }
+.dcc-id-grid { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.dcc-id-field { display: flex; align-items: baseline; gap: 6px; border-bottom: 1.5px solid var(--paper-rule); padding-bottom: 2px; flex: 1 1 160px; }
+.dcc-id-field.wide { flex: 1.6 1 210px; }
+.dcc-id-field.narrow { flex: 0.45 1 70px; }
+.dcc-id-lbl { font-family: var(--display); text-transform: uppercase; font-size: 0.78rem; color: var(--paper-muted); white-space: nowrap; }
+.dcc-id-val { font-size: 0.95rem; }
+
+/* Page 1: Main grid (Stats left, Vitals + Portrait + Attacks right) */
+.dcc-p1-grid { display: grid; grid-template-columns: 158px 1fr; gap: 14px; align-items: start; }
+.dcc-stat-rail { display: grid; gap: 8px; }
+.dcc-stat-box { display: grid; gap: 4px; padding: 6px 8px; background: var(--paper-surface); border: 1.5px solid var(--paper-border); border-radius: 4px; text-align: left; color: var(--paper-ink); cursor: pointer; }
+.dcc-stat-box:hover { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(194, 39, 29, 0.18); }
+.dcc-stat-title { font-family: var(--display); text-transform: uppercase; font-size: 0.88rem; letter-spacing: 0.03em; }
+.dcc-stat-pair { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; text-align: center; gap: 2px; }
+.dcc-stat-half { display: grid; justify-items: center; }
+.dcc-stat-half .big { font-size: 1.15rem; border-bottom: 1px solid var(--paper-rule); width: 100%; }
+.dcc-stat-half small { font-size: 0.62rem; color: var(--paper-muted); }
+.dcc-slash { font-size: 1.35rem; color: var(--paper-muted); font-weight: 300; }
+.dcc-stat-mod { display: flex; align-items: baseline; justify-content: space-between; border-top: 1px solid var(--paper-rule); padding-top: 3px; }
+.dcc-stat-mod small { font-family: var(--display); font-size: 0.7rem; color: var(--paper-muted); }
+
+.dcc-p1-main { display: grid; gap: 12px; min-width: 0; }
+.dcc-p1-top { display: grid; grid-template-columns: 1fr 185px; gap: 14px; align-items: start; }
+.dcc-p1-center { display: grid; gap: 10px; min-width: 0; }
+
+/* Iconic 10-segment gradient Health Bar */
+.dcc-hb-wrap { position: relative; }
+.dcc-hb-bar { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; padding: 6px; border-radius: 6px; background: linear-gradient(90deg, #c92a2a 0%, #e67700 35%, #d4b01c 62%, #2f9e44 100%); border: 1.5px solid var(--paper-border); }
+.dcc-hb-cell { display: grid; gap: 2px; justify-items: center; }
+.dcc-hb-box { position: relative; width: 100%; aspect-ratio: 1.25 / 1; min-height: 26px; background: var(--paper-surface); border: 1.5px solid #181614; border-radius: 2px; display: grid; place-items: center; overflow: hidden; }
+.dcc-hb-box::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top right, transparent 47%, rgba(0, 0, 0, 0.22) 49%, rgba(0, 0, 0, 0.22) 51%, transparent 53%); pointer-events: none; }
+.dcc-hb-cell.empty .dcc-hb-box { opacity: 0.42; }
+.dcc-hb-cell.partial .dcc-hb-box { box-shadow: inset 0 0 0 2px #f59f00; }
+.dcc-hb-num { font-size: 0.85rem; position: relative; z-index: 1; }
+.dcc-hb-x { position: absolute; inset: 0; background: linear-gradient(to bottom right, transparent 44%, #b8251e 48%, #b8251e 52%, transparent 56%); z-index: 2; }
+.dcc-hb-pct { font-size: 0.62rem; font-weight: 800; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75); }
+.dcc-hud-frost { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(16, 15, 22, 0.82); color: #f4d35e; font-size: 0.82rem; font-weight: 700; text-align: center; padding: 6px 10px; border-radius: 6px; backdrop-filter: blur(3px); }
+
+/* Evade & DR Equation Rows */
+.dcc-eq-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dcc-eq-btn, .dcc-eq-static { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; border: 1.5px solid transparent; background: transparent; color: var(--paper-ink); flex: 1 1 auto; }
+.dcc-eq-btn { cursor: pointer; }
+.dcc-eq-btn:hover { background: rgba(194, 39, 29, 0.08); border-color: var(--paper-rule); }
+.dcc-eq-row.pulse-attn .dcc-eq-btn { border-color: var(--accent); background: rgba(194, 39, 29, 0.14); animation: sz-pulse 1.2s ease-in-out infinite; }
+.dcc-eq-label { font-family: var(--display); font-size: 1.05rem; letter-spacing: 0.03em; }
+.dcc-eq-label.small-lbl { font-size: 0.78rem; max-width: 78px; line-height: 1.05; text-align: left; }
+.dcc-eq-d20, .dcc-eq-op { font-weight: 800; font-size: 0.9rem; color: var(--paper-muted); }
+.dcc-eq-cell { display: grid; justify-items: center; gap: 2px; min-width: 48px; }
+.dcc-eq-box { min-width: 48px; min-height: 30px; padding: 2px 6px; border: 1.5px solid var(--paper-border); background: var(--paper-surface); border-radius: 3px; display: grid; place-items: center; font-size: 0.92rem; }
+.dcc-eq-box.bold { font-size: 1rem; border-width: 2px; }
+.dcc-eq-cell small, .dcc-mini-box small { font-size: 0.65rem; color: var(--paper-muted); white-space: nowrap; }
+.dcc-mini-box { display: grid; justify-items: center; gap: 2px; min-width: 56px; min-height: 46px; padding: 4px 8px; border: 1.5px solid var(--paper-border); background: var(--paper-surface); border-radius: 4px; color: var(--paper-ink); cursor: pointer; }
+.dcc-mini-box:disabled { opacity: 0.92; cursor: default; }
+.dcc-mini-box.pulse-gold { border-color: #d99b1e; box-shadow: 0 0 0 3px rgba(242, 201, 76, 0.35); }
+
+/* Mana, Debuffs, Buffs, Portrait */
+.dcc-vitals-sub { display: grid; grid-template-columns: 96px 1fr 1fr; gap: 10px; align-items: start; }
+.dcc-mana-labels { display: flex; justify-content: space-between; font-size: 0.68rem; color: var(--paper-muted); }
+.dcc-mana-box { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; text-align: center; border: 1.5px solid var(--paper-border); background: var(--paper-surface); border-radius: 4px; padding: 4px; font-size: 1rem; }
+.dcc-mana-div { color: var(--paper-muted); }
+.dcc-sub-label { font-family: var(--display); font-size: 0.78rem; text-transform: uppercase; color: var(--paper-muted); margin-bottom: 3px; }
+.dcc-tag-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.dcc-buff-line { display: flex; gap: 6px; border-bottom: 1px solid var(--paper-rule); min-height: 20px; align-items: baseline; }
+.dcc-buff-num { font-size: 0.75rem; font-weight: 700; color: var(--paper-muted); }
+
+.dcc-portrait-frame { margin: 0; border: 1.5px solid var(--paper-border); background: var(--paper-surface); border-radius: 4px; overflow: hidden; display: grid; grid-template-rows: 1fr auto; aspect-ratio: 4 / 4.4; }
+.dcc-portrait-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dcc-portrait-empty { display: grid; place-items: center; font-family: var(--display); font-size: 2.5rem; color: var(--paper-muted); }
+.dcc-portrait-frame figcaption { text-align: center; font-size: 0.72rem; color: var(--paper-muted); border-top: 1px solid var(--paper-rule); padding: 2px; }
+
+/* Attacks Table */
+.dcc-attacks { display: grid; gap: 4px; }
+.dcc-atk-head, .dcc-atk-row { display: grid; grid-template-columns: minmax(120px, 1.15fr) 105px 110px minmax(150px, 1.8fr); gap: 8px; align-items: center; }
+.dcc-atk-head { font-family: var(--display); font-size: 0.75rem; text-align: center; color: var(--paper-muted); padding: 2px 6px; }
+.dcc-atk-head span:first-child, .dcc-atk-head span:last-child { text-align: left; }
+.dcc-atk-body { border: 1.5px solid var(--paper-border); border-radius: 4px; overflow: hidden; background: var(--paper-surface); }
+.dcc-atk-row { width: 100%; min-height: 44px; padding: 6px 8px; border: none; border-bottom: 1px solid var(--paper-rule); background: transparent; color: var(--paper-ink); text-align: left; cursor: pointer; }
+.dcc-atk-row:last-child { border-bottom: none; }
+.dcc-atk-row.blank { cursor: default; min-height: 34px; }
+.dcc-atk-row:not(.blank):hover { background: rgba(194, 39, 29, 0.08); }
+.dcc-atk-row.ready { background: rgba(194, 39, 29, 0.06); }
+.atk-col-hit, .atk-col-dmg { text-align: center; font-size: 0.92rem; }
+
+/* Page 2: Hotlist, Gear Slots, Story */
+.dcc-hot-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 8px; }
+.dcc-hot-card { min-height: 76px; padding: 8px; border: 1.5px solid var(--paper-border); border-radius: 4px; background: var(--paper-surface); text-align: left; display: grid; align-content: start; gap: 3px; color: var(--paper-ink); cursor: pointer; }
+.dcc-hot-card.empty { opacity: 0.45; cursor: default; }
+.dcc-hot-card.active:hover { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(194, 39, 29, 0.16); }
+.dcc-p2-bottom { display: grid; grid-template-columns: 1.55fr 1fr; gap: 14px; align-items: start; }
+.dcc-gear-table { border: 1.5px solid var(--paper-border); border-radius: 4px; background: var(--paper-surface); overflow: hidden; }
+.dcc-gear-row { border-bottom: 1px solid var(--paper-rule); padding: 6px 8px; min-height: 36px; display: grid; gap: 4px; }
+.dcc-gear-row:last-child { border-bottom: none; }
+.dcc-gear-row.tall { min-height: 140px; align-content: start; }
+.dcc-gear-lbl { font-family: var(--display); font-size: 0.82rem; color: var(--paper-muted); }
+.dcc-gear-vals { display: flex; flex-wrap: wrap; gap: 6px; }
+.dcc-gear-chip { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--paper-rule); background: var(--paper-bg); color: var(--paper-ink); cursor: pointer; font-size: 0.84rem; min-height: 32px; }
+.dcc-story-col { display: grid; gap: 8px; }
+.dcc-story-box { border: 1.5px solid var(--paper-border); border-radius: 4px; background: var(--paper-surface); padding: 6px 8px; }
+.dcc-story-lbl { font-family: var(--display); font-size: 0.84rem; border-bottom: 1px solid var(--paper-rule); padding-bottom: 2px; margin-bottom: 4px; }
+.dcc-untrained-wrap { display: grid; gap: 4px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--paper-rule); }
+.dcc-inline-input { width: 100%; border: none; border-bottom: 1px solid var(--paper-rule); background: transparent; padding: 4px 2px; font: inherit; }
+
+/* Page 3 & 4: Skills & Inventory Ledgers */
+.dcc-skill-head, .dcc-skill-row { display: grid; grid-template-columns: 1fr 40px; align-items: stretch; }
+.dcc-skill-head { grid-template-columns: minmax(120px, 1.3fr) 54px 86px 104px minmax(140px, 2fr) 40px; font-family: var(--display); font-size: 0.78rem; color: var(--paper-muted); padding: 4px 6px; gap: 6px; }
+.sk-tick-head { text-align: center; color: #2f9e44; font-size: 1.1rem; }
+.dcc-ledger-body { border: 1.5px solid var(--paper-border); border-radius: 4px; background: var(--paper-surface); overflow: hidden; }
+.dcc-skill-row { border-bottom: 1px solid var(--paper-rule); }
+.dcc-skill-row:last-child { border-bottom: none; }
+.dcc-skill-btn { display: grid; grid-template-columns: minmax(120px, 1.3fr) 54px 86px 104px minmax(140px, 2fr); gap: 6px; align-items: center; padding: 6px 8px; border: none; background: transparent; color: var(--paper-ink); text-align: left; min-height: 36px; cursor: pointer; }
+.dcc-skill-btn:not(:disabled):hover { background: rgba(194, 39, 29, 0.08); }
+.sk-rank, .sk-stat, .sk-type { text-align: center; }
+.dcc-skill-tick { border: none; border-left: 1px solid var(--paper-rule); background: transparent; color: #2f9e44; font-size: 1.1rem; font-weight: 900; min-height: 36px; cursor: pointer; display: grid; place-items: center; }
+.dcc-skill-tick.on { background: rgba(47, 158, 68, 0.14); }
+
+.dcc-loot-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 6px; border: 1.5px solid #d99b1e; background: rgba(242, 201, 76, 0.14); }
+.dcc-inv-head, .dcc-inv-row { display: grid; grid-template-columns: minmax(160px, 1.4fr) 74px minmax(180px, 2.2fr); gap: 8px; align-items: center; padding: 6px 8px; }
+.dcc-inv-head { font-family: var(--display); font-size: 0.78rem; color: var(--paper-muted); }
+.dcc-inv-row { border-bottom: 1px solid var(--paper-rule); min-height: 36px; }
+.dcc-inv-row:last-child { border-bottom: none; }
+.inv-qty { text-align: center; }
+.inv-notes { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.inv-acts { display: inline-flex; gap: 4px; flex: none; }
+
+/* Page 5 & 6: Dossier & Abilities */
+.dcc-p5-grid, .dcc-p6-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; align-items: start; }
+.dcc-p5-col, .dcc-p6-sponsors { display: grid; gap: 10px; }
+.dcc-box-card { border: 1.5px solid var(--paper-border); border-radius: 4px; background: var(--paper-surface); overflow: hidden; display: grid; }
+.dcc-mini-hb { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; padding: 5px; background: linear-gradient(90deg, #c92a2a, #e67700, #2f9e44); }
+.dcc-mini-hb-c { background: var(--paper-surface); color: var(--paper-muted); font-size: 0.62rem; text-align: center; padding: 3px 1px; border: 1px solid #222; border-radius: 2px; }
+.dcc-ruled-list { list-style: none; margin: 0; padding: 0; }
+.dcc-ruled-list li { min-height: 28px; padding: 4px 8px; border-bottom: 1px solid var(--paper-rule); }
+.dcc-ruled-list li:last-child { border-bottom: none; }
+.dcc-ps-row { display: grid; grid-template-columns: 70px 1fr; gap: 6px; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--paper-rule); font-family: var(--display); font-size: 0.8rem; color: var(--paper-muted); }
+.dcc-note-area { width: 100%; border: none; background: transparent; padding: 6px 8px; font: inherit; resize: vertical; box-sizing: border-box; }
+
+@media (max-width: 1120px) {
+  .play-desktop-grid { grid-template-columns: 1fr; }
+  .sheet-drawer { position: static; max-height: none; }
+}
+@media (max-width: 780px) {
+  .dcc-p1-head, .dcc-p1-grid, .dcc-p1-top, .dcc-vitals-sub, .dcc-p2-bottom, .dcc-p5-grid, .dcc-p6-grid { grid-template-columns: 1fr; }
+  .dcc-hot-grid { grid-template-columns: repeat(2, 1fr); }
+}

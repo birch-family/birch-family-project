@@ -27,6 +27,8 @@ import { attackLook, skillIcon, STAT_ICON } from './icons.js';
 import { healHint } from './advice.js';
 import { mergeHeard } from './transcript.js';
 import { createSessionPhone } from './sessionphone.js';
+import { detectSheetMode } from './sheet-core.js';
+import { renderPaperSheet } from './sheet.js';
 
 startLog('play');
 keepAwake(); // the screen stays on while the game is open (awake.js)
@@ -42,6 +44,19 @@ let view = null;
 let online = false;
 let tab = 'play'; // 'play' | 'you' | 'feed'
 let youPage = 'sheet'; // the You screen's page: 'sheet' | 'gear' | 'journal'
+const VIEW_KEY = 'crawl-play-view';
+let sheetMode = detectSheetMode({
+  search: location.search,
+  stored: (() => { try { return localStorage.getItem(VIEW_KEY) || ''; } catch { return ''; } })(),
+  width: window.innerWidth,
+});
+let sheetPage = 'combat'; // 'combat' | 'hotlist' | 'skills' | 'inventory' | 'dossier' | 'abilities'
+let drawerTab = 'play'; // 'play' | 'feed' inside desktop live drawer
+function setSheetMode(next) {
+  sheetMode = next === 'sheet' ? 'sheet' : 'phone';
+  try { localStorage.setItem(VIEW_KEY, sheetMode); } catch { /* private mode */ }
+  renderAll();
+}
 let builder = { kind: null, attack: null, itemId: null, targetId: null, text: '', roll: '' };
 const restUi = { open: false };
 let giveItem = null; // the Gear item being handed to someone
@@ -204,8 +219,10 @@ function renderAll() {
   $('dot').classList.toggle('online', online);
   const c = mine();
   renderTop(c);
-  tabsEl.hidden = !c;
-  if (c) renderTabs(c);
+  const desktopSheet = !!(c && sheetMode === 'sheet');
+  document.body.classList.toggle('mode-sheet', desktopSheet);
+  tabsEl.hidden = !c || desktopSheet;
+  if (c && !desktopSheet) renderTabs(c);
   renderRollSheet(c);
   renderNow(c);
   const a = document.activeElement;
@@ -213,6 +230,7 @@ function renderAll() {
   if (!view) { fill(mainEl, h('div', { class: 'empty' }, h('p', null, online ? 'Waiting for the Game Master to open the console…' : 'Connecting…'), btn('↻ Try again', () => location.reload()))); return; }
   const zero = session.screen(view, c, sheetTab);
   if (zero) {
+    document.body.classList.remove('mode-sheet');
     tabsEl.hidden = true;
     nowEl.hidden = true;
     lastNow = '';
@@ -220,7 +238,20 @@ function renderAll() {
     fill(mainEl, zero);
     return;
   }
-  if (!c) { fill(mainEl, pickScreen()); return; }
+  if (!c) { document.body.classList.remove('mode-sheet'); fill(mainEl, pickScreen()); return; }
+  if (desktopSheet) {
+    mainEl.dataset.screen = 'sheet';
+    mainEl.dataset.busy = '';
+    fill(mainEl, desktopSheetScreen(c));
+    if (scrollNext) {
+      const el = mainEl.querySelector(scrollNext);
+      scrollNext = null;
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    tour.offer(!!rollSheet || view.rolls.some((r) => r.crawlerId === c.id));
+    tour.apply();
+    return;
+  }
   const screens = { play: playTab, you: youTab, feed: feedTab };
   mainEl.dataset.screen = tab;
   mainEl.dataset.busy = '';
@@ -289,6 +320,10 @@ function renderTop(c) {
       locked ? h('span', { class: 'pill', title: 'Reach a Tutorial Guild to unlock exact numbers' }, feel) : healthBar({ hp: c.hp, max: c.maxHp, label: 'Your health' }),
       locked ? null : manaPips(c.mana, c.maxMana),
       view.encounter ? actionPips(c.actions) : null)),
+    btn(sheetMode === 'sheet' ? '📱 Compact' : '📄 Paper Sheet', () => setSheetMode(sheetMode === 'sheet' ? 'phone' : 'sheet'), {
+      class: 'ghost small view-switch-btn',
+      title: sheetMode === 'sheet' ? 'Switch to compact mobile HUD' : 'Switch to full 6-page official Paper Character Sheet',
+    }),
     btn('❓', () => tour.start(), { class: 'tour-btn', 'aria-label': 'Phone tour: how to play', title: 'How to play' }),
     h('span', { class: `status-dot${online ? ' online' : ''}`, id: 'dot', title: online ? 'Connected' : 'Reconnecting' }),
     nowEl, // the "what's happening" line rides along under the header
@@ -415,6 +450,71 @@ function playTab(c) {
     view.board ? stage(c) : null,
     h('section', { class: `onyou${view.board ? '' : ' no-map'}${busy ? ' busy' : ''}`, 'aria-label': 'What’s on you now' }, onYou(c)),
   ];
+}
+
+/** Wide-screen Desktop mode: official 6-page clickable Paper Sheet beside the Live Table Drawer. */
+function desktopSheetScreen(c) {
+  const incoming = myAttacks(c).filter(canReact);
+  const rerollable = view.openRolls.find((r) => r.crawlerId === c.id && r.canFavor && c.favor > 0) || null;
+  const foes = view.encounter ? view.encounter.monsters.filter((m) => !m.down) : [];
+  const callbacks = {
+    onPage: (id) => { sheetPage = id; renderAll(); },
+    onRerender: () => renderAll(),
+    onAttack: (atkIndex) => {
+      drawerTab = 'play';
+      if (!foes.length) { toast('No active enemies to attack right now.'); return; }
+      builder = { ...builder, kind: 'attack', attack: atkIndex, targetId: foes.length === 1 ? foes[0].id : null };
+      scrollNext = foes.length === 1 ? '.send-btn' : '.opt-list.targets';
+      renderAll();
+    },
+    onUseItem: (itemId, targetId) => {
+      unlock();
+      send({ type: 'submit', crawlerId: c.id, action: { kind: 'item', itemId, targetId } })
+        .then(() => { play('ping'); toast('Sent item use to the table.'); }, () => {});
+    },
+    onEquip: (itemId, equipped) => {
+      send({ type: 'equip', crawlerId: c.id, itemId, equipped }).catch(() => {});
+    },
+    onGive: (itemId) => {
+      const allies = view.crawlers.filter((x) => !x.absent && x.id !== c.id);
+      if (!allies.length) { toast('No other crawlers here to give it to.'); return; }
+      const pick = allies.length === 1 ? allies[0] : allies.find((a) => a.name.toLowerCase() === String(prompt(`Give to who? (${allies.map((a) => a.name).join(', ')})`) || '').trim().toLowerCase());
+      if (pick) send({ type: 'give', crawlerId: c.id, toId: pick.id, itemId, qty: 1 }).then(() => toast(`Gave item to ${pick.name}.`), () => {});
+    },
+    onOpenLoot: (pendingId) => {
+      unlock();
+      send({ type: 'open-loot', crawlerId: c.id, pendingId }).catch(() => {});
+    },
+    onEvade: (inc) => {
+      if (!inc) return;
+      unlock();
+      send({ type: 'evade', incomingId: inc.id }).catch(() => {});
+    },
+    onReroll: (r) => {
+      if (r && confirm('Spend 1 AI Favor to reroll this d20?')) send({ type: 'reroll', rollId: r.id }).catch(() => {});
+    },
+    onSkillRoll: (k) => {
+      drawerTab = 'play';
+      builder = { ...builder, kind: 'other', roll: `skill:${k.name}`, text: builder.text || `Using ${k.name}: ` };
+      scrollNext = '.roll-pick';
+      renderAll();
+    },
+    onStatRoll: (statKey, note = '') => {
+      drawerTab = 'play';
+      builder = { ...builder, kind: 'other', roll: `stat:${statKey}`, text: note ? `${note}: ` : builder.text };
+      scrollNext = '.roll-pick';
+      renderAll();
+    },
+  };
+
+  const sheetEl = renderPaperSheet({ view, crawler: c, page: sheetPage, incoming, rerollable, callbacks });
+  const drawer = h('aside', { class: 'sheet-drawer', 'aria-label': 'Live table controls' },
+    h('div', { class: 'sheet-drawer-tabs' },
+      btn('🎮 Table & Dice', () => { drawerTab = 'play'; renderAll(); }, { class: drawerTab === 'play' ? 'primary small' : 'ghost small', 'aria-pressed': String(drawerTab === 'play') }),
+      btn(`💬 Chat${heard.length ? ` (${heard.length})` : ''}`, () => { drawerTab = 'feed'; chatOpened = true; renderAll(); }, { class: drawerTab === 'feed' ? 'primary small' : 'ghost small', 'aria-pressed': String(drawerTab === 'feed') })),
+    drawerTab === 'play' ? playTab(c) : feedTab(c));
+
+  return h('div', { class: 'play-desktop-grid' }, sheetEl, drawer);
 }
 
 /** Something has to be read or answered before the map matters again: the panel comes up over it. */

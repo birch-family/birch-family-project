@@ -37,6 +37,7 @@ export function liveCrawler(c, idx) {
     effects: [],
     inventory: (c.inventory || []).map((s) => ({ itemId: s.itemId, qty: s.qty ?? 1, equipped: !!s.equipped })),
     achievements: [],
+    kills: [],
     pendingLoot: [],
     pendingInjuries: [],
     claimedBy: null,
@@ -397,6 +398,10 @@ export function reduce(prev, idx, action, now = Date.now()) {
       if (next <= 0 && !t.down) {
         // remembered for the GM's prompts: "whoever kills the first mob gets marked"
         s.encounter.downs = [...(s.encounter.downs || []), { id: tid, monsterId: m.monsterId, by, round: s.encounter.round }];
+        if (String(by || '').startsWith('c:') && live(by.slice(2))) {
+          const killer = live(by.slice(2));
+          killer.kills = [...(killer.kills || []), { name: t.name, monsterId: m.monsterId, scene: idx.scenes.get(s.sceneId)?.title || '', t: now }].slice(-40);
+        }
         emit({ kind: 'down', targetId: tid, name: t.name, monster: true, byId: by });
         log(`${t.name} is down!`);
       }
