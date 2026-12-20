@@ -317,13 +317,50 @@ html.is-app .app-only {
 }
 
 .card-crawl {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
   width: 100%;
   text-align: left;
   font: inherit;
   cursor: pointer;
   border-top: 3px solid #c2271d;
   border-color: rgba(194, 39, 29, 0.45);
-  background: linear-gradient(155deg, rgba(194, 39, 29, 0.1), var(--surface) 60%);
+  background: linear-gradient(155deg, rgba(194, 39, 29, 0.08), var(--surface) 60%);
+}
+
+.card-thumb.card-crawl-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 1rem;
+  text-align: center;
+  background: radial-gradient(circle at 50% 35%, #6b1512 0%, #240b0e 68%, #0e0709 100%);
+  color: #fff;
+}
+
+.crawl-banner-kicker {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  color: #f2c94c;
+}
+
+.crawl-banner-title {
+  font-size: 1.9rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  color: #fff;
+  text-shadow: 0 3px 16px rgba(194, 39, 29, 0.75);
+}
+
+.crawl-banner-sub {
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.82);
 }
 
 .card-crawl[hidden] {
