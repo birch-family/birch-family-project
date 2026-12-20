@@ -541,7 +541,7 @@ function narrateParas(scene, list) {
 }
 
 function narratorCard() {
-  if (!narrator.available) return h('section', { class: 'card' }, h('h3', null, '🎙️ Narrator'), h('p', { class: 'muted' }, 'This browser can’t speak. Try Safari or Chrome on the Mac.'));
+  if (!narrator.available) return h('section', { class: 'card' }, h('h3', null, '🎙️ Fallback Computer Voice'), h('p', { class: 'muted' }, 'This browser can’t speak. Try Safari or Chrome on the Mac.'));
   const list = narrator.voices();
   const voice = narrator.voice();
   const s = narrator.settings;
@@ -551,21 +551,20 @@ function narratorCard() {
     h('span', { class: 'muted small' }, `${s[key].toFixed(2)} ${hint}`));
   const plain = !voice || !isMaleVoice(voice) || !/enhanced|premium|natural|neural/i.test(voice.name);
   return h('section', { class: 'card' },
-    h('h3', null, '🎙️ Narrator'),
-    h('p', { class: 'muted small' }, 'Reads the Read aloud boxes (🎙️ Narrate on the Scene tab). The voice plays from this Mac: to hear it on the TV speakers, pick the TV as the Mac’s sound output (Control Center → Sound).'),
+    h('h3', null, '🎙️ Fallback Computer Voice'),
+    h('p', { class: 'muted small' }, 'Offline fallback only — used when no Gemini pre-recorded clip or Live Gemini TTS audio is available. Recorded & Live Gemini voices always play at native studio speed (1.0×).'),
     list.length
-      ? h('label', { class: 'narr-slider' }, h('span', null, 'Voice'), h('select', { 'aria-label': 'Narrator voice', onchange: (e) => narrator.setSettings({ voiceURI: e.target.value }) },
+      ? h('label', { class: 'narr-slider' }, h('span', null, 'Voice'), h('select', { 'aria-label': 'Fallback narrator voice', onchange: (e) => narrator.setSettings({ voiceURI: e.target.value }) },
         list.map((v, i) => h('option', { value: v.voiceURI, selected: v.voiceURI === voice?.voiceURI }, `${i === 0 ? '★ ' : ''}${v.name} (${v.lang})`))))
       : h('p', { class: 'muted' }, 'No English voices found yet. They can take a moment to load; if none appear, see the tip below.'),
-    slider('Speed', 'rate', '0.6', '1.3', '(1 = normal)'),
-    slider('Pitch', 'pitch', '0.5', '1.2', '(lower = deeper)'),
+    slider('Fallback speed', 'rate', '0.6', '1.3', '(1 = normal)'),
+    slider('Fallback pitch', 'pitch', '0.5', '1.2', '(lower = deeper)'),
     h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.showOnTv, onchange: (e) => narrator.setSettings({ showOnTv: e.target.checked }) }), 'Show the words on the TV as they’re spoken'),
     h('div', { class: 'row' },
-      narrator.current?.key === 'test' ? btn('⏹ Stop', () => narrator.stop()) : btn('▶ Test the voice', () => narrator.speak('test', [NARRATOR_SAMPLE]), { class: 'primary' }),
+      narrator.current?.key === 'test' ? btn('⏹ Stop', () => narrator.stop()) : btn('▶ Test computer fallback', () => narrator.speak('test', [NARRATOR_SAMPLE], 0, { pronunciations: pack?.pronunciations }), { class: 'ghost' }),
       btn('Reset speed and pitch', () => narrator.setSettings({ rate: NARRATION_DEFAULTS.rate, pitch: NARRATION_DEFAULTS.pitch }), { class: 'ghost' })),
-    plain ? h('p', { class: 'small' }, '💡 For a richer, deeper voice, add one to the Mac: System Settings → Accessibility → Spoken Content → System voice → Manage Voices… → English, and download a male voice marked Enhanced or Premium (for example Evan or Nathan). Then reload this page and pick it here.') : null,
-    info?.audio?.length ? h('p', { class: 'small' }, `🎧 Found ${info.audio.length} recorded clip${info.audio.length === 1 ? '' : 's'} in the private audio/ folder. Matching Read aloud paragraphs play those automatically (Speed still adjusts playback pace).`) : null,
-    h('p', { class: 'muted small' }, '★ = the best narrator voice found. Only voices installed on this Mac (plus any local recordings in audio/) are used at game time.'),
+    plain ? h('p', { class: 'small' }, '💡 Tip: For the best voice, use Gemini pre-recorded clips + Live Gemini TTS above (instead of the computer fallback).') : null,
+    info?.audio?.length ? h('p', { class: 'small' }, `🎧 Found ${info.audio.length} studio Gemini clip${info.audio.length === 1 ? '' : 's'} in audio/ — matching Read aloud & System lines play those automatically at native 1.0× speed.`) : null,
   );
 }
 
@@ -2020,7 +2019,27 @@ function aiGmCard() {
           ? { busy: false, ok: true, text: `Connected (${r.model}${r.fallback ? ' — fell back from paid-tier model; link your Google AI Pro $10/mo credits in AI Studio for Gemini 4' : ''}): “${r.reply}”` }
           : { busy: false, ok: false, text: r.error };
         renderPane();
-      }, { class: 'ghost small', disabled: !!ai.test?.busy })),
+      }, { class: 'ghost small', disabled: !!ai.test?.busy }),
+      btn(ai.voiceTestBusy ? 'Synthesizing…' : '🔊 Audition Gemini Voice', async () => {
+        if (!ai.key.trim()) { ai.test = { busy: false, ok: false, text: 'Paste a Gemini API key first to audition the live Gemini TTS voice.' }; renderPane(); return; }
+        ai.voiceTestBusy = true;
+        ai.test = { busy: true, ok: false, text: 'Generating live Gemini 3.8 Flash TTS sample…' };
+        renderPane();
+        const v = aiVoiceFor(pack, { speaker: 'narrator' });
+        const sample = 'Welcome to Floor One, Prepotente! The Dungeon AI is watching closely—try not to scream at the System.';
+        const tts = await callGeminiLiveTts({ apiKey: ai.key, text: sample, voice: v.voice, style: v.style, pronunciations: pack?.pronunciations });
+        ai.voiceTestBusy = false;
+        if (tts.ok) {
+          const url = URL.createObjectURL(new Blob([tts.bytes], { type: 'audio/wav' }));
+          ai.blobUrls.push(url);
+          revokeAiBlobs();
+          narrator.speak(`ai-audition-${Date.now()}`, [sample], 0, { show: false, audio: [url], who: '📖 Narrator', pronunciations: pack?.pronunciations });
+          ai.test = { busy: false, ok: true, text: `Playing live Gemini voice (${tts.model} · ${v.voice}) — checking “Prepotente” pronunciation.` };
+        } else {
+          ai.test = { busy: false, ok: false, text: `Gemini TTS failed: ${tts.error}` };
+        }
+        renderPane();
+      }, { class: 'ghost small', disabled: !!ai.voiceTestBusy })),
     h('label', { class: 'row small', style: { marginTop: '8px' } },
       h('input', {
         type: 'checkbox',
@@ -2192,18 +2211,19 @@ async function speakAiRuling(ruling) {
     : ruling.speaker === 'narrator' ? '📖 Narrator' : '📣 The System AI';
   if (ai.settings.liveVoice && ai.key.trim()) {
     const v = aiVoiceFor(pack, { speaker: ruling.speaker, npcId: ruling.npcId });
-    const tts = await callGeminiLiveTts({ apiKey: ai.key, text: ruling.narration, voice: v.voice, style: v.style });
+    const tts = await callGeminiLiveTts({ apiKey: ai.key, text: ruling.narration, voice: v.voice, style: v.style, pronunciations: pack?.pronunciations });
     if (tts.ok) {
       const url = URL.createObjectURL(new Blob([tts.bytes], { type: 'audio/wav' }));
       ai.blobUrls.push(url);
       revokeAiBlobs();
-      narrator.speak(`ai-${Date.now()}`, [ruling.narration], 0, { show: true, audio: [url], who: whoLabel });
+      narrator.speak(`ai-${Date.now()}`, [ruling.narration], 0, { show: true, audio: [url], who: whoLabel, pronunciations: pack?.pronunciations });
       return;
     }
     log('ai-tts', { fallback: tts.error }, 'warn');
+    toast(`⚠️ Live Gemini voice unavailable (${tts.error}) — using computer fallback voice.`);
   }
   if (narrator.available && narrator.voice()) {
-    narrator.speak(`ai-${Date.now()}`, [ruling.narration], 0, { show: true, who: whoLabel });
+    narrator.speak(`ai-${Date.now()}`, [ruling.narration], 0, { show: true, who: whoLabel, pronunciations: pack?.pronunciations });
   }
 }
 

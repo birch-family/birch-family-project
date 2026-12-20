@@ -7,6 +7,7 @@ import { STAT_KEYS, STAT_NAMES } from './pack.js';
 import { difficultyFor, degreeName, slotSize } from './rules.js';
 import { withMod } from './dice.js';
 import { castFor } from './voices.js';
+import { applyPronunciations, pronunciationStyleHint } from './pronounce.js';
 
 export const AI_GM_MODELS = [
   { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Fast · Free & Paid)' },
@@ -555,10 +556,13 @@ export async function callGeminiAiGm({ apiKey, model = AI_GM_DEFAULTS.model, sys
 }
 
 /** Synthesize a single improvised GM/NPC line into a WAV Uint8Array using Gemini Live TTS. */
-export async function callGeminiLiveTts({ apiKey, text, voice = 'laomedeia', style = '', fetchImpl = fetch, timeoutMs = 25000 }) {
+export async function callGeminiLiveTts({ apiKey, text, voice = 'laomedeia', style = '', pronunciations = null, fetchImpl = fetch, timeoutMs = 25000 }) {
   const key = String(apiKey || '').trim();
   const clean = String(text || '').trim();
   if (!key || !clean) return { ok: false, error: 'Missing key or text' };
+  const spoken = applyPronunciations(clean, pronunciations);
+  const hint = pronunciationStyleHint(clean, pronunciations);
+  const fullStyle = [style, hint].filter(Boolean).join(' ').trim();
   let lastErr = 'TTS failed';
   for (const m of AI_TTS_MODELS) {
     try {
@@ -568,7 +572,7 @@ export async function callGeminiLiveTts({ apiKey, text, voice = 'laomedeia', sty
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: m,
-          input: [{ type: 'user_input', content: [{ type: 'text', text: clean, annotations: style ? [{ type: 'speech_metadata', style }] : undefined }] }],
+          input: [{ type: 'user_input', content: [{ type: 'text', text: spoken, annotations: fullStyle ? [{ type: 'speech_metadata', style: fullStyle }] : undefined }] }],
           response_format: { type: 'audio' },
           generation_config: { speech_config: [{ voice }] },
         }),
