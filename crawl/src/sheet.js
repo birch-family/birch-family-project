@@ -78,7 +78,7 @@ function pageCombat({ view, c, incoming, rerollable, callbacks }) {
   const debuffs = (c.effects || []).filter((e) => e.kind !== 'buff');
   const canEvadeNow = incoming.length > 0 && !c.down;
   const portraitSrc = poseArtFor(c, { preferPortrait: true });
-  const healItem = (c.inventory || []).find((it) => it.itemId === 'spell-heal' || it.heal);
+  const healItem = (c.inventory || []).find((it) => it.itemId === 'spell-heal' || (it.kind === 'spell' && it.heal));
   const enc = view.encounter;
   const attackPhase = !enc || enc.phase === 'act' || enc.phase === 'surprise';
   const hasFoes = !!enc?.monsters?.some((m) => !m.down);

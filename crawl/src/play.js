@@ -248,8 +248,6 @@ function renderAll() {
       scrollNext = null;
       el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
-    tour.offer(!!rollSheet || view.rolls.some((r) => r.crawlerId === c.id));
-    tour.apply();
     return;
   }
   const screens = { play: playTab, you: youTab, feed: feedTab };

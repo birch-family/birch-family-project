@@ -1311,7 +1311,7 @@ button.linkish { background: none; border: 0; padding: 4px 0; text-align: left; 
 .sheet-drawer-tabs { display: flex; gap: 6px; }
 .sheet-drawer-tabs button { flex: 1; }
 .sheet-drawer .stage .play-board .board { max-height: 36vh; }
-.sheet-drawer .onyou { padding: 0; }
+.sheet-drawer .onyou { padding: 12px 14px; border-radius: 12px; }
 
 /* The paper binder */
 .dcc-binder { display: grid; gap: 0; }
@@ -1475,6 +1475,7 @@ button.linkish { background: none; border: 0; padding: 4px 0; text-align: left; 
 .dcc-skill-row:last-child { border-bottom: none; }
 .dcc-skill-btn { display: grid; grid-template-columns: minmax(120px, 1.3fr) 54px 86px 104px minmax(140px, 2fr); gap: 6px; align-items: center; padding: 6px 8px; border: none; background: transparent; color: var(--paper-ink); text-align: left; min-height: 36px; cursor: pointer; }
 .dcc-skill-btn:not(:disabled):hover { background: rgba(194, 39, 29, 0.08); }
+.dcc-skill-btn:disabled { opacity: 1; cursor: default; }
 .sk-rank, .sk-stat, .sk-type { text-align: center; }
 .dcc-skill-tick { border: none; border-left: 1px solid var(--paper-rule); background: transparent; color: #2f9e44; font-size: 1.1rem; font-weight: 900; min-height: 36px; cursor: pointer; display: grid; place-items: center; }
 .dcc-skill-tick.on { background: rgba(47, 158, 68, 0.14); }
