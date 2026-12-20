@@ -235,7 +235,6 @@ function hostNight({ receive, setStatus }) {
       uid: relay.uid,
       joinUrl: night ? linkFor('play.html', night.secret) : '',
       tvUrl: night ? linkFor('tv.html', night.secret) : '',
-      tableUrl: night ? linkFor('table.html', night.secret) : '',
     }),
     /** Open tonight's room for an hour. Throws { code: 'not-gm', uid } until this browser is on the GM list. */
     async start() {

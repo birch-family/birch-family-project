@@ -4,12 +4,11 @@ A game-master companion for tabletop RPG nights. The GM runs the game; the app r
 
 | Screen | Page | Who |
 | --- | --- | --- |
-| **GM console** | `gm.html` | The GM's MacBook. Owns the game: scenes, read-aloud text, the battle-map board, fights, rolls, loot, achievements. |
-| **TV** | `tv.html` | The world, picked by itself from the game (see [The TV](#the-tv)): the scene's art with the party standing in it, or the battle map with everyone's token on it like a board game; party health, the round, the foes and the floor clock; the join QR code; and every big moment (System announcements, achievements, loot reveals, boss intros). |
-| **Table tablet** | `table.html` | What the party is facing: monsters with health bars whenever a fight is on, the story card, or the NPC who's talking. |
-| **Phones** | `play.html` | Each player's crawler: their turn, their spot on the map, dice, character sheet, gear, loot boxes, achievements. |
+| **GM console** | `gm.html` | The GM's computer. Owns the game: scenes, read-aloud text, the battle-map board, fights, rolls, loot, achievements, and optional Gemini AI Game Master. |
+| **TV** | `tv.html` | The world, picked by itself from the game (see [The TV](#the-tv)): the scene's art with the party standing in it, speaking NPC spotlights, or the battle map / 3D Fight Arena with everyone's token, party health, foe health & effects, and the floor clock; the join QR code; and every big moment (System announcements, achievements, loot reveals, boss intros). |
+| **Phones & Computers** | `play.html` | Each player's crawler: compact mobile HUD on phones (`?view=phone`) or full 6-page clickable official Paper Character Sheet on computers/tablets (`?view=sheet`). |
 
-**Screens stay on.** Every page (phones, TV, table, GM console) keeps its screen from dimming
+**Screens stay on.** Every page (phones/computers, TV, GM console) keeps its screen from dimming
 and locking while it's open (`src/awake.js`): the browser's Screen Wake Lock where it has one
 (the website is https, so that's most phones and tablets), asked for again whenever the page
 comes back to the front; otherwise a tiny silent looping video, as video players do, which starts on
@@ -25,7 +24,7 @@ short note (`src/mode.js`), and the Family Hub doesn't list the game.
 
 **Sample mode** (a local static server, for trying screens and for the tests): everything runs
 inside one browser with the made-up adventure in `demo/`. From the repo root run
-`python3 -m http.server 8000`, then open `localhost:8000/crawl/gm.html`, `tv.html`, `table.html` and
+`python3 -m http.server 8000`, then open `localhost:8000/crawl/gm.html`, `tv.html`, and
 a couple of `play.html` tabs side by side; they talk over a `BroadcastChannel`. `scripts/smoke.mjs`
 loads the pages this way.
 

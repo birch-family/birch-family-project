@@ -508,34 +508,42 @@ textarea { width: 100%; min-height: 70px; resize: vertical; }
 .fx-ticker div { background: rgba(10, 9, 16, 0.85); border-left: 4px solid var(--accent); padding: 0.6vh 1vw; font-size: clamp(0.9rem, 1.3vw, 1.6rem); animation: slide-right 0.3s ease-out; }
 @keyframes slide-right { from { transform: translateX(-120%); } }
 
-/* ------------------------------------------------------------------ table tablet */
-.page-table { min-height: 100vh; min-height: 100dvh; background: radial-gradient(ellipse at 50% 0%, #2a0f12 0%, #07060a 70%); }
-.table-wrap { padding: 2vh 2vw; display: flex; flex-direction: column; gap: 2vh; min-height: 100vh; min-height: 100dvh; }
-.table-head { display: flex; align-items: baseline; gap: 12px; }
-.table-head h1 { flex: 1 1 auto; min-width: 0; }
-.table-head .phase-pill, .table-head .muted { flex: none; white-space: nowrap; }
-.table-head h1 { font-size: clamp(1.8rem, 4vw, 3.4rem); text-transform: uppercase; color: var(--accent); }
-.opps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 14px; }
-.opp { background: rgba(20, 16, 24, 0.92); border: 2px solid #5b2a2a; border-radius: 16px; padding: 14px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; transition: transform 0.2s; }
-.opp .portrait { width: clamp(90px, 16vw, 200px); height: clamp(90px, 16vw, 200px); border-radius: 16px; }
-.opp h2 { font-size: clamp(1.3rem, 2.6vw, 2.2rem); }
-.opp .desc { color: var(--muted); font-size: 0.95rem; }
-.opp.now { border-color: var(--accent); box-shadow: 0 0 24px rgba(255, 77, 61, 0.5); transform: scale(1.03); }
-.opp.down { filter: grayscale(1) brightness(0.5); }
-.opp.down::after { content: 'DEFEATED'; font-family: var(--display); color: var(--accent); font-size: 1.6rem; letter-spacing: 0.1em; }
-.opp.boss { grid-column: 1 / -1; border-color: var(--accent); }
-.opp.boss .portrait { width: clamp(140px, 28vw, 320px); height: clamp(140px, 28vw, 320px); }
-.opp .hbar { width: min(100%, 320px); height: clamp(18px, 2.6vw, 30px); }
-.opp .hb-text { font-size: clamp(0.8rem, 1.5vw, 1.1rem); }
-.npc { display: grid; grid-template-columns: auto 1fr; gap: 3vw; align-items: center; flex: 1; padding: 2vh 2vw; }
-.npc .portrait { width: clamp(160px, 34vw, 460px); height: clamp(160px, 34vw, 460px); border-radius: 24px; border: 3px solid var(--gold); }
-.npc h2 { font-size: clamp(2rem, 5vw, 4.4rem); color: var(--gold); text-transform: uppercase; }
-.npc .desc { color: var(--muted); font-size: clamp(1rem, 1.8vw, 1.5rem); }
-.speech { position: relative; margin-top: 2vh; background: #fff; color: #111; border-radius: 20px; padding: 2vh 2.4vw; font-size: clamp(1.3rem, 2.8vw, 2.4rem); line-height: 1.3; animation: pop-in 0.35s cubic-bezier(0.2, 1.4, 0.4, 1); }
-.speech::before { content: ''; position: absolute; left: -18px; top: 30px; border: 12px solid transparent; border-right: 18px solid #fff; border-left: 0; }
-@media (max-width: 700px) { .npc { grid-template-columns: 1fr; text-align: center; } .speech::before { display: none; } }
-.table-idle { flex: 1; display: grid; place-items: center; text-align: center; color: var(--muted); }
-.table-idle h2 { font-size: clamp(2rem, 6vw, 4rem); color: var(--ink); text-transform: uppercase; }
+/* ------------------------------------------------------------------ TV NPC spotlight & enriched foe rail */
+.tv-npc-spotlight {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2.2vw;
+  align-items: center;
+  width: min(92%, 1180px);
+  margin: auto;
+  padding: 2.2vh 2.6vw;
+  border-radius: 1.6vw;
+  border: 2px solid var(--gold);
+  background: rgba(10, 8, 18, 0.88);
+  box-shadow: 0 1.4vw 4vw rgba(0, 0, 0, 0.65);
+  animation: sz-in 0.45s ease both;
+}
+.tv-npc-face { width: clamp(120px, 16vw, 260px); height: clamp(120px, 16vw, 260px); border-radius: 1.2vw; border: 3px solid var(--gold); }
+.tv-npc-body { display: grid; gap: 0.7vh; text-align: left; }
+.tv-npc-body .kicker { color: var(--gold); font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; font-size: clamp(0.75rem, 1vw, 1.2rem); }
+.tv-npc-body h2 { margin: 0; font-family: var(--display); font-size: clamp(1.8rem, 3.6vw, 4.4rem); text-transform: uppercase; color: var(--gold); line-height: 1.05; }
+.tv-npc-desc { margin: 0; color: #c7d1dc; font-size: clamp(0.9rem, 1.3vw, 1.55rem); }
+.tv-npc-line {
+  position: relative;
+  margin: 1vh 0 0;
+  padding: 1.4vh 1.8vw;
+  border-radius: 1vw;
+  background: #fff;
+  color: #121216;
+  font-size: clamp(1.1rem, 2vw, 2.3rem);
+  font-weight: 700;
+  line-height: 1.3;
+  animation: pop-in 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+.tv-foes .foe-head { display: flex; align-items: center; gap: 0.5vw; min-width: 0; }
+.tv-foes .foe-face { width: clamp(22px, 2vw, 34px); height: clamp(22px, 2vw, 34px); border-radius: 50%; flex: none; }
+.tv-foes .foe-fx { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+@media (max-width: 700px) { .tv-npc-spotlight { grid-template-columns: 1fr; text-align: center; justify-items: center; } .tv-npc-body { text-align: center; } }
 
 /* ------------------------------------------------------------------ GM console */
 .page-gm { font-size: 15px; }
@@ -785,13 +793,6 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .tv-card .hint { margin: 0.8em 0 0; color: #b8c7d2; font-size: clamp(0.85rem, 1.3vw, 1.6rem); }
 .tv-auto { flex: none; margin-top: auto; align-self: flex-start; padding: 0.2em 0.7em; border-radius: 99px; background: rgba(6, 12, 20, 0.8); border: 1px solid #3be8ff; color: #3be8ff; font-weight: 700; font-size: clamp(0.7rem, 0.9vw, 1.1rem); }
 .tv-auto[hidden] { display: none; }
-
-/* table tablet */
-.table-card { flex: 1; align-self: center; width: min(100%, 900px); margin: auto; padding: 3vh 3vw; border: 3px solid #3be8ff; border-radius: 18px; background: rgba(6, 12, 20, 0.9); color: #f1f6fa; }
-.table-card .kicker { color: #3be8ff; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
-.table-card h2 { font-size: clamp(1.6rem, 4vw, 3rem); text-transform: uppercase; margin: 0.2em 0; }
-.table-card p { white-space: pre-line; font-size: clamp(1rem, 2.2vw, 1.6rem); line-height: 1.4; }
-.table-card button { min-height: 56px; font-size: 1.3rem; }
 
 /* ------------------------------------------------------------------ phone tour (tour.js) */
 /* Layers: shade 44 < the lit-up part 46 < the coach card 47 < the roll sheet 50 (a roll always wins). */

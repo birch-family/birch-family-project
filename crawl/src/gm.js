@@ -660,12 +660,12 @@ function playLines(who, texts) {
 function npcCard(npc) {
   if (!npc) return null;
   const onTable = state.table.mode === 'npc' && state.table.npcId === npc.id;
-  const lineInput = h('input', { type: 'text', placeholder: 'Type a line for the table…', value: '', 'aria-label': `Line for ${npc.name}` });
+  const lineInput = h('input', { type: 'text', placeholder: 'Type a line for the TV…', value: '', 'aria-label': `Line for ${npc.name}` });
   return h('div', { class: 'card', style: { marginBottom: '8px' } },
     h('div', { class: 'row' },
       portrait(base, npc.portrait, npc.name),
       h('div', { style: { flex: '1', minWidth: '0' } }, h('b', null, npc.name), h('div', { class: 'muted small' }, npc.description || '')),
-      btn(onTable ? '✓ On table (tap to clear)' : '👤 Show on table', () => dispatch(onTable ? { type: 'table', mode: 'idle' } : { type: 'table', mode: 'npc', npcId: npc.id, line: '' }), { class: onTable ? 'on' : '' }),
+      btn(onTable ? '✓ On TV (tap to clear)' : '👤 Show on TV', () => dispatch(onTable ? { type: 'table', mode: 'idle' } : { type: 'table', mode: 'npc', npcId: npc.id, line: '' }), { class: onTable ? 'on' : '' }),
     ),
     npc.gmNotes ? h('p', { class: 'gm-notes small' }, npc.gmNotes) : null,
     npc.lines?.length ? h('div', { class: 'bank' }, npc.lines.map((line, i) => {
@@ -1482,7 +1482,7 @@ function nightCard() {
   if (!n.live) {
     return h('section', { class: 'card' },
       h('h3', null, '🌐 Game night'),
-      h('p', null, 'Start tonight’s room: phones, the TV and the table join with a QR code that works for one hour (add more time as you go, up to six). When it ends, the code opens nothing.'),
+      h('p', null, 'Start tonight’s room: player phones/computers and the TV join with a QR code that works for one hour (add more time as you go, up to six). When it ends, the code opens nothing.'),
       problem,
       btn(nightBusy ? 'Starting…' : '▶ Start game night (1 hour)', doing(() => night.start()), { class: 'primary', disabled: nightBusy }));
   }
@@ -1492,10 +1492,10 @@ function nightCard() {
     h('div', { class: 'row', style: { alignItems: 'flex-start' } },
       h('div', { class: 'qr-small' }, qrSvg(n.joinUrl)),
       h('div', null,
-        h('p', null, 'Phones scan this (any network). The TV shows it in Lobby mode.'),
+        h('p', null, 'Players scan this on phones or open the link on a computer. The TV shows it in Lobby mode.'),
         h('p', { class: 'muted small' }, 'This code is tonight’s key: share it only with the players. Everything that passes through the relay is sealed with it.'),
-        h('p', null, h('a', { href: n.tvUrl, target: '_blank' }, '📺 Open the TV screen ↗'), ' · ', h('a', { href: n.tableUrl, target: '_blank' }, '👹 Table ↗')),
-        h('p', { class: 'muted small' }, 'For a TV or tablet browser: open the link on this Mac and share the screen, or send the link to that device (it’s the same key).'),
+        h('p', null, h('a', { href: n.tvUrl, target: '_blank' }, '📺 Open the TV screen ↗')),
+        h('p', { class: 'muted small' }, 'For the TV: open the link on this computer and share/mirror the screen, or send the link to the TV browser (it’s the same key).'),
       ),
     ),
     problem,
@@ -1514,12 +1514,12 @@ function setupTab() {
       h('div', { class: 'row', style: { alignItems: 'flex-start' } },
         h('div', { class: 'qr-small' }, qrSvg(info.joinUrl)),
         h('div', null,
-          h('p', null, info.tunnel ? 'Phones and the table tablet join (from any network) at:' : 'Phones and the table tablet join at:'),
+          h('p', null, info.tunnel ? 'Player phones and computers join (from any network) at:' : 'Player phones and computers join at:'),
           h('p', { class: info.tunnel ? 'small' : null, style: { wordBreak: 'break-all' } }, h('b', null, info.joinUrl)),
           h('p', { class: 'muted small' }, info.tunnel
             ? 'Web tunnel: this link is tonight’s key. Anyone with it can join, so share it only with the players. Restarting the server makes a new one. The TV shows this QR code in Lobby mode.'
             : 'Everyone must be on the same Wi-Fi as this Mac. The TV shows this QR code in Lobby mode.'),
-          h('p', null, h('a', { href: 'tv.html', target: '_blank' }, 'Open the TV screen ↗'), ' · ', h('a', { href: 'table.html', target: '_blank' }, 'Table ↗')),
+          h('p', null, h('a', { href: 'tv.html', target: '_blank' }, '📺 Open the TV screen ↗')),
         ),
       ),
     ));
@@ -1528,7 +1528,7 @@ function setupTab() {
     out.push(h('section', { class: 'card' },
       h('h3', null, '🧪 Sample mode'),
       h('p', null, 'Everything runs inside this browser. Open the other screens as tabs or windows:'),
-      h('p', { class: 'row' }, h('a', { href: 'tv.html', target: '_blank' }, '📺 TV ↗'), h('a', { href: 'table.html', target: '_blank' }, '👹 Table ↗'), h('a', { href: 'play.html', target: '_blank' }, '📱 Player ↗ (open one per crawler)')),
+      h('p', { class: 'row' }, h('a', { href: 'tv.html', target: '_blank' }, '📺 TV ↗'), h('a', { href: 'play.html?view=sheet', target: '_blank' }, '💻 Computer Sheet ↗'), h('a', { href: 'play.html?view=phone', target: '_blank' }, '📱 Phone HUD ↗')),
       h('p', { class: 'muted small' }, 'For a real game night, run "node crawl/server.mjs" on the Mac (see crawl/README.md).'),
     ));
   }
