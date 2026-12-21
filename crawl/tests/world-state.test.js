@@ -32,6 +32,7 @@ import {
   bytesToBase64,
 } from '../src/aigm.js';
 import { extractGmManifestKeys } from '../src/world/net.js';
+import { createOptimisticTracker, describePendingAction } from '../src/world/optimistic.js';
 
 const T0 = 1_800_000_000_000;
 const fixedRng = (val) => (sides) => Math.max(1, Math.min(sides, val));
@@ -569,4 +570,37 @@ test('Safe Room heal countdown & feed tick registration + downsampleWavForRelay 
   assert.ok(compact.bytes.length <= 125000);
   assert.equal(String.fromCharCode(...compact.bytes.slice(0, 4)), 'RIFF');
   assert.ok(bytesToBase64(compact.bytes).length < 180000);
+});
+
+test('createOptimisticTracker applies instant optimistic move/equip, tracks in-flight attacks, reconciles on server seq, and rolls back on failure', () => {
+  const catalog = buildWorldCatalog();
+  let serverWorld = createWorld({ now: T0 });
+  serverWorld = reduceWorld(serverWorld, { type: 'world/register', playerId: 'p1', pregenId: 'prepotente' }, { catalog, now: T0 }).world;
+  const tracker = createOptimisticTracker();
+  tracker.reconcile(serverWorld, { catalog, now: T0 });
+
+  // Optimistic move immediately updates displayWorld roomId before Host responds!
+  const subMove = tracker.submit({ type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 100 });
+  assert.equal(subMove.displayWorld.crawlers.p1.roomId, 'hallway');
+  assert.equal(tracker.isPending('world/move', 'hallway'), true);
+  assert.match(subMove.entry.label, /Lichen-Lit Hallway/);
+
+  // Reconciling with an updated serverWorld (seq advanced) clears the pending move cleanly
+  const hostAfterMove = reduceWorld(serverWorld, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 300 }).world;
+  hostAfterMove.seq = serverWorld.seq + 1;
+  const reconciled = tracker.reconcile(hostAfterMove, { catalog, now: T0 + 350 });
+  assert.equal(reconciled.crawlers.p1.roomId, 'hallway');
+  assert.equal(tracker.list().length, 0);
+
+  // RNG action (world/attack) does NOT fake mob damage locally, but marks busy & describes weapon
+  const mobId = hostAfterMove.rooms.hallway.mobs[0].id;
+  const mobHpBefore = hostAfterMove.rooms.hallway.mobs[0].hp;
+  const subAtk = tracker.submit({ type: 'world/attack', playerId: 'p1', mobId, attackIndex: 1 }, { catalog, now: T0 + 400, attackName: 'Deafening Scream' });
+  assert.equal(subAtk.displayWorld.rooms.hallway.mobs[0].hp, mobHpBefore);
+  assert.equal(tracker.isPending('world/attack', mobId), true);
+  assert.equal(describePendingAction({ type: 'world/attack' }, { attackName: 'Deafening Scream' }), 'Attacking with Deafening Scream…');
+
+  // Network failure cleanly removes pending intent & reverts optimistic state
+  tracker.fail(subAtk.reqId, { catalog, now: T0 + 500 });
+  assert.equal(tracker.isPending('world/attack', mobId), false);
 });
