@@ -13,11 +13,14 @@ import { createVoiceListener, voiceSupported } from '../voice-input.js';
 import {
   getRoom,
   adjacentRooms,
+  directionLabel,
+  shortestNextStep,
   effectiveFog,
   formatCollapseCountdown,
   isCrawlerOnline,
 } from './map.js';
 import {
+  BOPCA_MEAL_COST,
   createWorld,
   reduceWorld,
   buildWorldCatalog,
@@ -36,17 +39,21 @@ import {
 import { renderWorldMap } from './map-ui.js';
 import { createWorldBuilder } from './builder-ui.js';
 import { createOptimisticTracker, PENDING_TIMEOUT_MS } from './optimistic.js';
+import { createWorldFightStage } from './fight-ui.js';
 
+window.__crawlWorldBooted = true;
 applyVersionPills();
 
 const appEl = document.getElementById('worldApp');
 const clockEl = document.getElementById('worldClock');
 const mePill = document.getElementById('worldMePill');
 const connPill = document.getElementById('worldConnPill');
+const autoRollBtn = document.getElementById('worldAutoRollBtn');
 const sfxBtn = document.getElementById('worldSfxBtn');
 const voiceBtn = document.getElementById('worldVoiceBtn');
 const bugBtn = document.getElementById('worldBugBtn');
 
+let autoRollEnabled = (() => { try { return localStorage.getItem('crawl-world-autoroll') !== '0'; } catch { return true; } })();
 let sfxEnabled = (() => { try { return localStorage.getItem('crawl-world-sfx') !== '0'; } catch { return true; } })();
 let readVoiceEnabled = (() => { try { return localStorage.getItem('crawl-world-voice') !== '0'; } catch { return true; } })();
 let lastFeedIdSeen = null;
@@ -54,12 +61,19 @@ let lastChatIdSeen = null;
 let lastTtsIdSeen = null;
 let lastOptimisticMoveAt = 0;
 let activeTtsAudio = null;
+let physicalTargetMobId = null;
 const optimistic = createOptimisticTracker();
 
 function syncAudioBtns() {
   setSound(sfxEnabled);
+  if (autoRollBtn) {
+    autoRollBtn.textContent = autoRollEnabled ? '🎲 Auto-Roll' : '🎲 Physical Dice';
+    autoRollBtn.className = autoRollEnabled ? 'small' : 'ghost small';
+    autoRollBtn.setAttribute('aria-pressed', String(autoRollEnabled));
+  }
   if (sfxBtn) {
     sfxBtn.textContent = sfxEnabled ? '🔊 SFX' : '🔇 SFX';
+    sfxBtn.className = sfxEnabled ? 'small' : 'ghost small';
     sfxBtn.setAttribute('aria-pressed', String(sfxEnabled));
   }
   if (voiceBtn) {
@@ -93,13 +107,12 @@ function playNewWorldAudio(w) {
     } else if (newestFeed.id !== lastFeedIdSeen) {
       lastFeedIdSeen = newestFeed.id;
       const txt = String(newestFeed.text || '');
-      if (/SPLAT!/i.test(txt)) playSfx(/baboon/i.test(txt) ? 'baboon-kill' : 'monster-kill');
-      else if (newestFeed.kind === 'combat') playSfx(/misses/i.test(txt) ? 'miss' : 'hit');
+      // Combat & roll SFX are timed to the 3D dice landing inside fightStage.observeRollEvent()
+      if (newestFeed.kind === 'combat' || newestFeed.kind === 'roll') { /* timed by 3D dice stage */ }
       else if (newestFeed.kind === 'move') {
         if (Date.now() - lastOptimisticMoveAt > 2500) playSfx('step');
       }
       else if (newestFeed.kind === 'loot' || newestFeed.kind === 'gear' || newestFeed.kind === 'heal') playSfx('loot');
-      else if (newestFeed.kind === 'roll') playSfx('dice');
       else if (newestFeed.kind === 'ai') playSfx('announce');
       else if (newestFeed.kind === 'party') playSfx('ping');
     }
@@ -118,6 +131,13 @@ function playNewWorldAudio(w) {
 
 syncAudioBtns();
 window.addEventListener('pointerdown', () => { if (sfxEnabled) unlockSound(); }, { once: true });
+autoRollBtn?.addEventListener('click', () => {
+  autoRollEnabled = !autoRollEnabled;
+  physicalTargetMobId = null;
+  try { localStorage.setItem('crawl-world-autoroll', autoRollEnabled ? '1' : '0'); } catch { /* */ }
+  syncAudioBtns();
+  render();
+});
 sfxBtn?.addEventListener('click', () => {
   sfxEnabled = !sfxEnabled;
   try { localStorage.setItem('crawl-world-sfx', sfxEnabled ? '1' : '0'); } catch { /* */ }
@@ -132,10 +152,13 @@ voiceBtn?.addEventListener('click', () => {
 });
 
 const playerId = getOrCreatePlayerId();
+const PREF_WEP_KEY = `crawl-world-pref-weapon:${playerId}`;
+let preferredWeaponName = (() => { try { return localStorage.getItem(PREF_WEP_KEY) || ''; } catch { return ''; } })();
 let catalog = buildWorldCatalog();
 let assetBase = 'demo/';
 let sceneImages = {};
 let world = null;
+let firstSnapshotSeen = false;
 let client = null;
 let localSandboxMode = false;
 let connState = 'connecting';
@@ -143,6 +166,30 @@ let remoteVersion = REPO_VERSION;
 let activeTab = 'dungeon'; // 'dungeon' | 'sheet' | 'party'
 let sheetPage = 'combat';
 let selectedAttackIdx = 0;
+
+function resolvePreferredAttackIndex(attacks) {
+  if (!Array.isArray(attacks) || !attacks.length) return 0;
+  if (preferredWeaponName) {
+    const idx = attacks.findIndex((a) => a.name === preferredWeaponName);
+    if (idx >= 0) return idx;
+  }
+  // Default to the first real weapon/spell rather than Unarmed Strike when no weapon preference is saved yet
+  const nonUnarmed = attacks.findIndex((a) => !/^unarmed/i.test(a.name || ''));
+  return nonUnarmed >= 0 ? nonUnarmed : 0;
+}
+
+function savePreferredWeapon(idx, name) {
+  selectedAttackIdx = idx;
+  if (name) {
+    preferredWeaponName = name;
+    try { localStorage.setItem(PREF_WEP_KEY, name); } catch { /* */ }
+  }
+}
+
+const fightStage = createWorldFightStage({
+  onRerender: () => render(),
+  sfxEnabled: () => sfxEnabled,
+});
 let joinErr = '';
 let promptDraft = '';
 let chatDraft = '';
@@ -224,6 +271,8 @@ function send(action, { attackName = '' } = {}) {
           if (r2.ok) world = r2.world;
         }
       }
+      const meAfter = world.crawlers?.[playerId];
+      if (meAfter?.lastRollEvent) fightStage.observeRollEvent(meAfter.lastRollEvent, { initial: false });
       playNewWorldAudio(world);
       render();
     }
@@ -328,7 +377,13 @@ function applySnapshot(snap) {
       },
     });
   }
+  const wasFirst = !firstSnapshotSeen;
+  firstSnapshotSeen = true;
   world = optimistic.reconcile(snap.world, { catalog, now: Date.now() }) || snap.world;
+  const meLive = snap.world.crawlers?.[playerId];
+  if (meLive?.lastRollEvent) {
+    fightStage.observeRollEvent(meLive.lastRollEvent, { initial: wasFirst });
+  }
   playNewWorldAudio(snap.world);
   render();
 }
@@ -364,7 +419,11 @@ function renderUpdateBanner() {
     h('span', null,
       h('b', null, `✨ New version live (${remoteVersion})`),
       ' — Reload to get the latest fixes. Your character, items, and map progress stay safely saved on the server!'),
-    btn('🔄 Update Now', () => location.reload(), { class: 'primary small' }));
+    btn('🔄 Update Now', () => {
+      const u = new URL(location.href);
+      u.searchParams.set('v', remoteVersion);
+      location.replace(u.toString());
+    }, { class: 'primary small' }));
 }
 
 function renderCloudJoinGate() {
@@ -492,32 +551,21 @@ function renderDungeonTab(me, sheet) {
       viewerId: playerId,
       now,
       onRoomClick: (rid, info) => {
-        if (info.canMove) send({ type: 'world/move', roomId: rid });
+        if (info.canMove) {
+          physicalTargetMobId = null;
+          send({ type: 'world/move', roomId: rid });
+        } else if (info.isHere) {
+          flashToast(`You are already in ${room?.title || 'this room'}.`);
+        } else {
+          const hop = shortestNextStep(me.roomId, rid);
+          flashToast(hop
+            ? `🧭 You’re in ${room?.title} — walk to ${hop.title} first to head that way!`
+            : 'Tap an adjacent gold-bordered room to walk there.');
+        }
       },
     }));
 
-  if (selectedAttackIdx < 0 || selectedAttackIdx >= sheet.attacks.length) {
-    selectedAttackIdx = 0;
-  }
-  const activeAtk = sheet.attacks[selectedAttackIdx] || { name: 'Unarmed Strike', toHit: '1d20+2', damage: '1d4+2' };
-
-  const atkPicker = sheet.attacks.length > 1
-    ? (sheet.attacks.length <= 4
-        ? h('div', { class: 'world-weapon-bar', role: 'group', 'aria-label': 'Choose attack weapon' },
-            h('span', { class: 'small muted' }, 'Weapon:'),
-            sheet.attacks.map((a, idx) => btn(
-              `${a.name} (${a.toHit} · ${a.damage}${a.mana ? ` · ${a.mana}M` : ''})`,
-              () => { selectedAttackIdx = idx; render(); },
-              { class: `world-wep-pill${selectedAttackIdx === idx ? ' on' : ''}`, 'aria-pressed': String(selectedAttackIdx === idx) },
-            )))
-        : h('div', { class: 'row', style: { alignItems: 'center', gap: '8px' } },
-            h('span', { class: 'small muted' }, 'Weapon:'),
-            h('select', {
-              'aria-label': 'Choose attack weapon',
-              onchange: (e) => { selectedAttackIdx = Number(e.target.value) || 0; render(); },
-              style: { minHeight: '34px', padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
-            }, sheet.attacks.map((a, idx) => h('option', { value: String(idx), selected: selectedAttackIdx === idx }, `${a.name} (${a.toHit}, ${a.damage}${a.mana ? `, ${a.mana} Mana` : ''})`)))))
-    : null;
+  selectedAttackIdx = resolvePreferredAttackIndex(sheet.attacks);
 
   const promptInput = h('input', {
     type: 'text',
@@ -569,24 +617,58 @@ function renderDungeonTab(me, sheet) {
     h('div', { class: 'world-room-hero-title' }, room?.title || me.roomId));
 
   const safeHeal = safeRoomHealStatus(me, now);
+  const canBopca = safeHeal.inSafeRoom && (safeHeal.hpNeed > 0 || safeHeal.manaNeed > 0) && (sheet.gold || 0) >= BOPCA_MEAL_COST;
   const safeRoomCard = safeHeal.inSafeRoom
     ? h('div', { class: 'wb-saferoom-card' },
         h('div', { class: 'row wrap', style: { alignItems: 'center', justifyContent: 'space-between', gap: '6px' } },
           h('b', { class: 'small' }, '🛡️ Safe Room Passive Recovery'),
-          h('span', { class: 'muted small' }, `+${safeHeal.hpPerTick} HP (1 slot) / ${safeHeal.hpIntervalMin} min · +1 Mana / ${safeHeal.manaIntervalMin} min`)),
-        h('div', { class: 'row wrap', style: { gap: '8px', marginTop: '6px' } },
+          h('span', { class: 'muted small' }, `+10% HP (+${safeHeal.hpPerTick} HP) / ${safeHeal.hpIntervalMin} min · +1 Mana / ${safeHeal.manaIntervalMin} min`)),
+        h('div', { class: 'row wrap', style: { gap: '8px', marginTop: '6px', alignItems: 'center' } },
           h('span', { id: 'worldSafeHpTick', class: `pill small${safeHeal.hpNeed === 0 ? ' ok' : ''}` },
             safeHeal.hpNeed > 0 ? `💚 Next +${safeHeal.hpPerTick} HP in ${safeHeal.hpCountdown}` : `✓ Health Full (${me.hp}/${me.maxHp})`),
           h('span', { id: 'worldSafeManaTick', class: `pill small${safeHeal.manaNeed === 0 ? ' ok' : ''}` },
-            safeHeal.manaNeed > 0 ? `🔷 Next +${safeHeal.manaPerTick} Mana in ${safeHeal.manaCountdown}` : `✓ Mana Full (${me.mana}/${me.maxMana})`)),
-        h('div', { class: 'muted small', style: { marginTop: '6px' } },
-          'Need faster healing? Drink a Healing Potion, cast Heal (2 Mana) on your Sheet, or ask Mordecai / the Safe Room attendant via the AI GM!'))
+            safeHeal.manaNeed > 0 ? `🔷 Next +${safeHeal.manaPerTick} Mana in ${safeHeal.manaCountdown}` : `✓ Mana Full (${me.mana}/${me.maxMana})`),
+          h('span', { class: 'pill small' }, `🪙 ${sheet.gold} Gold`)),
+        h('div', { class: 'row wrap', style: { gap: '8px', marginTop: '8px', alignItems: 'center' } },
+          btn(
+            optimistic.isPending('world/bopca-heal')
+              ? '🍲 Serving…'
+              : `🍲 Bopca Hot Meal & Mana Toast (${BOPCA_MEAL_COST}g → +50% HP & Mana)`,
+            () => send({ type: 'world/bopca-heal' }),
+            { class: canBopca ? 'primary small' : 'ghost small', disabled: !canBopca || optimistic.isPending('world/bopca-heal') },
+          ),
+          h('span', { class: 'muted small' }, 'Or use Potions / Heal (2 Mana) from your Sheet.')))
     : null;
+
+  const combatBusy = optimistic.isPending('world/attack') || optimistic.isPending('world/guard') || optimistic.isPending('world/end-round') || optimistic.isPending('world/flee');
+  const fightStageEl = fightStage.renderFightStage({
+    me,
+    sheet,
+    rtMobs,
+    selectedAttackIdx,
+    autoRoll: autoRollEnabled,
+    physicalTargetMobId,
+    combatBusy,
+    optimistic,
+    onSelectAttack: (idx, name) => { savePreferredWeapon(idx, name); render(); },
+    onAttack: (mobId, atkIdx, atkName, hitFace) => {
+      physicalTargetMobId = null;
+      send({ type: 'world/attack', mobId, attackIndex: atkIdx, ...(hitFace ? { hitFace } : {}) }, { attackName: atkName });
+    },
+    onOpenPhysicalPad: (mobId) => { physicalTargetMobId = mobId; render(); },
+    onCancelPhysicalPad: () => { physicalTargetMobId = null; render(); },
+    onGuard: () => send({ type: 'world/guard' }),
+    onEndRound: () => send({ type: 'world/end-round' }),
+    onUseItem: (itemId) => send({ type: 'world/use-item', itemId }),
+    onSpendFavor: () => send({ type: 'world/spend-favor' }),
+    onFlee: () => { physicalTargetMobId = null; send({ type: 'world/flee' }); },
+  });
 
   const stageCard = h('section', { class: 'card' },
     roomHero,
     h('p', { class: 'small', style: { marginTop: '10px' } }, room?.description || ''),
     safeRoomCard,
+    fightStageEl || fightStage.renderOutOfCombatRoll(),
 
     storyNotes.length
       ? h('div', { class: 'world-action-list', style: { marginBottom: '10px' } },
@@ -602,35 +684,10 @@ function renderDungeonTab(me, sheet) {
     h('div', { class: 'row wrap', style: { gap: '6px', marginBottom: '12px' } },
       exits.map((ex) => {
         const known = fog.discovered.has(ex.id);
-        return btn(known ? `Walk → ${ex.title}` : 'Walk → ❓ Unexplored', () => send({ type: 'world/move', roomId: ex.id }), { class: 'ghost small' });
+        const dir = directionLabel(room, ex);
+        const lbl = known ? `Walk → ${ex.title}` : `Walk → ❓ Unexplored${dir ? ` (${dir})` : ''}`;
+        return btn(lbl, () => { physicalTargetMobId = null; send({ type: 'world/move', roomId: ex.id }); }, { class: 'ghost small' });
       })),
-
-    rtMobs.length
-      ? (() => {
-          const combatBusy = optimistic.isPending('world/attack') || optimistic.isPending('world/guard') || optimistic.isPending('world/end-round');
-          return h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
-            h('div', { class: 'row wrap', style: { alignItems: 'center', justifyContent: 'space-between', gap: '8px' } },
-              h('span', { class: 'pill ok small' }, `⚡ ${sheet.actions}/2 actions left this round${sheet.guarded ? ' · 🛡️ Guarded (+4 Evade)' : ''}`),
-              h('div', { class: 'row', style: { gap: '6px' } },
-                btn(optimistic.isPending('world/guard') ? '🛡️ Guarding…' : '🛡️ Guard (+4 Evade, 1 act)', () => send({ type: 'world/guard' }), { class: 'ghost small', disabled: sheet.actions < 1 || combatBusy }),
-                btn(optimistic.isPending('world/end-round') ? '⏭️ Ending…' : '⏭️ End Round', () => send({ type: 'world/end-round' }), { class: 'ghost small', disabled: combatBusy }))),
-            atkPicker,
-            rtMobs.map((mob) => {
-              const attackingThis = optimistic.isPending('world/attack', mob.id);
-              return h('div', { class: 'world-mob-row' },
-                h('div', { style: { flex: '1 1 160px' } },
-                  h('b', null, `👹 ${mob.name}`),
-                  ' ',
-                  h('span', { class: 'muted small' }, `Evade ${mob.evade}`),
-                  h('div', { style: { marginTop: '4px' } }, healthBar({ hp: mob.hp, max: mob.maxHp, label: `${mob.name} health` }))),
-                btn(
-                  attackingThis ? `⚔️ Swinging ${activeAtk.name}…` : `⚔️ Attack (${activeAtk.name}) · 1 act`,
-                  () => send({ type: 'world/attack', mobId: mob.id, attackIndex: selectedAttackIdx }, { attackName: activeAtk.name }),
-                  { class: 'primary small', disabled: sheet.actions < 1 || combatBusy },
-                ));
-            }));
-        })()
-      : null,
 
     (room?.pois || []).length
       ? h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
@@ -724,8 +781,8 @@ function renderSheetTab(me, sheet) {
       onPage: (p) => { sheetPage = p; render(); },
       onRerender: () => render(),
       onAttack: (atkIdx) => {
-        selectedAttackIdx = atkIdx;
-        if (rtMobs.length) send({ type: 'world/attack', mobId: rtMobs[0].id, attackIndex: atkIdx });
+        savePreferredWeapon(atkIdx, sheet.attacks[atkIdx]?.name || '');
+        if (rtMobs.length) send({ type: 'world/attack', mobId: rtMobs[0].id, attackIndex: atkIdx }, { attackName: sheet.attacks[atkIdx]?.name || '' });
         else { activeTab = 'dungeon'; render(); }
       },
       onEquip: (itemId, equipped) => send({ type: 'world/equip', itemId, equipped }),
@@ -840,7 +897,7 @@ function render() {
   const sheet = sheetCrawlerFromWorld(world, playerId, catalog);
   mePill.hidden = false;
   mePill.textContent = me.hudUnlocked
-    ? `${me.name} · HP ${me.hp}/${me.maxHp} · Mana ${me.mana}/${me.maxMana}`
+    ? `${me.name} · HP ${me.hp}/${me.maxHp} · Mana ${me.mana}/${me.maxMana} · 🪙 ${sheet.gold}g`
     : `${me.name} · 🔒 HUD Offline (Find Tutorial Guild)`;
 
   const inviteCount = (me.pendingInvites || []).length;

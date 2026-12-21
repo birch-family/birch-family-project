@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#c2271d">
   <title>Crawl World · 24/7 GM Host</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="world.css">
+  <link rel="stylesheet" href="style.css?v=0.15.0">
+  <link rel="stylesheet" href="world.css?v=0.15.0">
 </head>
 <body class="page-world">
   <header class="world-bar">
@@ -18,10 +18,19 @@
     <span class="spacer"></span>
     <button type="button" class="ghost small" id="hostBugBtn" title="Mark a bug in the debug logs">🐞 Bug</button>
     <a class="ghost btn-link small" href="world.html" target="_blank" rel="noopener">🎭 Open Player Client</a>
-    <span class="pill version-pill" data-repo-version title="Birch Family Hub build version">v0.14.1</span>
+    <span class="pill version-pill" data-repo-version title="Birch Family Hub build version">v0.15.0</span>
   </header>
 
   <main class="world-shell" id="hostApp"></main>
-  <script type="module" src="src/world/host.js"></script>
+  <script type="module" src="src/world/host.js?v=0.15.0"></script>
+  <script>
+    setTimeout(function () {
+      if (window.__crawlWorldBooted) return;
+      var app = document.getElementById('hostApp');
+      if (app && !app.children.length) {
+        app.innerHTML = '<section class="card" style="max-width:520px;margin:24px auto"><h2>🔄 Updating Host to Latest Build</h2><p class="muted">Chrome had an older cached module while a new version deployed. Click below to load fresh files (your saved world and API key stay safe).</p><button type="button" class="primary" onclick="location.replace(location.pathname+\'?v=\'+Date.now()+location.hash)">🔄 Reload Fresh Host</button></section>';
+      }
+    }, 6000);
+  </script>
 </body>
 </html>

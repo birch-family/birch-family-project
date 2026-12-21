@@ -23,6 +23,8 @@ import {
 
 export const MOB_RESPAWN_MS = 30 * 60 * 1000; // cleared room mobs respawn after 30 real minutes
 export const WORLD_SCHEMA_VERSION = 1;
+export const BOPCA_MEAL_COST = 5; // 5 Gold at Safe Room Bopca bartender -> +50% HP & +50% Mana
+export const STARTING_GOLD = 15;
 
 /** Built-in Floor One starter items so Demo & Sealed worlds always have complete gear definitions. */
 export const WORLD_BASE_ITEMS = [
@@ -32,8 +34,8 @@ export const WORLD_BASE_ITEMS = [
   { id: 'shortbow', name: 'Dungeon Shortbow', kind: 'weapon', slot: 'hands', rarity: 'uncommon', icon: '🏹', equippable: true, twoHanded: true, text: '1d6 + DEX piercing · Range 80 ft · Two-handed.', attack: { hitStat: 'dex', damage: '1d6 + DEX', type: 'piercing', range: 80 } },
   { id: 'leather-jacket', name: 'Reinforced Leather Jacket', kind: 'armor', slot: 'torso', rarity: 'uncommon', icon: '🧥', equippable: true, dr: 1, text: 'DR 1 · Tough biker leather stitched with dungeon sinew.' },
   { id: 'goblin-boots', name: 'Scavenger Boots', kind: 'armor', slot: 'feet', rarity: 'uncommon', icon: '🥾', equippable: true, evade: 1, text: '+1 Evade · Quiet soles built for stone hallways.' },
-  { id: 'healing-potion', name: 'Healing Potion', kind: 'consumable', rarity: 'common', icon: '🧪', usable: true, heal: 10, text: 'Restores 10 HP immediately (1 action).' },
-  { id: 'mana-potion', name: 'Mana Potion', kind: 'consumable', rarity: 'common', icon: '💧', usable: true, restoreMana: 3, text: 'Restores 3 Mana immediately.' },
+  { id: 'healing-potion', name: 'Healing Potion', kind: 'consumable', rarity: 'common', icon: '🧪', usable: true, use: { healSlots: 5 }, text: 'Heals 50% Max HP. Free Quick Action (1/round) in combat.' },
+  { id: 'mana-potion', name: 'Mana Potion', kind: 'consumable', rarity: 'common', icon: '💧', usable: true, use: { manaFull: true }, text: 'Refills 100% Mana. Free Quick Action (1/round) in combat.' },
   { id: 'torch', name: 'Lichen Lantern', kind: 'misc', slot: 'accessories', rarity: 'common', icon: '🏮', equippable: true, text: 'Steady greenish light for dark maintenance shafts.' },
 ];
 
@@ -492,6 +494,14 @@ export function migrateWorld(raw, { now = Date.now() } = {}) {
     if (!Number.isFinite(Number(c.lastManaAt))) c.lastManaAt = now;
     if (!Number.isFinite(Number(c.lastSeen))) c.lastSeen = now;
   }
+  for (const c of Object.values(w.crawlers)) {
+    if (!c || typeof c !== 'object') continue;
+    if (!Number.isFinite(c.gold)) c.gold = STARTING_GOLD;
+    if (!Number.isFinite(c.combatRound)) c.combatRound = 1;
+    if (c.firstStrikeUsed === undefined) c.firstStrikeUsed = false;
+    if (c.quickItemUsedThisRound === undefined) c.quickItemUsedThisRound = false;
+    if (c.favorUsedThisRound === undefined) c.favorUsedThisRound = false;
+  }
   return w;
 }
 
@@ -553,6 +563,65 @@ export function crawlerDefOf(crawler) {
   };
 }
 
+/**
+ * Resolve an item or spell's digital healing/mana/cost mechanics for a specific crawler.
+ * Supports BOTH sealed-pack paper schemas (`use.healSlots`, `use.manaFull`, `use.manaCost`)
+ * and Demo Mode flat fields (`heal`, `restoreMana`).
+ */
+export function computeItemEffect(it, crawler) {
+  if (!it || typeof it !== 'object') {
+    return { usable: false, healHp: 0, healPct: 0, manaGain: 0, manaFull: false, manaCost: 0, isSpell: false, isQuickInterrupt: false };
+  }
+  const u = it.use && typeof it.use === 'object' ? it.use : {};
+  const maxHp = Math.max(1, Number(crawler?.maxHp) || 20);
+  const maxMana = Math.max(0, Number(crawler?.maxMana) || 0);
+  const curMana = Math.max(0, Number(crawler?.mana) || 0);
+  const boxes = Math.max(1, Number(crawler?.boxes) || 10);
+  const perSlot = Math.max(1, slotSize(maxHp, boxes));
+
+  let healHp = 0;
+  let healPct = 0;
+  if (Number(u.healSlots) > 0) {
+    const slots = Number(u.healSlots);
+    healHp = Math.min(maxHp, Math.round(slots * perSlot));
+    healPct = Math.min(100, Math.round((slots / boxes) * 100));
+  } else if (Number(it.heal) > 0) {
+    healHp = Math.min(maxHp, Math.round(Number(it.heal)));
+    healPct = Math.min(100, Math.round((healHp / maxHp) * 100));
+  }
+
+  const manaFull = !!u.manaFull;
+  const manaGain = manaFull
+    ? Math.max(0, maxMana - curMana)
+    : Math.max(0, Math.round(Number(u.restoreMana ?? it.restoreMana) || 0));
+  const manaCost = Math.max(0, Math.round(Number(u.manaCost) || 0));
+  const isSpell = it.kind === 'spell' || it.id === 'spell-heal';
+  const usable = !!(it.usable || healHp > 0 || manaFull || manaGain > 0);
+  const isQuickInterrupt = usable && (isSpell || healHp > 0 || manaFull || manaGain > 0);
+
+  return { usable, healHp, healPct, manaGain, manaFull, manaCost, isSpell, isQuickInterrupt };
+}
+
+/** Human-friendly digital description translating paper "health slots" into exact % + HP for this crawler. */
+export function formatDigitalItemText(it, crawler) {
+  if (!it) return '';
+  const ef = computeItemEffect(it, crawler);
+  const parts = [];
+  if (ef.manaCost > 0) parts.push(`${ef.manaCost} Mana`);
+  if (ef.healHp > 0) parts.push(`Heals ${ef.healPct}% HP (+${ef.healHp} HP)`);
+  if (ef.manaFull) parts.push(`Refills 100% Mana (to ${crawler?.maxMana ?? 0})`);
+  else if (ef.manaGain > 0) parts.push(`Restores +${ef.manaGain} Mana`);
+  if (parts.length) {
+    if (ef.isQuickInterrupt) parts.push('Free Quick Action (1/round)');
+    return parts.join(' · ');
+  }
+  return String(it.text || '').replace(/(\d+)\s+health slots?/gi, (_, n) => {
+    const slots = Number(n) || 1;
+    const perSlot = Math.max(1, slotSize(crawler?.maxHp || 20, crawler?.boxes || 10));
+    return `${slots * 10}% HP (+${slots * perSlot} HP)`;
+  });
+}
+
 /** Convert a world crawler into the full rich crawler object expected by `renderPaperSheet()`. */
 export function sheetCrawlerFromWorld(world, playerId, catalog) {
   const c = world?.crawlers?.[playerId];
@@ -576,13 +645,18 @@ export function sheetCrawlerFromWorld(world, playerId, catalog) {
   }));
   const inventory = (c.inventory || []).map((sl) => {
     const it = resolve(sl.itemId) || { id: sl.itemId, name: sl.itemId, kind: 'misc', text: '' };
+    const ef = computeItemEffect(it, c);
     return {
       ...it,
       itemId: sl.itemId,
       qty: sl.qty ?? 1,
       equipped: !!sl.equipped,
+      usable: ef.usable,
+      heal: ef.healHp > 0 ? { hp: ef.healHp, pct: ef.healPct, manaCost: ef.manaCost } : it.heal,
+      text: formatDigitalItemText(it, c),
     };
   });
+  const pendingLoot = (c.loot || []).map((b) => ({ id: b.id, name: b.label || 'Bronze Loot Box', tier: b.tier || 'bronze' }));
   return {
     ...def,
     hp: c.hp,
@@ -591,6 +665,7 @@ export function sheetCrawlerFromWorld(world, playerId, catalog) {
     mana: c.mana,
     maxMana: c.maxMana,
     favor: c.favor ?? 1,
+    gold: Number.isFinite(c.gold) ? c.gold : STARTING_GOLD,
     armor: eff.armor,
     evade: eff.evade,
     penalty: 0,
@@ -600,13 +675,18 @@ export function sheetCrawlerFromWorld(world, playerId, catalog) {
     skills: eff.skills,
     inventory,
     loot: c.loot || [],
+    pendingLoot,
     effects: c.effects || [],
     kills: c.kills || 0,
     xp: c.xp || 0,
     roomId: c.roomId,
     hudUnlocked: !!c.hudUnlocked,
     actions: Number.isFinite(c.combatActions) ? c.combatActions : 2,
+    combatRound: Number.isFinite(c.combatRound) ? c.combatRound : 1,
     guarded: !!c.combatGuard,
+    firstStrikeUsed: !!c.firstStrikeUsed,
+    quickItemUsedThisRound: !!c.quickItemUsedThisRound,
+    favorUsedThisRound: !!c.favorUsedThisRound,
   };
 }
 
@@ -791,7 +871,12 @@ function buildNewCrawler(playerId, payload, catalog, now, world = null) {
       pendingInvites: [],
       pendingRoll: null,
       combatActions: 2,
+      combatRound: 1,
       combatGuard: false,
+      firstStrikeUsed: false,
+      quickItemUsedThisRound: false,
+      favorUsedThisRound: false,
+      gold: STARTING_GOLD,
       kills: 0,
       xp: 0,
       survived: false,
@@ -858,7 +943,12 @@ function buildNewCrawler(playerId, payload, catalog, now, world = null) {
       pendingInvites: [],
       pendingRoll: null,
       combatActions: 2,
+      combatRound: 1,
       combatGuard: false,
+      firstStrikeUsed: false,
+      quickItemUsedThisRound: false,
+      favorUsedThisRound: false,
+      gold: STARTING_GOLD,
       kills: 0,
       xp: 0,
       survived: false,
@@ -1154,7 +1244,11 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
 
     me.roomId = toRoomId;
     me.combatActions = 2;
+    me.combatRound = 1;
     me.combatGuard = false;
+    me.firstStrikeUsed = false;
+    me.quickItemUsedThisRound = false;
+    me.favorUsedThisRound = false;
     me.lastHealAt = now;
     me.lastManaAt = now;
     const newlyDiscovered = !me.discovered.includes(toRoomId);
@@ -1240,6 +1334,22 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
     const deg = degreeOf(rolled.total, diff, rolled.natural, catalog.rules || {});
     const success = rolled.total >= diff || rolled.natural === 'max';
     me.pendingRoll = null;
+    const checkFace = rolled.faces?.[0] || { sides: 20, value: Math.max(1, rolled.total - (rolled.mod || 0)) };
+    me.lastRollEvent = {
+      id: nextId(world, 're'),
+      at: now,
+      kind: 'check',
+      label: pr.label || 'Skill Check',
+      hitDie: { sides: checkFace.sides || 20, value: checkFace.value },
+      hitMod: rolled.mod || 0,
+      hitTotal: rolled.total,
+      targetEvade: diff,
+      hit: success,
+      crit: rolled.natural === 'max',
+      fumble: rolled.natural === 'min',
+      degree: deg,
+      retaliation: [],
+    };
 
     if (pr.kind === 'poi') {
       if (success) {
@@ -1295,6 +1405,7 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
     const rtNow = world.rooms[meObj.roomId];
     const living = (rtNow?.mobs || []).filter((m) => !m.down);
     const notes = [];
+    const details = [];
     const guardBonus = meObj.combatGuard ? 4 : 0;
     for (const m of living) {
       if (meObj.hp <= 0) break;
@@ -1306,22 +1417,29 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
         const net = Math.max(1, rawDmg - dr);
         meObj.hp = Math.max(0, meObj.hp - net);
         notes.push(`${m.name} hits with ${m.attackName} (${rawDmg}${dr ? ` − ${dr} DR` : ''} = ${net} dmg)`);
+        let extracted = false;
         if (meObj.hp <= 0) {
           meObj.hp = 1;
           meObj.roomId = meObj.discovered.includes('saferoom-14') ? 'saferoom-14' : 'tutorial-guild';
           if (!meObj.discovered.includes(meObj.roomId)) meObj.discovered.push(meObj.roomId);
           meObj.lastHealAt = nowTs;
+          extracted = true;
           notes.push(`🚨 EMERGENCY EXTRACTION to ${getRoom(meObj.roomId)?.title} (1 HP)`);
           pushTicker(world, { id: nextId(world, 't'), at: nowTs, kind: 'system', text: `🚨 ${meObj.name} barely survived a ${m.name} and was extracted to a Safe Room!` });
-          break;
         }
+        details.push({ mobName: m.name, attackName: m.attackName, hitVal: mobHit.total, targetEvade, hit: true, dealt: net, dr, extracted });
+        if (extracted) break;
       } else {
         notes.push(`🛡️ Evaded ${m.name}’s ${m.attackName} (${mobHit.total} vs ${targetEvade}${guardBonus ? ' guarded' : ''})`);
+        details.push({ mobName: m.name, attackName: m.attackName, hitVal: mobHit.total, targetEvade, hit: false, dealt: 0, dr: 0, extracted: false });
       }
     }
     meObj.combatActions = 2;
+    meObj.combatRound = (Number(meObj.combatRound) || 1) + 1;
     meObj.combatGuard = false;
-    return notes;
+    meObj.quickItemUsedThisRound = false;
+    meObj.favorUsedThisRound = false;
+    return { notes, details };
   }
 
   if (type === 'world/guard') {
@@ -1333,12 +1451,15 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
     me.combatGuard = true;
     const sheet = sheetCrawlerFromWorld(world, pid, catalog);
     let summary = '🛡️ Braced & evasive (+4 Evade until end of round).';
+    let retDetails = [];
     if (me.combatActions <= 0) {
       const ret = runRoomMobRetaliation(me, sheet, now);
-      if (ret.length) summary += ` End of round: ${ret.join('; ')}. (2 actions refreshed!)`;
+      retDetails = ret.details;
+      if (ret.notes.length) summary += ` End of round: ${ret.notes.join('; ')}. (2 actions refreshed!)`;
     } else {
       summary += ` (${me.combatActions} action left this round!)`;
     }
+    me.lastRollEvent = { id: nextId(world, 're'), at: now, kind: 'guard', label: 'Guard (+4 Evade)', retaliation: retDetails };
     pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'combat', text: summary });
     return { ok: true, world, note: summary };
   }
@@ -1348,12 +1469,86 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
     if (!(rt?.mobs || []).some((m) => !m.down)) {
       me.combatActions = 2;
       me.combatGuard = false;
+      me.quickItemUsedThisRound = false;
+      me.favorUsedThisRound = false;
       return { ok: true, world };
     }
     const sheet = sheetCrawlerFromWorld(world, pid, catalog);
     const ret = runRoomMobRetaliation(me, sheet, now);
-    const summary = ret.length ? `⏭️ Round ended: ${ret.join('; ')}. (2 actions refreshed!)` : '⏭️ Round refreshed (2 actions).';
+    me.lastRollEvent = { id: nextId(world, 're'), at: now, kind: 'retaliation', label: 'Enemy Turn', retaliation: ret.details };
+    const summary = ret.notes.length ? `⏭️ Round ended: ${ret.notes.join('; ')}. (2 actions refreshed!)` : '⏭️ Round refreshed (2 actions).';
     pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'combat', text: summary });
+    return { ok: true, world, note: summary };
+  }
+
+  if (type === 'world/spend-favor') {
+    const rt = world.rooms[me.roomId];
+    if (!(rt?.mobs || []).some((m) => !m.down)) return { ok: false, world, error: 'Spend AI Favor during combat for an extra action!' };
+    if ((me.favor || 0) < 1) return { ok: false, world, error: 'No AI Favor points left.' };
+    if (me.favorUsedThisRound) return { ok: false, world, error: 'Already spent AI Favor this round (max 1/round).' };
+    me.favor -= 1;
+    me.favorUsedThisRound = true;
+    me.combatActions = (Number.isFinite(me.combatActions) ? me.combatActions : 2) + 1;
+    const summary = `⭐ Spent 1 AI Favor! The Syndicate cameras zoom in — +1 Bonus Action this round (${me.combatActions} left, ${me.favor} Favor remaining).`;
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'system', text: summary });
+    return { ok: true, world, note: summary };
+  }
+
+  if (type === 'world/flee') {
+    const curRoom = getRoom(me.roomId);
+    const rt = world.rooms[me.roomId];
+    const targetId = String(act.roomId || '').trim()
+      || (curRoom?.exits || []).find((ex) => (me.discovered || []).includes(ex) && getRoom(ex)?.saferoom)
+      || (curRoom?.exits || []).find((ex) => (me.discovered || []).includes(ex))
+      || (curRoom?.exits || [])[0];
+    const dest = targetId ? getRoom(targetId) : null;
+    if (!curRoom || !dest || !curRoom.exits.includes(dest.id)) {
+      return { ok: false, world, error: 'No retreat corridor available.' };
+    }
+    const living = (rt?.mobs || []).filter((m) => !m.down);
+    let retNotes = [];
+    let retDetails = [];
+    if (living.length && !me.combatGuard) {
+      const sheet = sheetCrawlerFromWorld(world, pid, catalog);
+      const ret = runRoomMobRetaliation(me, sheet, now);
+      retNotes = ret.notes;
+      retDetails = ret.details;
+      if (ret.details.some((d) => d.extracted)) {
+        return { ok: true, world, note: 'Extracted to Safe Room while fleeing!' };
+      }
+    }
+    me.roomId = dest.id;
+    if (!me.discovered.includes(dest.id)) me.discovered.push(dest.id);
+    me.combatActions = 2;
+    me.combatRound = 1;
+    me.combatGuard = false;
+    me.firstStrikeUsed = false;
+    me.quickItemUsedThisRound = false;
+    me.favorUsedThisRound = false;
+    me.lastHealAt = now;
+    me.lastManaAt = now;
+    if (dest.unlocksHud && !me.hudUnlocked) me.hudUnlocked = true;
+    me.lastRollEvent = { id: nextId(world, 're'), at: now, kind: 'flee', label: `Fled to ${dest.title}`, retaliation: retDetails };
+    const summary = `🏃 Disengaged to ${dest.title}!${retNotes.length ? ` Parting strike: ${retNotes.join('; ')}.` : ' Clean getaway!'}`;
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'move', text: summary });
+    return { ok: true, world, note: summary };
+  }
+
+  if (type === 'world/bopca-heal') {
+    const room = getRoom(me.roomId);
+    if (!room?.saferoom) return { ok: false, world, error: 'Bopca bartenders only serve inside Safe Rooms.' };
+    if (!Number.isFinite(me.gold)) me.gold = STARTING_GOLD;
+    if (me.gold < BOPCA_MEAL_COST) return { ok: false, world, error: `Need ${BOPCA_MEAL_COST} Gold (you have ${me.gold} Gold). Open Bronze Loot Boxes to earn Gold!` };
+    if (me.hp >= me.maxHp && me.mana >= me.maxMana) return { ok: false, world, error: 'You are already at full Health and Mana!' };
+    me.gold -= BOPCA_MEAL_COST;
+    const hpAdd = Math.max(1, Math.round(me.maxHp * 0.5));
+    const manaAdd = Math.max(1, Math.ceil(me.maxMana * 0.5));
+    const beforeHp = me.hp;
+    const beforeMana = me.mana;
+    me.hp = Math.min(me.maxHp, me.hp + hpAdd);
+    me.mana = Math.min(me.maxMana, me.mana + manaAdd);
+    const summary = `🍲 Ordered a Hot Dungeon Meal & Mana Toast from the Bopca Bartender (−${BOPCA_MEAL_COST} Gold · +${me.hp - beforeHp} HP, +${me.mana - beforeMana} Mana · ${me.gold} Gold left)!`;
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'heal', text: summary });
     return { ok: true, world, note: summary };
   }
 
@@ -1374,18 +1569,42 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
     if (manaCost > 0) me.mana = Math.max(0, me.mana - manaCost);
     me.combatActions -= 1;
 
-    const hitRoll = rollDice(parseDice(atk.toHit), rng);
-    const hit = hitRoll.natural === 'max' || (hitRoll.natural !== 'min' && hitRoll.total >= mob.evade);
+    // Opening Shot (+2 to hit on first attack in a room with a Ranged or Reach weapon!)
+    const openingShot = !me.firstStrikeUsed && Number(atk.range) >= 10;
+    me.firstStrikeUsed = true;
+
+    const hitSpec = parseDice(atk.toHit);
+    const hitSides = hitSpec.dice?.[0]?.sides || 20;
+    const hitRollRaw = Number.isInteger(Number(act.hitFace)) && Number(act.hitFace) >= 1 && Number(act.hitFace) <= hitSides
+      ? scoreFaces(hitSpec, [Number(act.hitFace)])
+      : rollDice(hitSpec, rng);
+    const hitTotal = hitRollRaw.total + (openingShot ? 2 : 0);
+    const hitMod = (hitSpec.mod || 0) + (openingShot ? 2 : 0);
+    const hitFaceObj = hitRollRaw.faces?.[0] || { sides: hitSides, value: Math.max(1, hitRollRaw.total - (hitSpec.mod || 0)) };
+    const hitFaceVal = hitFaceObj.value;
+    const crit = hitRollRaw.natural === 'max';
+    const fumble = hitRollRaw.natural === 'min';
+    const hit = crit || (!fumble && hitTotal >= mob.evade);
     let summary = '';
+    let dmgDice = [];
+    let dmgMod = 0;
+    let dmgTotal = 0;
+    let dealt = 0;
+    let killed = false;
+    const mobDr = Math.max(0, Number(mob.dr) || 0);
 
     if (hit) {
-      const dmgExpr = hitRoll.natural === 'max' ? doubleDice(atk.damage) : atk.damage;
-      const dmgRoll = rollDice(parseDice(dmgExpr), rng);
-      const mobDr = Math.max(0, Number(mob.dr) || 0);
-      const dealt = Math.max(1, dmgRoll.total - mobDr);
+      const dmgExpr = crit ? doubleDice(atk.damage) : atk.damage;
+      const dmgSpec = parseDice(dmgExpr);
+      const dmgRoll = rollDice(dmgSpec, rng);
+      dmgDice = (dmgRoll.faces || []).map((f) => ({ sides: f.sides, value: f.value }));
+      dmgMod = dmgSpec.mod || 0;
+      dmgTotal = dmgRoll.total;
+      dealt = Math.max(1, dmgRoll.total - mobDr);
       const drNote = mobDr ? ` (${dmgRoll.total} raw − ${mobDr} DR)` : '';
       mob.hp = Math.max(0, mob.hp - dealt);
       if (mob.hp <= 0) {
+        killed = true;
         mob.down = true;
         mob.respawnAt = now + MOB_RESPAWN_MS;
         me.kills = (me.kills || 0) + 1;
@@ -1395,7 +1614,7 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
           me.loot = Array.isArray(me.loot) ? me.loot : [];
           me.loot.push({ id: nextId(world, 'box'), tier: 'bronze', label: `${mob.name} Loot Box` });
         }
-        summary = `💥 ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''} hits ${mob.name} (${hitRoll.total} vs ${mob.evade}) for ${dealt} dmg${drNote} — SPLAT! ${mob.name} defeated (+${mob.xp || 15} XP${dropLoot ? ', +1 Bronze Loot Box' : ''})!`;
+        summary = `💥 ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''}${openingShot ? ' [Opening Shot +2]' : ''} hits ${mob.name} (${hitTotal} vs ${mob.evade}) for ${dealt} dmg${drNote} — SPLAT! ${mob.name} defeated (+${mob.xp || 15} XP${dropLoot ? ', +1 Bronze Loot Box' : ''})!`;
         pushTicker(world, {
           id: nextId(world, 't'),
           at: now,
@@ -1403,22 +1622,55 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
           text: `💀 ${me.name} obliterated a ${mob.name} in ${getRoom(me.roomId)?.title}!`,
         });
       } else {
-        summary = `⚔️ ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''} hits ${mob.name} (${hitRoll.total} vs ${mob.evade}) for ${dealt} dmg${drNote} (${mob.hp}/${mob.maxHp} HP left).`;
+        summary = `⚔️ ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''}${openingShot ? ' [Opening Shot +2]' : ''} hits ${mob.name} (${hitTotal} vs ${mob.evade}) for ${dealt} dmg${drNote} (${mob.hp}/${mob.maxHp} HP left).`;
       }
     } else {
-      summary = `💨 ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''} misses ${mob.name} (${hitRoll.total} vs Evade ${mob.evade}).`;
+      summary = `💨 ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''}${openingShot ? ' [Opening Shot +2]' : ''} misses ${mob.name} (${hitTotal} vs Evade ${mob.evade}).`;
     }
 
     const stillLiving = (rt.mobs || []).some((m) => !m.down);
+    let retDetails = [];
     if (!stillLiving) {
       me.combatActions = 2;
+      me.combatRound = 1;
       me.combatGuard = false;
+      me.firstStrikeUsed = false;
+      me.quickItemUsedThisRound = false;
+      me.favorUsedThisRound = false;
     } else if (me.combatActions <= 0) {
       const ret = runRoomMobRetaliation(me, sheet, now);
-      if (ret.length) summary += ` End of round: ${ret.join('; ')}. (2 actions refreshed!)`;
+      retDetails = ret.details;
+      if (ret.notes.length) summary += ` End of round: ${ret.notes.join('; ')}. (2 actions refreshed!)`;
     } else {
       summary += ` ⚡ ${me.combatActions} action left this round!`;
     }
+
+    me.lastRollEvent = {
+      id: nextId(world, 're'),
+      at: now,
+      kind: 'attack',
+      weaponName: atk.name,
+      mobId: mob.id,
+      mobName: mob.name,
+      hitDie: { sides: hitFaceObj.sides || 20, value: hitFaceVal },
+      hitMod,
+      hitTotal,
+      targetEvade: mob.evade,
+      hit,
+      crit,
+      fumble,
+      openingShot,
+      dmgDice,
+      dmgMod,
+      dmgTotal,
+      mobDr,
+      dealt,
+      killed,
+      xpGain: killed ? (mob.xp || 15) : 0,
+      mobHpAfter: mob.hp,
+      mobMaxHp: mob.maxHp,
+      retaliation: retDetails,
+    };
 
     pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'combat', text: summary });
     return { ok: true, world, note: summary };
@@ -1445,25 +1697,62 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
     if (!slot) return { ok: false, world, error: 'You do not have that item.' };
     const it = getItemDef(world, catalog, itemId);
     if (!it) return { ok: false, world, error: 'Unknown item.' };
-    if (it.heal) me.hp = Math.min(me.maxHp, me.hp + Number(it.heal));
-    if (it.restoreMana) me.mana = Math.min(me.maxMana, me.mana + Number(it.restoreMana));
-    slot.qty -= 1;
-    if (slot.qty <= 0) me.inventory = me.inventory.filter((x) => x !== slot);
-    let note = `Used ${it.name}.${it.heal ? ` (+${it.heal} HP)` : ''}${it.restoreMana ? ` (+${it.restoreMana} Mana)` : ''}`;
+    const ef = computeItemEffect(it, me);
+    if (!ef.usable) return { ok: false, world, error: `${it.name} is not usable right now.` };
+    if (ef.isSpell && !me.hudUnlocked) {
+      return { ok: false, world, error: 'Reach The Tutorial Guild to initialize your HUD before casting Heal!' };
+    }
+    if (ef.manaCost > 0 && me.mana < ef.manaCost) {
+      return { ok: false, world, error: `Not enough Mana for ${it.name} (needs ${ef.manaCost}, you have ${me.mana}).` };
+    }
+    if (ef.manaCost > 0) me.mana = Math.max(0, me.mana - ef.manaCost);
+    let hpRestored = 0;
+    let manaRestored = 0;
+    if (ef.healHp > 0) {
+      const prevHp = me.hp;
+      me.hp = Math.min(me.maxHp, me.hp + ef.healHp);
+      hpRestored = me.hp - prevHp;
+    }
+    if (ef.manaFull) {
+      const prevM = me.mana;
+      me.mana = me.maxMana;
+      manaRestored = me.mana - prevM;
+    } else if (ef.manaGain > 0) {
+      const prevM = me.mana;
+      me.mana = Math.min(me.maxMana, me.mana + ef.manaGain);
+      manaRestored = me.mana - prevM;
+    }
+    if (!ef.isSpell) {
+      slot.qty -= 1;
+      if (slot.qty <= 0) me.inventory = me.inventory.filter((x) => x !== slot);
+    }
+
+    const gains = [];
+    if (ef.manaCost > 0) gains.push(`−${ef.manaCost} Mana`);
+    if (ef.healHp > 0) gains.push(`+${hpRestored} HP (${ef.healPct}%)`);
+    if (ef.manaFull) gains.push(`Full Mana (${me.mana}/${me.maxMana})`);
+    else if (ef.manaGain > 0) gains.push(`+${manaRestored} Mana`);
+    let note = `${ef.isSpell ? '✨ Cast' : '🧪 Used'} ${it.name}${gains.length ? ` (${gains.join(' · ')})` : ''}.`;
+
     const inCombat = (world.rooms[me.roomId]?.mobs || []).some((m) => !m.down);
     if (inCombat) {
-      if (!Number.isFinite(me.combatActions)) me.combatActions = 2;
-      me.combatActions = Math.max(0, me.combatActions - 1);
-      if (me.combatActions <= 0) {
-        const sheet = sheetCrawlerFromWorld(world, pid, catalog);
-        const ret = runRoomMobRetaliation(me, sheet, now);
-        if (ret.length) note += ` End of round: ${ret.join('; ')}. (2 actions refreshed!)`;
+      if (ef.isQuickInterrupt && !me.quickItemUsedThisRound) {
+        me.quickItemUsedThisRound = true;
+        note += ` ⚡ Free Quick Action (still ${me.combatActions} action${me.combatActions === 1 ? '' : 's'} left!)`;
       } else {
-        note += ` ⚡ ${me.combatActions} action left this round!`;
+        if (!Number.isFinite(me.combatActions)) me.combatActions = 2;
+        me.combatActions = Math.max(0, me.combatActions - 1);
+        if (me.combatActions <= 0) {
+          const sheet = sheetCrawlerFromWorld(world, pid, catalog);
+          const ret = runRoomMobRetaliation(me, sheet, now);
+          if (ret.notes.length) note += ` End of round: ${ret.notes.join('; ')}. (2 actions refreshed!)`;
+        } else {
+          note += ` ⚡ ${me.combatActions} action left this round!`;
+        }
       }
     }
-    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'item', text: note });
-    return { ok: true, world };
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: ef.healHp > 0 ? 'heal' : 'item', text: note });
+    return { ok: true, world, note };
   }
 
   if (type === 'world/unlock-hud') {
@@ -1490,8 +1779,10 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
       : ['healing-potion', 'mana-potion', 'goblin-boots', 'shortbow', 'leather-jacket'];
     const pick = pool[(world.seq + me.kills) % pool.length];
     addItemToInventory(me, pick, 1);
+    const goldFound = rollDice(parseDice('1d10'), rng).total;
+    me.gold = (Number.isFinite(me.gold) ? me.gold : STARTING_GOLD) + goldFound;
     const it = getItemDef(world, catalog, pick);
-    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'loot', text: `🎁 Opened ${box.label} — found ${it?.name || pick}!` });
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'loot', text: `🎁 Opened ${box.label} — found ${it?.name || pick} + ${goldFound} Gold!` });
     return { ok: true, world };
   }
 

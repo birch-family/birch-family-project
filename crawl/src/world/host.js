@@ -31,6 +31,7 @@ import {
 } from './net.js';
 import { renderWorldMap } from './map-ui.js';
 
+window.__crawlWorldBooted = true;
 applyVersionPills();
 takeKeysFromAddress();
 keepAwake();
@@ -425,7 +426,9 @@ function render() {
         btn('🔄 Reload Host to Patch', () => {
           saveHostWorld(world);
           nightLog?.save?.();
-          location.reload();
+          const u = new URL(location.href);
+          u.searchParams.set('v', latestVersion);
+          location.replace(u.toString());
         }, { class: 'primary small' }))
     : null;
 

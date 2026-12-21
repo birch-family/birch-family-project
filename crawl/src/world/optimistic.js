@@ -33,6 +33,9 @@ export function describePendingAction(action, { attackName = '' } = {}) {
   if (t === 'world/open-loot') return 'Opening Loot Box…';
   if (t === 'world/equip') return action.equipped ? 'Equipping gear…' : 'Unequipping gear…';
   if (t === 'world/use-item') return 'Using item…';
+  if (t === 'world/spend-favor') return 'Spending AI Favor…';
+  if (t === 'world/flee') return 'Disengaging from fight…';
+  if (t === 'world/bopca-heal') return 'Ordering Bopca Hot Meal…';
   if (t === 'world/prompt') return 'Sending to AI GM…';
   if (t === 'world/unlock-hud') return 'Initializing Crawler HUD…';
   if (t === 'world/party-chat') return 'Sending party message…';
