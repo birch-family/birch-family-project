@@ -541,16 +541,9 @@ local function build()
   hdText:SetText("Hide done")
   hideDone:SetScript("OnClick", function(self) opt().clHide = self:GetChecked() and true or nil; refresh() end)
 
-  -- A header button that binds a key: click it, then press the key (Esc cancels). A controller
-  -- button works too (the Steam Deck's back paddles are "PADPADDLE1"..4 in WoW's gamepad mode): WoW
-  -- sends those as gamepad button presses, not keys. B (PAD2) cancels, as it closes windows.
-  -- getKey() gives the key bound now, bind(key) binds it (ok, or nil and why; and the action the
-  -- key had before). Each try goes to Diagnostics (diag.keyBind).
+  -- A header button that binds a key: click it, then press the key (Esc cancels). getKey() gives the
+  -- key bound now, bind(key) binds it (ok, or nil and why; and the action the key had before).
   local MODS = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true, LMETA = true, RMETA = true }
-  local function noteBind(label, what)
-    local diag = WarlockSixtyDB and WarlockSixtyDB.diag
-    if diag then diag.keyBind = ("%s: %s"):format(label, what) end
-  end
   local function keyButton(label, unset, getKey, bind, x, after, tip)
     local okK, kb = pcall(CreateFrame, "Button", nil, win, "UIPanelButtonTemplate")
     local btn = okK and kb or CreateFrame("Button", nil, win)
@@ -563,41 +556,30 @@ local function build()
     local function stop()
       btn.capturing = nil
       if btn.EnableKeyboard then btn:EnableKeyboard(false) end
-      if btn.EnableGamePadButton then pcall(btn.EnableGamePadButton, btn, false) end
       keyText()
     end
     btn:SetScript("OnClick", function(self)
-      if self.capturing then stop(); noteBind(label, "cancelled (button clicked again)"); return end
+      if self.capturing then stop(); return end
       if InCombatLockdown and InCombatLockdown() then say(("Set the %s out of combat."):format(label:lower())); return end
-      self.capturing = (GetTime and GetTime()) or 0
+      self.capturing = true
       self:SetText("Press a key (Esc cancels)")
       if self.EnableKeyboard then self:EnableKeyboard(true) end
       if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(false) end
-      if self.EnableGamePadButton then pcall(self.EnableGamePadButton, self, true) end
-      if self.SetPropagateGamepadInput then pcall(self.SetPropagateGamepadInput, self, false) end
-      noteBind(label, "waiting for a key")
     end)
-    local function take(self, key, how)
+    btn:SetScript("OnKeyDown", function(self, key)
       if not self.capturing or MODS[key] then return end
-      -- the controller press that clicked the button isn't the key
-      if how == "controller button" and ((GetTime and GetTime()) or 0) - self.capturing < 0.25 then return end
-      if key == "ESCAPE" or key == "PAD2" then stop(); noteBind(label, ("cancelled (%s)"):format(key)); return end
+      if key == "ESCAPE" then stop(); return end
       local combo = ((IsAltKeyDown and IsAltKeyDown()) and "ALT-" or "") .. ((IsControlKeyDown and IsControlKeyDown()) and "CTRL-" or "")
         .. ((IsShiftKeyDown and IsShiftKeyDown()) and "SHIFT-" or "") .. key
       local ok, was = bind(combo)
       if ok then
         say(("%s set to %s.%s"):format(label, combo, was and (" It was bound to " .. tostring(_G["BINDING_NAME_" .. was] or was) .. ", which lost it.") or ""))
-        noteBind(label, ("%s %s bound%s"):format(how, combo, was and (", taken from " .. tostring(was)) or ""))
       else
         say(("Couldn't set the %s: %s"):format(label:lower(), tostring(was)))
-        noteBind(label, ("%s %s refused: %s"):format(how, combo, tostring(was)))
       end
       stop()
       if after then after() end
-    end
-    btn:SetScript("OnKeyDown", function(self, key) take(self, key, "key") end)
-    -- a client without gamepad support has no such script, and setting one would be an error
-    pcall(btn.SetScript, btn, "OnGamePadButtonDown", function(self, key) take(self, key, "controller button") end)
+    end)
     btn:SetScript("OnEnter", function(self) tooltip(self, label, tip) end)
     btn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     win:HookScript("OnShow", keyText)

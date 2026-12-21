@@ -458,7 +458,6 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     ...(d.plates ? [`Nameplate range: ${d.plates}`] : []),
     ...(d.raidIcon ? [`Raid marker placement: ${d.raidIcon}`] : []),
     ...(d.deKey ? [`Disenchant key: ${d.deKey}`] : []),
-    ...(d.keyBind ? [`Last key binding: ${d.keyBind}`] : []),
     ...(d.disenchant ? [`Disenchant bag fade: ${d.disenchant}`] : []),
     ...(d.petProbe ? [`Pet happiness sources: ${d.petProbe}`] : []),
     `Deck sync script: ${(upload && upload.dv) || '?'}`,

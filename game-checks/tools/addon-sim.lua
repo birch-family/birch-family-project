@@ -2267,12 +2267,7 @@ do
       -- the header button binds it
       local binds, saved = {}, 0
       local gbk, gba, sb, svb = GetBindingKey, GetBindingAction, SetBinding, SaveBindings
-      GetBindingKey = function(action) -- every key bound to it, as WoW gives them
-        local out = {}
-        for k, v in pairs(binds) do if v == action then out[#out + 1] = k end end
-        table.sort(out)
-        return unpack(out)
-      end
+      GetBindingKey = function(action) for k, v in pairs(binds) do if v == action then return k end end end
       GetBindingAction = function(k) return binds[k] or "" end
       SetBinding = function(k, v) binds[k] = v end
       SaveBindings = function() saved = saved + 1 end
@@ -2281,36 +2276,6 @@ do
       check(dk and dk.shown and dk:GetText() == "Set disenchant key", "the checklist header has a Set disenchant key button")
       dk:Click(); dk.scripts.OnKeyDown(dk, "F10")
       check(binds.F10 == DE and saved == 1 and dk:GetText() == "Disenchant key: F10", "the next key pressed is bound to the Disenchant key and saved")
-      -- a Deck button WoW sees as a controller button (a back paddle) binds too; the press that
-      -- clicked the button doesn't count, and B cancels
-      dk:Click()
-      check(WarlockSixtyDB.diag.keyBind == "Disenchant key: waiting for a key", "Diagnostics shows the button waiting for a key")
-      dk.scripts.OnGamePadButtonDown(dk, "PAD1")
-      check(dk.capturing and binds.PAD1 == nil, "the controller press that clicked the button isn't taken as the key")
-      T = T + 1
-      dk.scripts.OnGamePadButtonDown(dk, "PADPADDLE1")
-      check(binds.PADPADDLE1 == DE and binds.F10 == nil and dk:GetText() == "Disenchant key: PADPADDLE1"
-        and WarlockSixtyDB.diag.keyBind == "Disenchant key: controller button PADPADDLE1 bound",
-        "a controller button (a Steam Deck back paddle) can be the Disenchant key, and Diagnostics says what was bound")
-      dk:Click(); T = T + 1
-      dk.scripts.OnGamePadButtonDown(dk, "PAD2")
-      check(not dk.capturing and binds.PADPADDLE1 == DE and WarlockSixtyDB.diag.keyBind == "Disenchant key: cancelled (PAD2)",
-        "B on the controller cancels and keeps the key")
-      -- WoW's own click-binding call is used when there is one
-      SetBindingClick = function(k, name, btn) binds[k] = ("CLICK %s:%s"):format(name, btn) end
-      dk:Click(); dk.scripts.OnKeyDown(dk, "Z")
-      check(binds.Z == DE and binds.PADPADDLE1 == nil and dk:GetText() == "Disenchant key: Z", "the key is bound through SetBindingClick, WoW's call for binding a button")
-      -- WoW refusing the binding says so, and the old key stays
-      local sbr = SetBinding
-      SetBindingClick, SetBinding = function() end, function(k, v) if v == nil then binds[k] = nil elseif v ~= DE then binds[k] = v end end
-      local nChat2 = #chat
-      dk:Click(); dk.scripts.OnKeyDown(dk, "'")
-      SetBinding = sbr
-      check(binds["'"] == nil and binds.Z == DE and dk:GetText() == "Disenchant key: Z"
-        and chat[nChat2 + 1] and chat[nChat2 + 1]:find("Couldn't set the disenchant key: WoW didn't take '", 1, true)
-        and WarlockSixtyDB.diag.keyBind:find("key ' refused: WoW didn't take '", 1, true),
-        "if WoW doesn't take the key, chat and Diagnostics say so and the old key stays bound")
-      SetBindingClick = nil
       IsPlayerSpell = function() return false end
       hui.win.scripts.OnShow(hui.win)
       check(not dk.shown, "a character that doesn't know Disenchant doesn't get the button")
