@@ -19,6 +19,7 @@ import {
   worldRosterSummary,
   applyWorldTimeTick,
 } from './state.js';
+import { takeKeysFromAddress } from '../cloud-config.js';
 import {
   worldIsCloud,
   VERSION_POLL_MS,
@@ -31,6 +32,7 @@ import {
 import { renderWorldMap } from './map-ui.js';
 
 applyVersionPills();
+takeKeysFromAddress();
 keepAwake();
 
 const AI_KEY_STORAGE = 'crawl-ai-gm-key';
