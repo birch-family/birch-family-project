@@ -184,7 +184,15 @@ test('AI GM create-item and dynamic equip update live paper-sheet attacks & DR',
   assert.equal(beforeSheet.attacks.some((a) => a.name.includes('Bookcase Dagger')), false);
 
   world = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'Search the bookcase' }, { catalog, now: T0 + 1000 }).world;
-  const qId = world.aiQueue[0].id;
+  // A find has to be rolled for before the GM can hand it over (world-referee.test.js covers the rest).
+  world = reduceWorld(world, {
+    type: 'world/ai-apply',
+    queueId: world.aiQueue[0].id,
+    crawlerId: 'p1',
+    ruling: { decision: 'ask-roll', title: 'Hidden Cache', narration: 'Something rattles.', roll: { stat: 'int', skill: 'Perception', difficulty: 13, label: 'Search the bookcase' } },
+  }, { catalog, now: T0 + 1500 }).world;
+  world = reduceWorld(world, { type: 'world/roll-resolve', playerId: 'p1', faces: [19] }, { catalog, now: T0 + 1800 }).world;
+  const qId = world.aiQueue.at(-1).id;
   world = reduceWorld(world, {
     type: 'world/ai-apply',
     queueId: qId,
@@ -852,6 +860,7 @@ test('Anti-exploit cooldowns: POI retry lockout + AI Favor bypass, skill cooldow
 
   // 5. First Aid resolves mechanically (heals HP without AI queue call) and sets 15m cooldown
   world.crawlers.p1.hp = 10;
+  world.crawlers.p1.skills.push({ name: 'First Aid', rank: 1, stat: 'int', type: 'Unopposed' }); // only skills a crawler has can be used
   const fa = reduceWorld(world, { type: 'world/use-skill', playerId: 'p1', skillName: 'First Aid' }, { catalog, now: T0 + 60000, rng: fixedRng(15) });
   assert.equal(fa.ok, true);
   assert.ok(fa.world.crawlers.p1.hp > 10);

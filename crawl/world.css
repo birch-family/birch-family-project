@@ -2,6 +2,11 @@
    Built on top of crawl/style.css variables so light & dark mode match Crawl Night seamlessly. */
 
 .page-world {
+  /* The names this file uses for style.css's colors. Without them every rule below that says
+     var(--surface), var(--border) or var(--text) is dropped, which is how cards lost their edges. */
+  --surface: var(--panel);
+  --border: var(--line);
+  --text: var(--ink);
   min-height: 100dvh;
   padding-bottom: 32px;
 }
@@ -22,6 +27,27 @@
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
+}
+
+/* The player's page pins only what a fight needs; the menu above it scrolls away. */
+.world-bar.scrolls {
+  position: static;
+}
+
+.world-vitals {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.world-vitals:not(:has(> :not([hidden]))) {
+  display: none;
 }
 
 .world-bar .small {
@@ -67,6 +93,337 @@
   gap: 14px;
 }
 
+/* Level and XP to the next one */
+.world-xp {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 0 100%;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.world-xp[hidden] {
+  display: none;
+}
+
+.world-xp-level,
+.world-xp-text {
+  white-space: nowrap;
+}
+
+.world-xp-track {
+  flex: 1 1 auto;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--panel-2);
+  border: 1px solid var(--muted);
+}
+
+.world-xp-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+/* Health, Mana and Gold */
+.whud {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.whud[hidden],
+.whud-meter[hidden] {
+  display: none;
+}
+
+.whud-name {
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.whud-meter {
+  position: relative;
+  display: flex;
+  flex: 1 1 150px;
+  align-items: center;
+  gap: 5px;
+}
+
+.whud-bar.hbar {
+  flex: 1 1 auto;
+  width: auto;
+  height: 24px;
+}
+
+.whud-mp.hbar {
+  background: linear-gradient(90deg, #1e3a8a 0%, #2563eb 45%, #0ea5e9 80%, #38bdf8 100%);
+}
+
+.whud-bar .hb-empty {
+  transition: width 0.25s ease-out;
+}
+
+/* The slice a hit just took off, draining away */
+.whud-ghost {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  background: #ffe9a8;
+}
+
+.whud-hp.low {
+  animation: whud-low 1.1s ease-in-out infinite;
+}
+
+.whud-gold {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.whud-pop {
+  position: absolute;
+  right: 10px;
+  top: -4px;
+  z-index: 2;
+  opacity: 0;
+  font-size: 1.5rem;
+  font-weight: 900;
+  pointer-events: none;
+  text-shadow: 0 0 3px #000, 0 1px 2px #000, 0 0 6px #000;
+}
+
+.whud-pop.hurt { color: #ff6b5e; animation: whud-pop 1.6s ease-out; }
+.whud-pop.healed { color: #5ee08a; animation: whud-pop 1.6s ease-out; }
+
+.whud-cause:empty {
+  display: none;
+}
+
+.whud-cause {
+  flex: 1 0 100%;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #8f1d1d;
+  color: #fff;
+  font-size: 0.9rem;
+}
+
+.whud-amount {
+  font-size: 1.05rem;
+}
+
+.whud.hit .whud-hp {
+  outline: 2px solid #ef4444;
+  outline-offset: 1px;
+}
+
+.whud-edge {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: inset 0 0 70px 18px rgba(220, 38, 38, 0.75);
+}
+
+.whud-edge.hurt { animation: whud-edge 0.8s ease-out; }
+
+@keyframes whud-low { 50% { filter: brightness(1.45); } }
+@keyframes whud-edge { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes whud-pop {
+  0% { opacity: 0; transform: translateY(8px) scale(0.7); }
+  15% { opacity: 1; transform: translateY(0) scale(1.15); }
+  65% { opacity: 1; transform: translateY(-2px) scale(1); }
+  100% { opacity: 0; transform: translateY(-12px) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .whud-hp.low, .whud-edge.hurt { animation: none; }
+  .whud-pop.hurt, .whud-pop.healed { animation-name: whud-pop-still; }
+  @keyframes whud-pop-still { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+}
+
+/* What the AI GM is doing, and what just happened, on every tab */
+.world-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid #a855f7;
+  background: color-mix(in srgb, #a855f7 12%, var(--surface));
+}
+
+.world-roll-banner.tier-longshot {
+  border-color: #ef4444;
+  background: color-mix(in srgb, #ef4444 14%, var(--surface));
+}
+
+.world-die-input {
+  width: 72px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.page-world button.hinted {
+  border: 2px solid var(--gold);
+  background: color-mix(in srgb, var(--gold) 18%, var(--surface));
+  color: var(--text);
+  font-weight: 800;
+}
+
+/* Pieces of a feed line that matter */
+.wf-place { font-weight: 700; color: var(--focus); }
+.wf-dir { font-weight: 800; color: var(--gold); text-decoration: underline; text-underline-offset: 3px; }
+.wf-damage { font-weight: 800; color: var(--accent); }
+.wf-heal, .wf-xp { font-weight: 800; color: var(--ok); }
+.wf-mana { font-weight: 800; color: var(--focus); }
+.wf-gold, .wf-favor { font-weight: 800; color: var(--gold); }
+.wf-roll { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.page-world button.witem-link {
+  display: inline;
+  min-height: 0;
+  padding: 1px 3px;
+  margin: -1px 0;
+  border: 0;
+  border-bottom: 2px solid currentColor;
+  border-radius: 3px 3px 0 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 800;
+  text-align: left;
+  cursor: help;
+}
+
+.page-world button.witem-link:hover,
+.page-world button.witem-link[aria-expanded='true'] {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.page-world button.witem-link.r-uncommon { color: var(--ok); }
+.page-world button.witem-link.r-rare { color: var(--focus); }
+.page-world button.witem-link.r-epic,
+.page-world button.witem-link.r-legendary,
+.page-world button.witem-link.r-celestial { color: var(--gold); }
+
+.wf-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.wf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ok);
+  background: color-mix(in srgb, var(--ok) 13%, var(--surface));
+  font-weight: 800;
+}
+
+.wf-chip.k-gold, .wf-chip.k-favor, .wf-chip.k-loot { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 13%, var(--surface)); }
+.wf-chip.bad { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+
+.wf-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 2px solid var(--gold);
+  background: color-mix(in srgb, var(--gold) 14%, var(--surface));
+}
+
+.world-feed-item.fresh {
+  border-left-width: 6px;
+  font-size: 0.95rem;
+}
+
+.witem-card {
+  position: fixed;
+  z-index: 70;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--muted);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.witem-card[hidden] { display: none; }
+.witem-card p { margin: 6px 0; }
+.witem-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.witem-rarity { font-size: 0.78rem; text-transform: capitalize; color: var(--muted); }
+.witem-stats { margin-top: 4px; font-weight: 700; }
+.witem-own { margin-top: 6px; color: var(--muted); }
+
+/* Skills page: use a skill by tapping it */
+.sk-use {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The paper sheet's tables are wider than a phone. Here each row stacks instead. */
+@media (max-width: 640px) {
+  .page-world .dcc-sheet { padding: 10px; }
+  .page-world .dcc-stat-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .page-world .dcc-portrait-frame { max-width: 190px; }
+  .page-world :is(.dcc-p1-top, .dcc-p1-grid, .dcc-p1-head, .dcc-vitals-sub, .dcc-p2-bottom, .dcc-p5-grid, .dcc-p6-grid) { grid-template-columns: minmax(0, 1fr); }
+  .page-world .dcc-hot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .page-world .dcc-bar-meta { flex-wrap: wrap; }
+  .page-world :is(.dcc-atk-head, .dcc-skill-head, .dcc-inv-head) { display: none; }
+  .page-world :is(.dcc-atk-row, .dcc-skill-row, .dcc-inv-row).blank { display: none; }
+  .page-world .dcc-atk-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .page-world .dcc-atk-row .atk-col-fx { grid-column: 1 / -1; }
+  .page-world .dcc-skill-row { grid-template-columns: minmax(0, 1fr) 44px; }
+  .page-world .dcc-skill-btn { grid-template-columns: auto minmax(0, 1fr) auto; padding: 10px 8px; }
+  .page-world .dcc-skill-btn .sk-name { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; font-size: 1.05rem; }
+  .page-world .dcc-skill-btn .sk-rank::before { content: 'Rank '; font-weight: 400; }
+  .page-world .dcc-skill-btn :is(.sk-rank, .sk-stat, .sk-type) { font-size: 0.85rem; }
+  .page-world .dcc-skill-btn .sk-notes { grid-column: 1 / -1; }
+  .page-world .dcc-skill-btn .sk-notes:empty { display: none; }
+  .page-world .dcc-inv-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .page-world .dcc-inv-row .inv-notes { grid-column: 1 / -1; }
+}
+
+.sk-use.ready { background: #1f7a3a; color: #fff; }
+.sk-use.busy { background: #6b21a8; color: #fff; }
+.sk-use.wait { background: #92400e; color: #fff; }
+
 /* Top-level player tabs */
 .world-tabs {
   display: flex;
@@ -87,7 +444,7 @@
 
 .world-tab.on {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   border-color: var(--accent);
 }
 
@@ -109,7 +466,7 @@
 @media (max-width: 920px) {
   .world-grid,
   .world-grid-equal {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr); /* plain 1fr lets a long button push the page wider than the phone */
   }
 }
 
@@ -323,8 +680,15 @@
 .wmap-swatch.move { background: #fbbf24; }
 
 @media (max-width: 640px) {
+  .wmap-scroll {
+    overflow-x: auto;
+    border-radius: 14px;
+  }
   .wmap-canvas {
-    min-height: 290px;
+    width: 640px; /* rooms overlap in anything narrower, so the map scrolls instead */
+    height: 340px;
+    min-height: 0;
+    aspect-ratio: auto;
   }
   .wmap-node {
     min-width: 78px;
@@ -378,6 +742,10 @@
   max-height: 270px;
   overflow-y: auto;
   padding-right: 4px;
+}
+
+.world-feed {
+  max-height: min(460px, 62vh);
 }
 
 .world-feed-item {
@@ -523,6 +891,13 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+}
+
+/* This card is dark in both color schemes */
+.world-room-hero-top .pill {
+  background: rgba(10, 14, 22, 0.82);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.35);
 }
 
 .world-room-hero-title {
@@ -1441,7 +1816,7 @@ button.world-wep-pill[aria-pressed="true"] {
 }
 
 .wcd-timer {
-  color: #d97706;
+  color: #92400e;
   font-weight: 800;
 }
 

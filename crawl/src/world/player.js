@@ -6,13 +6,14 @@
 
 import { createGamepadMenuNav } from '../../../shared/gamepad-nav.js';
 import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
-import { h, btn, fill, healthBar, asset, portrait } from '../ui.js';
+import { h, btn, fill, asset, portrait } from '../ui.js';
 import { qrSvg } from '../qr.js';
 import { unlock as unlockSound, play as playSfx, setSound } from '../sound.js';
 import { unpackWavFromRelayChunks, base64ToBytes } from '../aigm.js';
 import { renderPaperSheet } from '../sheet.js';
 import { createVoiceListener, voiceSupported } from '../voice-input.js';
 import {
+  WORLD_ROOMS,
   getRoom,
   adjacentRooms,
   directionLabel,
@@ -35,7 +36,12 @@ import {
   sheetCrawlerFromWorld,
   worldRosterSummary,
   safeRoomHealStatus,
+  computeItemEffect,
+  fallbackOutcomeRuling,
+  isEngaged,
+  PROMPT_WITHDRAW_MS,
 } from './state.js';
+import { getItemDef } from '../gear.js';
 import {
   worldIsCloud,
   takeWorldSecretFromHash,
@@ -51,14 +57,19 @@ import { renderWorldMap } from './map-ui.js';
 import { createWorldBuilder } from './builder-ui.js';
 import { createOptimisticTracker, PENDING_TIMEOUT_MS } from './optimistic.js';
 import { createWorldFightStage } from './fight-ui.js';
+import { createVoiceQueue, VOICE_MAX_AGE_MS } from './voice-queue.js';
+import { buildNameIndex, segmentFeedText } from './feed-format.js';
+import { createHud } from './hud.js';
+import { createItemCard } from './item-card.js';
+import { keepPlace } from './keep-place.js';
 
 window.__crawlWorldBooted = true;
 applyVersionPills();
 
 const appEl = document.getElementById('worldApp');
 const clockEl = document.getElementById('worldClock');
-const mePill = document.getElementById('worldMePill');
 const connPill = document.getElementById('worldConnPill');
+const xpEl = document.getElementById('worldXp');
 const switchBtn = document.getElementById('worldSwitchBtn');
 const autoRollBtn = document.getElementById('worldAutoRollBtn');
 const sfxBtn = document.getElementById('worldSfxBtn');
@@ -70,17 +81,23 @@ let sfxEnabled = (() => { try { return localStorage.getItem('crawl-world-sfx') !
 let readVoiceEnabled = (() => { try { return localStorage.getItem('crawl-world-voice') !== '0'; } catch { return true; } })();
 let lastFeedIdSeen = null;
 let lastChatIdSeen = null;
-let lastTtsIdSeen = null;
 let lastOptimisticMoveAt = 0;
 let lastAutoRolledId = null;
 let voiceCtx = null;
-let activeTtsSource = null;
-let activeTtsAudio = null;
-let activeTtsUrl = '';
-let lastTtsWavBytes = null;
-let ttsAutoplayBlocked = false;
 let physicalTargetMobId = null;
 const optimistic = createOptimisticTracker();
+const hud = createHud(document.getElementById('worldHud'));
+const itemCard = createItemCard({ describe: describeItem });
+
+// Cooldowns and timers are stamped with the host's clock, which can be minutes away from this device's.
+// Every snapshot carries the host's time; the largest gap seen is the one with the least delay in it.
+let clockGap = null;
+const worldNow = () => Date.now() + (clockGap || 0);
+function learnClock(at, first) {
+  if (first || !Number.isFinite(Number(at))) return; // the first snapshot may have been stored for hours
+  const gap = Number(at) - Date.now();
+  clockGap = clockGap === null ? gap : Math.max(clockGap, gap);
+}
 
 function ensureVoiceCtx() {
   if (typeof window === 'undefined') return null;
@@ -114,26 +131,14 @@ function syncAudioBtns() {
   }
 }
 
-function stopActiveTts() {
-  try { activeTtsSource?.stop?.(); } catch { /* */ }
-  activeTtsSource = null;
-  try { activeTtsAudio?.pause?.(); } catch { /* */ }
-  activeTtsAudio = null;
-  if (activeTtsUrl) {
-    try { URL.revokeObjectURL(activeTtsUrl); } catch { /* */ }
-    activeTtsUrl = '';
-  }
-}
-
-async function playWavBytes(wavBytes) {
-  if (!wavBytes || wavBytes.length < 44) return;
-  lastTtsWavBytes = wavBytes;
-  stopActiveTts();
+/** Play one clip to its end. voiceQueue decides when, so clips never cut each other off. */
+async function startClip({ wavBytes }) {
   // Prefer unlocked Web Audio API AudioContext so async SSE voice clips NEVER get blocked by Chrome autoplay policy!
   const ctx = ensureVoiceCtx();
   if (ctx) {
     try {
-      if (ctx.state === 'suspended') await ctx.resume();
+      // resume() waits for a tap that may never come, so don't wait for it for long.
+      if (ctx.state === 'suspended') await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 400))]);
       if (ctx.state === 'running') {
         const copy = wavBytes.slice().buffer;
         const decoded = await ctx.decodeAudioData(copy);
@@ -141,40 +146,41 @@ async function playWavBytes(wavBytes) {
         src.buffer = decoded;
         src.playbackRate.value = 1.0;
         src.connect(ctx.destination);
-        src.onended = () => { if (activeTtsSource === src) activeTtsSource = null; };
-        activeTtsSource = src;
+        const done = new Promise((resolve) => {
+          src.onended = () => resolve('ended');
+          // If the browser never says it finished, move on anyway.
+          setTimeout(() => resolve('ended'), decoded.duration * 1000 + 4000);
+        });
         src.start(0);
-        ttsAutoplayBlocked = false;
-        return;
+        return { done, stop: () => { try { src.stop(); } catch { /* already over */ } } };
       }
     } catch { /* fall through to HTML Audio */ }
   }
-  try {
-    const blob = new Blob([wavBytes], { type: 'audio/wav' });
-    const url = URL.createObjectURL(blob);
-    activeTtsUrl = url;
-    const audio = new Audio(url);
-    audio.playbackRate = 1.0;
-    audio.onended = () => { if (activeTtsUrl === url) stopActiveTts(); };
-    activeTtsAudio = audio;
-    await audio.play();
-    ttsAutoplayBlocked = false;
-  } catch {
-    ttsAutoplayBlocked = true;
-    render();
-  }
+  const url = URL.createObjectURL(new Blob([wavBytes], { type: 'audio/wav' }));
+  const audio = new Audio(url);
+  const done = new Promise((resolve) => {
+    audio.onended = () => resolve('ended');
+    audio.onerror = () => resolve('ended');
+    audio.play().catch((e) => resolve(e?.name === 'NotAllowedError' ? 'blocked' : 'ended'));
+  }).finally(() => URL.revokeObjectURL(url));
+  return { done, stop: () => audio.pause() };
 }
+
+const voiceQueue = createVoiceQueue({
+  play: startClip,
+  onChange: () => { if (voiceQueue.state().blocked !== voiceWasBlocked) { voiceWasBlocked = !voiceWasBlocked; render(); } },
+});
+let voiceWasBlocked = false;
 
 function playGeminiTtsClip(clip) {
   if (!readVoiceEnabled || !clip) return;
   if (clip.crawlerId && clip.crawlerId !== playerId) return;
-  if (clip.id && clip.id === lastTtsIdSeen) return;
+  if (clip.at && worldNow() - Number(clip.at) > VOICE_MAX_AGE_MS) return; // the relay repeats its last clip to a page that just opened
   const wavBytes = Array.isArray(clip.chunks) && clip.chunks.length
     ? unpackWavFromRelayChunks(clip.chunks, clip.sampleRate || 16000)
     : (clip.b64 ? base64ToBytes(clip.b64) : null);
   if (!wavBytes || wavBytes.length < 44) return;
-  lastTtsIdSeen = clip.id || String(Date.now());
-  playWavBytes(wavBytes);
+  voiceQueue.add({ id: clip.id || `clip-${clip.at || Date.now()}`, wavBytes });
 }
 
 function playNewWorldAudio(w) {
@@ -213,7 +219,7 @@ function playNewWorldAudio(w) {
 syncAudioBtns();
 window.addEventListener('pointerdown', () => {
   if (sfxEnabled) unlockSound();
-  if (readVoiceEnabled) ensureVoiceCtx();
+  if (readVoiceEnabled) { ensureVoiceCtx(); voiceQueue.resume(); }
 }, { once: true });
 autoRollBtn?.addEventListener('click', () => {
   autoRollEnabled = !autoRollEnabled;
@@ -221,11 +227,7 @@ autoRollBtn?.addEventListener('click', () => {
   try { localStorage.setItem('crawl-world-autoroll', autoRollEnabled ? '1' : '0'); } catch { /* */ }
   syncAudioBtns();
   // If a pending roll is already waiting and player just switched Auto-Roll ON, roll it right away!
-  const pr = world?.crawlers?.[playerId]?.pendingRoll;
-  if (autoRollEnabled && pr?.id && pr.id !== lastAutoRolledId) {
-    lastAutoRolledId = pr.id;
-    send({ type: 'world/roll-resolve' });
-  }
+  autoRoll(world?.crawlers?.[playerId]);
   render();
 });
 sfxBtn?.addEventListener('click', () => {
@@ -239,10 +241,10 @@ voiceBtn?.addEventListener('click', () => {
   try { localStorage.setItem('crawl-world-voice', readVoiceEnabled ? '1' : '0'); } catch { /* */ }
   syncAudioBtns();
   if (!readVoiceEnabled) {
-    stopActiveTts();
+    voiceQueue.stop();
   } else {
     ensureVoiceCtx();
-    if (lastTtsWavBytes) playWavBytes(lastTtsWavBytes);
+    voiceQueue.replay();
   }
 });
 
@@ -271,6 +273,7 @@ function switchActivePlayerId(nextId, { resetToNew = false } = {}) {
   blueprintPlayId = null;
   blueprintNameDraft = '';
   optimistic.clear();
+  voiceQueue.stop();
   if (world?.crawlers?.[playerId]) {
     send({ type: 'world/heartbeat' });
   }
@@ -376,6 +379,55 @@ function logPlayer(ev, data = {}, lvl = 'info') {
   if (lvl === 'bug' || lvl === 'error') flushPlayerLogs();
 }
 
+/** Throw a roll the crawler owes, once the dice already on the table have finished. */
+function autoRoll(me) {
+  const id = me?.pendingRoll?.id;
+  if (!autoRollEnabled || !id || id === lastAutoRolledId) return;
+  lastAutoRolledId = id;
+  const go = (wait) => setTimeout(() => {
+    if (world?.crawlers?.[playerId]?.pendingRoll?.id !== id || !autoRollEnabled) return;
+    if (fightStage.busy()) go(300);
+    else send({ type: 'world/roll-resolve' });
+  }, wait);
+  go(120);
+}
+
+/** The sample preview has no host, so the page answers its own prompts and rolls. */
+function answerSampleGm() {
+  const q = world.aiQueue.at(-1);
+  if (q?.status !== 'pending' || q.crawlerId !== playerId) return;
+  const ruling = q.kind === 'outcome' ? fallbackOutcomeRuling(q) : {
+    decision: 'resolve',
+    allowed: false,
+    title: 'Dungeon AI (Local Preview)',
+    narration: `The System notes “${String(q.text).slice(0, 120)}”. Open 24/7 World Host with a Gemini API key for live improvised rulings!`,
+    effects: [],
+  };
+  const res = reduceWorld(world, { type: 'world/ai-apply', queueId: q.id, crawlerId: playerId, ruling }, { catalog, now: Date.now() });
+  if (res.ok) world = res.world;
+}
+
+const UNCHECKED = new Set(['world/register', 'world/heartbeat']);
+/** What the rules would say to this right now: a reason why not, or ''. */
+function whyNot(action) {
+  if (!world || UNCHECKED.has(action.type)) return '';
+  const pre = reduceWorld(world, { ...action, playerId }, { catalog, now: worldNow() });
+  return pre.ok ? '' : (pre.error || 'That can’t be done right now.');
+}
+
+/** Send the player's words to the AI GM. They stay in the box unless they really went. */
+function submitPrompt(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return;
+  promptDraft = text;
+  const no = whyNot({ type: 'world/prompt', text });
+  if (no) { flashToast(no); return; }
+  promptDraft = '';
+  const box = document.getElementById('worldPrompt');
+  if (box) box.value = '';
+  send({ type: 'world/prompt', text });
+}
+
 function send(action, { attackName = '' } = {}) {
   const full = { ...action, playerId };
   if (action.type !== 'world/heartbeat') {
@@ -385,33 +437,10 @@ function send(action, { attackName = '' } = {}) {
     const res = reduceWorld(world, full, { catalog, now: Date.now() });
     if (res.ok) {
       world = res.world;
-      if (full.type === 'world/prompt') {
-        const q = world.aiQueue.at(-1);
-        if (q?.status === 'pending') {
-          const r2 = reduceWorld(world, {
-            type: 'world/ai-apply',
-            queueId: q.id,
-            crawlerId: playerId,
-            ruling: {
-              decision: 'resolve',
-              title: 'Dungeon AI (Local Preview)',
-              narration: `The System notes "${q.text}". Open 24/7 World Host with a Gemini API key for live improvised rulings!`,
-              effects: [{ type: 'favor', delta: 1 }],
-            },
-          }, { catalog, now: Date.now() });
-          if (r2.ok) world = r2.world;
-        }
-      }
+      answerSampleGm();
       const meAfter = world.crawlers?.[playerId];
       if (meAfter?.lastRollEvent) fightStage.observeRollEvent(meAfter.lastRollEvent, { initial: false });
-      if (autoRollEnabled && meAfter?.pendingRoll?.id && meAfter.pendingRoll.id !== lastAutoRolledId) {
-        lastAutoRolledId = meAfter.pendingRoll.id;
-        setTimeout(() => {
-          if (world?.crawlers?.[playerId]?.pendingRoll?.id === lastAutoRolledId) {
-            send({ type: 'world/roll-resolve' });
-          }
-        }, 120);
-      }
+      autoRoll(meAfter);
       playNewWorldAudio(world);
       render();
     } else if (res.error) {
@@ -420,13 +449,11 @@ function send(action, { attackName = '' } = {}) {
     return Promise.resolve(res);
   }
 
-  // Client-side pre-validation for cooldowns & full-HP/Mana potion guards so clicks give instant feedback!
-  if (world && (action.type === 'world/use-skill' || action.type === 'world/use-item' || action.type === 'world/search' || action.type === 'world/prompt')) {
-    const pre = reduceWorld(world, full, { catalog, now: Date.now() });
-    if (!pre.ok && pre.error) {
-      flashToast(pre.error);
-      return Promise.resolve(pre);
-    }
+  // Ask the rules first, so a click that can't work says why instead of quietly doing nothing.
+  const no = whyNot(action);
+  if (no) {
+    flashToast(no);
+    return Promise.resolve({ ok: false, error: no });
   }
 
   if (action.type === 'world/heartbeat') {
@@ -434,7 +461,7 @@ function send(action, { attackName = '' } = {}) {
   }
 
   // Immediate optimistic UI update (for deterministic actions) + live in-flight busy feedback!
-  const { reqId, action: taggedAction, displayWorld } = optimistic.submit(full, { catalog, now: Date.now(), attackName });
+  const { reqId, action: taggedAction, displayWorld } = optimistic.submit(full, { catalog, now: worldNow(), attackName });
   if (displayWorld) world = displayWorld;
   if (action.type === 'world/move') {
     lastOptimisticMoveAt = Date.now();
@@ -447,31 +474,42 @@ function send(action, { attackName = '' } = {}) {
   render();
 
   setTimeout(() => {
-    const sw = optimistic.sweep({ catalog, now: Date.now() });
+    const lost = optimistic.list().some((p) => p.reqId === reqId);
+    const sw = optimistic.sweep({ catalog, now: worldNow() });
     if (sw.changed) {
       if (sw.displayWorld) world = sw.displayWorld;
-      render();
+      if (lost) {
+        if (action.type === 'world/prompt' && !promptDraft) promptDraft = action.text;
+        flashToast('The world host didn’t answer. It may be closed or asleep, so try again in a moment.');
+      } else render();
     }
   }, PENDING_TIMEOUT_MS + 120);
 
   if (!client) return Promise.resolve();
   return client.sendAction(taggedAction).catch(() => {
-    const reverted = optimistic.fail(reqId, { catalog, now: Date.now() });
+    const reverted = optimistic.fail(reqId, { catalog, now: worldNow() });
     if (reverted) world = reverted;
+    if (action.type === 'world/prompt' && !promptDraft) promptDraft = action.text;
     flashToast('Connection hiccup — please try that again.');
     render();
   });
 }
 
+/**
+ * Move every countdown on the page along, in place. True if one of them just ran out, which means the
+ * page needs drawing again. It must never draw the page itself: render() calls this, and a page that
+ * redraws from inside its own redraw never finishes (that is what froze everything on "⏳ 1s").
+ */
 function updateClockOnly() {
   if (!world) {
     clockEl.textContent = '⏳ Floor 1 · 6-Day World';
-    return;
+    return false;
   }
-  const now = Date.now();
+  const now = worldNow();
   const cd = formatCollapseCountdown(world.collapseAt, now);
   clockEl.textContent = cd.collapsed ? '💥 FLOOR COLLAPSED' : `⏳ Collapse: ${cd.text}`;
   clockEl.className = `world-clock-pill${cd.collapsed ? ' collapsed' : ''}`;
+  let anyExpired = false;
 
   const me = world.crawlers?.[playerId];
   if (me) {
@@ -490,7 +528,6 @@ function updateClockOnly() {
     }
     // Live 1s countdown updates for active skill/POI/prompt cooldown pills (textContent only, 0 layout reads!)
     const cdEls = appEl.querySelectorAll('[data-cd-until]');
-    let anyExpired = false;
     for (const el of cdEls) {
       const until = Number(el.dataset.cdUntil) || 0;
       const rem = until - now;
@@ -498,11 +535,11 @@ function updateClockOnly() {
         anyExpired = true;
       } else {
         const prefix = el.dataset.cdPrefix || '⏳ ';
-        el.textContent = `${prefix}${formatCooldown(rem)}`;
+        el.textContent = `${prefix}${formatCooldown(rem)}${el.dataset.cdSuffix || ''}`;
       }
     }
-    if (anyExpired) render();
   }
+  return anyExpired;
 }
 
 function applyCatalog(cat) {
@@ -532,12 +569,13 @@ function computeRenderSignature(w) {
   const notes = (rt?.storyNotes || []).length;
   const party = me.partyId ? w.parties?.[me.partyId] : null;
   const partySig = party ? `${party.id}:${(party.members || []).length}:${party.chat?.at(-1)?.id || ''}` : '';
+  const others = Object.values(w.crawlers).filter((c) => c.id !== playerId).map((c) => `${c.id}:${c.roomId}:${c.level || 1}:${c.partyId || ''}:${(c.discovered || []).length}`).join(',');
   const invSig = (me.inventory || []).map((x) => `${x.itemId}:${x.qty}:${x.equipped ? 1 : 0}`).join(',');
   const pendingNonOpt = optimistic.list().filter((p) => !p.optimistic).map((p) => `${p.type}:${p.key}`).join(',');
   const feedTail = me.feed?.at(-1);
   const cdSig = [
-    ...Object.entries(me.skillCooldowns || {}).filter(([, v]) => v > Date.now()).map(([k, v]) => `${k}=${v}`),
-    ...Object.entries(me.poiCooldowns || {}).filter(([, v]) => v > Date.now()).map(([k, v]) => `p:${k}=${v}`),
+    ...Object.entries(me.skillCooldowns || {}).filter(([, v]) => v > worldNow()).map(([k, v]) => `${k}=${v}`),
+    ...Object.entries(me.poiCooldowns || {}).filter(([, v]) => v > worldNow()).map(([k, v]) => `p:${k}=${v}`),
   ].sort().join(',');
   const hasQueuedPrompt = (w.aiQueue || []).some((q) => q.crawlerId === playerId && q.status === 'pending') ? 1 : 0;
   return [
@@ -570,6 +608,9 @@ function computeRenderSignature(w) {
     (me.pendingInvites || []).length,
     me.pendingRoll?.id || '',
     me.lastRollEvent?.id || '',
+    me.lastHurt?.id || '',
+    Object.keys(me.hints || {}).join(','),
+    others,
     hasQueuedPrompt,
     me.lastPromptAt || 0,
     cdSig,
@@ -611,20 +652,21 @@ function applySnapshot(snap) {
   }
   const wasFirst = !firstSnapshotSeen;
   firstSnapshotSeen = true;
-  world = optimistic.reconcile(snap.world, { catalog, now: Date.now() }) || snap.world;
+  learnClock(snap.at, wasFirst);
+  // The host said no to something this page asked for: say so, and give a prompt its words back.
+  const refusal = snap.world.refusals?.[playerId];
+  const refused = refusal && optimistic.list().find((p) => p.reqId === refusal.reqId);
+  world = optimistic.reconcile(snap.world, { catalog, now: worldNow() }) || snap.world;
+  if (refused) {
+    if (refused.type === 'world/prompt' && !promptDraft) promptDraft = refused.action.text;
+    flashToast(refusal.error);
+  }
   const meLive = snap.world.crawlers?.[playerId];
   if (meLive?.lastRollEvent) {
     fightStage.observeRollEvent(meLive.lastRollEvent, { initial: wasFirst });
   }
   // True Auto-Roll: when Auto-Roll is ON, any newly requested POI or AI GM check auto-rolls & throws 3D dice immediately!
-  if (autoRollEnabled && meLive?.pendingRoll?.id && meLive.pendingRoll.id !== lastAutoRolledId && !wasFirst) {
-    lastAutoRolledId = meLive.pendingRoll.id;
-    setTimeout(() => {
-      if (world?.crawlers?.[playerId]?.pendingRoll?.id === lastAutoRolledId) {
-        send({ type: 'world/roll-resolve' });
-      }
-    }, 120);
-  }
+  if (!wasFirst) autoRoll(meLive);
   playNewWorldAudio(snap.world);
   const nextSig = computeRenderSignature(world);
   if (wasFirst || nextSig !== lastRenderSig) {
@@ -945,8 +987,140 @@ function renderSwitchDevicePanel(me) {
             : null))));
 }
 
+// ---------------------------------------------------------------- the feed
+
+let nameIndex = null;
+let nameIndexFor = '';
+function feedNames() {
+  const custom = Object.values(world.customItems || {});
+  const key = `${catalog.items.size}|${custom.length}|${Object.keys(world.crawlers).length}`;
+  if (key !== nameIndexFor) {
+    nameIndexFor = key;
+    nameIndex = buildNameIndex([
+      ...[...catalog.items.values(), ...custom].map((it) => ({ type: 'item', id: it.id, name: it.name })),
+      ...WORLD_ROOMS.map((r) => ({ type: 'place', id: r.id, name: r.title })),
+    ]);
+  }
+  return nameIndex;
+}
+
+/** What the item card says about an item: what it is, what it does for you, and whether you have it. */
+function describeItem(id) {
+  const item = world && getItemDef(world, catalog, id);
+  if (!item) return null;
+  const me = world.crawlers?.[playerId];
+  const mine = (me?.inventory || []).find((x) => x.itemId === id);
+  const ef = computeItemEffect(item, me);
+  const use = !ef.usable ? '' : [
+    ef.healHp > 0 && `Restores ${ef.healHp} HP`, ef.manaFull ? 'Refills your Mana' : (ef.manaGain > 0 && `Restores ${ef.manaGain} Mana`), ef.manaCost > 0 && `costs ${ef.manaCost} Mana`,
+  ].filter(Boolean).join(', ');
+  return { item, use, own: mine ? (mine.equipped ? '✓ You have this equipped' : `🎒 In your bag${mine.qty > 1 ? ` (×${mine.qty})` : ''}`) : 'You don’t have this' };
+}
+
+const CHIP_ICON = { item: '🎒', loot: '🎁', gold: '💰', xp: '✨', favor: '⭐', hp: '❤️', mana: '🔷', edge: '⚡', blocked: '🚫' };
+
+/** Which way to walk for a hint: straight there, or the next room on the way. */
+function hintRoute(roomId) {
+  const from = getRoom(world.crawlers[playerId].roomId);
+  const dest = getRoom(roomId);
+  if (!from || !dest || from.id === dest.id) return null;
+  const next = (from.exits || []).includes(dest.id) ? dest : shortestNextStep(from.id, dest.id);
+  return next ? { next, dir: directionLabel(from, next), direct: next.id === dest.id } : null;
+}
+
+function walkTo(roomId) {
+  physicalTargetMobId = null;
+  send({ type: 'world/move', roomId });
+}
+
+function renderFeedEntry(f, { fresh = false } = {}) {
+  const body = segmentFeedText(f.text, feedNames()).map((s, i) => {
+    if (s.t === 'text') return s.text;
+    if (s.t === 'item') return itemCard.link(s.id, s.text, `${f.id}:${i}`, getItemDef(world, catalog, s.id)?.rarity);
+    return h('span', { class: `wf-${s.t}` }, s.text);
+  });
+  const chips = (f.gains || []).filter((g) => g?.text).map((g, i) => h('span', { class: `wf-chip k-${g.k}${g.bad ? ' bad' : ''}` },
+    `${CHIP_ICON[g.k] || '•'} `,
+    g.k === 'item' && g.itemId ? itemCard.link(g.itemId, g.text, `${f.id}:g${i}`, getItemDef(world, catalog, g.itemId)?.rarity) : g.text));
+  // A hint is only advice while the player hasn't been there yet.
+  const me = world.crawlers[playerId];
+  const route = f.hint && me.hints?.[f.hint.roomId] ? hintRoute(f.hint.roomId) : null;
+  const hint = route
+    ? h('div', { class: 'wf-hint' },
+        h('span', null,
+          h('b', null, `🧭 ${route.direct ? 'This points' : 'Head'} ${route.dir.toUpperCase() || 'ONWARD'}`),
+          me.discovered?.includes(route.next.id) ? `, ${route.direct ? 'to' : 'through'} ${route.next.title}` : ', into the unexplored',
+          f.hint.text ? `. ${f.hint.text}` : ''),
+        btn(`Go ${route.dir || 'there'}`, () => walkTo(route.next.id), { class: 'primary small' }))
+    : null;
+  return h('div', { class: `world-feed-item kind-${f.kind || 'info'}${fresh ? ' fresh' : ''}` },
+    h('div', null, body),
+    chips.length ? h('div', { class: 'wf-chips' }, chips) : null,
+    hint);
+}
+
+// ---------------------------------------------------------------- waiting on dice or the GM
+
+/** The roll in front of the player, or what the GM is doing: shown on every tab, so a click on the sheet has a visible answer. */
+function renderStatus(me) {
+  const now = worldNow();
+  if (me.pendingRoll) {
+    const pr = me.pendingRoll;
+    const rollingNow = optimistic.isPending('world/roll-resolve');
+    const faceInput = h('input', {
+      type: 'number', min: '1', max: '20', placeholder: 'd20', 'aria-label': 'Physical d20 die face', class: 'world-die-input',
+    });
+    return h('div', { class: `world-roll-banner tier-${pr.tier || 'routine'}`, role: 'status' },
+      h('div', null,
+        h('b', null, `🎲 Roll: ${pr.label}`),
+        ' ',
+        h('span', { class: 'pill small' }, pr.needNat20 ? `${pr.expr} · natural 20 only` : `${pr.expr} vs DC ${pr.difficulty}`)),
+      pr.aiPlan?.onSuccess || pr.aiPlan?.onFail
+        ? h('div', { class: 'small' }, pr.aiPlan.onSuccess && !pr.needNat20 ? `Win: ${pr.aiPlan.onSuccess} ` : '', pr.aiPlan.onFail ? `Lose: ${pr.aiPlan.onFail}` : '')
+        : null,
+      h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center' } },
+        btn(rollingNow ? '🎲 Rolling…' : `🎲 Roll ${pr.expr}`, () => send({ type: 'world/roll-resolve' }), { class: 'primary', disabled: rollingNow }),
+        pr.systemRolls
+          ? h('span', { class: 'muted small' }, 'The System throws the dice for this one.')
+          : [
+              h('span', { class: 'muted small' }, 'or physical d20:'),
+              faceInput,
+              btn('Submit Die', () => {
+                const v = Number(faceInput.value);
+                if (Number.isInteger(v) && v >= 1 && v <= 20) send({ type: 'world/roll-resolve', faces: [v] });
+              }, { class: 'ghost small', disabled: rollingNow }),
+            ]));
+  }
+  const asked = (world.aiQueue || []).find((q) => q.crawlerId === playerId && q.status === 'pending');
+  if (asked) {
+    const freeAt = (Number(asked.createdAt) || 0) + PROMPT_WITHDRAW_MS;
+    const wait = freeAt - now;
+    return h('div', { class: 'world-status', role: 'status' },
+      h('span', null, h('b', null, asked.kind === 'outcome' ? '🤖 The AI GM is reading your roll' : '🤖 The AI GM is judging'), ` “${String(asked.text || asked.label || '').slice(0, 90)}”…`),
+      asked.kind !== 'prompt' ? null : wait > 0
+        ? h('button', { type: 'button', class: 'ghost small', disabled: true, 'data-cd-until': String(freeAt), 'data-cd-prefix': 'Take it back in ' }, `Take it back in ${formatCooldown(wait)}`)
+        : btn('↩️ Take it back', () => send({ type: 'world/prompt-withdraw' }), { class: 'small' }));
+  }
+  return null;
+}
+
+/** On the other tabs: the last thing that happened, so using a skill or potion there shows its result there. */
+function renderLatest(me) {
+  const f = (me.feed || []).filter((x) => !fightStage.spoils(x)).at(-1);
+  return f && worldNow() - Number(f.at) < 90000 ? h('div', { class: 'world-latest', 'aria-label': 'Latest from the dungeon' }, renderFeedEntry(f)) : null;
+}
+
+/** Why the prompt box can't send right now, as the button's label. '' when it can. */
+function promptLock(me, now) {
+  if (optimistic.isPending('world/prompt')) return 'Sending…';
+  if ((world.aiQueue || []).some((q) => q.crawlerId === playerId && q.status === 'pending')) return '🤖 Judging…';
+  if (me.pendingRoll) return '🎲 Roll First';
+  const rem = (Number(me.lastPromptAt) || 0) + AI_PROMPT_COOLDOWN_MS - now;
+  return rem > 0 ? `⏳ ${formatCooldown(rem)}` : '';
+}
+
 function renderDungeonTab(me, sheet) {
-  const now = Date.now();
+  const now = worldNow();
   const room = getRoom(me.roomId);
   const exits = adjacentRooms(me.roomId);
   const rtMobs = (world.rooms?.[me.roomId]?.mobs || []).filter((m) => !m.down);
@@ -963,33 +1137,6 @@ function renderDungeonTab(me, sheet) {
       btn('Accept & Sync Maps', () => send({ type: 'world/party-accept', partyId: inv.partyId }), { class: 'primary small' }),
       btn('Decline', () => send({ type: 'world/party-decline', partyId: inv.partyId }), { class: 'ghost small' }))));
 
-  let rollBanner = null;
-  if (me.pendingRoll) {
-    const pr = me.pendingRoll;
-    const rollingNow = optimistic.isPending('world/roll-resolve');
-    const faceInput = h('input', {
-      type: 'number',
-      min: '1',
-      max: '20',
-      placeholder: 'd20',
-      'aria-label': 'Physical d20 die face',
-      style: { width: '68px', minHeight: '36px', padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
-    });
-    rollBanner = h('div', { class: 'world-roll-banner' },
-      h('div', null,
-        h('b', null, `🎲 Roll Requested: ${pr.label}`),
-        ' ',
-        h('span', { class: 'pill small' }, `${pr.expr} vs DC ${pr.difficulty}`)),
-      h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center' } },
-        btn(rollingNow ? '🎲 Rolling…' : `🎲 Roll ${pr.expr}`, () => send({ type: 'world/roll-resolve' }), { class: 'primary', disabled: rollingNow }),
-        h('span', { class: 'muted small' }, 'or physical d20:'),
-        faceInput,
-        btn('Submit Die', () => {
-          const v = Number(faceInput.value);
-          if (Number.isInteger(v) && v >= 1 && v <= 20) send({ type: 'world/roll-resolve', faces: [v] });
-        }, { class: 'ghost small', disabled: rollingNow })));
-  }
-
   const mapCard = h('section', { class: 'card' },
     h('h2', { class: 'world-section-title' },
       `🗺️ Floor One Map (${fog.discovered.size}/10 Mapped)`,
@@ -1000,8 +1147,7 @@ function renderDungeonTab(me, sheet) {
       now,
       onRoomClick: (rid, info) => {
         if (info.canMove) {
-          physicalTargetMobId = null;
-          send({ type: 'world/move', roomId: rid });
+          walkTo(rid);
         } else if (info.isHere) {
           flashToast(`You are already in ${room?.title || 'this room'}.`);
         } else {
@@ -1017,6 +1163,10 @@ function renderDungeonTab(me, sheet) {
 
   const promptInput = h('input', {
     type: 'text',
+    id: 'worldPrompt',
+    maxlength: '360',
+    enterkeyhint: 'send',
+    dataset: { draft: '1' },
     value: promptDraft,
     placeholder: 'Ask or try anything in this room (AI GM)…',
     'aria-label': 'Action prompt for AI Game Master',
@@ -1034,11 +1184,14 @@ function renderDungeonTab(me, sheet) {
         voiceActive = true;
         render();
         voiceStop = createVoiceListener({
-          onTranscript: (t) => { promptDraft = t; promptInput.value = t; },
+          onTranscript: (t) => {
+            promptDraft = t;
+            const box = document.getElementById('worldPrompt'); // the page may have been redrawn since the mic opened
+            if (box) box.value = t;
+          },
           onFinal: (t) => {
             voiceActive = false;
-            promptDraft = '';
-            if (t.trim()) send({ type: 'world/prompt', text: t.trim() });
+            submitPrompt(t);
             render();
           },
           onEnd: () => { voiceActive = false; render(); },
@@ -1076,7 +1229,7 @@ function renderDungeonTab(me, sheet) {
             safeHeal.hpNeed > 0 ? `💚 Next +${safeHeal.hpPerTick} HP in ${safeHeal.hpCountdown}` : `✓ Health Full (${me.hp}/${me.maxHp})`),
           h('span', { id: 'worldSafeManaTick', class: `pill small${safeHeal.manaNeed === 0 ? ' ok' : ''}` },
             safeHeal.manaNeed > 0 ? `🔷 Next +${safeHeal.manaPerTick} Mana in ${safeHeal.manaCountdown}` : `✓ Mana Full (${me.mana}/${me.maxMana})`),
-          h('span', { class: 'pill small' }, `🪙 ${sheet.gold} Gold`)),
+          h('span', { class: 'pill small' }, `💰 ${sheet.gold} Gold`)),
         h('div', { class: 'row wrap', style: { gap: '8px', marginTop: '8px', alignItems: 'center' } },
           btn(
             optimistic.isPending('world/bopca-heal')
@@ -1128,20 +1281,8 @@ function renderDungeonTab(me, sheet) {
           }, `⏳ ${cd.text}`))))
     : null;
 
-  const engagedInCombat = rtMobs.length > 0 && (me.firstStrikeUsed || (Number.isFinite(me.combatActions) && me.combatActions < 2) || (me.combatRound || 1) > 1);
-  const hasQueuedPrompt = (world.aiQueue || []).some((q) => q.crawlerId === playerId && q.status === 'pending');
-  const promptCdRem = Math.max(0, (Number(me.lastPromptAt) || 0) + AI_PROMPT_COOLDOWN_MS - now);
-  const promptCdUntil = promptCdRem > 0 ? (Number(me.lastPromptAt) + AI_PROMPT_COOLDOWN_MS) : 0;
-  const promptLocked = optimistic.isPending('world/prompt') || hasQueuedPrompt || !!me.pendingRoll || promptCdRem > 0;
-  const promptBtnLabel = optimistic.isPending('world/prompt')
-    ? 'Sending…'
-    : hasQueuedPrompt
-      ? '🤖 Judging…'
-      : me.pendingRoll
-        ? '🎲 Roll First'
-        : promptCdRem > 0
-          ? `⏳ ${formatCooldown(promptCdRem)}`
-          : 'Send';
+  const engagedInCombat = isEngaged(world, me);
+  const lock = promptLock(me, now);
 
   const stageCard = h('section', { class: 'card' },
     roomHero,
@@ -1165,15 +1306,16 @@ function renderDungeonTab(me, sheet) {
       exits.map((ex) => {
         const known = fog.discovered.has(ex.id);
         const dir = directionLabel(room, ex);
+        const hint = me.hints?.[ex.id];
         const targetText = known ? ex.title : `❓ Unexplored${dir ? ` (${dir})` : ''}`;
         const lbl = engagedInCombat
           ? `🏃 Disengage → ${targetText}`
-          : `Walk → ${targetText}`;
-        return btn(lbl, () => { physicalTargetMobId = null; send({ type: 'world/move', roomId: ex.id }); }, {
-          class: 'ghost small',
+          : `${hint ? '🧭 ' : ''}Walk → ${targetText}`;
+        return btn(lbl, () => walkTo(ex.id), {
+          class: hint ? 'small hinted' : 'ghost small',
           title: engagedInCombat
             ? (me.combatGuard ? 'Guarded — safe disengage!' : 'In active combat — walking out triggers a parting strike unless you Guard first!')
-            : `Walk to ${targetText}`,
+            : hint?.text ? `${hint.text}` : `Walk to ${targetText}`,
         });
       })),
 
@@ -1227,12 +1369,7 @@ function renderDungeonTab(me, sheet) {
       class: 'world-prompt-bar',
       onsubmit: (e) => {
         e.preventDefault();
-        if (promptLocked) return;
-        const text = promptInput.value.trim();
-        if (!text) return;
-        promptDraft = '';
-        promptInput.value = '';
-        send({ type: 'world/prompt', text });
+        submitPrompt(promptInput.value);
       },
     },
       promptInput,
@@ -1240,13 +1377,13 @@ function renderDungeonTab(me, sheet) {
       h('button', {
         type: 'submit',
         class: 'primary',
-        disabled: promptLocked,
-        ...(promptCdUntil ? { 'data-cd-until': String(promptCdUntil), 'data-cd-prefix': '⏳ ' } : {}),
-      }, promptBtnLabel)),
+        disabled: !!lock,
+        ...(lock.startsWith('⏳') ? { 'data-cd-until': String(Number(me.lastPromptAt) + AI_PROMPT_COOLDOWN_MS), 'data-cd-prefix': '⏳ ' } : {}),
+      }, lock || 'Send')),
 
     h('h3', { class: 'world-section-title', style: { marginTop: '14px', fontSize: '0.95rem' } }, '📜 Your Dungeon Feed'),
     h('div', { class: 'world-feed' },
-      [...(me.feed || [])].reverse().slice(0, 15).map((f) => h('div', { class: `world-feed-item kind-${f.kind || 'info'}` }, f.text))));
+      (me.feed || []).filter((f) => !fightStage.spoils(f)).reverse().slice(0, 15).map((f, i) => renderFeedEntry(f, { fresh: i === 0 }))));
 
   const hudBanner = !me.hudUnlocked
     ? h('div', { class: 'wb-hud-banner', role: 'status' },
@@ -1260,17 +1397,16 @@ function renderDungeonTab(me, sheet) {
           : null)
     : null;
 
-  const voiceReplayBanner = ttsAutoplayBlocked && lastTtsWavBytes && readVoiceEnabled
+  const voiceReplayBanner = voiceQueue.state().blocked && readVoiceEnabled
     ? h('div', { class: 'world-invite-banner', role: 'status' },
         h('span', null, '🎙️ New Dungeon AI voice narration ready (browser paused autoplay before your first tap).'),
-        btn('🔊 Play Voice Now', () => { ttsAutoplayBlocked = false; playWavBytes(lastTtsWavBytes); render(); }, { class: 'primary small' }))
+        btn('🔊 Play Voice Now', () => { ensureVoiceCtx(); voiceQueue.resume(); }, { class: 'primary small' }))
     : null;
 
   return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
     voiceReplayBanner,
     hudBanner,
     ...inviteBanners,
-    rollBanner,
     h('div', { class: 'world-grid' }, mapCard, stageCard));
 }
 
@@ -1285,6 +1421,7 @@ function renderSheetTab(me, sheet) {
     campaign: { hudLocked: !me.hudUnlocked },
     encounter: rtMobs.length ? { phase: 'act', monsters: rtMobs } : null,
   };
+  const busySkill = optimistic.list().find((p) => p.type === 'world/use-skill')?.action.skillName || '';
   return renderPaperSheet({
     view: paperView,
     crawler: sheet,
@@ -1293,7 +1430,8 @@ function renderSheetTab(me, sheet) {
     rerollable: null,
     cooldowns: me.skillCooldowns || {},
     usedSkills: me.usedSkills || [],
-    now: Date.now(),
+    now: worldNow(),
+    skillStatus: { using: busySkill, wait: me.pendingRoll ? 'Roll first' : (world.aiQueue || []).some((q) => q.crawlerId === playerId && q.status === 'pending') ? 'GM is judging' : '' },
     callbacks: {
       onPage: (p) => { sheetPage = p; render(); },
       onRerender: () => render(),
@@ -1311,8 +1449,19 @@ function renderSheetTab(me, sheet) {
   });
 }
 
+/** Level and progress to the next one, in the header so it stays in view while you fight. */
+function renderXpBar({ level, into, need, left, pct }) {
+  xpEl.hidden = false;
+  xpEl.title = `${left} XP to Level ${level + 1}. Defeat monsters to earn XP.`;
+  fill(xpEl,
+    h('b', { class: 'world-xp-level' }, `Level ${level}`),
+    h('div', { class: 'world-xp-track', role: 'progressbar', 'aria-label': `XP to Level ${level + 1}`, 'aria-valuemin': '0', 'aria-valuemax': String(need), 'aria-valuenow': String(into) },
+      h('div', { class: 'world-xp-fill', style: { width: `${pct}%` } })),
+    h('span', { class: 'world-xp-text' }, `${into} / ${need} XP to Level ${level + 1}`));
+}
+
 function renderPartyTab(me) {
-  const now = Date.now();
+  const now = worldNow();
   const roster = worldRosterSummary(world, playerId, now);
   const party = me.partyId ? world.parties?.[me.partyId] : null;
   const fog = effectiveFog(world, playerId);
@@ -1323,6 +1472,7 @@ function renderPartyTab(me) {
     value: chatDraft,
     placeholder: party ? `Message ${party.name}…` : 'Join or create a party to chat',
     disabled: !party,
+    dataset: { draft: '1' },
     'aria-label': 'Party chat message',
     oninput: (e) => { chatDraft = e.target.value; },
   });
@@ -1365,7 +1515,7 @@ function renderPartyTab(me) {
           h('span', { class: `wdot${c.online ? ' on' : ''}`, style: { marginRight: '6px' } }),
           h('b', null, c.name),
           c.id === playerId ? h('span', { class: 'pill small', style: { marginLeft: '6px' } }, 'You') : null,
-          h('div', { class: 'muted small' }, `${c.online ? 'Online' : 'Offline'} · ${c.roomTitle} · ${c.kills} kills`)),
+          h('div', { class: 'muted small' }, `Level ${c.level} · ${c.online ? 'Online' : 'Offline'} · ${c.roomTitle} · ${c.kills} kills`)),
         c.id !== playerId && !c.sameParty
           ? btn('Invite to Party', () => send({ type: 'world/party-invite', targetId: c.id }), { class: 'ghost small' })
           : (c.sameParty && c.id !== playerId ? h('span', { class: 'pill ok small' }, 'In Your Party') : null)))),
@@ -1377,6 +1527,24 @@ function renderPartyTab(me) {
 }
 
 function render() {
+  keepPlace(appEl, draw);
+  itemCard.sync(appEl);
+  centerMap();
+}
+
+let centeredOn = '';
+/** On a phone the map is wider than the screen: bring the room you just walked into to the middle. */
+function centerMap() {
+  const scroller = appEl.querySelector('.wmap-scroll');
+  const room = getRoom(world?.crawlers?.[playerId]?.roomId);
+  if (!scroller) { centeredOn = ''; return; }
+  if (!room || room.id === centeredOn) return;
+  centeredOn = room.id;
+  scroller.scrollLeft = (room.x / 1000) * scroller.scrollWidth - scroller.clientWidth / 2;
+}
+
+function draw() {
+  xpEl.hidden = true; // shown again below once there is a crawler to show it for
   lastRenderSig = computeRenderSignature(world);
   updateClockOnly();
   connPill.textContent = localSandboxMode
@@ -1387,14 +1555,14 @@ function render() {
   const toastEl = toastMsg ? h('div', { class: 'world-invite-banner', role: 'status' }, toastMsg) : null;
 
   if (worldIsCloud() && !world && !client) {
-    mePill.hidden = true;
+    hud.hide();
     if (switchBtn) switchBtn.hidden = true;
     fill(appEl, updateBanner, toastEl, renderCloudJoinGate());
     return;
   }
 
   if (!world) {
-    mePill.hidden = true;
+    hud.hide();
     if (switchBtn) switchBtn.hidden = true;
     fill(appEl, updateBanner, toastEl, h('section', { class: 'card' },
       h('h2', null, connState === 'closed' ? 'World is Currently Closed' : 'Connecting to Floor One Persistent World…'),
@@ -1409,21 +1577,19 @@ function render() {
 
   const me = world.crawlers?.[playerId];
   if (!me) {
-    mePill.hidden = true;
+    hud.hide();
     if (switchBtn) switchBtn.hidden = true;
     fill(appEl, updateBanner, toastEl, renderCharacterPicker());
     return;
   }
 
   const sheet = sheetCrawlerFromWorld(world, playerId, catalog);
-  mePill.hidden = false;
+  renderXpBar(sheet.xpProgress);
   if (switchBtn) {
     switchBtn.hidden = false;
     switchBtn.className = showSwitchDrawer ? 'primary small' : 'ghost small';
   }
-  mePill.textContent = me.hudUnlocked
-    ? `${me.name} · HP ${me.hp}/${me.maxHp} · Mana ${me.mana}/${me.maxMana} · 🪙 ${sheet.gold}g`
-    : `${me.name} · 🔒 HUD Offline (Find Tutorial Guild)`;
+  hud.update({ id: me.id || playerId, me, gold: sheet.gold, hold: fightStage.holdsDamage() });
 
   const switchPanel = renderSwitchDevicePanel(me);
   const inviteCount = (me.pendingInvites || []).length;
@@ -1437,7 +1603,7 @@ function render() {
   else if (activeTab === 'party') body = renderPartyTab(me);
   else body = renderDungeonTab(me, sheet);
 
-  fill(appEl, updateBanner, toastEl, switchPanel, tabs, body);
+  fill(appEl, updateBanner, toastEl, switchPanel, tabs, renderStatus(me), activeTab === 'dungeon' ? null : renderLatest(me), body);
 }
 
 bugBtn?.addEventListener('click', () => {
@@ -1505,7 +1671,7 @@ async function boot() {
     render();
   }
 
-  setInterval(updateClockOnly, 1000);
+  setInterval(() => { if (updateClockOnly()) render(); }, 1000);
 
   // Bandwidth-friendly 60s heartbeat: ONLY fires while this tab is visible (0 traffic when backgrounded!)
   const sendHeartbeat = () => {
