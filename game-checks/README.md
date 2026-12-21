@@ -380,7 +380,10 @@ the Warlock.
   (applied straight to main hand; the oil and a spellstone replace each other on the main hand, so
   only the box whose enchant is on the weapon shows the timer. The addon tells them apart by the
   weapon tooltip, else by the enchant's ID, which it learns from the box you clicked just before
-  it appeared; Diagnostics shows "Main-hand enchant: …"), **Food (Well Fed / Spotted Yellowtail)**, **Soulstone**
+  it appeared; Diagnostics shows "Main-hand enchant: …"), **Food (Well Fed)**
+  (reads each bag food's Well Fed bonus from its tooltip and eats the one with the most Spell Damage,
+  such as Baked Salmon or Nightfin Soup, else Intellect, else Stamina, else Spirit. Hover to see
+  which food; Diagnostics shows "Food box: …"), **Soulstone**
   (tracks target + 30-minute cooldown), and a color-coded **Raid group buffs**
   summary (`X/6`, green/yellow/red; hover to see which raid buffs—including variants like Arcane
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing,
