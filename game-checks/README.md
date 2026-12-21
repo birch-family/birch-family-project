@@ -367,16 +367,22 @@ the Warlock.
   (tracks target + 30-minute cooldown), and a color-coded **Raid group buffs**
   summary (`X/6`, green/yellow/red; hover to see which raid buffs—including variants like Arcane
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing,
-  and click to post any missing buffs to `/p` and `/ra`).
+  and click to post any missing buffs to `/p` and `/ra`). A line filled by another spell names it:
+  `+ Arcane Intellect (Arcane Brilliance)`.
   **Camp buffs** (on every character): a Forever camp object's buff doesn't stack with one class
-  buff, so it fills that buff's line (`+ <camp buff> (camp)`) and counts toward `X/6`: First Aid Kit
+  buff, so it fills that buff's line, naming the benefit with its stat under it
+  (`+ Power Word: Fortitude · First Aid Kit (camp)`, then `Stamina increased by 8.`), and counts
+  toward `X/6`: First Aid Kit
   for Power Word: Fortitude, Incense Candle for Arcane Intellect, Faction Banner for Divine Spirit,
   Enchanted Lute for Mark of the Wild, Fish Bowl for Blessing of Kings, Mana Well for Blessing of
   Wisdom, Lodestone for Blessing of Might (on a Hunter). A camp buff that fills none of the six
   (Sharpening Wheel's Strength, Camp Chair's crit, Lodestone on a Warlock) is listed under them with
   a gold star and what it does. Guides don't give the buffs' names in game, so a camp buff is
   recognised by its known spell IDs or by name, and what it covers is read from its own tooltip
-  (the stat it raises). Diagnostics shows the camp buffs seen and what each covered.
+  (the stat it raises). Forever's **Camp Benefits** buff holds several benefits, one a line in its
+  description ("First Aid Kit: Stamina increased by 8."), so it's split into those benefits, each
+  covering its own raid buff or listed with a gold star. Diagnostics shows the camp benefits seen
+  and what each covered.
   Consumables show bag counts (total charges across bottles for Wizard Oil), active buffs show
   radial cooldown sweeps + remaining duration, and missing or <5m buffs pulse gold (Flask & Elixir
   glow only while in a raid group). Left and right click do the same thing on every box, both on the press with WoW's "cast on key down" setting (else both on release; the game's secure buttons only act on that half of a click). Shift-drag a box, or drag the bar's edge or header, to reposition it (Shift+click does nothing on a box); `/w60 buffs debug` lists active buff

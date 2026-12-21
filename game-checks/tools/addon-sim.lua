@@ -1552,7 +1552,10 @@ do
   end }
   auras = {}
   for i, au in ipairs(before) do auras[i] = au end
-  auras[#auras + 1] = { name = "Camp Benefits", spellId = 1229741, dur = 3600, exp = T + 3000, tip = { "Spirit increased by 32.", "50 minutes remaining" } }
+  -- Forever's Camp Benefits holds several benefits, listed one a line in its description
+  auras[#auras + 1] = { name = "Camp Benefits", spellId = 1229741, dur = 3600, exp = T + 3000, tip = {
+    "Gained the following camp benefits:\r\n\r\nLoom: Spirit increased by 32.\r\nCamp Chair: Critical strike chance increased by 1%.\r\n\r",
+    "50 minutes remaining" } }
   auras[#auras + 1] = { name = "Sharpening Wheel", dur = 3600, exp = T + 2400, tip = { "Strength increased by 34." } }
   auras[#auras + 1] = { name = "First Aid Kit", dur = 3600, exp = T + 2400, tip = { "Stamina increased by 56." } }
   auras[#auras + 1] = { name = "Welcoming Campfire", spellId = 1229739, dur = 60, exp = T + 30, tip = { "Stay seated to gain Camp Benefits." } }
@@ -1560,12 +1563,16 @@ do
   check(rbUi.raidBtn.value.text == "5/6" and tipCalls > 0, "a camp Spirit buff counts for the missing Divine Spirit (read through C_TooltipInfo)")
   rbUi.raidBtn.scripts.OnEnter(rbUi.raidBtn)
   local campTip = table.concat(GameTooltip.lines, "\n")
-  check(campTip:find("  + Camp Benefits (camp) (50m)", 1, true) and campTip:find("Blessing of Wisdom (missing)", 1, true)
-    and campTip:find("UI-RaidTargetingIcon_1:14:14|t Sharpening Wheel (camp) (40m)", 1, true)
-    and campTip:find("      Strength increased by 34.", 1, true)
+  check(campTip:find("  + Divine Spirit · Loom (camp) (50m)\n      Spirit increased by 32.", 1, true)
+    and campTip:find("Blessing of Wisdom (missing)", 1, true)
+    and campTip:find("UI-RaidTargetingIcon_1:14:14|t Camp Chair (camp) (50m)\n      Critical strike chance increased by 1%.", 1, true)
+    and campTip:find("UI-RaidTargetingIcon_1:14:14|t Sharpening Wheel (camp) (40m)\n      Strength increased by 34.", 1, true)
+    and not campTip:find("Camp Benefits", 1, true) and not campTip:find("following", 1, true)
     and not campTip:find("First Aid Kit", 1, true) and not campTip:find("Welcoming", 1, true),
-    "camp buffs: the overlapping one fills its raid buff's line, Fortitude's camp twin stays quiet, and the rest get a gold star and what they do")
-  check(WarlockSixtyDB.diag.camp and WarlockSixtyDB.diag.camp:find("Camp Benefits [1229741] covers spirit: Spirit increased by 32.", 1, true)
+    "Camp Benefits splits into its benefits: one fills its raid buff's line naming the benefit and its stat, Fortitude's camp twin stays quiet, and the rest get a gold star and their stat")
+  check(campTip:find("Arcane Intellect (Arcane Brilliance)", 1, true), "a raid buff line filled by another spell names both")
+  check(WarlockSixtyDB.diag.camp and WarlockSixtyDB.diag.camp:find("Loom [1229741] covers spirit: Spirit increased by 32.", 1, true)
+    and WarlockSixtyDB.diag.camp:find("Camp Chair [1229741] extra", 1, true)
     and WarlockSixtyDB.diag.camp:find("Sharpening Wheel [0] extra", 1, true),
     "what the camp buffs were and what they covered goes to the diagnostics")
   auras = before

@@ -137,7 +137,7 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   assert.match(text, /Spellstone button: Major Spellstone \(item 13603\) x1: click applies it/);
   assert.match(text, /Main-hand enchant: enchant 2628: Wizard Oil box \(remembered\)/);
   assert.doesNotMatch(text, /Hunter buffs bar/, 'no Hunter line until a Hunter logs in');
-  assert.match(text, /Camp buffs: Camp Benefits \[1229741\] covers spirit: Spirit increased by 32\./, 'the camp buffs seen and what they covered');
+  assert.match(text, /Camp buffs: Loom \[1229741\] covers spirit: Spirit increased by 32\./, 'the camp buffs seen and what they covered');
   g.diag = { ...g.diag, hunterBar: 'ammo 250 (Sharp Arrow); food no Well Fed food; pet none out' };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }),
     /Hunter buffs bar: ammo 250 \(Sharp Arrow\); food no Well Fed food; pet none out/);
