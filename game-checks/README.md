@@ -305,10 +305,6 @@ the Warlock.
     and saved; it's also in WoW's Key Bindings under JB Warlock Sixty. On the Steam Deck, have a
     button send that key in Steam Input, or press a controller button itself (a back paddle is
     `PADPADDLE1`–`4` in WoW's gamepad mode).
-  - **Or a macro:** a macro with the line `/click JBDE` does the same as the key, so it can go
-    on an action bar (or a Deck button that presses that bar slot). `JBDE` is a second secure
-    button that takes a `/click` whether it comes as a key press or release. Typing `/jbde`
-    says how to make it: an addon's own slash command can't cast a spell, but `/click` can.
   - Worth is Auctionator's price when it has one (by the item's link, so "of the Monkey" counts),
     else the vendor price; items with neither go last. An item being moved or traded is skipped.
     Only your bags are looked at, never what you wear.

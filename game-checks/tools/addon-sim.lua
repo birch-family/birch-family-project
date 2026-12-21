@@ -2246,16 +2246,6 @@ do
       locked[6] = true
       check(press() == "spell 13262 0/7", "an item being moved or traded is left alone")
       locked[6], Auctionator = nil, auc
-      -- a macro does the same with "/click JBDE": that button takes either half of the press
-      local mde = _G.JBDE
-      check(mde and table.concat(mde.clicks or {}, ",") == "AnyUp,AnyDown", "the macro button JBDE exists and takes a /click as it comes (down or up)")
-      mde.scripts.PreClick(mde, "LeftButton")
-      check(mde.attrs.type == "spell" and mde.attrs.spell == 13262 and mde.attrs["target-bag"] == 0 and mde.attrs["target-slot"] == 7,
-        "/click JBDE casts Disenchant on the item worth least, like the key")
-      mde.scripts.PostClick(mde, "LeftButton"); settle()
-      local nHint = #chat
-      SlashCmdList.JBDE("")
-      check(chat[nHint + 1] and chat[nHint + 1]:find("/click JBDE", 1, true), "/jbde says how to make the macro")
       current, targetingFlag = true, true
       local nChat = #chat
       press()
@@ -2269,7 +2259,7 @@ do
       slots[7] = { 9007, 2 }
       press()
       fire("PLAYER_REGEN_DISABLED")
-      check(deb.attrs.type == nil and mde.attrs.type == nil, "the Disenchant key and the macro button are emptied as combat starts")
+      check(deb.attrs.type == nil, "the Disenchant key is emptied as combat starts")
       state.combat = true
       check(press() == "nothing" and WarlockSixtyDB.diag.deKey:find("last: in combat", 1, true), "in combat the Disenchant key does nothing")
       state.combat = false

@@ -146,12 +146,9 @@ test('the key bindings point at the revive button and the checklist window', () 
   const lua = ['JB.lua', 'Hunter.lua', 'Shopping.lua'].map((f) => read(`addon/WarlockSixty/${f}`)).join('\n');
   const clicks = [...xml.matchAll(/<Binding name="CLICK (\w+):LeftButton"/g)].map((m) => m[1]);
   assert.ok(clicks.includes('JBDisenchant'), 'the Disenchant key is in Key Bindings');
-  assert.ok(lua.includes('deButton("JBDE", { "AnyUp", "AnyDown" })'), 'the macro button JBDE takes a /click down or up');
   for (const b of clicks) {
     assert.ok(lua.includes(`CreateFrame, "Button", "${b}", UIParent, "SecureActionButtonTemplate")`)
-      || lua.includes(`CreateFrame("Button", "${b}", UIParent, "SecureActionButtonTemplate")`)
-      || (lua.includes(`deButton("${b}"`) && lua.includes('pcall(CreateFrame, "Button", name, UIParent, "SecureActionButtonTemplate")')),
-      `${b} is created as a secure button`);
+      || lua.includes(`CreateFrame("Button", "${b}", UIParent, "SecureActionButtonTemplate")`), `${b} is created as a secure button`);
   }
 });
 

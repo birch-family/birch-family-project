@@ -681,16 +681,13 @@ end
 local function deLocked() return InCombatLockdown and InCombatLockdown() end
 
 -- Empty the key (a press then does nothing); out of combat only.
-local function deClear(only)
-  if deLocked() then return end
-  for _, b in ipairs(only and { only } or deKey.buttons or { deKey.btn }) do
-    if b then
-      b:SetAttribute("type", nil)
-      b:SetAttribute("spell", nil)
-      b:SetAttribute("target-bag", nil)
-      b:SetAttribute("target-slot", nil)
-    end
-  end
+local function deClear()
+  local b = deKey.btn
+  if not b or deLocked() then return end
+  b:SetAttribute("type", nil)
+  b:SetAttribute("spell", nil)
+  b:SetAttribute("target-bag", nil)
+  b:SetAttribute("target-slot", nil)
 end
 
 -- At the press, before Blizzard's action runs: pick the item and ready the button for it.
@@ -702,7 +699,7 @@ local function deReady()
     deNote()
     return
   end
-  deClear(b)
+  deClear()
   if not deKnown() then
     deKey.last = "this character doesn't know Disenchant"
     say("This character doesn't know Disenchant.")
@@ -744,31 +741,18 @@ local function deAfter()
   if C_Timer and C_Timer.After then C_Timer.After(0.3, function() pcall(check) end) else check() end
 end
 
--- Two secure buttons do the same: JBDisenchant for the key binding (one half of the press only,
--- the half WoW's "cast on key down" setting acts on), and JBDE for a macro: "/click JBDE".
--- A macro's /click presses once, as a release unless it says "down", so JBDE takes either half.
-local function deButton(name, clicks)
-  local ok, b = pcall(CreateFrame, "Button", name, UIParent, "SecureActionButtonTemplate")
-  if not (ok and b) then return nil end
-  b:SetSize(1, 1)
-  if b.EnableMouse then b:EnableMouse(false) end
-  b:RegisterForClicks(unpack(clicks))
-  b:SetScript("PreClick", function(self) deKey.btn = self; pcall(deReady) end)
-  b:SetScript("PostClick", function() pcall(deAfter) end)
-  return b
-end
 if CreateFrame then
-  local keyDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
-  deKey.btn = deButton("JBDisenchant", { keyDown and "LeftButtonDown" or "LeftButtonUp" })
-  deKey.macroBtn = deButton("JBDE", { "AnyUp", "AnyDown" })
-  deKey.buttons = { deKey.btn, deKey.macroBtn }
-end
-
--- /jbde says how to make the macro: an addon's own slash command can't cast a spell.
-SLASH_JBDE1 = "/jbde"
-SlashCmdList = SlashCmdList or {}
-SlashCmdList.JBDE = function()
-  say("Make a macro with the line |cffffffff/click JBDE|r and put it on a bar or button: each press disenchants the item in your bags worth least.")
+  local ok, b = pcall(CreateFrame, "Button", "JBDisenchant", UIParent, "SecureActionButtonTemplate")
+  if ok and b then
+    deKey.btn = b
+    b:SetSize(1, 1)
+    if b.EnableMouse then b:EnableMouse(false) end
+    -- one half of the press only: the half WoW's "cast on key down" setting acts on
+    local keyDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
+    b:RegisterForClicks(keyDown and "LeftButtonDown" or "LeftButtonUp")
+    b:SetScript("PreClick", function() pcall(deReady) end)
+    b:SetScript("PostClick", function() pcall(deAfter) end)
+  end
 end
 
 --- Binds the Disenchant key (its old key is unbound). Returns ok and the action the key had before,

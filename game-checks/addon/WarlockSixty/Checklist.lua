@@ -656,8 +656,7 @@ local function build()
     deKey = keyButton("Disenchant key", "Set disenchant key", ns.disenchantKey, ns.bindDisenchantKey, markKey and -192 or -36, nil, {
       "Click, then press a key you don't use. Each press of that key casts Disenchant on the item in your bags worth least that you can disenchant: no picking with the cursor.",
       "Worth is Auctionator's price when it has one, else the vendor price. Only uncommon, rare and epic weapons and armor your Enchanting allows; the item is picked at the press.",
-      "On the Steam Deck, set a button to send this key in Steam Input. Out of combat only: WoW freezes the key in combat.",
-      "Or skip the key: make a macro with the line /click JBDE and put it on a bar. It does the same." })
+      "On the Steam Deck, set a button to send this key in Steam Input. Out of combat only: WoW freezes the key in combat." })
     local function shown() deKey:SetShown(ns.disenchantKnown()) end
     win:HookScript("OnShow", shown)
     shown()
