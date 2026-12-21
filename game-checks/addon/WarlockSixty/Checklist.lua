@@ -35,6 +35,7 @@ local RAID_IDS = { barrow = true, hyjal = true, onyraid = true }
 local MOONCLOTH_HEADSUP = 4 * 3600 -- pop up with a heads-up badge within 4 hours of ready
 
 local win, scroll, content, summary, foot, hideDone
+local qSound, qMark -- Hunter: nearby quest mob sound and markers on/off
 local profitBar, profitBarTitle, profitTrackerBtn, profitEmpty, profitMore, undercutStrip, undercutText
 -- AH craft rows shown under Daily (left column); the rest (6-10) go in the right column under Weekly.
 local PROFIT_LEFT = 5
@@ -538,6 +539,26 @@ local function build()
   hdText:SetPoint("LEFT", hideDone, "RIGHT", 2, 0)
   hdText:SetText("Hide done")
   hideDone:SetScript("OnClick", function(self) opt().clHide = self:GetChecked() and true or nil; refresh() end)
+
+  -- Hunter: on/off for the nearby quest mob sound and raid markers (Hunter.lua)
+  if hunter and ns.hunter.map then
+    local M = ns.hunter.map
+    local function toggle(key, label, tip, x)
+      local cb = CreateFrame("CheckButton", nil, win, "UICheckButtonTemplate")
+      cb:SetSize(22, 22)
+      cb:SetPoint("TOPLEFT", x, -50)
+      local t = fs(win, "GameFontHighlightSmall")
+      t:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+      t:SetText(label)
+      cb:SetChecked(not (opt()[key] == true))
+      cb:SetScript("OnClick", function(self) M.set(key, self:GetChecked() and true or false) end)
+      cb:SetScript("OnEnter", function(self) tooltip(self, label, { tip }) end)
+      cb:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+      return cb
+    end
+    qSound = toggle("qSoundOff", "Quest mob sound", "A short sound when a mob your open quests want comes near (its nameplate shows, or you mouse over or target it). Once per mob, not in combat.", 110)
+    qMark = toggle("qMarkOff", "Mark quest mobs", "Puts the next raid marker on each quest mob that comes near, cycling star to skull. Solo they're yours alone; in a party everyone sees them; in a raid only as leader or assist.", 250)
+  end
 
   -- The scroll frame template draws a scroll bar with arrows the gamepad cursor can click. If a
   -- client lacks it, a plain scroll frame still scrolls with the mouse wheel.
@@ -1442,5 +1463,5 @@ ns.checklist = { toggle = toggle, refresh = refresh, reload = reloadItems, isDon
   toggleProfitChart = toggleProfitChart, showQuests = showQuests, profAhTip = profAhTip, profLines = profLines,
   allItems = function() loadItems(); return items end,
   -- for tools/addon-sim.lua
-  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter } end,
+  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, qSound = qSound, qMark = qMark } end,
   chartUi = function() return { win = chartWin, summary = chartSummary, totals = chartTotals, cols = chartCols, empty = chartEmpty } end }

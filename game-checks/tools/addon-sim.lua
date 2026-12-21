@@ -2195,6 +2195,61 @@ do
     check(#GameTooltip.lines == 1, "only the minimap's tooltip is added to")
     check(WarlockSixtyDB.diag.minimap and WarlockSixtyDB.diag.minimap:find("^1 names %(Kolkar Drudge%): 0 quest lines"),
       "the last minimap tooltip read goes to the diagnostics")
+    -- nearby quest mobs: a sound once per mob and the next raid marker, with on/off in the header
+    local plates = { nameplate1 = { "Ornery Plainstrider", "G-1" }, nameplate2 = { "Kolkar Drudge", "G-2" },
+      nameplate3 = { "Adult Plainstrider", "G-3" }, mouseover = { "Ornery Plainstrider", "G-4" } }
+    local played, marks = {}, {}
+    local un2, ue2, ps = UnitName, UnitExists, PlaySound
+    UnitName = function(u) if plates[u] then return plates[u][1] end return un2(u) end
+    UnitExists = function(u) return plates[u] ~= nil or ue2(u) end
+    UnitGUID = function(u) return plates[u] and plates[u][2] end
+    UnitIsPlayer = function() return false end
+    PlaySound = function(id) played[#played + 1] = id end
+    SetRaidTarget = function(u, i) marks[#marks + 1] = u .. "=" .. i end
+    GetRaidTargetIndex = function() return nil end
+    check(hui.qSound and hui.qMark and hui.qSound:GetChecked() and hui.qMark:GetChecked(),
+      "the Hunter checklist header has Quest mob sound and Mark quest mobs, both on")
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    check(#played == 1 and played[1] == 3175 and #marks == 1 and marks[1] == "nameplate1=1",
+      "a quest mob coming near plays one sound and gets a star; a mob no quest wants gets nothing, and nothing repeats")
+    T = T + 1
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
+    check(#played == 1 and #marks == 2 and marks[2] == "nameplate3=2",
+      "the next quest mob gets the next marker (circle); sounds are at most one every 3 seconds")
+    T = T + 5
+    state.combat = true
+    fire("UPDATE_MOUSEOVER_UNIT")
+    state.combat = false
+    check(#played == 1 and #marks == 3 and marks[3] == "mouseover=3", "mousing over one marks it too, but no sound in combat")
+    hui.qSound:SetChecked(false); hui.qSound:Click()
+    hui.qMark:SetChecked(false); hui.qMark:Click()
+    plates.nameplate1[2] = "G-5"
+    T = T + 5
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    check(#played == 1 and #marks == 3 and WarlockSixtyDB.opt.qSoundOff and WarlockSixtyDB.opt.qMarkOff,
+      "with both switched off in the header, a new quest mob gets neither")
+    hui.qSound:SetChecked(true); hui.qSound:Click()
+    hui.qMark:SetChecked(true); hui.qMark:Click()
+    plates.nameplate1[2] = "G-6"
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    check(#played == 2 and #marks == 4 and marks[4] == "nameplate1=4" and not WarlockSixtyDB.opt.qSoundOff,
+      "switched back on, they work again")
+    check(WarlockSixtyDB.diag.nearby == "2 sounds, 4 marks; last: marker 4 on Ornery Plainstrider", "what they did goes to the diagnostics")
+    fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "SetRaidTarget()")
+    plates.nameplate1[2] = "G-7"
+    T = T + 5
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    check(#marks == 4 and #played == 3 and WarlockSixtyDB.diag.nearby:find("marking blocked by WoW", 1, true),
+      "if WoW refuses the markers, they stop for the session and the sound carries on")
+    local errs = WarlockSixtyDB.diag.errs or {}
+    local logged
+    for k in pairs(errs) do if k:find("SetRaidTarget", 1, true) then logged = k end end
+    check(logged, "and the refusal is in the Diagnostics errors, like any blocked action")
+    errs[logged] = nil
+    UnitName, UnitExists, PlaySound = un2, ue2, ps
+    UnitGUID, UnitIsPlayer, SetRaidTarget, GetRaidTargetIndex = nil, nil, nil, nil
     GameTooltip.SetOwner, GameTooltip.GetOwner, GameTooltip.NumLines = setOwner, nil, nil
     C_QuestLog.GetNumQuestLogEntries, C_QuestLog.GetInfo, C_QuestLog.GetQuestObjectives = nil, nil, nil
     for i = 1, 8 do _G["GameTooltipTextLeft" .. i] = nil end

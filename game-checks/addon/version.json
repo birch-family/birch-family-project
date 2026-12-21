@@ -1,10 +1,10 @@
 {
-  "addon": "1.12.0",
+  "addon": "1.13.0",
   "files": [
     {
       "path": "addon/WarlockSixty/WarlockSixty.toc",
       "to": "addon",
-      "sha256": "8fc10182d63dc08ba84220943ddae7e6c35c087fac626f8cdc65c96dfe3ebf38"
+      "sha256": "4754de4e336b2d65978e1a58c818eb0396ec66027f1ef17f3ffb9cf6ead552e2"
     },
     {
       "path": "addon/WarlockSixty/Data.lua",
@@ -24,12 +24,12 @@
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "7402a0de4523e727dccd7642d0454d83a64b0e5e7166a1dcb605afe0f6af5dfe"
+      "sha256": "9c931a5d098d595416dcf266b0107c88274f755e0845c6904baeaa90dce9d32a"
     },
     {
       "path": "addon/WarlockSixty/Hunter.lua",
       "to": "addon",
-      "sha256": "f83a41f9ba6d775d828938380a5746e03b0dc22d5d77459d41a285743b28d613"
+      "sha256": "51d75c7acdf078ff11ea6c69828132a7ff327d668baa1f780518c217fe555652"
     },
     {
       "path": "addon/WarlockSixty/Shopping.lua",
@@ -39,7 +39,7 @@
     {
       "path": "addon/WarlockSixty/Checklist.lua",
       "to": "addon",
-      "sha256": "8b17532cceb0f6a7f39109f82a3c63f56113c4766fc5cbc5c6b84484418ce506"
+      "sha256": "7c62e36eb777521fde95aaab20af950a936ce8699a40ea18e79580ff8f68ec16"
     },
     {
       "path": "addon/WarlockSixty/RaidBuffs.lua",

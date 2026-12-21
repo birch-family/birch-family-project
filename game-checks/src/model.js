@@ -451,6 +451,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     ...(d.hunterBar ? [`Hunter buffs bar: ${d.hunterBar}`] : []),
     ...(d.camp ? [`Camp buffs: ${d.camp}`] : []),
     ...(d.minimap ? [`Minimap quest tooltip: ${d.minimap}`] : []),
+    ...(d.nearby ? [`Nearby quest mobs: ${d.nearby}`] : []),
     `Deck sync script: ${(upload && upload.dv) || '?'}`,
     `Ticks made in game: ${Object.keys((game && game.checks) || {}).length}`,
     `Last upload: ${upload && upload.up ? new Date(upload.up).toISOString() : 'never'}`,

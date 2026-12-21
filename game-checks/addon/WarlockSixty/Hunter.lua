@@ -433,6 +433,98 @@ end
 
 function M.questsChanged() dirty = true end
 
+-- ---------- Nearby quest mobs: a sound and a raid marker ----------
+-- When a mob an open quest wants comes near (its nameplate appears, about 40 yards; or you mouse
+-- over or target it), play a short sound once for it (not in combat, at most every 3 seconds) and
+-- put the next raid marker on it, cycling star, circle, ... skull. Each mob gets one of each.
+-- Learned drops and kill/tame/other objectives count; a "probably drops" guess doesn't.
+-- Both have an on/off in the checklist header (opt().qSoundOff, opt().qMarkOff).
+
+local heard, marked, seenN = {}, {}, 0
+local lastSound, lastMark, markBlocked = 0, 0, false
+local stats = { sounds = 0, marks = 0 }
+
+local function off(key)
+  local o = WarlockSixtyDB and WarlockSixtyDB.opt
+  return type(o) == "table" and o[key] == true
+end
+function M.soundOn() return not off("qSoundOff") end
+function M.markOn() return not off("qMarkOff") end
+function M.set(key, on)
+  if type(WarlockSixtyDB) ~= "table" then return end
+  WarlockSixtyDB.opt = WarlockSixtyDB.opt or {}
+  WarlockSixtyDB.opt[key] = (not on) and true or nil
+end
+
+-- What an open quest wants with this unit (a living mob, not a player), or nil.
+function M.wanted(unit)
+  if not UnitExists or not UnitExists(unit) then return nil end
+  if (UnitIsPlayer and UnitIsPlayer(unit)) or (UnitIsDead and UnitIsDead(unit)) then return nil end
+  local name = UnitName and UnitName(unit)
+  for _, m in ipairs(M.match(name)) do
+    if not m.maybe then return m, name end
+  end
+end
+
+-- Markers are yours alone solo; in a party everyone sees them; in a raid only a leader or assist may set them.
+local function canMark()
+  if markBlocked or not SetRaidTarget then return false end
+  if IsInRaid and IsInRaid() then
+    return (UnitIsGroupLeader and UnitIsGroupLeader("player")) or (UnitIsGroupAssistant and UnitIsGroupAssistant("player")) or false
+  end
+  return true
+end
+
+local function noteNearby(name, what)
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if diag then
+    diag.nearby = ("%d sounds, %d marks%s; last: %s %s"):format(stats.sounds, stats.marks,
+      markBlocked and " (marking blocked by WoW)" or "", what, tostring(name))
+  end
+end
+
+--- A unit came near (a nameplate, the mouseover or the target).
+function M.nearby(unit)
+  if not H.active() then return end
+  local sound, mark = M.soundOn(), M.markOn() and canMark()
+  if not sound and not mark then return end
+  local guid = UnitGUID and UnitGUID(unit)
+  if not guid or (heard[guid] and marked[guid]) then return end
+  local m, name = M.wanted(unit)
+  if not m then return end
+  if seenN > 300 then heard, marked, seenN = {}, {}, 0 end
+  seenN = seenN + 1
+  local now = (GetTime and GetTime()) or 0
+  if sound and not heard[guid] then
+    heard[guid] = true
+    if not (InCombatLockdown and InCombatLockdown()) and now - lastSound >= 3 and PlaySound then
+      lastSound = now
+      pcall(PlaySound, (SOUNDKIT and SOUNDKIT.MAP_PING) or 3175, "Master")
+      stats.sounds = stats.sounds + 1
+      noteNearby(name, "sound for")
+    end
+  end
+  if mark and not marked[guid] then
+    marked[guid] = true
+    local cur = GetRaidTargetIndex and GetRaidTargetIndex(unit)
+    if not cur then
+      lastMark = lastMark % 8 + 1
+      if pcall(SetRaidTarget, unit, lastMark) then
+        stats.marks = stats.marks + 1
+        noteNearby(name, "marker " .. lastMark .. " on")
+      end
+    end
+  end
+end
+
+--- WoW refused SetRaidTarget (some clients don't allow it from an addon): stop trying this session.
+function M.blocked(addon, fn)
+  if addon == "WarlockSixty" and type(fn) == "string" and fn:find("SetRaidTarget", 1, true) then
+    markBlocked = true
+    noteNearby("-", "blocked:")
+  end
+end
+
 if GameTooltip and hooksecurefunc then
   -- pcall: a tooltip the game fills in an unexpected way must never become a Lua error on screen
   hooksecurefunc(GameTooltip, "SetText", function(self) pcall(M.annotate, self) end)
@@ -442,7 +534,17 @@ if CreateFrame then
   local ev = CreateFrame("Frame")
   ev:RegisterEvent("QUEST_LOG_UPDATE")
   ev:RegisterEvent("LOOT_OPENED")
-  ev:SetScript("OnEvent", function(_, e)
-    if e == "LOOT_OPENED" then M.onLoot() else M.questsChanged() end
+  ev:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+  ev:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+  ev:RegisterEvent("PLAYER_TARGET_CHANGED")
+  ev:RegisterEvent("ADDON_ACTION_BLOCKED")
+  ev:RegisterEvent("ADDON_ACTION_FORBIDDEN")
+  ev:SetScript("OnEvent", function(_, e, a1, a2)
+    if e == "LOOT_OPENED" then M.onLoot()
+    elseif e == "NAME_PLATE_UNIT_ADDED" then M.nearby(a1)
+    elseif e == "UPDATE_MOUSEOVER_UNIT" then M.nearby("mouseover")
+    elseif e == "PLAYER_TARGET_CHANGED" then M.nearby("target")
+    elseif e == "ADDON_ACTION_BLOCKED" or e == "ADDON_ACTION_FORBIDDEN" then M.blocked(a1, a2)
+    else M.questsChanged() end
   end)
 end

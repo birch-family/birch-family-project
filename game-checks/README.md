@@ -278,6 +278,18 @@ the Warlock.
   Finished objectives are left out. The quest log is read again only after it changes, and only
   when a minimap tooltip needs it. Diagnostics shows the last minimap tooltip read ("Minimap quest
   tooltip: 2 names (…): 1 quest lines").
+- **Nearby quest mobs** (Hunter only, each with an on/off in the checklist header). Both act
+  when a mob your open quests want comes near: its nameplate appears (about 40 yards; turn on
+  enemy nameplates), or you mouse over or target it. Kill, tame and other objectives count, and so
+  do learned quest drops. A "probably drops" guess doesn't.
+  - **Quest mob sound:** a short ping, once per mob. None in combat, at most one every 3 seconds.
+  - **Mark quest mobs:** puts the next raid marker on each one, cycling star, circle, diamond,
+    triangle, moon, square, cross, skull, then star again (the marker moves off the mob that had
+    it). Solo the markers are yours alone, in a party everyone sees them, and in a raid it marks
+    only if you're leader or assist. If WoW refuses an addon's markers, marking stops for the
+    session, and Diagnostics shows the refusal.
+
+  Diagnostics shows what they did ("Nearby quest mobs: 2 sounds, 4 marks; last: …").
 
 ### The menu (right-click)
 
