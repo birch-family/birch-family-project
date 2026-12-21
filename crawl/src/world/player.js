@@ -35,6 +35,7 @@ import {
 } from './net.js';
 import { renderWorldMap } from './map-ui.js';
 import { createWorldBuilder } from './builder-ui.js';
+import { createOptimisticTracker, PENDING_TIMEOUT_MS } from './optimistic.js';
 
 applyVersionPills();
 
@@ -51,7 +52,9 @@ let readVoiceEnabled = (() => { try { return localStorage.getItem('crawl-world-v
 let lastFeedIdSeen = null;
 let lastChatIdSeen = null;
 let lastTtsIdSeen = null;
+let lastOptimisticMoveAt = 0;
 let activeTtsAudio = null;
+const optimistic = createOptimisticTracker();
 
 function syncAudioBtns() {
   setSound(sfxEnabled);
@@ -92,7 +95,9 @@ function playNewWorldAudio(w) {
       const txt = String(newestFeed.text || '');
       if (/SPLAT!/i.test(txt)) playSfx(/baboon/i.test(txt) ? 'baboon-kill' : 'monster-kill');
       else if (newestFeed.kind === 'combat') playSfx(/misses/i.test(txt) ? 'miss' : 'hit');
-      else if (newestFeed.kind === 'move') playSfx('step');
+      else if (newestFeed.kind === 'move') {
+        if (Date.now() - lastOptimisticMoveAt > 2500) playSfx('step');
+      }
       else if (newestFeed.kind === 'loot' || newestFeed.kind === 'gear' || newestFeed.kind === 'heal') playSfx('loot');
       else if (newestFeed.kind === 'roll') playSfx('dice');
       else if (newestFeed.kind === 'ai') playSfx('announce');
@@ -193,7 +198,7 @@ function logPlayer(ev, data = {}, lvl = 'info') {
   if (lvl === 'bug' || lvl === 'error') flushPlayerLogs();
 }
 
-function send(action) {
+function send(action, { attackName = '' } = {}) {
   const full = { ...action, playerId };
   if (action.type !== 'world/heartbeat') {
     logPlayer('intent', { action: action.type });
@@ -222,9 +227,41 @@ function send(action) {
       playNewWorldAudio(world);
       render();
     }
-    return;
+    return Promise.resolve(res);
   }
-  client?.sendAction(full).catch(() => {});
+
+  if (action.type === 'world/heartbeat') {
+    return client?.sendAction(full).catch(() => {}) || Promise.resolve();
+  }
+
+  // Immediate optimistic UI update (for deterministic actions) + live in-flight busy feedback!
+  const { reqId, displayWorld } = optimistic.submit(full, { catalog, now: Date.now(), attackName });
+  if (displayWorld) world = displayWorld;
+  if (action.type === 'world/move') {
+    lastOptimisticMoveAt = Date.now();
+    if (sfxEnabled) playSfx('step');
+  } else if (action.type === 'world/equip' && sfxEnabled) {
+    playSfx('loot');
+  } else if (action.type === 'world/roll-resolve' && sfxEnabled) {
+    playSfx('dice');
+  }
+  render();
+
+  setTimeout(() => {
+    const sw = optimistic.sweep({ catalog, now: Date.now() });
+    if (sw.changed) {
+      if (sw.displayWorld) world = sw.displayWorld;
+      render();
+    }
+  }, PENDING_TIMEOUT_MS + 120);
+
+  if (!client) return Promise.resolve();
+  return client.sendAction(full).catch(() => {
+    const reverted = optimistic.fail(reqId, { catalog, now: Date.now() });
+    if (reverted) world = reverted;
+    flashToast('Connection hiccup — please try that again.');
+    render();
+  });
 }
 
 function updateClockOnly() {
@@ -275,7 +312,6 @@ function applyCatalog(cat) {
 function applySnapshot(snap) {
   if (!snap?.world) return;
   localSandboxMode = false;
-  world = snap.world;
   if (snap.assetBase) assetBase = snap.assetBase;
   if (snap.sceneImages && typeof snap.sceneImages === 'object') sceneImages = snap.sceneImages;
   const newest = snap.latestVersion || snap.hostVersion || '';
@@ -292,7 +328,8 @@ function applySnapshot(snap) {
       },
     });
   }
-  playNewWorldAudio(world);
+  world = optimistic.reconcile(snap.world, { catalog, now: Date.now() }) || snap.world;
+  playNewWorldAudio(snap.world);
   render();
 }
 
@@ -422,6 +459,7 @@ function renderDungeonTab(me, sheet) {
   let rollBanner = null;
   if (me.pendingRoll) {
     const pr = me.pendingRoll;
+    const rollingNow = optimistic.isPending('world/roll-resolve');
     const faceInput = h('input', {
       type: 'number',
       min: '1',
@@ -436,13 +474,13 @@ function renderDungeonTab(me, sheet) {
         ' ',
         h('span', { class: 'pill small' }, `${pr.expr} vs DC ${pr.difficulty}`)),
       h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center' } },
-        btn(`🎲 Roll ${pr.expr}`, () => send({ type: 'world/roll-resolve' }), { class: 'primary' }),
+        btn(rollingNow ? '🎲 Rolling…' : `🎲 Roll ${pr.expr}`, () => send({ type: 'world/roll-resolve' }), { class: 'primary', disabled: rollingNow }),
         h('span', { class: 'muted small' }, 'or physical d20:'),
         faceInput,
         btn('Submit Die', () => {
           const v = Number(faceInput.value);
           if (Number.isInteger(v) && v >= 1 && v <= 20) send({ type: 'world/roll-resolve', faces: [v] });
-        }, { class: 'ghost small' })));
+        }, { class: 'ghost small', disabled: rollingNow })));
   }
 
   const mapCard = h('section', { class: 'card' },
@@ -458,12 +496,27 @@ function renderDungeonTab(me, sheet) {
       },
     }));
 
-  const atkSelect = sheet.attacks.length > 1
-    ? h('select', {
-        'aria-label': 'Choose attack weapon',
-        onchange: (e) => { selectedAttackIdx = Number(e.target.value) || 0; },
-        style: { minHeight: '34px', padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
-      }, sheet.attacks.map((a, idx) => h('option', { value: String(idx), selected: selectedAttackIdx === idx }, `${a.name} (${a.toHit}, ${a.damage}${a.mana ? `, ${a.mana} Mana` : ''})`)))
+  if (selectedAttackIdx < 0 || selectedAttackIdx >= sheet.attacks.length) {
+    selectedAttackIdx = 0;
+  }
+  const activeAtk = sheet.attacks[selectedAttackIdx] || { name: 'Unarmed Strike', toHit: '1d20+2', damage: '1d4+2' };
+
+  const atkPicker = sheet.attacks.length > 1
+    ? (sheet.attacks.length <= 4
+        ? h('div', { class: 'world-weapon-bar', role: 'group', 'aria-label': 'Choose attack weapon' },
+            h('span', { class: 'small muted' }, 'Weapon:'),
+            sheet.attacks.map((a, idx) => btn(
+              `${a.name} (${a.toHit} · ${a.damage}${a.mana ? ` · ${a.mana}M` : ''})`,
+              () => { selectedAttackIdx = idx; render(); },
+              { class: `world-wep-pill${selectedAttackIdx === idx ? ' on' : ''}`, 'aria-pressed': String(selectedAttackIdx === idx) },
+            )))
+        : h('div', { class: 'row', style: { alignItems: 'center', gap: '8px' } },
+            h('span', { class: 'small muted' }, 'Weapon:'),
+            h('select', {
+              'aria-label': 'Choose attack weapon',
+              onchange: (e) => { selectedAttackIdx = Number(e.target.value) || 0; render(); },
+              style: { minHeight: '34px', padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
+            }, sheet.attacks.map((a, idx) => h('option', { value: String(idx), selected: selectedAttackIdx === idx }, `${a.name} (${a.toHit}, ${a.damage}${a.mana ? `, ${a.mana} Mana` : ''})`)))))
     : null;
 
   const promptInput = h('input', {
@@ -553,37 +606,55 @@ function renderDungeonTab(me, sheet) {
       })),
 
     rtMobs.length
-      ? h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
-          h('div', { class: 'row wrap', style: { alignItems: 'center', justifyContent: 'space-between', gap: '8px' } },
-            h('span', { class: 'pill ok small' }, `⚡ ${sheet.actions}/2 actions left this round${sheet.guarded ? ' · 🛡️ Guarded (+4 Evade)' : ''}`),
-            h('div', { class: 'row', style: { gap: '6px' } },
-              btn('🛡️ Guard (+4 Evade, 1 act)', () => send({ type: 'world/guard' }), { class: 'ghost small', disabled: sheet.actions < 1 }),
-              btn('⏭️ End Round', () => send({ type: 'world/end-round' }), { class: 'ghost small' }))),
-          atkSelect ? h('div', { class: 'row', style: { alignItems: 'center', gap: '8px' } }, h('span', { class: 'small muted' }, 'Weapon:'), atkSelect) : null,
-          rtMobs.map((mob) => h('div', { class: 'world-mob-row' },
-            h('div', { style: { flex: '1 1 160px' } },
-              h('b', null, `👹 ${mob.name}`),
-              ' ',
-              h('span', { class: 'muted small' }, `Evade ${mob.evade}`),
-              h('div', { style: { marginTop: '4px' } }, healthBar({ hp: mob.hp, max: mob.maxHp, label: `${mob.name} health` }))),
-            btn(`⚔️ Attack (${sheet.attacks[selectedAttackIdx]?.name || 'Strike'}) · 1 act`, () => send({ type: 'world/attack', mobId: mob.id, attackIndex: selectedAttackIdx }), { class: 'primary small', disabled: sheet.actions < 1 }))))
+      ? (() => {
+          const combatBusy = optimistic.isPending('world/attack') || optimistic.isPending('world/guard') || optimistic.isPending('world/end-round');
+          return h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
+            h('div', { class: 'row wrap', style: { alignItems: 'center', justifyContent: 'space-between', gap: '8px' } },
+              h('span', { class: 'pill ok small' }, `⚡ ${sheet.actions}/2 actions left this round${sheet.guarded ? ' · 🛡️ Guarded (+4 Evade)' : ''}`),
+              h('div', { class: 'row', style: { gap: '6px' } },
+                btn(optimistic.isPending('world/guard') ? '🛡️ Guarding…' : '🛡️ Guard (+4 Evade, 1 act)', () => send({ type: 'world/guard' }), { class: 'ghost small', disabled: sheet.actions < 1 || combatBusy }),
+                btn(optimistic.isPending('world/end-round') ? '⏭️ Ending…' : '⏭️ End Round', () => send({ type: 'world/end-round' }), { class: 'ghost small', disabled: combatBusy }))),
+            atkPicker,
+            rtMobs.map((mob) => {
+              const attackingThis = optimistic.isPending('world/attack', mob.id);
+              return h('div', { class: 'world-mob-row' },
+                h('div', { style: { flex: '1 1 160px' } },
+                  h('b', null, `👹 ${mob.name}`),
+                  ' ',
+                  h('span', { class: 'muted small' }, `Evade ${mob.evade}`),
+                  h('div', { style: { marginTop: '4px' } }, healthBar({ hp: mob.hp, max: mob.maxHp, label: `${mob.name} health` }))),
+                btn(
+                  attackingThis ? `⚔️ Swinging ${activeAtk.name}…` : `⚔️ Attack (${activeAtk.name}) · 1 act`,
+                  () => send({ type: 'world/attack', mobId: mob.id, attackIndex: selectedAttackIdx }, { attackName: activeAtk.name }),
+                  { class: 'primary small', disabled: sheet.actions < 1 || combatBusy },
+                ));
+            }));
+        })()
       : null,
 
     (room?.pois || []).length
       ? h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
           room.pois.map((poi) => {
             const done = (me.searchedPois || []).includes(poi.id);
+            const searchingThis = optimistic.isPending('world/search', poi.id);
             return h('div', { class: 'world-poi-row' },
               h('span', { class: 'small' }, `${poi.icon} `, h('b', null, poi.label)),
-              btn(done ? '✓ Checked' : (poi.check ? '🔍 Inspect / Roll' : '🔍 Inspect'), () => send({ type: 'world/search', poiId: poi.id }), { class: 'ghost small', disabled: done }));
+              btn(
+                done ? '✓ Checked' : (searchingThis ? '🔍 Inspecting…' : (poi.check ? '🔍 Inspect / Roll' : '🔍 Inspect')),
+                () => send({ type: 'world/search', poiId: poi.id }),
+                { class: 'ghost small', disabled: done || searchingThis },
+              ));
           }))
       : null,
 
     room?.saferoom && (me.loot || []).length
       ? h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
-          me.loot.map((box) => h('div', { class: 'world-poi-row' },
-            h('span', { class: 'small' }, `🎁 ${box.label}`),
-            btn('Open Box', () => send({ type: 'world/open-loot', boxId: box.id }), { class: 'primary small' }))))
+          me.loot.map((box) => {
+            const openingThis = optimistic.isPending('world/open-loot', box.id);
+            return h('div', { class: 'world-poi-row' },
+              h('span', { class: 'small' }, `🎁 ${box.label}`),
+              btn(openingThis ? '🎁 Opening…' : 'Open Box', () => send({ type: 'world/open-loot', boxId: box.id }), { class: 'primary small', disabled: openingThis }));
+          }))
       : null,
 
     h('form', {
@@ -599,7 +670,7 @@ function renderDungeonTab(me, sheet) {
     },
       promptInput,
       micBtn,
-      h('button', { type: 'submit', class: 'primary' }, 'Send')),
+      h('button', { type: 'submit', class: 'primary', disabled: optimistic.isPending('world/prompt') }, optimistic.isPending('world/prompt') ? 'Sending…' : 'Send')),
 
     h('h3', { class: 'world-section-title', style: { marginTop: '14px', fontSize: '0.95rem' } }, '📜 Your Dungeon Feed'),
     h('div', { class: 'world-feed' },
@@ -617,7 +688,15 @@ function renderDungeonTab(me, sheet) {
           : null)
     : null;
 
+  const activePending = optimistic.list();
+  const syncBar = activePending.length
+    ? h('div', { class: 'world-sync-bar', role: 'status', 'aria-live': 'polite' },
+        h('span', { class: 'world-sync-dot', 'aria-hidden': 'true' }),
+        activePending.at(-1).label)
+    : null;
+
   return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+    syncBar,
     hudBanner,
     ...inviteBanners,
     rollBanner,

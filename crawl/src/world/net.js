@@ -265,6 +265,7 @@ export async function startWorldHostTransport({
   let lastSnapshot = null;
   let lastCatalog = null;
   let publishTimer = null;
+  let lastPublishAt = 0;
   let stopUp = null;
   let stopped = false;
   let manuallyClosed = false;
@@ -365,7 +366,16 @@ export async function startWorldHostTransport({
       lastSnapshot = snapshot;
       if (manuallyClosed) return;
       clearTimeout(publishTimer);
-      publishTimer = setTimeout(() => { flushPublish().catch(() => {}); }, 160);
+      const elapsed = Date.now() - lastPublishAt;
+      if (elapsed >= 90) {
+        lastPublishAt = Date.now();
+        flushPublish().catch(() => {});
+      } else {
+        publishTimer = setTimeout(() => {
+          lastPublishAt = Date.now();
+          flushPublish().catch(() => {});
+        }, 45);
+      }
     },
     async renewNow() { return writeRoomMeta(); },
     async closeWorld() {
