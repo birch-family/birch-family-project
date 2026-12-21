@@ -217,3 +217,232 @@ function P.shop(item)
   end
   if ns.shopping then ns.shopping.make(list) end
 end
+
+-- ---------- Minimap: which tracked dots count for a quest ----------
+-- WoW draws the tracking dots itself (Track Beasts and the like), and an addon can't mark one dot or
+-- read where an untargeted mob is. What it can do: when you hover dots, the game's tooltip lists
+-- their names, and under each name that an open quest wants, this adds a line with an icon:
+--   sword: kill it ("Kobold Vermin slain: 3/10");
+--   bag: it drops (or is) a quest item: learned the first time you loot one from it, or a node
+--     with the item's own name (herbs, ore); a shared word ("Plainstrider Beak") says "probably";
+--   paw: "Tame a ..." (the Hunter pet quests);
+--   quest mark: any other objective that names it.
+-- Hunter only. The quest log is read again only after it changes, and only when a tooltip needs it.
+
+local M = {}
+H.map = M
+
+local ICON = {
+  kill = "Interface\\Icons\\INV_Sword_04",
+  loot = "Interface\\Icons\\INV_Misc_Bag_08",
+  tame = "Interface\\Icons\\Ability_Hunter_BeastTaming",
+  other = "Interface\\GossipFrame\\AvailableQuestIcon",
+}
+local VERB = { kill = "Kill", loot = "Collect", tame = "Tame", other = "Quest" }
+local STOP = { young = true, elder = true, greater = true, lesser = true, large = true, small = true, mottled = true,
+  dire = true, giant = true, wild = true, rabid = true, ornery = true, adult = true, plains = true, mountain = true,
+  forest = true, savage = true, venomous = true, raging = true, corrupted = true }
+
+local objectives, dirty = {}, true
+
+--- "Kobold Vermin slain: 3/10" -> "Kobold Vermin", 3, 10; "Tame a Large Crag Boar" -> the text.
+function M.parse(text)
+  local name, have, need = text:match("^(.-):%s*(%d+)%s*/%s*(%d+)%s*$")
+  name = (name or text):gsub("%s+slain$", "")
+  return name, tonumber(have), tonumber(need)
+end
+
+local function kindOf(t, text)
+  if t == "monster" then return "kill" end
+  if t == "item" then return "loot" end
+  if text:lower():find("^tame ") or text:lower():find(" tamed") then return "tame" end
+  return "other"
+end
+
+local function addObjective(out, title, text, t, finished, have, need)
+  if type(text) ~= "string" or text == "" or finished then return end
+  local name, h, n = M.parse(text)
+  out[#out + 1] = { quest = title, text = text, name = name, lower = name:lower(), kind = kindOf(t, text),
+    have = have or h, need = need or n }
+end
+
+--- Every unfinished objective in the quest log: { quest, text, name, lower, kind, have, need }.
+function M.read()
+  local out = {}
+  if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo and C_QuestLog.GetQuestObjectives then
+    local okN, n = pcall(C_QuestLog.GetNumQuestLogEntries)
+    for i = 1, (okN and tonumber(n)) or 0 do
+      local ok, info = pcall(C_QuestLog.GetInfo, i)
+      if ok and type(info) == "table" and not info.isHeader and info.questID then
+        local okO, objs = pcall(C_QuestLog.GetQuestObjectives, info.questID)
+        for _, o in ipairs((okO and objs) or {}) do
+          addObjective(out, info.title, o.text, o.type, o.finished, o.numFulfilled, o.numRequired)
+        end
+      end
+    end
+  elseif GetNumQuestLogEntries and GetQuestLogTitle and GetNumQuestLeaderBoards and GetQuestLogLeaderBoard then
+    local okN, n = pcall(GetNumQuestLogEntries)
+    for i = 1, (okN and tonumber(n)) or 0 do
+      local ok, title, _, _, isHeader = pcall(GetQuestLogTitle, i)
+      if ok and not isHeader and title then
+        local okB, nb = pcall(GetNumQuestLeaderBoards, i)
+        for j = 1, (okB and tonumber(nb)) or 0 do
+          local okL, text, t, finished = pcall(GetQuestLogLeaderBoard, j, i)
+          if okL then addObjective(out, title, text, t, finished) end
+        end
+      end
+    end
+  end
+  return out
+end
+
+local function current()
+  if dirty then objectives, dirty = M.read(), false end
+  return objectives
+end
+
+-- Learned drops (all characters): quest item name (lower case) -> { mob name = true }.
+local function drops()
+  if type(WarlockSixtyDB) ~= "table" then return {} end
+  if type(WarlockSixtyDB.questDrops) ~= "table" then WarlockSixtyDB.questDrops = {} end
+  return WarlockSixtyDB.questDrops
+end
+
+local function words(s)
+  local w = {}
+  for word in s:lower():gmatch("[%a']+") do
+    if #word >= 4 and not STOP[word] then w[word] = true end
+  end
+  return w
+end
+
+--- What an open quest wants with a unit of this name: a list of { kind, o (the objective), maybe }.
+function M.match(unitName)
+  local out = {}
+  if type(unitName) ~= "string" or unitName == "" then return out end
+  local lower = unitName:lower()
+  local learned = drops()
+  local mine
+  for _, o in ipairs(current()) do
+    if o.kind == "kill" then
+      if o.lower == lower then out[#out + 1] = { kind = "kill", o = o } end
+    elseif o.kind == "loot" then
+      local from = learned[o.lower]
+      if o.lower == lower or (type(from) == "table" and from[unitName]) then
+        out[#out + 1] = { kind = "loot", o = o }
+      else
+        mine = mine or words(unitName)
+        for w in pairs(words(o.name)) do
+          if mine[w] or mine[(w:gsub("s$", ""))] then out[#out + 1] = { kind = "loot", o = o, maybe = true }; break end
+        end
+      end
+    elseif o.text:lower():find(lower, 1, true) then
+      out[#out + 1] = { kind = o.kind, o = o }
+    end
+  end
+  return out
+end
+
+--- The tooltip line for one match.
+function M.line(unitName, m, named)
+  local o = m.o
+  local count = o.need and (" %d/%d"):format(o.have or 0, o.need) or ""
+  local what = (m.kind == "kill" or m.kind == "tame") and unitName or o.name
+  if m.kind == "other" then what = o.text end
+  return ("|T%s:14:14|t |cffffd100%s|r %s%s%s%s |cffaaaaaa· %s|r"):format(ICON[m.kind], VERB[m.kind], what,
+    m.kind == "other" and "" or count, m.maybe and " |cffaaaaaa(probably drops)|r" or "",
+    (named and m.kind == "loot") and (" |cffaaaaaafrom " .. unitName .. "|r") or "", tostring(o.quest or "quest"))
+end
+
+-- The names a minimap tooltip lists (one per line; the game may add icons or colours to them).
+local function names(tip)
+  local out = {}
+  local n = (tip.NumLines and tonumber(tip:NumLines())) or 0
+  local base = tip.GetName and tip:GetName() or "GameTooltip"
+  for i = 1, n do
+    local fs = _G[base .. "TextLeft" .. i]
+    local t = fs and fs.GetText and fs:GetText()
+    if type(t) == "string" then
+      for part in t:gmatch("[^\n]+") do
+        part = part:gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        part = part:gsub("^%s+", ""):gsub("%s+$", "")
+        if part ~= "" then out[#out + 1] = part end
+      end
+    end
+  end
+  return out
+end
+
+local lastSeen
+local function note(seen)
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if diag and seen ~= lastSeen then
+    lastSeen = seen
+    diag.minimap = seen
+  end
+end
+
+--- Adds the quest lines to a minimap tooltip. Returns how many it added.
+function M.annotate(tip)
+  if not tip or not tip.GetOwner then return 0 end
+  local owner = tip:GetOwner()
+  if owner ~= Minimap then
+    local oname = owner and owner.GetName and owner:GetName()
+    if not (type(oname) == "string" and oname:find("^Minimap")) then return 0 end
+  end
+  if not H.active() then return 0 end
+  -- once per text the game sets: SetText can show the tooltip (OnShow) before its hook runs
+  local base = tip.GetName and tip:GetName() or "GameTooltip"
+  local first = _G[base .. "TextLeft1"]
+  first = first and first.GetText and first:GetText()
+  local n = (tip.NumLines and tonumber(tip:NumLines())) or 0
+  if tip.jbMapFirst == first and tip.jbMapLines == n then return 0 end
+  local list = names(tip)
+  if #list == 0 then return 0 end
+  local lines = {}
+  for _, unitName in ipairs(list) do
+    for _, m in ipairs(M.match(unitName)) do lines[#lines + 1] = M.line(unitName, m, #list > 1) end
+  end
+  note(("%d names (%s): %d quest lines"):format(#list, table.concat(list, ", "):sub(1, 120), #lines))
+  for _, l in ipairs(lines) do tip:AddLine(l, 1, 1, 1) end
+  tip.jbMapFirst, tip.jbMapLines = first, n + #lines
+  if #lines > 0 and tip.Show then tip:Show() end
+  return #lines
+end
+
+--- A quest item was looted: remember which mob it came from (the dead target you're looting).
+function M.onLoot()
+  if not H.active() or not GetNumLootItems or not GetLootSlotInfo then return end
+  local want = {}
+  for _, o in ipairs(current()) do
+    if o.kind == "loot" then want[o.lower] = true end
+  end
+  if not next(want) then return end
+  local mob = UnitName and UnitIsDead and UnitExists and UnitExists("target") and UnitIsDead("target") and UnitName("target")
+  if type(mob) ~= "string" or mob == "" then return end
+  local okN, n = pcall(GetNumLootItems)
+  for slot = 1, (okN and tonumber(n)) or 0 do
+    local ok, _, item = pcall(GetLootSlotInfo, slot)
+    if ok and type(item) == "string" and want[item:lower()] then
+      local d = drops()
+      d[item:lower()] = d[item:lower()] or {}
+      d[item:lower()][mob] = true
+    end
+  end
+end
+
+function M.questsChanged() dirty = true end
+
+if GameTooltip and hooksecurefunc then
+  -- pcall: a tooltip the game fills in an unexpected way must never become a Lua error on screen
+  hooksecurefunc(GameTooltip, "SetText", function(self) pcall(M.annotate, self) end)
+  if GameTooltip.HookScript then GameTooltip:HookScript("OnShow", function(self) pcall(M.annotate, self) end) end
+end
+if CreateFrame then
+  local ev = CreateFrame("Frame")
+  ev:RegisterEvent("QUEST_LOG_UPDATE")
+  ev:RegisterEvent("LOOT_OPENED")
+  ev:SetScript("OnEvent", function(_, e)
+    if e == "LOOT_OPENED" then M.onLoot() else M.questsChanged() end
+  end)
+end

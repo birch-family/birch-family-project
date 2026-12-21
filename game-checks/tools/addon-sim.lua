@@ -1528,6 +1528,42 @@ local tipText = table.concat(GameTooltip.lines, "\n")
 check(tipText:find("Arcane Brilliance", 1, true) and tipText:find("Divine Spirit (missing)", 1, true) and tipText:find("Blessing of Wisdom (missing)", 1, true),
   "hovering the raid buffs box expands present variant names and missing buffs")
 
+-- camp buffs stand in for the class buff they don't stack with; the others are listed under the six
+-- with a gold star and what they do (read from the buff's own tooltip)
+do
+  local before = auras
+  W.SetUnitAura = function(self, unit, i)
+    local au = unit == "player" and auras[i]
+    local lines = { au and au.name or "" }
+    for _, t in ipairs((au and au.tip) or {}) do lines[#lines + 1] = t end
+    self.nlines = #lines
+    for k, t in ipairs(lines) do widget(self.name .. "TextLeft" .. k).text = t end
+  end
+  W.NumLines = function(self) return self.nlines or 0 end
+  auras = {}
+  for i, au in ipairs(before) do auras[i] = au end
+  auras[#auras + 1] = { name = "Camp Benefits", spellId = 1229741, dur = 3600, exp = T + 3000, tip = { "Spirit increased by 32.", "50 minutes remaining" } }
+  auras[#auras + 1] = { name = "Sharpening Wheel", dur = 3600, exp = T + 2400, tip = { "Strength increased by 34." } }
+  auras[#auras + 1] = { name = "First Aid Kit", dur = 3600, exp = T + 2400, tip = { "Stamina increased by 56." } }
+  auras[#auras + 1] = { name = "Welcoming Campfire", spellId = 1229739, dur = 60, exp = T + 30, tip = { "Stay seated to gain Camp Benefits." } }
+  fire("UNIT_AURA", "player"); settle()
+  check(rbUi.raidBtn.value.text == "5/6", "a camp Spirit buff counts for the missing Divine Spirit")
+  rbUi.raidBtn.scripts.OnEnter(rbUi.raidBtn)
+  local campTip = table.concat(GameTooltip.lines, "\n")
+  check(campTip:find("  + Camp Benefits (camp) (50m)", 1, true) and campTip:find("Blessing of Wisdom (missing)", 1, true)
+    and campTip:find("UI-RaidTargetingIcon_1:14:14|t Sharpening Wheel (camp) (40m)", 1, true)
+    and campTip:find("      Strength increased by 34.", 1, true)
+    and not campTip:find("First Aid Kit", 1, true) and not campTip:find("Welcoming", 1, true),
+    "camp buffs: the overlapping one fills its raid buff's line, Fortitude's camp twin stays quiet, and the rest get a gold star and what they do")
+  check(WarlockSixtyDB.diag.camp and WarlockSixtyDB.diag.camp:find("Camp Benefits [1229741] covers spirit: Spirit increased by 32.", 1, true)
+    and WarlockSixtyDB.diag.camp:find("Sharpening Wheel [0] extra", 1, true),
+    "what the camp buffs were and what they covered goes to the diagnostics")
+  auras = before
+  W.SetUnitAura, W.NumLines = nil, nil
+  fire("UNIT_AURA", "player"); settle()
+  check(rbUi.raidBtn.value.text == "4/6", "without the camp buffs it's back to 4/6")
+end
+
 -- clicking raid X/6 box posts missing buffs: /p in a party, /p + /ra in a raid, debounced
 sentChat = {}
 inGroupFlag = true
@@ -2102,6 +2138,67 @@ do
   hprofs[2] = { "Enchanting", 136244, 300, 300 }
   fire("SKILL_LINES_CHANGED"); settle(); hns.checklist.refresh()
   check(ench.cb.checked and ench.detail.text:find("Done: 300", 1, true), "a profession ticks itself at 300")
+
+  -- the minimap: hovering tracked dots adds what an open quest wants with each of them
+  do
+    local quests = {
+      { questID = 801, title = "Plainstrider Menace", objs = {
+        { text = "Ornery Plainstrider slain: 3/10", type = "monster", finished = false, numFulfilled = 3, numRequired = 10 },
+        { text = "Plainstrider Beak: 2/8", type = "item", finished = false, numFulfilled = 2, numRequired = 8 } } },
+      { questID = 802, title = "Taming the Beast", objs = { { text = "Tame an Adult Plainstrider", type = "event", finished = false } } },
+      { questID = 803, title = "The Ravage", objs = {
+        { text = "Bristleback Quilboar slain: 10/10", type = "monster", finished = true, numFulfilled = 10, numRequired = 10 },
+        { text = "Kodo Horn: 0/5", type = "item", finished = false, numFulfilled = 0, numRequired = 5 } } },
+    }
+    C_QuestLog.GetNumQuestLogEntries = function() return #quests end
+    C_QuestLog.GetInfo = function(i) local q = quests[i]; return q and { questID = q.questID, title = q.title, isHeader = false } end
+    C_QuestLog.GetQuestObjectives = function(id) for _, q in ipairs(quests) do if q.questID == id then return q.objs end end end
+    for i = 1, 8 do _G["GameTooltipTextLeft" .. i] = { GetText = function() return GameTooltip.lines[i] end } end
+    local setOwner = GameTooltip.SetOwner
+    GameTooltip.SetOwner = function(self, owner) self.owner = owner; self.lines = {} end
+    GameTooltip.GetOwner = function(self) return self.owner end
+    GameTooltip.NumLines = function(self) return #self.lines end
+    fire("QUEST_LOG_UPDATE")
+    local function hover(text)
+      GameTooltip:SetOwner(Minimap, "ANCHOR_CURSOR")
+      GameTooltip:SetText(text)
+      return table.concat(GameTooltip.lines, "\n")
+    end
+    local tip = hover("Ornery Plainstrider")
+    check(tip:find("INV_Sword_04:14:14|t |cffffd100Kill|r Ornery Plainstrider 3/10 |cffaaaaaa· Plainstrider Menace|r", 1, true)
+      and tip:find("INV_Misc_Bag_08:14:14|t |cffffd100Collect|r Plainstrider Beak 2/8 |cffaaaaaa(probably drops)|r", 1, true)
+      and #GameTooltip.lines == 3,
+      "a tracked kill target gets a sword line, and the quest item its name suggests a bag line marked probably")
+    tip = hover("|cffffffffAdult Plainstrider|r\nBristleback Quilboar\nBarrens Kodo")
+    check(tip:find("Ability_Hunter_BeastTaming:14:14|t |cffffd100Tame|r Adult Plainstrider", 1, true)
+      and not tip:find("Kill|r Bristleback", 1, true)
+      and tip:find("Collect|r Kodo Horn 0/5 |cffaaaaaa(probably drops)|r |cffaaaaaafrom Barrens Kodo|r |cffaaaaaa· The Ravage|r", 1, true),
+      "several dots at once: a paw for the taming quest, nothing for a finished objective, and which dot each line is about")
+    check(hns.hunter.map.annotate(GameTooltip) == 0 and #GameTooltip.lines == 4, "the same tooltip is never added to twice")
+    -- looting a Plainstrider Beak from a dead Ornery Plainstrider teaches the bag line for sure
+    local un, ud, ue = UnitName, UnitIsDead, UnitExists
+    UnitName = function(u) if u == "target" then return "Ornery Plainstrider" end return un(u) end
+    UnitIsDead = function(u) return u == "target" end
+    UnitExists = function(u) return u == "target" or ue(u) end
+    GetNumLootItems = function() return 1 end
+    GetLootSlotInfo = function() return "Interface\\Icons\\INV_Misc_Bone_01", "Plainstrider Beak", 1 end
+    fire("LOOT_OPENED")
+    UnitName, UnitIsDead, UnitExists, GetNumLootItems, GetLootSlotInfo = un, ud, ue, nil, nil
+    tip = hover("Ornery Plainstrider")
+    check(WarlockSixtyDB.questDrops["plainstrider beak"]["Ornery Plainstrider"]
+      and tip:find("Collect|r Plainstrider Beak 2/8 |cffaaaaaa· Plainstrider Menace|r", 1, true),
+      "after looting one, the drop is learned and the line no longer says probably")
+    tip = hover("Kolkar Drudge")
+    check(#GameTooltip.lines == 1, "a dot no quest wants gets nothing")
+    GameTooltip:SetOwner(UIParent)
+    GameTooltip:SetText("Ornery Plainstrider")
+    check(#GameTooltip.lines == 1, "only the minimap's tooltip is added to")
+    check(WarlockSixtyDB.diag.minimap and WarlockSixtyDB.diag.minimap:find("^1 names %(Kolkar Drudge%): 0 quest lines"),
+      "the last minimap tooltip read goes to the diagnostics")
+    GameTooltip.SetOwner, GameTooltip.GetOwner, GameTooltip.NumLines = setOwner, nil, nil
+    C_QuestLog.GetNumQuestLogEntries, C_QuestLog.GetInfo, C_QuestLog.GetQuestObjectives = nil, nil, nil
+    for i = 1, 8 do _G["GameTooltipTextLeft" .. i] = nil end
+  end
 
   -- the buffs bar shows Hunter boxes
   local hrb = hns.raidBuffs.ui()
