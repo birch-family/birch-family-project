@@ -24,6 +24,7 @@ export const HOST_SESSION_KEY = 'crawl-world-host-session-v1';
 export const PLAYER_SECRET_KEY = 'crawl-world-player-secret-v1';
 export const PLAYER_ID_KEY = 'crawl-world-player-id-v1';
 export const DEMO_SNAPSHOT_KEY = 'crawl-world-demo-snapshot-v1';
+export const DEMO_CATALOG_KEY = 'crawl-world-demo-catalog-v1';
 
 export const ROOM_TTL_MS = 5.5 * 3600 * 1000; // 5.5h (< 6h Firebase rule limit)
 export const RENEW_INTERVAL_MS = 45 * 60 * 1000; // auto-renew every 45 min (0 download bytes via print=silent)
@@ -190,13 +191,15 @@ export async function startWorldHostTransport({
       expires: Date.now() + 24 * 3600 * 1000,
     };
     let latestSnapshot = null;
+    let latestCatalog = null;
     let closed = false;
     if (bc) {
       bc.onmessage = (e) => {
         const msg = e.data;
         if (!msg || typeof msg !== 'object' || closed) return;
-        if (msg.kind === 'world/hello' && latestSnapshot) {
-          bc.postMessage({ kind: 'world/snapshot', snapshot: latestSnapshot });
+        if (msg.kind === 'world/hello') {
+          if (latestCatalog) bc.postMessage({ kind: 'world/catalog', catalog: latestCatalog });
+          if (latestSnapshot) bc.postMessage({ kind: 'world/snapshot', snapshot: latestSnapshot });
         } else if (msg.kind === 'world/action' && msg.action) {
           onAction?.(msg.action);
         } else if (msg.kind === 'world/logs' && Array.isArray(msg.entries)) {
@@ -208,6 +211,16 @@ export async function startWorldHostTransport({
     report('online');
     return {
       session,
+      async publishCatalog(catPayload) {
+        if (closed) return;
+        latestCatalog = catPayload;
+        try { lsSet(DEMO_CATALOG_KEY, JSON.stringify(catPayload)); } catch { /* */ }
+        bc?.postMessage({ kind: 'world/catalog', catalog: catPayload });
+      },
+      async publishTts(clip) {
+        if (closed || !clip) return;
+        bc?.postMessage({ kind: 'world/tts', clip });
+      },
       async publish(snapshot) {
         if (closed) return;
         latestSnapshot = snapshot;
@@ -219,6 +232,7 @@ export async function startWorldHostTransport({
       async reopenWorld() {
         closed = false;
         report('online');
+        if (latestCatalog) bc?.postMessage({ kind: 'world/catalog', catalog: latestCatalog });
         if (latestSnapshot) bc?.postMessage({ kind: 'world/snapshot', snapshot: latestSnapshot });
       },
       async keepLog() { /* demo mode uses local download */ },
@@ -249,6 +263,7 @@ export async function startWorldHostTransport({
   const inviteUrl = `${location.origin}${location.pathname.replace(/world-host\.html$/, 'world.html')}#w=${encodeURIComponent(sess.secret)}`;
   let currentExpires = Date.now() + ROOM_TTL_MS;
   let lastSnapshot = null;
+  let lastCatalog = null;
   let publishTimer = null;
   let stopUp = null;
   let stopped = false;
@@ -320,6 +335,12 @@ export async function startWorldHostTransport({
   document.addEventListener('visibilitychange', onVisible);
   window.addEventListener('online', renewIfNeeded);
 
+  async function flushCatalog() {
+    if (!lastCatalog || stopped || manuallyClosed) return;
+    const sealed = await sealMessage(keys.msgKey, { ...lastCatalog, playersKey: playersKey || lastCatalog.playersKey || '' });
+    await relay.put(`rooms/${keys.room}/pub/ev/catalog`, { c: sealed });
+  }
+
   async function flushPublish() {
     if (!lastSnapshot || stopped || manuallyClosed) return;
     const payload = { ...lastSnapshot, playersKey: playersKey || lastSnapshot.playersKey || '' };
@@ -329,6 +350,17 @@ export async function startWorldHostTransport({
 
   return {
     session: { ...sess, mode: 'cloud', inviteUrl, expires: currentExpires },
+    async publishCatalog(catPayload) {
+      lastCatalog = catPayload;
+      if (manuallyClosed) return;
+      await flushCatalog().catch(() => {});
+    },
+    async publishTts(clip) {
+      if (stopped || manuallyClosed || !clip) return;
+      const sealed = await sealMessage(keys.msgKey, clip);
+      if (sealed.length >= 195000) return; // keep safely below Firebase 200 KB pub/ev/$id rule
+      await relay.put(`rooms/${keys.room}/pub/ev/tts`, { c: sealed }).catch(() => {});
+    },
     async publish(snapshot) {
       lastSnapshot = snapshot;
       if (manuallyClosed) return;
@@ -353,6 +385,7 @@ export async function startWorldHostTransport({
       manuallyClosed = false;
       await writeRoomMeta();
       startListeningUp();
+      await flushCatalog();
       await flushPublish();
     },
     async keepLog(box, sealedPiece) {
@@ -385,18 +418,26 @@ export async function redeemWorldCode(code) {
  * Connect a Player client (`world.html`) to the 24/7 World Host.
  * Returns `{ sendAction(action), sendLogs(entries), close() }`.
  */
-export async function connectWorldPlayer({ secret = '', onSnapshot, onStatus = () => {} }) {
+export async function connectWorldPlayer({ secret = '', onSnapshot, onCatalog = () => {}, onTts = () => {}, onStatus = () => {} }) {
   if (!worldIsCloud()) {
     const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(DEMO_CHANNEL) : null;
     if (bc) {
       bc.onmessage = (e) => {
-        if (e.data?.kind === 'world/snapshot' && e.data.snapshot) {
+        if (e.data?.kind === 'world/catalog' && e.data.catalog) {
+          onCatalog(e.data.catalog);
+        } else if (e.data?.kind === 'world/tts' && e.data.clip) {
+          onTts(e.data.clip);
+        } else if (e.data?.kind === 'world/snapshot' && e.data.snapshot) {
           onStatus({ state: 'online', mode: 'demo' });
           onSnapshot?.(e.data.snapshot);
         }
       };
       bc.postMessage({ kind: 'world/hello' });
     }
+    try {
+      const rawCat = lsGet(DEMO_CATALOG_KEY);
+      if (rawCat) onCatalog(JSON.parse(rawCat));
+    } catch { /* */ }
     try {
       const raw = lsGet(DEMO_SNAPSHOT_KEY);
       if (raw) onSnapshot?.(JSON.parse(raw));
@@ -426,7 +467,21 @@ export async function connectWorldPlayer({ secret = '', onSnapshot, onStatus = (
       const changes = relayChanges(kind, ev.path, ev.data);
       for (const ch of changes) {
         if (ch.gone) { onStatus({ state: 'closed', mode: 'cloud' }); continue; }
-        if (ch.key === 'view' && ch.c) {
+        if (ch.key === 'ev/catalog' && ch.c) {
+          try {
+            const cat = await openMessage(keys.msgKey, ch.c);
+            if (cat?.playersKey && !picturesLoaded) {
+              picturesLoaded = true;
+              loadPictures(cat.playersKey).then(() => onCatalog(cat)).catch(() => {});
+            }
+            onCatalog(cat);
+          } catch { /* ignore */ }
+        } else if (ch.key === 'ev/tts' && ch.c && !ch.initial) {
+          try {
+            const clip = await openMessage(keys.msgKey, ch.c);
+            if (clip?.b64) onTts(clip);
+          } catch { /* ignore */ }
+        } else if (ch.key === 'view' && ch.c) {
           try {
             const snap = await openMessage(keys.msgKey, ch.c);
             if (snap?.playersKey && !picturesLoaded) {

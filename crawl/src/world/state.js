@@ -7,6 +7,7 @@ import { STAT_KEYS } from '../pack.js';
 import { slotSize, difficultyFor, degreeOf } from '../rules.js';
 import { parseDice, rollDice, scoreFaces, withMod, doubleDice } from '../dice.js';
 import { effectiveCrawler, applyEquipSlotRules, sanitizeCustomItem, getItemDef } from '../gear.js';
+import { buildCrawler } from '../campaign/builder.js';
 import {
   WORLD_ROOMS,
   ROOM_BY_ID,
@@ -159,7 +160,195 @@ export const SAMPLE_WORLD_PREGENS = [
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const uid = (prefix, seq) => `${prefix}-${seq}`;
 
-/** Build an item + pregen lookup index from an optional loaded Floor One pack + world built-ins. */
+/** Lightweight synthetic sample builder tables so local Sample Mode & tests work with zero private book text. */
+export const SAMPLE_WORLD_BUILDER = {
+  rules: { allowAnimals: true, rankCap: 15 },
+  tables: {
+    backgrounds: {
+      human: [
+        {
+          id: 'childhood',
+          label: 'childhood',
+          rank: 1,
+          pick: 2,
+          die: 4,
+          hint: 'Early years — grants two Rank 1 skills.',
+          options: [
+            { id: 'street-kid', name: 'Neighborhood Explorer', skills: [{ name: 'Streetwise', stat: 'cha' }, { name: 'Perception', stat: 'int' }, { name: 'Stealth', stat: 'dex' }] },
+            { id: 'tinker-kid', name: 'Garage Tinkerer', skills: [{ name: 'Repair', stat: 'int' }, { name: 'Salvage', stat: 'int' }, { name: 'Climbing', stat: 'str' }] },
+          ],
+        },
+        {
+          id: 'adolescence',
+          label: 'adolescence',
+          rank: 1,
+          pick: 2,
+          die: 4,
+          hint: 'Teen & young adult years — grants two Rank 1 skills.',
+          options: [
+            { id: 'athlete-teen', name: 'Track & Field', skills: [{ name: 'Running', stat: 'dex' }, { name: 'Endurance', stat: 'con' }, { name: 'Jumping', stat: 'str' }] },
+            { id: 'drama-teen', name: 'Stage Crew', skills: [{ name: 'Performance', stat: 'cha' }, { name: 'Deception', stat: 'cha' }, { name: 'Negotiation', stat: 'cha' }] },
+          ],
+        },
+        {
+          id: 'career',
+          label: 'career',
+          rank: 3,
+          pick: 2,
+          die: 4,
+          hint: 'Your strongest pre-dungeon expertise — grants two Rank 3 skills!',
+          options: [
+            { id: 'medic-pro', name: 'EMT / First Responder', skills: [{ name: 'First Aid', stat: 'int' }, { name: 'Detect Lies', stat: 'int' }, { name: 'Driving', stat: 'dex' }] },
+            { id: 'investigator-pro', name: 'Night-Shift Security', skills: [{ name: 'Investigation', stat: 'int' }, { name: 'Intimidate', stat: 'str' }, { name: 'Tactics', stat: 'int' }] },
+          ],
+        },
+        {
+          id: 'hobby',
+          label: 'hobby',
+          rank: 2,
+          pick: 2,
+          die: 4,
+          hint: 'Weekend pastime — grants two Rank 2 skills.',
+          options: [
+            { id: 'camper-hobby', name: 'Backcountry Hiker', skills: [{ name: 'Survival', stat: 'con' }, { name: 'Tracking', stat: 'int' }, { name: 'Animal Handling', stat: 'cha' }] },
+            { id: 'gamer-hobby', name: 'Tabletop Strategist', skills: [{ name: 'Aiming', stat: 'dex' }, { name: 'Persuasion', stat: 'cha' }, { name: 'Sleight of Hand', stat: 'dex' }] },
+          ],
+        },
+      ],
+      animal: [
+        {
+          id: 'youth',
+          label: 'youth',
+          rank: 1,
+          pick: 2,
+          die: 2,
+          hint: 'Early life on Earth — grants two Rank 1 animal skills.',
+          options: [
+            { id: 'house-kit', name: 'Pampered Pet', skills: [{ name: 'Persuasion', stat: 'cha' }, { name: 'Perception', stat: 'int' }, { name: 'Negotiation', stat: 'cha' }] },
+            { id: 'barn-kit', name: 'Barnyard Rebel', skills: [{ name: 'Climbing', stat: 'str' }, { name: 'Survival', stat: 'con' }, { name: 'Stealth', stat: 'dex' }] },
+          ],
+        },
+        {
+          id: 'training',
+          label: 'training',
+          rank: 1,
+          pick: 2,
+          die: 2,
+          hint: 'How you learned to navigate the human world — Rank 1 skills.',
+          options: [
+            { id: 'clever-pet', name: 'Clever Escape Artist', skills: [{ name: 'Investigation', stat: 'int' }, { name: 'Detect Lies', stat: 'int' }, { name: 'Dodge', stat: null }] },
+            { id: 'watch-pet', name: 'Watchful Scout', skills: [{ name: 'Ambush', stat: 'int' }, { name: 'Tracking', stat: 'int' }, { name: 'Performance', stat: 'cha' }] },
+          ],
+        },
+        {
+          id: 'adult',
+          label: 'adult life',
+          rank: 3,
+          pick: 2,
+          die: 2,
+          hint: 'Your strongest pre-dungeon expertise — grants two Rank 3 skills!',
+          options: [
+            { id: 'guard-pet', name: 'Fierce Protector', skills: [{ name: 'Catcher', stat: null }, { name: 'Taunt', stat: 'cha' }, { name: 'Endurance', stat: 'con' }] },
+            { id: 'show-pet', name: 'Prize Champion', skills: [{ name: 'Good First Impression', stat: 'cha' }, { name: 'Light on Your Feet', stat: 'dex' }, { name: 'Deception', stat: 'cha' }] },
+          ],
+        },
+        {
+          id: 'quirk',
+          label: 'quirk',
+          rank: 2,
+          pick: 2,
+          die: 2,
+          hint: 'Your signature animal quirk — grants two Rank 2 skills.',
+          options: [
+            { id: 'curious-pet', name: 'Relentlessly Curious', skills: [{ name: 'Intimidate', stat: 'str' }, { name: 'Animal Handling', stat: 'cha' }, { name: 'First Aid', stat: 'int' }] },
+            { id: 'hunter-pet', name: 'Midnight Hunter', skills: [{ name: 'Hide in Shadows', stat: 'dex' }, { name: 'Running', stat: 'dex' }, { name: 'Streetwise', stat: 'cha' }] },
+          ],
+        },
+      ],
+    },
+    skills: {
+      Perception: { type: 'Unopposed', notes: 'Spot hidden doors, clues, and ambushes.', upgrade5: 'Half clutter penalties.' },
+      Stealth: { type: 'INT-Opposed', notes: 'Move unseen before combat for a surprise non-Attack action.', upgrade5: 'Surprise action can be an Attack with Advantage.' },
+      Streetwise: { type: 'Unopposed', notes: 'Read rumors, safe routes, and faction politics.', upgrade5: 'Uncover an extra hidden lead.' },
+      'First Aid': { type: 'Unopposed', notes: 'Restore 1 Health slot (+1 per higher degree) once per rest.', upgrade5: 'Spend 5 minutes to heal a Minor Injury.' },
+      Catcher: { type: 'Passive', notes: 'Interrupt: step 10 ft and absorb a hit meant for an adjacent ally.', upgrade5: '+5 DR when absorbing a hit.' },
+      Dodge: { type: 'Passive', notes: '+1 Evade buff.', upgrade5: 'Another +1 Evade and extra 5 ft Step.' },
+      'Light on Your Feet': { type: 'Unopposed', notes: 'Animals only: leap Rank × 2 ft horizontally, DEX × 2 ft vertically.', upgrade5: 'Leap Rank × 3 ft horizontally.' },
+    },
+    unarmed: {
+      human: { skill: 'Unarmed Combat', name: 'Unarmed Combat', die: '1d4', hit: 'str', dmg: 'str', damageType: 'Bludgeoning', aiFavor: 1, upgrade5: '+1d4 Bludgeoning damage.' },
+      animal: { skill: 'Slice Attack', name: 'Slice Attack', die: '1d4', hit: 'dex', dmg: 'str', damageType: 'Slashing', aiFavor: 1, upgrade5: '+1d4 Slashing damage.' },
+    },
+    weapons: [
+      { id: 'back-claw', skill: 'Back Claw', name: 'Back Claw', category: 'Natural', die: '1d6', hit: 'str', dmg: 'str', damageType: 'Slashing', kinds: ['animal'], items: [], blurb: 'Natural attack. STR to hit; 1d6 + STR Slashing damage.', upgrade5: '+1d6 Slashing damage.' },
+      { id: 'bite', skill: 'Bite', name: 'Bite', category: 'Natural', die: '1d8', hit: 'str', dmg: 'str', damageType: 'Piercing', kinds: ['animal'], items: [], blurb: 'Natural attack. STR to hit; 1d8 + STR Piercing damage.', upgrade5: '+1d8 Piercing damage.' },
+      { id: 'club', skill: 'Club', name: 'Club', category: 'Bashing', die: '1d6', hit: 'str', dmg: 'str', damageType: 'Bludgeoning', kinds: ['human'], items: [{ itemId: 'tire-iron', qty: 1, equipped: true }], blurb: 'Bashing. STR to hit; 1d6 + STR damage.', upgrade5: '+1d6 Bludgeoning damage.' },
+      { id: 'dagger', skill: 'Dagger', name: 'Dagger', category: 'Edged', die: '1d4', hit: 'dex', dmg: 'str', damageType: 'Piercing', aiFavor: 1, kinds: ['human'], items: [{ itemId: 'f1-knife', qty: 1, equipped: true }], blurb: 'Edged. DEX to hit; 1d4 + STR damage. Earns AI Favor.', upgrade5: '+1d4 damage and Armor-Piercing (ignores DR).' },
+      { id: 'longsword', skill: 'Longsword', name: 'Longsword', category: 'Edged', die: '1d8', hit: 'str', dmg: 'str', damageType: 'Slashing', kinds: ['human'], items: [{ itemId: 'longsword', qty: 1, equipped: true }], blurb: 'Edged. STR to hit; 1d8 + STR damage.', upgrade5: '+1d8 Slashing damage.' },
+      { id: 'bow', skill: 'Bow', name: 'Bow', category: 'Ranged', die: '1d6', hit: 'dex', dmg: 'str', damageType: 'Piercing', range: 100, hands: 2, kinds: ['human'], items: [{ itemId: 'shortbow', qty: 1, equipped: true }], blurb: 'Ranged 100 ft. Two hands. DEX to hit; 1d6 + STR damage.', upgrade5: '+1d6 Piercing damage.' },
+    ],
+    styles: [
+      {
+        id: 'pugilism',
+        skill: 'Pugilism',
+        name: 'Pugilism',
+        category: 'Hand-to-Hand',
+        die: '1d2',
+        hit: 'dex',
+        dmg: 'str',
+        damageType: 'Bludgeoning',
+        aiFavor: 2,
+        kinds: ['human'],
+        loot: ['f1-bronze-weapon-box'],
+        blurb: 'Hand-to-hand boxing. DEX to hit; 1d2 + STR damage + signature Damage Effect & Bronze Weapon Box.',
+        upgrade5: '+2d2 Bludgeoning damage.',
+        effectOptions: [
+          { name: 'Iron Punch', notes: '+1d2 damage on a hit (declare before rolling).' },
+          { name: 'Powerful Strike', notes: 'Cooldown 30h: multiply base damage dice by rank, then add mods.' },
+        ],
+      },
+      {
+        id: 'foot-soldier',
+        skill: 'Foot Soldier',
+        name: 'Foot Soldier',
+        category: 'Hand-to-Hand',
+        die: '1d4',
+        hit: 'str',
+        dmg: 'str',
+        damageType: 'Bludgeoning',
+        aiFavor: 1,
+        kinds: ['human'],
+        loot: ['f1-bronze-weapon-box'],
+        blurb: 'Hand-to-hand kicking & stomping. STR to hit; 1d4 + STR damage + signature Damage Effect & Bronze Weapon Box.',
+        upgrade5: '+1d4 Bludgeoning damage.',
+        effectOptions: [
+          { name: 'Smush', notes: 'Once per round, ×2 total damage vs a target at ≤20% HP.' },
+          { name: 'Powerful Strike', notes: 'Cooldown 30h: multiply base damage dice by rank, then add mods.' },
+        ],
+      },
+    ],
+    spells: [
+      { id: 'dirt-clod', skill: 'Dirt Clod', name: 'Dirt Clod', category: 'Spell', die: '1d2', hit: 'int', dmg: 'int', damageType: 'Bludgeoning', range: 100, mana: 1, aiFavor: 2, needs: { int: 4 }, items: [{ itemId: 'mana-potion', qty: 5 }], blurb: 'Spell, 100 ft, 1 Mana. INT to hit; 1d2 + INT damage. Needs INT 4+. Plus 5 Mana Potions.', upgrade5: '+2d2 Bludgeoning damage.' },
+      { id: 'fire-fingers', skill: 'Fire Fingers', name: 'Fire Fingers', category: 'Spell', die: '1d4', hit: 'int', dmg: 'int', damageType: 'Fire', mana: 3, aiFavor: 1, needs: { int: 4 }, items: [{ itemId: 'mana-potion', qty: 5 }], blurb: 'Spell, melee, 3 Mana. INT to hit; 1d4 + INT Fire damage. Needs INT 4+. Plus 5 Mana Potions.', upgrade5: '+1d4 Fire damage.' },
+    ],
+    grants: [
+      { name: 'Heal', rank: 1, type: 'Spell', notes: 'Interrupt, self only, 2 Mana: heal 2 Health slots (20% HP).' },
+    ],
+    personal: {
+      trauma: ['A terrible accident', 'Betrayed by someone I trusted', 'Fear of the dark'],
+      looseEnd: ['Made a promise I might not fulfill', 'Never finished my big project', 'Never sent that letter'],
+      regret: ['Stayed quiet when I shouldn’t have', 'Trusted the wrong people', 'Never said goodbye'],
+    },
+    kits: [
+      { id: 'outdoorsy', name: 'Outdoorsy', kinds: ['human'], blurb: 'Weather gear, a bright jacket, a lighter, and a trail whistle.', items: [{ itemId: 'leather-jacket', qty: 1, equipped: true }, { itemId: 'torch', qty: 1, equipped: false }] },
+      { id: 'athlete', name: 'Athlete', kinds: ['human'], blurb: 'Running gear, sneakers, and a stubborn streak.', items: [{ itemId: 'goblin-boots', qty: 1, equipped: true }, { itemId: 'healing-potion', qty: 1, equipped: false }] },
+      { id: 'house-pet', name: 'House Pet', kinds: ['animal'], blurb: 'Collar and ID tag, favorite toy, and half a bag of treats.', items: [{ itemId: 'healing-potion', qty: 1, equipped: false }] },
+      { id: 'show-animal', name: 'Show Animal', kinds: ['animal'], blurb: 'Jeweled collar, grooming brush, and a prized blue ribbon.', items: [{ itemId: 'mana-potion', qty: 1, equipped: false }] },
+    ],
+  },
+};
+
+/** Build an item + pregen + full builder lookup index from an optional loaded Floor One pack + world built-ins. */
 export function buildWorldCatalog(pack = null) {
   const items = new Map();
   for (const it of WORLD_BASE_ITEMS) items.set(it.id, clone(it));
@@ -192,11 +381,17 @@ export function buildWorldCatalog(pack = null) {
   for (const sc of pack?.scenes || []) {
     if (sc?.id && sc?.image) sceneImages[sc.id] = sc.image;
   }
+  const rawBuilder = pack?.campaign?.builder?.tables ? clone(pack.campaign.builder) : clone(SAMPLE_WORLD_BUILDER);
+  const builder = {
+    rules: { ...(rawBuilder.rules || {}), allowAnimals: true },
+    tables: rawBuilder.tables || SAMPLE_WORLD_BUILDER.tables,
+  };
   return {
     items,
     pregens,
     pregenById: new Map(pregens.map((p) => [p.id, p])),
     sceneImages,
+    builder,
     packTitle: pack?.title || 'Floor One · Persistent World',
     packLogo: pack?.logo || null,
     rules: pack?.rules || null,
@@ -432,12 +627,15 @@ export function applyWorldTimeTick(world, now = Date.now()) {
       continue;
     }
     const perSlot = Math.max(1, slotSize(c.maxHp, c.boxes || 10));
+    let hpGained = 0;
+    let manaGained = 0;
     if (c.hp < c.maxHp) {
       const elapsedHp = Math.max(0, now - (c.lastHealAt || now));
       const ticks = Math.floor(elapsedHp / SAFEROOM_HP_INTERVAL_MS);
       if (ticks > 0) {
         const nextHp = Math.min(c.maxHp, c.hp + ticks * perSlot);
-        if (nextHp !== c.hp) changed = true;
+        hpGained = nextHp - c.hp;
+        if (hpGained > 0) changed = true;
         c.hp = nextHp;
         c.lastHealAt = (c.lastHealAt || now) + ticks * SAFEROOM_HP_INTERVAL_MS;
       }
@@ -449,12 +647,24 @@ export function applyWorldTimeTick(world, now = Date.now()) {
       const ticks = Math.floor(elapsedMana / SAFEROOM_MANA_INTERVAL_MS);
       if (ticks > 0) {
         const nextMana = Math.min(c.maxMana, c.mana + ticks);
-        if (nextMana !== c.mana) changed = true;
+        manaGained = nextMana - c.mana;
+        if (manaGained > 0) changed = true;
         c.mana = nextMana;
         c.lastManaAt = (c.lastManaAt || now) + ticks * SAFEROOM_MANA_INTERVAL_MS;
       }
     } else {
       c.lastManaAt = now;
+    }
+    if (hpGained > 0 || manaGained > 0) {
+      const parts = [];
+      if (hpGained > 0) parts.push(`+${hpGained} HP (${c.hp}/${c.maxHp})`);
+      if (manaGained > 0) parts.push(`+${manaGained} Mana (${c.mana}/${c.maxMana})`);
+      pushFeed(c, {
+        id: nextId(world, 'f'),
+        at: now,
+        kind: 'heal',
+        text: `💚 Safe Room Rest: ${parts.join(' · ')}`,
+      });
     }
   }
 
@@ -474,6 +684,42 @@ export function applyWorldTimeTick(world, now = Date.now()) {
   return changed;
 }
 
+function formatMinSec(ms) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}m ${String(s).padStart(2, '0')}s`;
+}
+
+/** Pure helper returning live Safe Room recovery rates & countdown timers for the player UI. */
+export function safeRoomHealStatus(crawler, now = Date.now()) {
+  if (!crawler) return { inSafeRoom: false };
+  const room = getRoom(crawler.roomId);
+  const inSafeRoom = !!room?.saferoom;
+  const hpPerTick = Math.max(1, slotSize(crawler.maxHp || 20, crawler.boxes || 10));
+  const hpIntervalMin = Math.round(SAFEROOM_HP_INTERVAL_MS / 60000);
+  const manaIntervalMin = Math.round(SAFEROOM_MANA_INTERVAL_MS / 60000);
+  const hpNeed = Math.max(0, (crawler.maxHp || 0) - (crawler.hp || 0));
+  const manaNeed = Math.max(0, (crawler.maxMana || 0) - (crawler.mana || 0));
+  const hpElapsed = Math.max(0, now - (crawler.lastHealAt || now));
+  const manaElapsed = Math.max(0, now - (crawler.lastManaAt || now));
+  const hpNextMs = inSafeRoom && hpNeed > 0 ? Math.max(0, SAFEROOM_HP_INTERVAL_MS - (hpElapsed % SAFEROOM_HP_INTERVAL_MS)) : 0;
+  const manaNextMs = inSafeRoom && manaNeed > 0 ? Math.max(0, SAFEROOM_MANA_INTERVAL_MS - (manaElapsed % SAFEROOM_MANA_INTERVAL_MS)) : 0;
+  return {
+    inSafeRoom,
+    hpPerTick,
+    hpIntervalMin,
+    hpNeed,
+    hpNextMs,
+    hpCountdown: hpNeed > 0 ? formatMinSec(hpNextMs) : '',
+    manaPerTick: 1,
+    manaIntervalMin,
+    manaNeed,
+    manaNextMs,
+    manaCountdown: manaNeed > 0 ? formatMinSec(manaNextMs) : '',
+  };
+}
+
 function addItemToInventory(crawler, itemId, qty = 1) {
   const n = Math.max(1, Math.round(Number(qty) || 1));
   crawler.inventory = Array.isArray(crawler.inventory) ? crawler.inventory : [];
@@ -482,7 +728,89 @@ function addItemToInventory(crawler, itemId, qty = 1) {
   else crawler.inventory.push({ itemId, qty: n, equipped: false });
 }
 
-function buildNewCrawler(playerId, payload, catalog, now) {
+function buildNewCrawler(playerId, payload, catalog, now, world = null) {
+  // 1. Full 7-Step Book Character Builder draft (`campaign/builder.js`)
+  if (payload.draft && typeof payload.draft === 'object') {
+    const tables = catalog.builder?.tables || SAMPLE_WORLD_BUILDER.tables;
+    const rules = { ...(catalog.builder?.rules || {}), allowAnimals: true };
+    const built = buildCrawler(payload.draft, tables, rules, { id: playerId });
+    if (world && Array.isArray(built.newItems)) {
+      for (const it of built.newItems) {
+        if (it?.id) world.customItems[it.id] = clone(it);
+      }
+    }
+    const maxHp = built.health?.max || 20;
+    const maxMana = built.mana?.max ?? 3;
+    const inv = clone(built.inventory || []).map((s) => ({ itemId: s.itemId, qty: s.qty ?? 1, equipped: !!s.equipped }));
+    const startLoot = (built.startLoot || []).map((boxId, idx) => ({
+      id: `box-start-${now}-${idx}`,
+      tier: 'bronze',
+      label: boxId === 'f1-bronze-weapon-box' ? 'Bronze Weapon Box (Hand-to-Hand Bonus)' : 'Bronze Dungeon Box',
+      weaponBox: boxId === 'f1-bronze-weapon-box',
+    }));
+    return {
+      id: playerId,
+      pregenId: null,
+      name: built.name,
+      race: built.race || 'Human',
+      pronouns: built.pronouns || '',
+      crawlerNumber: built.crawlerNumber || `4,102,${String(now % 1000).padStart(3, '0')}`,
+      class: built.class || 'Not yet assigned',
+      level: 1,
+      floor: 1,
+      portrait: built.portrait || '',
+      avatarColor: built.avatarColor || '',
+      art: '',
+      poses: null,
+      blurb: built.blurb || 'Fresh Floor One crawler determined to survive the collapse.',
+      stats: clone(built.stats || {}),
+      hp: maxHp,
+      maxHp,
+      boxes: built.health?.boxes || 10,
+      mana: maxMana,
+      maxMana,
+      favor: built.aiFavor ?? 1,
+      armor: built.armor ?? 0,
+      evade: built.evade ?? 2,
+      move: built.move ?? 20,
+      step: built.step ?? 10,
+      size: built.size || 'Medium (4)',
+      attacks: clone(built.attacks || []),
+      baseInventory: clone(inv),
+      inventory: inv,
+      skills: clone(built.skills || []),
+      notes: clone(built.notes || []),
+      hotlist: null,
+      loot: startLoot,
+      effects: [],
+      roomId: 'staircase',
+      discovered: ['staircase'],
+      hudUnlocked: false,
+      searchedPois: [],
+      partyId: null,
+      pendingInvites: [],
+      pendingRoll: null,
+      combatActions: 2,
+      combatGuard: false,
+      kills: 0,
+      xp: 0,
+      survived: false,
+      joinedAt: now,
+      lastSeen: now,
+      lastHealAt: now,
+      lastManaAt: now,
+      feed: [
+        {
+          id: `f-join-${now}`,
+          at: now,
+          kind: 'system',
+          text: `Welcome to Floor One, ${built.name} (#${built.crawlerNumber})! The Entry Stairwell seals behind you. Your Crawler HUD is OFFLINE — survive the Lichen-Lit Hallway and reach The Tutorial Guild to meet Mordecai and initialize your interface!`,
+        },
+      ],
+    };
+  }
+
+  // 2. Ready-Made Floor One Pre-Gen Crawler
   const pregen = payload.pregenId ? catalog.pregenById.get(payload.pregenId) : null;
   if (pregen) {
     const maxHp = pregen.health?.max || 20;
@@ -657,7 +985,12 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
       world.crawlers[pid].lastSeen = now;
       return { ok: true, world, note: `${world.crawlers[pid].name} reconnected.` };
     }
-    const crawler = buildNewCrawler(pid, act, catalog, now);
+    let crawler;
+    try {
+      crawler = buildNewCrawler(pid, act, catalog, now, world);
+    } catch (e) {
+      return { ok: false, world, error: e?.message || 'Character sheet is incomplete.' };
+    }
     world.crawlers[pid] = crawler;
     pushTicker(world, {
       id: nextId(world, 't'),
@@ -838,7 +1171,8 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
       text: `Entered ${dest.title}. ${dest.description}`,
     });
     if (unlockedNow) {
-      pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'system', text: '✨ CRAWLER INTERFACE UNLOCKED! Full stats, map telemetry, and AI prompts are live.' });
+      const boxNote = (me.loot || []).length ? ` Your ${me.loot.length} pending Loot Box${me.loot.length > 1 ? 'es' : ''} can now be opened right here!` : '';
+      pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'system', text: `🎓 MORDECAI INITIALIZED YOUR CRAWLER HUD! Exact HP & Mana readouts, Heal (Rank 1), and Safe Room services are now online.${boxNote}` });
     }
     if (toRoomId === 'floor1-stairs' && newlyDiscovered) {
       pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'milestone', text: `🏆 ${me.name} reached the Floor 1 Collapse Stairwell!` });
@@ -1132,13 +1466,28 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
     return { ok: true, world };
   }
 
+  if (type === 'world/unlock-hud') {
+    const room = getRoom(me.roomId);
+    if (!room?.saferoom && !room?.unlocksHud) {
+      return { ok: false, world, error: 'Reach The Tutorial Guild (or a Safe Room) to initialize your Crawler HUD.' };
+    }
+    if (me.hudUnlocked) return { ok: true, world, note: 'Crawler HUD is already unlocked.' };
+    me.hudUnlocked = true;
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'system', text: '🎓 MORDECAI INITIALIZED YOUR CRAWLER HUD! Exact HP & Mana readouts, Heal (Rank 1), and Safe Room services are now online.' });
+    return { ok: true, world, note: `${me.name} unlocked their Crawler HUD.` };
+  }
+
   if (type === 'world/open-loot') {
     const room = getRoom(me.roomId);
     if (!room?.saferoom) return { ok: false, world, error: 'Loot boxes can only be opened inside a Safe Room.' };
+    if (!me.hudUnlocked && room.id !== 'tutorial-guild') return { ok: false, world, error: 'Reach The Tutorial Guild to initialize your Crawler HUD before opening Loot Boxes.' };
+    if (!me.hudUnlocked && room.id === 'tutorial-guild') me.hudUnlocked = true;
     const idxBox = (me.loot || []).findIndex((b) => b.id === act.boxId);
     if (idxBox < 0) return { ok: false, world, error: 'Loot box not found.' };
     const [box] = me.loot.splice(idxBox, 1);
-    const pool = ['healing-potion', 'mana-potion', 'goblin-boots', 'shortbow', 'leather-jacket'];
+    const pool = box.weaponBox
+      ? ['longsword', 'tire-iron', 'f1-knife', 'shortbow']
+      : ['healing-potion', 'mana-potion', 'goblin-boots', 'shortbow', 'leather-jacket'];
     const pick = pool[(world.seq + me.kills) % pool.length];
     addItemToInventory(me, pick, 1);
     const it = getItemDef(world, catalog, pick);
@@ -1364,12 +1713,15 @@ export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } 
     crawler: sheet ? {
       name: sheet.name,
       race: sheet.race,
+      class: sheet.class || 'Not yet assigned',
+      blurb: sheet.blurb || '',
       hp: `${sheet.hp}/${sheet.maxHp}`,
       mana: `${sheet.mana}/${sheet.maxMana}`,
       kills: sheet.kills || 0,
       stats: Object.fromEntries(sheet.stats.map((s) => [s.key, s.mod])),
       skills: sheet.skills.map((s) => `${s.name} (rank ${s.rank})`),
       inventory: sheet.inventory.map((i) => `${i.name}${i.equipped ? ' [equipped]' : ''}`),
+      backstory: (me?.notes || []).slice(0, 6).map((n) => `${n.title}: ${n.text}`),
     } : null,
     room: room ? {
       title: room.title,

@@ -8,7 +8,6 @@ import { createGamepadMenuNav } from '../../../shared/gamepad-nav.js';
 import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
 import { h, btn, fill, healthBar, asset, portrait } from '../ui.js';
 import { unlock as unlockSound, play as playSfx, setSound } from '../sound.js';
-import { applyPronunciations } from '../pronounce.js';
 import { renderPaperSheet } from '../sheet.js';
 import { createVoiceListener, voiceSupported } from '../voice-input.js';
 import {
@@ -24,6 +23,7 @@ import {
   buildWorldCatalog,
   sheetCrawlerFromWorld,
   worldRosterSummary,
+  safeRoomHealStatus,
 } from './state.js';
 import {
   worldIsCloud,
@@ -34,6 +34,7 @@ import {
   forgetWorldSecret,
 } from './net.js';
 import { renderWorldMap } from './map-ui.js';
+import { createWorldBuilder } from './builder-ui.js';
 
 applyVersionPills();
 
@@ -46,9 +47,11 @@ const voiceBtn = document.getElementById('worldVoiceBtn');
 const bugBtn = document.getElementById('worldBugBtn');
 
 let sfxEnabled = (() => { try { return localStorage.getItem('crawl-world-sfx') !== '0'; } catch { return true; } })();
-let readVoiceEnabled = (() => { try { return localStorage.getItem('crawl-world-voice') === '1'; } catch { return false; } })();
+let readVoiceEnabled = (() => { try { return localStorage.getItem('crawl-world-voice') !== '0'; } catch { return true; } })();
 let lastFeedIdSeen = null;
 let lastChatIdSeen = null;
+let lastTtsIdSeen = null;
+let activeTtsAudio = null;
 
 function syncAudioBtns() {
   setSound(sfxEnabled);
@@ -57,21 +60,23 @@ function syncAudioBtns() {
     sfxBtn.setAttribute('aria-pressed', String(sfxEnabled));
   }
   if (voiceBtn) {
-    voiceBtn.textContent = readVoiceEnabled ? '🗣️ Voice ON' : '🗣️ Voice';
+    voiceBtn.textContent = readVoiceEnabled ? '🎙️ AI Voice' : '🔇 AI Voice';
+    voiceBtn.className = readVoiceEnabled ? 'small' : 'ghost small';
     voiceBtn.setAttribute('aria-pressed', String(readVoiceEnabled));
   }
 }
 
-function speakAiLine(text) {
-  if (!readVoiceEnabled || typeof speechSynthesis === 'undefined') return;
-  const clean = applyPronunciations(String(text || '').replace(/^🤖\s*[^:]+:\s*/, '').trim());
-  if (!clean) return;
+function playGeminiTtsClip(clip) {
+  if (!readVoiceEnabled || !clip?.b64) return;
+  if (clip.crawlerId && clip.crawlerId !== playerId) return;
+  if (clip.id && clip.id === lastTtsIdSeen) return;
+  lastTtsIdSeen = clip.id || String(Date.now());
   try {
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(clean);
-    u.rate = 1.02;
-    speechSynthesis.speak(u);
-  } catch { /* speechSynthesis unavailable */ }
+    activeTtsAudio?.pause?.();
+    const audio = new Audio(`data:${clip.mime || 'audio/wav'};base64,${clip.b64}`);
+    activeTtsAudio = audio;
+    audio.play().catch(() => {});
+  } catch { /* autoplay blocked until user gesture */ }
 }
 
 function playNewWorldAudio(w) {
@@ -88,9 +93,9 @@ function playNewWorldAudio(w) {
       if (/SPLAT!/i.test(txt)) playSfx(/baboon/i.test(txt) ? 'baboon-kill' : 'monster-kill');
       else if (newestFeed.kind === 'combat') playSfx(/misses/i.test(txt) ? 'miss' : 'hit');
       else if (newestFeed.kind === 'move') playSfx('step');
-      else if (newestFeed.kind === 'loot' || newestFeed.kind === 'gear') playSfx('loot');
+      else if (newestFeed.kind === 'loot' || newestFeed.kind === 'gear' || newestFeed.kind === 'heal') playSfx('loot');
       else if (newestFeed.kind === 'roll') playSfx('dice');
-      else if (newestFeed.kind === 'ai') { playSfx('announce'); speakAiLine(txt); }
+      else if (newestFeed.kind === 'ai') playSfx('announce');
       else if (newestFeed.kind === 'party') playSfx('ping');
     }
   }
@@ -118,7 +123,7 @@ voiceBtn?.addEventListener('click', () => {
   readVoiceEnabled = !readVoiceEnabled;
   try { localStorage.setItem('crawl-world-voice', readVoiceEnabled ? '1' : '0'); } catch { /* */ }
   syncAudioBtns();
-  if (!readVoiceEnabled && typeof speechSynthesis !== 'undefined') { try { speechSynthesis.cancel(); } catch { /* */ } }
+  if (!readVoiceEnabled) { try { activeTtsAudio?.pause?.(); } catch { /* */ } }
 });
 
 const playerId = getOrCreatePlayerId();
@@ -139,7 +144,20 @@ let chatDraft = '';
 let voiceActive = false;
 let voiceStop = null;
 let toastMsg = '';
-let customForm = { name: '', race: 'Human', primaryStat: 'str', weaponId: 'f1-knife' };
+let creatingCustom = false;
+
+const worldBuilder = createWorldBuilder({
+  onSubmit(draft) {
+    creatingCustom = false;
+    send({ type: 'world/register', draft });
+  },
+  onCancel() {
+    creatingCustom = false;
+    render();
+  },
+  rerender: () => render(),
+  sfxEnabled: () => sfxEnabled,
+});
 
 // Lightweight player debug log batcher (flushed every 60s or immediately on error / 🐞 Bug)
 let playerLogQueue = [];
@@ -214,9 +232,44 @@ function updateClockOnly() {
     clockEl.textContent = '⏳ Floor 1 · 6-Day World';
     return;
   }
-  const cd = formatCollapseCountdown(world.collapseAt, Date.now());
+  const now = Date.now();
+  const cd = formatCollapseCountdown(world.collapseAt, now);
   clockEl.textContent = cd.collapsed ? '💥 FLOOR COLLAPSED' : `⏳ Collapse: ${cd.text}`;
   clockEl.className = `world-clock-pill${cd.collapsed ? ' collapsed' : ''}`;
+
+  const me = world.crawlers?.[playerId];
+  if (me) {
+    const hs = safeRoomHealStatus(me, now);
+    const hpEl = document.getElementById('worldSafeHpTick');
+    const mpEl = document.getElementById('worldSafeManaTick');
+    if (hpEl && hs.inSafeRoom) {
+      hpEl.textContent = hs.hpNeed > 0
+        ? `💚 Next +${hs.hpPerTick} HP in ${hs.hpCountdown}`
+        : `✓ Health Full (${me.hp}/${me.maxHp})`;
+    }
+    if (mpEl && hs.inSafeRoom) {
+      mpEl.textContent = hs.manaNeed > 0
+        ? `🔷 Next +${hs.manaPerTick} Mana in ${hs.manaCountdown}`
+        : `✓ Mana Full (${me.mana}/${me.maxMana})`;
+    }
+  }
+}
+
+function applyCatalog(cat) {
+  if (!cat || typeof cat !== 'object') return;
+  if (cat.assetBase) assetBase = cat.assetBase;
+  if (cat.sceneImages && typeof cat.sceneImages === 'object') sceneImages = cat.sceneImages;
+  catalog = buildWorldCatalog({
+    title: cat.packTitle || catalog.packTitle,
+    logo: cat.packLogo || catalog.packLogo,
+    cover: sceneImages.cover || null,
+    items: Array.isArray(cat.items) ? cat.items : [...catalog.items.values()],
+    campaign: {
+      pregens: Array.isArray(cat.pregens) && cat.pregens.length ? cat.pregens : catalog.pregens,
+      builder: cat.builder || catalog.builder,
+    },
+  });
+  render();
 }
 
 function applySnapshot(snap) {
@@ -232,7 +285,11 @@ function applySnapshot(snap) {
       title: snap.packTitle || catalog.packTitle,
       logo: snap.packLogo || catalog.packLogo,
       cover: sceneImages.cover || null,
-      crawlers: snap.pregens,
+      items: [...catalog.items.values()],
+      campaign: {
+        pregens: snap.pregens,
+        builder: catalog.builder,
+      },
     });
   }
   playNewWorldAudio(world);
@@ -311,39 +368,25 @@ function renderCloudJoinGate() {
 }
 
 function renderCharacterPicker() {
-  const nameIn = h('input', {
-    type: 'text',
-    value: customForm.name,
-    placeholder: 'Crawler Name (e.g. Alex)',
-    'aria-label': 'Custom crawler name',
-    oninput: (e) => { customForm.name = e.target.value; },
-    style: { flex: '1 1 180px', minHeight: '38px', padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
-  });
-  const statSel = h('select', {
-    'aria-label': 'Primary stat',
-    onchange: (e) => { customForm.primaryStat = e.target.value; },
-    style: { minHeight: '38px', padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
-  }, [
-    ['str', 'Focus: Strength (STR)'],
-    ['dex', 'Focus: Dexterity (DEX)'],
-    ['int', 'Focus: Intelligence (INT)'],
-    ['con', 'Focus: Constitution (CON)'],
-    ['cha', 'Focus: Charisma (CHA)'],
-  ].map(([k, lbl]) => h('option', { value: k, selected: customForm.primaryStat === k }, lbl)));
-  const wepSel = h('select', {
-    'aria-label': 'Starting weapon',
-    onchange: (e) => { customForm.weaponId = e.target.value; },
-    style: { minHeight: '38px', padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
-  }, [
-    ['f1-knife', 'Weapon: Knife / Dagger (DEX)'],
-    ['tire-iron', 'Weapon: Heavy Tire Iron (STR)'],
-    ['longsword', 'Weapon: Keen Longsword (STR)'],
-    ['shortbow', 'Weapon: Dungeon Shortbow (DEX)'],
-  ].map(([k, lbl]) => h('option', { value: k, selected: customForm.weaponId === k }, lbl)));
+  if (creatingCustom) {
+    return worldBuilder.render(catalog.builder);
+  }
+  const hasDraft = worldBuilder.hasSavedDraft();
 
   return h('section', { class: 'card' },
-    h('h1', { style: { marginTop: 0 } }, '🗝️ Pick Your Floor One Crawler'),
-    h('p', { class: 'muted' }, 'Your progress, loot, kills, and discovered map rooms persist on the server across the entire 6-day Floor Collapse. Pick a ready-made Floor One crawler or create a custom Level 1 crawler.'),
+    h('h1', { style: { marginTop: 0 } }, '🗝️ Enter Floor One — Create or Pick Your Crawler'),
+    h('p', { class: 'muted' }, 'Your crawler, backstory, gear, kills, and mapped rooms persist on the server across the entire 6-day Floor Collapse. Build a custom Level 1 crawler with the full Crawlers & Customization book wizard, or jump right in with a ready-made crawler!'),
+
+    h('div', { class: 'wb-entry-banner' },
+      h('div', { style: { flex: '1 1 280px' } },
+        h('h2', { style: { margin: '0 0 4px', fontSize: '1.12rem' } }, '🛠️ Build Your Own Level 1 Crawler (Full 7-Step Book Wizard)'),
+        h('p', { class: 'muted small', style: { margin: 0 } }, 'Choose Human or Enhanced Earth Animal, optional early Floor 1–2 Class, 4 Life Background tables with (STAT) skills & Rank 5 previews, Table 9 Stats (Array or Roll 1d6), Weapons / Hand-to-Hand Styles / Starting Spells, Personal Hooks, and Starting Kit. Auto-saves as you go!')),
+      btn(hasDraft ? '✏️ Continue Saved Character Draft →' : '🛠️ Start 7-Step Character Creation →', () => {
+        creatingCustom = true;
+        render();
+      }, { class: 'primary', style: { minHeight: '44px', padding: '10px 18px', fontSize: '0.98rem' } })),
+
+    h('h2', { class: 'world-section-title', style: { marginTop: '18px' } }, '🎭 Or Jump In with a Ready-Made Floor One Crawler'),
     h('div', { class: 'world-pregen-grid' }, catalog.pregens.slice(0, 8).map((p) => h('button', {
       type: 'button',
       class: 'world-pregen-card',
@@ -355,27 +398,7 @@ function renderCharacterPicker() {
           h('b', null, p.name),
           h('div', { class: 'muted small' }, p.race || 'Human'))),
       h('div', { class: 'muted small' }, p.blurb || 'Level 1 Floor One Crawler'),
-      h('div', { class: 'small', style: { marginTop: 'auto', fontWeight: '700', color: 'var(--accent)' } }, 'Enter Floor One →')))),
-    h('hr', { style: { border: 0, borderTop: '1px solid var(--border)', margin: '14px 0' } }),
-    h('h2', { class: 'world-section-title' }, '✨ Or Build a Custom Level 1 Crawler'),
-    h('form', {
-      class: 'row wrap',
-      style: { gap: '8px', alignItems: 'center' },
-      onsubmit: (e) => {
-        e.preventDefault();
-        send({
-          type: 'world/register',
-          name: customForm.name.trim() || 'Crawler ' + playerId.slice(-3).toUpperCase(),
-          race: customForm.race,
-          primaryStat: customForm.primaryStat,
-          weaponId: customForm.weaponId,
-        });
-      },
-    },
-      nameIn,
-      statSel,
-      wepSel,
-      h('button', { type: 'submit', class: 'primary' }, 'Create & Enter')));
+      h('div', { class: 'small', style: { marginTop: 'auto', fontWeight: '700', color: 'var(--accent)' } }, 'Enter Floor One →')))));
 }
 
 function renderDungeonTab(me, sheet) {
@@ -492,9 +515,25 @@ function renderDungeonTab(me, sheet) {
       h('div', { class: 'world-hero-avas' }, heroAvatars)),
     h('div', { class: 'world-room-hero-title' }, room?.title || me.roomId));
 
+  const safeHeal = safeRoomHealStatus(me, now);
+  const safeRoomCard = safeHeal.inSafeRoom
+    ? h('div', { class: 'wb-saferoom-card' },
+        h('div', { class: 'row wrap', style: { alignItems: 'center', justifyContent: 'space-between', gap: '6px' } },
+          h('b', { class: 'small' }, '🛡️ Safe Room Passive Recovery'),
+          h('span', { class: 'muted small' }, `+${safeHeal.hpPerTick} HP (1 slot) / ${safeHeal.hpIntervalMin} min · +1 Mana / ${safeHeal.manaIntervalMin} min`)),
+        h('div', { class: 'row wrap', style: { gap: '8px', marginTop: '6px' } },
+          h('span', { id: 'worldSafeHpTick', class: `pill small${safeHeal.hpNeed === 0 ? ' ok' : ''}` },
+            safeHeal.hpNeed > 0 ? `💚 Next +${safeHeal.hpPerTick} HP in ${safeHeal.hpCountdown}` : `✓ Health Full (${me.hp}/${me.maxHp})`),
+          h('span', { id: 'worldSafeManaTick', class: `pill small${safeHeal.manaNeed === 0 ? ' ok' : ''}` },
+            safeHeal.manaNeed > 0 ? `🔷 Next +${safeHeal.manaPerTick} Mana in ${safeHeal.manaCountdown}` : `✓ Mana Full (${me.mana}/${me.maxMana})`)),
+        h('div', { class: 'muted small', style: { marginTop: '6px' } },
+          'Need faster healing? Drink a Healing Potion, cast Heal (2 Mana) on your Sheet, or ask Mordecai / the Safe Room attendant via the AI GM!'))
+    : null;
+
   const stageCard = h('section', { class: 'card' },
     roomHero,
     h('p', { class: 'small', style: { marginTop: '10px' } }, room?.description || ''),
+    safeRoomCard,
 
     storyNotes.length
       ? h('div', { class: 'world-action-list', style: { marginBottom: '10px' } },
@@ -566,7 +605,20 @@ function renderDungeonTab(me, sheet) {
     h('div', { class: 'world-feed' },
       [...(me.feed || [])].reverse().slice(0, 15).map((f) => h('div', { class: `world-feed-item kind-${f.kind || 'info'}` }, f.text))));
 
+  const hudBanner = !me.hudUnlocked
+    ? h('div', { class: 'wb-hud-banner', role: 'status' },
+        h('div', null,
+          h('b', null, me.roomId === 'tutorial-guild' ? '🎓 Mordecai is Ready to Initialize Your HUD!' : '📡 Crawler Interface Offline'),
+          h('div', { class: 'muted small' }, me.roomId === 'tutorial-guild'
+            ? 'Initialize your Crawler HUD to unlock exact HP/Mana readouts, Heal (Rank 1), and Safe Room Loot Boxes!'
+            : 'Per Floor One rules, exact HP/Mana numbers & Loot Box opening stay frosted until you survive The Lichen-Lit Hallway and reach The Tutorial Guild.')),
+        me.roomId === 'tutorial-guild'
+          ? btn('🎓 Unlock Crawler HUD', () => send({ type: 'world/unlock-hud' }), { class: 'primary small' })
+          : null)
+    : null;
+
   return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+    hudBanner,
     ...inviteBanners,
     rollBanner,
     h('div', { class: 'world-grid' }, mapCard, stageCard));
@@ -574,13 +626,13 @@ function renderDungeonTab(me, sheet) {
 
 function renderSheetTab(me, sheet) {
   const rtMobs = (world.rooms?.[me.roomId]?.mobs || []).filter((m) => !m.down);
-  const storyNotes = world.rooms?.[me.roomId]?.storyNotes || [];
   const paperView = {
     assetBase,
     packTitle: catalog.packTitle,
     packLogo: catalog.packLogo,
     scene: { title: getRoom(me.roomId)?.title || 'Floor One', saferoom: !!getRoom(me.roomId)?.saferoom },
-    campaign: { hudLocked: false },
+    lootOpens: !!getRoom(me.roomId)?.saferoom && !!me.hudUnlocked,
+    campaign: { hudLocked: !me.hudUnlocked },
     encounter: rtMobs.length ? { phase: 'act', monsters: rtMobs } : null,
   };
   return renderPaperSheet({
@@ -708,7 +760,9 @@ function render() {
 
   const sheet = sheetCrawlerFromWorld(world, playerId, catalog);
   mePill.hidden = false;
-  mePill.textContent = `${me.name} · HP ${me.hp}/${me.maxHp} · Mana ${me.mana}/${me.maxMana}`;
+  mePill.textContent = me.hudUnlocked
+    ? `${me.name} · HP ${me.hp}/${me.maxHp} · Mana ${me.mana}/${me.maxMana}`
+    : `${me.name} · 🔒 HUD Offline (Find Tutorial Guild)`;
 
   const inviteCount = (me.pendingInvites || []).length;
   const tabs = h('nav', { class: 'world-tabs', 'aria-label': 'Persistent World views' },
@@ -750,7 +804,9 @@ async function connectWithSecret(secret) {
   render();
   client = await connectWorldPlayer({
     secret,
+    onCatalog: applyCatalog,
     onSnapshot: applySnapshot,
+    onTts: playGeminiTtsClip,
     onStatus(st) {
       connState = st.state || 'online';
       render();

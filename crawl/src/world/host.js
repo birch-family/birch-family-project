@@ -7,7 +7,7 @@
 import { createGamepadMenuNav } from '../../../shared/gamepad-nav.js';
 import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
 import { h, btn, fill, keepAwake } from '../ui.js';
-import { AI_GM_MODELS, callGeminiAiGm, testGeminiKey } from '../aigm.js';
+import { AI_GM_MODELS, callGeminiAiGm, callGeminiLiveTts, downsampleWavForRelay, bytesToBase64, testGeminiKey } from '../aigm.js';
 import { createNightLog } from '../nightlog.js';
 import { formatCollapseCountdown, getRoom } from './map.js';
 import {
@@ -98,10 +98,16 @@ function hostLog(ev, data = {}, lvl = 'info') {
 let aiCfg = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem(AI_CFG_STORAGE) || 'null');
-    if (saved) return { enabled: !!saved.enabled, model: AI_GM_MODELS.some((m) => m.id === saved.model) ? saved.model : DEFAULT_WORLD_AI_MODEL };
+    if (saved) {
+      return {
+        enabled: !!saved.enabled,
+        model: AI_GM_MODELS.some((m) => m.id === saved.model) ? saved.model : DEFAULT_WORLD_AI_MODEL,
+        liveVoice: saved.liveVoice !== undefined ? !!saved.liveVoice : true,
+      };
+    }
   } catch { /* */ }
   const hasKey = !!getAiKey();
-  return { enabled: hasKey, model: DEFAULT_WORLD_AI_MODEL };
+  return { enabled: hasKey, model: DEFAULT_WORLD_AI_MODEL, liveVoice: true };
 })();
 
 let aiUsage = (() => {
@@ -141,6 +147,20 @@ function flash(msg) {
   setTimeout(() => { if (statusFlash === msg) { statusFlash = ''; render(); } }, 3800);
 }
 
+function broadcastCatalog() {
+  if (!transport || netStatus.closed) return;
+  transport.publishCatalog?.({
+    packTitle: catalog.packTitle,
+    packLogo: catalog.packLogo,
+    sceneImages: catalog.sceneImages || {},
+    assetBase,
+    pregens: catalog.pregens,
+    items: [...catalog.items.values()],
+    builder: catalog.builder || null,
+    at: Date.now(),
+  }).catch(() => {});
+}
+
 function broadcastSnapshot() {
   saveHostWorld(world);
   if (!transport || netStatus.closed) return;
@@ -148,9 +168,7 @@ function broadcastSnapshot() {
     world,
     packTitle: catalog.packTitle,
     packLogo: catalog.packLogo,
-    sceneImages: catalog.sceneImages || {},
     assetBase,
-    pregens: catalog.pregens,
     hostVersion: REPO_VERSION,
     latestVersion,
     at: Date.now(),
@@ -176,6 +194,37 @@ function dispatchHost(action) {
     hostLog('action', { type: action?.type, playerId: action?.playerId || null, refused: res.error || 'refused' }, 'warn');
   }
   return res;
+}
+
+/** Synthesize and stream a real Gemini Live TTS voice clip to the player's browser (API key never leaves Host). */
+async function streamGeminiVoice({ apiKey, queueId, crawlerId, title = '', text = '' }) {
+  if (!aiCfg.liveVoice || !apiKey || !text || !transport?.publishTts) return;
+  const isMordecai = /mordecai|guide/i.test(title);
+  const voice = isMordecai ? 'charon' : 'laomedeia';
+  const style = isMordecai
+    ? 'Weathered, gruff, practical alien Game Guide speaking warmly to a Floor One crawler.'
+    : 'Sardonic, gleeful, darkly funny sci-fi Dungeon AI reality-TV showrunner voice.';
+  const t0 = Date.now();
+  try {
+    const tts = await callGeminiLiveTts({ apiKey, text, voice, style });
+    if (!tts.ok || !tts.bytes) {
+      hostLog('ai-tts-error', { error: tts.error || 'TTS failed', ms: Date.now() - t0, crawlerId }, 'warn');
+      return;
+    }
+    const compact = downsampleWavForRelay(tts.bytes, { maxBytes: 125000 });
+    if (!compact) return;
+    await transport.publishTts({
+      id: `${queueId}-${Date.now()}`,
+      crawlerId,
+      title,
+      mime: compact.mime,
+      b64: bytesToBase64(compact.bytes),
+      at: Date.now(),
+    });
+    hostLog('ai-tts', { model: tts.model, ms: Date.now() - t0, bytes: compact.bytes.length, rate: compact.sampleRate, crawlerId });
+  } catch (e) {
+    hostLog('ai-tts-error', { error: e?.message || String(e), ms: Date.now() - t0, crawlerId }, 'warn');
+  }
 }
 
 /** Process the next (or a specific) pending player prompt or settled roll via Gemini (with auto-retry on 503 spikes). */
@@ -224,6 +273,15 @@ async function pumpAiQueue({ manual = false, queueId = null } = {}) {
         ruling: res.data,
         meta: { source: 'gemini', model: res.model },
       });
+      if (aiCfg.liveVoice && res.data.narration) {
+        streamGeminiVoice({
+          apiKey,
+          queueId: next.id,
+          crawlerId: next.crawlerId,
+          title: res.data.title || 'Dungeon AI',
+          text: res.data.narration,
+        });
+      }
     } else {
       lastAiError = res.error || 'Gemini AI GM call failed.';
       hostLog('ai-gm-error', { error: lastAiError, ms: Date.now() - t0, crawlerId: next.crawlerId }, 'error');
@@ -494,7 +552,12 @@ function render() {
         saveAiCfg();
         render();
         if (aiCfg.enabled) pumpAiQueue();
-      }, { class: aiCfg.enabled ? 'primary small' : 'ghost small' })),
+      }, { class: aiCfg.enabled ? 'primary small' : 'ghost small' }),
+      btn(aiCfg.liveVoice ? '🎙️ Gemini Voice ON' : '🔇 Gemini Voice OFF', () => {
+        aiCfg.liveVoice = !aiCfg.liveVoice;
+        saveAiCfg();
+        render();
+      }, { class: aiCfg.liveVoice ? 'ghost small' : 'ghost small', 'aria-pressed': String(!!aiCfg.liveVoice), title: 'Stream real Gemini Live TTS narration to player browsers (API key stays on Host)' })),
     h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' } },
       h('span', { class: 'muted small' }, `💰 Est. Spend: $${aiUsage.costUsd.toFixed(2)} / $10.00 (${aiUsage.calls} call${aiUsage.calls === 1 ? '' : 's'})`),
       aiUsage.calls > 0
@@ -665,6 +728,7 @@ async function boot() {
       nightLog = createNightLog({ night: transport, gmKey: loaded.gmKey, onChange: () => render() });
     }
     hostLog('page-load', { mode: netStatus.mode, worldId: world.id, crawlers: Object.keys(world.crawlers || {}).length });
+    broadcastCatalog();
     broadcastSnapshot();
   } catch (e) {
     netStatus = { ...netStatus, state: 'error' };
@@ -675,14 +739,14 @@ async function boot() {
 
   // Lightweight 1s real-world countdown tick (textContent only, zero layout reads!)
   setInterval(updateClockOnly, 1000);
-  // Every 60s apply passive Safe Room heals & mob respawns — broadcast ONLY when state actually changed!
+  // Every 15s apply passive Safe Room heals & mob respawns — broadcast ONLY when state actually changed (0 idle traffic!)
   setInterval(() => {
     const changed = applyWorldTimeTick(world, Date.now());
     if (changed) {
       broadcastSnapshot();
       render();
     }
-  }, 60 * 1000);
+  }, 15 * 1000);
 
   // Host-only 10-min GitHub Pages version check (~500B static file, 0 Firebase usage)
   if (worldIsCloud()) {

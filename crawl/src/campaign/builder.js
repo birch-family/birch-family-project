@@ -166,6 +166,11 @@ export function skillDetail(skill, tables) {
   return parts.join(' · ');
 }
 
+/** Rank 5 upgrade preview text for a skill, if documented in the tables. */
+export function skillUpgrade5(skill, tables) {
+  return tables?.skills?.[skill?.name]?.upgrade5 || '';
+}
+
 /**
  * Combat choices this crawler can take: weapons, hand-to-hand styles, and starting spells
  * (ok: false with a reason when the stat isn't there).
@@ -338,8 +343,16 @@ export function buildCrawler(draft, tables, rules, opts = {}) {
     if (bg) wasted.push({ name: choice.skill, stage: 'combat', rank: Math.min(bg.rank, r.combatRank) });
     const rank = Math.min(r.rankCap, Math.max(r.combatRank, bg?.rank ?? 0));
     if (bg) skills.splice(skills.indexOf(bg), 1);
-    attacks.push(attackFor(choice, rank, values, r));
-    if (choice.effect) skills.push({ name: choice.effect.name, rank: r.styleEffectRank, type: 'Passive', ...(choice.effect.notes ? { notes: choice.effect.notes } : {}) });
+    const atk = attackFor(choice, rank, values, r);
+    const customWep = String(draft.combat?.weaponLabel || '').trim().slice(0, 40);
+    if (customWep && choice.kind === 'weapon' && customWep.toLowerCase() !== choice.name.toLowerCase()) {
+      atk.name = `${customWep} (${choice.name})`;
+    }
+    attacks.push(atk);
+    const chosenEffect = (Array.isArray(choice.effectOptions) && choice.effectOptions.length)
+      ? (choice.effectOptions.find((e) => e.name === draft.combat?.effectName) || choice.effectOptions[0])
+      : choice.effect;
+    if (chosenEffect) skills.push({ name: chosenEffect.name, rank: r.styleEffectRank, type: 'Passive', ...(chosenEffect.notes ? { notes: chosenEffect.notes } : {}) });
     for (const it of choice.items || []) addInv(inventory, it);
     for (const boxId of choice.loot || []) startLoot.push(boxId);
   }
@@ -373,16 +386,20 @@ export function buildCrawler(draft, tables, rules, opts = {}) {
   }
 
   const conMod = stats.con.mod;
+  const raceLabel = String(draft.earlyRace || '').trim().slice(0, 48)
+    || (kind === 'animal' ? String(draft.species).trim() : 'Human');
+  const classLabel = String(draft.earlyClass || '').trim().slice(0, 48) || 'Not yet assigned';
   return {
     id,
     name: String(draft.name).trim(),
-    race: kind === 'animal' ? String(draft.species).trim() : 'Human',
+    race: raceLabel,
     pronouns: draft.pronouns || '',
     level: 1,
     crawlerNumber: formatNumber(draft.crawlerNumber),
-    class: 'Not yet assigned',
+    class: classLabel,
     floor: 1,
     ...(opts.portrait || draft.portrait ? { portrait: opts.portrait || draft.portrait } : {}),
+    ...(draft.avatarColor ? { avatarColor: String(draft.avatarColor).slice(0, 24) } : {}),
     blurb: String(draft.blurb || '').trim(),
     stats,
     health: { max: Math.max(1, conMod) * r.healthSlots, boxes: r.healthSlots },
