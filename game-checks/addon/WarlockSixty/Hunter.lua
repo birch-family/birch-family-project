@@ -627,27 +627,63 @@ local function tokenFor(guid, skip)
   end
 end
 
+-- Two secure ways to place a marker; which one Forever honours isn't known, so the key starts
+-- with the first and moves to the other if a press places nothing. "raidtarget" is the secure
+-- button's own marker action; "macro" runs /tm [@unit] k.
+local METHODS = { "raidtarget", "macro" }
+local method = 1
+local keyStats = { presses = 0, placed = 0, missed = 0, idle = 0 }
+local armWhy, lastPress = "nothing yet", "none yet"
+
+local function noteKey()
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if diag then
+    diag.markKey = ("key %s via %s: %d presses, %d placed, %d placed nothing, %d with nothing readied; readied: %s; last press: %s"):format(
+      tostring(M.key and M.key() or "none"), METHODS[method], keyStats.presses, keyStats.placed, keyStats.missed,
+      keyStats.idle, armWhy, lastPress)
+  end
+  if M.onStatus then pcall(M.onStatus) end
+end
+
+local function setMethod(unit, marker)
+  if METHODS[method] == "raidtarget" then
+    markBtn:SetAttribute("type", "raidtarget")
+    markBtn:SetAttribute("action", "set")
+    markBtn:SetAttribute("unit", unit)
+    markBtn:SetAttribute("marker", marker)
+  else
+    markBtn:SetAttribute("type", "macro")
+    markBtn:SetAttribute("macrotext", ("/tm [@%s] %d"):format(unit, marker))
+  end
+end
+
 --- Points the marker key at the newest quest mob still near and unmarked, with the next marker;
 --- with none, the key does nothing. Out of combat only (WoW's rule for secure buttons).
 function M.arm(skip)
-  if not markBtn or locked() then return end
+  if not markBtn then return end
+  if locked() then armWhy = "no (in combat)"; return end
   armed = nil
-  if M.markOn() and canMark() then
+  if not M.markOn() then armWhy = "no (Mark quest mobs is off)"
+  elseif not canMark() then armWhy = markBlocked and "no (WoW refused the marker)" or "no (in a raid, not leader or assist)"
+  else
+    local waiting = 0
     for i = #order, 1, -1 do
       local guid = order[i]
       local unit = pending[guid] and tokenFor(guid, skip)
+      if pending[guid] then waiting = waiting + 1 end
       if unit and not (GetRaidTargetIndex and GetRaidTargetIndex(unit)) and not (UnitIsDead and UnitIsDead(unit)) then
         local marker = lastMark % 8 + 1
-        markBtn:SetAttribute("type", "macro")
-        markBtn:SetAttribute("macrotext", ("/tm [@%s] %d"):format(unit, marker))
+        setMethod(unit, marker)
         armed = { guid = guid, unit = unit, marker = marker, name = UnitName and UnitName(unit) }
-        if M.onStatus then pcall(M.onStatus) end
+        armWhy = ("%s for %s on %s"):format(MARKER_NAMES[marker], tostring(armed.name), unit)
+        noteKey()
         return
       end
     end
+    armWhy = ("no (no quest mob near and unmarked; %d waiting out of range)"):format(waiting)
   end
   markBtn:SetAttribute("type", nil)
-  if M.onStatus then pcall(M.onStatus) end
+  noteKey()
 end
 
 function M.armed() return armed end
@@ -663,18 +699,58 @@ local function disarm()
   markBtn:SetAttribute("type", nil)
 end
 
--- The key was pressed with the button armed: the marker is placed (unless WoW refused it).
-local function marked1()
-  local a = armed
-  if not a or markBlocked then return end
-  if not (UnitGUID and UnitGUID(a.unit) == a.guid) then M.arm(); return end -- it had moved: nothing placed
+local function placedOn(a)
+  return UnitGUID and UnitGUID(a.unit) == a.guid and GetRaidTargetIndex and GetRaidTargetIndex(a.unit) == a.marker
+end
+
+-- The marker is on the mob: count it, move to the next marker and the next mob.
+local function placed(a)
   lastMark = a.marker
   marked[a.guid], pending[a.guid] = true, nil
   for i = #order, 1, -1 do if order[i] == a.guid then table.remove(order, i) end end
-  stats.marks = stats.marks + 1
+  stats.marks, keyStats.placed = stats.marks + 1, keyStats.placed + 1
   countedAt = markingAt
+  lastPress = ("placed the %s on %s (%s)"):format(MARKER_NAMES[a.marker], tostring(a.name), METHODS[method])
   noteNearby(a.name, "marker " .. a.marker .. " on")
   M.arm()
+end
+
+-- The press placed nothing: try the other way to place a marker from the next press on.
+local function missed(a)
+  if markBlocked then return end
+  keyStats.missed = keyStats.missed + 1
+  local was = METHODS[method]
+  method = method % #METHODS + 1
+  lastPress = ("no marker appeared on %s (%s); next press tries %s"):format(tostring(a.name), was, METHODS[method])
+  if ns.say then ns.say(("The marker key was pressed but no marker appeared (%s). Trying %s from the next press."):format(was, METHODS[method])) end
+  M.arm()
+end
+
+-- After a press: was a marker placed? Raid icons can take a moment to show, so look again shortly.
+local function afterPress()
+  keyStats.presses = keyStats.presses + 1
+  local a = armed
+  if not a then
+    keyStats.idle = keyStats.idle + 1
+    lastPress = "nothing readied: " .. armWhy
+    noteKey()
+    return
+  end
+  if markBlocked then noteKey(); return end
+  if placedOn(a) then placed(a); return end
+  if not (UnitGUID and UnitGUID(a.unit) == a.guid) then -- it had moved: nothing to judge
+    lastPress = "its mob had moved off " .. a.unit
+    M.arm()
+    return
+  end
+  if C_Timer and C_Timer.After then
+    C_Timer.After(0.5, function()
+      if armed ~= a then return end
+      if placedOn(a) then pcall(placed, a) else pcall(missed, a) end
+    end)
+  else
+    missed(a)
+  end
 end
 
 if CreateFrame then
@@ -687,7 +763,7 @@ if CreateFrame then
     local keyDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
     b:RegisterForClicks(keyDown and "LeftButtonDown" or "LeftButtonUp")
     b:SetScript("PreClick", function() markingAt = (GetTime and GetTime()) or 0 end)
-    b:SetScript("PostClick", function() pcall(marked1) end)
+    b:SetScript("PostClick", function() pcall(afterPress) end)
   end
 end
 
@@ -768,6 +844,10 @@ function M.status()
     lines[#lines + 1] = key and ("Marker key: |cffffd100%s|r. %s"):format(key, armed
       and ("Next press puts the %s on %s."):format(MARKER_NAMES[armed.marker], tostring(armed.name))
       or "Nothing to mark right now.") or "|cffffd100No marker key yet:|r click Marker key at the top right and press a key."
+    if key then
+      lines[#lines + 1] = ("Presses: %d (%d placed, %d placed nothing). Last: %s"):format(keyStats.presses,
+        keyStats.placed, keyStats.missed, lastPress)
+    end
   end
   return text, lines
 end
@@ -797,7 +877,7 @@ if CreateFrame then
     elseif e == "PLAYER_REGEN_DISABLED" then disarm()
     elseif e == "PLAYER_REGEN_ENABLED" then if H.active() then M.arm() end
     elseif e == "NAME_PLATE_UNIT_REMOVED" then if armed and armed.unit == a1 then M.arm(a1) end
-    elseif e == "PLAYER_LOGOUT" then if H.active() then noteNearby() end
+    elseif e == "PLAYER_LOGOUT" then if H.active() then noteNearby(); noteKey() end
     elseif e == "UPDATE_MOUSEOVER_UNIT" then M.nearby("mouseover"); M.recheck()
     elseif e == "PLAYER_TARGET_CHANGED" then M.nearby("target"); M.recheck()
     else M.questsChanged() end
