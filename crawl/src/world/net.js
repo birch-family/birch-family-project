@@ -111,29 +111,50 @@ export async function fetchLatestRepoVersion({ fetchImpl = fetch } = {}) {
   }
 }
 
+/** Extract Firebase API key & players' art key from a decrypted gm.bin manifest (see crawl/seal.mjs). */
+export function extractGmManifestKeys(gmList) {
+  return {
+    firebaseApiKey: gmList?.firebase?.apiKey || gmList?.firebaseApiKey || '',
+    playersKey: gmList?.players || gmList?.playersKey || '',
+    packEntry: gmList?.packs?.['floor-one'] || gmList?.packs?.classic || gmList?.pack || Object.values(gmList?.packs || {})[0] || null,
+  };
+}
+
 /**
  * Load the best available Floor One pack:
  *  - In Cloud mode with a saved GM seal key: opens the sealed `floor-one` pack + Firebase API key + players' art key.
  *  - Otherwise: loads `demo/pack.json` so Sample mode works with zero setup.
  */
 export async function loadWorldPack() {
-  if (worldIsCloud() && gmSealKey()) {
+  if (worldIsCloud()) {
+    const gmKey = gmSealKey();
+    if (!gmKey) {
+      return {
+        pack: null,
+        assetBase: 'demo/',
+        firebaseApiKey: '',
+        playersKey: '',
+        gmKey: '',
+        sealed: false,
+        gmMissing: true,
+      };
+    }
     try {
-      const gmKey = gmSealKey();
       const gmList = await openGmList(gmKey);
-      const packEntry = gmList.packs?.['floor-one'] || gmList.packs?.classic || Object.values(gmList.packs || {})[0];
+      const { firebaseApiKey, playersKey, packEntry } = extractGmManifestKeys(gmList);
       if (packEntry) {
         const pack = await openSealedJson(gmKey, packEntry);
-        if (gmList.playersKey) {
-          loadPictures(gmList.playersKey).catch(() => {});
+        if (playersKey) {
+          loadPictures(playersKey).catch(() => {});
         }
         return {
           pack,
           assetBase: 'sealed:',
-          firebaseApiKey: gmList.firebaseApiKey || '',
-          playersKey: gmList.playersKey || '',
+          firebaseApiKey,
+          playersKey,
           gmKey,
           sealed: true,
+          gmMissing: false,
         };
       }
     } catch { /* fall back to demo pack */ }
@@ -141,10 +162,10 @@ export async function loadWorldPack() {
   try {
     const res = await fetch('demo/pack.json');
     if (res.ok) {
-      return { pack: await res.json(), assetBase: 'demo/', firebaseApiKey: '', playersKey: '', gmKey: '', sealed: false };
+      return { pack: await res.json(), assetBase: 'demo/', firebaseApiKey: '', playersKey: '', gmKey: '', sealed: false, gmMissing: false };
     }
   } catch { /* offline fallback */ }
-  return { pack: null, assetBase: 'demo/', firebaseApiKey: '', playersKey: '', gmKey: '', sealed: false };
+  return { pack: null, assetBase: 'demo/', firebaseApiKey: '', playersKey: '', gmKey: '', sealed: false, gmMissing: false };
 }
 
 /**
@@ -207,6 +228,9 @@ export async function startWorldHostTransport({
 
   // Cloud 24/7 Website Mode (Firebase RTDB + 45-min silent auto-renewal)
   const cfg = { ...relayConfig(), ...(firebaseApiKey ? { apiKey: firebaseApiKey } : {}) };
+  if (!cfg.apiKey) {
+    throw new Error('Missing Firebase web key in this browser. Open your saved GM link (gm.html#gm=…) once in this browser, then reload world-host.html.');
+  }
   const relay = createRelay(cfg);
   await relay.signIn();
 

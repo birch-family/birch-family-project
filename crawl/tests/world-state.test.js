@@ -26,6 +26,7 @@ import {
   parseInteractionsUsage,
   estimateAiCostUsd,
 } from '../src/aigm.js';
+import { extractGmManifestKeys } from '../src/world/net.js';
 
 const T0 = 1_800_000_000_000;
 const fixedRng = (val) => (sides) => Math.max(1, Math.min(sides, val));
@@ -338,4 +339,18 @@ test('buildWorldCatalog loads pack.campaign.pregens (prioritizing Prepotente/Car
   assert.equal(cat.pregens[0].portrait, 'img/prepotente.jpg');
   assert.equal(cat.sceneImages.hallway, 'img/scenes/f1-hallway.jpg');
   assert.equal(cat.sceneImages.cover, 'img/scenes/floor-one-cover.jpg');
+});
+
+test('extractGmManifestKeys reads exact seal.mjs gm.bin fields (firebase.apiKey & players)', () => {
+  const gmBin = {
+    v: 1,
+    pack: { f: 'classic-hash' },
+    packs: { 'floor-one': { f: 'f1-hash' } },
+    players: 'players-art-key-123',
+    firebase: { apiKey: 'AIzaTestKey456' },
+  };
+  const out = extractGmManifestKeys(gmBin);
+  assert.equal(out.firebaseApiKey, 'AIzaTestKey456');
+  assert.equal(out.playersKey, 'players-art-key-123');
+  assert.deepEqual(out.packEntry, { f: 'f1-hash' });
 });
