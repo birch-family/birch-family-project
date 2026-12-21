@@ -303,7 +303,8 @@ the Warlock.
   - Click **Set disenchant key** at the top right of the checklist (left of the marker key on
     the Hunter), then press a key you don't use. It's bound to the secure button `JBDisenchant`
     and saved; it's also in WoW's Key Bindings under JB Warlock Sixty. On the Steam Deck, have a
-    button send that key in Steam Input.
+    button send that key in Steam Input, or press a controller button itself (a back paddle is
+    `PADPADDLE1`–`4` in WoW's gamepad mode).
   - Worth is Auctionator's price when it has one (by the item's link, so "of the Monkey" counts),
     else the vendor price; items with neither go last. An item being moved or traded is skipped.
     Only your bags are looked at, never what you wear.
@@ -329,6 +330,13 @@ the Warlock.
     - Click **Set marker key** at the top right of the Hunter checklist, then press a key you don't
       use (F12, say). It's bound to the secure button `JBQuestMark` and saved; it's also in WoW's
       Key Bindings under JB Warlock Sixty. Click again and press another key to move it; Esc cancels.
+      Both key buttons (this one and the Disenchant key) also take a controller button: WoW sends
+      those as gamepad presses, not keys. The press that clicked the button doesn't count, and B
+      cancels. Diagnostics shows the last try ("Last key binding: Disenchant key: controller
+      button PADPADDLE1 bound", or "refused: …", or "waiting for a key").
+      Keys are bound with WoW's `SetBindingClick` (falling back to `SetBinding("CLICK …")`) and
+      checked afterwards: if WoW didn't take the key, chat says so and the old key stays bound
+      (it's freed only once the new one took).
     - On the Steam Deck, have a button you press often (A) also send that key in Steam Input. Each
       press then marks the newest quest mob still near and unmarked; with nothing to mark it does
       nothing.

@@ -758,15 +758,9 @@ end
 --- Binds the Disenchant key (its old key is unbound). Returns ok and the action the key had before,
 --- or nil and why not.
 function ns.bindDisenchantKey(key)
-  if type(key) ~= "string" or key == "" or not SetBinding then return nil, "no key" end
-  if deLocked() then return nil, "not in combat" end
-  local was = GetBindingAction and GetBindingAction(key)
-  for _, old in ipairs({ GetBindingKey and GetBindingKey(DE_BIND) }) do SetBinding(old) end
-  SetBinding(key, DE_BIND)
-  if SaveBindings then SaveBindings((GetCurrentBindingSet and GetCurrentBindingSet()) or 1) end
-  if was == DE_BIND or was == "" then was = nil end
+  local ok, was = ns.bindClick(key, "JBDisenchant")
   deNote()
-  return true, was
+  return ok, was
 end
 ns.disenchantKnown = deKnown
 

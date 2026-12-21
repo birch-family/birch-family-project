@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.16.0"
+local VERSION = "1.16.1"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -3213,6 +3213,34 @@ local function noteError(event, err)
   diag.errs[msg] = { msg = msg, n = 1, t = now() }
 end
 ns.say, ns.noteError = say, noteError
+
+--- Binds a key to a click on the named secure button (the marker key, the Disenchant key).
+--- SetBindingClick is WoW's own call for that; SetBinding("CLICK name:LeftButton") is the
+--- fallback. Checked afterwards: the old key is freed only once the new one took. Returns ok and
+--- the action the key had before (it loses it), or nil and why not.
+function ns.bindClick(key, name)
+  if type(key) ~= "string" or key == "" then return nil, "no key" end
+  if not (SetBinding and GetBindingKey) then return nil, "no key bindings here" end
+  if InCombatLockdown and InCombatLockdown() then return nil, "not in combat" end
+  if not _G[name] then return nil, ("its button %s is missing (restart WoW after the update)"):format(name) end
+  local cmd = "CLICK " .. name .. ":LeftButton"
+  local function bound()
+    for _, k in ipairs({ GetBindingKey(cmd) }) do if k == key then return true end end
+    return false
+  end
+  local was = GetBindingAction and GetBindingAction(key)
+  local olds = { GetBindingKey(cmd) }
+  if SetBindingClick then pcall(SetBindingClick, key, name, "LeftButton") end
+  if not bound() then pcall(SetBinding, key, cmd) end
+  if not bound() then
+    return nil, ("WoW didn't take %s (restart WoW once after an update that adds a key)"):format(key)
+  end
+  -- only once the new key took: free the old one
+  for _, old in ipairs(olds) do if old ~= key then SetBinding(old) end end
+  if SaveBindings then SaveBindings((GetCurrentBindingSet and GetCurrentBindingSet()) or 1) end
+  if was == cmd or was == "" then was = nil end
+  return true, was
+end
 -- Let Escape or Steam Deck "B" (PAD2) close an addon window without touching UISpecialFrames
 -- (avoiding Blizzard panel-manager taint). Other keys/buttons pass straight through.
 function ns.makeClosable(frame, onClose)
