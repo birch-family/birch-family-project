@@ -666,7 +666,7 @@ export async function callGeminiLiveTts({ apiKey, text, voice = 'laomedeia', sty
         body: JSON.stringify({
           model: m,
           input: [{ type: 'user_input', content: [{ type: 'text', text: spoken, annotations: fullStyle ? [{ type: 'speech_metadata', style: fullStyle }] : undefined }] }],
-          response_format: { type: 'audio', mime_type: 'audio/wav', sample_rate: 16000 },
+          response_format: { type: 'audio' },
           generation_config: { speech_config: [{ voice }] },
         }),
       });

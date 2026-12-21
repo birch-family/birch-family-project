@@ -287,7 +287,7 @@ export function canDraw3d() {
  * Dice in their own canvas, sized to `container`. Draws only while dice move.
  * @returns {{ roll: (list) => Promise<void>, destroy: () => void, el: HTMLCanvasElement } | null} null without WebGL
  */
-export function createDiceTray(container, { speed = 1, maxDpr = 2 } = {}) {
+export function createDiceTray(container, { speed = 1, near = 0.62, lift = 0, maxDpr = 2 } = {}) {
   if (!canDraw3d()) return null;
   let renderer;
   try {
@@ -300,14 +300,13 @@ export function createDiceTray(container, { speed = 1, maxDpr = 2 } = {}) {
   const el = renderer.domElement;
   el.className = 'dice-canvas';
   container.append(el);
-  // a phone's tray is small: the camera comes in close and looks straight at the dice
-  const set = createDiceSet({ speed, near: 0.62, lift: 0 });
+  const set = createDiceSet({ speed, near, lift });
   let raf = 0;
   let w = 0;
   let hgt = 0;
   const size = () => {
-    w = container.clientWidth || 300;
-    hgt = container.clientHeight || 160;
+    w = container.clientWidth || window.innerWidth || 300;
+    hgt = container.clientHeight || window.innerHeight || 160;
     renderer.setSize(w, hgt, false);
     set.setAspect(w / hgt);
     renderer.render(set.scene, set.camera);
@@ -322,10 +321,18 @@ export function createDiceTray(container, { speed = 1, maxDpr = 2 } = {}) {
   };
   return {
     el,
+    resize: size,
     roll(list) {
+      size();
       const p = set.roll(list);
       if (!raf) raf = requestAnimationFrame(frame);
       return p;
+    },
+    clear() {
+      cancelAnimationFrame(raf);
+      raf = 0;
+      set.clear();
+      renderer.render(set.scene, set.camera);
     },
     destroy() {
       cancelAnimationFrame(raf);

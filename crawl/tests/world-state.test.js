@@ -41,6 +41,13 @@ import {
 } from '../src/aigm.js';
 import { extractGmManifestKeys } from '../src/world/net.js';
 import { createOptimisticTracker, describePendingAction } from '../src/world/optimistic.js';
+import {
+  POI_RETRY_COOLDOWN_MS,
+  AI_PROMPT_COOLDOWN_MS,
+  cooldownRuleForSkill,
+  activeCooldownList,
+  formatCooldown,
+} from '../src/world/cooldowns.js';
 
 const T0 = 1_800_000_000_000;
 const fixedRng = (val) => (sides) => Math.max(1, Math.min(sides, val));
@@ -317,9 +324,9 @@ test('Persistent AI GM memory includes recentHistory, party chat, searched POIs,
 
   assert.ok(world.rooms.bookstore.storyNotes.some((n) => n.includes('mahogany bookcase')));
 
-  // Next prompt in the same room carries full persistent memory!
-  world = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'Look inside the gap behind it' }, { catalog, now: T0 + 5000 }).world;
-  const req = buildWorldAiRequest(world, world.aiQueue[1], catalog, { now: T0 + 5000 });
+  // Next prompt in the same room (after prompt cooldown) carries full persistent memory!
+  world = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'Look inside the gap behind it' }, { catalog, now: T0 + 20000 }).world;
+  const req = buildWorldAiRequest(world, world.aiQueue[1], catalog, { now: T0 + 20000 });
   const ctx = JSON.parse(req.userPrompt);
   assert.ok(ctx.room.roomStoryNotes.some((n) => n.includes('mahogany bookcase')), 'roomStoryNotes passed to AI GM');
   assert.ok(ctx.recentHistory.some((h) => h.includes('Secret Shelf')), 'recentHistory passed to AI GM');
@@ -780,4 +787,141 @@ test('Gemini Live TTS relay packing preserves exact 1.000x pitch & duration on 3
     sPrev = cur;
   }
   assert.ok(Math.abs(sCrossings - freqHz) <= 2, `Single WAV pitch must remain ~${freqHz} Hz, got ${sCrossings} Hz`);
+});
+
+test('Anti-exploit cooldowns: POI retry lockout + AI Favor bypass, skill cooldowns & First Aid, combat disengage parting strike, prompt spam & potion waste guards', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'prepotente' }, { catalog, now: T0 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 1000 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'bookstore' }, { catalog, now: T0 + 2000 }).world;
+
+  // 1. Full-HP Healing Potion guard: refuses without consuming potion!
+  const qtyBefore = world.crawlers.p1.inventory.find((x) => x.itemId === 'healing-potion')?.qty;
+  const fullUse = reduceWorld(world, { type: 'world/use-item', playerId: 'p1', itemId: 'healing-potion' }, { catalog, now: T0 + 2500 });
+  assert.equal(fullUse.ok, false);
+  assert.match(fullUse.error, /already at full Health/i);
+  assert.equal(world.crawlers.p1.inventory.find((x) => x.itemId === 'healing-potion')?.qty, qtyBefore);
+
+  // 2. Failed POI search triggers 30-min cooldown (stops infinite bookcase re-rolling!)
+  world = reduceWorld(world, { type: 'world/search', playerId: 'p1', poiId: 'hollow-bookcase' }, { catalog, now: T0 + 3000 }).world;
+  assert.ok(world.crawlers.p1.pendingRoll);
+  // Trying to send an AI prompt while a roll is pending is blocked!
+  const blockedPrompt = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'Check something else' }, { catalog, now: T0 + 3100 });
+  assert.equal(blockedPrompt.ok, false);
+  // Fail the bookcase check (roll 1)
+  world = reduceWorld(world, { type: 'world/roll-resolve', playerId: 'p1', faces: [1] }, { catalog, now: T0 + 3200 }).world;
+  assert.ok(world.crawlers.p1.poiCooldowns['hollow-bookcase'] === T0 + 3200 + POI_RETRY_COOLDOWN_MS);
+  // Free immediate retry is blocked!
+  const retryBlocked = reduceWorld(world, { type: 'world/search', playerId: 'p1', poiId: 'hollow-bookcase' }, { catalog, now: T0 + 5000 });
+  assert.equal(retryBlocked.ok, false);
+  assert.match(retryBlocked.error, /retry in/i);
+  // Spending 1 AI Favor bypasses cooldown cleanly!
+  const favorBefore = world.crawlers.p1.favor;
+  const retryFavor = reduceWorld(world, { type: 'world/search', playerId: 'p1', poiId: 'hollow-bookcase', spendFavor: true }, { catalog, now: T0 + 6000 });
+  assert.equal(retryFavor.ok, true);
+  assert.equal(retryFavor.world.crawlers.p1.favor, favorBefore - 1);
+  world = reduceWorld(retryFavor.world, { type: 'world/roll-resolve', playerId: 'p1', faces: [20] }, { catalog, now: T0 + 6500 }).world;
+  assert.ok(world.crawlers.p1.searchedPois.includes('hollow-bookcase'));
+
+  // 3. Skill cooldowns: Perception locks for 10m & ticks usedSkills; Rank 5 Powerful Strike drops 30h -> 10h
+  assert.equal(cooldownRuleForSkill('Powerful Strike', 1).ms, 30 * 3600 * 1000);
+  assert.equal(cooldownRuleForSkill('Powerful Strike', 5).ms, 10 * 3600 * 1000);
+  const usePerc = reduceWorld(world, { type: 'world/use-skill', playerId: 'p1', skillName: 'Perception' }, { catalog, now: T0 + 10000 });
+  assert.equal(usePerc.ok, true);
+  world = usePerc.world;
+  assert.ok(world.crawlers.p1.usedSkills.includes('Perception'));
+  assert.ok(activeCooldownList(world.crawlers.p1, T0 + 11000).some((c) => c.label === 'Perception'));
+  // Dismiss pending AI queue item and verify Perception STILL stays locked on 10m cooldown!
+  world = reduceWorld(world, { type: 'world/ai-dismiss', queueId: world.aiQueue.at(-1).id }, { catalog, now: T0 + 12000 }).world;
+  const spamPerc = reduceWorld(world, { type: 'world/use-skill', playerId: 'p1', skillName: 'Perception' }, { catalog, now: T0 + 13000 });
+  assert.equal(spamPerc.ok, false);
+  assert.match(spamPerc.error, /cooldown/i);
+
+  // 4. AI prompt spacing cooldown (15s) blocks rapid spam
+  world = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'First prompt' }, { catalog, now: T0 + 20000 }).world;
+  world = reduceWorld(world, { type: 'world/ai-apply', queueId: world.aiQueue.at(-1).id, crawlerId: 'p1', ruling: { decision: 'resolve', title: 'AI', narration: 'Noted.' } }, { catalog, now: T0 + 22000 }).world;
+  const spamPrompt = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'Fast spam' }, { catalog, now: T0 + 23000 });
+  assert.equal(spamPrompt.ok, false);
+  const okPrompt = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'Thoughtful action' }, { catalog, now: T0 + 20000 + AI_PROMPT_COOLDOWN_MS + 100 });
+  assert.equal(okPrompt.ok, true);
+  // Second prompt while first is still pending is blocked!
+  const dupPrompt = reduceWorld(okPrompt.world, { type: 'world/prompt', playerId: 'p1', text: 'Second prompt' }, { catalog, now: T0 + 55000 });
+  assert.equal(dupPrompt.ok, false);
+  world = reduceWorld(okPrompt.world, { type: 'world/ai-dismiss', queueId: okPrompt.world.aiQueue.at(-1).id }, { catalog, now: T0 + 56000 }).world;
+
+  // 5. First Aid resolves mechanically (heals HP without AI queue call) and sets 15m cooldown
+  world.crawlers.p1.hp = 10;
+  const fa = reduceWorld(world, { type: 'world/use-skill', playerId: 'p1', skillName: 'First Aid' }, { catalog, now: T0 + 60000, rng: fixedRng(15) });
+  assert.equal(fa.ok, true);
+  assert.ok(fa.world.crawlers.p1.hp > 10);
+  assert.equal(formatCooldown(65000), '1m 05s');
+  world = fa.world;
+
+  // 6. Mid-combat world/move anti-cheese: attacking a mob then walking out without Guard triggers a parting strike!
+  const hpBeforeMove = world.crawlers.p1.hp;
+  world = reduceWorld(world, { type: 'world/attack', playerId: 'p1', attackIndex: 0 }, { catalog, now: T0 + 70000, rng: fixedRng(2) }).world; // miss, still 1 action left
+  const walkOut = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 71000, rng: fixedRng(19) }); // mob hits parting strike!
+  assert.equal(walkOut.ok, true);
+  assert.equal(walkOut.world.crawlers.p1.roomId, 'hallway');
+  assert.ok(walkOut.world.crawlers.p1.hp < hpBeforeMove, 'Walking out mid-combat without Guarding must suffer a parting strike');
+});
+
+test('Cross-device 4-digit PIN + Custom Crawler Blueprints (Play As-Is, survive world/reset & delete)', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  const draft = {
+    name: 'Jaybles',
+    pronouns: 'he/him',
+    kind: 'human',
+    earlyClass: 'Dungeon Scout / Rogue',
+    avatarColor: '#1d4ed8',
+    blurb: 'Sharp-eyed floor scout.',
+    crawlerNumber: '4,102,999',
+    pin: '2468',
+    backgrounds: {
+      childhood: { option: 'street-kid', skills: ['Streetwise', 'Perception'] },
+      adolescence: { option: 'athlete-teen', skills: ['Running', 'Endurance'] },
+      career: { option: 'investigator-pro', skills: ['Investigation', 'Tactics'] },
+      hobby: { option: 'camper-hobby', skills: ['Survival', 'Tracking'] },
+    },
+    stats: { method: 'array', values: { str: 5, int: 6, con: 4, dex: 3, cha: 2 } },
+    combat: { id: 'bow', weaponLabel: 'Birch Recurve' },
+    personal: { trauma: 'Fear of the dark', looseEnd: 'Never sent that letter', regret: 'Stayed quiet when I shouldn’t have', secret: {} },
+    story: { outside: 'Walking the dog in the rain.', party: 'Looking for allies.' },
+    kit: 'outdoorsy',
+    custom: {},
+  };
+
+  // Register custom crawler -> automatically saves blueprint (with PIN stripped!) & sets crawler PIN
+  const r1 = reduceWorld(world, { type: 'world/register', playerId: 'p-jb', draft }, { catalog, now: T0 });
+  assert.equal(r1.ok, true);
+  world = r1.world;
+  assert.equal(world.crawlers['p-jb'].pin, '2468');
+  assert.equal(world.blueprints.length, 1);
+  assert.equal(world.blueprints[0].name, 'Jaybles');
+  assert.equal(world.blueprints[0].draft.pin, undefined, 'Blueprint must never leak personal PIN');
+
+  // Update & clear PIN via world/set-pin
+  assert.equal(reduceWorld(world, { type: 'world/set-pin', playerId: 'p-jb', pin: '12' }, { catalog, now: T0 + 500 }).ok, false);
+  world = reduceWorld(world, { type: 'world/set-pin', playerId: 'p-jb', pin: '9876' }, { catalog, now: T0 + 600 }).world;
+  assert.equal(world.crawlers['p-jb'].pin, '9876');
+
+  // Reset 6-day world -> preserves saved Custom Crawler Blueprints!
+  world = reduceWorld(world, { type: 'world/reset' }, { catalog, now: T0 + 1000 }).world;
+  assert.equal(Object.keys(world.crawlers).length, 0);
+  assert.equal(world.blueprints.length, 1);
+
+  // Another player joins using that Blueprint As-Is with a custom name!
+  const bpId = world.blueprints[0].id;
+  const r2 = reduceWorld(world, { type: 'world/register', playerId: 'p-friend', blueprintId: bpId, name: 'Jaybles Jr' }, { catalog, now: T0 + 2000 });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.world.crawlers['p-friend'].name, 'Jaybles Jr');
+  assert.ok(r2.world.crawlers['p-friend'].skills.some((s) => s.name === 'Perception'));
+  assert.ok(r2.world.crawlers['p-friend'].attacks.some((a) => /Birch Recurve|Bow/i.test(a.name)));
+
+  // Host can delete a blueprint cleanly
+  const rDel = reduceWorld(r2.world, { type: 'world/delete-blueprint', blueprintId: bpId }, { catalog, now: T0 + 3000 });
+  assert.equal(rDel.ok, true);
+  assert.equal(rDel.world.blueprints.length, 0);
 });

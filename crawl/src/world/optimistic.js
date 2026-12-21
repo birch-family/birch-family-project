@@ -36,6 +36,8 @@ export function describePendingAction(action, { attackName = '' } = {}) {
   if (t === 'world/spend-favor') return 'Spending AI Favor…';
   if (t === 'world/flee') return 'Disengaging from fight…';
   if (t === 'world/bopca-heal') return 'Ordering Bopca Hot Meal…';
+  if (t === 'world/use-skill') return action.skillName ? `Using ${action.skillName}…` : 'Rolling check…';
+  if (t === 'world/set-pin') return 'Saving PIN…';
   if (t === 'world/prompt') return 'Sending to AI GM…';
   if (t === 'world/unlock-hud') return 'Initializing Crawler HUD…';
   if (t === 'world/party-chat') return 'Sending party message…';
@@ -58,6 +60,13 @@ export function createOptimisticTracker() {
     let view = serverWorld;
     for (const p of pending) {
       if (!OPTIMISTIC_ACTIONS.has(p.action.type)) continue;
+      // Don't fake optimistic room move if disengaging mid-combat will roll a server parting strike!
+      if (p.action.type === 'world/move') {
+        const me = view?.crawlers?.[p.action.playerId];
+        const mobs = (view?.rooms?.[me?.roomId]?.mobs || []).filter((m) => !m.down);
+        const engaged = mobs.length > 0 && (me?.firstStrikeUsed || (Number.isFinite(me?.combatActions) && me.combatActions < 2) || (me?.combatRound || 1) > 1);
+        if (engaged && !me?.combatGuard) continue;
+      }
       const res = reduceWorld(view, p.action, { catalog, now: p.startedAt || now });
       if (res.ok && res.world) view = res.world;
     }

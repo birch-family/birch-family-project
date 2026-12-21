@@ -20,6 +20,7 @@ import {
 
 export const DEMO_CHANNEL = 'crawl-world-demo-v1';
 export const HOST_STATE_KEY = 'crawl-world-host-state-v1';
+export const HOST_BLUEPRINTS_KEY = 'crawl-world-blueprints-v1';
 export const HOST_SESSION_KEY = 'crawl-world-host-session-v1';
 export const PLAYER_SECRET_KEY = 'crawl-world-player-secret-v1';
 export const PLAYER_ID_KEY = 'crawl-world-player-id-v1';
@@ -51,17 +52,60 @@ export const savedWorldSecret = () => lsGet(PLAYER_SECRET_KEY);
 export const saveWorldSecret = (s) => lsSet(PLAYER_SECRET_KEY, s);
 export const forgetWorldSecret = () => lsDel(PLAYER_SECRET_KEY);
 
-/** Stable per-browser player ID (overridable via ?pid= for testing multiple players in one browser). */
+/** Stable per-browser player ID (also accepts ?pid= from Cross-Device QR/Resume link and persists it!). */
 export function getOrCreatePlayerId() {
-  const q = new URLSearchParams(location.search).get('pid');
-  if (q && /^[\w-]{2,40}$/.test(q)) return q;
+  const url = new URL(location.href);
+  const q = url.searchParams.get('pid');
+  if (q && /^[\w-]{2,40}$/.test(q)) {
+    lsSet(PLAYER_ID_KEY, q);
+    try {
+      url.searchParams.delete('pid');
+      history.replaceState(null, '', url.pathname + url.search + url.hash);
+    } catch { /* */ }
+    return q;
+  }
   let id = lsGet(PLAYER_ID_KEY);
   if (!id) {
-    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(6));
-    id = 'p-' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    id = generateNewPlayerId();
     lsSet(PLAYER_ID_KEY, id);
   }
   return id;
+}
+
+export function generateNewPlayerId() {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(6));
+  return 'p-' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function setSavedPlayerId(id) {
+  const clean = String(id || '').trim();
+  if (/^[\w-]{2,40}$/.test(clean)) {
+    lsSet(PLAYER_ID_KEY, clean);
+    return clean;
+  }
+  return '';
+}
+
+export function resetToNewPlayerId() {
+  const next = generateNewPlayerId();
+  lsSet(PLAYER_ID_KEY, next);
+  return next;
+}
+
+export function loadSavedBlueprints() {
+  try {
+    const raw = lsGet(HOST_BLUEPRINTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveBlueprints(list) {
+  try {
+    if (Array.isArray(list)) lsSet(HOST_BLUEPRINTS_KEY, JSON.stringify(list.slice(0, 24)));
+  } catch { /* quota */ }
 }
 
 export function loadSavedHostWorld() {

@@ -113,6 +113,7 @@ function blankDraft() {
     story: {},
     kit: null,
     custom: {},
+    pin: '',
   };
 }
 
@@ -855,6 +856,24 @@ export function createWorldBuilder(env) {
         : h('div', { class: 'wb-callout ok' },
             h('b', null, '✓ Everything is complete!'),
             ' Ready to hear the Announcement and step down into Floor One?'),
+      h('div', { class: 'wb-pin-row' },
+        h('label', { class: 'wb-field', style: { maxWidth: '280px' } },
+          h('span', { class: 'wb-label' }, '🔐 Optional 4-Digit Cross-Device PIN'),
+          h('input', {
+            type: 'text',
+            inputmode: 'numeric',
+            maxlength: '4',
+            autocomplete: 'off',
+            value: draft.pin || '',
+            placeholder: 'e.g. 1234 (optional)',
+            'aria-label': 'Optional 4-digit resume PIN',
+            oninput: (e) => {
+              const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+              e.target.value = digits;
+              mutate((d) => { d.pin = digits; }, { redraw: false });
+            },
+          }),
+          h('small', { class: 'muted' }, 'Protects your crawler when resuming on another phone or laptop (leave blank for 1-tap resume).'))),
       h('div', { class: 'row wrap', style: { gap: '10px', marginTop: '12px' } },
         btn('🗝️ Enter Floor One with This Crawler →', () => {
           if (open.length) return;
@@ -909,5 +928,27 @@ export function createWorldBuilder(env) {
             : null)));
   }
 
-  return { render, hasSavedDraft: () => Boolean(draft.name || Object.keys(draft.backgrounds || {}).length) };
+  function loadDraft(sourceDraft, { fromName = '' } = {}) {
+    if (!sourceDraft || typeof sourceDraft !== 'object') return;
+    const copied = JSON.parse(JSON.stringify(sourceDraft));
+    draft = {
+      ...blankDraft(),
+      ...copied,
+      step: 'identity',
+      crawlerNumber: '',
+      pin: '',
+      name: copied.name ? `${copied.name} (Copy)` : '',
+    };
+    ui.openStage = null;
+    ui.customClass = false;
+    ui.customPersonal = {};
+    ui.notice = `🧬 Cloned from "${fromName || copied.name || 'Custom Blueprint'}" — tweak any step you like, or jump straight to Review!`;
+    save();
+  }
+
+  return {
+    render,
+    loadDraft,
+    hasSavedDraft: () => Boolean(draft.name || Object.keys(draft.backgrounds || {}).length),
+  };
 }

@@ -8,6 +8,7 @@ import { h, btn, asset, modText, healthBar } from './ui.js';
 import {
   SHEET_PAGES, attackFormula, hotlistOf, gearSlotsOf, notesBySection, poseArtFor,
 } from './sheet-core.js';
+import { skillCooldownKey, statCooldownKey, cooldownRuleForSkill, remainingCooldownMs, formatCooldown } from './world/cooldowns.js';
 
 const STORAGE_PREFIX = 'crawl-sheet-notes:';
 
@@ -29,14 +30,19 @@ function saveLocal(crawlerId, data) {
  * Render the 6-page Paper Character Sheet binder.
  * callbacks: { onPage, onAttack, onUseItem, onEquip, onGive, onOpenLoot, onEvade, onReroll, onSkillRoll, onStatRoll }
  */
-export function renderPaperSheet({ view, crawler: c, page = 'combat', incoming = [], rerollable = null, callbacks = {} }) {
+export function renderPaperSheet({ view, crawler: c, page = 'combat', incoming = [], rerollable = null, cooldowns = null, usedSkills = null, now = Date.now(), callbacks = {} }) {
   const activePage = SHEET_PAGES.some((p) => p.id === page) ? page : 'combat';
   const notes = loadLocal(c.id);
   const patchNote = (key, val) => {
     const next = { ...loadLocal(c.id), [key]: val };
     saveLocal(c.id, next);
   };
-  const checkedSkills = new Set(Array.isArray(notes.checkedSkills) ? notes.checkedSkills : []);
+  const cdMap = cooldowns || c.skillCooldowns || {};
+  const serverUsed = Array.isArray(usedSkills) ? usedSkills : (Array.isArray(c.usedSkills) ? c.usedSkills : []);
+  const checkedSkills = new Set([
+    ...(Array.isArray(notes.checkedSkills) ? notes.checkedSkills : []),
+    ...serverUsed,
+  ]);
   const toggleSkillCheck = (name) => {
     const nextSet = new Set(checkedSkills);
     if (nextSet.has(name)) nextSet.delete(name);
@@ -55,9 +61,9 @@ export function renderPaperSheet({ view, crawler: c, page = 'combat', incoming =
     })));
 
   let body;
-  if (activePage === 'combat') body = pageCombat({ view, c, incoming, rerollable, callbacks });
+  if (activePage === 'combat') body = pageCombat({ view, c, incoming, rerollable, cdMap, now, callbacks });
   else if (activePage === 'hotlist') body = pageHotlist({ view, c, notes, patchNote, callbacks });
-  else if (activePage === 'skills') body = pageSkills({ c, checkedSkills, toggleSkillCheck, callbacks });
+  else if (activePage === 'skills') body = pageSkills({ c, checkedSkills, toggleSkillCheck, cdMap, now, callbacks });
   else if (activePage === 'inventory') body = pageInventory({ view, c, callbacks });
   else if (activePage === 'dossier') body = pageDossier({ view, c, notes, patchNote });
   else body = pageAbilities({ c, notes, patchNote });
@@ -68,7 +74,7 @@ export function renderPaperSheet({ view, crawler: c, page = 'combat', incoming =
 }
 
 // ------------------------------------------------------------------ Page 1: Combat & Vitals
-function pageCombat({ view, c, incoming, rerollable, callbacks }) {
+function pageCombat({ view, c, incoming, rerollable, cdMap = {}, now = Date.now(), callbacks }) {
   const hudLocked = !!view.campaign?.hudLocked;
   const boxes = Math.max(1, c.boxes || 10);
   const perSlot = c.maxHp ? (c.maxHp % boxes === 0 ? c.maxHp / boxes : Number((c.maxHp / boxes).toFixed(1))) : 0;
@@ -88,6 +94,9 @@ function pageCombat({ view, c, incoming, rerollable, callbacks }) {
   const statRail = h('div', { class: 'dcc-stat-rail' },
     c.stats.map((st) => {
       const fullName = STAT_NAMES[st.key] || st.key.toUpperCase();
+      const cdKey = statCooldownKey(st.key);
+      const cdRem = remainingCooldownMs(cdMap, cdKey, now);
+      const readyAt = cdRem > 0 ? Number(cdMap[cdKey]) : 0;
       return btn([
         h('div', { class: 'dcc-stat-title' }, fullName),
         h('div', { class: 'dcc-stat-pair' },
@@ -101,9 +110,19 @@ function pageCombat({ view, c, incoming, rerollable, callbacks }) {
         h('div', { class: 'dcc-stat-mod' },
           h('small', null, `${st.key.toUpperCase()} MOD`),
           h('span', { class: 'ink-val' }, modText(st.mod ?? 0))),
+        cdRem > 0
+          ? h('div', {
+              class: 'dcc-cd-pill',
+              'data-cd-until': String(readyAt),
+              'data-cd-prefix': '⏳ ',
+            }, `⏳ ${formatCooldown(cdRem)}`)
+          : null,
       ], () => callbacks.onStatRoll?.(st.key), {
-        class: 'dcc-stat-box',
-        title: `Roll a ${fullName} check (d20${modText(st.mod ?? 0)})`,
+        class: `dcc-stat-box${cdRem > 0 ? ' on-cooldown' : ''}`,
+        disabled: cdRem > 0,
+        title: cdRem > 0
+          ? `${fullName} check on cooldown (${formatCooldown(cdRem)} left)`
+          : `Roll a ${fullName} check (d20${modText(st.mod ?? 0)})`,
       });
     }));
 
@@ -367,22 +386,40 @@ function storyBox(label, text, onEdit = null, editable = false) {
 }
 
 // ------------------------------------------------------------------ Page 3: Skills Ledger
-function pageSkills({ c, checkedSkills, toggleSkillCheck, callbacks }) {
+function pageSkills({ c, checkedSkills, toggleSkillCheck, cdMap = {}, now = Date.now(), callbacks }) {
   const skills = c.skills || [];
   const rows = skills.map((k) => {
     const statText = k.stat ? `${k.stat[0].toUpperCase()}${k.stat.slice(1)} ${modText(k.mod ?? 0)}` : '—';
     const checked = checkedSkills.has(k.name);
-    return h('div', { class: 'dcc-skill-row' },
+    const cdKey = skillCooldownKey(k.name);
+    const cdRem = remainingCooldownMs(cdMap, cdKey, now);
+    const readyAt = cdRem > 0 ? Number(cdMap[cdKey]) : 0;
+    const isPassive = k.check === null || String(k.type || '').toLowerCase() === 'passive';
+    const cdRule = !isPassive ? cooldownRuleForSkill(k.name, k.rank || 1) : null;
+    return h('div', { class: `dcc-skill-row${cdRem > 0 ? ' on-cooldown' : ''}` },
       btn([
-        h('span', { class: 'sk-name ink-val' }, k.fromItem ? `${k.name} 🎒` : k.name),
+        h('span', { class: 'sk-name ink-val' },
+          k.fromItem ? `${k.name} 🎒` : k.name,
+          cdRem > 0
+            ? h('span', {
+                class: 'dcc-cd-pill',
+                style: { marginLeft: '6px' },
+                'data-cd-until': String(readyAt),
+                'data-cd-prefix': '⏳ CD ',
+              }, `⏳ CD ${formatCooldown(cdRem)}`)
+            : null),
         h('span', { class: 'sk-rank ink-val' }, String(k.rank ?? 1)),
         h('span', { class: 'sk-stat ink-val' }, statText),
         h('span', { class: 'sk-type ink-val' }, k.type || 'Unopposed'),
         h('span', { class: 'sk-notes ink-val small' }, k.fromItem && !String(k.notes || '').includes(k.fromItem) ? `${k.notes ? `${k.notes} · ` : ''}From ${k.fromItem}` : (k.notes || '')),
       ], () => callbacks.onSkillRoll?.(k), {
-        class: 'dcc-skill-btn',
-        disabled: k.check === null,
-        title: k.check !== null ? `Try / roll ${k.name} (d20${modText(k.check)})` : `${k.name} (Passive)`,
+        class: `dcc-skill-btn${cdRem > 0 ? ' on-cooldown' : ''}`,
+        disabled: isPassive || cdRem > 0,
+        title: isPassive
+          ? `${k.name} (Passive)`
+          : cdRem > 0
+            ? `${k.name} already used — cooldown ${formatCooldown(cdRem)} remaining`
+            : `Try / roll ${k.name} (d20${modText(k.check)})${cdRule ? ` · ${cdRule.label} cooldown` : ''}`,
       }),
       btn(checked ? '✓' : '', () => toggleSkillCheck(k.name), {
         class: `dcc-skill-tick${checked ? ' on' : ''}`,
