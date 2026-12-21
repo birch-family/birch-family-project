@@ -1350,11 +1350,11 @@ Auctionator = nil
 local rbMod = ns.raidBuffs
 local rbUi = rbMod.ui()
 check(rbUi.bar and rbUi.bar.shown and #rbUi.buttons == 8 and rbUi.raidBtn, "the raid buffs bar shows on login with all 8 buff boxes plus the raid-buffs summary")
-do -- left and right click do the same thing on every box (right fires on release, so right-drag still moves the bar)
+do -- left and right click do the same thing on every box, on the same half of the click (here "cast on key down" is on)
   local both = true
   for _, b in ipairs(rbUi.buttons) do
     local c = table.concat(b.clicks or {}, ",")
-    if not (c:find("LeftButton", 1, true) and c:find("RightButtonUp", 1, true))
+    if c ~= "LeftButtonDown,RightButtonDown" or b.attrs["shift-type1"] ~= "none" or b.attrs["shift-type2"] ~= "none"
       or b.attrs.type ~= "macro" or b.attrs.type1 or b.attrs.type2 or b.attrs.macrotext1 or b.attrs.macrotext2 then both = false end
   end
   local r = table.concat(rbUi.raidBtn.clicks or {}, ",")
@@ -1540,6 +1540,16 @@ do
     for k, t in ipairs(lines) do widget(self.name .. "TextLeft" .. k).text = t end
   end
   W.NumLines = function(self) return self.nlines or 0 end
+  -- Forever's client answers through C_TooltipInfo (as for food); the hidden tooltip is the fallback
+  local tipCalls = 0
+  C_TooltipInfo = { GetUnitAura = function(unit, i, filter)
+    local au = unit == "player" and filter == "HELPFUL" and auras[i]
+    if not au then return nil end
+    tipCalls = tipCalls + 1
+    local lines = { { leftText = au.name } }
+    for _, t in ipairs(au.tip or {}) do lines[#lines + 1] = { leftText = t } end
+    return { lines = lines }
+  end }
   auras = {}
   for i, au in ipairs(before) do auras[i] = au end
   auras[#auras + 1] = { name = "Camp Benefits", spellId = 1229741, dur = 3600, exp = T + 3000, tip = { "Spirit increased by 32.", "50 minutes remaining" } }
@@ -1547,7 +1557,7 @@ do
   auras[#auras + 1] = { name = "First Aid Kit", dur = 3600, exp = T + 2400, tip = { "Stamina increased by 56." } }
   auras[#auras + 1] = { name = "Welcoming Campfire", spellId = 1229739, dur = 60, exp = T + 30, tip = { "Stay seated to gain Camp Benefits." } }
   fire("UNIT_AURA", "player"); settle()
-  check(rbUi.raidBtn.value.text == "5/6", "a camp Spirit buff counts for the missing Divine Spirit")
+  check(rbUi.raidBtn.value.text == "5/6" and tipCalls > 0, "a camp Spirit buff counts for the missing Divine Spirit (read through C_TooltipInfo)")
   rbUi.raidBtn.scripts.OnEnter(rbUi.raidBtn)
   local campTip = table.concat(GameTooltip.lines, "\n")
   check(campTip:find("  + Camp Benefits (camp) (50m)", 1, true) and campTip:find("Blessing of Wisdom (missing)", 1, true)
@@ -1559,7 +1569,7 @@ do
     and WarlockSixtyDB.diag.camp:find("Sharpening Wheel [0] extra", 1, true),
     "what the camp buffs were and what they covered goes to the diagnostics")
   auras = before
-  W.SetUnitAura, W.NumLines = nil, nil
+  W.SetUnitAura, W.NumLines, C_TooltipInfo = nil, nil, nil
   fire("UNIT_AURA", "player"); settle()
   check(rbUi.raidBtn.value.text == "4/6", "without the camp buffs it's back to 4/6")
 end
@@ -2135,6 +2145,48 @@ do
     and pbody:find("To buy:|r Lesser Magic Essence 35, Strange Dust 32, Small Glimmering Shard 29, Soul Dust 60, Silver Rod 1, Shadowgem 1, Golden Rod 1,", 1, true),
     "Enchanting's list says which rod to make before the step that needs it, and buys its materials")
   ench.scripts.OnMouseUp(ench)
+  -- Disenchant: while it waits for an item, bag slots that can't be disenchanted fade
+  do
+    local slots = { -- backpack: item ID, quality
+      { 9001, 2 }, { 9002, 1 }, { 9003, 3 }, { 9004, 2 }, { 9005, 2 }, { 9006, 4 },
+    }
+    local iteminfo = { -- class ID, item level
+      [9001] = { 4, 18 }, [9002] = { 4, 18 }, [9003] = { 2, 37 }, [9004] = { 15, 20 }, [9005] = { 2, 41 }, [9006] = { 4, 62 },
+    }
+    local function button(slot)
+      return { slot = slot, alpha = 1, IsShown = function() return true end, GetID = function(self) return self.slot end,
+        SetAlpha = function(self, a) self.alpha = a end }
+    end
+    local btns = {}
+    for i = 1, #slots do btns[i] = button(i) end
+    btns[#btns + 1] = button(7) -- an empty slot
+    ContainerFrame1 = { IsShown = function() return true end, GetID = function() return 0 end,
+      EnumerateValidItems = function() return ipairs(btns) end }
+    local cii, gii, gi = C_Container.GetContainerItemInfo, GetItemInfoInstant, GetItemInfo
+    C_Container.GetContainerItemInfo = function(bag, slot)
+      local e = bag == 0 and slots[slot]
+      if e then return { itemID = e[1], quality = e[2], stackCount = 1 } end
+    end
+    GetItemInfoInstant = function(id) local i = iteminfo[id]; if i then return id, "", "", "", 1, i[1], 0 end return gii(id) end
+    GetItemInfo = function(id) local i = iteminfo[id]; if i then return "Item " .. id, "", 2, i[2] end return gi(id) end
+    local current = false
+    IsCurrentSpell = function(id) return current and id == 13262 end
+    local function alphas() local t = {}; for i, b in ipairs(btns) do t[i] = b.alpha end; return table.concat(t, " ") end
+    fire("CURRENT_SPELL_CAST_CHANGED"); settle()
+    check(alphas() == "1 1 1 1 1 1 1", "the bags look normal while Disenchant isn't waiting for an item")
+    current, targetingFlag = true, true
+    fire("CURRENT_SPELL_CAST_CHANGED"); settle()
+    check(alphas() == "1 0.25 0.5 0.25 0.5 1 1",
+      "Disenchant waiting: a white item and a non-weapon/armor green fade strongly, greens and blues above Enchanting 75 fade half, an epic and empty slots stay")
+    check(WarlockSixtyDB.diag.disenchant == "7 bag slots looked at, 4 faded (Enchanting 75)", "what it faded goes to the diagnostics")
+    slots[1] = { 9002, 1 }
+    settle()
+    check(alphas() == "0.25 0.25 0.5 0.25 0.5 1 1", "while it waits, the bags are looked at again (a slot that changed fades too)")
+    current, targetingFlag = false, false
+    fire("CURRENT_SPELL_CAST_CHANGED"); settle()
+    check(alphas() == "1 1 1 1 1 1 1", "cast or cancelled: every slot is back to normal")
+    C_Container.GetContainerItemInfo, GetItemInfoInstant, GetItemInfo, IsCurrentSpell, ContainerFrame1 = cii, gii, gi, nil, nil
+  end
   hprofs[2] = { "Enchanting", 136244, 300, 300 }
   fire("SKILL_LINES_CHANGED"); settle(); hns.checklist.refresh()
   check(ench.cb.checked and ench.detail.text:find("Done: 300", 1, true), "a profession ticks itself at 300")
@@ -2264,7 +2316,7 @@ do
   local mightIn = false
   for _, rb in ipairs(hns.raidBuffs.RAID_BUFFS) do if rb.name == "Blessing of Might" then mightIn = true end end
   check(mightIn and hrb.raidState.total == 6, "a Hunter's raid buffs count Blessing of Might instead of Divine Spirit")
-  check(table.concat(hb.food.clicks or {}, ","):find("RightButtonUp", 1, true), "right click works on the Hunter boxes too")
+  check(table.concat(hb.food.clicks or {}, ",") == "LeftButtonDown,RightButtonDown", "right click works on the Hunter boxes too")
 
   check(hb.aspect.attrs.macrotext == "/cast Aspect of the Hawk" and hb.aspect.glow.shown,
     "Aspect casts the best one you know (Hawk) and glows while no aspect is on")
@@ -2321,6 +2373,29 @@ do
   pet.happy = 3
   fire("UNIT_HAPPINESS", "pet"); settle()
   check(not feed.glow.shown and feed.face.coords[1] == 0, "fed back to Happy: no glow")
+  -- Forever: GetPetHappiness and GetPetFoodTypes answer nothing. The pet frame's face and the
+  -- pet family's diet stand in.
+  local gph, gpft = GetPetHappiness, GetPetFoodTypes
+  GetPetHappiness = function() return nil end
+  GetPetFoodTypes = function() return nil end
+  UnitCreatureFamily = function(u) if u == "pet" and pet.out then return "Cat" end end
+  local faceAt = 0.1875
+  PetFrameHappiness = { IsShown = function() return true end }
+  PetFrameHappinessTexture = { GetTexCoord = function() return faceAt, faceAt + 0.1875, 0, 0.359375 end }
+  fire("UNIT_HAPPINESS", "pet"); fire("BAG_UPDATE_DELAYED"); settle()
+  check(feed.face.coords[1] == 0.1875 and feed.glow.shown and feed.attrs.macrotext == "/cast Feed Pet\n/use 0 3" and feed.count.text == "15",
+    "with no answer from the game: happiness from the pet frame's face (content: glows), and the diet from the pet's family (a Cat eats fish and meat)")
+  check(WarlockSixtyDB.diag.petProbe == "GetPetHappiness=nil; pet frame face at 0.1875; pet auras: none; family Cat; GetPetFoodTypes=nothing"
+    and WarlockSixtyDB.diag.hunterBar:find("happiness 2 from pet frame; pet food Longjaw Mud Snapper x15 (diet from family Cat)", 1, true),
+    "Diagnostics record what each source answered")
+  UnitCreatureFamily = function(u) if u == "pet" and pet.out then return "Wolf" end end
+  fire("BAG_UPDATE_DELAYED"); settle()
+  check(feed.attrs.macrotext == "/cast Feed Pet\n/use 0 8" and feed.count.text == "10", "a Wolf eats only meat (Tough Jerky, bag 0 slot 8), so the fish is left out")
+  faceAt = 0
+  fire("UNIT_HAPPINESS", "pet"); settle()
+  check(feed.face.coords[1] == 0 and not feed.glow.shown, "the pet frame's happy face: no glow")
+  GetPetHappiness, GetPetFoodTypes, UnitCreatureFamily, PetFrameHappiness, PetFrameHappinessTexture = gph, gpft, nil, nil, nil
+  fire("UNIT_HAPPINESS", "pet"); fire("BAG_UPDATE_DELAYED"); settle()
   pet.happy, pet.dead = 3, true
   fire("UNIT_HEALTH", "pet"); settle()
   check(hb.pet.attrs.macrotext == "/cast Revive Pet" and hunt.petDead, "a dead pet: the click revives it")
@@ -2361,7 +2436,7 @@ do
   for k in pairs(WarlockSixtyDB.diag.errs) do
     if not errsBefore[k] then n = n + 1; print("     unexpected error: " .. k) end
   end
-  check(WarlockSixtyDB.diag.hunterBar == "ammo 250 (Sharp Arrow); food no Well Fed food; pet out, happiness 3; pet food Longjaw Mud Snapper x15",
+  check(WarlockSixtyDB.diag.hunterBar == "ammo 250 (Sharp Arrow); food no Well Fed food; pet out, happiness 3 from GetPetHappiness; pet food Longjaw Mud Snapper x15 (diet from game)",
     "Diagnostics say what the Hunter boxes found")
   check(n == 0, "the Hunter session runs without errors")
   auras = {}

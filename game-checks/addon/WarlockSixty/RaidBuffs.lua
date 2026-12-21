@@ -18,7 +18,7 @@
 --
 -- Clickable boxes use Blizzard's SecureActionButtonTemplate so clicking never taints the UI.
 -- Secure macro attributes only update out of combat; timers, counts and glows update anytime.
--- Right-drag anywhere on the bar to move it; toggle with /w60 buffs or the JB right-click menu.
+-- Shift-drag a box, or drag the bar's edge or header, to move it; toggle with /w60 buffs or the JB right-click menu.
 
 local _, ns = ...
 ns = ns or {}
@@ -427,6 +427,7 @@ local function readUnitAuras(unit)
           exp = safeNum(a.expirationTime),
           spellId = sid,
           index = i,
+          aura = safeNum(a.auraInstanceID),
         }
       end
       if not name then hadSecret = true end
@@ -547,6 +548,7 @@ end
 local function scanTipText(set, ...)
   local tip = ensureScanTip()
   if not tip or not tip[set] then return "" end
+  if tip.SetOwner then pcall(tip.SetOwner, tip, UIParent, "ANCHOR_NONE") end
   tip:ClearLines()
   local ok = pcall(tip[set], tip, ...)
   if not ok then return "" end
@@ -581,10 +583,32 @@ local function campText(a)
   local key = tostring(a.spellId or 0) .. a.lower .. "@" .. tostring(a.exp or 0)
   if campDesc[key] then return campDesc[key] end
   local parts = {}
-  local tip = a.index and ensureScanTip()
+  -- 1. the game's tooltip data (as for food): reliable on Forever's client
+  if C_TooltipInfo and a.index then
+    local tries = {}
+    if a.aura and a.aura > 0 and C_TooltipInfo.GetUnitBuffByAuraInstanceID then
+      tries[#tries + 1] = { C_TooltipInfo.GetUnitBuffByAuraInstanceID, "player", a.aura }
+    end
+    if C_TooltipInfo.GetUnitAura then tries[#tries + 1] = { C_TooltipInfo.GetUnitAura, "player", a.index, "HELPFUL" } end
+    if C_TooltipInfo.GetUnitBuff then tries[#tries + 1] = { C_TooltipInfo.GetUnitBuff, "player", a.index } end
+    for _, t in ipairs(tries) do
+      if #parts == 0 then
+        local ok, data = pcall(t[1], t[2], t[3], t[4])
+        if ok and type(data) == "table" and type(data.lines) == "table" then
+          for i = 2, #data.lines do
+            local line = data.lines[i] and safeStr(data.lines[i].leftText)
+            if line and line ~= "" and not line:lower():find("remaining", 1, true) then parts[#parts + 1] = line end
+          end
+        end
+      end
+    end
+  end
+  -- 2. a hidden tooltip (it needs an owner each time: a hidden tooltip loses it)
+  local tip = #parts == 0 and a.index and ensureScanTip()
   if tip then
     for _, set in ipairs({ { "SetUnitAura", "player", a.index, "HELPFUL" }, { "SetUnitBuff", "player", a.index } }) do
       if #parts == 0 and tip[set[1]] then
+        if tip.SetOwner then pcall(tip.SetOwner, tip, UIParent, "ANCHOR_NONE") end
         tip:ClearLines()
         if pcall(tip[set[1]], tip, set[2], set[3], set[4]) then
           local n = (tip.NumLines and tonumber(tip:NumLines())) or 0
@@ -646,6 +670,7 @@ end
 local function readMainHandText()
   if not CreateFrame or not UIParent then return "" end
   if not ensureScanTip() or not scanTip.SetInventoryItem then return "" end
+  if scanTip.SetOwner then pcall(scanTip.SetOwner, scanTip, UIParent, "ANCHOR_NONE") end
   scanTip:ClearLines()
   local ok = pcall(scanTip.SetInventoryItem, scanTip, "player", 16)
   if not ok then return "" end
@@ -971,24 +996,45 @@ local function bestFood()
   return best
 end
 
--- The pet's diet (lowercase, e.g. { meat = true, fish = true }), or nil when the game doesn't say.
+-- What each pet family eats (Classic's diets, as the Forever guides list them), for when the game
+-- doesn't say: GetPetFoodTypes returns nothing on Forever.
+local FAMILY_DIET = {}
+for family, foods in pairs({
+  bat = "fruit fungus", bear = "bread cheese fish fruit fungus meat", ["bird of prey"] = "meat", owl = "meat",
+  boar = "bread cheese fish fruit fungus meat", ["carrion bird"] = "fish meat", cat = "fish meat",
+  crab = "bread fish fruit fungus", crocolisk = "fish meat", fox = "meat", gorilla = "fruit fungus",
+  hyena = "fruit meat", raptor = "meat", scorpid = "meat", spider = "meat", tallstrider = "cheese fruit fungus",
+  turtle = "fish fruit fungus", ["wind serpent"] = "bread cheese fish", wolf = "meat",
+}) do
+  FAMILY_DIET[family] = {}
+  for f in foods:gmatch("%a+") do FAMILY_DIET[family][f] = true end
+end
+
+-- The pet's diet (lowercase, e.g. { meat = true, fish = true }) and where it came from ("game" or
+-- "family Wolf"), or nil when neither the game nor the family table says.
 local function petDiet()
-  if not GetPetFoodTypes then return nil end
-  local got = { pcall(GetPetFoodTypes) }
-  if not got[1] then return nil end
-  local diet
-  for i = 2, #got do
-    local t = safeStr(got[i])
-    if t then diet = diet or {}; diet[t:lower()] = true end
+  if GetPetFoodTypes then
+    local got = { pcall(GetPetFoodTypes) }
+    if got[1] then
+      local diet
+      for i = 2, #got do
+        local t = safeStr(got[i])
+        if t then diet = diet or {}; diet[t:lower()] = true end
+      end
+      if diet then return diet, "game" end
+    end
   end
-  return diet
+  local family = UnitCreatureFamily and safeStr(UnitCreatureFamily("pet"))
+  local diet = family and FAMILY_DIET[family:lower()]
+  if diet then return diet, "family " .. family end
+  return nil, family and ("family " .. family .. " not in the table") or "no family"
 end
 
 -- What the Feed Pet box feeds: the highest-level food in the bags the pet eats and will still eat
 -- at its level, by bag and slot (the canonical "/cast Feed Pet" then "/use bag slot" macro), and
 -- how many edible ones there are. Well Fed food is kept for the Hunter.
 local function petFood(petLevel)
-  local diet = petDiet()
+  local diet, dietFrom = petDiet()
   local key = tostring(petLevel)
   if diet then
     local d = {}
@@ -998,7 +1044,7 @@ local function petFood(petLevel)
   end
   local cached = bagCache.petFood -- until the bags change, or a pet of another level or diet
   if cached and cached.key == key then return cached end
-  local best = { key = key, count = 0, ilvl = -1, diet = diet }
+  local best = { key = key, count = 0, ilvl = -1, diet = diet, dietFrom = dietFrom }
   local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
   local getId = (C_Container and C_Container.GetContainerItemID) or GetContainerItemID
   local getInfo = C_Container and C_Container.GetContainerItemInfo
@@ -1046,15 +1092,58 @@ local function petState()
   if c then
     if dead then c.petDead = true elseif exists then c.petDead = nil end
   end
-  local happy
-  if exists and not dead and GetPetHappiness then
-    local ok, h = pcall(GetPetHappiness)
-    if ok then happy = safeNum(h) > 0 and safeNum(h) or nil end
+  local happy, from
+  local probe = {}
+  if exists and not dead then
+    -- 1. the game's own answer
+    if GetPetHappiness then
+      local got = { pcall(GetPetHappiness) }
+      local h = got[1] and safeNum(got[2]) or 0
+      if h >= 1 and h <= 3 then happy, from = h, "GetPetHappiness" end
+      local raw = {}
+      for i = 2, math.max(2, #got) do raw[#raw + 1] = tostring(got[i]) end
+      probe[#probe + 1] = "GetPetHappiness=" .. table.concat(raw, ",")
+    else
+      probe[#probe + 1] = "no GetPetHappiness"
+    end
+    -- 2. the pet frame's happiness face (its texture coordinates say which face)
+    local face = PetFrameHappiness
+    local tex = PetFrameHappinessTexture or (type(face) == "table" and face.texture)
+    if type(face) == "table" and face.IsShown and face:IsShown() and type(tex) == "table" and tex.GetTexCoord then
+      local ok, l = pcall(tex.GetTexCoord, tex)
+      l = ok and safeNum(l)
+      probe[#probe + 1] = "pet frame face at " .. tostring(l)
+      if not happy and l then happy, from = (l < 0.09 and 3) or (l < 0.28 and 2) or 1, "pet frame" end
+    else
+      probe[#probe + 1] = "no pet frame face"
+    end
+    -- 3. an aura on the pet named for it
+    local names = {}
+    for _, a in ipairs(readUnitAuras("pet")) do
+      names[#names + 1] = a.name
+      if not happy then
+        if a.lower:find("unhappy", 1, true) then happy, from = 1, "aura " .. a.name
+        elseif a.lower:find("content", 1, true) then happy, from = 2, "aura " .. a.name
+        elseif a.lower:find("happy", 1, true) then happy, from = 3, "aura " .. a.name end
+      end
+    end
+    probe[#probe + 1] = "pet auras: " .. (#names > 0 and table.concat(names, ", ") or "none")
+    local fam = UnitCreatureFamily and safeStr(UnitCreatureFamily("pet"))
+    probe[#probe + 1] = "family " .. tostring(fam)
+    if GetPetFoodTypes then
+      local got = { pcall(GetPetFoodTypes) }
+      local raw = {}
+      for i = 2, #got do raw[#raw + 1] = tostring(got[i]) end
+      probe[#probe + 1] = "GetPetFoodTypes=" .. (#raw > 0 and table.concat(raw, ",") or "nothing")
+    end
+    local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+    local line = table.concat(probe, "; "):sub(1, 400)
+    if diag and diag.petProbe ~= line then diag.petProbe = line end
   end
   local hp, hpMax = 0, 0
   if exists and UnitHealth then hp, hpMax = safeNum(UnitHealth("pet")), safeNum(UnitHealthMax and UnitHealthMax("pet")) end
   return { exists = exists, dead = dead or (not exists and c ~= nil and c.petDead == true),
-    happy = happy, hp = hpMax > 0 and hp / hpMax or nil, name = exists and safeStr(UnitName and UnitName("pet")) or nil }
+    happy = happy, happyFrom = from, hp = hpMax > 0 and hp / hpMax or nil, name = exists and safeStr(UnitName and UnitName("pet")) or nil }
 end
 
 -- Format remaining seconds compactly to fit inside a 36px box (like WoW action button cooldowns).
@@ -1486,10 +1575,10 @@ local function refresh()
     local seen = ("ammo %s; food %s; pet %s; pet food %s"):format(
       a.unknown and "not used by this weapon" or ("%d (%s)"):format(a.count or 0, tostring(a.bestName or "none")),
       f.id and ("%s +%d %s"):format(f.name, f.amount, f.stat) or "no Well Fed food",
-      state.pet and state.pet.unknown and "not learned" or (p.dead and "dead") or (p.exists and ("out, happiness " .. tostring(p.happy or "?"))) or "none out",
+      state.pet and state.pet.unknown and "not learned" or (p.dead and "dead") or (p.exists and ("out, happiness " .. tostring(p.happy or "?") .. (p.happyFrom and (" from " .. p.happyFrom) or ""))) or "none out",
       state.feed and state.feed.unknown and "not learned"
-        or (pf.diet == nil and "diet unknown")
-        or (pf.id and ("%s x%d"):format(tostring(pf.name), pf.count or 0)) or "none it eats")
+        or (pf.diet == nil and ("diet unknown (" .. tostring(pf.dietFrom) .. ")"))
+        or ((pf.id and ("%s x%d"):format(tostring(pf.name), pf.count or 0)) or "none it eats") .. " (diet from " .. tostring(pf.dietFrom) .. ")")
     local diag = WarlockSixtyDB and WarlockSixtyDB.diag
     if diag and diag.hunterBar ~= seen then diag.hunterBar = seen end
   end
@@ -1526,9 +1615,12 @@ local function placeBar()
   end
 end
 
-local function attachDrag(frame)
-  frame:RegisterForDrag("RightButton")
+-- The bar moves by dragging its edge or header, or Shift+drag on a box (a box acts on press with
+-- "cast on key down", so a plain drag would also use it; Shift+click does nothing on a box).
+local function attachDrag(frame, needShift)
+  frame:RegisterForDrag("LeftButton", "RightButton")
   frame:SetScript("OnDragStart", function()
+    if needShift and not (IsShiftKeyDown and IsShiftKeyDown()) then return end
     if not (InCombatLockdown and InCombatLockdown()) then bar:StartMoving() end
   end)
   frame:SetScript("OnDragStop", function()
@@ -1545,7 +1637,7 @@ local function showSlotTooltip(self, slot)
   if st.unknown then
     GameTooltip:AddLine(slot.kind == "ammo" and "Your ranged weapon doesn't use ammo."
       or ("Not learned yet: " .. tostring(slot.learn or slot.label)), 0.75, 0.75, 0.75, true)
-    GameTooltip:AddLine("Right-drag to move · /w60 buffs to hide", 0.65, 0.65, 0.65)
+    GameTooltip:AddLine("Shift-drag to move · /w60 buffs to hide", 0.65, 0.65, 0.65)
     GameTooltip:Show()
     return
   end
@@ -1635,7 +1727,7 @@ local function showSlotTooltip(self, slot)
       or ("Click to use " .. (st.bestName or slot.label))
     GameTooltip:AddLine(action, 0.7, 0.9, 1)
   end
-  GameTooltip:AddLine("Right-drag to move · /w60 buffs to hide", 0.65, 0.65, 0.65)
+  GameTooltip:AddLine("Shift-drag to move · /w60 buffs to hide", 0.65, 0.65, 0.65)
   GameTooltip:Show()
 end
 
@@ -1686,7 +1778,7 @@ local function showRaidTooltip(self)
   else
     GameTooltip:AddLine("All raid buffs active!", 0.35, 1, 0.45)
   end
-  GameTooltip:AddLine("Right-drag bar to move · /w60 buffs to hide", 0.65, 0.65, 0.65)
+  GameTooltip:AddLine("Shift-drag to move · /w60 buffs to hide", 0.65, 0.65, 0.65)
   GameTooltip:Show()
 end
 
@@ -1721,20 +1813,23 @@ local function build()
   head:SetText("BUFFS")
 
   -- Left and right click do the same thing (the secure "type"/"macrotext" attributes have no
-  -- button suffix, so they apply to both). Right click fires on release even with key-down casting,
-  -- so a right-drag that moves the bar doesn't also use the box.
+  -- button suffix, so they apply to both), on the same half of the click: on press with WoW's
+  -- "cast on key down" (ActionButtonUseKeyDown), else on release. The secure template only acts on
+  -- that half, so a right click registered for release did nothing with key-down casting on.
   local keyDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
-  local clickEvent = keyDown and "LeftButtonDown" or "LeftButtonUp"
+  local half = keyDown and "Down" or "Up"
 
   for i, slot in ipairs(SLOTS) do
     local y = -(PAD + HEAD + (i - 1) * (SIZE + GAP))
     local b = CreateFrame("Button", "JBRaidBuffsBtn" .. i, bar, "SecureActionButtonTemplate")
     b:SetSize(SIZE, SIZE)
     b:SetPoint("TOPLEFT", PAD, y)
-    b:RegisterForClicks(clickEvent, "RightButtonUp")
+    b:RegisterForClicks("LeftButton" .. half, "RightButton" .. half)
     b:SetAttribute("type", "macro")
     b:SetAttribute("macrotext", "")
-    attachDrag(b)
+    b:SetAttribute("shift-type1", "none") -- Shift+click does nothing, so Shift+drag only moves the bar
+    b:SetAttribute("shift-type2", "none")
+    attachDrag(b, true)
     if slot.kind == "oil" or slot.kind == "spellstone" then
       -- Fallback: if the weapon-imbue targeting cursor stays active after clicking, pop open the
       -- Character panel so the weapon can be clicked right away.
@@ -1807,7 +1902,7 @@ local function build()
   raidBtn:EnableMouse(true)
   raidBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   raidBtn:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
-  attachDrag(raidBtn)
+  attachDrag(raidBtn, true)
 
   raidBtn.bg = raidBtn:CreateTexture(nil, "BACKGROUND")
   raidBtn.bg:SetAllPoints()
@@ -1861,7 +1956,7 @@ end
 local function toggle()
   local nextOn = not (opt().raidBuffs and bar and bar:IsShown())
   if setVisible(nextOn) then
-    say("Raid buffs bar " .. (opt().raidBuffs and "shown. Right-drag to move it." or "hidden. Type /w60 buffs to show it again."))
+    say("Raid buffs bar " .. (opt().raidBuffs and "shown. Shift-drag a box (or drag its edge) to move it." or "hidden. Type /w60 buffs to show it again."))
   end
 end
 
