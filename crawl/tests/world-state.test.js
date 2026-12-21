@@ -16,10 +16,16 @@ import {
   migrateWorld,
   reduceWorld,
   buildWorldCatalog,
+  buildWorldAiRequest,
   sheetCrawlerFromWorld,
   worldRosterSummary,
   applyWorldTimeTick,
 } from '../src/world/state.js';
+import {
+  AI_GM_MODELS,
+  parseInteractionsUsage,
+  estimateAiCostUsd,
+} from '../src/aigm.js';
 
 const T0 = 1_800_000_000_000;
 const fixedRng = (val) => (sides) => Math.max(1, Math.min(sides, val));
@@ -268,4 +274,49 @@ test('Quiet heartbeats & idle time ticks avoid redundant Firebase broadcasts (6-
   const hb2 = reduceWorld(hb1.world, { type: 'world/heartbeat', playerId: 'p1' }, { catalog, now: T0 + 60_000 + ONLINE_WINDOW_MS + 5000 });
   assert.equal(hb2.ok, true);
   assert.equal(hb2.silent, false);
+});
+
+test('Persistent AI GM memory includes recentHistory, party chat, searched POIs, room-note consequences, and spend math', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'prepotente' }, { catalog, now: T0 }).world;
+  world = reduceWorld(world, { type: 'world/party-create', playerId: 'p1', name: 'Goat Squad' }, { catalog, now: T0 + 500 }).world;
+  world = reduceWorld(world, { type: 'world/party-chat', playerId: 'p1', text: 'Checking the bookstore next!' }, { catalog, now: T0 + 600 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 1000 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'bookstore' }, { catalog, now: T0 + 2000 }).world;
+
+  // Apply an AI ruling that leaves a lasting room-note in the Bookstore
+  world = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'Pry open the secret shelf' }, { catalog, now: T0 + 3000 }).world;
+  const q1 = world.aiQueue[0];
+  world = reduceWorld(world, {
+    type: 'world/ai-apply',
+    queueId: q1.id,
+    crawlerId: 'p1',
+    ruling: {
+      decision: 'resolve',
+      title: 'Secret Shelf',
+      narration: 'The mahogany shelf swings wide with a loud crack!',
+      effects: [{ type: 'room-note', text: 'The mahogany bookcase hangs open on broken brass hinges.' }],
+    },
+  }, { catalog, now: T0 + 4000 }).world;
+
+  assert.ok(world.rooms.bookstore.storyNotes.some((n) => n.includes('mahogany bookcase')));
+
+  // Next prompt in the same room carries full persistent memory!
+  world = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'Look inside the gap behind it' }, { catalog, now: T0 + 5000 }).world;
+  const req = buildWorldAiRequest(world, world.aiQueue[1], catalog, { now: T0 + 5000 });
+  const ctx = JSON.parse(req.userPrompt);
+  assert.ok(ctx.room.roomStoryNotes.some((n) => n.includes('mahogany bookcase')), 'roomStoryNotes passed to AI GM');
+  assert.ok(ctx.recentHistory.some((h) => h.includes('Secret Shelf')), 'recentHistory passed to AI GM');
+  assert.ok(ctx.recentPartyChat.some((c) => c.includes('Checking the bookstore next!')), 'recentPartyChat passed to AI GM');
+  assert.match(ctx.worldClock.collapseTimeLeft, /5d 23h/);
+
+  // Model list includes Hydrogen & Neon, and usage cost estimator calculates accurately
+  assert.ok(AI_GM_MODELS.some((m) => m.id === 'gemini-4-hydrogen'));
+  assert.ok(AI_GM_MODELS.some((m) => m.id === 'gemini-4-neon'));
+  const usage = parseInteractionsUsage({ usage: { total_input_tokens: 2000, total_output_tokens: 1000, total_thought_tokens: 400 } });
+  assert.equal(usage.inputTokens, 2000);
+  assert.equal(usage.outputTokens, 1000);
+  assert.equal(estimateAiCostUsd('gemini-4-hydrogen', usage), 0.0105);
+  assert.equal(estimateAiCostUsd('gemini-4-neon', usage), 0.021);
 });

@@ -271,6 +271,7 @@ function renderDungeonTab(me, sheet) {
   const room = getRoom(me.roomId);
   const exits = adjacentRooms(me.roomId);
   const rtMobs = (world.rooms?.[me.roomId]?.mobs || []).filter((m) => !m.down);
+  const storyNotes = world.rooms?.[me.roomId]?.storyNotes || [];
   const fog = effectiveFog(world, playerId);
   const party = me.partyId ? world.parties?.[me.partyId] : null;
   const matesHere = (party?.members || [])
@@ -369,6 +370,11 @@ function renderDungeonTab(me, sheet) {
         : h('span', { class: 'pill small' }, room?.subtitle || 'Floor 1')),
     h('p', { class: 'small', style: { marginTop: 0 } }, room?.description || ''),
 
+    storyNotes.length
+      ? h('div', { class: 'world-action-list', style: { marginBottom: '10px' } },
+          storyNotes.map((n) => h('div', { class: 'world-feed-item kind-ai' }, `📌 ${n}`)))
+      : null,
+
     matesHere.length
       ? h('div', { class: 'row wrap', style: { gap: '6px', marginBottom: '10px' } },
           h('span', { class: 'small muted' }, 'Teammates here:'),
@@ -442,6 +448,7 @@ function renderDungeonTab(me, sheet) {
 
 function renderSheetTab(me, sheet) {
   const rtMobs = (world.rooms?.[me.roomId]?.mobs || []).filter((m) => !m.down);
+  const storyNotes = world.rooms?.[me.roomId]?.storyNotes || [];
   const paperView = {
     assetBase,
     packTitle: catalog.packTitle,

@@ -35,6 +35,8 @@ keepAwake();
 
 const AI_KEY_STORAGE = 'crawl-ai-gm-key';
 const AI_CFG_STORAGE = 'crawl-world-ai-cfg-v1';
+const AI_USAGE_STORAGE = 'crawl-world-ai-usage-v1';
+const DEFAULT_WORLD_AI_MODEL = 'gemini-4-hydrogen';
 const LOG_RING_KEY = 'crawl-world-logs-v1';
 const MAX_LOCAL_LOGS = 1200;
 
@@ -88,11 +90,27 @@ function hostLog(ev, data = {}, lvl = 'info') {
 let aiCfg = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem(AI_CFG_STORAGE) || 'null');
-    if (saved) return { enabled: !!saved.enabled, model: saved.model || AI_GM_DEFAULTS.model };
+    if (saved) return { enabled: !!saved.enabled, model: AI_GM_MODELS.some((m) => m.id === saved.model) ? saved.model : DEFAULT_WORLD_AI_MODEL };
   } catch { /* */ }
   const hasKey = !!getAiKey();
-  return { enabled: hasKey, model: AI_GM_DEFAULTS.model };
+  return { enabled: hasKey, model: DEFAULT_WORLD_AI_MODEL };
 })();
+
+let aiUsage = (() => {
+  try {
+    const u = JSON.parse(localStorage.getItem(AI_USAGE_STORAGE) || 'null');
+    if (u && typeof u === 'object') return { calls: Number(u.calls) || 0, inputTokens: Number(u.inputTokens) || 0, outputTokens: Number(u.outputTokens) || 0, costUsd: Number(u.costUsd) || 0 };
+  } catch { /* */ }
+  return { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+})();
+
+function recordAiUsage(usage, costUsd) {
+  aiUsage.calls += 1;
+  aiUsage.inputTokens += Number(usage?.inputTokens) || 0;
+  aiUsage.outputTokens += Number(usage?.outputTokens) || 0;
+  aiUsage.costUsd = Number((aiUsage.costUsd + (Number(costUsd) || 0)).toFixed(6));
+  try { localStorage.setItem(AI_USAGE_STORAGE, JSON.stringify(aiUsage)); } catch { /* */ }
+}
 
 function getAiKey() {
   try { return localStorage.getItem(AI_KEY_STORAGE) || ''; } catch { return ''; }
@@ -171,7 +189,8 @@ async function pumpAiQueue() {
       ...req,
     });
     if (res.ok && res.data) {
-      hostLog('ai-gm', { model: res.model, ms: Date.now() - t0, decision: res.data.decision, crawlerId: next.crawlerId });
+      recordAiUsage(res.usage, res.costUsd);
+      hostLog('ai-gm', { model: res.model, ms: Date.now() - t0, decision: res.data.decision, crawlerId: next.crawlerId, costUsd: res.costUsd || 0, tokens: res.usage?.totalTokens || 0 });
       dispatchHost({
         type: 'world/ai-apply',
         queueId: next.id,
@@ -393,7 +412,7 @@ function render() {
         flash(keyInput.value.trim() ? 'Gemini key saved — 24/7 AI GM ready!' : 'Key cleared.');
         pumpAiQueue();
       }, { class: 'ghost small' })),
-    h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center', marginBottom: '10px' } },
+    h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center', marginBottom: '8px' } },
       modelSel,
       btn(aiCfg.enabled ? '⏸ Pause Auto AI' : '▶ Enable 24/7 Auto AI', () => {
         aiCfg.enabled = !aiCfg.enabled;
@@ -401,6 +420,15 @@ function render() {
         render();
         if (aiCfg.enabled) pumpAiQueue();
       }, { class: aiCfg.enabled ? 'primary small' : 'ghost small' })),
+    h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' } },
+      h('span', { class: 'muted small' }, `💰 Est. Spend: $${aiUsage.costUsd.toFixed(2)} / $10.00 (${aiUsage.calls} call${aiUsage.calls === 1 ? '' : 's'})`),
+      aiUsage.calls > 0
+        ? btn('Reset Meter', () => {
+            aiUsage = { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+            try { localStorage.setItem(AI_USAGE_STORAGE, JSON.stringify(aiUsage)); } catch { /* */ }
+            render();
+          }, { class: 'ghost small' })
+        : null),
     lastAiError ? h('p', { class: 'small', style: { color: 'var(--accent)', margin: '0 0 8px' } }, `⚠️ ${lastAiError}`) : null,
     pendingAi.length
       ? h('div', { class: 'world-action-list' }, pendingAi.slice(0, 5).map((q) => h('div', { class: 'world-poi-row' },

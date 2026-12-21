@@ -208,7 +208,7 @@ export function nextMove(state, idx, { now = Date.now(), narrating = false, voic
   if (nd && (nd.nudge.text || nd.nudge.npcId)) return act({ type: 'nudge', ...nd.nudge }, PACE.step, `Nudging the party: ${nd.why}`);
 
   // ---- the scene's checklist
-  if (narrating) return hold('The narrator is reading');
+  if (narrating && !state.prompt?.continued) return hold('The narrator is reading');
   return sceneMove(state, idx, { t0, now, act, hold, present, voice, rng, wait });
 }
 

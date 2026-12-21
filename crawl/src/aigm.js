@@ -11,10 +11,41 @@ import { applyPronunciations, pronunciationStyleHint } from './pronounce.js';
 import { getItemDef, effectiveCrawler, sanitizeCustomItem } from './gear.js';
 
 export const AI_GM_MODELS = [
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Fast · Free & Paid)' },
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Fast · AI Pro / Paid)' },
-  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (Richest GM · AI Pro / Paid)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Recommended · Fast & Sharp)' },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon (Frontier Storytelling · Paid)' },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (Deepest Reasoning · Paid)' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Budget · Free & Paid)' },
 ];
+
+/** Official Gemini API standard rates per 1M tokens (USD, output includes thinking tokens). */
+export const AI_MODEL_PRICING = {
+  'gemini-3.8-flash': { inPerM: 1.50, outPerM: 7.50 },
+  'gemini-4-hydrogen': { inPerM: 1.50, outPerM: 7.50 },
+  'gemini-4-neon': { inPerM: 3.00, outPerM: 15.00 },
+  'gemini-4-carbon': { inPerM: 4.00, outPerM: 20.00 },
+};
+
+/** Extract token counts from a Gemini Interactions REST response (handles both usage schemas). */
+export function parseInteractionsUsage(j) {
+  const u = j?.usage || j?.usageMetadata || j?.usage_metadata || null;
+  if (!u || typeof u !== 'object') return null;
+  const inputTokens = Number(u.total_input_tokens ?? u.input_tokens ?? u.promptTokenCount ?? 0) || 0;
+  const thoughtTokens = Number(u.total_thought_tokens ?? u.thought_tokens ?? u.thoughtsTokenCount ?? 0) || 0;
+  const rawOut = Number(u.total_output_tokens ?? u.output_tokens ?? u.candidatesTokenCount ?? 0) || 0;
+  // Interactions API bills thinking tokens at the output rate; avoid double-counting if already included
+  const outputTokens = u.total_output_tokens !== undefined ? rawOut : rawOut + thoughtTokens;
+  const totalTokens = Number(u.total_tokens ?? u.totalTokenCount ?? (inputTokens + outputTokens)) || (inputTokens + outputTokens);
+  return { inputTokens, outputTokens, thoughtTokens, totalTokens };
+}
+
+/** Estimate USD cost for a Gemini call from its model ID and parsed token usage. */
+export function estimateAiCostUsd(model, usage) {
+  if (!usage) return 0;
+  const rate = AI_MODEL_PRICING[model] || AI_MODEL_PRICING['gemini-4-hydrogen'];
+  const inCost = ((Number(usage.inputTokens) || 0) / 1_000_000) * rate.inPerM;
+  const outCost = ((Number(usage.outputTokens) || 0) / 1_000_000) * rate.outPerM;
+  return Number((inCost + outCost).toFixed(6));
+}
 
 export const AI_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
 
@@ -588,8 +619,11 @@ export async function callGeminiAiGm({ apiKey, model = AI_GM_DEFAULTS.model, sys
         if ((res.status === 429 || res.status === 503) && m !== tries.at(-1)) continue;
         return { ok: false, error: lastErr, status: res.status };
       }
-      const parsed = parseJsonLoose(parseInteractionsText(JSON.parse(body)));
-      return { ok: true, data: parsed, model: m, fallback: m !== model };
+      const rawJson = JSON.parse(body);
+      const parsed = parseJsonLoose(parseInteractionsText(rawJson));
+      const usage = parseInteractionsUsage(rawJson);
+      const costUsd = estimateAiCostUsd(m, usage);
+      return { ok: true, data: parsed, model: m, fallback: m !== model, usage, costUsd };
     } catch (e) {
       lastErr = `${m}: ${e?.message || String(e)}`;
     }
