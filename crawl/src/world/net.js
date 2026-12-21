@@ -1,8 +1,9 @@
 // Transport layer for Crawl Persistent World (completely separate from Crawl Night's cloud.js).
 // - Local / Sample mode: BroadcastChannel('crawl-world-demo-v1') + localStorage (zero network calls).
 // - 24/7 Website mode (github.io or ?cloud): Firebase RTDB via relay.js + seal.js + roomcode.js
-//   with automatic 2-hour meta/expires renewal (extends +5.5h per pulse, staying inside the
-//   existing 6h Firebase rule cap without requiring any Firebase Console deploy!).
+//   with automatic 45-minute meta/expires renewal (+5.5h per pulse, print=silent -> 0 download bytes!),
+//   manual Close/Reopen World controls, Host-only GitHub Pages version polling, and encrypted
+//   multi-player debug log shipping compatible with `node crawl/logs.mjs fetch`.
 
 import { newKey, nightKeys, sealMessage, openMessage } from '../seal.js';
 import { createRelay, relayChanges } from '../relay.js';
@@ -24,7 +25,8 @@ export const PLAYER_ID_KEY = 'crawl-world-player-id-v1';
 export const DEMO_SNAPSHOT_KEY = 'crawl-world-demo-snapshot-v1';
 
 export const ROOM_TTL_MS = 5.5 * 3600 * 1000; // 5.5h (< 6h Firebase rule limit)
-export const RENEW_INTERVAL_MS = 2 * 3600 * 1000; // auto-renew every 2 hours while laptop is on
+export const RENEW_INTERVAL_MS = 45 * 60 * 1000; // auto-renew every 45 min (0 download bytes via print=silent)
+export const VERSION_POLL_MS = 10 * 60 * 1000; // Host checks GitHub Pages version.js every 10 min (~500B static file)
 
 const lsGet = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
@@ -93,6 +95,22 @@ export function clearHostSession() {
 }
 
 /**
+ * Check GitHub Pages for a newly deployed `shared/version.js` (Host-only, ~500 bytes, zero Firebase usage).
+ * Returns 'vX.Y.Z' or '' if offline/unavailable.
+ */
+export async function fetchLatestRepoVersion({ fetchImpl = fetch } = {}) {
+  try {
+    const res = await fetchImpl(`../shared/version.js?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return '';
+    const txt = await res.text();
+    const m = /REPO_VERSION\s*=\s*['"](v\d+\.\d+\.\d+)['"]/.exec(txt);
+    return m ? m[1] : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
  * Load the best available Floor One pack:
  *  - In Cloud mode with a saved GM seal key: opens the sealed `floor-one` pack + Firebase API key + players' art key.
  *  - Otherwise: loads `demo/pack.json` so Sample mode works with zero setup.
@@ -113,6 +131,7 @@ export async function loadWorldPack() {
           assetBase: 'sealed:',
           firebaseApiKey: gmList.firebaseApiKey || '',
           playersKey: gmList.playersKey || '',
+          gmKey,
           sealed: true,
         };
       }
@@ -121,20 +140,21 @@ export async function loadWorldPack() {
   try {
     const res = await fetch('demo/pack.json');
     if (res.ok) {
-      return { pack: await res.json(), assetBase: 'demo/', firebaseApiKey: '', playersKey: '', sealed: false };
+      return { pack: await res.json(), assetBase: 'demo/', firebaseApiKey: '', playersKey: '', gmKey: '', sealed: false };
     }
   } catch { /* offline fallback */ }
-  return { pack: null, assetBase: 'demo/', firebaseApiKey: '', playersKey: '', sealed: false };
+  return { pack: null, assetBase: 'demo/', firebaseApiKey: '', playersKey: '', gmKey: '', sealed: false };
 }
 
 /**
  * Start the 24/7 World Host transport (local BroadcastChannel in Sample mode;
- * encrypted Firebase RTDB with 2-hour auto-renewal in Cloud mode).
+ * encrypted Firebase RTDB with 45-min auto-renewal, Close/Reopen, and player log intake in Cloud mode).
  */
 export async function startWorldHostTransport({
   firebaseApiKey = '',
   playersKey = '',
   onAction,
+  onLogs = () => {},
   onStatus = () => {},
 }) {
   if (!worldIsCloud()) {
@@ -147,31 +167,43 @@ export async function startWorldHostTransport({
       expires: Date.now() + 24 * 3600 * 1000,
     };
     let latestSnapshot = null;
+    let closed = false;
     if (bc) {
       bc.onmessage = (e) => {
         const msg = e.data;
-        if (!msg || typeof msg !== 'object') return;
+        if (!msg || typeof msg !== 'object' || closed) return;
         if (msg.kind === 'world/hello' && latestSnapshot) {
           bc.postMessage({ kind: 'world/snapshot', snapshot: latestSnapshot });
         } else if (msg.kind === 'world/action' && msg.action) {
           onAction?.(msg.action);
+        } else if (msg.kind === 'world/logs' && Array.isArray(msg.entries)) {
+          onLogs(msg.entries);
         }
       };
     }
-    onStatus({ state: 'online', mode: 'demo', code: session.code, inviteUrl: session.inviteUrl, nextRenewAt: 0, expires: session.expires });
+    const report = (state) => onStatus({ state, closed, mode: 'demo', code: session.code, inviteUrl: session.inviteUrl, nextRenewAt: 0, expires: session.expires });
+    report('online');
     return {
       session,
       async publish(snapshot) {
+        if (closed) return;
         latestSnapshot = snapshot;
         try { lsSet(DEMO_SNAPSHOT_KEY, JSON.stringify(snapshot)); } catch { /* */ }
         bc?.postMessage({ kind: 'world/snapshot', snapshot });
       },
       async renewNow() { return { ok: true, expires: Date.now() + 24 * 3600 * 1000 }; },
+      async closeWorld() { closed = true; report('closed'); },
+      async reopenWorld() {
+        closed = false;
+        report('online');
+        if (latestSnapshot) bc?.postMessage({ kind: 'world/snapshot', snapshot: latestSnapshot });
+      },
+      async keepLog() { /* demo mode uses local download */ },
       async close() { bc?.close(); },
     };
   }
 
-  // Cloud 24/7 Website Mode (Firebase RTDB + auto-renewal)
+  // Cloud 24/7 Website Mode (Firebase RTDB + 45-min silent auto-renewal)
   const cfg = { ...relayConfig(), ...(firebaseApiKey ? { apiKey: firebaseApiKey } : {}) };
   const relay = createRelay(cfg);
   await relay.signIn();
@@ -192,9 +224,23 @@ export async function startWorldHostTransport({
   let currentExpires = Date.now() + ROOM_TTL_MS;
   let lastSnapshot = null;
   let publishTimer = null;
+  let stopUp = null;
   let stopped = false;
+  let manuallyClosed = false;
+
+  const report = (state) => onStatus({
+    state,
+    closed: manuallyClosed,
+    mode: 'cloud',
+    code: sess.code,
+    inviteUrl,
+    expires: currentExpires,
+    nextRenewAt: manuallyClosed ? 0 : Date.now() + RENEW_INTERVAL_MS,
+    uid: relay.uid,
+  });
 
   async function writeRoomMeta() {
+    if (manuallyClosed || stopped) return { ok: false };
     const exp = Date.now() + ROOM_TTL_MS;
     const uid = relay.uid;
     await relay.put(`rooms/${keys.room}/meta`, { gm: uid, expires: exp });
@@ -202,60 +248,50 @@ export async function startWorldHostTransport({
     await relay.put(`rooms/${codeKeys.room}/meta`, { gm: uid, expires: exp });
     await relay.put(`rooms/${codeKeys.room}/pub/view`, { c: sealedCode });
     currentExpires = exp;
-    onStatus({
-      state: 'online',
-      mode: 'cloud',
-      code: sess.code,
-      inviteUrl,
-      expires: currentExpires,
-      nextRenewAt: Date.now() + RENEW_INTERVAL_MS,
-      uid,
-    });
+    report('online');
     return { ok: true, expires: currentExpires };
   }
 
+  function startListeningUp() {
+    stopUp?.();
+    const seenUp = new Set();
+    stopUp = relay.listen(`rooms/${keys.room}/up`, {
+      onState(st) { if (!manuallyClosed) report(st); },
+      async onEvent(kind, ev) {
+        const changes = relayChanges(kind, ev.path, ev.data, { flat: true });
+        for (const ch of changes) {
+          if (!ch.key || !ch.c || seenUp.has(ch.key)) continue;
+          seenUp.add(ch.key);
+          try {
+            const msg = await openMessage(keys.msgKey, ch.c);
+            if (msg?.action) onAction?.(msg.action);
+            if (Array.isArray(msg?.logs) && msg.logs.length) onLogs(msg.logs);
+          } catch { /* ignore malformed */ }
+          relay.remove(`rooms/${keys.room}/up/${ch.key}`).catch(() => {});
+        }
+      },
+    });
+  }
+
   await writeRoomMeta();
+  startListeningUp();
 
-  const seenUp = new Set();
-  const stopUp = relay.listen(`rooms/${keys.room}/up`, {
-    onState(st) {
-      onStatus({
-        state: st,
-        mode: 'cloud',
-        code: sess.code,
-        inviteUrl,
-        expires: currentExpires,
-        nextRenewAt: Date.now() + RENEW_INTERVAL_MS,
-      });
-    },
-    async onEvent(kind, ev) {
-      const changes = relayChanges(kind, ev.path, ev.data, { flat: true });
-      for (const ch of changes) {
-        if (!ch.key || !ch.c || seenUp.has(ch.key)) continue;
-        seenUp.add(ch.key);
-        try {
-          const msg = await openMessage(keys.msgKey, ch.c);
-          if (msg?.action) onAction?.(msg.action);
-        } catch { /* ignore malformed */ }
-        relay.remove(`rooms/${keys.room}/up/${ch.key}`).catch(() => {});
-      }
-    },
-  });
-
-  // Auto-renew every 2 hours so the 24/7 laptop stays live across all 6 days!
+  // Auto-renew every 45 min (PUT with print=silent -> 0 download bytes!)
   const renewTimer = setInterval(() => {
-    if (!stopped) writeRoomMeta().catch(() => {});
+    if (!stopped && !manuallyClosed) writeRoomMeta().catch(() => {});
   }, RENEW_INTERVAL_MS);
 
-  const onVisible = () => {
-    if (!stopped && document.visibilityState === 'visible' && (currentExpires - Date.now()) < 3 * 3600 * 1000) {
+  const renewIfNeeded = () => {
+    if (!stopped && !manuallyClosed && (currentExpires - Date.now()) < 4.5 * 3600 * 1000) {
       writeRoomMeta().catch(() => {});
     }
   };
+  const onVisible = () => { if (document.visibilityState === 'visible') renewIfNeeded(); };
   document.addEventListener('visibilitychange', onVisible);
+  window.addEventListener('online', renewIfNeeded);
 
   async function flushPublish() {
-    if (!lastSnapshot || stopped) return;
+    if (!lastSnapshot || stopped || manuallyClosed) return;
     const payload = { ...lastSnapshot, playersKey: playersKey || lastSnapshot.playersKey || '' };
     const sealed = await sealMessage(keys.msgKey, payload);
     await relay.put(`rooms/${keys.room}/pub/view`, { c: sealed });
@@ -265,15 +301,37 @@ export async function startWorldHostTransport({
     session: { ...sess, mode: 'cloud', inviteUrl, expires: currentExpires },
     async publish(snapshot) {
       lastSnapshot = snapshot;
+      if (manuallyClosed) return;
       clearTimeout(publishTimer);
-      publishTimer = setTimeout(() => { flushPublish().catch(() => {}); }, 140);
+      publishTimer = setTimeout(() => { flushPublish().catch(() => {}); }, 160);
     },
     async renewNow() { return writeRoomMeta(); },
+    async closeWorld() {
+      manuallyClosed = true;
+      clearTimeout(publishTimer);
+      stopUp?.();
+      stopUp = null;
+      await relay.remove(`rooms/${keys.room}/pub`).catch(() => {});
+      await relay.remove(`rooms/${codeKeys.room}/pub`).catch(() => {});
+      await relay.put(`rooms/${keys.room}/meta`, { gm: relay.uid, expires: Date.now() - 1000 }).catch(() => {});
+      await relay.put(`rooms/${codeKeys.room}/meta`, { gm: relay.uid, expires: Date.now() - 1000 }).catch(() => {});
+      report('closed');
+    },
+    async reopenWorld() {
+      manuallyClosed = false;
+      await writeRoomMeta();
+      startListeningUp();
+      await flushPublish();
+    },
+    async keepLog(box, sealedPiece) {
+      await relay.post(`logs/${box}`, { c: sealedPiece });
+    },
     async close() {
       stopped = true;
       clearInterval(renewTimer);
       clearTimeout(publishTimer);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', renewIfNeeded);
       stopUp?.();
     },
   };
@@ -293,7 +351,7 @@ export async function redeemWorldCode(code) {
 
 /**
  * Connect a Player client (`world.html`) to the 24/7 World Host.
- * Returns `{ sendAction(action), close() }`.
+ * Returns `{ sendAction(action), sendLogs(entries), close() }`.
  */
 export async function connectWorldPlayer({ secret = '', onSnapshot, onStatus = () => {} }) {
   if (!worldIsCloud()) {
@@ -307,7 +365,6 @@ export async function connectWorldPlayer({ secret = '', onSnapshot, onStatus = (
       };
       bc.postMessage({ kind: 'world/hello' });
     }
-    // Load last saved local snapshot immediately if available
     try {
       const raw = lsGet(DEMO_SNAPSHOT_KEY);
       if (raw) onSnapshot?.(JSON.parse(raw));
@@ -317,6 +374,9 @@ export async function connectWorldPlayer({ secret = '', onSnapshot, onStatus = (
       mode: 'demo',
       async sendAction(action) {
         bc?.postMessage({ kind: 'world/action', action });
+      },
+      async sendLogs(entries) {
+        if (Array.isArray(entries) && entries.length) bc?.postMessage({ kind: 'world/logs', entries });
       },
       close() { bc?.close(); },
     };
@@ -352,6 +412,11 @@ export async function connectWorldPlayer({ secret = '', onSnapshot, onStatus = (
     mode: 'cloud',
     async sendAction(action) {
       const c = await sealMessage(keys.msgKey, { action, at: Date.now() });
+      await relay.post(`rooms/${keys.room}/up`, { c });
+    },
+    async sendLogs(entries) {
+      if (!Array.isArray(entries) || !entries.length) return;
+      const c = await sealMessage(keys.msgKey, { logs: entries.slice(0, 40), at: Date.now() });
       await relay.post(`rooms/${keys.room}/up`, { c });
     },
     close() { stop?.(); },

@@ -287,6 +287,17 @@ function dispatch(action) {
     for (const f of r.fx) gmFx(f);
   }
   render();
+  // When all players click Continue during a dialogue (regular play or Session Zero), skip narration and move forward right away.
+  if (action.type === 'continue' && state.prompt?.continued) {
+    if (narrator.current && narrator.current.key !== 'test') {
+      narrator.stop();
+      log('narration-skipped', { why: 'everyone clicked Continue' });
+    }
+    if (!state.autopilot?.on) queueMicrotask(() => { if (state?.prompt?.continued) dispatch({ type: 'prompt-clear' }); });
+  }
+  if (action.type === 'campaign/seen' && inSession() && playersOf(state.campaign).length > 0 && notSeen(state.campaign).length === 0) {
+    queueMicrotask(sessionStep);
+  }
   if (state.autopilot?.on && !action.auto) autopilotSoon(0);
   if (aiGmActive() && !inSession()) queueMicrotask(aiGmTick);
   return true;
@@ -1271,6 +1282,10 @@ function sessionStep() {
     m = sessionMove(state, idx, { now: Date.now(), auto: !!state.autopilot?.on, narrating: !!narrator.current, read });
   } catch (err) { logError('session-crashed', { error: err }); return; }
   if (state.autopilot?.on) { apMove = m; paintAutopilot(); }
+  if (m.skipNarration && narrator.current && narrator.current.key !== 'test') {
+    narrator.stop();
+    log('narration-skipped', { why: m.why });
+  }
   if (m.narrate) doNow({ narrate: m.narrate.paras }, idx.scenes.get(m.narrate.sceneId));
   if (m.at !== null && m.at <= Date.now()) for (const a of m.acts) { log('session', { why: m.why, act: a.type }); dispatch({ ...a, auto: true }); }
   if (state.campaign?.phase === 'countdown' && ui.tab === 'play') renderPane();

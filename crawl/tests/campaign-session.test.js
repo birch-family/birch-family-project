@@ -323,3 +323,28 @@ test('play phase: door steps into Floor One, Crossroads votes spend hours and la
   assert.ok(g.state.crawlers.pat.pendingLoot.some((l) => l.lootBoxId === 'bronze-weapon-box'));
   assert.equal(publicCampaign(g.state, g.idx(), g.pack).hudLocked, false);
 });
+
+test('all players clicking Continue during Session Zero dialogue skips narration and advances immediately', () => {
+  const g = setup();
+  g.act({ type: 'campaign/join', by: 'a' });
+  g.act({ type: 'campaign/pick-pregen', pregenId: 'pat', by: 'a' });
+  g.act({ type: 'campaign/join', by: 'b' });
+  g.act({ type: 'campaign/pick-pregen', pregenId: 'sam', by: 'b' });
+  g.act({ type: 'campaign/phase', phase: 'announce' });
+  const idx = g.idx();
+
+  // Only one of two players taps Continue while narrator is still mid-dialogue -> keeps reading
+  g.act({ type: 'campaign/seen', phase: 'announce', by: 'a' });
+  assert.match(sessionMove(g.state, idx, { now: 5000, auto: true, narrating: true }).why, /reading/);
+  assert.equal(sessionMove(g.state, idx, { now: 5000, auto: false, narrating: true }).acts.length, 0);
+
+  // Second player taps Continue too -> skips narration and advances immediately (even with auto: false and unread scene)
+  g.act({ type: 'campaign/seen', phase: 'announce', by: 'b' });
+  const skipAuto = sessionMove(g.state, idx, { now: 5000, auto: true, narrating: true, read: {} });
+  assert.equal(skipAuto.acts[0].type, 'campaign/next');
+  assert.equal(skipAuto.skipNarration, true);
+
+  const skipManual = sessionMove(g.state, idx, { now: 5000, auto: false, narrating: true, read: {} });
+  assert.equal(skipManual.acts[0].type, 'campaign/next');
+  assert.equal(skipManual.skipNarration, true);
+});

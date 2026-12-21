@@ -17,6 +17,7 @@ import {
   getRoom,
   isCrawlerOnline,
   effectiveFog,
+  formatCollapseCountdown,
 } from './map.js';
 
 export const MOB_RESPAWN_MS = 30 * 60 * 1000; // cleared room mobs respawn after 30 real minutes
@@ -194,6 +195,7 @@ function initialRoomRuntime() {
   for (const r of WORLD_ROOMS) {
     rooms[r.id] = {
       mobs: (r.mobs || []).map((m) => ({ ...m, down: false, respawnAt: 0 })),
+      storyNotes: [],
       lastActivityAt: 0,
     };
   }
@@ -225,6 +227,64 @@ export function createWorld({ name = 'Floor One Persistent World', now = Date.no
       },
     ],
   };
+}
+
+/**
+ * Safely upgrade any saved or restored world JSON in-place without losing crawlers, items,
+ * parties, discovered map rooms, or the original collapseAt clock.
+ */
+export function migrateWorld(raw, { now = Date.now() } = {}) {
+  if (!raw || typeof raw !== 'object') return createWorld({ now });
+  const w = clone(raw);
+  const startedAt = Number.isFinite(Number(w.startedAt)) ? Number(w.startedAt) : now;
+  const collapseAt = Number.isFinite(Number(w.collapseAt))
+    ? Number(w.collapseAt)
+    : startedAt + FLOOR_ONE_COLLAPSE_DAYS * DAY_MS;
+
+  w.version = WORLD_SCHEMA_VERSION;
+  w.id = typeof w.id === 'string' && w.id ? w.id : `w-${Math.floor(startedAt / 1000).toString(36)}`;
+  w.name = String(w.name || 'Floor One Persistent World').slice(0, 80);
+  w.floor = Number(w.floor) || 1;
+  w.startedAt = startedAt;
+  w.collapseAt = collapseAt;
+  w.seq = Math.max(1, Number(w.seq) || 1);
+  w.crawlers = w.crawlers && typeof w.crawlers === 'object' ? w.crawlers : {};
+  w.parties = w.parties && typeof w.parties === 'object' ? w.parties : {};
+  w.customItems = w.customItems && typeof w.customItems === 'object' ? w.customItems : {};
+  w.aiQueue = Array.isArray(w.aiQueue) ? w.aiQueue : [];
+  w.ticker = Array.isArray(w.ticker) ? w.ticker : [];
+
+  // Ensure every room in WORLD_ROOMS exists in runtime rooms (supports adding new rooms in patches!)
+  const defaultRooms = initialRoomRuntime();
+  w.rooms = w.rooms && typeof w.rooms === 'object' ? w.rooms : {};
+  for (const [rid, defRt] of Object.entries(defaultRooms)) {
+    if (!w.rooms[rid] || !Array.isArray(w.rooms[rid].mobs)) {
+      w.rooms[rid] = defRt;
+    } else if (!Array.isArray(w.rooms[rid].storyNotes)) {
+      w.rooms[rid].storyNotes = [];
+    }
+  }
+
+  // Ensure every saved crawler has any newly introduced fields without touching progress
+  for (const [cid, c] of Object.entries(w.crawlers)) {
+    if (!c || typeof c !== 'object') { delete w.crawlers[cid]; continue; }
+    c.id = c.id || cid;
+    if (!ROOM_BY_ID.has(c.roomId)) c.roomId = 'staircase';
+    c.discovered = Array.isArray(c.discovered) && c.discovered.length ? c.discovered : [c.roomId];
+    c.searchedPois = Array.isArray(c.searchedPois) ? c.searchedPois : [];
+    c.pendingInvites = Array.isArray(c.pendingInvites) ? c.pendingInvites : [];
+    c.inventory = Array.isArray(c.inventory) ? c.inventory : [];
+    c.baseInventory = Array.isArray(c.baseInventory) ? c.baseInventory : [];
+    c.loot = Array.isArray(c.loot) ? c.loot : [];
+    c.effects = Array.isArray(c.effects) ? c.effects : [];
+    c.feed = Array.isArray(c.feed) ? c.feed : [];
+    if (!Number.isFinite(Number(c.combatActions))) c.combatActions = 2;
+    c.combatGuard = !!c.combatGuard;
+    if (!Number.isFinite(Number(c.lastHealAt))) c.lastHealAt = now;
+    if (!Number.isFinite(Number(c.lastManaAt))) c.lastManaAt = now;
+    if (!Number.isFinite(Number(c.lastSeen))) c.lastSeen = now;
+  }
+  return w;
 }
 
 function nextId(world, prefix) {
@@ -344,9 +404,12 @@ export function sheetCrawlerFromWorld(world, playerId, catalog) {
 
 /**
  * Apply real-time Safe Room healing and mob respawns.
+ * Returns `true` only when visible world state actually changed (HP healed, Mana restored, or mob respawned)
+ * so the 24/7 Host never broadcasts redundant Firebase snapshots while idle.
  * NEVER touches `world.collapseAt` — real-world time controls floor collapse strictly.
  */
 export function applyWorldTimeTick(world, now = Date.now()) {
+  let changed = false;
   // 1. Safe Room passive HP / Mana recovery over real minutes
   for (const c of Object.values(world.crawlers || {})) {
     const room = getRoom(c.roomId);
@@ -360,7 +423,9 @@ export function applyWorldTimeTick(world, now = Date.now()) {
       const elapsedHp = Math.max(0, now - (c.lastHealAt || now));
       const ticks = Math.floor(elapsedHp / SAFEROOM_HP_INTERVAL_MS);
       if (ticks > 0) {
-        c.hp = Math.min(c.maxHp, c.hp + ticks * perSlot);
+        const nextHp = Math.min(c.maxHp, c.hp + ticks * perSlot);
+        if (nextHp !== c.hp) changed = true;
+        c.hp = nextHp;
         c.lastHealAt = (c.lastHealAt || now) + ticks * SAFEROOM_HP_INTERVAL_MS;
       }
     } else {
@@ -370,7 +435,9 @@ export function applyWorldTimeTick(world, now = Date.now()) {
       const elapsedMana = Math.max(0, now - (c.lastManaAt || now));
       const ticks = Math.floor(elapsedMana / SAFEROOM_MANA_INTERVAL_MS);
       if (ticks > 0) {
-        c.mana = Math.min(c.maxMana, c.mana + ticks);
+        const nextMana = Math.min(c.maxMana, c.mana + ticks);
+        if (nextMana !== c.mana) changed = true;
+        c.mana = nextMana;
         c.lastManaAt = (c.lastManaAt || now) + ticks * SAFEROOM_MANA_INTERVAL_MS;
       }
     } else {
@@ -387,9 +454,11 @@ export function applyWorldTimeTick(world, now = Date.now()) {
         mob.down = false;
         mob.hp = mob.maxHp;
         mob.respawnAt = 0;
+        changed = true;
       }
     }
   }
+  return changed;
 }
 
 function addItemToInventory(crawler, itemId, qty = 1) {
@@ -558,7 +627,7 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
   const type = String(act.type || '');
 
   // Always apply real-world passive healing & mob respawns first
-  applyWorldTimeTick(world, now);
+  const tickChanged = applyWorldTimeTick(world, now);
 
   // Admin reset works even after collapse
   if (type === 'world/reset') {
@@ -592,11 +661,14 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
 
   const me = pid ? world.crawlers[pid] : null;
   if (!me) return { ok: false, world, error: 'Crawler not registered in this world.' };
+  const wasOnline = isCrawlerOnline(me, now);
   me.lastSeen = now;
 
   if (type === 'world/heartbeat') {
-    if (collapsed && me.roomId === 'floor1-stairs') me.survived = true;
-    return { ok: true, world };
+    const newlySurvived = collapsed && me.roomId === 'floor1-stairs' && !me.survived;
+    if (newlySurvived) me.survived = true;
+    // Quiet heartbeat when already online and nothing healed/respawned: saves ~99% of Firebase egress!
+    return { ok: true, world, silent: !tickChanged && wasOnline && !newlySurvived };
   }
 
   // Party & chat work even after collapse so players can talk
@@ -1158,6 +1230,16 @@ function applyWorldAiRuling(world, act, { catalog, now }) {
       me.loot.push({ id: nextId(world, 'box'), tier: 'bronze', label: String(ef.label || 'Bronze Dungeon Box').slice(0, 48) });
     } else if (kind === 'ticker' && ef.text) {
       pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'system', text: String(ef.text).slice(0, 180) });
+    } else if (kind === 'room-note' && ef.text) {
+      const rt = world.rooms?.[me.roomId];
+      if (rt) {
+        rt.storyNotes = Array.isArray(rt.storyNotes) ? rt.storyNotes : [];
+        const noteText = String(ef.text).trim().slice(0, 180);
+        if (noteText && !rt.storyNotes.includes(noteText)) {
+          rt.storyNotes.push(noteText);
+          if (rt.storyNotes.length > 6) rt.storyNotes = rt.storyNotes.slice(-6);
+        }
+      }
     }
   }
 
@@ -1171,33 +1253,49 @@ function applyWorldAiRuling(world, act, { catalog, now }) {
 }
 
 /** Build the Gemini Interactions request for a pending persistent-world AI GM queue entry. */
-export function buildWorldAiRequest(world, qItem, catalog) {
+export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } = {}) {
   const me = world?.crawlers?.[qItem?.crawlerId];
   const room = me ? getRoom(me.roomId) : null;
+  const rtRoom = me ? world.rooms?.[me.roomId] : null;
   const sheet = me ? sheetCrawlerFromWorld(world, me.id, catalog) : null;
   const party = me?.partyId ? world.parties?.[me.partyId] : null;
-  const roomMobs = (world.rooms?.[me?.roomId]?.mobs || []).filter((m) => !m.down).map((m) => `${m.name} (${m.hp}/${m.maxHp} HP)`);
+  const roomMobs = (rtRoom?.mobs || []).filter((m) => !m.down).map((m) => `${m.name} (${m.hp}/${m.maxHp} HP)`);
   const teammatesHere = (party?.members || [])
     .filter((id) => id !== me?.id && world.crawlers?.[id]?.roomId === me?.roomId)
     .map((id) => world.crawlers[id].name);
+  const searchedHere = (room?.pois || [])
+    .filter((p) => (me?.searchedPois || []).includes(p.id))
+    .map((p) => p.label);
+  const recentHistory = (me?.feed || []).slice(-8).map((f) => f.text);
+  const recentPartyChat = (party?.chat || []).slice(-6).map((m) => (m.fromName ? `${m.fromName}: ${m.text}` : m.text));
+  const recentTicker = (world?.ticker || []).slice(-4).map((t) => t.text);
+  const collapse = formatCollapseCountdown(world?.collapseAt, now);
 
   const systemInstruction = [
     'You are the sharp, sardonic, fair Dungeon Crawler Carl Floor One Persistent World AI Game Master.',
     'This is an asynchronous persistent MMORPG server on a real-world 6-day Floor Collapse timer.',
+    'TONE & LORE:',
+    '- Dungeon AI: witty, darkly funny reality-TV showrunner voice; rewards bold creativity with AI Favor or fun loot, never cruel.',
+    '- Mordecai (Tutorial Guild Game Guide): jaded, practical veteran alien guide who wants crawlers to survive Floor One.',
+    '- Keep continuity with recentHistory, recentPartyChat, alreadySearched, and roomStoryNotes so follow-up questions and past room events stay coherent!',
     'CRITICAL RULES:',
     '1. NEVER invent or emit any time/clock/hours effect — real-world time governs the collapse.',
-    '2. Keep Floor 1 loot balanced (common/uncommon/rare only, max +1 bonus, max 1d8 weapon dice). Use create-item when a player finds a cool custom Floor 1 weapon/gear item.',
-    '3. For a prompt that has risk/uncertainty, return decision:"ask-roll" with a sensible stat/skill check (DC 10-15). For a settled roll outcome or simple RP/inspection, return decision:"resolve" with punchy 1-3 sentence narration.',
-    '4. Return ONLY valid JSON matching the schema.',
+    '2. Never award duplicate loot from something listed in alreadySearched.',
+    '3. Keep Floor 1 loot balanced (common/uncommon/rare only, max +1 bonus, max 1d8 weapon dice). Use create-item when a player finds a cool custom Floor 1 weapon/gear item.',
+    '4. When a player leaves a lasting physical mark or change in a room (opened secret panel, broke a sign, left a message, struck a deal with an NPC), emit a short "room-note" effect so other crawlers who visit this room see it!',
+    '5. For a prompt with risk/uncertainty, return decision:"ask-roll" with a sensible stat/skill check (DC 10-15). For a settled roll outcome or simple RP/inspection, return decision:"resolve" with punchy 1-3 sentence narration.',
+    '6. Return ONLY valid JSON matching the schema.',
   ].join('\n');
 
   const context = {
     mode: qItem.kind,
+    worldClock: { floor: world?.floor || 1, collapseTimeLeft: collapse.text, recentTicker },
     crawler: sheet ? {
       name: sheet.name,
       race: sheet.race,
       hp: `${sheet.hp}/${sheet.maxHp}`,
       mana: `${sheet.mana}/${sheet.maxMana}`,
+      kills: sheet.kills || 0,
       stats: Object.fromEntries(sheet.stats.map((s) => [s.key, s.mod])),
       skills: sheet.skills.map((s) => `${s.name} (rank ${s.rank})`),
       inventory: sheet.inventory.map((i) => `${i.name}${i.equipped ? ' [equipped]' : ''}`),
@@ -1208,9 +1306,13 @@ export function buildWorldAiRequest(world, qItem, catalog) {
       saferoom: !!room.saferoom,
       npcs: room.npcs || [],
       pois: (room.pois || []).map((p) => p.label),
+      alreadySearched: searchedHere,
+      roomStoryNotes: rtRoom?.storyNotes || [],
       mobsHere: roomMobs,
       teammatesHere,
     } : null,
+    recentHistory,
+    recentPartyChat,
     input: qItem.kind === 'outcome'
       ? { rollLabel: qItem.label, total: qItem.total, difficulty: qItem.difficulty, degree: qItem.degree, natural: qItem.natural, plan: qItem.aiPlan }
       : { playerPrompt: qItem.text },
@@ -1238,7 +1340,7 @@ export function buildWorldAiRequest(world, qItem, catalog) {
         items: {
           type: 'object',
           properties: {
-            type: { type: 'string', enum: ['damage', 'heal', 'mana', 'favor', 'give-item', 'create-item', 'award-loot', 'ticker'] },
+            type: { type: 'string', enum: ['damage', 'heal', 'mana', 'favor', 'give-item', 'create-item', 'award-loot', 'ticker', 'room-note'] },
             amount: { type: 'integer' },
             delta: { type: 'integer' },
             itemId: { type: 'string' },
