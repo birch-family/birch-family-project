@@ -226,16 +226,20 @@ the Warlock.
   - **Ticks stay on the Hunter** (`chars[...].checks` and `.qdone`). They never reach the Warlock's
     checklist or the page.
 - **Leatherworking and Enchanting 1-300** (`src/professions.js`, generated into `Data.lua`): the
-  routes are Wowhead's Forever guides ("Tried & Tested in Forever", read December 2026), with their
-  craft counts, material totals and IDs.
-  - **Row:** your skill (`Leatherworking (87/300)`, from the skill list read at login and on every
-    skill-up), the craft for it with the crafts left (`Fine Leather Belt x18 (85-100)`), and the
-    next one. At a skill cap below 300 it says which trainer rank to learn next and its level
+  routes are the "Easiest" plan of Wowhead's Forever leveling planner (its default view at the top
+  of each guide, read December 2026 for a Horde character), with its craft counts, "to be safe"
+  counts, material totals and IDs. Not the guide's "Tried & Tested in Forever" table further down,
+  which is a different, longer route.
+  - **Row:** your skill (`Leatherworking (100/300)`, from the skill list read at login and on every
+    skill-up), the craft for it with the crafts left (`Gray Leather Boots x5 (98-105)`), and the
+    next one (`Nimble Leather Gloves`). At a skill cap below 300 it says which trainer rank to learn next and its level
     (Journeyman 10, Expert 20, Artisan 35). It ticks itself at 300.
   - **Click it** for the next five steps (the one for your skill and four ahead): each with what it
-    still needs, what you have in your bags and bank, and where the recipe comes from. Then "To
-    buy": the Auction House materials for all five, less what you have. Vendor items (thread, dye,
-    salt, wood, vials, copper rods, Motes of Magic) are left off.
+    still needs, what you have in your bags and bank, where the recipe comes from, and the
+    planner's "to be safe" count for steps ahead. Enchanting says which rod to make before the
+    step that needs it (Copper, Silver, Golden, Truesilver) and counts its materials until the rod
+    is in your bags or bank. Then "To buy": the Auction House materials for all five, less what
+    you have. Vendor items (thread, dye, salt, copper rods, Motes of Magic) are left off.
   - **AH list** (on the row or the list) makes the Auctionator list `JB: Leatherworking next 5`:
     exact names with the count to buy, through Auctionator's `ConvertToSearchString` (plain names
     with an older Auctionator). Press it again after crafting or buying to remake it.
@@ -439,7 +443,7 @@ Other places to look:
 | --- | --- |
 | `index.html`, `style.css`, `src/app.js` | The page |
 | `src/items.js` | The checklist itself: items, notes, writ routes, which game events tick each one |
-| `src/professions.js` | Leatherworking and Enchanting 1-300 routes (Wowhead's Forever guides) and the next-steps / shopping math the addon mirrors |
+| `src/professions.js` | Leatherworking and Enchanting 1-300 routes (Wowhead's Forever planner, Easiest plan) and the next-steps / shopping math the addon mirrors |
 | `src/hunter.js` | The Hunter alt's 10-20 leveling route (in game only): hubs, quests to take and skip |
 | `src/model.js` | Reset times, game vs manual ticks, newest tick wins, SavedVariables (Lua) parser, diagnostics |
 | `src/sync.js` | Passcode → key, Firebase REST + live stream, "Update the Deck now", demo store |

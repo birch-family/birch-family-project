@@ -424,18 +424,27 @@ local function profLines(item)
   for k, e in ipairs(steps) do
     local s = e.step
     lines[#lines + 1] = " "
-    local count = s.n > 0 and ((k == 1 and e.left < s.n) and (" x%d |cffaaaaaa(of %d)|r"):format(e.left, s.n) or (" x%d"):format(e.left)) or ""
+    local count = ""
+    if s.n > 0 then
+      if k == 1 and e.left < s.n then count = (" x%d |cffaaaaaa(of %d)|r"):format(e.left, s.n)
+      elseif (s.safe or 0) > s.n then count = (" x%d |cffaaaaaa(%d to be safe)|r"):format(e.left, s.safe)
+      else count = (" x%d"):format(e.left) end
+    end
     lines[#lines + 1] = (k == 1 and OPEN_ICON or "      ") .. ("|cffaaaaaa%d-%d|r  |cffffffff%s|r%s  |cffaaaaaa%s|r"):format(s.from, s.to, s.t, count, s.src)
-    local parts = {}
+    local parts, rodParts = {}, {}
     for _, m in ipairs(e.mats) do
       local got = m.have >= m.need
+      local into = m.tool and rodParts or parts
       if m.vendor then
-        parts[#parts + 1] = ("|cffbbbbbb%s %d (vendor%s)|r"):format(m.t, m.need, m.have > 0 and (", have " .. m.have) or "")
+        into[#into + 1] = ("|cffbbbbbb%s %d (vendor%s)|r"):format(m.t, m.need, m.have > 0 and (", have " .. m.have) or "")
       else
-        parts[#parts + 1] = ("|cff%s%s %d|r |cffaaaaaa(have %d)|r"):format(got and "7ee35f" or "ffffff", m.t, m.need, m.have)
+        into[#into + 1] = ("|cff%s%s %d|r |cffaaaaaa(have %d)|r"):format(got and "7ee35f" or "ffffff", m.t, m.need, m.have)
       end
     end
     if #parts > 0 then lines[#lines + 1] = "      " .. table.concat(parts, "  ·  ") end
+    if e.rod then
+      lines[#lines + 1] = ("      |cffe6c34dMake a %s first|r (once, keep it in your bags): "):format(s.tool.t) .. table.concat(rodParts, "  ·  ")
+    end
     if s.note then lines[#lines + 1] = "      |cffaaaaaa" .. s.note .. "|r" end
   end
   lines[#lines + 1] = " "

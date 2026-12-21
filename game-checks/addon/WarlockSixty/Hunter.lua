@@ -97,7 +97,7 @@ function H.checks()
 end
 
 -- ---------- Professions: Leatherworking and Enchanting 1-300 ----------
--- The routes are ns.PROFS (Data.lua, from src/professions.js: Wowhead's Forever guides). A Hunter
+-- The routes are ns.PROFS (Data.lua, from src/professions.js: Wowhead's Forever planner, Easiest plan). A Hunter
 -- checklist item with prof shows the skill, the step for it and the next ones, what they still
 -- need against what's in the bags and bank, and makes an Auctionator list of the rest. Same rules
 -- as nextSteps() in src/professions.js. Item counts are read only when the list is drawn.
@@ -146,6 +146,8 @@ P.have = have
 
 --- The next steps from this skill (each with left: crafts still to make, and mats with need and
 --- have), and the Auction House list: every material that isn't sold by a vendor, less what you have.
+--- A step's rod (step.tool, enchanting) adds its materials once, flagged tool, until the rod is in
+--- the bags or bank; rod is then true on the step's entry.
 function P.next(key, skill, count)
   local d = ns.PROFS and ns.PROFS[key]
   if not d then return {}, {} end
@@ -156,16 +158,20 @@ function P.next(key, skill, count)
     local s = d.steps[i]
     local left = (i == at) and P.craftsLeft(s, skill) or s.n
     local mats = {}
-    for _, m in ipairs(s.mats) do
-      local n = (s.n > 0) and math.ceil(m.n * left / s.n) or 0
-      local e = { id = m.id, t = m.t, need = n, have = have(m.id), vendor = vendor[m.id] == true }
+    local function add(m, n, tool)
+      local e = { id = m.id, t = m.t, need = n, have = have(m.id), vendor = vendor[m.id] == true, tool = tool }
       mats[#mats + 1] = e
       if not e.vendor then
         if not need[m.id] then order[#order + 1] = m.id; need[m.id] = { id = m.id, t = m.t, need = 0, have = e.have } end
         need[m.id].need = need[m.id].need + n
       end
     end
-    out[#out + 1] = { step = s, left = left, mats = mats }
+    for _, m in ipairs(s.mats) do add(m, (s.n > 0) and math.ceil(m.n * left / s.n) or 0) end
+    local rod = s.tool ~= nil and have(s.tool.id) <= 0
+    if rod then
+      for _, m in ipairs(s.tool.mats) do add(m, m.n, true) end
+    end
+    out[#out + 1] = { step = s, left = left, mats = mats, rod = rod }
   end
   local shop = {}
   for _, id in ipairs(order) do

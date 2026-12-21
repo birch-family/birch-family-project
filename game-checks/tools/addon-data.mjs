@@ -52,10 +52,11 @@ function itemLua(i) {
 
 /** One step of a profession route: skill range, crafts, recipe, its source, and the materials. */
 function stepLua(st) {
-  const mats = st.mats.map((m) => `{ id = ${m.id}, t = ${luaString(m.t)}, n = ${m.n} }`).join(', ');
-  const f = [`from = ${st.from}`, `to = ${st.to}`, `n = ${st.n}`, `t = ${luaString(st.t)}`, `sp = ${st.sp}`,
-    `src = ${luaString(st.src)}`, `mats = { ${mats} }`];
+  const matsLua = (mats) => mats.map((m) => `{ id = ${m.id}, t = ${luaString(m.t)}, n = ${m.n} }`).join(', ');
+  const f = [`from = ${st.from}`, `to = ${st.to}`, `n = ${st.n}`, `safe = ${st.safe}`, `t = ${luaString(st.t)}`, `sp = ${st.sp}`,
+    `src = ${luaString(st.src)}`, `mats = { ${matsLua(st.mats)} }`];
   if (st.note) f.push(`note = ${luaString(st.note)}`);
+  if (st.tool) f.push(`tool = { id = ${st.tool.id}, t = ${luaString(st.tool.t)}, sp = ${st.tool.sp}, mats = { ${matsLua(st.tool.mats)} } }`);
   return `      { ${f.join(', ')} },`;
 }
 
