@@ -1231,6 +1231,7 @@ function buildNewCrawler(playerId, payload, catalog, now, world = null) {
     combatGuard: false,
     kills: 0,
     xp: 0,
+    gold: STARTING_GOLD,
     survived: false,
     joinedAt: now,
     lastSeen: now,
@@ -1639,9 +1640,12 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     const pr = me.pendingRoll;
     if (!pr) return { ok: false, world, error: 'No pending roll.' };
     const spec = parseDice(pr.expr || '1d20');
-    const rolled = !pr.systemRolls && Array.isArray(act.faces) && act.faces.length
-      ? scoreFaces(spec, act.faces)
-      : rollDice(spec, rng);
+    let rolled;
+    try {
+      rolled = !pr.systemRolls && Array.isArray(act.faces) && act.faces.length ? scoreFaces(spec, act.faces) : rollDice(spec, rng);
+    } catch {
+      return { ok: false, world, error: 'That isn’t a number the die can show.' };
+    }
     const diff = pr.difficulty ?? 12;
     // A natural 1 never succeeds, and a long shot takes a natural 20 whatever the total says.
     const success = rolled.natural === 'max' || (!pr.needNat20 && rolled.natural !== 'min' && rolled.total >= diff);
