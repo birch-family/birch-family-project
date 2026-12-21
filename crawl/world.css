@@ -400,6 +400,8 @@
 /* The paper sheet's tables are wider than a phone. Here each row stacks instead. */
 @media (max-width: 640px) {
   .page-world .dcc-sheet { padding: 10px; }
+  .page-world .dcc-stat-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .page-world .dcc-portrait-frame { max-width: 190px; }
   .page-world :is(.dcc-p1-top, .dcc-p1-grid, .dcc-p1-head, .dcc-vitals-sub, .dcc-p2-bottom, .dcc-p5-grid, .dcc-p6-grid) { grid-template-columns: minmax(0, 1fr); }
   .page-world .dcc-hot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .page-world .dcc-bar-meta { flex-wrap: wrap; }
@@ -742,6 +744,10 @@
   padding-right: 4px;
 }
 
+.world-feed {
+  max-height: min(460px, 62vh);
+}
+
 .world-feed-item {
   padding: 8px 10px;
   border-radius: 8px;
@@ -885,6 +891,13 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+}
+
+/* This card is dark in both color schemes */
+.world-room-hero-top .pill {
+  background: rgba(10, 14, 22, 0.82);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.35);
 }
 
 .world-room-hero-title {
@@ -1803,7 +1816,7 @@ button.world-wep-pill[aria-pressed="true"] {
 }
 
 .wcd-timer {
-  color: #d97706;
+  color: #92400e;
   font-weight: 800;
 }
 

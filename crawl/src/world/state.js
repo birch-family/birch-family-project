@@ -2448,7 +2448,7 @@ function applyWorldAiRuling(world, act, { catalog, now }) {
     const asked = Number.isFinite(Number(r.difficulty)) ? Math.round(Number(r.difficulty)) : difficultyFor(r.skill ? 'unopposed' : 'stat', world.floor || 1);
     const floorDc = human ? 5 : minDifficulty(tier, heatOf(me, now));
     const diff = longShot ? 20 : Math.max(floorDc, Math.min(MAX_DC, asked));
-    const label = String(r.label || `${skillObj?.name || statKey.toUpperCase()} Check`).slice(0, 80);
+    const label = String(r.label || `${overruled ? (longShot ? 'Long shot' : 'Earn it') : 'Check'} (${skillObj?.name || statKey.toUpperCase()})`).slice(0, 80);
     askRoll(world, me, {
       kind: 'ai',
       roomId: me.roomId,

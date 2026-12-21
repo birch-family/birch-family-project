@@ -419,5 +419,8 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
   /** Dice in the air, or a counter-strike still to come: a bad moment to throw the next roll. */
   const busy = () => Date.now() - heldSince < HOLD_MAX_MS && (phase === 'rolling' || holdsDamage());
 
-  return { observeRollEvent, renderFightStage, renderOutOfCombatRoll, holdsDamage, busy };
+  /** Would this feed line give away a roll that is still in the air? */
+  const spoils = (f) => phase === 'rolling' && Date.now() - heldSince < HOLD_MAX_MS && Number(f?.at) >= Number(activeEvent?.at);
+
+  return { observeRollEvent, renderFightStage, renderOutOfCombatRoll, holdsDamage, busy, spoils };
 }

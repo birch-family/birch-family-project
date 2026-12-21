@@ -1106,7 +1106,7 @@ function renderStatus(me) {
 
 /** On the other tabs: the last thing that happened, so using a skill or potion there shows its result there. */
 function renderLatest(me) {
-  const f = (me.feed || []).at(-1);
+  const f = (me.feed || []).filter((x) => !fightStage.spoils(x)).at(-1);
   return f && worldNow() - Number(f.at) < 90000 ? h('div', { class: 'world-latest', 'aria-label': 'Latest from the dungeon' }, renderFeedEntry(f)) : null;
 }
 
@@ -1383,7 +1383,7 @@ function renderDungeonTab(me, sheet) {
 
     h('h3', { class: 'world-section-title', style: { marginTop: '14px', fontSize: '0.95rem' } }, '📜 Your Dungeon Feed'),
     h('div', { class: 'world-feed' },
-      [...(me.feed || [])].reverse().slice(0, 15).map((f, i) => renderFeedEntry(f, { fresh: i === 0 }))));
+      (me.feed || []).filter((f) => !fightStage.spoils(f)).reverse().slice(0, 15).map((f, i) => renderFeedEntry(f, { fresh: i === 0 }))));
 
   const hudBanner = !me.hudUnlocked
     ? h('div', { class: 'wb-hud-banner', role: 'status' },
