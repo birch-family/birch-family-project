@@ -35,7 +35,7 @@ local RAID_IDS = { barrow = true, hyjal = true, onyraid = true }
 local MOONCLOTH_HEADSUP = 4 * 3600 -- pop up with a heads-up badge within 4 hours of ready
 
 local win, scroll, content, summary, foot, hideDone
-local qSound, qMark -- Hunter: nearby quest mob sound and markers on/off
+local qSound, qMark, qStatus -- Hunter: nearby quest mob sound and markers on/off, and what they watch
 local profitBar, profitBarTitle, profitTrackerBtn, profitEmpty, profitMore, undercutStrip, undercutText
 -- AH craft rows shown under Daily (left column); the rest (6-10) go in the right column under Weekly.
 local PROFIT_LEFT = 5
@@ -558,6 +558,26 @@ local function build()
     end
     qSound = toggle("qSoundOff", "Quest mob sound", "A short sound when a mob your open quests want comes near (its nameplate shows, or you mouse over or target it). Once per mob, not in combat.", 110)
     qMark = toggle("qMarkOff", "Mark quest mobs", "Puts the next raid marker on each quest mob that comes near, cycling star to skull. Solo they're yours alone; in a party everyone sees them; in a raid only as leader or assist.", 250)
+    -- what they're watching, so a quiet session says why (hover for each objective)
+    qStatus = CreateFrame("Button", nil, win)
+    qStatus:SetPoint("TOPLEFT", 390, -50)
+    qStatus:SetSize(W - 430, 22)
+    local st = fs(qStatus, "GameFontHighlightSmall", W - 430)
+    st:SetPoint("LEFT")
+    st:SetJustifyH("LEFT")
+    qStatus.text = st
+    local function update()
+      if not win:IsShown() then return end
+      local ok, text = pcall(M.status)
+      st:SetText(ok and text or "|cffff6060Quest mob status failed|r")
+    end
+    qStatus:SetScript("OnEnter", function(self)
+      local ok, _, lines = pcall(M.status)
+      tooltip(self, "Quest mobs watched", ok and lines or {})
+    end)
+    qStatus:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    M.onStatus = update
+    win:HookScript("OnShow", update)
   end
 
   -- The scroll frame template draws a scroll bar with arrows the gamepad cursor can click. If a
@@ -1463,5 +1483,5 @@ ns.checklist = { toggle = toggle, refresh = refresh, reload = reloadItems, isDon
   toggleProfitChart = toggleProfitChart, showQuests = showQuests, profAhTip = profAhTip, profLines = profLines,
   allItems = function() loadItems(); return items end,
   -- for tools/addon-sim.lua
-  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, qSound = qSound, qMark = qMark } end,
+  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, qSound = qSound, qMark = qMark, qStatus = qStatus } end,
   chartUi = function() return { win = chartWin, summary = chartSummary, totals = chartTotals, cols = chartCols, empty = chartEmpty } end }
