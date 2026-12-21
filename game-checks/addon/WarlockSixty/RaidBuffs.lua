@@ -623,7 +623,7 @@ local function campText(a)
       end
     end
   end
-  local text = table.concat(parts, " ")
+  local text = table.concat(parts, "\n")
   if text == "" and a.spellId and a.spellId > 0 then
     local fn = (C_Spell and C_Spell.GetSpellDescription) or GetSpellDescription
     if fn then
@@ -654,14 +654,44 @@ local function campKinds(text)
   return k
 end
 
---- The camp buffs among the player's auras: { name, text (what it does), exp, kinds }.
+-- Forever's "Camp Benefits" is one buff holding several: "Gained the following camp benefits:" then
+-- a line each, "First Aid Kit: Stamina increased by 8." Returns { { name, text } } (none when the
+-- text isn't a list like that).
+local function campBenefits(text)
+  local out = {}
+  for line in (text or ""):gsub("\r", ""):gmatch("[^\n]+") do
+    line = line:gsub("^%s+", ""):gsub("%s+$", "")
+    local name, what = line:match("^([^:]+):%s*(.+)$")
+    local lower = name and name:lower() or ""
+    if name and #name <= 40 and not lower:find("camp benefit", 1, true) and not lower:find("following", 1, true) then
+      out[#out + 1] = { name = name, text = what }
+    end
+  end
+  return out
+end
+
+local function tidy(text)
+  return ((text or ""):gsub("\r", ""):gsub("\n+", " "):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+--- The camp buffs among the player's auras, one per benefit (a Camp Benefits buff splits into the
+--- benefits it lists): { name, text (what it does), exp, kinds, spellId, from (the buff it's in) }.
 local function readCampBuffs(auras)
   local out = {}
   for _, a in ipairs(auras) do
     if isCamp(a) then
       local text = campText(a)
-      out[#out + 1] = { name = a.name ~= "" and a.name or ("Camp buff " .. tostring(a.spellId)), text = text, exp = a.exp or 0,
-        spellId = a.spellId, kinds = campKinds(a.lower .. " " .. text) }
+      local name = a.name ~= "" and a.name or ("Camp buff " .. tostring(a.spellId))
+      local list = campBenefits(text)
+      if #list > 0 then
+        for _, b in ipairs(list) do
+          out[#out + 1] = { name = b.name, text = b.text, exp = a.exp or 0, spellId = a.spellId, from = name,
+            kinds = campKinds(b.name:lower() .. " " .. b.text) }
+        end
+      else
+        out[#out + 1] = { name = name, text = tidy(text), exp = a.exp or 0, spellId = a.spellId,
+          kinds = campKinds(a.lower .. " " .. text) }
+      end
     end
   end
   return out
@@ -1500,7 +1530,8 @@ local function refresh()
     end
     if not hit and camp then
       have = have + 1
-      list[i] = { name = rb.name, have = true, matched = camp.name .. " (camp)", exp = camp.exp or 0, camp = true }
+      list[i] = { name = rb.name, have = true, matched = camp.name .. " (camp)", exp = camp.exp or 0, camp = true,
+        campText = camp.text }
     elseif hit then
       have = have + 1
       list[i] = {
@@ -1517,6 +1548,8 @@ local function refresh()
         have = true,
         matched = prev.matched,
         exp = prev.exp,
+        camp = prev.camp,
+        campText = prev.campText,
       }
     else
       list[i] = {
@@ -1762,8 +1795,18 @@ local function showRaidTooltip(self)
   for _, entry in ipairs(raidState.list) do
     if entry.have then
       local rem = (entry.exp and entry.exp > now) and (" (" .. fmtTime(entry.exp - now) .. ")") or ""
-      local label = entry.matched or entry.name
+      -- which buff fills this line: the raid buff's own name, or what stands in for it
+      local label = entry.name
+      local matched = entry.matched
+      if entry.camp then
+        label = entry.name .. " · " .. tostring(matched)
+      elseif matched and matched:lower() ~= entry.name:lower() then
+        label = ("%s (%s)"):format(entry.name, matched)
+      end
       GameTooltip:AddLine("  + " .. label .. rem, 0.35, 1, 0.45)
+      if entry.camp and entry.campText and entry.campText ~= "" then
+        GameTooltip:AddLine("      " .. entry.campText, 0.9, 0.78, 0.45, true)
+      end
     else
       GameTooltip:AddLine("  - " .. entry.name .. " (missing)", 1, 0.38, 0.38)
     end

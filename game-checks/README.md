@@ -298,8 +298,7 @@ the Warlock.
   (separate or combined); a bag addon's own frames aren't touched. Diagnostics shows the last
   check ("Disenchant bag fade: 30 bag slots looked at, 22 faded (Enchanting 75)").
 - **Nearby quest mobs** (Hunter only, each with an on/off in the checklist header). Both act
-  when a mob your open quests want comes near: its nameplate appears (about 40 yards; turn on
-  enemy nameplates), or you mouse over, target or soft-target it (the Steam Deck's gamepad
+  when a mob your open quests want comes near: its nameplate appears (turn on enemy nameplates), or you mouse over, target or soft-target it (the Steam Deck's gamepad
   targeting). Kill, tame and other objectives count, and so do quest drops, learned or "probably"
   (most Barrens quests are collect quests, and a drop is only learned once you loot one).
   - **Quest mob sound:** a short ping, once per mob. None in combat, at most one every 3 seconds.
@@ -318,14 +317,25 @@ the Warlock.
       `/tm [@unit] k`) and says so in chat. Diagnostics shows the presses ("Marker key: key F12 via
       raidtarget: 5 presses, 3 placed, 1 placed nothing, 1 with nothing readied; readied: …; last
       press: …"), and so does the header status's tooltip.
-    - The key points at the mob's nameplate (or your target, soft target or mouseover, and moves off
-      it when those change to another mob). WoW freezes the key in combat, so it's emptied when combat
-      starts and readied again when it ends.
+    - Each press picks its mob right then (out of combat WoW lets the button change just before its
+      action runs): your target if a quest wants it, then your soft target, then the quest mobs
+      noticed most recently, then any quest mob's nameplate, then the mouseover; never one already
+      marked or dead. Nameplates are found through the game's nameplate list as well as the event
+      that showed them. WoW freezes the key in combat, so it's emptied when combat starts and
+      readied again when it ends. Diagnostics also says how mobs were noticed ("mobs noticed by:
+      plate 30, softenemy 8, target 2").
 
     Solo the markers are yours alone, in a party everyone sees them, and in a raid it marks only if
     you're leader or assist. If WoW refuses a marker (Forever reports that as `UNKNOWN()`), marking
     stops for that game build (`markBlockedBuild`), the header status says "no markers", and
     Diagnostics names it as the quest mob marker. The sound carries on.
+
+  **Nameplate range:** since mobs are noticed by their nameplates, at each Hunter login (with
+  either on, out of combat) the addon raises WoW's `nameplateMaxDistance` to the most the game
+  takes: it asks for 60 yards, then 41, keeps what the game reports, and never lowers it (Classic
+  Era caps it at 20, TBC/Wrath Classic at 41, retail at 60; Forever's cap shows once it's tried).
+  The game saves the setting. Chat says when it's raised, and the header status tooltip and
+  Diagnostics show it ("Nameplate range: 41 yd (raised from 20)").
 
   Next to the two on/offs, the header says what they're watching ("Watching 5 objectives · 9 mobs
   near, 7 wanted", plus "set a marker key" until there is one), or in red that the quest log read
@@ -361,16 +371,22 @@ the Warlock.
   (tracks target + 30-minute cooldown), and a color-coded **Raid group buffs**
   summary (`X/6`, green/yellow/red; hover to see which raid buffs—including variants like Arcane
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing,
-  and click to post any missing buffs to `/p` and `/ra`).
+  and click to post any missing buffs to `/p` and `/ra`). A line filled by another spell names it:
+  `+ Arcane Intellect (Arcane Brilliance)`.
   **Camp buffs** (on every character): a Forever camp object's buff doesn't stack with one class
-  buff, so it fills that buff's line (`+ <camp buff> (camp)`) and counts toward `X/6`: First Aid Kit
+  buff, so it fills that buff's line, naming the benefit with its stat under it
+  (`+ Power Word: Fortitude · First Aid Kit (camp)`, then `Stamina increased by 8.`), and counts
+  toward `X/6`: First Aid Kit
   for Power Word: Fortitude, Incense Candle for Arcane Intellect, Faction Banner for Divine Spirit,
   Enchanted Lute for Mark of the Wild, Fish Bowl for Blessing of Kings, Mana Well for Blessing of
   Wisdom, Lodestone for Blessing of Might (on a Hunter). A camp buff that fills none of the six
   (Sharpening Wheel's Strength, Camp Chair's crit, Lodestone on a Warlock) is listed under them with
   a gold star and what it does. Guides don't give the buffs' names in game, so a camp buff is
   recognised by its known spell IDs or by name, and what it covers is read from its own tooltip
-  (the stat it raises). Diagnostics shows the camp buffs seen and what each covered.
+  (the stat it raises). Forever's **Camp Benefits** buff holds several benefits, one a line in its
+  description ("First Aid Kit: Stamina increased by 8."), so it's split into those benefits, each
+  covering its own raid buff or listed with a gold star. Diagnostics shows the camp benefits seen
+  and what each covered.
   Consumables show bag counts (total charges across bottles for Wizard Oil), active buffs show
   radial cooldown sweeps + remaining duration, and missing or <5m buffs pulse gold (Flask & Elixir
   glow only while in a raid group). Left and right click do the same thing on every box, both on the press with WoW's "cast on key down" setting (else both on release; the game's secure buttons only act on that half of a click). Shift-drag a box, or drag the bar's edge or header, to reposition it (Shift+click does nothing on a box); `/w60 buffs debug` lists active buff

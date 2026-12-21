@@ -1552,7 +1552,10 @@ do
   end }
   auras = {}
   for i, au in ipairs(before) do auras[i] = au end
-  auras[#auras + 1] = { name = "Camp Benefits", spellId = 1229741, dur = 3600, exp = T + 3000, tip = { "Spirit increased by 32.", "50 minutes remaining" } }
+  -- Forever's Camp Benefits holds several benefits, listed one a line in its description
+  auras[#auras + 1] = { name = "Camp Benefits", spellId = 1229741, dur = 3600, exp = T + 3000, tip = {
+    "Gained the following camp benefits:\r\n\r\nLoom: Spirit increased by 32.\r\nCamp Chair: Critical strike chance increased by 1%.\r\n\r",
+    "50 minutes remaining" } }
   auras[#auras + 1] = { name = "Sharpening Wheel", dur = 3600, exp = T + 2400, tip = { "Strength increased by 34." } }
   auras[#auras + 1] = { name = "First Aid Kit", dur = 3600, exp = T + 2400, tip = { "Stamina increased by 56." } }
   auras[#auras + 1] = { name = "Welcoming Campfire", spellId = 1229739, dur = 60, exp = T + 30, tip = { "Stay seated to gain Camp Benefits." } }
@@ -1560,12 +1563,16 @@ do
   check(rbUi.raidBtn.value.text == "5/6" and tipCalls > 0, "a camp Spirit buff counts for the missing Divine Spirit (read through C_TooltipInfo)")
   rbUi.raidBtn.scripts.OnEnter(rbUi.raidBtn)
   local campTip = table.concat(GameTooltip.lines, "\n")
-  check(campTip:find("  + Camp Benefits (camp) (50m)", 1, true) and campTip:find("Blessing of Wisdom (missing)", 1, true)
-    and campTip:find("UI-RaidTargetingIcon_1:14:14|t Sharpening Wheel (camp) (40m)", 1, true)
-    and campTip:find("      Strength increased by 34.", 1, true)
+  check(campTip:find("  + Divine Spirit · Loom (camp) (50m)\n      Spirit increased by 32.", 1, true)
+    and campTip:find("Blessing of Wisdom (missing)", 1, true)
+    and campTip:find("UI-RaidTargetingIcon_1:14:14|t Camp Chair (camp) (50m)\n      Critical strike chance increased by 1%.", 1, true)
+    and campTip:find("UI-RaidTargetingIcon_1:14:14|t Sharpening Wheel (camp) (40m)\n      Strength increased by 34.", 1, true)
+    and not campTip:find("Camp Benefits", 1, true) and not campTip:find("following", 1, true)
     and not campTip:find("First Aid Kit", 1, true) and not campTip:find("Welcoming", 1, true),
-    "camp buffs: the overlapping one fills its raid buff's line, Fortitude's camp twin stays quiet, and the rest get a gold star and what they do")
-  check(WarlockSixtyDB.diag.camp and WarlockSixtyDB.diag.camp:find("Camp Benefits [1229741] covers spirit: Spirit increased by 32.", 1, true)
+    "Camp Benefits splits into its benefits: one fills its raid buff's line naming the benefit and its stat, Fortitude's camp twin stays quiet, and the rest get a gold star and their stat")
+  check(campTip:find("Arcane Intellect (Arcane Brilliance)", 1, true), "a raid buff line filled by another spell names both")
+  check(WarlockSixtyDB.diag.camp and WarlockSixtyDB.diag.camp:find("Loom [1229741] covers spirit: Spirit increased by 32.", 1, true)
+    and WarlockSixtyDB.diag.camp:find("Camp Chair [1229741] extra", 1, true)
     and WarlockSixtyDB.diag.camp:find("Sharpening Wheel [0] extra", 1, true),
     "what the camp buffs were and what they covered goes to the diagnostics")
   auras = before
@@ -2039,10 +2046,21 @@ do
     line = line:gsub("\r$", "")
     if line:match("%.lua$") then assert(loadfile(dir .. "/" .. line))("WarlockSixty", hns) end
   end
+  -- nameplate range: this client refuses more than 41 yards; the Hunter logs in mid-fight
+  local cvars, gcv = { nameplateMaxDistance = "20" }, GetCVar, 0
+  GetCVar = function(k) if cvars[k] then return cvars[k] end return gcv(k) end
+  SetCVar = function(k, v) if k == "nameplateMaxDistance" and tonumber(v) > 41 then return end cvars[k] = v end
+  state.combat = true
   fire("ADDON_LOADED", "WarlockSixty")
   fire("PLAYER_LOGIN")
   fire("PLAYER_ENTERING_WORLD")
   settle()
+  check(cvars.nameplateMaxDistance == "20", "in combat the nameplate range waits")
+  state.combat = false
+  fire("PLAYER_REGEN_ENABLED")
+  check(cvars.nameplateMaxDistance == "41" and WarlockSixtyDB.diag.plates == "41 yd (raised from 20)",
+    "after combat the Hunter's nameplate range is raised to the most the game takes (60 refused, 41 kept)")
+  GetCVar, SetCVar = gcv, nil
   local hunt = WarlockSixtyDB.chars["Testhunt - Forever"]
   check(hunt and hunt.class == "HUNTER" and hunt.ev["spell:tamebeast"] and not hunt.ev["spell:dreadsteed"],
     "the Hunter alt gets its own record, and knowing Tame Beast is recorded (no Warlock spells)")
@@ -2248,8 +2266,7 @@ do
     check(WarlockSixtyDB.diag.minimap and WarlockSixtyDB.diag.minimap:find("^1 names %(Kolkar Drudge%): 0 quest lines"),
       "the last minimap tooltip read goes to the diagnostics")
     -- nearby quest mobs: a sound once per mob, and the marker key readied for it, with on/off in the header
-    local plates = { nameplate1 = { "Ornery Plainstrider", "G-1" }, nameplate2 = { "Kolkar Drudge", "G-2" },
-      nameplate3 = { "Adult Plainstrider", "G-3" }, mouseover = { "Ornery Plainstrider", "G-4" } }
+    local plates = { nameplate1 = { "Ornery Plainstrider", "G-1" }, nameplate2 = { "Kolkar Drudge", "G-2" } }
     local played, marks = {}, {}
     local un2, ue2, ps = UnitName, UnitExists, PlaySound
     UnitName = function(u) if plates[u] then return plates[u][1] end return un2(u) end
@@ -2322,9 +2339,10 @@ do
     press()
     check(#marks == 1, "pressing it with nothing readied does nothing")
     check(WarlockSixtyDB.diag.markKey:find("via raidtarget: 2 presses, 1 placed, 0 placed nothing, 1 with nothing readied", 1, true)
-      and WarlockSixtyDB.diag.markKey:find("last press: nothing readied: no (no quest mob near and unmarked; 0 waiting out of range)", 1, true),
+      and WarlockSixtyDB.diag.markKey:find("last press: nothing readied: no (looked at 2 mobs near you: none a quest wants unmarked; 0 noticed earlier not found)", 1, true),
       "Diagnostics counts the presses, what they placed, and why a press had nothing readied")
     T = T + 1
+    plates.nameplate3 = { "Adult Plainstrider", "G-3" }
     fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
     -- if the game ignores one way of placing markers, the key notices and switches to the other
     ignores.raidtarget = true
@@ -2338,6 +2356,7 @@ do
       "the next quest mob gets the next marker (circle); sounds are at most one every 3 seconds")
     T = T + 5
     state.combat = true
+    plates.mouseover = { "Ornery Plainstrider", "G-4" }
     fire("UPDATE_MOUSEOVER_UNIT")
     check(#played == 1 and mb.attrs.type == nil, "in combat: no sound, and the key can't be readied (WoW freezes it)")
     state.combat = false
@@ -2424,6 +2443,18 @@ do
     fire("PLAYER_REGEN_ENABLED")
     press()
     check(marks[7] == "nameplate7=7", "leaving combat readies it again")
+    -- each press looks again right then: your target comes first, and a quest mob whose nameplate
+    -- showed without the key hearing of it (or that it lost track of) is still found
+    plates.nameplate12 = { "Kolkar Stormer", "G-14" }
+    plates.target = { "Ornery Plainstrider", "G-15" }
+    press()
+    check(marks[8] == "target=8", "a press marks your target first when a quest wants it")
+    press()
+    check(marks[9] == "nameplate12=1", "the next press finds a quest mob's nameplate it was never told about, and the markers wrap to star")
+    plates.target, plates.nameplate12 = nil, nil
+    check(WarlockSixtyDB.diag.markKey:find("mobs noticed by: mouseover 1, plate ", 1, true)
+      and WarlockSixtyDB.diag.markKey:find("softenemy 2", 1, true),
+      "Diagnostics says how mobs were noticed (nameplates, soft target, target, mouseover)")
     check(hns.hunter.map.status():find("set a marker key", 1, true) == nil, "with a key bound, the header doesn't ask for one")
     -- if WoW refused even the key's marker (it names it "UNKNOWN()"), marking stops for the game build
     local before = WarlockSixtyDB.diag.nearby:match("(%d+) marks")

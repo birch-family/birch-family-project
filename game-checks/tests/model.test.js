@@ -137,7 +137,7 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   assert.match(text, /Spellstone button: Major Spellstone \(item 13603\) x1: click applies it/);
   assert.match(text, /Main-hand enchant: enchant 2628: Wizard Oil box \(remembered\)/);
   assert.doesNotMatch(text, /Hunter buffs bar/, 'no Hunter line until a Hunter logs in');
-  assert.match(text, /Camp buffs: Camp Benefits \[1229741\] covers spirit: Spirit increased by 32\./, 'the camp buffs seen and what they covered');
+  assert.match(text, /Camp buffs: Loom \[1229741\] covers spirit: Spirit increased by 32\./, 'the camp buffs seen and what they covered');
   g.diag = { ...g.diag, hunterBar: 'ammo 250 (Sharp Arrow); food no Well Fed food; pet none out' };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }),
     /Hunter buffs bar: ammo 250 \(Sharp Arrow\); food no Well Fed food; pet none out/);
@@ -145,12 +145,13 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   const more = diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 });
   assert.match(more, /Disenchant bag fade: 7 bag slots looked at, 4 faded \(Enchanting 75\)/);
   assert.match(more, /Pet happiness sources: GetPetHappiness=nil; family Cat/);
-  g.diag = { ...g.diag, questRead: '2 open objectives via C_QuestLog: 1 kill, 1 collect, 0 tame, 0 other', nearby: '9 mobs came near, 7 quest mobs, 5 sounds, 7 marks', questLoot: 'Kodo Horn from Barrens Kodo (loot source)', markKey: 'key F12 via raidtarget: 3 presses, 1 placed' };
+  g.diag = { ...g.diag, questRead: '2 open objectives via C_QuestLog: 1 kill, 1 collect, 0 tame, 0 other', nearby: '9 mobs came near, 7 quest mobs, 5 sounds, 7 marks', questLoot: 'Kodo Horn from Barrens Kodo (loot source)', markKey: 'key F12 via raidtarget: 3 presses, 1 placed', plates: '41 yd (raised from 20)' };
   const quest = diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 });
   assert.match(quest, /Quest log read: 2 open objectives via C_QuestLog: 1 kill, 1 collect/);
   assert.match(quest, /Nearby quest mobs: 9 mobs came near, 7 quest mobs, 5 sounds, 7 marks/);
   assert.match(quest, /Last quest item looted: Kodo Horn from Barrens Kodo \(loot source\)/);
   assert.match(quest, /Marker key: key F12 via raidtarget: 3 presses, 1 placed/);
+  assert.match(quest, /Nameplate range: 41 yd \(raised from 20\)/);
   assert.match(text, /blocked by WoW: SimulatedProtectedCall\(\) \(last JB action:/);
   assert.match(text, /simulated API change/);
   assert.match(text, /94265 Craftsman's Writ - Goblin Rocket Fuel/);
