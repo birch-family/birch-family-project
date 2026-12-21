@@ -182,7 +182,8 @@ function onFx(f) {
   else if ((f.kind === 'damage' || f.kind === 'down') && f.targetId === meT) { pop(f.kind === 'down' ? '☠ You are dying!' : `💥 −${f.amount}`, f.kind === 'down' ? `${f.rounds} round${f.rounds === 1 ? '' : 's'} for someone to heal you.` : 'Ouch.', f.kind === 'down' ? '' : soaked(f), true); hurtFlash(); play('hit'); buzz([200]); }
   else if (f.kind === 'dead' && f.targetId === meT) { pop('☠', 'You died.', 'Talk to the GM. Maybe there’s a way back.', true); hurtFlash(); }
   else if (f.kind === 'declare' && f.targetId === meT) { tab = 'play'; pop('⚔️ Incoming!', `${f.attacker}: ${f.attack}`, 'Evade it or take it: it’s under the map.', true); play('turn'); buzz([120, 60, 120]); render(); }
-  else if (f.kind === 'phase' && (f.phase === 'act' || f.phase === 'surprise') && !c.absent && !c.down) { pop(f.phase === 'surprise' ? 'Ambush!' : 'Your move!', `${c.actions} action${c.actions === 1 ? '' : 's'}`, view?.board ? 'Tap an enemy on the map to attack it, or a space to move.' : 'Attack, use an item, or try something.'); play('turn'); buzz([100, 50, 100]); }
+  else if (f.kind === 'phase' && (f.phase === 'act' || f.phase === 'surprise') && !c.absent && !c.down) { pop(f.phase === 'surprise' ? 'Ambush! (1 free action)' : 'Your move!', `${c.actions} action${c.actions === 1 ? '' : 's'} left`, view?.board ? 'Tap an enemy on the map to attack it, or a space to move.' : 'Attack, use an item, or try something.'); play('turn'); buzz([100, 50, 100]); }
+  else if (f.kind === 'next-pass' && !c.absent && !c.down && c.actions > 0) { pop('⚡ Next action ready!', `${c.actions} action${c.actions === 1 ? '' : 's'} left this round`, 'Pick your next attack, spell, item, or Move!'); play('turn'); buzz([70, 40, 70]); }
   else if (f.kind === 'degree' && f.crawlerId === c.id) { pop(f.success ? '✓' : '✗', f.name, f.label, !f.success); play(f.degree === 'crit' ? 'nat20' : f.degree === 'fumble' ? 'nat1' : f.success ? 'achievement' : 'miss'); }
   else if (f.kind === 'evaded' && f.targetId === meT) { pop('🛡️', f.half ? 'Half damage!' : 'Evaded!', `${f.attacker} misses you.`); }
   else if (f.kind === 'target-gone' && f.crawlerId === c.id) { toast(`${f.target} was already down. You get that action back.`); }
@@ -607,7 +608,7 @@ function pickScreen() {
 // ---------------- turn
 const actionPips = (n) => h('span', { class: 'pips act', 'aria-label': `${n} action${n === 1 ? '' : 's'} left`, title: 'Actions left this round' }, Array.from({ length: Math.max(n, 2) }, (_, i) => h('span', { class: `pip${i < n ? ' on' : ''}` })));
 const myAttacks = (c) => view.encounter?.attacks.filter((a) => a.targetId === `c:${c.id}`) ?? [];
-const canReact = (a) => a.status === 'declared' || a.retry;
+const canReact = (a) => (!view?.autopilot?.on || view?.encounter?.phase === 'react') && (a.status === 'declared' || a.retry);
 // under autopilot a companion's miss isn't offered for Intervene (it closes straight away)
 const helpable = (c) => view.openRolls.filter((r) => r.window && r.crawlerId !== c.id && !r.intervening && !(view.autopilot?.on && r.crawlerId && !view.crawlers.find((x) => x.id === r.crawlerId)?.claimed));
 /** Something on the Play screen is waiting for this player (the dot on Play). */
@@ -869,7 +870,7 @@ function incomingCards(c) {
       h('h3', { class: 'display', style: { fontSize: '1.4rem', margin: '2px 0' } }, `⚔️ ${a.attacker}: ${a.attack}`),
       canReact(a) && !c.down ? h('div', { class: 'row' },
         // the advised choice is the big button
-        btn(a.free ? '🛡️ Free Evade!' : `🛡️ Evade (1 action)`, () => send({ type: 'evade', incomingId: a.id }).catch(() => {}), { class: a.advice?.pick === 'take' && a.status === 'declared' ? 'ghost' : 'primary big-btn', disabled: !a.free && c.actions < 1 }),
+        btn(a.free ? '🛡️ Free Evade!' : `🛡️ Evade (uses 1 of 2 actions)`, () => send({ type: 'evade', incomingId: a.id }).catch(() => {}), { class: a.advice?.pick === 'take' && a.status === 'declared' ? 'ghost' : 'primary big-btn', disabled: !a.free && c.actions < 1 }),
         a.status === 'declared' ? btn('💪 Take it', () => send({ type: 'take-hit', incomingId: a.id }).catch(() => {}), { class: a.advice?.pick === 'take' ? 'primary big-btn' : 'ghost' }) : null,
       ) : h('b', null, settled),
       canReact(a) && !c.down && Number.isFinite(a.need) ? h('p', { class: 'small need' }, `🎯 Evade needs ${a.need} or more (you roll ${prettyDice(c.evadeExpr)})`) : null,

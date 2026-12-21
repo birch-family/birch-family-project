@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#c2271d">
+  <title>Crawl World · 24/7 GM Host</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="world.css">
+</head>
+<body class="page-world">
+  <header class="world-bar">
+    <a class="world-brand" href="index.html">🌍 Crawl World · 24/7 Host</a>
+    <span class="world-clock-pill" id="hostClock" aria-live="off">⏳ Loading…</span>
+    <span class="pill" id="hostOnlinePill">0 online</span>
+    <span class="pill" id="hostModePill">Sample mode</span>
+    <span class="spacer"></span>
+    <a class="ghost btn-link small" href="world.html" target="_blank" rel="noopener">🎭 Open Player Client</a>
+    <span class="pill version-pill" data-repo-version title="Birch Family Hub build version">v0.12.0</span>
+  </header>
+
+  <main class="world-shell" id="hostApp"></main>
+  <script type="module" src="src/world/host.js"></script>
+</body>
+</html>
