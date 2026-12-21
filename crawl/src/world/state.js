@@ -6,6 +6,7 @@
 import { STAT_KEYS } from '../pack.js';
 import { slotSize, difficultyFor, degreeOf } from '../rules.js';
 import { parseDice, rollDice, scoreFaces, withMod, doubleDice } from '../dice.js';
+import { levelForXp, xpForLevel, xpProgress } from './levels.js';
 import { effectiveCrawler, applyEquipSlotRules, repairLoadout, sanitizeCustomItem, getItemDef } from '../gear.js';
 import { buildCrawler } from '../campaign/builder.js';
 import {
@@ -520,8 +521,21 @@ export function migrateWorld(raw, { now = Date.now() } = {}) {
     if (!Array.isArray(c.usedSkills)) c.usedSkills = [];
     if (!Number.isFinite(Number(c.lastPromptAt))) c.lastPromptAt = 0;
     if (typeof c.pin !== 'string') c.pin = '';
+    // XP from before levels existed counts, and nobody drops below the level they were made at.
+    c.xp = Math.max(Number(c.xp) || 0, xpForLevel(Math.max(1, Number(c.level) || 1)));
+    syncLevel(w, c, now);
   }
   return w;
+}
+
+/** Bring a crawler's level in line with their XP, announcing it if it went up. */
+function syncLevel(world, c, now) {
+  const level = levelForXp(c.xp);
+  const before = Number(c.level) || 1;
+  c.level = level;
+  if (level <= before) return;
+  pushFeed(c, { id: nextId(world, 'f'), at: now, kind: 'level', text: `⬆️ Level ${level}! ${xpProgress(c.xp).left} XP to Level ${level + 1}.` });
+  pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'system', text: `⬆️ ${c.name} reached Level ${level}!` });
 }
 
 /**
@@ -717,6 +731,7 @@ export function sheetCrawlerFromWorld(world, playerId, catalog) {
     effects: c.effects || [],
     kills: c.kills || 0,
     xp: c.xp || 0,
+    xpProgress: xpProgress(c.xp),
     roomId: c.roomId,
     hudUnlocked: !!c.hudUnlocked,
     actions: Number.isFinite(c.combatActions) ? c.combatActions : 2,
@@ -1067,7 +1082,7 @@ function buildNewCrawler(playerId, payload, catalog, now, world = null) {
       favorUsedThisRound: false,
       gold: STARTING_GOLD,
       kills: 0,
-      xp: 0,
+      xp: xpForLevel(pregen.level || 1),
       survived: false,
       joinedAt: now,
       lastSeen: now,
@@ -1884,6 +1899,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     };
 
     pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'combat', text: summary });
+    syncLevel(world, me, now);
     return { ok: true, world, note: summary };
   }
 

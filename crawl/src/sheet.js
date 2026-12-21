@@ -140,6 +140,7 @@ function pageCombat({ view, c, incoming, rerollable, cdMap = {}, now = Date.now(
       idField('Race', c.race || 'Human'),
       idField('Gender/Pronouns', c.pronouns || '—'),
       idField('Level', String(c.level ?? 1), 'narrow'),
+      c.xpProgress ? idField('XP', `${c.xpProgress.into} / ${c.xpProgress.need}`, 'narrow') : null,
       idField('Crawler Number', c.crawlerNumber || '—'),
       idField('Class', c.class || '— (chosen on Floor 3)'),
       idField('Floor', String(view.clock?.floor ?? c.floor ?? 1), 'narrow')));

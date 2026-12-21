@@ -67,6 +67,40 @@
   gap: 14px;
 }
 
+/* Level and XP to the next one */
+.world-xp {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 0 100%;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.world-xp[hidden] {
+  display: none;
+}
+
+.world-xp-level,
+.world-xp-text {
+  white-space: nowrap;
+}
+
+.world-xp-track {
+  flex: 1 1 auto;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--panel-2);
+  border: 1px solid var(--muted);
+}
+
+.world-xp-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
 /* Top-level player tabs */
 .world-tabs {
   display: flex;

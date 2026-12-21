@@ -59,6 +59,7 @@ const appEl = document.getElementById('worldApp');
 const clockEl = document.getElementById('worldClock');
 const mePill = document.getElementById('worldMePill');
 const connPill = document.getElementById('worldConnPill');
+const xpEl = document.getElementById('worldXp');
 const switchBtn = document.getElementById('worldSwitchBtn');
 const autoRollBtn = document.getElementById('worldAutoRollBtn');
 const sfxBtn = document.getElementById('worldSfxBtn');
@@ -1311,6 +1312,17 @@ function renderSheetTab(me, sheet) {
   });
 }
 
+/** Level and progress to the next one, in the header so it stays in view while you fight. */
+function renderXpBar({ level, into, need, left, pct }) {
+  xpEl.hidden = false;
+  xpEl.title = `${left} XP to Level ${level + 1}. Defeat monsters to earn XP.`;
+  fill(xpEl,
+    h('b', { class: 'world-xp-level' }, `Level ${level}`),
+    h('div', { class: 'world-xp-track', role: 'progressbar', 'aria-label': `XP to Level ${level + 1}`, 'aria-valuemin': '0', 'aria-valuemax': String(need), 'aria-valuenow': String(into) },
+      h('div', { class: 'world-xp-fill', style: { width: `${pct}%` } })),
+    h('span', { class: 'world-xp-text' }, `${into} / ${need} XP to Level ${level + 1}`));
+}
+
 function renderPartyTab(me) {
   const now = Date.now();
   const roster = worldRosterSummary(world, playerId, now);
@@ -1365,7 +1377,7 @@ function renderPartyTab(me) {
           h('span', { class: `wdot${c.online ? ' on' : ''}`, style: { marginRight: '6px' } }),
           h('b', null, c.name),
           c.id === playerId ? h('span', { class: 'pill small', style: { marginLeft: '6px' } }, 'You') : null,
-          h('div', { class: 'muted small' }, `${c.online ? 'Online' : 'Offline'} · ${c.roomTitle} · ${c.kills} kills`)),
+          h('div', { class: 'muted small' }, `Level ${c.level} · ${c.online ? 'Online' : 'Offline'} · ${c.roomTitle} · ${c.kills} kills`)),
         c.id !== playerId && !c.sameParty
           ? btn('Invite to Party', () => send({ type: 'world/party-invite', targetId: c.id }), { class: 'ghost small' })
           : (c.sameParty && c.id !== playerId ? h('span', { class: 'pill ok small' }, 'In Your Party') : null)))),
@@ -1377,6 +1389,7 @@ function renderPartyTab(me) {
 }
 
 function render() {
+  xpEl.hidden = true; // shown again below once there is a crawler to show it for
   lastRenderSig = computeRenderSignature(world);
   updateClockOnly();
   connPill.textContent = localSandboxMode
@@ -1416,6 +1429,7 @@ function render() {
   }
 
   const sheet = sheetCrawlerFromWorld(world, playerId, catalog);
+  renderXpBar(sheet.xpProgress);
   mePill.hidden = false;
   if (switchBtn) {
     switchBtn.hidden = false;

@@ -135,6 +135,12 @@ otherwise, and always for items the AI GM invents, from the item's name (`slotOf
 `isTwoHanded` in `src/gear.js`). A save that breaks these rules is put right when the host loads it.
 A starting weapon's attack is only available while you hold the weapon.
 
+**XP and levels.** Defeating a monster earns XP, and the header shows your level and how far the next one
+is. Each level takes 100 XP more than the last: 100 for Level 2, then 200, 300, 400 (`src/world/levels.js`).
+The book has no XP table, so this curve is ours, set to land near its pace of a level every two hours.
+Levels don't raise Health or stats on Floor One: Health is CON × 10 at any level, and the book
+doesn't let stat points be spent before the Third Floor.
+
 ## The phone
 
 Each player's phone is their crawler, built around their own spot on the map (`src/play.js`).

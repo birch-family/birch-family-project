@@ -724,7 +724,7 @@ function render() {
             h('b', null, c.name),
             ' ',
             h('span', { class: 'muted small' }, `· ${c.roomTitle}`),
-            h('div', { class: 'muted small' }, `HP ${c.hp}/${c.maxHp} · ${c.kills} kills · ${c.discoveredCount}/10 rooms mapped`)),
+            h('div', { class: 'muted small' }, `Level ${c.level} · HP ${c.hp}/${c.maxHp} · ${c.kills} kills · ${c.discoveredCount}/10 rooms mapped`)),
           c.partyId && world.parties[c.partyId]
             ? h('span', { class: 'pill small' }, `🤝 ${world.parties[c.partyId].name}`)
             : h('span', { class: 'muted small' }, 'Solo'))))
