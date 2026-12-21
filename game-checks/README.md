@@ -297,6 +297,23 @@ the Warlock.
   re-checked four times a second, so bags you open then fade too. This works on Blizzard's own bags
   (separate or combined); a bag addon's own frames aren't touched. Diagnostics shows the last
   check ("Disenchant bag fade: 30 bag slots looked at, 22 faded (Enchanting 75)").
+- **Disenchant key** (any character that knows Disenchant). WoW doesn't let an addon move the
+  gamepad cursor, so a key does the picking: one press casts Disenchant straight onto the item in
+  your bags worth least that you can disenchant (what the fade leaves bright). No cursor moving.
+  - Click **Set disenchant key** at the top right of the checklist (left of the marker key on
+    the Hunter), then press a key you don't use. It's bound to the secure button `JBDisenchant`
+    and saved; it's also in WoW's Key Bindings under JB Warlock Sixty. On the Steam Deck, have a
+    button send that key in Steam Input.
+  - Worth is Auctionator's price when it has one (by the item's link, so "of the Monkey" counts),
+    else the vendor price; items with neither go last. An item being moved or traded is skipped.
+    Only your bags are looked at, never what you wear.
+  - The item is picked at the press. Blizzard's button applies Disenchant to it only while the
+    spell waits for an item, so a press can't equip or use the item. With nothing to disenchant,
+    the press does nothing and chat says so. If Disenchant is still waiting after the press, chat
+    says to pick the item by hand (the fade shows which).
+  - Out of combat only: it's emptied as combat starts, and WoW freezes it until combat ends.
+    Diagnostics shows it ("Disenchant key: key F10: 4 presses, 3 disenchanted, 1 with nothing to
+    disenchant, 0 left waiting for a pick; last: [Item] (AH 2s 0c), bag 0 slot 7").
 - **Nearby quest mobs** (Hunter only, each with an on/off in the checklist header). Both act
   when a mob your open quests want comes near: its nameplate appears (turn on enemy nameplates), or you mouse over, target or soft-target it (the Steam Deck's gamepad
   targeting). Kill, tame and other objectives count, and so do quest drops, learned or "probably"
