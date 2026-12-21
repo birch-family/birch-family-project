@@ -317,9 +317,13 @@ the Warlock.
       `/tm [@unit] k`) and says so in chat. Diagnostics shows the presses ("Marker key: key F12 via
       raidtarget: 5 presses, 3 placed, 1 placed nothing, 1 with nothing readied; readied: …; last
       press: …"), and so does the header status's tooltip.
-    - The key points at the mob's nameplate (or your target, soft target or mouseover, and moves off
-      it when those change to another mob). WoW freezes the key in combat, so it's emptied when combat
-      starts and readied again when it ends.
+    - Each press picks its mob right then (out of combat WoW lets the button change just before its
+      action runs): your target if a quest wants it, then your soft target, then the quest mobs
+      noticed most recently, then any quest mob's nameplate, then the mouseover; never one already
+      marked or dead. Nameplates are found through the game's nameplate list as well as the event
+      that showed them. WoW freezes the key in combat, so it's emptied when combat starts and
+      readied again when it ends. Diagnostics also says how mobs were noticed ("mobs noticed by:
+      plate 30, softenemy 8, target 2").
 
     Solo the markers are yours alone, in a party everyone sees them, and in a raid it marks only if
     you're leader or assist. If WoW refuses a marker (Forever reports that as `UNKNOWN()`), marking

@@ -506,10 +506,11 @@ end
 
 local heard, marked, seen, wantedSeen, seenN = {}, {}, {}, {}, 0
 local pending, order = {}, {} -- quest mobs waiting for the marker key: guid -> true, and oldest first
+local lastToken = {} -- guid -> the unit token it was last seen with (a nameplate preferred)
 local armed, markBtn -- what the marker key will mark ({ guid, unit, marker, name }), and its secure button
 local platesNote -- the nameplate range, once raised (see M.widenPlates)
 local lastSound, lastMark, markBlocked = 0, 0, false
-local stats = { seen = 0, wanted = 0, sounds = 0, marks = 0 }
+local stats = { seen = 0, wanted = 0, sounds = 0, marks = 0, src = {} }
 
 local function off(key)
   local o = WarlockSixtyDB and WarlockSixtyDB.opt
@@ -574,9 +575,13 @@ function M.nearby(unit)
   remember(unit)
   local guid = UnitGUID and UnitGUID(unit)
   if not guid then return end
+  local src = unit:match("^nameplate") and "plate" or unit
+  stats.src[src] = (stats.src[src] or 0) + 1
+  if unit:match("^nameplate") then lastToken[guid] = unit
+  elseif not (lastToken[guid] and lastToken[guid]:match("^nameplate")) then lastToken[guid] = unit end
   if not seen[guid] then
     seen[guid], stats.seen = true, stats.seen + 1
-    if stats.seen % 1000 == 0 then seen = {} end
+    if stats.seen % 1000 == 0 then seen, lastToken = {}, {} end
     if stats.seen == 1 or stats.seen % 20 == 0 then noteNearby() end
   end
   local sound, mark = M.soundOn(), M.markOn() and canMark()
@@ -617,8 +622,24 @@ local function locked() return InCombatLockdown and InCombatLockdown() end
 
 -- A unit token that is this mob right now: its nameplate first (steady while it shows), then
 -- target, soft target or mouseover (those move to other mobs; see M.recheck).
+local function plateTokens()
+  local out = {}
+  if C_NamePlate and C_NamePlate.GetNamePlates then
+    local ok, plates = pcall(C_NamePlate.GetNamePlates)
+    for _, p in ipairs((ok and type(plates) == "table") and plates or {}) do
+      local u = p.namePlateUnitToken or (p.UnitFrame and p.UnitFrame.unit)
+      if type(u) == "string" then out[#out + 1] = u end
+    end
+  end
+  return out
+end
 local function tokenFor(guid, skip)
   if not UnitGUID then return nil end
+  local t = lastToken[guid]
+  if t and t ~= skip and UnitGUID(t) == guid then return t end
+  for _, u in ipairs(plateTokens()) do
+    if u ~= skip and UnitGUID(u) == guid then return u end
+  end
   for i = 1, 40 do
     local u = "nameplate" .. i
     if u ~= skip and UnitGUID(u) == guid then return u end
@@ -639,9 +660,12 @@ local armWhy, lastPress = "nothing yet", "none yet"
 local function noteKey()
   local diag = WarlockSixtyDB and WarlockSixtyDB.diag
   if diag then
-    diag.markKey = ("key %s via %s: %d presses, %d placed, %d placed nothing, %d with nothing readied; readied: %s; last press: %s"):format(
+    local src = {}
+    for k, n in pairs(stats.src) do src[#src + 1] = k .. " " .. n end
+    table.sort(src)
+    diag.markKey = ("key %s via %s: %d presses, %d placed, %d placed nothing, %d with nothing readied; readied: %s; last press: %s; mobs noticed by: %s"):format(
       tostring(M.key and M.key() or "none"), METHODS[method], keyStats.presses, keyStats.placed, keyStats.missed,
-      keyStats.idle, armWhy, lastPress)
+      keyStats.idle, armWhy, lastPress, #src > 0 and table.concat(src, ", ") or "nothing yet")
   end
   if M.onStatus then pcall(M.onStatus) end
 end
@@ -658,7 +682,31 @@ local function setMethod(unit, marker)
   end
 end
 
---- Points the marker key at the newest quest mob still near and unmarked, with the next marker;
+--- Quest mobs near you right now, unmarked and alive, best first: your target, your soft target,
+--- the ones noticed most recently, then any nameplate (and the mouseover). Returns the list
+--- ({ guid, unit }) and how many units were looked at. Looked up afresh on each key press.
+function M.candidates(skip)
+  local seenG, list, scanned = {}, {}, 0
+  local function consider(u)
+    if not u or u == skip then return end
+    local g = UnitGUID and UnitGUID(u)
+    if not g or seenG[g] then return end
+    seenG[g], scanned = true, scanned + 1
+    if marked[g] or (GetRaidTargetIndex and GetRaidTargetIndex(u)) then return end
+    if M.wanted(u) then list[#list + 1] = { guid = g, unit = u } end
+  end
+  consider("target")
+  consider("softenemy")
+  for i = #order, 1, -1 do
+    if pending[order[i]] then consider(tokenFor(order[i], skip)) end
+  end
+  for _, u in ipairs(plateTokens()) do consider(u) end
+  for i = 1, 40 do consider("nameplate" .. i) end
+  consider("mouseover")
+  return list, scanned
+end
+
+--- Points the marker key at the best quest mob near you and unmarked (see M.candidates), with the next marker;
 --- with none, the key does nothing. Out of combat only (WoW's rule for secure buttons).
 function M.arm(skip)
   if not markBtn then return end
@@ -667,21 +715,19 @@ function M.arm(skip)
   if not M.markOn() then armWhy = "no (Mark quest mobs is off)"
   elseif not canMark() then armWhy = markBlocked and "no (WoW refused the marker)" or "no (in a raid, not leader or assist)"
   else
-    local waiting = 0
-    for i = #order, 1, -1 do
-      local guid = order[i]
-      local unit = pending[guid] and tokenFor(guid, skip)
-      if pending[guid] then waiting = waiting + 1 end
-      if unit and not (GetRaidTargetIndex and GetRaidTargetIndex(unit)) and not (UnitIsDead and UnitIsDead(unit)) then
-        local marker = lastMark % 8 + 1
-        setMethod(unit, marker)
-        armed = { guid = guid, unit = unit, marker = marker, name = UnitName and UnitName(unit) }
-        armWhy = ("%s for %s on %s"):format(MARKER_NAMES[marker], tostring(armed.name), unit)
-        noteKey()
-        return
-      end
+    local found, scanned = M.candidates(skip)
+    local c = found[1]
+    if c then
+      local marker = lastMark % 8 + 1
+      setMethod(c.unit, marker)
+      armed = { guid = c.guid, unit = c.unit, marker = marker, name = UnitName and UnitName(c.unit) }
+      armWhy = ("%s for %s on %s"):format(MARKER_NAMES[marker], tostring(armed.name), c.unit)
+      noteKey()
+      return
     end
-    armWhy = ("no (no quest mob near and unmarked; %d waiting out of range)"):format(waiting)
+    local waiting = 0
+    for _, g in ipairs(order) do if pending[g] then waiting = waiting + 1 end end
+    armWhy = ("no (looked at %d mobs near you: none a quest wants unmarked; %d noticed earlier not found)"):format(scanned, waiting)
   end
   markBtn:SetAttribute("type", nil)
   noteKey()
@@ -763,7 +809,12 @@ if CreateFrame then
     -- one half of the press only: the half WoW's "cast on key down" setting acts on
     local keyDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
     b:RegisterForClicks(keyDown and "LeftButtonDown" or "LeftButtonUp")
-    b:SetScript("PreClick", function() markingAt = (GetTime and GetTime()) or 0 end)
+    -- the press itself picks the mob: out of combat a secure button's attributes may change in
+    -- PreClick, before its action runs, so whatever is near right now is what gets marked
+    b:SetScript("PreClick", function()
+      markingAt = (GetTime and GetTime()) or 0
+      if not locked() and H.active() then pcall(M.arm) end
+    end)
     b:SetScript("PostClick", function() pcall(afterPress) end)
   end
 end

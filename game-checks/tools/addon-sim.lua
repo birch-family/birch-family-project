@@ -2266,8 +2266,7 @@ do
     check(WarlockSixtyDB.diag.minimap and WarlockSixtyDB.diag.minimap:find("^1 names %(Kolkar Drudge%): 0 quest lines"),
       "the last minimap tooltip read goes to the diagnostics")
     -- nearby quest mobs: a sound once per mob, and the marker key readied for it, with on/off in the header
-    local plates = { nameplate1 = { "Ornery Plainstrider", "G-1" }, nameplate2 = { "Kolkar Drudge", "G-2" },
-      nameplate3 = { "Adult Plainstrider", "G-3" }, mouseover = { "Ornery Plainstrider", "G-4" } }
+    local plates = { nameplate1 = { "Ornery Plainstrider", "G-1" }, nameplate2 = { "Kolkar Drudge", "G-2" } }
     local played, marks = {}, {}
     local un2, ue2, ps = UnitName, UnitExists, PlaySound
     UnitName = function(u) if plates[u] then return plates[u][1] end return un2(u) end
@@ -2340,9 +2339,10 @@ do
     press()
     check(#marks == 1, "pressing it with nothing readied does nothing")
     check(WarlockSixtyDB.diag.markKey:find("via raidtarget: 2 presses, 1 placed, 0 placed nothing, 1 with nothing readied", 1, true)
-      and WarlockSixtyDB.diag.markKey:find("last press: nothing readied: no (no quest mob near and unmarked; 0 waiting out of range)", 1, true),
+      and WarlockSixtyDB.diag.markKey:find("last press: nothing readied: no (looked at 2 mobs near you: none a quest wants unmarked; 0 noticed earlier not found)", 1, true),
       "Diagnostics counts the presses, what they placed, and why a press had nothing readied")
     T = T + 1
+    plates.nameplate3 = { "Adult Plainstrider", "G-3" }
     fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
     -- if the game ignores one way of placing markers, the key notices and switches to the other
     ignores.raidtarget = true
@@ -2356,6 +2356,7 @@ do
       "the next quest mob gets the next marker (circle); sounds are at most one every 3 seconds")
     T = T + 5
     state.combat = true
+    plates.mouseover = { "Ornery Plainstrider", "G-4" }
     fire("UPDATE_MOUSEOVER_UNIT")
     check(#played == 1 and mb.attrs.type == nil, "in combat: no sound, and the key can't be readied (WoW freezes it)")
     state.combat = false
@@ -2442,6 +2443,18 @@ do
     fire("PLAYER_REGEN_ENABLED")
     press()
     check(marks[7] == "nameplate7=7", "leaving combat readies it again")
+    -- each press looks again right then: your target comes first, and a quest mob whose nameplate
+    -- showed without the key hearing of it (or that it lost track of) is still found
+    plates.nameplate12 = { "Kolkar Stormer", "G-14" }
+    plates.target = { "Ornery Plainstrider", "G-15" }
+    press()
+    check(marks[8] == "target=8", "a press marks your target first when a quest wants it")
+    press()
+    check(marks[9] == "nameplate12=1", "the next press finds a quest mob's nameplate it was never told about, and the markers wrap to star")
+    plates.target, plates.nameplate12 = nil, nil
+    check(WarlockSixtyDB.diag.markKey:find("mobs noticed by: mouseover 1, plate ", 1, true)
+      and WarlockSixtyDB.diag.markKey:find("softenemy 2", 1, true),
+      "Diagnostics says how mobs were noticed (nameplates, soft target, target, mouseover)")
     check(hns.hunter.map.status():find("set a marker key", 1, true) == nil, "with a key bound, the header doesn't ask for one")
     -- if WoW refused even the key's marker (it names it "UNKNOWN()"), marking stops for the game build
     local before = WarlockSixtyDB.diag.nearby:match("(%d+) marks")
