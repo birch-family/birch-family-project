@@ -145,10 +145,11 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   const more = diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 });
   assert.match(more, /Disenchant bag fade: 7 bag slots looked at, 4 faded \(Enchanting 75\)/);
   assert.match(more, /Pet happiness sources: GetPetHappiness=nil; family Cat/);
-  g.diag = { ...g.diag, questRead: '2 open objectives via C_QuestLog: 1 kill, 1 collect, 0 tame, 0 other', nearby: '9 mobs came near, 7 quest mobs, 5 sounds, 7 marks' };
+  g.diag = { ...g.diag, questRead: '2 open objectives via C_QuestLog: 1 kill, 1 collect, 0 tame, 0 other', nearby: '9 mobs came near, 7 quest mobs, 5 sounds, 7 marks', questLoot: 'Kodo Horn from Barrens Kodo (loot source)' };
   const quest = diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 });
   assert.match(quest, /Quest log read: 2 open objectives via C_QuestLog: 1 kill, 1 collect/);
   assert.match(quest, /Nearby quest mobs: 9 mobs came near, 7 quest mobs, 5 sounds, 7 marks/);
+  assert.match(quest, /Last quest item looted: Kodo Horn from Barrens Kodo \(loot source\)/);
   assert.match(text, /blocked by WoW: SimulatedProtectedCall\(\) \(last JB action:/);
   assert.match(text, /simulated API change/);
   assert.match(text, /94265 Craftsman's Writ - Goblin Rocket Fuel/);

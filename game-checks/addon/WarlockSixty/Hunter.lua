@@ -442,18 +442,22 @@ end
 M.remember = remember
 
 -- The dead mob a loot slot came from: the game's loot source, else a dead target or soft-interact unit.
+-- Returns the name and how it was found, or nil and why not (for Diagnostics).
 local function lootMob(slot)
+  local why = GetLootSourceInfo and "loot source unseen" or "no GetLootSourceInfo"
   if GetLootSourceInfo then
     local ok, guid = pcall(GetLootSourceInfo, slot)
-    if ok and guid and guidName[guid] then return guidName[guid] end
+    if ok and guid and guidName[guid] then return guidName[guid], "loot source" end
+    if not (ok and guid) then why = "loot source empty" end
   end
   for _, u in ipairs({ "target", "softinteract" }) do
     local okE, e = pcall(UnitExists or function() end, u)
     if okE and e and UnitIsDead and UnitIsDead(u) then
       local name = UnitName and UnitName(u)
-      if type(name) == "string" and name ~= "" then return name end
+      if type(name) == "string" and name ~= "" then return name, "dead " .. u end
     end
   end
+  return nil, why .. ", no dead target"
 end
 
 --- A quest item was looted: remember which mob it came from.
@@ -468,7 +472,9 @@ function M.onLoot()
   for slot = 1, (okN and tonumber(n)) or 0 do
     local ok, _, item = pcall(GetLootSlotInfo, slot)
     if ok and type(item) == "string" and want[item:lower()] then
-      local mob = lootMob(slot)
+      local mob, how = lootMob(slot)
+      local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+      if diag then diag.questLoot = ("%s from %s (%s)"):format(item, tostring(mob or "?"), how) end
       if mob then
         local d = drops()
         d[item:lower()] = d[item:lower()] or {}
@@ -523,8 +529,18 @@ function M.wanted(unit)
   if guess then return guess, name end
 end
 
+-- The game build WoW refused addon raid markers on (kept, so it's tried once per build, not every login).
+local function build()
+  local _, b = GetBuildInfo and GetBuildInfo()
+  return tostring(b or "?")
+end
+local markingAt -- GetTime() of the last SetRaidTarget call
+
 -- Markers are yours alone solo; in a party everyone sees them; in a raid only a leader or assist may set them.
 local function canMark()
+  if not markBlocked and type(WarlockSixtyDB) == "table" and WarlockSixtyDB.markBlockedBuild == build() then
+    markBlocked = true
+  end
   if markBlocked or not SetRaidTarget then return false end
   if IsInRaid and IsInRaid() then
     return (UnitIsGroupLeader and UnitIsGroupLeader("player")) or (UnitIsGroupAssistant and UnitIsGroupAssistant("player")) or false
@@ -580,20 +596,29 @@ function M.nearby(unit)
     local cur = GetRaidTargetIndex and GetRaidTargetIndex(unit)
     if not cur then
       lastMark = lastMark % 8 + 1
-      if pcall(SetRaidTarget, unit, lastMark) then
-        stats.marks = stats.marks + 1
+      markingAt = (GetTime and GetTime()) or 0
+      stats.marks = stats.marks + 1 -- counted first: a refusal (below) takes it back
+      if pcall(SetRaidTarget, unit, lastMark) and not markBlocked then
         noteNearby(name, "marker " .. lastMark .. " on")
+      elseif not markBlocked then
+        stats.marks = stats.marks - 1
       end
     end
   end
 end
 
---- WoW refused SetRaidTarget (some clients don't allow it from an addon): stop trying this session.
+--- WoW refused an action. If it was a raid marker (named, or "UNKNOWN()" right after one; Forever
+--- names it that way), stop marking for this game build and return true.
 function M.blocked(addon, fn)
-  if addon == "WarlockSixty" and type(fn) == "string" and fn:find("SetRaidTarget", 1, true) then
-    markBlocked = true
-    noteNearby("-", "blocked:")
-  end
+  if addon ~= "WarlockSixty" then return false end
+  local named = type(fn) == "string" and fn:find("SetRaidTarget", 1, true)
+  local now = (GetTime and GetTime()) or 0
+  if not named and not (markingAt and now - markingAt <= 1) then return false end
+  if not markBlocked then stats.marks = math.max(0, stats.marks - 1) end
+  markBlocked = true
+  if type(WarlockSixtyDB) == "table" then WarlockSixtyDB.markBlockedBuild = build() end
+  noteNearby("-", "blocked:")
+  return true
 end
 
 --- The checklist header's status: one short line, plus tooltip lines saying what's watched and why.
@@ -623,11 +648,15 @@ function M.status()
   else
     text = ("Watching %d objective%s · %d mobs near, %d wanted"):format(n, n == 1 and "" or "s", stats.seen, stats.wanted)
   end
+  canMark()
+  if markBlocked and M.markOn() then text = text .. " · |cffff6060no markers|r" end
   if stats.seen == 0 then
     lines[#lines + 1] = " "
     lines[#lines + 1] = "|cffffd100No mobs noticed yet.|r Mobs are noticed when their nameplate shows (turn enemy nameplates on), or when you target or soft-target them."
   end
-  if markBlocked then lines[#lines + 1] = "|cffff6060WoW refused the raid markers this session.|r" end
+  if markBlocked then
+    lines[#lines + 1] = "|cffff6060WoW doesn't let addons place raid markers on this client,|r so Mark quest mobs is off until the game changes. The sound still plays."
+  end
   return text, lines
 end
 
@@ -643,8 +672,6 @@ if CreateFrame then
   ev:RegisterEvent("NAME_PLATE_UNIT_ADDED")
   ev:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
   ev:RegisterEvent("PLAYER_TARGET_CHANGED")
-  ev:RegisterEvent("ADDON_ACTION_BLOCKED")
-  ev:RegisterEvent("ADDON_ACTION_FORBIDDEN")
   ev:RegisterEvent("PLAYER_LOGOUT")
   -- gamepad soft targeting (Steam Deck): newer clients only, so a client without it isn't an error
   pcall(ev.RegisterEvent, ev, "PLAYER_SOFT_ENEMY_CHANGED")
@@ -655,7 +682,6 @@ if CreateFrame then
     elseif e == "PLAYER_LOGOUT" then if H.active() then noteNearby() end
     elseif e == "UPDATE_MOUSEOVER_UNIT" then M.nearby("mouseover")
     elseif e == "PLAYER_TARGET_CHANGED" then M.nearby("target")
-    elseif e == "ADDON_ACTION_BLOCKED" or e == "ADDON_ACTION_FORBIDDEN" then M.blocked(a1, a2)
     else M.questsChanged() end
   end)
 end

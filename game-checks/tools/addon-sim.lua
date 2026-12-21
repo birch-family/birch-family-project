@@ -2315,6 +2315,7 @@ do
     GetNumLootItems, GetLootSlotInfo, GetLootSourceInfo = nil, nil, nil
     check(WarlockSixtyDB.questDrops["kodo horn"] and WarlockSixtyDB.questDrops["kodo horn"]["Barrens Kodo"],
       "a quest item looted with no target is learned from the loot source")
+    check(WarlockSixtyDB.diag.questLoot == "Kodo Horn from Barrens Kodo (loot source)", "Diagnostics says the last quest item looted and how its mob was found")
     -- the checklist header says what's watched, and Diagnostics says what the quest log read
     local text, lines = hns.hunter.map.status()
     local all = table.concat(lines, "\n")
@@ -2333,18 +2334,30 @@ do
       "an empty quest log says so in red instead of looking fine")
     quests = saved
     fire("QUEST_LOG_UPDATE")
-    local playedN, marksN = #played, #marks
-    fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "SetRaidTarget()")
+    -- Forever refuses an addon's SetRaidTarget, naming it "UNKNOWN()"
+    local tries, before = 0, WarlockSixtyDB.diag.nearby:match("(%d+) marks")
+    SetRaidTarget = function() tries = tries + 1; fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "UNKNOWN()") end
+    local playedN = #played
     plates.nameplate1[2] = "G-7"
     T = T + 5
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
-    check(#marks == marksN and #played == playedN + 1 and WarlockSixtyDB.diag.nearby:find("marking blocked by WoW", 1, true),
-      "if WoW refuses the markers, they stop for the session and the sound carries on")
+    check(tries == 1 and #played == playedN + 1 and WarlockSixtyDB.diag.nearby:find("marking blocked by WoW", 1, true)
+      and WarlockSixtyDB.diag.nearby:match("(%d+) marks") == before,
+      "a marker refused as UNKNOWN() is recognised: not counted, and the sound still plays")
+    plates.nameplate1[2] = "G-11"
+    T = T + 5
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    check(tries == 1 and #played == playedN + 2, "after a refusal, no more markers are tried; sounds carry on")
+    check(WarlockSixtyDB.markBlockedBuild and hns.hunter.map.status():find("no markers", 1, true),
+      "the refusal is kept for this game build, and the header status says no markers")
     local errs = WarlockSixtyDB.diag.errs or {}
-    local logged
-    for k in pairs(errs) do if k:find("SetRaidTarget", 1, true) then logged = k end end
-    check(logged, "and the refusal is in the Diagnostics errors, like any blocked action")
+    local logged, others = nil, {}
+    for k in pairs(errs) do
+      if k:find("SetRaidTarget() (Hunter quest mob marker", 1, true) then logged = k elseif k:find("UNKNOWN", 1, true) then others[#others + 1] = k end
+    end
+    check(logged and #others == 0, "Diagnostics names the refused marker instead of UNKNOWN()")
     errs[logged] = nil
+    WarlockSixtyDB.markBlockedBuild = nil
     UnitName, UnitExists, PlaySound = un2, ue2, ps
     UnitGUID, UnitIsPlayer, SetRaidTarget, GetRaidTargetIndex = nil, nil, nil, nil
     GameTooltip.SetOwner, GameTooltip.GetOwner, GameTooltip.NumLines = setOwner, nil, nil

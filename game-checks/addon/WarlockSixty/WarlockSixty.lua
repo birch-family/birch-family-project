@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.14.1"
+local VERSION = "1.14.2"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -3264,6 +3264,14 @@ ns.isFullScanArmed = function() return fullScanArmed end
 local function blocked(kind)
   return function(addon, func)
     if addon ~= "WarlockSixty" then return end
+    -- a Hunter quest mob raid marker (Forever names it UNKNOWN()): say so, and it stops trying
+    local map = ns.hunter and ns.hunter.map
+    local okM, marker = pcall(function() return map and map.blocked(addon, func) end)
+    if okM and marker then
+      noteError(kind, "SetRaidTarget() (Hunter quest mob marker: WoW doesn't allow it from addons, so marking is off)")
+      say("WoW doesn't let addons place raid markers here, so Mark quest mobs is off. The quest mob sound still works.")
+      return
+    end
     local ctx = ns.lastAction and ns.lastAction() or ""
     noteError(kind, tostring(func) .. (ctx ~= "" and (" (" .. ctx .. ")") or ""))
     say("WoW blocked " .. tostring(func) .. ". Saved: it reaches the checklist page's Diagnostics (on your phone) when you log out or /reload.")

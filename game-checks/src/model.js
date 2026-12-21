@@ -452,6 +452,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     ...(d.camp ? [`Camp buffs: ${d.camp}`] : []),
     ...(d.minimap ? [`Minimap quest tooltip: ${d.minimap}`] : []),
     ...(d.questRead ? [`Quest log read: ${d.questRead}`] : []),
+    ...(d.questLoot ? [`Last quest item looted: ${d.questLoot}`] : []),
     ...(d.nearby ? [`Nearby quest mobs: ${d.nearby}`] : []),
     ...(d.disenchant ? [`Disenchant bag fade: ${d.disenchant}`] : []),
     ...(d.petProbe ? [`Pet happiness sources: ${d.petProbe}`] : []),

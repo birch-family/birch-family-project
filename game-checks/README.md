@@ -274,7 +274,8 @@ the Warlock.
   - a bag for a quest item it drops. The addon learns this the first time you loot one from it (kept
     for every character in `questDrops`). It knows which corpse you looted from the game's loot
     source, so this works without targeting the corpse (gamepad soft targeting); a dead target
-    works too. Until then, a word shared by the item and the mob
+    works too. Diagnostics shows the last quest item looted and how its mob was found
+    ("Last quest item looted: Kodo Horn from Barrens Kodo (loot source)"). Until then, a word shared by the item and the mob
     (Plainstrider Beak, Ornery Plainstrider) shows the line with "probably drops". A herb or ore node
     with the item's own name also gets a bag;
   - a paw for a "Tame a …" pet quest;
@@ -305,8 +306,10 @@ the Warlock.
   - **Mark quest mobs:** puts the next raid marker on each one, cycling star, circle, diamond,
     triangle, moon, square, cross, skull, then star again (the marker moves off the mob that had
     it). Solo the markers are yours alone, in a party everyone sees them, and in a raid it marks
-    only if you're leader or assist. If WoW refuses an addon's markers, marking stops for the
-    session, and Diagnostics shows the refusal.
+    only if you're leader or assist. **Forever refuses an addon's markers** (it reports the call as
+    `UNKNOWN()`): the first refusal is recognised, marking stops for that game build (kept in
+    `markBlockedBuild`, so it isn't retried every login), the header status says "no markers", and
+    Diagnostics names it as the quest mob marker. The sound carries on.
 
   Next to the two on/offs, the header says what they're watching ("Watching 5 objectives · 9 mobs
   near, 7 wanted"), or in red that the quest log read nothing. Hover it for each objective and
