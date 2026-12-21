@@ -446,6 +446,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     `Undercut check: ${d.undercut || 'not checked yet'}`,
     `Profession UI: ${d.profUI || 'not opened yet'}`,
     `Spellstone button: ${d.spellstone || 'not checked yet'}`,
+    `Food box: ${d.food || 'not checked yet'}`,
     `Rank Points: ${d.rankcap || 'not checked yet'}`,
     `Main-hand enchant: ${d.mainhand || 'none seen yet'}`,
     ...(d.hunterBar ? [`Hunter buffs bar: ${d.hunterBar}`] : []),

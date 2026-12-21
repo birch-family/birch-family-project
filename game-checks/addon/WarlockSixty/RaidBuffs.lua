@@ -6,7 +6,8 @@
 --   4. Demon Armor                 (click to cast, countdown + glow if missing/<5m)
 --   5. Major Spellstone            (bag count, click to apply or create, countdown + glow)
 --   6. Wizard Oil                  (bag count, click to apply to main hand, countdown + glow)
---   7. Food (Well Fed)             (bag count, click to eat, countdown + glow)
+--   7. Food (Well Fed)             (the bag food with the most Spell Damage, else Intellect, Stamina or
+--                                   Spirit, read from its tooltip; count, click to eat, countdown + glow)
 --   8. Soulstone                   (tracks cast/target + 30m cooldown; click to use or create)
 --   9. Raid group buffs (X/Y)      (green/yellow/red summary; hover for missing list, click to post to /p & /ra)
 --
@@ -86,8 +87,8 @@ local SLOTS = {
     icon = "Interface\\Icons\\INV_Potion_105",
   },
   {
-    id = "food", label = "Food (Well Fed)", kind = "item",
-    items = { { 6887, "Spotted Yellowtail" } },
+    id = "food", label = "Food (Well Fed)", kind = "food",
+    stats = { "spell damage", "intellect", "stamina", "spirit" }, -- best first
     auras = { "well fed", "runn tum tuber", "mana regeneration", "increased intellect", "increased spell" },
     fixedIcon = true,
     icon = "Interface\\Icons\\Spell_Misc_Food",
@@ -152,6 +153,8 @@ local HUNTER_SLOTS = {
   },
   {
     id = "food", label = "Food (Well Fed)", kind = "food",
+    stats = { "agility", "attack power", "stamina" }, -- best first
+    restWhenNone = true, -- no glow with no stat food in the bags
     auras = { "well fed" },
     fixedIcon = true,
     icon = "Interface\\Icons\\Spell_Misc_Food",
@@ -962,8 +965,10 @@ end
 
 -- A food's Well Fed stats from its tooltip, e.g. "...become well fed and gain 10 Agility" or
 -- "...increases your Stamina and Spirit by 4". Item tooltips don't change, so each is read once.
+-- The second result is true when the tooltip has no "Use:" line, which for a food means the game is
+-- still loading it: that answer isn't kept.
 local foodStats = {}
-local FOOD_STATS = { "agility", "attack power", "stamina" }
+local FOOD_STATS = { "agility", "attack power", "spell damage", "intellect", "stamina", "spirit" }
 local function readFoodStats(id)
   if foodStats[id] then return foodStats[id] end
   local text = ""
@@ -980,6 +985,7 @@ local function readFoodStats(id)
   end
   if text == "" then text = scanTipText("SetItemByID", id) end
   if text == "" then return nil end -- not loaded yet: try again on the next bag update
+  text = text:gsub("spell power", "spell damage")
   local stats = {}
   for line in text:gmatch("[^\n]+") do
     if line:find("well fed", 1, true) or line:find("if you spend at least", 1, true) then
@@ -991,36 +997,46 @@ local function readFoodStats(id)
       end
     end
   end
+  if not next(stats) and not text:find("use:", 1, true) then return stats, true end
   foodStats[id] = stats
   return stats
 end
 
--- The food to eat: the most Agility, else the most Attack Power, else the most Stamina.
-local function bestFood()
+-- The food to eat: the most of the first stat in `order` any bag food gives, else of the next one.
+-- other: names of the foods in the bags that give none of them (for Diagnostics).
+local function bestFood(order)
   if bagCache.food then return bagCache.food end
   local best = { count = 0 }
+  local other = {}
   local bestRank, bestAmount = 0, 0
   local lvl = (UnitLevel and safeNum(UnitLevel("player"))) or 0
   for id, n in pairs(bagContents()) do
     local c, sub, icon = itemClass(id)
     local _, req, name = itemLevelAndReq(id)
     if c == 0 and sub == 5 and (lvl == 0 or req <= lvl) then -- Consumable: Food & Drink you can eat
-      local stats = readFoodStats(id)
-      if not stats then best.incomplete = true end
+      local stats, partial = readFoodStats(id)
+      if not stats or partial then best.incomplete = true end
       if stats then
-        for rank, stat in ipairs(FOOD_STATS) do
+        local useful = false
+        for rank, stat in ipairs(order) do
           local amount = stats[stat]
-          local score = amount and (#FOOD_STATS - rank + 1) or 0
-          if amount and (score > bestRank or (score == bestRank and amount > bestAmount)) then
+          local score = amount and (#order - rank + 1) or 0
+          if amount then useful = true end
+          -- Equal foods: the lower item ID, so the pick doesn't change between bag updates.
+          if amount and (score > bestRank or (score == bestRank and (amount > bestAmount
+            or (amount == bestAmount and id < best.id)))) then
             bestRank, bestAmount = score, amount
             best = { id = id, count = n, icon = icon, stat = stat, amount = amount, name = name or ("item " .. id),
               incomplete = best.incomplete }
           end
           if amount then break end -- a food's best stat in this order is the one that ranks it
         end
+        if not useful then other[#other + 1] = (name or ("item " .. id)) .. (partial and " (loading)" or "") end
       end
     end
   end
+  table.sort(other)
+  best.other = other
   -- An item whose tooltip hasn't loaded yet is read again on the next refresh.
   if not best.incomplete then bagCache.food = best end
   return best
@@ -1219,7 +1235,7 @@ local function updateTimers(now)
       local rem = (st.active and st.exp and st.exp > 0) and (st.exp - now) or 0
       local low = not st.active or (not slot.noLowGlow and st.exp and st.exp > 0 and rem <= LOW_SECS)
       -- Nothing to do about a box you can't use yet, or Well Fed with no stat food in the bags.
-      if st.unknown or (slot.kind == "food" and (st.count or 0) == 0) then low = false end
+      if st.unknown or (slot.restWhenNone and (st.count or 0) == 0) then low = false end
       if slot.kind == "feed" and (st.noPet or not st.happy) then low = false end
       local shouldGlow = low and (not slot.raidOnlyGlow or raid)
       st.rem = rem
@@ -1378,11 +1394,19 @@ local function refresh()
         st.active = a.count >= (slot.lowAmmo or 200)
       end
     elseif slot.kind == "food" then
-      local f = bestFood()
+      local f = bestFood(slot.stats)
       st.food = f
       st.count, st.bestName = f.count, f.name
       st.icon = slot.icon
       if f.id then st.macro = "/use item:" .. f.id end
+      if SLOTS ~= HUNTER_SLOTS then -- (a Hunter's food is in diag.hunterBar)
+        -- What the box found, for the page's Diagnostics (written only when it changes).
+        local seen = f.id and ("%s (item %d) +%d %s x%d"):format(f.name, f.id, f.amount, f.stat, f.count)
+          or "no caster Well Fed food in bags"
+        if #f.other > 0 then seen = seen .. "; other food: " .. table.concat(f.other, ", ") end
+        local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+        if diag and diag.food ~= seen then diag.food = seen end
+      end
     end
 
     -- Active buff / weapon imbue / Soulstone cooldown detection
@@ -1736,7 +1760,9 @@ local function showSlotTooltip(self, slot)
       GameTooltip:AddLine(("Best food: %s (+%d %s)"):format(f.name, f.amount, f.stat), 1, 1, 1)
       GameTooltip:AddLine(("In bags: %d"):format(f.count or 0), 1, 1, 1)
     else
-      GameTooltip:AddLine("No Well Fed food in bags. It picks the most Agility, then Attack Power, then Stamina.", 1, 0.45, 0.45, true)
+      local order = {}
+      for i, stat in ipairs(slot.stats) do order[i] = stat:gsub("(%a)(%a*)", function(a, b) return a:upper() .. b end) end
+      GameTooltip:AddLine("No Well Fed food in bags. It picks the most " .. table.concat(order, ", then ") .. ".", 1, 0.45, 0.45, true)
     end
   elseif st.count ~= nil and slot.kind ~= "ammo" and slot.kind ~= "feed" then
     local what = slot.countCharges and "Charges in bags" or "In bags"

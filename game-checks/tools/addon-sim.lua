@@ -1409,8 +1409,74 @@ check(charOpened == "PaperDollFrame" and CharacterFrame.shown,
   "if Wizard Oil leaves a targeting cursor, Character panel opens so the weapon can be clicked right away")
 targetingFlag = false
 CharacterFrame:Hide()
-check(byId.food.count.text == "5" and byId.food.attrs.macrotext == "/use item:6887" and byId.food.icon.texture == "Interface\\Icons\\Spell_Misc_Food" and byId.food.glow.shown,
-  "Food uses the Swiss cheese Well Fed icon, counts Spotted Yellowtail (5), and clicks to eat it")
+-- Food: any bag food whose tooltip gives a caster Well Fed stat (Forever's wording), best first
+do
+  local function fed(gain) return "Use: Restores 290 health over 30 sec. Must remain seated while eating. If you spend at least 10 sec eating, you will become well fed and gain " .. gain .. " for 15 min. Additionally, experience gained from kills is increased by 5%." end
+  local foods = { -- [id] = { name, required level, tooltip line }
+    [6887] = { "Spotted Yellowtail", 35, fed("22 Spell Damage") },
+    [13931] = { "Nightfin Soup", 35, fed("22 Spell Damage") },
+    [13933] = { "Lobster Stew", 45, fed("28 Spell Damage") },
+    [13935] = { "Baked Salmon", 45, fed("28 Spell Damage") },
+    [18254] = { "Runn Tum Tuber Surprise", 35, fed("15 Intellect") },
+    [900011] = { "Test Turtle Stew", 45, fed("20 Stamina") },
+    [900012] = { "Test Strength Steak", 45, fed("20 Strength") },
+    [900013] = { "Test Feast", 61, fed("99 Spell Damage") },
+    [8952] = { "Roasted Quail", 45, "Use: Restores 448 health over 30 sec. Must remain seated while eating." },
+  }
+  local loading = {}
+  local realInfo, realSlots, realCounts = GetItemInfo, {}, {}
+  for k, v in pairs(bagSlots) do realSlots[k] = v end
+  GetItemInfoInstant = function(id) if foods[id] then return id, "", "", "", 1, 0, 5 end end
+  GetItemInfo = function(id) local f = foods[id]; if f then return f[1], "", 1, 45, f[2] end return realInfo(id) end
+  C_TooltipInfo = { GetItemByID = function(id)
+    local f = foods[id]
+    if f then return { lines = { { leftText = f[1] }, { leftText = not loading[id] and f[3] or "" } } } end
+  end }
+  for id in pairs(foods) do realCounts[id] = bags[id] or false end
+  local function carry(list) -- { { id, count }, ... } on top of what the backpack had
+    for id in pairs(foods) do bags[id] = nil end
+    for k in pairs(bagSlots) do bagSlots[k] = realSlots[k] end
+    for _, f in ipairs(list) do bagSlots[#bagSlots + 1] = f[1]; bags[f[1]] = f[2] end
+    fire("BAG_UPDATE_DELAYED"); settle()
+  end
+  local function eats(id, n) return byId.food.attrs.macrotext == "/use item:" .. id and byId.food.count.text == tostring(n) end
+
+  carry({ { 6887, 5 } })
+  check(eats(6887, 5) and byId.food.icon.texture == "Interface\\Icons\\Spell_Misc_Food" and byId.food.glow.shown,
+    "Food uses the Swiss cheese Well Fed icon, counts Spotted Yellowtail (5), and clicks to eat it")
+  carry({ { 13931, 7 } })
+  check(eats(13931, 7) and byId.food.glow.shown, "Food finds Nightfin Soup in the bags with no Spotted Yellowtail")
+  carry({ { 6887, 5 }, { 18254, 9 }, { 13935, 3 }, { 900011, 4 }, { 900013, 1 }, { 8952, 20 } })
+  check(eats(13935, 3), "the most Spell Damage wins (Baked Salmon), skipping food above your level")
+  byId.food.scripts.OnEnter(byId.food)
+  check(table.concat(GameTooltip.lines, "\n"):find("Best food: Baked Salmon (+28 spell damage)", 1, true), "the Food tooltip says which food and why")
+  check(WarlockSixtyDB.diag.food == "Baked Salmon (item 13935) +28 spell damage x3; other food: Roasted Quail",
+    "Diagnostics name the food picked and the food that doesn't count")
+  carry({ { 13935, 3 }, { 13933, 2 } })
+  check(eats(13933, 2), "equal foods: always the same one")
+  carry({ { 900011, 4 }, { 18254, 9 } })
+  check(eats(18254, 9), "with no Spell Damage food it picks Intellect")
+  carry({ { 900011, 4 }, { 900012, 6 } })
+  check(eats(900011, 4), "then Stamina, never Strength")
+  carry({ { 900012, 6 }, { 8952, 20 } })
+  check(byId.food.attrs.macrotext == "" and byId.food.count.text == "0" and byId.food.glow.shown, "plain and Strength food don't count: 0, still glowing as missing")
+  byId.food.scripts.OnEnter(byId.food)
+  check(table.concat(GameTooltip.lines, "\n"):find("It picks the most Spell Damage, then Intellect, then Stamina, then Spirit.", 1, true),
+    "...and its tooltip says what it looks for")
+  -- a tooltip the game is still loading isn't remembered as "no stats"
+  foods[900014] = { "Test Late Salmon", 45, fed("28 Spell Damage") }
+  loading[900014] = true
+  carry({ { 900014, 2 } })
+  check(byId.food.count.text == "0", "a food whose tooltip hasn't loaded isn't picked yet")
+  loading[900014] = nil
+  fire("UNIT_AURA", "player"); settle()
+  check(eats(900014, 2), "...and is found on the next refresh, with no bag change or /reload")
+  carry({ { 6887, 5 } })
+  for k in pairs(bagSlots) do bagSlots[k] = realSlots[k] end
+  bags[900014] = nil
+  for id, n in pairs(realCounts) do bags[id] = n or nil end
+  GetItemInfo, GetItemInfoInstant, C_TooltipInfo = realInfo, nil, nil
+end
 check(byId.soulstone.count.text == "1" and byId.soulstone.attrs.macrotext == "/use item:16896" and byId.soulstone.glow.shown,
   "Soulstone shows bag count, clicks to cast on target, and glows while ready")
 -- Casting Soulstone records target + 30m cooldown and stops glowing
