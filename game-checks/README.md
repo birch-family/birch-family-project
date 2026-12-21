@@ -302,9 +302,12 @@ the Warlock.
   targeting). Kill, tame and other objectives count, and so do quest drops, learned or "probably"
   (most Barrens quests are collect quests, and a drop is only learned once you loot one).
   - **Quest mob sound:** a short ping, once per mob. None in combat, at most one every 3 seconds.
-  - **Mark quest mobs:** readies the next raid marker for each one, cycling star, circle, diamond,
-    triangle, moon, square, cross, skull, then star again (the marker moves off the mob that had
-    it). WoW (Forever) doesn't let an addon place a marker by itself, only from a key you press, so
+  - **Mark quest mobs:** readies a raid marker for each one: the first marker that no living mob
+    in view wears, in the order star, diamond, circle, triangle, moon, square, cross, skull. So the
+    first quest mob always gets the star, a second one alive at the same time the purple diamond,
+    and so on; once the star's mob dies or leaves view, the star is free and goes on the next one.
+    (With all eight taken, the star moves.) Ground (world) markers can't be put under a mob: WoW
+    places those only at your feet or your cursor, and only in a group. WoW (Forever) doesn't let an addon place a marker by itself, only from a key you press, so
     a **Marker key** places it:
     - Click **Set marker key** at the top right of the Hunter checklist, then press a key you don't
       use (F12, say). It's bound to the secure button `JBQuestMark` and saved; it's also in WoW's

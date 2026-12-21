@@ -495,7 +495,7 @@ end
 -- ---------- Nearby quest mobs: a sound and a raid marker ----------
 -- When a mob an open quest wants comes near (its nameplate appears, about 40 yards; or you mouse
 -- over, target or soft-target it), play a short sound once for it (not in combat, at most every 3
--- seconds) and arm the marker key for it with the next raid marker, cycling star, circle, ... skull.
+-- seconds) and arm the marker key for it with the first free raid marker: star, diamond, circle, ... skull.
 -- WoW (Forever) doesn't let an addon place a marker by itself, only from a key you press: the
 -- secure button JBQuestMark places it, from a key bound in the checklist header. On the Steam Deck
 -- one button you press often (A) can also send that key. WoW freezes the button in combat, so it's
@@ -509,7 +509,7 @@ local pending, order = {}, {} -- quest mobs waiting for the marker key: guid -> 
 local lastToken = {} -- guid -> the unit token it was last seen with (a nameplate preferred)
 local armed, markBtn -- what the marker key will mark ({ guid, unit, marker, name }), and its secure button
 local platesNote -- the nameplate range, once raised (see M.widenPlates)
-local lastSound, lastMark, markBlocked = 0, 0, false
+local lastSound, markBlocked = 0, false
 local stats = { seen = 0, wanted = 0, sounds = 0, marks = 0, src = {} }
 
 local function off(key)
@@ -682,6 +682,26 @@ local function setMethod(unit, marker)
   end
 end
 
+-- The order markers are handed out in: star, diamond, then the rest in WoW's order. Each press takes
+-- the first one no living mob in view wears, so a freed star (its mob died or left) is used again first.
+local MARKER_ORDER = { 1, 3, 2, 4, 5, 6, 7, 8 }
+
+--- The first marker in MARKER_ORDER that no living mob you can see has (star when all are taken).
+function M.nextMarker()
+  local inUse = {}
+  local function look(u)
+    local idx = GetRaidTargetIndex and GetRaidTargetIndex(u)
+    if idx and not (UnitIsDead and UnitIsDead(u)) then inUse[idx] = true end
+  end
+  for _, u in ipairs({ "target", "softenemy", "mouseover" }) do look(u) end
+  for _, u in ipairs(plateTokens()) do look(u) end
+  for i = 1, 40 do look("nameplate" .. i) end
+  for _, k in ipairs(MARKER_ORDER) do
+    if not inUse[k] then return k end
+  end
+  return MARKER_ORDER[1]
+end
+
 --- Quest mobs near you right now, unmarked and alive, best first: your target, your soft target,
 --- the ones noticed most recently, then any nameplate (and the mouseover). Returns the list
 --- ({ guid, unit }) and how many units were looked at. Looked up afresh on each key press.
@@ -718,7 +738,7 @@ function M.arm(skip)
     local found, scanned = M.candidates(skip)
     local c = found[1]
     if c then
-      local marker = lastMark % 8 + 1
+      local marker = M.nextMarker()
       setMethod(c.unit, marker)
       armed = { guid = c.guid, unit = c.unit, marker = marker, name = UnitName and UnitName(c.unit) }
       armWhy = ("%s for %s on %s"):format(MARKER_NAMES[marker], tostring(armed.name), c.unit)
@@ -752,7 +772,6 @@ end
 
 -- The marker is on the mob: count it, move to the next marker and the next mob.
 local function placed(a)
-  lastMark = a.marker
   marked[a.guid], pending[a.guid] = true, nil
   for i = #order, 1, -1 do if order[i] == a.guid then table.remove(order, i) end end
   stats.marks, keyStats.placed = stats.marks + 1, keyStats.placed + 1
