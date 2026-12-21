@@ -1965,6 +1965,10 @@ do
   for k, id in ipairs(hunterBags) do bagSlots[k] = id end
   bags[2512], bags[2515], bags[4592], bags[2680], bags[900001], bags[900002], bags[13928] = 100, 150, 5, 4, 3, 2, 6
   auras = {}
+  -- professions: Leatherworking 87 (cap 150), Enchanting 75 at its Apprentice cap
+  local hprofs = { { "Leatherworking", 133611, 87, 150 }, { "Enchanting", 136244, 75, 75 } }
+  GetProfessionInfo = function(i) local p = hprofs[i]; if p then return p[1], p[2], p[3], p[4] end end
+  bags[2318], bank[2319] = 30, 50 -- Light Leather in the bags, Medium Leather in the bank
 
   local hns = {}
   for line in io.lines(dir .. "/WarlockSixty.toc") do
@@ -2025,6 +2029,52 @@ do
   local same = true
   for k, v in pairs(warlockBefore) do if WarlockSixtyDB.checks[k] ~= v then same = false end end
   check(same, "the Warlock's ticks are untouched")
+
+  -- professions: skill, the step for it and the next ones, what to buy, and the AH list
+  local lw, ench = hrows["h-leatherworking"], hrows["h-enchanting"]
+  check(lw and ench and lw.title.text:find("(87/300)", 1, true)
+    and lw.detail.text:find("Now: |cffffffffFine Leather Belt x18|r |cffaaaaaa(85-100)|r · then Dark Leather Pants", 1, true)
+    and not lw.cb.checked,
+    "a profession row shows the skill, the craft for it (crafts left scaled to the skill) and the next one")
+  check(ench.detail.text:find("Skill capped at 75: train Journeyman at a trainer (needs level 10).", 1, true),
+    "at its cap the row says which trainer rank to learn next")
+  check(hui.summary.text:find("Leatherworking 87", 1, true) and hui.summary.text:find("Enchanting 75", 1, true),
+    "the summary line shows both skills")
+  lw.scripts.OnMouseUp(lw)
+  local pbody = hns.checklist.ui().questBody.text
+  local qwin2 = hns.checklist.ui().questWin
+  local function count(text, pat) local n = 0; for _ in text:gmatch(pat) do n = n + 1 end; return n end
+  check(qwin2.shown and qwin2.ah.shown and pbody:find("Leatherworking 87/150", 1, true)
+    and pbody:find("85-100|r  |cffffffffFine Leather Belt|r x18 |cffaaaaaa(of 20)|r", 1, true)
+    and pbody:find("Light Leather 108|r |cffaaaaaa(have 30)", 1, true)
+    and pbody:find("Coarse Thread 36 (vendor)", 1, true)
+    and pbody:find("Medium Leather 180|r |cffaaaaaa(have 50)", 1, true)
+    and pbody:find("125-135", 1, true) and not pbody:find("135-143", 1, true)
+    and count(pbody, "%d+%-%d+|r  |cffffffff") == 5,
+    "clicking a profession lists five steps (now and four ahead) with what each needs and what you have")
+  check(pbody:find("To buy:|r Light Leather 78, Medium Leather 158, Fine Leather Belt 7, Cured Medium Hide 7, Heavy Hide 10", 1, true),
+    "the list to buy adds the steps up, less what's in the bags and bank, and leaves vendor items off")
+  local made = {}
+  Auctionator = { API = { v1 = {
+    CreateShoppingList = function(_, name, terms) made[name] = terms end,
+    ConvertToSearchString = function(_, term)
+      return ('"%s"%s;;;;;;;;;;;;;%d'):format(term.searchString, term.isExact and "" or "?", term.quantity or 0)
+    end,
+  } } }
+  qwin2.ah.scripts.OnClick(qwin2.ah)
+  local terms = made["JB: Leatherworking next 5"]
+  check(terms and #terms == 5 and terms[1] == '"Light Leather";;;;;;;;;;;;;78' and terms[5] == '"Heavy Hide";;;;;;;;;;;;;10',
+    "the AH list button makes an Auctionator list of exact names with the count to buy")
+  Auctionator.API.v1.ConvertToSearchString = nil
+  lw.ah.scripts.OnClick(lw.ah)
+  terms = made["JB: Leatherworking next 5"]
+  check(terms and terms[1] == "Light Leather", "without Auctionator's converter the list uses plain names")
+  Auctionator = nil
+  lw.scripts.OnMouseUp(lw)
+  check(not qwin2.shown, "clicking the profession again closes its list")
+  hprofs[2] = { "Enchanting", 136244, 300, 300 }
+  fire("SKILL_LINES_CHANGED"); settle(); hns.checklist.refresh()
+  check(ench.cb.checked and ench.detail.text:find("Done: 300", 1, true), "a profession ticks itself at 300")
 
   -- the buffs bar shows Hunter boxes
   local hrb = hns.raidBuffs.ui()

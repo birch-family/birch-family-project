@@ -125,7 +125,7 @@ test('any item with Auctionator searches gets its own list, made from the checkl
   assert.match(data, /\{ id = "pots", s = "weekly", t = "Raid consumables", ah = \{ "Major Mana Potion", "Flask of Supreme Power" \}, ahn = "JB: Raid consumables" \}/);
   assert.doesNotMatch(buildData(), /WRITS/, 'no separate writ table');
   const checklist = read('addon/WarlockSixty/Checklist.lua');
-  assert.match(checklist, /if hasList\(item\) then\s+r\.ah = CreateFrame/, 'the button comes from the item data');
+  assert.match(checklist, /if hasList\(item\) or item\.prof then\s+r\.ah = CreateFrame/, 'the button comes from the item data (and every profession row has one)');
   assert.match(checklist, /if done then r\.ah:Hide\(\)/, 'and goes once the item is done');
   assert.equal(luaString('Say "hi" \\o/'), '"Say \\"hi\\" \\\\o/"');
   assert.equal(luaString('59–60'), '"59\\226\\128\\14760"', 'non-ASCII goes in as UTF-8 bytes');

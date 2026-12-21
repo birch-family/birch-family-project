@@ -95,3 +95,119 @@ function H.checks()
   if type(c.checks) ~= "table" then c.checks = {} end
   return c.checks
 end
+
+-- ---------- Professions: Leatherworking and Enchanting 1-300 ----------
+-- The routes are ns.PROFS (Data.lua, from src/professions.js: Wowhead's Forever guides). A Hunter
+-- checklist item with prof shows the skill, the step for it and the next ones, what they still
+-- need against what's in the bags and bank, and makes an Auctionator list of the rest. Same rules
+-- as nextSteps() in src/professions.js. Item counts are read only when the list is drawn.
+
+local P = {}
+H.prof = P
+
+--- The character's skill in a profession (from the skill list read at login and on skill-ups):
+--- rank, cap and whether it's learned.
+function P.skill(key)
+  local d = ns.PROFS and ns.PROFS[key]
+  local c = me()
+  if not d or type(c) ~= "table" or type(c.profs) ~= "table" then return 0, 0, false end
+  local want = d.name:lower()
+  for _, p in ipairs(c.profs) do
+    if type(p.name) == "string" and p.name:lower() == want then
+      return tonumber(p.rank) or 0, tonumber(p.max) or 0, true
+    end
+  end
+  return 0, 0, false
+end
+
+--- The index of the step for this skill (the first that still raises it); past the end at 300.
+function P.stepAt(key, skill)
+  local steps = ns.PROFS[key].steps
+  for i, s in ipairs(steps) do
+    if s.to > skill then return i end
+  end
+  return #steps + 1
+end
+
+--- Crafts left in a step at this skill: the guide's count, scaled by the points still to gain.
+function P.craftsLeft(s, skill)
+  if not s.n or s.n == 0 then return 0 end
+  if skill <= s.from then return s.n end
+  return math.max(1, math.ceil(s.n * (s.to - skill) / (s.to - s.from)))
+end
+
+local function have(id)
+  local fn = (C_Item and C_Item.GetItemCount) or GetItemCount
+  if not fn then return 0 end
+  local ok, n = pcall(fn, id, true) -- true: the bank too
+  return ok and tonumber(n) or 0
+end
+P.have = have
+
+--- The next steps from this skill (each with left: crafts still to make, and mats with need and
+--- have), and the Auction House list: every material that isn't sold by a vendor, less what you have.
+function P.next(key, skill, count)
+  local d = ns.PROFS and ns.PROFS[key]
+  if not d then return {}, {} end
+  local vendor = ns.PROFS.VENDOR or {}
+  local at = P.stepAt(key, skill)
+  local out, order, need = {}, {}, {}
+  for i = at, math.min(#d.steps, at + (count or ns.PROFS.SHOW or 5) - 1) do
+    local s = d.steps[i]
+    local left = (i == at) and P.craftsLeft(s, skill) or s.n
+    local mats = {}
+    for _, m in ipairs(s.mats) do
+      local n = (s.n > 0) and math.ceil(m.n * left / s.n) or 0
+      local e = { id = m.id, t = m.t, need = n, have = have(m.id), vendor = vendor[m.id] == true }
+      mats[#mats + 1] = e
+      if not e.vendor then
+        if not need[m.id] then order[#order + 1] = m.id; need[m.id] = { id = m.id, t = m.t, need = 0, have = e.have } end
+        need[m.id].need = need[m.id].need + n
+      end
+    end
+    out[#out + 1] = { step = s, left = left, mats = mats }
+  end
+  local shop = {}
+  for _, id in ipairs(order) do
+    local e = need[id]
+    e.buy = math.max(0, e.need - e.have)
+    if e.buy > 0 then shop[#shop + 1] = e end
+  end
+  return out, shop
+end
+
+--- What to do about the skill cap: nil, or the trainer rank to learn next (when the skill has
+--- reached its cap below 300).
+function P.capNote(rank, cap)
+  if cap <= 0 or cap >= 300 or rank < cap then return nil end
+  for _, r in ipairs((ns.PROFS and ns.PROFS.RANKS) or {}) do
+    if r.cap > cap then
+      return ("Skill capped at %d: train %s at a trainer (needs level %d)."):format(cap, r.name, r.level)
+    end
+  end
+end
+
+--- The Auctionator list for a profession item: its next steps' materials to buy, with counts.
+function P.list(item)
+  local d = ns.PROFS and ns.PROFS[item.prof]
+  if not d then return nil end
+  local rank = P.skill(item.prof)
+  local _, shop = P.next(item.prof, rank)
+  local list = { t = d.name, ahn = "JB: " .. d.name .. " next " .. tostring(ns.PROFS.SHOW or 5), ah = {}, ahq = {} }
+  for _, e in ipairs(shop) do
+    list.ah[#list.ah + 1] = e.t
+    list.ahq[#list.ahq + 1] = e.buy
+  end
+  return list, shop
+end
+
+--- The AH list button of a profession item.
+function P.shop(item)
+  local list = P.list(item)
+  if not list then return end
+  if #list.ah == 0 then
+    if ns.say then ns.say("Nothing to buy for the next crafts: you have every Auction House material (vendor thread, dye and salt aside).") end
+    return
+  end
+  if ns.shopping then ns.shopping.make(list) end
+end

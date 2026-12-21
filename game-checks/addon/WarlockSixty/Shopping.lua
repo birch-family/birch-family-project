@@ -22,9 +22,19 @@ end
 local function hasList(item) return type(item.ah) == "table" and #item.ah > 0 end
 local function listName(item) return item.ahn or ("JB: " .. tostring(item.t):gsub("%s*%(%d+%)$", "")) end
 
+-- One search. With a count to buy (item.ahq, the profession lists), an exact-name search for that
+-- many, through Auctionator's own converter; a plain name search where it hasn't one.
+local function term(a, name, qty)
+  if qty and qty > 0 and type(a.ConvertToSearchString) == "function" then
+    local ok, s = pcall(a.ConvertToSearchString, CALLER, { searchString = name, isExact = true, quantity = qty })
+    if ok and type(s) == "string" and s ~= "" then return s end
+  end
+  return name
+end
+
 local function create(a, item)
   local terms = {}
-  for i, name in ipairs(item.ah) do terms[i] = name end
+  for i, name in ipairs(item.ah) do terms[i] = term(a, name, item.ahq and item.ahq[i]) end
   local ok, err = pcall(a.CreateShoppingList, CALLER, listName(item), terms)
   if not ok and ns.noteError then ns.noteError("Auctionator", err) end
   return ok, err

@@ -222,6 +222,21 @@ the Warlock.
     guides list quests without ranking them.
   - **Ticks stay on the Hunter** (`chars[...].checks` and `.qdone`). They never reach the Warlock's
     checklist or the page.
+- **Leatherworking and Enchanting 1-300** (`src/professions.js`, generated into `Data.lua`): the
+  routes are Wowhead's Forever guides ("Tried & Tested in Forever", read December 2026), with their
+  craft counts, material totals and IDs.
+  - **Row:** your skill (`Leatherworking (87/300)`, from the skill list read at login and on every
+    skill-up), the craft for it with the crafts left (`Fine Leather Belt x18 (85-100)`), and the
+    next one. At a skill cap below 300 it says which trainer rank to learn next and its level
+    (Journeyman 10, Expert 20, Artisan 35). It ticks itself at 300.
+  - **Click it** for the next five steps (the one for your skill and four ahead): each with what it
+    still needs, what you have in your bags and bank, and where the recipe comes from. Then "To
+    buy": the Auction House materials for all five, less what you have. Vendor items (thread, dye,
+    salt, wood, vials, copper rods, Motes of Magic) are left off.
+  - **AH list** (on the row or the list) makes the Auctionator list `JB: Leatherworking next 5`:
+    exact names with the count to buy, through Auctionator's `ConvertToSearchString` (plain names
+    with an older Auctionator). Press it again after crafting or buying to remake it.
+  - Item counts are read only when the list is drawn, never on a timer.
 - **The buffs bar shows Hunter boxes**, following what you know as you level:
   - **Aspect:** casts Aspect of the Hawk, or Monkey before 10. It glows while no combat aspect is
     on, including Cheetah after travel.
@@ -414,6 +429,7 @@ Other places to look:
 | --- | --- |
 | `index.html`, `style.css`, `src/app.js` | The page |
 | `src/items.js` | The checklist itself: items, notes, writ routes, which game events tick each one |
+| `src/professions.js` | Leatherworking and Enchanting 1-300 routes (Wowhead's Forever guides) and the next-steps / shopping math the addon mirrors |
 | `src/hunter.js` | The Hunter alt's 10-20 leveling route (in game only): hubs, quests to take and skip |
 | `src/model.js` | Reset times, game vs manual ticks, newest tick wins, SavedVariables (Lua) parser, diagnostics |
 | `src/sync.js` | Passcode → key, Firebase REST + live stream, "Update the Deck now", demo store |

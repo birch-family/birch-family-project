@@ -12,16 +12,19 @@
 //   q: quest ID  t: quest name  take: count it (false: listed only to say why to skip it)
 //   n: where it is or why
 //   ev: keys the addon records that tick the item too (spell:tamebeast when you know Tame Beast)
+//   prof: a profession's 1-300 route in src/professions.js (ticks itself at 300)
 
 export const HUNTER_SECS = [
   { id: 'once', name: 'Leveling 10-20', sub: 'Quest hubs in route order. Click a hub for the quests to take and skip.' },
 ];
 
-export const HUNTER_GROUPS = ['Hunter', 'Mulgore (10-12)', 'The Barrens: Crossroads (12-16)', 'The Barrens: Ratchet (14-18)', 'The Barrens: Camp Taurajo (17-20)', 'Next (20+)'];
+export const HUNTER_GROUPS = ['Hunter', 'Mulgore (10-12)', 'The Barrens: Crossroads (12-16)', 'The Barrens: Ratchet (14-18)', 'The Barrens: Camp Taurajo (17-20)', 'Next (20+)', 'Professions'];
 
 // v: a Classic quest ID this route needs but no Forever source listed yet.
 const take = (q, t, n, v) => (v ? { q, t, take: true, n, v: 1 } : { q, t, take: true, n });
 const skip = (q, t, n) => ({ q, t, take: false, n });
+
+import { PROFESSIONS } from './professions.js';
 
 export const HUNTER_ITEMS = [
   {
@@ -168,4 +171,6 @@ export const HUNTER_ITEMS = [
       skip(6383, 'The Ashenvale Hunt', 'only one of the three Ashenvale Hunt quests counts; any is fine'),
     ],
   },
+  // Leatherworking and Enchanting 1-300: skill, the next five crafts and an Auction House list.
+  ...PROFESSIONS.map((p) => ({ id: `h-${p.key}`, s: 'once', g: 6, t: p.title, prof: p.key, n: p.n })),
 ];
