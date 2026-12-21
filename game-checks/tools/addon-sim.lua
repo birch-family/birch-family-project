@@ -2258,20 +2258,35 @@ do
     UnitIsPlayer = function() return false end
     PlaySound = function(id) played[#played + 1] = id end
     SetRaidTarget = function() error("an addon may not call SetRaidTarget on Forever") end
-    GetRaidTargetIndex = function() return nil end
     check(hui.qSound and hui.qMark and hui.qSound:GetChecked() and hui.qMark:GetChecked(),
       "the Hunter checklist header has Quest mob sound and Mark quest mobs, both on")
     -- the marker key: WoW only lets a key you press place a marker, so a secure button does it
     local MARK = "CLICK JBQuestMark:LeftButton"
     local mb = _G.JBQuestMark
     check(mb and table.concat(mb.clicks or {}, ",") == "LeftButtonDown", "the marker key's secure button exists and acts on one half of a press")
-    local refuse = false
+    -- what WoW does on a press: the secure button places the marker its attributes say (each way can
+    -- be switched off here, as if the game didn't honour it), or refuses it
+    local refuse, ignores, icons = false, {}, {}
+    GetRaidTargetIndex = function(u) return plates[u] and icons[plates[u][2]] end
     local function press()
       mb.scripts.PreClick(mb, "LeftButton")
-      if mb.attrs.type == "macro" then
-        if refuse then fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "UNKNOWN()") else marks[#marks + 1] = mb.attrs.macrotext end
+      local t, unit, k = mb.attrs.type, nil, nil
+      if t == "raidtarget" and mb.attrs.action == "set" then unit, k = mb.attrs.unit, mb.attrs.marker
+      elseif t == "macro" then unit, k = mb.attrs.macrotext:match("^/tm %[@(%w+)%] (%d)$") end
+      if unit and not ignores[t] then
+        if refuse then fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "UNKNOWN()")
+        elseif plates[unit] then
+          icons[plates[unit][2]] = tonumber(k)
+          marks[#marks + 1] = unit .. "=" .. k
+        end
       end
       mb.scripts.PostClick(mb, "LeftButton")
+    end
+    -- what the key is readied for, whichever way it places markers: "nameplate1=1", or nil
+    local function readied()
+      local a = mb.attrs
+      if a.type == "raidtarget" then return a.unit .. "=" .. a.marker end
+      if a.type == "macro" then local u, k = a.macrotext:match("^/tm %[@(%w+)%] (%d)$"); return u and (u .. "=" .. k) end
     end
     local binds, savedB = { F12 = "TOGGLEWORLDSTATESCORES" }, 0
     local gbk = GetBindingKey
@@ -2300,16 +2315,26 @@ do
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
     fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
-    check(#played == 1 and played[1] == 3175 and mb.attrs.type == "macro" and mb.attrs.macrotext == "/tm [@nameplate1] 1",
+    check(#played == 1 and played[1] == 3175 and mb.attrs.type == "raidtarget" and readied() == "nameplate1=1",
       "a quest mob coming near plays one sound and readies a star for it; a mob no quest wants gets nothing, and nothing repeats")
     press()
-    check(marks[1] == "/tm [@nameplate1] 1" and mb.attrs.type == nil, "pressing the key places the star, and then there's nothing left to mark")
+    check(marks[1] == "nameplate1=1" and mb.attrs.type == nil, "pressing the key places the star, and then there's nothing left to mark")
     press()
     check(#marks == 1, "pressing it with nothing readied does nothing")
+    check(WarlockSixtyDB.diag.markKey:find("via raidtarget: 2 presses, 1 placed, 0 placed nothing, 1 with nothing readied", 1, true)
+      and WarlockSixtyDB.diag.markKey:find("last press: nothing readied: no (no quest mob near and unmarked; 0 waiting out of range)", 1, true),
+      "Diagnostics counts the presses, what they placed, and why a press had nothing readied")
     T = T + 1
     fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
+    -- if the game ignores one way of placing markers, the key notices and switches to the other
+    ignores.raidtarget = true
     press()
-    check(#played == 1 and marks[2] == "/tm [@nameplate3] 2",
+    settle()
+    check(#marks == 1 and mb.attrs.type == "macro" and readied() == "nameplate3=2"
+      and WarlockSixtyDB.diag.markKey:find("no marker appeared on Adult Plainstrider (raidtarget); next press tries macro", 1, true),
+      "a press that places nothing is noticed a moment later, and the key switches to /tm for the same mob")
+    press()
+    check(#played == 1 and marks[2] == "nameplate3=2",
       "the next quest mob gets the next marker (circle); sounds are at most one every 3 seconds")
     T = T + 5
     state.combat = true
@@ -2318,7 +2343,7 @@ do
     state.combat = false
     fire("PLAYER_REGEN_ENABLED")
     press()
-    check(marks[3] == "/tm [@mouseover] 3", "after combat the key is readied for it")
+    check(marks[3] == "mouseover=3", "after combat the key is readied for it")
     hui.qSound:SetChecked(false); hui.qSound:Click()
     hui.qMark:SetChecked(false); hui.qMark:Click()
     plates.nameplate1[2] = "G-5"
@@ -2331,7 +2356,7 @@ do
     plates.nameplate1[2] = "G-6"
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
     press()
-    check(#played == 2 and marks[4] == "/tm [@nameplate1] 4" and not WarlockSixtyDB.opt.qSoundOff,
+    check(#played == 2 and marks[4] == "nameplate1=4" and not WarlockSixtyDB.opt.qSoundOff,
       "switched back on, they work again")
     check(WarlockSixtyDB.diag.nearby == "6 mobs came near, 4 quest mobs, 2 sounds, 4 marks; last: marker 4 on Ornery Plainstrider",
       "what they did goes to the diagnostics, with how many mobs came near and how many a quest wanted")
@@ -2346,13 +2371,13 @@ do
     T = T + 5
     fire("NAME_PLATE_UNIT_ADDED", "nameplate5")
     press(); press()
-    check(#played == 4 and marks[5] == "/tm [@nameplate5] 5" and marks[6] == "/tm [@nameplate4] 6",
+    check(#played == 4 and marks[5] == "nameplate5=5" and marks[6] == "nameplate4=6",
       "a kill objective written counts-first and a probable drop both get the sound; the key marks the newest first, then the one before")
     -- gamepad soft targeting notices a mob too
     plates.softenemy = { "Kolkar Stormer", "G-10" }
     T = T + 5
     fire("PLAYER_SOFT_ENEMY_CHANGED")
-    check(#played == 5 and mb.attrs.macrotext == "/tm [@softenemy] 7", "a soft-targeted quest mob (Steam Deck gamepad) gets them too")
+    check(#played == 5 and readied() == "softenemy=7", "a soft-targeted quest mob (Steam Deck gamepad) gets them too")
     plates.softenemy = { "Kolkar Drudge", "G-2" }
     fire("PLAYER_SOFT_ENEMY_CHANGED")
     check(mb.attrs.type == nil, "when the soft target moves to another mob, the key no longer points at it")
@@ -2388,7 +2413,7 @@ do
     -- a nameplate going away takes the key off it; combat disarms it and the end of combat re-arms it
     plates.nameplate6 = { "Kolkar Stormer", "G-12" }
     fire("NAME_PLATE_UNIT_ADDED", "nameplate6")
-    check(mb.attrs.macrotext == "/tm [@nameplate6] 7", "a new quest mob readies the key (moon)")
+    check(readied() == "nameplate6=7", "a new quest mob readies the key (moon)")
     plates.nameplate6 = nil
     fire("NAME_PLATE_UNIT_REMOVED", "nameplate6")
     check(mb.attrs.type == nil, "its nameplate going away (out of range) unreadies it")
@@ -2398,7 +2423,7 @@ do
     check(mb.attrs.type == nil, "entering combat unreadies the key, so a frozen key can't mark the wrong mob")
     fire("PLAYER_REGEN_ENABLED")
     press()
-    check(marks[7] == "/tm [@nameplate7] 7", "leaving combat readies it again")
+    check(marks[7] == "nameplate7=7", "leaving combat readies it again")
     check(hns.hunter.map.status():find("set a marker key", 1, true) == nil, "with a key bound, the header doesn't ask for one")
     -- if WoW refused even the key's marker (it names it "UNKNOWN()"), marking stops for the game build
     local before = WarlockSixtyDB.diag.nearby:match("(%d+) marks")

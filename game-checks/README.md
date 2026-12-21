@@ -313,6 +313,11 @@ the Warlock.
     - On the Steam Deck, have a button you press often (A) also send that key in Steam Input. Each
       press then marks the newest quest mob still near and unmarked; with nothing to mark it does
       nothing.
+    - Each press is checked: if no marker appears on the mob within half a second, the key switches
+      between WoW's two secure ways of placing one (the button's own `raidtarget` action, then
+      `/tm [@unit] k`) and says so in chat. Diagnostics shows the presses ("Marker key: key F12 via
+      raidtarget: 5 presses, 3 placed, 1 placed nothing, 1 with nothing readied; readied: …; last
+      press: …"), and so does the header status's tooltip.
     - The key points at the mob's nameplate (or your target, soft target or mouseover, and moves off
       it when those change to another mob). WoW freezes the key in combat, so it's emptied when combat
       starts and readied again when it ends.
