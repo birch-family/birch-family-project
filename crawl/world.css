@@ -470,3 +470,81 @@
   gap: 10px;
   font-size: 0.92rem;
 }
+
+/* Personalized Room Stage Scene Hero + Portraits (replaces needing a TV screen!) */
+.world-room-hero {
+  position: relative;
+  min-height: 118px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background-size: cover;
+  background-position: center;
+  background-image:
+    radial-gradient(circle at 80% 25%, rgba(239, 68, 68, 0.24), transparent 55%),
+    linear-gradient(145deg, #1b2434 0%, #0e131d 100%);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.world-room-hero.kind-saferoom,
+.world-room-hero.kind-guild {
+  background-image:
+    radial-gradient(circle at 80% 25%, rgba(34, 197, 94, 0.24), transparent 55%),
+    linear-gradient(145deg, #132a23 0%, #0d1615 100%);
+}
+
+.world-room-hero.kind-stairwell {
+  background-image:
+    radial-gradient(circle at 80% 25%, rgba(192, 132, 252, 0.28), transparent 55%),
+    linear-gradient(145deg, #241736 0%, #0f101a 100%);
+}
+
+.world-room-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.world-room-hero-title {
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+}
+
+.world-hero-avas {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.world-hero-ava {
+  display: inline-flex;
+  border-radius: 50%;
+  padding: 2px;
+  background: rgba(15, 23, 42, 0.8);
+  border: 2px solid rgba(255, 255, 255, 0.35);
+}
+
+.world-hero-ava.me { border-color: #ef4444; }
+.world-hero-ava.online { border-color: #22c55e; }
+
+.world-hero-pic,
+.world-pregen-ava {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 0.85rem;
+  color: #fff;
+  flex: 0 0 auto;
+}

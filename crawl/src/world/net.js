@@ -10,6 +10,7 @@ import { createRelay, relayChanges } from '../relay.js';
 import { isCloud, relayConfig, gmSealKey } from '../cloud-config.js';
 import { openGmList, openSealedJson, loadPictures } from '../vault.js';
 import {
+  LIVE_BEACON_ROOM,
   generateRoomCode,
   roomCodeKeys,
   sealRoomCodePayload,
@@ -153,6 +154,7 @@ export async function loadWorldPack() {
 export async function startWorldHostTransport({
   firebaseApiKey = '',
   playersKey = '',
+  getCollapseAt = () => 0,
   onAction,
   onLogs = () => {},
   onStatus = () => {},
@@ -244,9 +246,13 @@ export async function startWorldHostTransport({
     const exp = Date.now() + ROOM_TTL_MS;
     const uid = relay.uid;
     await relay.put(`rooms/${keys.room}/meta`, { gm: uid, expires: exp });
-    const sealedCode = await sealRoomCodePayload(codeKeys.msgKey, { secret: sess.secret, expires: exp });
+    const sealedCode = await sealRoomCodePayload(codeKeys.msgKey, { secret: sess.secret, expires: exp, mode: 'world' });
     await relay.put(`rooms/${codeKeys.room}/meta`, { gm: uid, expires: exp });
     await relay.put(`rooms/${codeKeys.room}/pub/view`, { c: sealedCode });
+    // Flip the shared Birch Family Hub live card ON (mode: 'world', zero secrets)
+    const beaconBody = JSON.stringify({ live: true, mode: 'world', expires: exp, collapseAt: Number(getCollapseAt?.()) || 0 });
+    await relay.put(`rooms/${LIVE_BEACON_ROOM}/meta`, { gm: uid, expires: exp }).catch(() => {});
+    await relay.put(`rooms/${LIVE_BEACON_ROOM}/pub/view`, { c: beaconBody }).catch(() => {});
     currentExpires = exp;
     report('online');
     return { ok: true, expires: currentExpires };
@@ -313,8 +319,10 @@ export async function startWorldHostTransport({
       stopUp = null;
       await relay.remove(`rooms/${keys.room}/pub`).catch(() => {});
       await relay.remove(`rooms/${codeKeys.room}/pub`).catch(() => {});
+      await relay.remove(`rooms/${LIVE_BEACON_ROOM}/pub`).catch(() => {});
       await relay.put(`rooms/${keys.room}/meta`, { gm: relay.uid, expires: Date.now() - 1000 }).catch(() => {});
       await relay.put(`rooms/${codeKeys.room}/meta`, { gm: relay.uid, expires: Date.now() - 1000 }).catch(() => {});
+      await relay.put(`rooms/${LIVE_BEACON_ROOM}/meta`, { gm: relay.uid, expires: Date.now() - 1000 }).catch(() => {});
       report('closed');
     },
     async reopenWorld() {

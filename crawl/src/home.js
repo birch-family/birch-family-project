@@ -46,6 +46,10 @@ if (codeForm) {
       const r = await redeemRoomCode(code, FIREBASE.databaseURL);
       if (r.ok) {
         if (codeErr) codeErr.hidden = true;
+        if (r.mode === 'world') {
+          location.href = joinUrlForRole('world', r.secret, { basePath: '' });
+          return;
+        }
         if (codeRoles) codeRoles.hidden = false;
         const setHref = (id, role) => { const el = document.getElementById(id); if (el) el.href = joinUrlForRole(role, r.secret, { basePath: '' }); };
         setHref('homeCodeTv', 'tv');

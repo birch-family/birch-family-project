@@ -6,7 +6,7 @@
 
 import { createGamepadMenuNav } from '../../../shared/gamepad-nav.js';
 import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
-import { h, btn, fill, healthBar } from '../ui.js';
+import { h, btn, fill, healthBar, asset, portrait } from '../ui.js';
 import { renderPaperSheet } from '../sheet.js';
 import { createVoiceListener, voiceSupported } from '../voice-input.js';
 import {
@@ -44,6 +44,7 @@ const bugBtn = document.getElementById('worldBugBtn');
 const playerId = getOrCreatePlayerId();
 let catalog = buildWorldCatalog();
 let assetBase = 'demo/';
+let sceneImages = {};
 let world = null;
 let client = null;
 let localSandboxMode = false;
@@ -142,16 +143,43 @@ function applySnapshot(snap) {
   localSandboxMode = false;
   world = snap.world;
   if (snap.assetBase) assetBase = snap.assetBase;
+  if (snap.sceneImages && typeof snap.sceneImages === 'object') sceneImages = snap.sceneImages;
   const newest = snap.latestVersion || snap.hostVersion || '';
   if (newest && newest !== REPO_VERSION) remoteVersion = newest;
   if (Array.isArray(snap.pregens) && snap.pregens.length) {
     catalog = buildWorldCatalog({
       title: snap.packTitle || catalog.packTitle,
       logo: snap.packLogo || catalog.packLogo,
+      cover: sceneImages.cover || null,
       crawlers: snap.pregens,
     });
   }
   render();
+}
+
+const ROOM_ART_FALLBACK = {
+  staircase: ['staircase', 'announcement', 'cover'],
+  hallway: ['hallway', 'staircase', 'cover'],
+  'tutorial-guild': ['tutorial-guild', 'hallway', 'cover'],
+  bookstore: ['hallway', 'announcement', 'cover'],
+  'food-stall': ['hallway', 'cover'],
+  'bounty-alcove': ['tutorial-guild', 'cover'],
+  maintenance: ['staircase', 'hallway', 'cover'],
+  'saferoom-14': ['tutorial-guild', 'cover'],
+  'baboon-den': ['hallway', 'announcement', 'cover'],
+  'floor1-stairs': ['staircase', 'announcement', 'cover'],
+};
+
+function roomHeroImage(roomId) {
+  const keys = ROOM_ART_FALLBACK[roomId] || [roomId, 'cover'];
+  for (const k of keys) {
+    const path = sceneImages[k];
+    if (path) {
+      const url = asset(assetBase, path);
+      if (url) return url;
+    }
+  }
+  return '';
 }
 
 function renderUpdateBanner() {
@@ -239,9 +267,11 @@ function renderCharacterPicker() {
       class: 'world-pregen-card',
       onclick: () => send({ type: 'world/register', pregenId: p.id }),
     },
-      h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'center' } },
-        h('b', null, p.name),
-        h('span', { class: 'pill small' }, p.race || 'Human')),
+      h('div', { class: 'row', style: { gap: '10px', alignItems: 'center' } },
+        portrait(assetBase, p.portrait, p.name, 'world-pregen-ava'),
+        h('div', { style: { flex: '1 1 auto', minWidth: 0 } },
+          h('b', null, p.name),
+          h('div', { class: 'muted small' }, p.race || 'Human'))),
       h('div', { class: 'muted small' }, p.blurb || 'Level 1 Floor One Crawler'),
       h('div', { class: 'small', style: { marginTop: 'auto', fontWeight: '700', color: 'var(--accent)' } }, 'Enter Floor One →')))),
     h('hr', { style: { border: 0, borderTop: '1px solid var(--border)', margin: '14px 0' } }),
@@ -362,13 +392,27 @@ function renderDungeonTab(me, sheet) {
       }, { class: voiceActive ? 'primary' : 'ghost', 'aria-label': 'Speak action to AI Game Master', title: 'Speak action to AI GM' })
     : null;
 
-  const stageCard = h('section', { class: 'card' },
-    h('h2', { class: 'world-section-title' },
-      `${room?.title || me.roomId}`,
+  const heroImg = roomHeroImage(me.roomId);
+  const heroAvatars = [
+    h('span', { class: 'world-hero-ava me', title: `${me.name} (You)` }, portrait(assetBase, me.portrait, me.name, 'world-hero-pic')),
+    ...matesHere.map((m) => h('span', { class: `world-hero-ava${m.online ? ' online' : ''}`, title: `${m.name} (${m.online ? 'Online' : 'Offline'})` },
+      portrait(assetBase, m.portrait, m.name, 'world-hero-pic'))),
+  ];
+
+  const roomHero = h('div', {
+    class: `world-room-hero kind-${room?.kind || 'corridor'}`,
+    style: heroImg ? { backgroundImage: `linear-gradient(180deg, rgba(10,14,22,0.22) 0%, rgba(10,14,22,0.88) 100%), url("${heroImg}")` } : null,
+  },
+    h('div', { class: 'world-room-hero-top' },
       room?.saferoom
         ? h('span', { class: 'pill ok small' }, '🛡️ Safe Room · Healing')
-        : h('span', { class: 'pill small' }, room?.subtitle || 'Floor 1')),
-    h('p', { class: 'small', style: { marginTop: 0 } }, room?.description || ''),
+        : h('span', { class: 'pill small' }, room?.subtitle || 'Floor 1'),
+      h('div', { class: 'world-hero-avas' }, heroAvatars)),
+    h('div', { class: 'world-room-hero-title' }, room?.title || me.roomId));
+
+  const stageCard = h('section', { class: 'card' },
+    roomHero,
+    h('p', { class: 'small', style: { marginTop: '10px' } }, room?.description || ''),
 
     storyNotes.length
       ? h('div', { class: 'world-action-list', style: { marginBottom: '10px' } },

@@ -169,7 +169,14 @@ export function buildWorldCatalog(pack = null) {
 
   const pregens = [];
   const seen = new Set();
-  for (const c of pack?.crawlers || []) {
+  const packPregens = [
+    ...(Array.isArray(pack?.campaign?.pregens) ? pack.campaign.pregens : []),
+    ...(Array.isArray(pack?.crawlers) ? pack.crawlers : []),
+  ];
+  // Put fan-favorite Floor One pregens first when present
+  const priority = { prepotente: 0, carl: 1, donut: 2 };
+  packPregens.sort((a, b) => (priority[a?.id] ?? 50) - (priority[b?.id] ?? 50));
+  for (const c of packPregens) {
     if (!c?.id || seen.has(c.id)) continue;
     seen.add(c.id);
     pregens.push(clone(c));
@@ -180,10 +187,16 @@ export function buildWorldCatalog(pack = null) {
       pregens.push(clone(c));
     }
   }
+  const sceneImages = {};
+  if (pack?.cover) sceneImages.cover = pack.cover;
+  for (const sc of pack?.scenes || []) {
+    if (sc?.id && sc?.image) sceneImages[sc.id] = sc.image;
+  }
   return {
     items,
     pregens,
     pregenById: new Map(pregens.map((p) => [p.id, p])),
+    sceneImages,
     packTitle: pack?.title || 'Floor One · Persistent World',
     packLogo: pack?.logo || null,
     rules: pack?.rules || null,

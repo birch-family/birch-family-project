@@ -84,6 +84,29 @@ test('joinUrlForRole and formatMinutesLeft build expected links and labels', () 
   assert.equal(joinUrlForRole('tv', 'abc_123'), 'crawl/tv.html#s=abc_123');
   assert.equal(joinUrlForRole('player', 'abc_123'), 'crawl/play.html#s=abc_123');
   assert.equal(joinUrlForRole('sheet', 'abc_123', { basePath: '' }), 'play.html?view=sheet#s=abc_123');
+  assert.equal(joinUrlForRole('world', 'abc_123'), 'crawl/world.html#w=abc_123');
   assert.equal(formatMinutesLeft(Date.now() + 45 * 60000), '45m left');
   assert.equal(formatMinutesLeft(Date.now() + 90 * 60000), '1h 30m left');
+  assert.equal(formatMinutesLeft(Date.now() + (5 * 24 + 23) * 3600000), '5d 23h left');
+});
+
+test('roomCode and live beacon carry mode:"world" and collapseAt for Crawl World', async () => {
+  const k = await roomCodeKeys('W9QX');
+  const future = Date.now() + 5 * 3600e3;
+  const collapseAt = Date.now() + 5.5 * 86400e3;
+  const sealed = await sealRoomCodePayload(k.msgKey, { secret: 'world-secret-xyz', expires: future, mode: 'world' });
+
+  const redeemed = await redeemRoomCode('W9QX', 'https://example.firebaseio.com', {
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ c: sealed }) }),
+  });
+  assert.equal(redeemed.ok, true);
+  assert.equal(redeemed.mode, 'world');
+  assert.equal(redeemed.secret, 'world-secret-xyz');
+
+  const beacon = await checkLiveBeacon('https://example.firebaseio.com', {
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ c: JSON.stringify({ live: true, mode: 'world', expires: future, collapseAt }) }) }),
+  });
+  assert.equal(beacon.live, true);
+  assert.equal(beacon.mode, 'world');
+  assert.equal(beacon.collapseAt, collapseAt);
 });

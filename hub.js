@@ -144,33 +144,59 @@ const crawlJoinPhone = document.getElementById('crawlJoinPhone');
 const crawlJoinBack = document.getElementById('crawlJoinBack');
 
 const hubParams = new URLSearchParams(location.search);
-const crawlDemoLive = hubParams.get('crawlLive') === 'demo';
+const crawlDemoParam = hubParams.get('crawlLive');
+const crawlDemoLive = crawlDemoParam === 'demo' || crawlDemoParam === 'world';
+const crawlDemoMode = crawlDemoParam === 'world' ? 'world' : 'night';
+let currentBeaconMode = 'night';
 
-function setCrawlLiveUI({ live, expires = 0 }) {
+function setCrawlLiveUI({ live, expires = 0, mode = 'night', collapseAt = 0 }) {
   if (!crawlLiveCard) return;
   const isLive = !!live;
+  const isWorld = isLive && mode === 'world';
+  currentBeaconMode = isWorld ? 'world' : 'night';
   crawlLiveCard.disabled = !isLive;
   crawlLiveCard.setAttribute('aria-disabled', String(!isLive));
   crawlLiveCard.classList.toggle('card-crawl-offline', !isLive);
   if (crawlLiveTag) {
     crawlLiveTag.classList.toggle('tag-live', isLive);
     crawlLiveTag.classList.toggle('tag-offline', !isLive);
-    const left = isLive && expires ? formatMinutesLeft(expires) : '';
-    crawlLiveTag.textContent = isLive ? (left ? `● LIVE · ${left}` : '● LIVE NOW') : 'Offline';
+    const targetTime = isWorld && collapseAt > Date.now() ? collapseAt : expires;
+    const left = isLive && targetTime ? formatMinutesLeft(targetTime) : '';
+    crawlLiveTag.textContent = isLive
+      ? (isWorld ? (left ? `● WORLD · ${left}` : '● WORLD LIVE') : (left ? `● LIVE · ${left}` : '● LIVE NOW'))
+      : 'Offline';
   }
-  if (crawlBannerKicker) crawlBannerKicker.textContent = isLive ? 'DUNGEON CRAWL · LIVE SESSION' : 'DUNGEON CRAWL · TABLETOP RPG';
-  if (crawlBannerSub) crawlBannerSub.textContent = isLive ? 'Enter 4-character room code to join' : 'Waiting for GM to open a session';
-  if (crawlLiveHeading) crawlLiveHeading.textContent = isLive ? 'Crawl Night — Game Open!' : 'Crawl Night';
+  const crawlBannerTitle = crawlLiveCard.querySelector('.crawl-banner-title');
+  if (crawlBannerTitle) crawlBannerTitle.textContent = isWorld ? 'CRAWL WORLD' : 'CRAWL NIGHT';
+  if (crawlBannerKicker) {
+    crawlBannerKicker.textContent = isWorld
+      ? 'DUNGEON CRAWL · PERSISTENT WORLD'
+      : (isLive ? 'DUNGEON CRAWL · LIVE SESSION' : 'DUNGEON CRAWL · TABLETOP RPG');
+  }
+  if (crawlBannerSub) {
+    crawlBannerSub.textContent = isWorld
+      ? 'Enter 4-character World Code to join'
+      : (isLive ? 'Enter 4-character room code to join' : 'Waiting for GM to open a session');
+  }
+  if (crawlLiveHeading) {
+    crawlLiveHeading.textContent = isWorld
+      ? 'Crawl World — Floor One Open!'
+      : (isLive ? 'Crawl Night — Game Open!' : 'Crawl Night');
+  }
   if (crawlLiveDesc) {
-    crawlLiveDesc.innerHTML = isLive
-      ? 'A dungeon crawl is live right now. Tap here, enter the 4-character code from the GM screen, and join as <strong>TV</strong> or <strong>Player</strong>.'
-      : 'No game session is open right now. When the Game Master starts a game night, this card lights up so you can enter the 4-character code and join as <strong>TV</strong> or <strong>Player</strong>.';
+    crawlLiveDesc.innerHTML = isWorld
+      ? 'The persistent 6-day Floor One dungeon is live! Tap here and enter the 4-character World Code to jump straight into your crawler (no TV screen needed).'
+      : isLive
+        ? 'A dungeon crawl is live right now. Tap here, enter the 4-character code from the GM screen, and join as <strong>TV</strong> or <strong>Player</strong>.'
+        : 'No game session is open right now. When the Game Master starts Crawl Night or Crawl World, this card lights up so you can enter the 4-character code and join.';
   }
 }
 
 async function pollCrawlLive() {
   if (crawlDemoLive) {
-    setCrawlLiveUI({ live: true, expires: Date.now() + 54 * 60000 });
+    setCrawlLiveUI(crawlDemoMode === 'world'
+      ? { live: true, mode: 'world', expires: Date.now() + 5 * 3600000, collapseAt: Date.now() + 5.9 * 86400000 }
+      : { live: true, mode: 'night', expires: Date.now() + 54 * 60000 });
     return;
   }
   // Only query Firebase on GitHub Pages or when ?cloud is explicitly set (keeps local smoke tests offline-clean)
@@ -239,9 +265,13 @@ if (crawlCodeForm) {
     if (crawlCodeSubmit) { crawlCodeSubmit.disabled = true; crawlCodeSubmit.textContent = 'Checking…'; }
     try {
       const res = crawlDemoLive
-        ? (code === 'K7MP' ? { ok: true, code, secret: 'demo-secret-token' } : { ok: false, error: `No open game found for code ${code}. (Demo code: K7MP)` })
+        ? (code === 'K7MP' ? { ok: true, code, secret: 'demo-secret-token', mode: crawlDemoMode } : { ok: false, error: `No open game found for code ${code}. (Demo code: K7MP)` })
         : await redeemRoomCode(code, FIREBASE.databaseURL);
       if (res.ok) {
+        if (res.mode === 'world' || (!res.mode && currentBeaconMode === 'world')) {
+          navigateSafely(joinUrlForRole('world', res.secret));
+          return;
+        }
         showRoleStep(res.code || code, res.secret);
       } else if (crawlCodeError) {
         crawlCodeError.textContent = res.error || 'That code didn’t match an open game.';
