@@ -106,6 +106,8 @@ local function isDone(item, t)
     local done, total = ns.hunter.progress(item)
     if total > 0 and done >= total then return true end
   end
+  -- A Hunter profession is done at 300.
+  if item.prof and ns.hunter and ns.hunter.prof.skill(item.prof) >= 300 then return true end
   if item.id == "mooncloth" then
     local mc = moonclothInfo(t)
     if mc then
@@ -263,16 +265,19 @@ local function makeRow(item)
   r.title:SetPoint("TOPLEFT", 24, -2)
   r.detail = fs(r, "GameFontHighlightSmall", COL_W - 26)
   r.detail:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -1)
-  if hasList(item) then
+  if hasList(item) or item.prof then
     r.ah = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
     r.ah:SetSize(60, 20)
     r.ah:SetPoint("TOPRIGHT", 0, 0)
     r.ah:SetText("AH list")
     r.ah:SetScript("OnClick", function()
-      if ns.shopping and r.item then ns.shopping.make(r.item) end
+      local it = r.item or item
+      if it.prof then ns.hunter.prof.shop(it)
+      elseif ns.shopping then ns.shopping.make(it) end
     end)
     r.ah:SetScript("OnEnter", function(self)
       local it = r.item or item
+      if it.prof then return ns.checklist.profAhTip(self, it) end
       local name = ns.shopping and ns.shopping.listName(it) or it.t
       local lines = { "Makes or refreshes the Auctionator shopping list \"" .. name .. "\": one search per item. A plain name search also finds a writ named after the item." }
       for _, n in ipairs(it.ah or {}) do lines[#lines + 1] = "  " .. n end
@@ -293,8 +298,9 @@ local function makeRow(item)
     end
     refresh()
   end)
-  if item.qs then
-    -- Click a Hunter hub for its quests: which to take, which to skip and why.
+  if item.qs or item.prof then
+    -- Click a Hunter hub for its quests (which to take, which to skip and why), or a profession
+    -- for its next crafts.
     r:SetScript("OnMouseUp", function() if ns.checklist.showQuests then ns.checklist.showQuests(r.item or item) end end)
   end
   r:SetScript("OnEnter", function(self)
@@ -320,6 +326,7 @@ local function makeRow(item)
     if it.h then lines[#lines + 1] = "|cff9d9dffA suggested habit, not a game daily.|r" end
     if it.ev or it.qs then lines[#lines + 1] = "|cff7ee35fTicks itself from the game.|r" end
     if it.qs then lines[#lines + 1] = "|cff9dd9ffClick for the quests to take and skip.|r" end
+    if it.prof then lines[#lines + 1] = "|cff9dd9ffClick for the next crafts and what to buy. Ticks itself at 300.|r" end
     tooltip(self, it.t, lines)
   end)
   r:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -351,6 +358,15 @@ local function buildQuestWin()
   questTitle:SetPoint("TOPLEFT", 12, -12)
   questBody = fs(questWin, "GameFontHighlightSmall", QW - 24)
   questBody:SetPoint("TOPLEFT", 12, -36)
+  -- Professions: the Auctionator list of the next crafts' materials.
+  questWin.ah = CreateFrame("Button", nil, questWin, "UIPanelButtonTemplate")
+  questWin.ah:SetSize(120, 22)
+  questWin.ah:SetPoint("BOTTOMRIGHT", -10, 10)
+  questWin.ah:SetText("AH list")
+  questWin.ah:SetScript("OnClick", function() if questWin.item and questWin.item.prof then ns.hunter.prof.shop(questWin.item) end end)
+  questWin.ah:SetScript("OnEnter", function(self) if questWin.item and questWin.item.prof then ns.checklist.profAhTip(self, questWin.item) end end)
+  questWin.ah:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  questWin.ah:Hide()
   questWin:Hide()
 end
 
@@ -383,15 +399,84 @@ local function questLines(item)
   return lines
 end
 
+-- A profession's skill, its step and the next ones with what each still needs (have/need, green
+-- once you have it all), then what the AH list button buys.
+local function profLines(item)
+  local P = ns.hunter.prof
+  local d = ns.PROFS and ns.PROFS[item.prof]
+  if not d then return { "No route for this profession." } end
+  local rank, cap, learned = P.skill(item.prof)
+  local lines = {}
+  if not learned then
+    lines[#lines + 1] = "|cffe6c34dNot learned yet.|r Learn " .. d.name .. " at its trainer (Thunder Bluff or Orgrimmar), then come back here."
+  else
+    lines[#lines + 1] = ("|cffffd100%s %d/%d|r"):format(d.name, rank, cap > 0 and cap or 300)
+    local capNote = P.capNote(rank, cap)
+    if capNote then lines[#lines + 1] = "|cffff9933" .. capNote .. "|r" end
+  end
+  if rank >= 300 then
+    lines[#lines + 1] = "|cff7ee35fDone: 300.|r"
+    return lines
+  end
+  local steps, shop = P.next(item.prof, rank)
+  for k, e in ipairs(steps) do
+    local s = e.step
+    lines[#lines + 1] = " "
+    local count = s.n > 0 and ((k == 1 and e.left < s.n) and (" x%d |cffaaaaaa(of %d)|r"):format(e.left, s.n) or (" x%d"):format(e.left)) or ""
+    lines[#lines + 1] = (k == 1 and OPEN_ICON or "      ") .. ("|cffaaaaaa%d-%d|r  |cffffffff%s|r%s  |cffaaaaaa%s|r"):format(s.from, s.to, s.t, count, s.src)
+    local parts = {}
+    for _, m in ipairs(e.mats) do
+      local got = m.have >= m.need
+      if m.vendor then
+        parts[#parts + 1] = ("|cffbbbbbb%s %d (vendor%s)|r"):format(m.t, m.need, m.have > 0 and (", have " .. m.have) or "")
+      else
+        parts[#parts + 1] = ("|cff%s%s %d|r |cffaaaaaa(have %d)|r"):format(got and "7ee35f" or "ffffff", m.t, m.need, m.have)
+      end
+    end
+    if #parts > 0 then lines[#lines + 1] = "      " .. table.concat(parts, "  ·  ") end
+    if s.note then lines[#lines + 1] = "      |cffaaaaaa" .. s.note .. "|r" end
+  end
+  lines[#lines + 1] = " "
+  if #shop == 0 then
+    lines[#lines + 1] = "|cff7ee35fNothing to buy at the Auction House for these: you have it all.|r"
+  else
+    local parts = {}
+    for _, e in ipairs(shop) do parts[#parts + 1] = ("%s %d"):format(e.t, e.buy) end
+    lines[#lines + 1] = "|cffffd100To buy:|r " .. table.concat(parts, ", ")
+  end
+  return lines
+end
+
+local function panelLines(item)
+  if item.prof then return profLines(item) end
+  return questLines(item)
+end
+
+local function drawPanel(item)
+  questTitle:SetText(item.prof and (item.t .. ": next crafts") or item.t)
+  questBody:SetText(table.concat(panelLines(item), "\n"))
+  questWin.ah:SetShown(item.prof ~= nil)
+  questWin:SetHeight(questBody:GetStringHeight() + (item.prof and 84 or 52))
+end
+
 local function showQuests(item)
-  if not win or not item or not item.qs then return end
+  if not win or not item or not (item.qs or item.prof) then return end
   if not questWin then buildQuestWin() end
   if questWin:IsShown() and questWin.item == item then questWin:Hide(); return end
   questWin.item = item
-  questTitle:SetText(item.t)
-  questBody:SetText(table.concat(questLines(item), "\n"))
-  questWin:SetHeight(questBody:GetStringHeight() + 52)
+  drawPanel(item)
   questWin:Show()
+end
+
+-- The tooltip of a profession's AH list button: what the list will buy.
+local function profAhTip(owner, item)
+  local list, shop = ns.hunter.prof.list(item)
+  local lines = {}
+  if not list then return end
+  lines[1] = ("Makes or refreshes the Auctionator shopping list \"%s\": the next crafts' materials you don't have yet, by exact name and count. Thread, dye and salt come from vendors, so they're left off."):format(list.ahn)
+  for _, e in ipairs(shop) do lines[#lines + 1] = ("  %s: buy %d (need %d, have %d)"):format(e.t, e.buy, e.need, e.have) end
+  if #shop == 0 then lines[#lines + 1] = "|cff7ee35fNothing to buy: you have it all.|r" end
+  tooltip(owner, "Auctionator", lines)
 end
 
 local function build()
@@ -656,6 +741,9 @@ local function rowText(r, item, done, t)
   if item.qs and ns.hunter then
     local d, tot = ns.hunter.progress(item)
     progress = (" |cff%s(%d/%d)|r"):format(d >= tot and "7ee35f" or "e6c34d", d, tot)
+  elseif item.prof and ns.hunter then
+    local rank, _, learned = ns.hunter.prof.skill(item.prof)
+    progress = learned and (" |cff%s(%d/300)|r"):format(rank >= 300 and "7ee35f" or "e6c34d", rank) or " |cffaaaaaa(not learned)|r"
   end
   r.title:SetText(item.t .. progress .. tags)
   r.title:SetTextColor(unpack(done and COLORS.done or COLORS.todo))
@@ -674,6 +762,26 @@ local function rowText(r, item, done, t)
     local _, _, nextQ = ns.hunter.progress(item)
     r.detail:SetText(nextQ and ("Next: |cffffffff%s|r%s"):format(nextQ.t, nextQ.n and (" |cffaaaaaa(" .. nextQ.n .. ")|r") or "")
       or "|cff7ee35fAll the quests to take here are done.|r")
+    r.detail:Show()
+  elseif item.prof and ns.hunter then
+    local P = ns.hunter.prof
+    local rank, cap, learned = P.skill(item.prof)
+    local steps = ns.PROFS[item.prof].steps
+    local at = P.stepAt(item.prof, rank)
+    local s, after = steps[at], steps[at + 1]
+    local capNote = learned and P.capNote(rank, cap)
+    local text
+    if rank >= 300 then
+      text = "|cff7ee35fDone: 300.|r"
+    elseif capNote then
+      text = "|cffff9933" .. capNote .. "|r"
+    elseif s then
+      local left = P.craftsLeft(s, rank)
+      text = ("Now: |cffffffff%s%s|r |cffaaaaaa(%d-%d)|r"):format(s.t, left > 0 and (" x" .. left) or "", s.from, s.to)
+        .. (after and (" · then " .. after.t) or "")
+      if not learned then text = "Learn it at the trainer. First: " .. s.t end
+    end
+    r.detail:SetText(text or "")
     r.detail:Show()
   else
     local info = liveDetail(item, done, t)
@@ -864,15 +972,21 @@ function refresh()
   content:SetHeight(math.max(1, colY[1], colY[2]))
   if hunter then
     local lvl = UnitLevel and UnitLevel("player") or nil
-    summary:SetText(("%s  |  Level %s  ·  Hubs done %s  ·  Click a hub for its quests"):format(
-      (UnitName and UnitName("player")) or "?", tostring(lvl or "?"), counts.once or "-"))
+    local skills = ""
+    for _, it in ipairs(ns.HUNTER.ITEMS or {}) do
+      if it.prof then
+        local rank, _, learned = ns.hunter.prof.skill(it.prof)
+        if learned then skills = skills .. ("  ·  %s %d"):format(ns.PROFS[it.prof].name, rank) end
+      end
+    end
+    summary:SetText(("%s  |  Level %s  ·  Done %s%s  ·  Click a row for its list"):format(
+      (UnitName and UnitName("player")) or "?", tostring(lvl or "?"), counts.once or "-", skills))
   else
     summary:SetText(("%s  |  Today %s  ·  Week %s  ·  One-time %s"):format(
       (UnitName and UnitName("player")) or "?", counts.daily or "-", counts.weekly or "-", counts.once or "-"))
   end
   if questWin and questWin:IsShown() and questWin.item then
-    questBody:SetText(table.concat(questLines(questWin.item), "\n"))
-    questWin:SetHeight(questBody:GetStringHeight() + 52)
+    drawPanel(questWin.item)
   end
 end
 
@@ -1314,8 +1428,8 @@ local function reloadItems()
 end
 
 ns.checklist = { toggle = toggle, refresh = refresh, reload = reloadItems, isDone = isDone, recFor = recFor,
-  toggleProfitChart = toggleProfitChart, showQuests = showQuests,
+  toggleProfitChart = toggleProfitChart, showQuests = showQuests, profAhTip = profAhTip, profLines = profLines,
   allItems = function() loadItems(); return items end,
   -- for tools/addon-sim.lua
-  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, summary = summary, hunter = hunter } end,
+  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter } end,
   chartUi = function() return { win = chartWin, summary = chartSummary, totals = chartTotals, cols = chartCols, empty = chartEmpty } end }

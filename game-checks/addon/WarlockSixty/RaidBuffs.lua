@@ -11,8 +11,9 @@
 --   9. Raid group buffs (X/Y)      (green/yellow/red summary; hover for missing list, click to post to /p & /ra)
 --
 -- On a Hunter the bar shows Hunter boxes instead (HUNTER_SLOTS below), which follow what the
--- character knows as it levels: Aspect (Hawk, or Monkey before 10), Pet (call, revive, feed or
--- mend), Ammo (count, click to equip the best), Agility (elixir or scroll) and Food (the bag food
+-- character knows as it levels: Aspect (Hawk, or Monkey before 10), Pet (call, revive or
+-- mend), Pet happiness (its happiness face, and a click feeds it the best food it eats), Ammo
+-- (count, click to equip the best), Agility (elixir or scroll) and Food (the bag food
 -- with the most Agility, else Attack Power, else Stamina, read from its tooltip).
 --
 -- Clickable boxes use Blizzard's SecureActionButtonTemplate so clicking never taints the UI.
@@ -127,6 +128,12 @@ local HUNTER_SLOTS = {
     icon = "Interface\\Icons\\Ability_Hunter_BeastCall",
   },
   {
+    id = "feed", label = "Pet happiness (Feed Pet)", kind = "feed",
+    learn = "Feed Pet, with your first pet from the hunter pet quests at level 10",
+    fixedIcon = true,
+    icon = "Interface\\Icons\\Ability_Hunter_BeastTraining",
+  },
+  {
     id = "ammo", label = "Ammo", kind = "ammo",
     lowAmmo = 200,
     icon = "Interface\\Icons\\INV_Ammo_Arrow_01",
@@ -154,6 +161,22 @@ local PET_SPELLS = {
   call = { 883 }, revive = { 982 }, feed = { 6991 },
   mend = { 136, 3111, 3661, 3662, 13542, 13543, 13544 },
 }
+
+-- Foods a pet eats, by diet (what GetPetFoodTypes says it eats): vendor food and raw meat and
+-- fish from leveling. The Feed Pet box feeds the highest-level one in the bags the pet still eats
+-- (a pet refuses food 30 or more levels below it) and keeps Well Fed food for the Hunter.
+local PET_FOOD = {}
+for diet, ids in pairs({
+  meat = { 117, 2287, 3770, 3771, 4599, 8952, 769, 2672, 2673, 2674, 2677, 729, 731, 1015, 3173, 3712, 3730, 3731,
+    4739, 5469, 12037, 12184, 12203, 12204, 12205, 12208, 5467, 2924, 1081, 5465, 3404 },
+  fish = { 787, 4592, 4593, 4594, 8957, 21552, 6290, 6291, 6303, 6289, 6308, 6317, 8365, 13754, 13758, 13760 },
+  bread = { 4540, 4541, 4542, 4544, 4601, 8950 },
+  cheese = { 2070, 414, 422, 1707, 3927, 8932 },
+  fruit = { 4536, 4537, 4538, 4539, 4602, 8953 },
+  fungus = { 4604, 4605, 4606, 4607, 4608, 8948 },
+}) do
+  for _, id in ipairs(ids) do PET_FOOD[id] = diet end
+end
 
 local SOULSTONE_SPELLS = {
   [20765] = true, [20764] = true, [20763] = true, [20762] = true, [20707] = true,
@@ -829,6 +852,72 @@ local function bestFood()
   return best
 end
 
+-- The pet's diet (lowercase, e.g. { meat = true, fish = true }), or nil when the game doesn't say.
+local function petDiet()
+  if not GetPetFoodTypes then return nil end
+  local got = { pcall(GetPetFoodTypes) }
+  if not got[1] then return nil end
+  local diet
+  for i = 2, #got do
+    local t = safeStr(got[i])
+    if t then diet = diet or {}; diet[t:lower()] = true end
+  end
+  return diet
+end
+
+-- What the Feed Pet box feeds: the highest-level food in the bags the pet eats and will still eat
+-- at its level, by bag and slot (the canonical "/cast Feed Pet" then "/use bag slot" macro), and
+-- how many edible ones there are. Well Fed food is kept for the Hunter.
+local function petFood(petLevel)
+  local diet = petDiet()
+  local key = tostring(petLevel)
+  if diet then
+    local d = {}
+    for k in pairs(diet) do d[#d + 1] = k end
+    table.sort(d)
+    key = key .. ":" .. table.concat(d, ",")
+  end
+  local cached = bagCache.petFood -- until the bags change, or a pet of another level or diet
+  if cached and cached.key == key then return cached end
+  local best = { key = key, count = 0, ilvl = -1, diet = diet }
+  local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+  local getId = (C_Container and C_Container.GetContainerItemID) or GetContainerItemID
+  local getInfo = C_Container and C_Container.GetContainerItemInfo
+  if best.diet and numSlots and getId then
+    for bag = 0, 4 do
+      local okN, n = pcall(numSlots, bag)
+      for slot = 1, (okN and safeNum(n) or 0) do
+        local okId, id = pcall(getId, bag, slot)
+        id = okId and safeNum(id) or 0
+        local diet = PET_FOOD[id]
+        if diet and best.diet[diet] then
+          local ilvl, _, name = itemLevelAndReq(id)
+          local stats = readFoodStats(id)
+          if not stats or not name then best.incomplete = true end
+          if stats and not next(stats) and (not petLevel or ilvl > petLevel - 30) then
+            local count = 1
+            if getInfo then
+              local okI, info = pcall(getInfo, bag, slot)
+              if okI and type(info) == "table" and safeNum(info.stackCount) > 0 then count = safeNum(info.stackCount) end
+            end
+            best.count = best.count + count
+            if ilvl > best.ilvl then
+              best.ilvl, best.id, best.bag, best.slot, best.name = ilvl, id, bag, slot, name or ("item " .. id)
+            end
+          end
+        end
+      end
+    end
+  end
+  if not best.incomplete then bagCache.petFood = best end
+  return best
+end
+
+-- The pet's happiness faces, from the game's own pet frame.
+local HAPPY_FACE = "Interface\\PetPaperDollFrame\\UI-PetHappiness"
+local HAPPY_COORDS = { { 0.375, 0.5625, 0, 0.359375 }, { 0.1875, 0.375, 0, 0.359375 }, { 0, 0.1875, 0, 0.359375 } }
+local HAPPY_WORD = { "Unhappy", "Content", "Happy" }
+
 -- Pet state for the Pet box. A pet that died stays dead through a relog, when the game no longer
 -- shows it at all: remember that on the character so the click revives instead of calling.
 local function petState()
@@ -893,6 +982,7 @@ local function updateTimers(now)
       local low = not st.active or (not slot.noLowGlow and st.exp and st.exp > 0 and rem <= LOW_SECS)
       -- Nothing to do about a box you can't use yet, or Well Fed with no stat food in the bags.
       if st.unknown or (slot.kind == "food" and (st.count or 0) == 0) then low = false end
+      if slot.kind == "feed" and (st.noPet or not st.happy) then low = false end
       local shouldGlow = low and (not slot.raidOnlyGlow or raid)
       st.rem = rem
       st.low = low
@@ -1004,15 +1094,40 @@ local function refresh()
         st.pet = p
         if p.dead then
           st.macro = "/cast Revive Pet"
-        elseif p.exists and p.happy and p.happy < 3 and knownSpell(PET_SPELLS.feed) then
-          st.macro = "/cast Feed Pet" -- then click a food your pet eats
         else
           -- Still right if the pet dies or is dismissed in combat, when the click can't change.
           st.macro = "/cast [@pet,dead] Revive Pet; [nopet] Call Pet"
             .. (knownSpell(PET_SPELLS.mend) and "; Mend Pet" or "")
         end
-        st.active = p.exists and not p.dead and (p.happy == nil or p.happy >= 3)
+        st.active = p.exists and not p.dead
         st.matched = p.name
+      end
+    elseif slot.kind == "feed" then
+      st.icon = slot.icon
+      st.happy, st.noPet = nil, nil
+      if not knownSpell(PET_SPELLS.feed) then
+        st.unknown = true
+      else
+        local p = petState()
+        st.pet = p
+        local out = p.exists and not p.dead
+        local lvl = out and UnitLevel and safeNum(UnitLevel("pet")) or 0
+        local f = petFood(lvl > 0 and lvl or nil)
+        st.food = f
+        st.count, st.bestName = f.count, f.name
+        -- With no food it knows to give, the click starts Feed Pet: then click a food.
+        st.macro = f.bag and ("/cast Feed Pet\n/use %d %d"):format(f.bag, f.slot) or "/cast Feed Pet"
+        st.noPet = not out
+        st.happy = out and p.happy or nil
+        st.active = st.happy == 3
+        st.matched = p.name
+        -- A nudge in chat when the pet gets less happy (not on every refresh).
+        local was = st.lastHappy
+        st.lastHappy = st.happy
+        if was and st.happy and st.happy < was and ns.say then
+          ns.say(("%s is %s: click the Pet happiness box to feed it%s."):format(p.name or "Your pet",
+            HAPPY_WORD[st.happy]:lower(), f.name and (" (" .. f.name .. ")") or ""))
+        end
       end
     elseif slot.kind == "ammo" then
       local a = ammoInfo()
@@ -1123,6 +1238,16 @@ local function refresh()
     local b = buttons[i]
     if b then
       b.icon:SetTexture(st.icon or slot.icon)
+      if b.face then
+        local c = st.happy and HAPPY_COORDS[st.happy]
+        if c then
+          b.face:SetTexture(HAPPY_FACE)
+          b.face:SetTexCoord(c[1], c[2], c[3], c[4])
+          b.face:Show()
+        else
+          b.face:Hide()
+        end
+      end
       if st.count ~= nil then
         b.count:SetText(tostring(st.count))
         if st.count == 0 then b.count:SetTextColor(1, 0.35, 0.35) else b.count:SetTextColor(1, 1, 1) end
@@ -1202,10 +1327,14 @@ local function refresh()
   if SLOTS == HUNTER_SLOTS then
     -- What the Hunter boxes found, for the page's Diagnostics (written only when it changes).
     local a, f, p = state.ammo or {}, (state.food and state.food.food) or {}, (state.pet and state.pet.pet) or {}
-    local seen = ("ammo %s; food %s; pet %s"):format(
+    local pf = (state.feed and state.feed.food) or {}
+    local seen = ("ammo %s; food %s; pet %s; pet food %s"):format(
       a.unknown and "not used by this weapon" or ("%d (%s)"):format(a.count or 0, tostring(a.bestName or "none")),
       f.id and ("%s +%d %s"):format(f.name, f.amount, f.stat) or "no Well Fed food",
-      state.pet and state.pet.unknown and "not learned" or (p.dead and "dead") or (p.exists and ("out, happiness " .. tostring(p.happy or "?"))) or "none out")
+      state.pet and state.pet.unknown and "not learned" or (p.dead and "dead") or (p.exists and ("out, happiness " .. tostring(p.happy or "?"))) or "none out",
+      state.feed and state.feed.unknown and "not learned"
+        or (pf.diet == nil and "diet unknown")
+        or (pf.id and ("%s x%d"):format(tostring(pf.name), pf.count or 0)) or "none it eats")
     local diag = WarlockSixtyDB and WarlockSixtyDB.diag
     if diag and diag.hunterBar ~= seen then diag.hunterBar = seen end
   end
@@ -1279,6 +1408,29 @@ local function showSlotTooltip(self, slot)
         GameTooltip:AddLine(HAPPY[p.happy] or "", good and 0.35 or 1, good and 1 or 0.82, good and 0.45 or 0.2)
       end
     end
+  elseif slot.kind == "feed" then
+    local p, f = st.pet or {}, st.food or {}
+    if p.dead then
+      GameTooltip:AddLine("Your pet is dead: revive it first (Pet box).", 1, 0.35, 0.35)
+    elseif not p.exists then
+      GameTooltip:AddLine("No pet out.", 1, 0.35, 0.35)
+    elseif p.happy then
+      local good = p.happy >= 3
+      GameTooltip:AddLine(tostring(p.name or "Pet") .. ": " .. (HAPPY[p.happy] or ""), good and 0.35 or 1, good and 1 or 0.82, good and 0.45 or 0.2, true)
+    else
+      GameTooltip:AddLine("The game doesn't say how happy your pet is.", 0.75, 0.75, 0.75, true)
+    end
+    if f.diet then
+      local eats = {}
+      for d in pairs(f.diet) do eats[#eats + 1] = d:sub(1, 1):upper() .. d:sub(2) end
+      table.sort(eats)
+      GameTooltip:AddLine("Eats: " .. table.concat(eats, ", "), 1, 1, 1)
+    end
+    if f.id then
+      GameTooltip:AddLine(("Feeds %s · %d it eats in your bags"):format(f.name, f.count or 0), 1, 1, 1, true)
+    elseif p.exists and not p.dead then
+      GameTooltip:AddLine("No food in your bags that it eats (Well Fed food is kept for you).", 1, 0.45, 0.45, true)
+    end
   elseif slot.kind == "ammo" then
     local good = st.active
     GameTooltip:AddLine(("%d in bags%s"):format(st.count or 0, st.bestName and (" · best: " .. st.bestName) or ""),
@@ -1306,7 +1458,7 @@ local function showSlotTooltip(self, slot)
     else
       GameTooltip:AddLine("No Well Fed food in bags. It picks the most Agility, then Attack Power, then Stamina.", 1, 0.45, 0.45, true)
     end
-  elseif st.count ~= nil and slot.kind ~= "ammo" then
+  elseif st.count ~= nil and slot.kind ~= "ammo" and slot.kind ~= "feed" then
     local what = slot.countCharges and "Charges in bags" or "In bags"
     if st.count > 0 then
       GameTooltip:AddLine(("%s: %d (%s)"):format(what, st.count, st.bestName or slot.label), 1, 1, 1)
@@ -1317,8 +1469,9 @@ local function showSlotTooltip(self, slot)
   if st.macro and st.macro ~= "" then
     local action = slot.kind == "spell" and ("Click to cast " .. tostring(st.spell or slot.spell))
       or (slot.kind == "pet" and ((st.macro == "/cast Revive Pet" and "Click to revive your pet")
-        or (st.macro == "/cast Feed Pet" and "Click for Feed Pet, then click a food your pet eats")
         or "Click to call your pet (or revive it, or Mend Pet when it's out)"))
+      or (slot.kind == "feed" and ((st.food and st.food.id) and ("Click to feed it " .. tostring(st.food.name))
+        or "Click for Feed Pet, then click a food your pet eats"))
       or (slot.kind == "ammo" and ("Click to equip " .. tostring(st.bestName or "your best ammo")))
       or (slot.kind == "food" and ("Click to eat " .. tostring(st.bestName)))
       or (slot.kind == "spellstone" and (st.bestName and ("Click to apply " .. st.bestName) or "Click to create Spellstone"))
@@ -1471,6 +1624,14 @@ local function build()
     b.count = b:CreateFontString(nil, "OVERLAY")
     b.count:SetFont("Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
     b.count:SetPoint("BOTTOMRIGHT", -1, 1)
+
+    if slot.kind == "feed" then
+      -- The pet's happiness face, as on the game's pet frame.
+      b.face = b:CreateTexture(nil, "OVERLAY")
+      b.face:SetSize(18, 18)
+      b.face:SetPoint("TOPLEFT", -2, 2)
+      b.face:Hide()
+    end
 
     b:SetScript("OnEnter", function(self) showSlotTooltip(self, slot) end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)

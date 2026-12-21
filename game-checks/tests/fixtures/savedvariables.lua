@@ -99,14 +99,14 @@ WarlockSixtyDB = {
 			},
 			["profs"] = {
 				[1] = {
-					["max"] = 300,
-					["name"] = "Engineering",
-					["rank"] = 300,
+					["max"] = 150,
+					["name"] = "Leatherworking",
+					["rank"] = 87,
 				},
 				[2] = {
 					["max"] = 300,
-					["name"] = "Tailoring",
-					["rank"] = 265,
+					["name"] = "Enchanting",
+					["rank"] = 300,
 				},
 			},
 			["qdone"] = {
@@ -485,7 +485,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.10.0",
+		["addon"] = "1.11.0",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -499,7 +499,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.10.0",
+		["errsFor"] = "1.11.0",
 		["features"] = "checklist on, revive on (2 picks)",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",

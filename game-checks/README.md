@@ -77,8 +77,10 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
    It needs no sudo, and it is safe to run again.
    After that, updates need no passcode or folder. They install themselves within a few hours, or
    right away with the panel's **Update the Deck now** button (the Deck must be on and online; WoW
-   needn't be running). The panel shows the Deck's answer, for example "Installed addon 1.3.0 (6
-   files)". From Konsole instead:
+   needn't be running). The Deck says "Got it" within a second or two, so the button reads
+   **Updating the Deck…**, then the panel shows its answer, for example "Installed addon 1.3.0 (6
+   files)". Right after the Deck wakes from sleep, give it a few seconds to get back online. From
+   Konsole instead:
 
    ```bash
    ~/.config/warlocksixty/sync.sh update; ~/.config/warlocksixty/sync.sh status
@@ -123,7 +125,11 @@ Nothing polls. The addon and the sync script only do work when something happens
   most 3 minutes, whether WoW has closed, to write the page's ticks.
 - **"Update the Deck now"** is one idle connection to the family database. The listener sleeps,
   using no CPU, until the button is pressed. Firebase sends a few bytes of keep-alive every 30
-  seconds. If the connection drops, it reconnects 2 minutes later.
+  seconds. If the connection drops it reconnects within a second or two, backing off to every 30
+  seconds while the Deck is offline. When the Deck wakes from sleep, the listener notices within
+  2 seconds (the boot clock jumps ahead of the monotonic clock) and drops the dead connection
+  instead of waiting out its 75-second read timeout. A press made while it was disconnected is acted
+  on as soon as it reconnects.
 
 ## Two version numbers
 
@@ -216,11 +222,33 @@ the Warlock.
     guides list quests without ranking them.
   - **Ticks stay on the Hunter** (`chars[...].checks` and `.qdone`). They never reach the Warlock's
     checklist or the page.
+- **Leatherworking and Enchanting 1-300** (`src/professions.js`, generated into `Data.lua`): the
+  routes are Wowhead's Forever guides ("Tried & Tested in Forever", read December 2026), with their
+  craft counts, material totals and IDs.
+  - **Row:** your skill (`Leatherworking (87/300)`, from the skill list read at login and on every
+    skill-up), the craft for it with the crafts left (`Fine Leather Belt x18 (85-100)`), and the
+    next one. At a skill cap below 300 it says which trainer rank to learn next and its level
+    (Journeyman 10, Expert 20, Artisan 35). It ticks itself at 300.
+  - **Click it** for the next five steps (the one for your skill and four ahead): each with what it
+    still needs, what you have in your bags and bank, and where the recipe comes from. Then "To
+    buy": the Auction House materials for all five, less what you have. Vendor items (thread, dye,
+    salt, wood, vials, copper rods, Motes of Magic) are left off.
+  - **AH list** (on the row or the list) makes the Auctionator list `JB: Leatherworking next 5`:
+    exact names with the count to buy, through Auctionator's `ConvertToSearchString` (plain names
+    with an older Auctionator). Press it again after crafting or buying to remake it.
+  - Item counts are read only when the list is drawn, never on a timer.
 - **The buffs bar shows Hunter boxes**, following what you know as you level:
   - **Aspect:** casts Aspect of the Hawk, or Monkey before 10. It glows while no combat aspect is
     on, including Cheetah after travel.
-  - **Pet:** calls the pet, revives it (also after a relog), starts Feed Pet when it's not Happy,
-    and casts Mend Pet once learned. The tooltip shows happiness and health.
+  - **Pet:** calls the pet, revives it (also after a relog), and casts Mend Pet once learned. The
+    tooltip shows happiness and health.
+  - **Pet happiness:** the pet's happiness face (Happy, Content or Unhappy, as on the game's pet
+    frame) sits on the box, and the box glows whenever the pet is out and less than Happy. Chat
+    says so once when it drops. The click casts Feed Pet on the best food in your bags it eats:
+    its diet (`GetPetFoodTypes`) against a list of vendor and raw leveling foods, highest level
+    first, skipping food 30+ levels below the pet. Well Fed food is kept for you. With nothing it
+    knows to give, the click starts Feed Pet so you can pick a food. The count is how many foods it
+    eats are in your bags.
   - **Ammo:** counts arrows (bow, crossbow) or bullets (gun) you can use, glows under 200, and
     the click equips the best (highest item level).
   - **Agility:** the best Agility elixir or scroll in your bags. It glows only in a raid.
@@ -408,6 +436,7 @@ Other places to look:
 | --- | --- |
 | `index.html`, `style.css`, `src/app.js` | The page |
 | `src/items.js` | The checklist itself: items, notes, writ routes, which game events tick each one |
+| `src/professions.js` | Leatherworking and Enchanting 1-300 routes (Wowhead's Forever guides) and the next-steps / shopping math the addon mirrors |
 | `src/hunter.js` | The Hunter alt's 10-20 leveling route (in game only): hubs, quests to take and skip |
 | `src/model.js` | Reset times, game vs manual ticks, newest tick wins, SavedVariables (Lua) parser, diagnostics |
 | `src/sync.js` | Passcode → key, Firebase REST + live stream, "Update the Deck now", demo store |

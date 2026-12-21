@@ -7,11 +7,12 @@
 #     this script) published on the Birch hub
 #   - when "Update the Deck now" is pressed on the checklist page: the same update, right away.
 #     A listener holds one idle connection to the family database for this; it uses no CPU while
-#     it waits, and Firebase only sends a tiny keep-alive every 30 seconds.
+#     it waits, and Firebase only sends a tiny keep-alive every 30 seconds. It reconnects by
+#     itself within seconds after a dropped connection or the Deck waking from sleep.
 # Manual use:  ~/.config/warlocksixty/sync.sh [upload|update|status|board]
 # Log: ~/.config/warlocksixty/sync.log
 set -u
-SYNC_VERSION="6"
+SYNC_VERSION="7"
 CONF="$HOME/.config/warlocksixty"
 SITE="$(cat "$CONF/site" 2>/dev/null || echo https://birch-family.github.io/birch-family-project/game-checks)"
 DB="$(cat "$CONF/db" 2>/dev/null)"
@@ -307,9 +308,12 @@ report_installed_if_changed() {
 }
 
 remote_update() {
-  local before after msg
+  local before after msg inst
   before="$(sha256sum "$CONF/sync.sh" 2>/dev/null)"
   log "update: asked for from the checklist page"
+  # Answer straight away, so the page can show the Deck heard the button.
+  inst="$(installed_addon)"
+  report "Got it: checking the Birch hub for updates.${inst:+ Deck addon $inst is installed.}" || true
   update force
   board_soon
   ensure_units
@@ -324,28 +328,78 @@ remote_update() {
 }
 
 # Hold one idle streaming connection to the checklist's "update now" request (Firebase sends
-# keep-alives every 30 seconds) and run remote-update when it changes. Exits on any network
-# trouble; systemd starts it again 2 minutes later.
+# keep-alives every 30 seconds) and run remote-update when it changes. When the connection drops
+# it reconnects by itself within a second or two (backing off to every 30 seconds while the Deck
+# is offline), and when the Deck wakes from sleep it drops the dead connection within a few
+# seconds instead of waiting it out. A press made while it was disconnected is acted on as soon
+# as it reconnects. It exits only if the database refuses it; systemd then starts it again.
 listen() {
   [ -n "$KEY" ] && [ -n "$DB" ] || { log "listen: not set up"; sleep 600; return 1; }
   # Populate Board.lua right away on listener start (e.g. immediately after upgrading from sync v5).
   [ -n "$GAME" ] && [ -d "$GAME/Interface/AddOns/WarlockSixty" ] && board >/dev/null 2>&1 || true
   python3 - "$ROOT/cmd.json" "$CONF/cmd-seen" "$CONF/sync.sh" <<'PY'
-import json, subprocess, sys, urllib.request
+import http.client, json, socket, subprocess, sys, threading, time
+from urllib.parse import urljoin, urlsplit
 url, seen_file, script = sys.argv[1:4]
 try:
     seen = float(open(seen_file).read().strip())
 except Exception:
     seen = None  # first start: note what's there, don't act on an old request
-req = urllib.request.Request(url, headers={"Accept": "text/event-stream"})
-with urllib.request.urlopen(req, timeout=90) as resp:
+
+class Refused(Exception):
+    pass
+
+def asleep():
+    # Seconds the Deck has spent suspended since boot: the boot clock counts sleep, the
+    # monotonic clock (which socket timeouts use) doesn't.
+    try:
+        return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
+    except Exception:
+        return 0.0
+
+def connect(target):
+    for _ in range(5):
+        u = urlsplit(target)
+        cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+        conn = cls(u.hostname, u.port, timeout=75)
+        conn.request("GET", (u.path or "/") + ("?" + u.query if u.query else ""),
+                     headers={"Accept": "text/event-stream"})
+        sock = conn.sock
+        resp = conn.getresponse()
+        location = resp.getheader("Location")
+        if resp.status in (301, 302, 303, 307, 308) and location:
+            conn.close()
+            target = urljoin(target, location)
+            continue
+        if resp.status in (401, 403):
+            raise Refused()
+        if resp.status != 200:
+            conn.close()
+            raise OSError("HTTP %d" % resp.status)
+        return sock, resp
+    raise OSError("too many redirects")
+
+def wake_watch(sock, done):
+    slept = asleep()
+    while not done.wait(2):
+        if asleep() - slept > 3:  # the Deck slept: this connection is dead, drop it now
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except Exception:
+                pass
+            return
+
+def stream(resp):
+    global seen
+    heard = False
     event = None
     for raw in resp:
         line = raw.decode("utf-8", "replace").strip()
         if line.startswith("event:"):
             event = line[6:].strip()
             if event in ("cancel", "auth_revoked"):
-                sys.exit(1)
+                raise Refused()
+            heard = True
             continue
         if not line.startswith("data:") or event not in ("put", "patch"):
             continue
@@ -359,10 +413,31 @@ with urllib.request.urlopen(req, timeout=90) as resp:
             continue
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             continue
-        if seen is not None and value > seen:
+        fresh = seen is not None and value > seen
+        if seen is None or value > seen:
+            seen = value
+            # Noted before acting, so a restart in the middle of the update doesn't repeat it.
+            open(seen_file, "w").write(str(value))
+        if fresh:
             subprocess.run(["bash", script, "remote-update"])
-        seen = value
-        open(seen_file, "w").write(str(value))
+    return heard
+
+delay = 1
+while True:
+    done = threading.Event()
+    heard = False
+    try:
+        sock, resp = connect(url)
+        threading.Thread(target=wake_watch, args=(sock, done), daemon=True).start()
+        heard = stream(resp)
+    except Refused:
+        sys.exit(1)
+    except Exception:
+        pass
+    finally:
+        done.set()
+    delay = 1 if heard else min(delay * 2, 30)
+    time.sleep(delay)
 PY
 }
 

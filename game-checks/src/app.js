@@ -7,7 +7,7 @@ import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { navigateSafely, registerPageCleanup } from '../../shared/page-nav.js';
 import { createPullTracker } from '../../shared/pull-refresh-core.js';
 import { SECS, GROUPS, ITEMS, DEFAULT_DONE } from './items.js';
-import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, deckVersionState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut } from './model.js';
+import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, deckVersionState, deckRequestState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut } from './model.js';
 import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, cleanCustom, parseAhList, SECTIONS } from './sync.js';
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
@@ -438,10 +438,11 @@ function renderGame(now) {
 let deckErr = '';
 function renderDeck(now = Date.now()) {
   const dv = deckVersionState({ latest, game, deckAnswer });
-  const answered = deckAnswer && deckAsk && deckAnswer.at >= deckAsk;
-  const waiting = deckAsk && !answered && now - deckAsk < 90000;
+  const state = deckRequestState({ ask: deckAsk, deckAnswer, now });
+  const answered = state === 'done';
+  const waiting = state === 'asking' || state === 'working';
   const recentAsk = deckAsk && (now - deckAsk < 5 * 60 * 1000);
-  const label = waiting ? 'Asking the Deck…' : 'Update the Deck now';
+  const label = state === 'working' ? 'Updating the Deck…' : state === 'asking' ? 'Asking the Deck…' : 'Update the Deck now';
   for (const b of [$('updateNow'), $('updateNowTop')]) {
     if (!b) continue;
     b.disabled = !!waiting;
@@ -449,7 +450,9 @@ function renderDeck(now = Date.now()) {
   }
   let msg = deckErr;
   if (!msg && answered) msg = `The Deck answered ${when(deckAnswer.at)}: ${deckAnswer.msg}`;
-  else if (!msg && waiting) msg = `Asked ${when(deckAsk)}. Waiting for the Deck…`;
+  else if (!msg && state === 'working') msg = `The Deck heard it ${when(deckAnswer.at)} and is updating…`;
+  else if (!msg && state === 'asking') msg = `Asked ${when(deckAsk)}. Waiting for the Deck…`;
+  else if (!msg && state === 'stalled') msg = `The Deck heard it ${when(deckAnswer.at)} but hasn't said how the update went. Try again in a minute.`;
   else if (!msg && deckAsk) {
     const old = upload && Number(upload.dv) < 2;
     msg = `Asked ${when(deckAsk)}; no answer yet. The Deck picks it up as soon as it's on and online.${old ? ' Its sync script is older than this button: it updates itself within a few hours, or run the Konsole command below once.' : ''}`;
@@ -495,8 +498,9 @@ async function requestDeckUpdate() {
       : "Couldn't reach the family database. Check your connection and try again.";
     renderDeck();
   }
-  // Show "no answer yet" once the wait is over, even if nothing else changes.
+  // Show "no answer yet" (or "hasn't said how it went") once a wait is over, even if nothing else changes.
   setTimeout(() => renderDeck(), 91000);
+  setTimeout(() => renderDeck(), 121000);
 }
 
 $('updateNow').addEventListener('click', requestDeckUpdate);
