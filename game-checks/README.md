@@ -297,28 +297,6 @@ the Warlock.
   re-checked four times a second, so bags you open then fade too. This works on Blizzard's own bags
   (separate or combined); a bag addon's own frames aren't touched. Diagnostics shows the last
   check ("Disenchant bag fade: 30 bag slots looked at, 22 faded (Enchanting 75)").
-- **Disenchant key** (any character that knows Disenchant). WoW doesn't let an addon move the
-  gamepad cursor, so a key does the picking: one press casts Disenchant straight onto the item in
-  your bags worth least that you can disenchant (what the fade leaves bright). No cursor moving.
-  - Click **Set disenchant key** at the top right of the checklist (left of the marker key on
-    the Hunter), then press a key you don't use. It's bound to the secure button `JBDisenchant`
-    and saved; it's also in WoW's Key Bindings under JB Warlock Sixty. On the Steam Deck, have a
-    button send that key in Steam Input, or press a controller button itself (a back paddle is
-    `PADPADDLE1`–`4` in WoW's gamepad mode).
-  - **Or a macro:** a macro with the line `/click JBDE` does the same as the key, so it can go
-    on an action bar (or a Deck button that presses that bar slot). `JBDE` is a second secure
-    button that takes a `/click` whether it comes as a key press or release. Typing `/jbde`
-    says how to make it: an addon's own slash command can't cast a spell, but `/click` can.
-  - Worth is Auctionator's price when it has one (by the item's link, so "of the Monkey" counts),
-    else the vendor price; items with neither go last. An item being moved or traded is skipped.
-    Only your bags are looked at, never what you wear.
-  - The item is picked at the press. Blizzard's button applies Disenchant to it only while the
-    spell waits for an item, so a press can't equip or use the item. With nothing to disenchant,
-    the press does nothing and chat says so. If Disenchant is still waiting after the press, chat
-    says to pick the item by hand (the fade shows which).
-  - Out of combat only: it's emptied as combat starts, and WoW freezes it until combat ends.
-    Diagnostics shows it ("Disenchant key: key F10: 4 presses, 3 disenchanted, 1 with nothing to
-    disenchant, 0 left waiting for a pick; last: [Item] (AH 2s 0c), bag 0 slot 7").
 - **Nearby quest mobs** (Hunter only, each with an on/off in the checklist header). Both act
   when a mob your open quests want comes near: its nameplate appears (turn on enemy nameplates), or you mouse over, target or soft-target it (the Steam Deck's gamepad
   targeting). Kill, tame and other objectives count, and so do quest drops, learned or "probably"
@@ -334,13 +312,6 @@ the Warlock.
     - Click **Set marker key** at the top right of the Hunter checklist, then press a key you don't
       use (F12, say). It's bound to the secure button `JBQuestMark` and saved; it's also in WoW's
       Key Bindings under JB Warlock Sixty. Click again and press another key to move it; Esc cancels.
-      Both key buttons (this one and the Disenchant key) also take a controller button: WoW sends
-      those as gamepad presses, not keys. The press that clicked the button doesn't count, and B
-      cancels. Diagnostics shows the last try ("Last key binding: Disenchant key: controller
-      button PADPADDLE1 bound", or "refused: …", or "waiting for a key").
-      Keys are bound with WoW's `SetBindingClick` (falling back to `SetBinding("CLICK …")`) and
-      checked afterwards: if WoW didn't take the key, chat says so and the old key stays bound
-      (it's freed only once the new one took).
     - On the Steam Deck, have a button you press often (A) also send that key in Steam Input. Each
       press then marks the newest quest mob still near and unmarked; with nothing to mark it does
       nothing.

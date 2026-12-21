@@ -864,8 +864,14 @@ end
 --- Binds the marker button to this key (its old key is unbound). Returns ok, and the action the key
 --- had before (that action loses it), or nil and why not.
 function M.bindKey(key)
+  if type(key) ~= "string" or key == "" or not SetBinding then return nil, "no key" end
   if locked() then return nil, "not in combat" end
-  return ns.bindClick(key, "JBQuestMark")
+  local was = GetBindingAction and GetBindingAction(key)
+  for _, old in ipairs({ GetBindingKey and GetBindingKey(MARK_BIND) }) do SetBinding(old) end
+  SetBinding(key, MARK_BIND)
+  if SaveBindings then SaveBindings((GetCurrentBindingSet and GetCurrentBindingSet()) or 1) end
+  if was == MARK_BIND or was == "" then was = nil end
+  return true, was
 end
 
 --- WoW refused an action. If it was a raid marker (named, or "UNKNOWN()" right after one; Forever
