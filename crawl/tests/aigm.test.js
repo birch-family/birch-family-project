@@ -162,7 +162,7 @@ test('Gemini REST parsers, model fallback, and Live TTS extraction work cleanly'
   assert.equal(parseInteractionsAudio({ steps: [{ type: 'model_output', content: [{ type: 'audio', data: b64 }] }] })?.length, 48);
   assert.equal(parseInteractionsAudio({ steps: [{ type: 'model_output', content: [{ type: 'audio', data: Buffer.from('nope').toString('base64') }] }] }), null);
 
-  // Model fallback: 429 on gemini-4-carbon -> succeeds on gemini-3.8-flash
+  // Model fallback: 429 on gemini-4-carbon -> succeeds on gemini-4-hydrogen (first resilient fallback)
   const seen = [];
   const res = await callGeminiAiGm({
     apiKey: 'test-key',
@@ -183,7 +183,7 @@ test('Gemini REST parsers, model fallback, and Live TTS extraction work cleanly'
       };
     },
   });
-  assert.deepEqual(seen, ['gemini-4-carbon', 'gemini-3.8-flash']);
+  assert.deepEqual(seen, ['gemini-4-carbon', 'gemini-4-hydrogen']);
   assert.equal(res.ok, true);
   assert.equal(res.fallback, true);
   assert.equal(res.data.decision, 'resolve');

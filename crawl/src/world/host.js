@@ -7,7 +7,7 @@
 import { createGamepadMenuNav } from '../../../shared/gamepad-nav.js';
 import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
 import { h, btn, fill, keepAwake } from '../ui.js';
-import { AI_GM_MODELS, AI_GM_DEFAULTS, callGeminiAiGm } from '../aigm.js';
+import { AI_GM_MODELS, callGeminiAiGm, testGeminiKey } from '../aigm.js';
 import { createNightLog } from '../nightlog.js';
 import { formatCollapseCountdown, getRoom } from './map.js';
 import {
@@ -57,7 +57,13 @@ let netStatus = { state: 'starting', closed: false, mode: worldIsCloud() ? 'clou
 let latestVersion = REPO_VERSION;
 let selectedRoomId = 'hallway';
 let aiBusy = false;
+let aiTestBusy = false;
+let aiTestMsg = '';
+let aiRetryCount = 0;
+let aiRetryTimer = null;
 let lastAiError = '';
+let gmReplyForId = null;
+let gmReplyDraft = '';
 let statusFlash = '';
 
 let localLogs = (() => {
@@ -172,14 +178,30 @@ function dispatchHost(action) {
   return res;
 }
 
-/** Process the next pending player prompt or settled roll via Gemini (or leave queued if disabled). */
-async function pumpAiQueue() {
-  if (aiBusy || !aiCfg.enabled) return;
+/** Process the next (or a specific) pending player prompt or settled roll via Gemini (with auto-retry on 503 spikes). */
+async function pumpAiQueue({ manual = false, queueId = null } = {}) {
+  if (aiBusy) return;
+  if (!manual && !aiCfg.enabled) return;
   const apiKey = getAiKey();
-  if (!apiKey) return;
-  const next = (world.aiQueue || []).find((q) => q.status === 'pending');
-  if (!next) return;
+  if (!apiKey) {
+    if (manual) {
+      lastAiError = 'Paste and save your AIza… Gemini API key above first (or use Reply as GM).';
+      render();
+    }
+    return;
+  }
+  // Auto-dismiss orphan prompts whose crawler no longer exists so stale entries never block the queue
+  const orphan = (world.aiQueue || []).find((q) => q.status === 'pending' && !world.crawlers?.[q.crawlerId]);
+  if (orphan) {
+    dispatchHost({ type: 'world/ai-dismiss', queueId: orphan.id });
+    return;
+  }
+  const next = queueId
+    ? (world.aiQueue || []).find((q) => q.id === queueId && q.status === 'pending')
+    : (world.aiQueue || []).find((q) => q.status === 'pending');
+  if (!next) { aiRetryCount = 0; return; }
 
+  clearTimeout(aiRetryTimer);
   aiBusy = true;
   lastAiError = '';
   render();
@@ -192,6 +214,7 @@ async function pumpAiQueue() {
       ...req,
     });
     if (res.ok && res.data) {
+      aiRetryCount = 0;
       recordAiUsage(res.usage, res.costUsd);
       hostLog('ai-gm', { model: res.model, ms: Date.now() - t0, decision: res.data.decision, crawlerId: next.crawlerId, costUsd: res.costUsd || 0, tokens: res.usage?.totalTokens || 0 });
       dispatchHost({
@@ -199,10 +222,17 @@ async function pumpAiQueue() {
         queueId: next.id,
         crawlerId: next.crawlerId,
         ruling: res.data,
+        meta: { source: 'gemini', model: res.model },
       });
     } else {
       lastAiError = res.error || 'Gemini AI GM call failed.';
       hostLog('ai-gm-error', { error: lastAiError, ms: Date.now() - t0, crawlerId: next.crawlerId }, 'error');
+      if (res.retryable && aiCfg.enabled && aiRetryCount < 3) {
+        const waitSec = [6, 15, 30][aiRetryCount] || 30;
+        aiRetryCount += 1;
+        lastAiError += ` (auto-retrying in ${waitSec}s…)`;
+        aiRetryTimer = setTimeout(() => pumpAiQueue(), waitSec * 1000);
+      }
     }
   } catch (e) {
     lastAiError = e?.message || String(e);
@@ -211,38 +241,39 @@ async function pumpAiQueue() {
     aiBusy = false;
     render();
     if (!lastAiError && (world.aiQueue || []).some((q) => q.status === 'pending')) {
-      setTimeout(pumpAiQueue, 400);
+      setTimeout(() => pumpAiQueue(), 400);
     }
   }
 }
 
-/** Fallback local ruling when testing without a Gemini API key. */
-function resolveFallbackPrompt(qItem) {
-  const txt = String(qItem.text || '').toLowerCase();
-  const isSearch = /search|check|look|bookcase|inspect|loot|open/.test(txt);
-  const ruling = qItem.kind === 'outcome'
-    ? {
-        decision: 'resolve',
-        title: qItem.total >= qItem.difficulty ? 'Success!' : 'Close Call',
-        narration: qItem.total >= qItem.difficulty
-          ? `Your roll (${qItem.total} vs DC ${qItem.difficulty}) pays off! You uncover a hidden dungeon stash.`
-          : `You rolled ${qItem.total} vs DC ${qItem.difficulty} — nothing turns up this time, though the dungeon cameras zoom in appreciatively.`,
-        effects: qItem.total >= qItem.difficulty ? [{ type: 'give-item', itemId: 'healing-potion' }] : [],
-      }
-    : isSearch
-      ? {
-          decision: 'ask-roll',
-          title: 'Dungeon AI Check',
-          narration: 'Roll Perception to see what’s tucked out of sight!',
-          roll: { label: 'Perception Search', stat: 'int', skill: 'Perception', difficulty: 12, onSuccess: 'You spot a hidden cache.', onFail: 'Only dust and cobwebs.' },
-        }
-      : {
-          decision: 'resolve',
-          title: 'Dungeon AI',
-          narration: `The System logs "${qItem.text}" for the highlight reel. Viewers approve (+1 AI Favor).`,
-          effects: [{ type: 'favor', delta: 1 }],
-        };
-  dispatchHost({ type: 'world/ai-apply', queueId: qItem.id, crawlerId: qItem.crawlerId, ruling });
+/** Send a direct custom narration/ruling written by the human GM for a queued prompt. */
+function sendHumanGmReply(qItem, text) {
+  const clean = String(text || '').trim();
+  if (!clean) return;
+  gmReplyForId = null;
+  gmReplyDraft = '';
+  lastAiError = '';
+  dispatchHost({
+    type: 'world/ai-apply',
+    queueId: qItem.id,
+    crawlerId: qItem.crawlerId,
+    ruling: {
+      decision: 'resolve',
+      title: 'Game Master',
+      narration: clean,
+      effects: [],
+    },
+    meta: { source: 'gm' },
+  });
+}
+
+function formatShortTime(ts) {
+  if (!ts) return '';
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  } catch {
+    return '';
+  }
 }
 
 function updateClockOnly() {
@@ -316,6 +347,7 @@ function render() {
   const now = Date.now();
   const roster = worldRosterSummary(world, null, now);
   const pendingAi = (world.aiQueue || []).filter((q) => q.status === 'pending');
+  const resolvedAi = (world.aiQueue || []).filter((q) => q.status === 'done').slice(-8).reverse();
   const parties = Object.values(world.parties || {});
   const selRoom = getRoom(selectedRoomId);
   const selMobs = world.rooms?.[selectedRoomId]?.mobs || [];
@@ -381,20 +413,30 @@ function render() {
           }, { class: 'ghost small' })
         : null,
       btn('🔁 Reset 6-Day World', () => {
-        if (confirm('Start a brand-new 6-day Floor One world? All current crawlers and parties will reset.')) {
+        if (confirm('Start a brand-new 6-day Floor One world? All current crawlers, parties, and pending prompts will reset.')) {
+          clearTimeout(aiRetryTimer);
+          aiRetryCount = 0;
+          lastAiError = '';
+          gmReplyForId = null;
+          gmReplyDraft = '';
           dispatchHost({ type: 'world/reset' });
           flash('Fresh 6-day Floor One world created!');
         }
       }, { class: 'ghost small' })),
     statusFlash ? h('p', { class: 'small', style: { color: '#22c55e', margin: '8px 0 0', fontWeight: '700' } }, statusFlash) : null);
 
-  // Card 2: 24/7 AI Game Master
+  // Card 2: 24/7 AI Game Master (uses non-password paste input so Chrome never autofills `••••`!)
   const keyVal = getAiKey();
+  const keyValidFormat = keyVal.length >= 20 && keyVal.startsWith('AIza');
+  const maskedKey = keyVal ? `${keyVal.slice(0, 6)}…${keyVal.slice(-4)} (${keyVal.length} chars)` : '';
   const keyInput = h('input', {
-    type: 'password',
-    value: keyVal,
-    placeholder: 'Paste Gemini API key (shared with Crawl Night)',
-    'aria-label': 'Gemini API key',
+    type: 'text',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    name: 'gemini-api-key-paste',
+    value: '',
+    placeholder: keyVal ? `Key saved (${maskedKey}) — paste new AIza… key to replace` : 'Paste your AIza… Gemini API key',
+    'aria-label': 'Paste Gemini API key',
     style: { flex: '1 1 200px', minHeight: '36px', padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
   });
   const modelSel = h('select', {
@@ -406,15 +448,45 @@ function render() {
   const aiCard = h('section', { class: 'card' },
     h('h2', { class: 'world-section-title' },
       '🤖 24/7 AI Game Master',
-      h('span', { class: `pill${aiCfg.enabled && keyVal ? ' ok' : ''}` }, aiBusy ? 'Thinking…' : (aiCfg.enabled && keyVal ? 'Auto 24/7 ON' : `${pendingAi.length} queued`))),
-    h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center', marginBottom: '8px' } },
+      h('span', { class: `pill${aiCfg.enabled && keyValidFormat ? ' ok' : ''}` }, aiBusy ? 'Thinking…' : (aiCfg.enabled && keyVal ? 'Auto 24/7 ON' : `${pendingAi.length} queued`))),
+    h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center', marginBottom: '6px' } },
       keyInput,
       btn('Save Key', () => {
-        saveAiKey(keyInput.value);
-        if (keyInput.value.trim()) { aiCfg.enabled = true; saveAiCfg(); }
-        flash(keyInput.value.trim() ? 'Gemini key saved — 24/7 AI GM ready!' : 'Key cleared.');
+        const nextK = keyInput.value.trim();
+        if (!nextK) { flash('Paste an AIza… key first (or click Clear to remove).'); return; }
+        saveAiKey(nextK);
+        keyInput.value = '';
+        aiRetryCount = 0;
+        lastAiError = '';
+        aiCfg.enabled = true;
+        saveAiCfg();
+        flash(nextK.startsWith('AIza') ? 'Gemini API key saved — 24/7 AI GM ready!' : 'Saved key (note: Gemini keys usually start with AIza…).');
         pumpAiQueue();
-      }, { class: 'ghost small' })),
+      }, { class: 'ghost small' }),
+      keyVal
+        ? btn(aiTestBusy ? 'Testing…' : '🧪 Test Key', async () => {
+            aiTestBusy = true;
+            aiTestMsg = '';
+            render();
+            const r = await testGeminiKey({ apiKey: getAiKey(), model: aiCfg.model });
+            aiTestBusy = false;
+            aiTestMsg = r.ok ? `✓ Connected (${r.model}): “${r.reply}”` : `✗ ${r.error}`;
+            render();
+          }, { class: 'ghost small', disabled: aiTestBusy })
+        : null,
+      keyVal
+        ? btn('Clear', () => {
+            saveAiKey('');
+            aiTestMsg = '';
+            lastAiError = '';
+            flash('Gemini key cleared.');
+          }, { class: 'ghost small' })
+        : null),
+    keyVal
+      ? h('div', { class: 'small', style: { marginBottom: '8px', color: keyValidFormat ? '#22c55e' : '#f59e0b' } },
+          keyValidFormat ? `✓ Saved key: ${maskedKey}` : `⚠️ Saved key looks unusual (${maskedKey}) — Gemini keys start with AIza…`)
+      : null,
+    aiTestMsg ? h('div', { class: 'small', style: { marginBottom: '8px', color: aiTestMsg.startsWith('✓') ? '#22c55e' : 'var(--accent)' } }, aiTestMsg) : null,
     h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center', marginBottom: '8px' } },
       modelSel,
       btn(aiCfg.enabled ? '⏸ Pause Auto AI' : '▶ Enable 24/7 Auto AI', () => {
@@ -434,14 +506,82 @@ function render() {
         : null),
     lastAiError ? h('p', { class: 'small', style: { color: 'var(--accent)', margin: '0 0 8px' } }, `⚠️ ${lastAiError}`) : null,
     pendingAi.length
-      ? h('div', { class: 'world-action-list' }, pendingAi.slice(0, 5).map((q) => h('div', { class: 'world-poi-row' },
-          h('div', null,
-            h('b', null, q.crawlerName),
-            ' ',
-            h('span', { class: 'muted small' }, `(${getRoom(q.roomId)?.title || q.roomId})`),
-            h('div', { class: 'small' }, q.kind === 'outcome' ? `🎲 Rolled ${q.total} vs DC ${q.difficulty} for ${q.label}` : `“${q.text}”`)),
-          btn('✨ Resolve Now', () => resolveFallbackPrompt(q), { class: 'ghost small' }))))
-      : h('p', { class: 'muted small', style: { margin: 0 } }, 'No pending player prompts. Incoming typed & voice actions appear here and resolve automatically when Auto AI is ON.'));
+      ? h('div', { class: 'world-action-list' }, pendingAi.slice(0, 6).map((q) => {
+          const isReplying = gmReplyForId === q.id;
+          const replyIn = isReplying
+            ? h('input', {
+                type: 'text',
+                value: gmReplyDraft,
+                placeholder: `Write Dungeon AI / GM reply to ${q.crawlerName}…`,
+                'aria-label': `Reply to ${q.crawlerName}`,
+                oninput: (e) => { gmReplyDraft = e.target.value; },
+                style: { flex: '1 1 180px', minHeight: '34px', padding: '5px 9px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
+              })
+            : null;
+          return h('div', { class: 'world-ai-pending-wrap' },
+            h('div', { class: 'world-poi-row' },
+              h('div', null,
+                h('b', null, q.crawlerName),
+                ' ',
+                h('span', { class: 'muted small' }, `(${getRoom(q.roomId)?.title || q.roomId}${q.createdAt ? ` · ${formatShortTime(q.createdAt)}` : ''})`),
+                h('div', { class: 'small' }, q.kind === 'outcome' ? `🎲 Rolled ${q.total} vs DC ${q.difficulty} for ${q.label}` : `“${q.text}”`)),
+              h('div', { class: 'row wrap', style: { gap: '6px' } },
+                btn(aiBusy ? 'Thinking…' : '🤖 Run AI GM', () => { aiRetryCount = 0; pumpAiQueue({ manual: true, queueId: q.id }); }, { class: 'primary small', disabled: aiBusy }),
+                btn(isReplying ? 'Cancel' : '✍️ Reply as GM', () => {
+                  gmReplyForId = isReplying ? null : q.id;
+                  gmReplyDraft = '';
+                  render();
+                }, { class: 'ghost small' }),
+                btn('✕', () => {
+                  lastAiError = '';
+                  if (gmReplyForId === q.id) { gmReplyForId = null; gmReplyDraft = ''; }
+                  dispatchHost({ type: 'world/ai-dismiss', queueId: q.id });
+                }, { class: 'ghost small', 'aria-label': 'Dismiss prompt', title: 'Dismiss prompt' }))),
+            isReplying
+              ? h('form', {
+                  class: 'world-ai-reply-box',
+                  onsubmit: (e) => {
+                    e.preventDefault();
+                    sendHumanGmReply(q, replyIn.value);
+                  },
+                },
+                  replyIn,
+                  h('button', { type: 'submit', class: 'primary small' }, 'Send Reply'))
+              : null);
+        }))
+      : h('p', { class: 'muted small', style: { margin: 0 } }, 'No pending player prompts. Incoming typed & voice actions appear here and resolve automatically when Auto AI is ON.'),
+    resolvedAi.length
+      ? h('div', { class: 'world-ai-history' },
+          h('div', { class: 'world-ai-history-head' },
+            h('b', { class: 'small' }, `📜 Recent AI GM Resolutions (${resolvedAi.length})`)),
+          resolvedAi.map((q) => {
+            const r = q.resolution || {};
+            const srcLabel = r.source === 'gm'
+              ? '✍️ Human GM'
+              : `🤖 ${r.model || 'Gemini AI'}`;
+            const decLabel = r.decision === 'ask-roll' ? '🎲 Asked Roll' : '✓ Resolved';
+            return h('div', { class: 'world-ai-res-card' },
+              h('div', { class: 'world-ai-res-meta' },
+                h('span', null,
+                  h('b', null, q.crawlerName),
+                  ' ',
+                  h('span', { class: 'muted' }, `(${getRoom(q.roomId)?.title || q.roomId}${r.at ? ` · ${formatShortTime(r.at)}` : ''})`)),
+                h('div', { class: 'row', style: { gap: '4px' } },
+                  h('span', { class: 'pill small' }, srcLabel),
+                  h('span', { class: `pill small${r.decision === 'ask-roll' ? '' : ' ok'}` }, decLabel))),
+              h('div', { class: 'world-ai-res-quote' },
+                q.kind === 'outcome'
+                  ? `🎲 Rolled ${q.total} vs DC ${q.difficulty} (${q.label})`
+                  : `💬 “${q.text}”`),
+              h('div', { class: 'world-ai-res-reply' },
+                h('b', null, `${r.title || 'Dungeon AI'}: `),
+                r.narration || '(Resolved prior to resolution tracking)'),
+              (r.effectsSummary || []).length
+                ? h('div', { class: 'row wrap', style: { gap: '4px', marginTop: '4px' } },
+                    r.effectsSummary.map((ef) => h('span', { class: 'pill small' }, ef)))
+                : null);
+          }))
+      : null);
 
   // Map + Live Roster/Parties/Ticker
   const mapCard = h('section', { class: 'card' },

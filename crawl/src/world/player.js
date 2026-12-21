@@ -7,6 +7,8 @@
 import { createGamepadMenuNav } from '../../../shared/gamepad-nav.js';
 import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
 import { h, btn, fill, healthBar, asset, portrait } from '../ui.js';
+import { unlock as unlockSound, play as playSfx, setSound } from '../sound.js';
+import { applyPronunciations } from '../pronounce.js';
 import { renderPaperSheet } from '../sheet.js';
 import { createVoiceListener, voiceSupported } from '../voice-input.js';
 import {
@@ -39,7 +41,85 @@ const appEl = document.getElementById('worldApp');
 const clockEl = document.getElementById('worldClock');
 const mePill = document.getElementById('worldMePill');
 const connPill = document.getElementById('worldConnPill');
+const sfxBtn = document.getElementById('worldSfxBtn');
+const voiceBtn = document.getElementById('worldVoiceBtn');
 const bugBtn = document.getElementById('worldBugBtn');
+
+let sfxEnabled = (() => { try { return localStorage.getItem('crawl-world-sfx') !== '0'; } catch { return true; } })();
+let readVoiceEnabled = (() => { try { return localStorage.getItem('crawl-world-voice') === '1'; } catch { return false; } })();
+let lastFeedIdSeen = null;
+let lastChatIdSeen = null;
+
+function syncAudioBtns() {
+  setSound(sfxEnabled);
+  if (sfxBtn) {
+    sfxBtn.textContent = sfxEnabled ? '🔊 SFX' : '🔇 SFX';
+    sfxBtn.setAttribute('aria-pressed', String(sfxEnabled));
+  }
+  if (voiceBtn) {
+    voiceBtn.textContent = readVoiceEnabled ? '🗣️ Voice ON' : '🗣️ Voice';
+    voiceBtn.setAttribute('aria-pressed', String(readVoiceEnabled));
+  }
+}
+
+function speakAiLine(text) {
+  if (!readVoiceEnabled || typeof speechSynthesis === 'undefined') return;
+  const clean = applyPronunciations(String(text || '').replace(/^🤖\s*[^:]+:\s*/, '').trim());
+  if (!clean) return;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(clean);
+    u.rate = 1.02;
+    speechSynthesis.speak(u);
+  } catch { /* speechSynthesis unavailable */ }
+}
+
+function playNewWorldAudio(w) {
+  const me = w?.crawlers?.[playerId];
+  if (!me) return;
+  const feed = me.feed || [];
+  const newestFeed = feed.at(-1);
+  if (newestFeed) {
+    if (lastFeedIdSeen === null) {
+      lastFeedIdSeen = newestFeed.id;
+    } else if (newestFeed.id !== lastFeedIdSeen) {
+      lastFeedIdSeen = newestFeed.id;
+      const txt = String(newestFeed.text || '');
+      if (/SPLAT!/i.test(txt)) playSfx(/baboon/i.test(txt) ? 'baboon-kill' : 'monster-kill');
+      else if (newestFeed.kind === 'combat') playSfx(/misses/i.test(txt) ? 'miss' : 'hit');
+      else if (newestFeed.kind === 'move') playSfx('step');
+      else if (newestFeed.kind === 'loot' || newestFeed.kind === 'gear') playSfx('loot');
+      else if (newestFeed.kind === 'roll') playSfx('dice');
+      else if (newestFeed.kind === 'ai') { playSfx('announce'); speakAiLine(txt); }
+      else if (newestFeed.kind === 'party') playSfx('ping');
+    }
+  }
+  const party = me.partyId ? w.parties?.[me.partyId] : null;
+  const newestChat = party?.chat?.at(-1);
+  if (newestChat) {
+    if (lastChatIdSeen === null) {
+      lastChatIdSeen = newestChat.id;
+    } else if (newestChat.id !== lastChatIdSeen) {
+      lastChatIdSeen = newestChat.id;
+      if (newestChat.fromId !== playerId) playSfx('ping');
+    }
+  }
+}
+
+syncAudioBtns();
+window.addEventListener('pointerdown', () => { if (sfxEnabled) unlockSound(); }, { once: true });
+sfxBtn?.addEventListener('click', () => {
+  sfxEnabled = !sfxEnabled;
+  try { localStorage.setItem('crawl-world-sfx', sfxEnabled ? '1' : '0'); } catch { /* */ }
+  syncAudioBtns();
+  if (sfxEnabled) { unlockSound(); playSfx('ping'); }
+});
+voiceBtn?.addEventListener('click', () => {
+  readVoiceEnabled = !readVoiceEnabled;
+  try { localStorage.setItem('crawl-world-voice', readVoiceEnabled ? '1' : '0'); } catch { /* */ }
+  syncAudioBtns();
+  if (!readVoiceEnabled && typeof speechSynthesis !== 'undefined') { try { speechSynthesis.cancel(); } catch { /* */ } }
+});
 
 const playerId = getOrCreatePlayerId();
 let catalog = buildWorldCatalog();
@@ -121,6 +201,7 @@ function send(action) {
           if (r2.ok) world = r2.world;
         }
       }
+      playNewWorldAudio(world);
       render();
     }
     return;
@@ -154,6 +235,7 @@ function applySnapshot(snap) {
       crawlers: snap.pregens,
     });
   }
+  playNewWorldAudio(world);
   render();
 }
 
