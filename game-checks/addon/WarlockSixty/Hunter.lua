@@ -507,6 +507,7 @@ end
 local heard, marked, seen, wantedSeen, seenN = {}, {}, {}, {}, 0
 local pending, order = {}, {} -- quest mobs waiting for the marker key: guid -> true, and oldest first
 local armed, markBtn -- what the marker key will mark ({ guid, unit, marker, name }), and its secure button
+local platesNote -- the nameplate range, once raised (see M.widenPlates)
 local lastSound, lastMark, markBlocked = 0, 0, false
 local stats = { seen = 0, wanted = 0, sounds = 0, marks = 0 }
 
@@ -832,6 +833,7 @@ function M.status()
   canMark()
   if markBlocked and M.markOn() then text = text .. " · |cffff6060no markers|r"
   elseif M.markOn() and not M.key() then text = text .. " · |cffffd100set a marker key|r" end
+  if platesNote then lines[#lines + 1] = "Nameplate range: " .. platesNote end
   if stats.seen == 0 then
     lines[#lines + 1] = " "
     lines[#lines + 1] = "|cffffd100No mobs noticed yet.|r Mobs are noticed when their nameplate shows (turn enemy nameplates on), or when you target or soft-target them."
@@ -852,6 +854,54 @@ function M.status()
   return text, lines
 end
 
+-- ---------- Nameplate range ----------
+-- Quest mobs are noticed when their nameplate shows, so on the Hunter (with the sound or markers on)
+-- the nameplate range is raised to the most the game allows, once per login, out of combat. It's
+-- WoW's nameplateMaxDistance setting (saved by the game). Each client caps it (Classic Era 20 yards,
+-- TBC/Wrath Classic 41, retail 60), refusing or lowering a bigger number, so it asks for 60, then 41,
+-- and keeps what the game reports. It never lowers it.
+local PLATE_CVAR = "nameplateMaxDistance"
+local platesDone, platesWanted = false, false
+
+local function getCvar(name)
+  local get = (C_CVar and C_CVar.GetCVar) or GetCVar
+  local ok, v = pcall(get or function() end, name)
+  return ok and tonumber(v) or nil
+end
+local function setCvar(name, v)
+  local set = (C_CVar and C_CVar.SetCVar) or SetCVar
+  if set then pcall(set, name, tostring(v)) end
+end
+
+--- Raises the nameplate range. Returns the note it saved ("41 yd (raised from 20 …)").
+function M.widenPlates()
+  if platesDone or not H.active() or not (M.soundOn() or M.markOn()) then return platesNote end
+  if locked() then platesWanted = true; return platesNote end
+  platesDone, platesWanted = true, false
+  local was = getCvar(PLATE_CVAR)
+  if not was then
+    platesNote = "no " .. PLATE_CVAR .. " setting on this client"
+  else
+    local now = was
+    for _, want in ipairs({ 60, 41 }) do
+      if want <= now then break end
+      setCvar(PLATE_CVAR, want)
+      now = getCvar(PLATE_CVAR) or now
+      if now > was then break end
+    end
+    if now > was then
+      platesNote = ("%d yd (raised from %d)"):format(now, was)
+      if ns.say then ns.say(("Nameplates now show up to %d yards (were %d), so quest mobs are noticed sooner."):format(now, was)) end
+    else
+      platesNote = ("%d yd (the most this client allows)"):format(now)
+    end
+  end
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if diag then diag.plates = platesNote end
+  if M.onStatus then pcall(M.onStatus) end
+  return platesNote
+end
+
 if GameTooltip and hooksecurefunc then
   -- pcall: a tooltip the game fills in an unexpected way must never become a Lua error on screen
   hooksecurefunc(GameTooltip, "SetText", function(self) pcall(M.annotate, self) end)
@@ -865,6 +915,7 @@ if CreateFrame then
   ev:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
   ev:RegisterEvent("PLAYER_TARGET_CHANGED")
   ev:RegisterEvent("PLAYER_LOGOUT")
+  ev:RegisterEvent("PLAYER_ENTERING_WORLD")
   ev:RegisterEvent("PLAYER_REGEN_DISABLED")
   ev:RegisterEvent("PLAYER_REGEN_ENABLED")
   ev:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
@@ -875,7 +926,12 @@ if CreateFrame then
     elseif e == "NAME_PLATE_UNIT_ADDED" then M.nearby(a1)
     elseif e == "PLAYER_SOFT_ENEMY_CHANGED" then M.nearby("softenemy"); M.recheck()
     elseif e == "PLAYER_REGEN_DISABLED" then disarm()
-    elseif e == "PLAYER_REGEN_ENABLED" then if H.active() then M.arm() end
+    elseif e == "PLAYER_ENTERING_WORLD" then
+      -- a moment later: which character this is is known once the main file has logged in
+      if C_Timer and C_Timer.After then C_Timer.After(1, function() pcall(M.widenPlates) end) else pcall(M.widenPlates) end
+    elseif e == "PLAYER_REGEN_ENABLED" then
+      if H.active() then M.arm() end
+      if platesWanted then pcall(M.widenPlates) end
     elseif e == "NAME_PLATE_UNIT_REMOVED" then if armed and armed.unit == a1 then M.arm(a1) end
     elseif e == "PLAYER_LOGOUT" then if H.active() then noteNearby(); noteKey() end
     elseif e == "UPDATE_MOUSEOVER_UNIT" then M.nearby("mouseover"); M.recheck()

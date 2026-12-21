@@ -2039,10 +2039,21 @@ do
     line = line:gsub("\r$", "")
     if line:match("%.lua$") then assert(loadfile(dir .. "/" .. line))("WarlockSixty", hns) end
   end
+  -- nameplate range: this client refuses more than 41 yards; the Hunter logs in mid-fight
+  local cvars, gcv = { nameplateMaxDistance = "20" }, GetCVar, 0
+  GetCVar = function(k) if cvars[k] then return cvars[k] end return gcv(k) end
+  SetCVar = function(k, v) if k == "nameplateMaxDistance" and tonumber(v) > 41 then return end cvars[k] = v end
+  state.combat = true
   fire("ADDON_LOADED", "WarlockSixty")
   fire("PLAYER_LOGIN")
   fire("PLAYER_ENTERING_WORLD")
   settle()
+  check(cvars.nameplateMaxDistance == "20", "in combat the nameplate range waits")
+  state.combat = false
+  fire("PLAYER_REGEN_ENABLED")
+  check(cvars.nameplateMaxDistance == "41" and WarlockSixtyDB.diag.plates == "41 yd (raised from 20)",
+    "after combat the Hunter's nameplate range is raised to the most the game takes (60 refused, 41 kept)")
+  GetCVar, SetCVar = gcv, nil
   local hunt = WarlockSixtyDB.chars["Testhunt - Forever"]
   check(hunt and hunt.class == "HUNTER" and hunt.ev["spell:tamebeast"] and not hunt.ev["spell:dreadsteed"],
     "the Hunter alt gets its own record, and knowing Tame Beast is recorded (no Warlock spells)")

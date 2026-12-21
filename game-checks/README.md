@@ -298,8 +298,7 @@ the Warlock.
   (separate or combined); a bag addon's own frames aren't touched. Diagnostics shows the last
   check ("Disenchant bag fade: 30 bag slots looked at, 22 faded (Enchanting 75)").
 - **Nearby quest mobs** (Hunter only, each with an on/off in the checklist header). Both act
-  when a mob your open quests want comes near: its nameplate appears (about 40 yards; turn on
-  enemy nameplates), or you mouse over, target or soft-target it (the Steam Deck's gamepad
+  when a mob your open quests want comes near: its nameplate appears (turn on enemy nameplates), or you mouse over, target or soft-target it (the Steam Deck's gamepad
   targeting). Kill, tame and other objectives count, and so do quest drops, learned or "probably"
   (most Barrens quests are collect quests, and a drop is only learned once you loot one).
   - **Quest mob sound:** a short ping, once per mob. None in combat, at most one every 3 seconds.
@@ -326,6 +325,13 @@ the Warlock.
     you're leader or assist. If WoW refuses a marker (Forever reports that as `UNKNOWN()`), marking
     stops for that game build (`markBlockedBuild`), the header status says "no markers", and
     Diagnostics names it as the quest mob marker. The sound carries on.
+
+  **Nameplate range:** since mobs are noticed by their nameplates, at each Hunter login (with
+  either on, out of combat) the addon raises WoW's `nameplateMaxDistance` to the most the game
+  takes: it asks for 60 yards, then 41, keeps what the game reports, and never lowers it (Classic
+  Era caps it at 20, TBC/Wrath Classic at 41, retail at 60; Forever's cap shows once it's tried).
+  The game saves the setting. Chat says when it's raised, and the header status tooltip and
+  Diagnostics show it ("Nameplate range: 41 yd (raised from 20)").
 
   Next to the two on/offs, the header says what they're watching ("Watching 5 objectives · 9 mobs
   near, 7 wanted", plus "set a marker key" until there is one), or in red that the quest log read

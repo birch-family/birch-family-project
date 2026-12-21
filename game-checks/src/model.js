@@ -455,6 +455,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     ...(d.questLoot ? [`Last quest item looted: ${d.questLoot}`] : []),
     ...(d.nearby ? [`Nearby quest mobs: ${d.nearby}`] : []),
     ...(d.markKey ? [`Marker key: ${d.markKey}`] : []),
+    ...(d.plates ? [`Nameplate range: ${d.plates}`] : []),
     ...(d.disenchant ? [`Disenchant bag fade: ${d.disenchant}`] : []),
     ...(d.petProbe ? [`Pet happiness sources: ${d.petProbe}`] : []),
     `Deck sync script: ${(upload && upload.dv) || '?'}`,
