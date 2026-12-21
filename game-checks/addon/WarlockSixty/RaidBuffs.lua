@@ -187,31 +187,37 @@ local SOULSTONE_CD = 1800 -- 30-minute Soulstone cooldown
 local RAID_BUFFS = {
   {
     name = "Arcane Intellect",
+    camp = "int",
     match = { "arcane intellect", "arcane brilliance", "dalaran intellect", "dalaran brilliance" },
     spellIDs = { 1459, 1460, 1461, 10156, 10157, 23028, 27126, 27127, 42995, 43002, 61024, 61316 },
   },
   {
     name = "Power Word: Fortitude",
+    camp = "fort",
     match = { "power word: fortitude", "prayer of fortitude", "fortitude" },
     spellIDs = { 1243, 1244, 1245, 2791, 10937, 10938, 21562, 21564, 25389, 25392, 48161, 48162 },
   },
   {
     name = "Mark of the Wild",
+    camp = "wild",
     match = { "mark of the wild", "gift of the wild" },
     spellIDs = { 1126, 5232, 6756, 5234, 8907, 9884, 9885, 21849, 21850, 26990, 26991, 48469, 48470 },
   },
   {
     name = "Divine Spirit",
+    camp = "spirit",
     match = { "divine spirit", "prayer of spirit" },
     spellIDs = { 14752, 14818, 14819, 27841, 27681, 25312, 32999, 48073, 48074 },
   },
   {
     name = "Blessing of Kings",
+    camp = "kings",
     match = { "blessing of kings", "greater blessing of kings" },
     spellIDs = { 20217, 25898 },
   },
   {
     name = "Blessing of Wisdom",
+    camp = "wisdom",
     match = { "blessing of wisdom", "greater blessing of wisdom", "blessing of salvation", "greater blessing of salvation" },
     spellIDs = { 19742, 19850, 19852, 19853, 19854, 25290, 25894, 25918, 1038, 25895, 27142, 27143, 48936, 48938 },
   },
@@ -221,11 +227,39 @@ local RAID_BUFFS = {
 local HUNTER_RAID_BUFFS = { RAID_BUFFS[1], RAID_BUFFS[2], RAID_BUFFS[3], RAID_BUFFS[5],
   {
     name = "Blessing of Might",
+    camp = "might",
     match = { "blessing of might", "greater blessing of might" },
     spellIDs = { 19740, 19834, 19835, 19836, 19837, 19838, 25291, 25782, 25916 },
   },
   RAID_BUFFS[6],
 }
+
+-- Camp buffs (WoW: Forever camping): an hour-long buff from a profession's camp object next to a
+-- campfire. Each one doesn't stack with a class buff, so it fills that buff's place in the raid list
+-- (First Aid Kit: Stamina, for Power Word: Fortitude). Camp buffs that stand in for none of the
+-- list's buffs (Sharpening Wheel's Strength, Camp Chair's crit; Might on a Warlock) are listed
+-- under it with a gold star and what they do.
+-- Guides give the objects, their stats and a few spell IDs, but not the buffs' names in game, so a
+-- camp buff is recognised by those IDs or by name, and what it covers is read from its own tooltip
+-- text (the stat it raises). What was seen goes to the diagnostics (diag.camp).
+local CAMP_IDS = {
+  [1229741] = true, -- Camp Benefits
+  [1229513] = true, -- Boosted Intellect (Herbalism)
+  [1230164] = true, -- Mining: attack power
+  [1229519] = true, -- Skinning: crit
+  [1229718] = true, -- Tailoring: Spirit
+  [1307229] = true, [1307234] = true, [1307239] = true, [1307240] = true, [1307244] = true, [1307245] = true,
+  [1307251] = true, [1307254] = true, [1307259] = true, [1307392] = true, [1307247] = true,
+}
+local CAMP_NOT = { [1229739] = true, [1229451] = true } -- Welcoming Campfire (the sit timer), Boosted Rest
+local CAMP_NAMES = {
+  "camp", "boosted", "first aid kit", "toxin study", "plague doctor", "mana well", "fermenter",
+  "alchemy laboratory", "sharpening wheel", "master forge", "enchanted lute", "arcane salvager", "arcane forge",
+  "incense", "greenhouse", "seed hybridizer", "lodestone", "rock garden", "molten foundry", "field guide",
+  "trapper's workbench", "faction banner", "spinning wheel", "fish bowl", "fishing rack", "fishing hut",
+}
+local CAMP_EXACT = { anvil = true, loom = true }
+local STAR = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:14:14|t"
 
 local bar, raidBtn
 local buttons = {}
@@ -392,6 +426,7 @@ local function readUnitAuras(unit)
           dur = safeNum(a.duration),
           exp = safeNum(a.expirationTime),
           spellId = sid,
+          index = i,
         }
       end
       if not name then hadSecret = true end
@@ -410,6 +445,7 @@ local function readUnitAuras(unit)
           dur = safeNum(rawDur),
           exp = safeNum(rawExp),
           spellId = sid,
+          index = i,
         }
       end
       if not name then hadSecret = true end
@@ -522,6 +558,89 @@ local function scanTipText(set, ...)
     if type(t) == "string" and t ~= "" and not isSecret(t) then lines[#lines + 1] = t:lower() end
   end
   return table.concat(lines, "\n")
+end
+
+-- ---------- camp buffs ----------
+local campDesc, campDescN = {}, 0 -- what each camp buff does, read once per buff applied
+
+local function isCamp(a)
+  if a.spellId and CAMP_NOT[a.spellId] then return false end
+  if a.lower == "welcoming campfire" or a.lower == "boosted rest" then return false end
+  if a.spellId and CAMP_IDS[a.spellId] then return true end
+  if a.lower == "" then return false end
+  if CAMP_EXACT[a.lower] then return true end
+  for _, pat in ipairs(CAMP_NAMES) do
+    if a.lower:find(pat, 1, true) then return true end
+  end
+  return false
+end
+
+-- A camp buff's own tooltip text past its name (the game's words, so the amount fits the level), or
+-- else its spell's description.
+local function campText(a)
+  local key = tostring(a.spellId or 0) .. a.lower .. "@" .. tostring(a.exp or 0)
+  if campDesc[key] then return campDesc[key] end
+  local parts = {}
+  local tip = a.index and ensureScanTip()
+  if tip then
+    for _, set in ipairs({ { "SetUnitAura", "player", a.index, "HELPFUL" }, { "SetUnitBuff", "player", a.index } }) do
+      if #parts == 0 and tip[set[1]] then
+        tip:ClearLines()
+        if pcall(tip[set[1]], tip, set[2], set[3], set[4]) then
+          local n = (tip.NumLines and tonumber(tip:NumLines())) or 0
+          for i = 2, n do
+            local fs = _G["JBRaidBuffsScanTipTextLeft" .. i]
+            local t = fs and fs.GetText and fs:GetText()
+            if type(t) == "string" and t ~= "" and not isSecret(t) and not t:lower():find("remaining", 1, true) then
+              parts[#parts + 1] = t
+            end
+          end
+        end
+      end
+    end
+  end
+  local text = table.concat(parts, " ")
+  if text == "" and a.spellId and a.spellId > 0 then
+    local fn = (C_Spell and C_Spell.GetSpellDescription) or GetSpellDescription
+    if fn then
+      local ok, d = pcall(fn, a.spellId)
+      if ok and type(d) == "string" and not isSecret(d) then text = d end
+    end
+  end
+  if text ~= "" then
+    if campDescN > 50 then campDesc, campDescN = {}, 0 end
+    campDesc[key], campDescN = text, campDescN + 1
+  end
+  return text
+end
+
+--- Which raid buffs a camp buff stands in for, from its name and what it does: a set of the
+--- RAID_BUFFS camp kinds (fort, int, spirit, wild, kings, wisdom, might). Strength and crit
+--- stand in for none of them.
+local function campKinds(text)
+  local t = text:lower()
+  local k = {}
+  if t:find("attack power", 1, true) then k.might = true end
+  if t:find("mana", 1, true) and (t:find("every 5", 1, true) or t:find("per 5", 1, true) or t:find("5 sec", 1, true)) then k.wisdom = true end
+  if t:find("armor", 1, true) then k.wild = true end
+  if not k.wild and t:find("%d+%%") and (t:find("stat", 1, true) or t:find("attribute", 1, true)) then k.kings = true end
+  if t:find("stamina", 1, true) then k.fort = true end
+  if t:find("intellect", 1, true) then k.int = true end
+  if t:find("spirit", 1, true) then k.spirit = true end
+  return k
+end
+
+--- The camp buffs among the player's auras: { name, text (what it does), exp, kinds }.
+local function readCampBuffs(auras)
+  local out = {}
+  for _, a in ipairs(auras) do
+    if isCamp(a) then
+      local text = campText(a)
+      out[#out + 1] = { name = a.name ~= "" and a.name or ("Camp buff " .. tostring(a.spellId)), text = text, exp = a.exp or 0,
+        spellId = a.spellId, kinds = campKinds(a.lower .. " " .. text) }
+    end
+  end
+  return out
 end
 
 local function readMainHandText()
@@ -1273,10 +1392,27 @@ local function refresh()
   -- Raid group buffs summary (flexible alias + spell ID matching, combat/secret-aura protected)
   local have = 0
   local list = {}
+  local camps = readCampBuffs(auras)
+  if #camps == 0 and (inCombat or hadSecret) then
+    for _, c in ipairs(raidState.camps or {}) do
+      if c.exp == 0 or c.exp > now then camps[#camps + 1] = c end
+    end
+  end
+  local campUsed = {}
   for i, rb in ipairs(RAID_BUFFS) do
     local prev = raidState.list[i]
     local hit = findAura(auras, rb.match, rb.spellIDs)
-    if hit then
+    local camp
+    for k, c in ipairs(camps) do
+      if rb.camp and c.kinds[rb.camp] then
+        campUsed[k] = true
+        if not camp then camp = c end
+      end
+    end
+    if not hit and camp then
+      have = have + 1
+      list[i] = { name = rb.name, have = true, matched = camp.name .. " (camp)", exp = camp.exp or 0, camp = true }
+    elseif hit then
       have = have + 1
       list[i] = {
         name = rb.name,
@@ -1305,6 +1441,25 @@ local function refresh()
   raidState.have = have
   raidState.total = #RAID_BUFFS
   raidState.list = list
+  raidState.camps = camps
+  local extra = {}
+  for k, c in ipairs(camps) do
+    if not campUsed[k] then extra[#extra + 1] = c end
+  end
+  raidState.campExtra = extra
+  do
+    local seen = {}
+    for k, c in ipairs(camps) do
+      local kinds = {}
+      for kind in pairs(c.kinds) do kinds[#kinds + 1] = kind end
+      table.sort(kinds)
+      seen[#seen + 1] = ("%s [%s] %s: %s"):format(c.name, tostring(c.spellId or 0),
+        campUsed[k] and ("covers " .. table.concat(kinds, "+")) or "extra", (c.text or ""):sub(1, 80))
+    end
+    local line = #seen > 0 and table.concat(seen, "; "):sub(1, 400) or nil
+    local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+    if diag and line and diag.camp ~= line then diag.camp = line end
+  end
 
   if raidBtn then
     local missing = raidState.total - have
@@ -1520,6 +1675,11 @@ local function showRaidTooltip(self)
     else
       GameTooltip:AddLine("  - " .. entry.name .. " (missing)", 1, 0.38, 0.38)
     end
+  end
+  for _, c in ipairs(raidState.campExtra or {}) do
+    local rem = (c.exp and c.exp > now) and (" (" .. fmtTime(c.exp - now) .. ")") or ""
+    GameTooltip:AddLine("  " .. STAR .. " " .. c.name .. " (camp)" .. rem, 1, 0.82, 0)
+    if c.text and c.text ~= "" then GameTooltip:AddLine("      " .. c.text, 0.9, 0.78, 0.45, true) end
   end
   if raidState.have < raidState.total then
     GameTooltip:AddLine("Click to post missing buffs to /p & /ra", 0.7, 0.9, 1)

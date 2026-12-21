@@ -264,6 +264,20 @@ the Warlock.
     doesn't glow when you have no stat food.
   - **Raid buffs:** the summary counts Blessing of Might instead of Divine Spirit.
 - Diagnostics gets a "Hunter buffs bar" line saying what those boxes found.
+- **Minimap quest lines** (Hunter only). WoW draws the tracking dots (Track Beasts and the like)
+  itself, so an addon can't put an icon on one dot or know where an untargeted mob is. Instead,
+  when you hover dots, under the names the game lists it adds what your open quests want with them:
+  - a sword for a kill objective (`Kill Ornery Plainstrider 3/10 · Plainstrider Menace`);
+  - a bag for a quest item it drops. The addon learns this the first time you loot one from it (kept
+    for every character in `questDrops`). Until then, a word shared by the item and the mob
+    (Plainstrider Beak, Ornery Plainstrider) shows the line with "probably drops". A herb or ore node
+    with the item's own name also gets a bag;
+  - a paw for a "Tame a …" pet quest;
+  - a quest mark for any other objective that names it.
+
+  Finished objectives are left out. The quest log is read again only after it changes, and only
+  when a minimap tooltip needs it. Diagnostics shows the last minimap tooltip read ("Minimap quest
+  tooltip: 2 names (…): 1 quest lines").
 
 ### The menu (right-click)
 
@@ -293,6 +307,15 @@ the Warlock.
   summary (`X/6`, green/yellow/red; hover to see which raid buffs—including variants like Arcane
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing,
   and click to post any missing buffs to `/p` and `/ra`).
+  **Camp buffs** (on every character): a Forever camp object's buff doesn't stack with one class
+  buff, so it fills that buff's line (`+ <camp buff> (camp)`) and counts toward `X/6`: First Aid Kit
+  for Power Word: Fortitude, Incense Candle for Arcane Intellect, Faction Banner for Divine Spirit,
+  Enchanted Lute for Mark of the Wild, Fish Bowl for Blessing of Kings, Mana Well for Blessing of
+  Wisdom, Lodestone for Blessing of Might (on a Hunter). A camp buff that fills none of the six
+  (Sharpening Wheel's Strength, Camp Chair's crit, Lodestone on a Warlock) is listed under them with
+  a gold star and what it does. Guides don't give the buffs' names in game, so a camp buff is
+  recognised by its known spell IDs or by name, and what it covers is read from its own tooltip
+  (the stat it raises). Diagnostics shows the camp buffs seen and what each covered.
   Consumables show bag counts (total charges across bottles for Wizard Oil), active buffs show
   radial cooldown sweeps + remaining duration, and missing or <5m buffs pulse gold (Flask & Elixir
   glow only while in a raid group). Left and right click do the same thing on every box (right click acts on release, so a right-drag only moves the bar). Right-drag to reposition; `/w60 buffs debug` lists active buff
