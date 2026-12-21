@@ -9,9 +9,10 @@ local dir, out = arg[1], arg[2]
 -- ---------- fake UI widgets: remember what matters, accept everything else ----------
 local frames = {}
 gameErrs = 0
-theHandler = function() gameErrs = gameErrs + 1 end
+ScriptErrorsFrame = { DisplayMessageInternal = function() gameErrs = gameErrs + 1 end }
+theHandler = function() end
 function geterrorhandler() return theHandler end
-function seterrorhandler(h) theHandler = h end
+function seterrorhandler() error("the addon must not replace the game's error handler") end
 local W = {}
 local function widget(name)
   local w = setmetatable({ scripts = {}, attrs = {}, events = {}, shown = true, name = name }, W)
@@ -447,10 +448,10 @@ title = "In Demand - Blackrock Legal Records"; fire("QUEST_COMPLETE"); fire("QUE
 T = T + 61; fire("ENCOUNTER_END", 1, "General Drakkisath", 1, 5, 1)
 -- errors on screen that never pass through the addon are listed too, and still reach the game's handler
 check(gameErrs == 0, "no Lua errors so far")
-for _ = 1, 3 do theHandler("Blizzard_X.lua:1: oops") end
+for _ = 1, 3 do ScriptErrorsFrame:DisplayMessageInternal("Blizzard_X.lua:1: oops", 1) end
 fire("UI_ERROR_MESSAGE", 50, "You are too far away.")
 check(gameErrs == 3 and WarlockSixtyDB.diag.luaErrs[1].n == 3 and WarlockSixtyDB.diag.luaErrs[1].msg == "Blizzard_X.lua:1: oops"
-  and WarlockSixtyDB.diag.redErrs[1].msg == "You are too far away.", "Lua errors and red messages on screen are counted for Diagnostics, and the game's own handler still gets them")
+  and WarlockSixtyDB.diag.redErrs[1].msg == "You are too far away.", "Lua errors and red messages on screen are counted for Diagnostics, and Blizzard's error window still gets them")
 -- a broken game API must be recorded in diag.errs, not stop the addon
 local savedTitleFn = C_QuestLog.GetTitleForQuestID
 C_QuestLog.GetTitleForQuestID = function() error("simulated API change", 0) end
@@ -2751,8 +2752,8 @@ do
     frames_.softinteract = nil
     hh.refresh()
     check(WarlockSixtyDB.diag.hunt:find("quest items and loot: 5, interact settings 1/0/0/0/10", 1, true)
-      and WarlockSixtyDB.diag.hunt:find("no nameplate for Serpentbloom", 1, true), "Diagnostics says so, with the items drawn and WoW's settings")
-    check(WarlockSixtyDB.diag.interact:find("last object: Serpentbloom, cursor none, quest says no, marker mid-screen (no nameplate)", 1, true), "...and what WoW said about it")
+, "Diagnostics says so, with the items drawn and WoW's settings")
+    check(WarlockSixtyDB.diag.interact:find("last object: Serpentbloom (interact), cursor none, quest says no, game says nil/nil/nil, marker mid-screen (no nameplate)", 1, true), "...and what WoW said about it")
 
     face("Mailbox", "GameObject-0-4")
     check(count() == 0, "an object no quest wants gets nothing")
@@ -2801,10 +2802,10 @@ do
     check(near.softinteract == nil, "unticking it stops the markers")
     cb:SetChecked(true); cb:Click()
     check(near.softinteract and tried == 0, "ticking it brings them back, and neither writes a WoW setting")
-    cv.SoftTargetInteract = 0; hh.toggleWindow(); hh.toggleWindow()
+    cv.SoftTargetInteract, cv.GamePadEnable = 0, 0; hh.toggleWindow(); hh.toggleWindow()
     check(hh.ui().win.foot.text:find("Interact Key is off", 1, true), "the window says when WoW's Interact Key is off")
-    cv.SoftTargetInteract, cv.GamePadEnable = 1, 1; hh.toggleWindow(); hh.toggleWindow()
-    check(not hh.ui().win.foot.text:find("Interact Key", 1, true), "...and not when it's on for the gamepad in use")
+    cv.GamePadEnable = 1; hh.toggleWindow(); hh.toggleWindow() -- Blizzard turns it off itself while you fight
+    check(not hh.ui().win.foot.text:find("Interact Key", 1, true), "...but not with a gamepad, where Blizzard switches it")
 
     -- loot: a bag over a body or a chest
     local loot, reads = { ["Creature-0-20"] = true }, 0
@@ -2849,6 +2850,57 @@ do
     check(near.nameplate7 and near.nameplate7.kind == "take" and count() == 1, "killed, it gets the loot bag instead")
     u.softinteract = nil; hide("nameplate7"); fire("PLAYER_SOFT_INTERACT_CHANGED"); settle()
     CanLootUnit = nil
+    -- the gamepad: no nameplate for a body (Blizzard keeps them off). What Blizzard's own Interact button
+    -- goes by says whether there's loot, for the interact target and for your target.
+    local take, reach = { ["Creature-0-23"] = true }, false
+    UnitHasLootInteraction = function(x) return u[x] ~= nil and take[u[x][2]] == true end
+    UnitIsInInteractRange = function() return reach end
+    dead["Creature-0-23"] = true
+    u.softinteract = { "Kolkar Drudge", "Creature-0-23" }
+    fire("PLAYER_SOFT_INTERACT_CHANGED")
+    local e = near.softinteract
+    check(e and e.kind == "take" and e.art.spot and e.art.shown and e.art.count.text == "Loot: Kolkar Drudge" and not e.inRange and rowText() == "Kolkar Drudge · loot",
+      "with a gamepad, a body with loot gets a loot bag mid-screen, with its name")
+    reach = true; ticks()
+    check(e.inRange and e.art.back.color[2] > e.art.back.color[1] and rowText() == "Kolkar Drudge · loot, in reach", "it turns green once it's in reach")
+    take["Creature-0-23"] = nil; ticks()
+    check(count() == 0 and not e.art.shown and rowText() == "", "looted, it goes")
+    u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); settle()
+    reach = false
+    -- your target, killed from a distance: it isn't the interact target yet
+    CanLootUnit = function(g) return take[g] == true, false end
+    u.target = { "Kolkar Drudge", "Creature-0-24" }
+    state.combat = true; fire("PLAYER_TARGET_CHANGED")
+    check(count() == 0, "a living target gets no bag")
+    local w = hh.ui().watcher
+    local function second() w.scripts.OnUpdate(w, 1.1) end
+    check(w.shown, "...but it's watched")
+    dead["Creature-0-24"], take["Creature-0-24"] = true, true
+    second()
+    check(near.target and near.target.art == nil and rowText() == "Kolkar Drudge · loot", "killed while others still fight, it's in the Nearby list only")
+    state.combat = false; ticks()
+    check(near.target.art and near.target.art.spot and near.target.art.shown and near.target.art.count.text == "Loot: Kolkar Drudge", "after the fight it gets the bag, with no event to say so")
+    u.softinteract = u.target; fire("PLAYER_SOFT_INTERACT_CHANGED")
+    check(count() == 1 and near.softinteract.art.shown and rowText() == "Kolkar Drudge · loot", "walked up to, it's still one bag")
+    u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED")
+    check(near.target and near.target.art.shown, "turned away from, it's your target's again")
+    -- a second one, and one that dies on its nameplate: listed without facing them
+    show("nameplate8", "Kolkar Drudge", "Creature-0-25")
+    dead["Creature-0-25"], take["Creature-0-25"] = true, true
+    state.combat = true; hide("nameplate8"); state.combat = false; second()
+    u.target = nil; fire("PLAYER_TARGET_CHANGED"); second()
+    check(count() == 0 and rowText() == "Kolkar Drudge x2 · loot", "bodies you aren't facing are counted in the Nearby list")
+    check(WarlockSixtyDB.diag ~= nil and hh.ui().stats.far == 2, "...and in Diagnostics")
+    WarlockSixtyDB.opt.huntLootOff = true; second()
+    check(rowText() == "", "not with loot bags off")
+    WarlockSixtyDB.opt.huntLootOff = nil
+    check(not w.shown, "with nothing left to watch, it stops")
+    u.target = { "Kolkar Drudge", "Creature-0-25" }; dead["Creature-0-25"] = nil; fire("PLAYER_TARGET_CHANGED"); dead["Creature-0-25"] = true
+    second(); check(near.target ~= nil, "watched again")
+    take = {}; second()
+    check(count() == 0 and rowText() == "" and not w.shown, "looted, they leave the list and it stops")
+    u.target = nil; fire("PLAYER_TARGET_CHANGED"); settle()
+    CanLootUnit, UnitHasLootInteraction, UnitIsInInteractRange = nil, nil, nil
     -- places
     WarlockSixtyDB.lootPlaces = nil
     face("Battered Chest", "GameObject-0-30")
@@ -2902,6 +2954,14 @@ do
       "a hunt list works on the Warlock too, is kept per character, and quest icons stay on the Hunter")
     hide("nameplate1"); hide("nameplate2"); settle()
     ns.hunt.slash("clear")
+    dead["H-82"] = true
+    UnitHasLootInteraction = function(x) return x == "target" end
+    u.target = { "Kolkar Stormer", "H-82" }
+    ns.hunt.lookItem()
+    check(wn.target and wn.target.kind == "take" and wn.target.art.shown, "loot bags work on the Warlock too")
+    UnitHasLootInteraction, u.target = nil, nil
+    ns.hunt.lookItem()
+    check(wn.target == nil, "...and go with the target")
 
     -- nameplates switched off: the header says so
     check(hns.hunter.map.platesOff() == false, "no nameplate warning when the game doesn't say they're off")

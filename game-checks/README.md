@@ -342,21 +342,25 @@ the Warlock.
     shared word (`7?`). In a dungeon, where WoW can hide its name, the game's yes is enough: with one
     collect objective open it's taken for that one.
   - **It never shows an exclamation mark:** a quest object it can't match to an item still gets the bag.
-- **Loot bags on bodies and chests** (Hunter only): a pale bag and beam over a body or chest with loot for
-  you, in the same way and with the same limit (one at a time, a few yards away, in front of you).
-  - **Bodies:** the game says whether one still has loot for you (`CanLootUnit`); the bag goes once it's
-    empty. A quest mob's sword turns into the bag when you kill it.
-  - **Chests and other objects:** WoW doesn't tell an addon a chest from a mailbox, so it goes by names like
-    chest, footlocker, crate, barrel or clam, by a loot, herb or ore cursor, and learns the name of anything else you loot (herbs, ore,
-    odd containers) for every character (`lootPlaces`). Fishing doesn't count.
+- **Loot bags on bodies and chests** (every character): a pale bag for whatever you could loot.
+  - **Which body:** the one your Interact button would pick, else your target once it's dead (so also one
+    you shot from a distance). The game says whether it has loot for you, with the same check Blizzard's
+    own gamepad Interact button uses (`UnitHasLootInteraction`, else `CanLootUnit`). The bag turns green once the body is
+    in reach, and goes when it's empty.
   - **Where the marker goes** (quest items and loot): on the thing's nameplate if WoW gives it one, else in
-    the middle of the screen, above your character, with its name and no beam ("Serpentbloom 7"). Not
-    mid-screen while you're fighting.
-  - **It only watches.** WoW's Interact Key has to be on (it is with the gamepad); the hunt list window says
-    so when it's off. 1.18.0 also raised WoW's `SoftTarget*` settings. On Forever's Gamepad interface,
-    Blizzard's own code runs on each such write, as if the addon had called it, and can then be blocked
-    until `/reload`. So 1.18.1 writes none of them, doesn't touch Blizzard's nameplate frames, and puts back
-    what 1.18.0 raised (`itemCvars`) at the first logout or `/reload`.
+    the middle of the screen, above your character, with its name and no beam ("Loot: Kolkar Drudge",
+    "Serpentbloom 7"). With a gamepad it's always mid-screen: Blizzard's gamepad code keeps
+    `SoftTargetNameplateInteract` at 0. Not mid-screen while you're fighting.
+  - **The other bodies around you** are counted in the Nearby list ("Kolkar Drudge x2 · loot"). They're mobs you
+    targeted, or whose nameplate went during a fight, asked about once a second for three minutes. WoW
+    doesn't tell an addon where a body lies, so there's no marker over those.
+  - **Chests and other objects:** WoW doesn't tell an addon a chest from a mailbox, so it goes by the game's
+    loot check, a loot, herb or ore cursor, and names like chest, footlocker, crate, barrel or clam. It
+    learns the name of anything else you loot for every character (`lootPlaces`). Fishing doesn't count.
+  - **It only watches.** 1.18.0 also raised WoW's `SoftTarget*` settings. Each such write runs Blizzard's own code on the
+    addon's account, and WoW can then block that code, with errors until `/reload` (other addons' authors
+    report the same). So 1.18.1 writes none of them, doesn't touch Blizzard's nameplate frames, and puts
+    back what 1.18.0 raised (`itemCvars`) at the first logout or `/reload`.
 
   Diagnostics' "Hunt" line says how many icons were drawn, how many were on ground items and loot, WoW's five interact settings, the last alarm, whether tooltips list kills
   and drops on this client, and anything WoW refused. The "Interact target" line says what WoW reported

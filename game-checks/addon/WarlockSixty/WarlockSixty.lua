@@ -3280,7 +3280,7 @@ handlers.ADDON_ACTION_FORBIDDEN = blocked("blocked by WoW")
 handlers.ADDON_ACTION_BLOCKED = blocked("blocked in combat")
 
 -- Every error on screen while you play, whoever's it is: this addon can upset WoW's own code, and those
--- errors never pass through here otherwise. Lua errors (the game's own handler still gets them) and red
+-- errors never pass through here otherwise. Lua errors and red
 -- messages, the first few of each with how often. Kept until the addon updates; Diagnostics lists them.
 do
 local function noteSeen(list, max, text)
@@ -3292,12 +3292,10 @@ local function noteSeen(list, max, text)
   for _, e in ipairs(diag[list]) do if e.msg == text then e.n = e.n + 1; return end end
   if #diag[list] < max then table.insert(diag[list], { msg = text, n = 1 }) end
 end
-if seterrorhandler and geterrorhandler then
-  local old = geterrorhandler()
-  pcall(seterrorhandler, function(msg, ...)
-    pcall(noteSeen, "luaErrs", 8, msg)
-    if old then return old(msg, ...) end
-  end)
+-- Blizzard's error window hears of every Lua error, shown or not. It's only listened to: replacing the
+-- game's error handler would make its window open on this addon's account, which the gamepad code forbids.
+if hooksecurefunc and type(ScriptErrorsFrame) == "table" and ScriptErrorsFrame.DisplayMessageInternal then
+  pcall(hooksecurefunc, ScriptErrorsFrame, "DisplayMessageInternal", function(_, msg) pcall(noteSeen, "luaErrs", 8, msg) end)
 end
 handlers.UI_ERROR_MESSAGE = function(_, msg) noteSeen("redErrs", 6, msg) end
 end
