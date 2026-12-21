@@ -323,10 +323,18 @@ the Warlock.
     - Each press picks its mob right then (out of combat WoW lets the button change just before its
       action runs): your target if a quest wants it, then your soft target, then the quest mobs
       noticed most recently, then any quest mob's nameplate, then the mouseover; never one already
-      marked or dead. Nameplates are found through the game's nameplate list as well as the event
-      that showed them. WoW freezes the key in combat, so it's emptied when combat starts and
+      marked or dead. Nameplates are tracked as they appear and disappear (and through the game's
+      nameplate list too), so every quest mob with a nameplate is in the running. WoW freezes the key in combat, so it's emptied when combat starts and
       readied again when it ends. Diagnostics also says how mobs were noticed ("mobs noticed by:
       plate 30, softenemy 8, target 2").
+    - A marker that shows a moment after the press still counts as placed, even if a mouseover
+      readied the key for another mob meanwhile.
+    - **Marker above the head:** WoW draws raid markers only on nameplates, never on the mob
+      itself, and Blizzard's nameplate puts it beside the name. On the Hunter the addon moves it to
+      just above the nameplate and makes it half as big again, so it reads as over the mob's head.
+      That works on Blizzard's own nameplates only: a nameplate addon (Plater, say) draws its own
+      markers where it chooses. Diagnostics shows it ("Raid marker placement: 12 nameplates lifted
+      (marker above the nameplate)", or the problem with the latest nameplate).
 
     Solo the markers are yours alone, in a party everyone sees them, and in a raid it marks only if
     you're leader or assist. If WoW refuses a marker (Forever reports that as `UNKNOWN()`), marking

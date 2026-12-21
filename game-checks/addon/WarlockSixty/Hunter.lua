@@ -507,6 +507,7 @@ end
 local heard, marked, seen, wantedSeen, seenN = {}, {}, {}, {}, 0
 local pending, order = {}, {} -- quest mobs waiting for the marker key: guid -> true, and oldest first
 local lastToken = {} -- guid -> the unit token it was last seen with (a nameplate preferred)
+local plateUnits = {} -- nameplate unit tokens showing now, from the game's added/removed events
 local armed, markBtn -- what the marker key will mark ({ guid, unit, marker, name }), and its secure button
 local platesNote -- the nameplate range, once raised (see M.widenPlates)
 local lastSound, markBlocked = 0, false
@@ -623,12 +624,14 @@ local function locked() return InCombatLockdown and InCombatLockdown() end
 -- A unit token that is this mob right now: its nameplate first (steady while it shows), then
 -- target, soft target or mouseover (those move to other mobs; see M.recheck).
 local function plateTokens()
-  local out = {}
+  local out, have = {}, {}
+  for u in pairs(plateUnits) do out[#out + 1], have[u] = u, true end
+  table.sort(out)
   if C_NamePlate and C_NamePlate.GetNamePlates then
     local ok, plates = pcall(C_NamePlate.GetNamePlates)
     for _, p in ipairs((ok and type(plates) == "table") and plates or {}) do
       local u = p.namePlateUnitToken or (p.UnitFrame and p.UnitFrame.unit)
-      if type(u) == "string" then out[#out + 1] = u end
+      if type(u) == "string" and not have[u] then out[#out + 1], have[u] = u, true end
     end
   end
   return out
@@ -810,9 +813,12 @@ local function afterPress()
     return
   end
   if C_Timer and C_Timer.After then
+    -- events may re-ready the key in this half second (a new table for the same mob), so judge by
+    -- the mob: its marker showing counts, whatever the key is readied for now
     C_Timer.After(0.5, function()
-      if armed ~= a then return end
-      if placedOn(a) then pcall(placed, a) else pcall(missed, a) end
+      if marked[a.guid] then return end
+      if placedOn(a) then pcall(placed, a)
+      elseif not armed or armed.guid == a.guid then pcall(missed, a) end
     end)
   else
     missed(a)
@@ -924,6 +930,46 @@ function M.status()
   return text, lines
 end
 
+-- ---------- Raid markers above the nameplate ----------
+-- WoW draws a raid marker only on the mob's nameplate (and unit frames); Blizzard's nameplates put it
+-- at the side. On the Hunter it's moved to sit centred above the nameplate, half as big again, so it
+-- reads as over the mob's head. Blizzard's own nameplates only: a nameplate addon draws its own.
+local lift = { moved = 0, why = nil }
+function M.liftIcon(unit)
+  if not H.active() then return end
+  local why
+  if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then why = "no C_NamePlate"
+  else
+    local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+    local uf = ok and type(plate) == "table" and plate.UnitFrame
+    local f = uf and (uf.RaidTargetFrame or uf.RaidTargetIcon or uf.raidTargetIcon)
+    if not uf then why = "no Blizzard nameplate frame (a nameplate addon draws them)"
+    elseif not f then why = "no raid icon on Blizzard's nameplate frame"
+    elseif f.IsForbidden and f:IsForbidden() == true then why = "nameplate locked by WoW here"
+    else
+      local anchor = uf.name or uf.healthBar or uf
+      local okP = pcall(function()
+        f:ClearAllPoints()
+        f:SetPoint("BOTTOM", anchor, "TOP", 0, 2)
+        if f.SetScale then f:SetScale(1.5) end
+      end)
+      if okP and not f.jbLifted then f.jbLifted, lift.moved = true, lift.moved + 1 end
+      if not okP then why = "WoW refused moving it" end
+    end
+  end
+  lift.why = why -- describes the latest nameplate, so one that worked clears an older problem
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if diag then
+    diag.raidIcon = lift.why and ("%d nameplates lifted; last problem: %s"):format(lift.moved, lift.why)
+      or ("%d nameplates lifted (marker above the nameplate)"):format(lift.moved)
+  end
+end
+
+-- Blizzard re-anchors a nameplate as it sets it up, so this runs a moment after the game's own handler.
+local function liftSoon(unit)
+  if C_Timer and C_Timer.After then C_Timer.After(0, function() pcall(M.liftIcon, unit) end) else pcall(M.liftIcon, unit) end
+end
+
 -- ---------- Nameplate range ----------
 -- Quest mobs are noticed when their nameplate shows, so on the Hunter (with the sound or markers on)
 -- the nameplate range is raised to the most the game allows, once per login, out of combat. It's
@@ -989,11 +1035,17 @@ if CreateFrame then
   ev:RegisterEvent("PLAYER_REGEN_DISABLED")
   ev:RegisterEvent("PLAYER_REGEN_ENABLED")
   ev:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+  ev:RegisterEvent("RAID_TARGET_UPDATE")
   -- gamepad soft targeting (Steam Deck): newer clients only, so a client without it isn't an error
   pcall(ev.RegisterEvent, ev, "PLAYER_SOFT_ENEMY_CHANGED")
   ev:SetScript("OnEvent", function(_, e, a1, a2)
     if e == "LOOT_OPENED" then M.onLoot()
-    elseif e == "NAME_PLATE_UNIT_ADDED" then M.nearby(a1)
+    elseif e == "NAME_PLATE_UNIT_ADDED" then
+      if a1 then plateUnits[a1] = true end
+      M.nearby(a1)
+      if H.active() then liftSoon(a1) end
+    elseif e == "RAID_TARGET_UPDATE" then
+      if H.active() then for u in pairs(plateUnits) do liftSoon(u) end end
     elseif e == "PLAYER_SOFT_ENEMY_CHANGED" then M.nearby("softenemy"); M.recheck()
     elseif e == "PLAYER_REGEN_DISABLED" then disarm()
     elseif e == "PLAYER_ENTERING_WORLD" then
@@ -1002,7 +1054,9 @@ if CreateFrame then
     elseif e == "PLAYER_REGEN_ENABLED" then
       if H.active() then M.arm() end
       if platesWanted then pcall(M.widenPlates) end
-    elseif e == "NAME_PLATE_UNIT_REMOVED" then if armed and armed.unit == a1 then M.arm(a1) end
+    elseif e == "NAME_PLATE_UNIT_REMOVED" then
+      if a1 then plateUnits[a1] = nil end
+      if armed and armed.unit == a1 then M.arm(a1) end
     elseif e == "PLAYER_LOGOUT" then if H.active() then noteNearby(); noteKey() end
     elseif e == "UPDATE_MOUSEOVER_UNIT" then M.nearby("mouseover"); M.recheck()
     elseif e == "PLAYER_TARGET_CHANGED" then M.nearby("target"); M.recheck()

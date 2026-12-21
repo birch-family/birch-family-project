@@ -29,7 +29,7 @@
     {
       "path": "addon/WarlockSixty/Hunter.lua",
       "to": "addon",
-      "sha256": "c3fc349bb0d7f55ef0f6e01c42d673eceaf6fe79d2f6d6e822eacca4728a1d31"
+      "sha256": "02ef2aaf6dc7f9abdd6007b802d748fb919440733cc9fba92e39d01a30b41095"
     },
     {
       "path": "addon/WarlockSixty/Shopping.lua",

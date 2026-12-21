@@ -2283,7 +2283,7 @@ do
     check(mb and table.concat(mb.clicks or {}, ",") == "LeftButtonDown", "the marker key's secure button exists and acts on one half of a press")
     -- what WoW does on a press: the secure button places the marker its attributes say (each way can
     -- be switched off here, as if the game didn't honour it), or refuses it
-    local refuse, ignores, icons = false, {}, {}
+    local refuse, ignores, icons, late = false, {}, {}, nil
     GetRaidTargetIndex = function(u) return plates[u] and icons[plates[u][2]] end
     local function press()
       mb.scripts.PreClick(mb, "LeftButton")
@@ -2293,7 +2293,7 @@ do
       if unit and not ignores[t] then
         if refuse then fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "UNKNOWN()")
         elseif plates[unit] then
-          icons[plates[unit][2]] = tonumber(k)
+          if late then late[#late + 1] = { plates[unit][2], tonumber(k) } else icons[plates[unit][2]] = tonumber(k) end
           marks[#marks + 1] = unit .. "=" .. k
         end
       end
@@ -2460,7 +2460,40 @@ do
     check(marks[10] == "nameplate13=1", "when the star's mob dies, the next quest mob gets the star again")
     UnitIsDead = uid
     plates.target, plates.nameplate12, plates.nameplate13 = nil, nil, nil
-    check(WarlockSixtyDB.diag.markKey:find("mobs noticed by: mouseover 1, plate ", 1, true)
+    -- the game shows the marker a moment after the press, and meanwhile a mouseover re-readies the
+    -- key: the press still counts once the marker shows
+    local placedBefore = tonumber(WarlockSixtyDB.diag.markKey:match("(%d+) placed"))
+    local missedBefore = WarlockSixtyDB.diag.markKey:match("(%d+) placed nothing")
+    plates.nameplate14 = { "Kolkar Stormer", "G-17" }
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate14")
+    late = {}
+    press()
+    fire("UPDATE_MOUSEOVER_UNIT")
+    for _, l in ipairs(late) do icons[l[1]] = l[2] end
+    late = nil
+    settle()
+    check(tonumber(WarlockSixtyDB.diag.markKey:match("(%d+) placed")) == placedBefore + 1
+      and WarlockSixtyDB.diag.markKey:match("(%d+) placed nothing") == missedBefore,
+      "a marker that shows a moment late still counts as placed, not as a miss")
+    -- the marker sits above Blizzard's nameplate, bigger, so it reads as over the mob's head
+    local rtf = widget()
+    rtf.SetPoint = function(self, p, _, rp, x, y) self.pt = ("%s>%s:%s,%s"):format(p, rp, x, y) end
+    rtf.SetScale = function(self, sc) self.sc = sc end
+    C_NamePlate = { GetNamePlates = function() return {} end, GetNamePlateForUnit = function(u)
+      if u == "nameplate15" then return { UnitFrame = { RaidTargetFrame = rtf, name = widget() } } end
+      if u == "nameplate16" then return {} end
+    end }
+    plates.nameplate15 = { "Kolkar Drudge", "G-18" }
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate15"); settle()
+    check(rtf.pt == "BOTTOM>TOP:0,2" and rtf.sc == 1.5 and WarlockSixtyDB.diag.raidIcon == "1 nameplates lifted (marker above the nameplate)",
+      "on Blizzard's nameplates the raid marker is moved above the nameplate and made half as big again")
+    plates.nameplate16 = { "Kolkar Drudge", "G-19" }
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate16"); settle()
+    check(WarlockSixtyDB.diag.raidIcon:find("last problem: no Blizzard nameplate frame", 1, true),
+      "a nameplate addon's plates are left alone, and Diagnostics says so")
+    fire("NAME_PLATE_UNIT_REMOVED", "nameplate15"); fire("NAME_PLATE_UNIT_REMOVED", "nameplate16")
+    C_NamePlate, plates.nameplate14, plates.nameplate15, plates.nameplate16 = nil, nil, nil, nil
+    check(WarlockSixtyDB.diag.markKey:find("mobs noticed by: mouseover 2, plate ", 1, true)
       and WarlockSixtyDB.diag.markKey:find("softenemy 2", 1, true),
       "Diagnostics says how mobs were noticed (nameplates, soft target, target, mouseover)")
     check(hns.hunter.map.status():find("set a marker key", 1, true) == nil, "with a key bound, the header doesn't ask for one")
