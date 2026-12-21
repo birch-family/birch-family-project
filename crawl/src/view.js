@@ -84,7 +84,7 @@ export function publicView(state, idx, pack) {
       notes: (def.notes || []).map((n) => ({ title: n.title, text: n.text })),
       inventory: live.inventory.map((slot) => {
         const it = getItemDef(state, idx, slot.itemId) || {};
-        return { itemId: slot.itemId, qty: slot.qty, equipped: slot.equipped, name: it.name || slot.itemId, kind: it.kind || 'misc', slot: it.slot || '', rarity: it.rarity || '', icon: it.icon || '', text: it.text || '', equippable: !!it.equippable, usable: !!it.usable, custom: !!it.custom, heal: it.use?.healSlots ? { manaCost: it.use.manaCost || 0 } : null };
+        return { itemId: slot.itemId, qty: slot.qty, equipped: slot.equipped, name: it.name || slot.itemId, kind: it.kind || 'misc', slot: it.slot || '', rarity: it.rarity || '', icon: it.icon || '', text: it.text || '', equippable: !!it.equippable, usable: !!it.usable, custom: !!it.custom, twoHanded: !!it.twoHanded, heal: it.use?.healSlots ? { manaCost: it.use.manaCost || 0 } : null };
       }),
       achievements: live.achievements,
       kills: live.kills || [],

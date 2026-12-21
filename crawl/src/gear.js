@@ -7,6 +7,7 @@ import { withMod } from './dice.js';
 
 const SINGLE_SLOTS = new Set(['head', 'torso', 'arms', 'legs', 'feet']);
 const MAX_ACCESSORIES = 10;
+const HANDS = 2;
 const ALLOWED_AI_DICE = new Set(['1d4', '1d6', '1d8']);
 const ALLOWED_AI_RARITIES = new Set(['common', 'uncommon', 'rare']);
 const DAMAGE_TYPES = ['bludgeoning', 'piercing', 'slashing', 'fire', 'cold', 'lightning', 'acid', 'poison', 'psychic', 'force'];
@@ -17,30 +18,82 @@ export function getItemDef(state, idx, itemId) {
   return idx?.items?.get(itemId) || state?.customItems?.[itemId] || null;
 }
 
+/**
+ * What a piece of worn gear is called → the slot it goes in, following the book's character sheets
+ * (cloaks, capes, belts, quivers, pins and kneepads are all Accessories there; a shield is held).
+ * Whole words only, so a "string vest" isn't a ring.
+ */
+const SLOT_WORDS = Object.entries({
+  hands: 'buckler|shield|targe',
+  head: 'helmet|helm|hat|cap|skullcap|crown|circlet|tiara|glasses|hood|bandana|headband|beanie|mask|halo',
+  arms: 'glove|gauntlet|bracer|vambrace|mitten|sleeve|handwrap',
+  legs: 'pants|jeans|trousers|shorts|boxers|leggings|greaves|skirt|kilt',
+  feet: 'boot|shoe|sneaker|sock|sandal|slipper|croc',
+  accessories: 'collar|bell|ring|necklace|ribbon|patch|charm|amulet|harness|bracelet|earring|cape|cloak|belt|sash|scarf|talisman|quiver|crupper|pin|brooch|badge|medal|medallion|pendant|locket|kneepad|goggles|tattoo|tag|nametag|watch|pouch|backpack',
+  torso: 'shirt|jacket|vest|hoodie|coat|robe|tunic|armor|breastplate|chestplate|mail|chainmail|hauberk|cuirass|scrubs|suit|tracksuit|overalls|pajamas|fatigues|dress|sweater|clothes|poncho|apron',
+}).map(([slot, words]) => [slot, new RegExp(`\\b(?:${words})(?:e?s)?\\b`, 'g')]);
+
+/** The slot a gear name describes, or null. "Cloak of the Shield Bearer" is a cloak; "Shield Pin" is a pin. */
+function slotFromName(name) {
+  const head = String(name || '').toLowerCase().split(/\s+(?:of|on|with|from|for)\s+|\(/)[0];
+  const found = [];
+  for (const [slot, re] of SLOT_WORDS) for (const m of head.matchAll(re)) found.push({ slot, at: m.index });
+  if (!found.length) return null;
+  // A whole outfit ("flannel shirt, jeans and boots") counts as legwear, so a jacket still goes over it.
+  const garments = new Set(found.map((f) => f.slot).filter((s) => s === 'torso' || s === 'legs' || s === 'feet'));
+  if (garments.size > 1 && /,|&|\band\b/.test(head)) return 'legs';
+  return found.sort((a, b) => b.at - a.at)[0].slot;
+}
+
 /** Determine which official DCC gear slot an item occupies. */
 export function slotOfItem(it) {
   if (!it) return 'accessories';
   const explicit = String(it.slot || '').toLowerCase();
-  if (SINGLE_SLOTS.has(explicit) || explicit === 'hands' || explicit === 'accessories') return explicit;
-  const nm = `${it.name || ''} ${it.kind || ''}`.toLowerCase();
+  const known = SINGLE_SLOTS.has(explicit) || explicit === 'hands' || explicit === 'accessories';
+  // A slot written by the pack's author is trusted. One the AI GM made up is not: it has filed
+  // bucklers under "torso", so for its items the kind and the name decide first.
+  if (known && !it.custom) return explicit;
   if (it.kind === 'weapon' || it.attack) return 'hands';
-  if (/helmet|hat|crown|glasses|tiara|hood\b|bandana|mask/.test(nm)) return 'head';
-  if (/gloves|gauntlet|bracer|sleeve/.test(nm)) return 'arms';
-  if (/boots|shoes|socks|sandals|slippers|crocs/.test(nm)) return 'feet';
-  if (/pants|jeans|shorts|boxers|leggings|skirt/.test(nm)) return 'legs';
-  if (/collar|bell|ring|necklace|ribbon|patch|charm|amulet|harness|bracelet|earring/.test(nm)) return 'accessories';
-  if (it.kind === 'armor' || it.kind === 'apparel') return 'torso';
-  return 'accessories';
+  const named = slotFromName(it.name);
+  if (named) return named;
+  if (known) return explicit;
+  return it.kind === 'armor' || it.kind === 'apparel' ? 'torso' : 'accessories';
 }
 
+const TWO_HANDED_TEXT = /\b(?:two|2|both)[-\s]*hand(?:s|ed|er)?\b|\b2h\b/i;
+const ONE_HANDED_TEXT = /\b(?:one|1|single)[-\s]*hand(?:s|ed|er)?\b|\bhand crossbow\b|\bversatile\b/i;
+// Weapon types that always take two hands (the book's weapon table, plus long guns and big blades).
+const TWO_HANDED_WEAPONS = /\b(?:(?:long|short|cross)?bow|slingshot|shotgun|rifle|carbine|musket|blunderbuss|(?:sub)?machine ?gun|minigun|launcher|bazooka|great ?(?:sword|axe|club|hammer)|warhammer|sledge ?hammer|maul|halberd|polearm|pike|glaive|quarterstaff)s?\b/i;
+
 export function isTwoHanded(it) {
-  return !!it?.twoHanded || /\btwo[- ]?hands?\b/i.test(String(it?.text || ''));
+  if (!it) return false;
+  if (it.twoHanded || Number(it.hands) === 2 || Number(it.attack?.hands) === 2) return true;
+  const words = `${it.name || ''} · ${it.text || ''}`;
+  if (ONE_HANDED_TEXT.test(words)) return false;
+  if (TWO_HANDED_TEXT.test(words)) return true;
+  return (it.kind === 'weapon' || !!it.attack) && TWO_HANDED_WEAPONS.test(String(it.name || ''));
 }
+
+/** How many of a crawler's two hands an item takes: 0 for anything worn. */
+export function handsNeeded(it) {
+  if (slotOfItem(it) !== 'hands') return 0;
+  return isTwoHanded(it) ? 2 : 1;
+}
+
+/** Short label for where an item goes, for inventory lists: "Two hands", "One hand", "Head"… */
+export function slotLabel(it) {
+  const slot = slotOfItem(it);
+  if (slot === 'hands') return isTwoHanded(it) ? 'Two hands' : 'One hand';
+  return slot === 'accessories' ? 'Accessory' : slot[0].toUpperCase() + slot.slice(1);
+}
+
+/** Things you use up or cast rather than wear or hold. */
+const canEquip = (it) => !(it?.kind === 'consumable' || it?.kind === 'spell' || it?.equippable === false);
 
 /**
  * Enforce slot rules when equipping `targetItemId` inside `inventory` (mutates inventory slots in place).
  * - Single-wear slots (head/torso/arms/legs/feet): swaps out any other equipped item in that slot.
- * - Hands: two-handed unequips other hands items; one-handed unequips two-handed (allows up to 2 one-handed).
+ * - Hands: a crawler has two. The oldest held items are put away until the new one fits.
  * - Accessories: allows up to 10 equipped accessories.
  */
 export function applyEquipSlotRules(inventory, targetItemId, equipped, resolveItem) {
@@ -51,41 +104,49 @@ export function applyEquipSlotRules(inventory, targetItemId, equipped, resolveIt
     return { ok: true, unequipped: [] };
   }
   const it = resolveItem(targetItemId);
+  if (it && !canEquip(it)) return { ok: false, error: `${it.name || 'That'} can't be equipped.` };
   const targetSlot = slotOfItem(it);
   const unequipped = [];
+  const others = inventory.filter((o) => o.itemId !== targetItemId && o.equipped && slotOfItem(resolveItem(o.itemId)) === targetSlot);
+  const putAway = (o) => { o.equipped = false; unequipped.push(o.itemId); };
 
   if (SINGLE_SLOTS.has(targetSlot)) {
-    for (const other of inventory) {
-      if (other.itemId !== targetItemId && other.equipped && slotOfItem(resolveItem(other.itemId)) === targetSlot) {
-        other.equipped = false;
-        unequipped.push(other.itemId);
-      }
-    }
+    others.forEach(putAway);
   } else if (targetSlot === 'hands') {
-    const twoH = isTwoHanded(it);
-    const held = inventory.filter((other) => other.itemId !== targetItemId && other.equipped && slotOfItem(resolveItem(other.itemId)) === 'hands');
-    if (twoH) {
-      for (const other of held) { other.equipped = false; unequipped.push(other.itemId); }
-    } else {
-      for (const other of held) {
-        if (isTwoHanded(resolveItem(other.itemId))) { other.equipped = false; unequipped.push(other.itemId); }
-      }
-      const stillHeld = held.filter((other) => other.equipped);
-      while (stillHeld.length >= 2) {
-        const drop = stillHeld.shift();
-        drop.equipped = false;
-        unequipped.push(drop.itemId);
-      }
+    let used = others.reduce((n, o) => n + handsNeeded(resolveItem(o.itemId)), 0);
+    // Two-handed things go first: putting one away always frees enough, so nothing else has to.
+    const order = [...others].sort((a, b) => handsNeeded(resolveItem(b.itemId)) - handsNeeded(resolveItem(a.itemId)));
+    for (const o of order) {
+      if (used + handsNeeded(it) <= HANDS) break;
+      used -= handsNeeded(resolveItem(o.itemId));
+      putAway(o);
     }
-  } else if (targetSlot === 'accessories') {
-    const acc = inventory.filter((other) => other.itemId !== targetItemId && other.equipped && slotOfItem(resolveItem(other.itemId)) === 'accessories');
-    if (acc.length >= MAX_ACCESSORIES) {
-      return { ok: false, error: `Accessories full (max ${MAX_ACCESSORIES}). Unequip one first.` };
-    }
+  } else if (others.length >= MAX_ACCESSORIES) {
+    return { ok: false, error: `Accessories full (max ${MAX_ACCESSORIES}). Unequip one first.` };
   }
 
   slot.equipped = true;
   return { ok: true, unequipped };
+}
+
+/**
+ * Put away whatever an inventory couldn't really have equipped at once (an old save, or a pack
+ * that starts someone overdressed): first in the list keeps its place. Items whose definition isn't
+ * known (a sealed pack that hasn't opened yet) are left alone. Returns the ids put away.
+ */
+export function repairLoadout(inventory, resolveItem) {
+  const used = {};
+  const putAway = [];
+  for (const s of inventory || []) {
+    const it = s?.equipped ? resolveItem(s.itemId) : null;
+    if (!it) continue;
+    const slot = slotOfItem(it);
+    const size = slot === 'hands' ? handsNeeded(it) : 1;
+    const room = slot === 'hands' ? HANDS : slot === 'accessories' ? MAX_ACCESSORIES : 1;
+    if (canEquip(it) && (used[slot] || 0) + size <= room) used[slot] = (used[slot] || 0) + size;
+    else { s.equipped = false; putAway.push(s.itemId); }
+  }
+  return putAway;
 }
 
 /** Extract DR bonus from an item (explicit `it.dr` or `"DR 1"` in its text). */
@@ -232,8 +293,9 @@ export function attackFromWeapon(item, statsMap, skills) {
 /**
  * Compute a crawler's live effective stats, armor (DR), evade, attacks, and skills after
  * applying equipped gear bonuses (without double-counting starting gear baked into `def`).
+ * `heldOnly`: an attack line that came with a starting weapon works only while that weapon is held.
  */
-export function effectiveCrawler(def, live, state, idx) {
+export function effectiveCrawler(def, live, state, idx, { heldOnly = false } = {}) {
   if (!def) return null;
   const inv = live?.inventory || [];
   const resolve = (id) => getItemDef(state, idx, id);
@@ -319,12 +381,22 @@ export function effectiveCrawler(def, live, state, idx) {
   }
 
   // Effective attacks: base attacks + attacks generated from newly equipped weapons
-  const attacks = (def.attacks || []).map((a) => ({ ...a }));
+  const startingWeapons = (def.inventory || [])
+    .map((s) => resolve(s.itemId))
+    .filter((it) => it && (it.kind === 'weapon' || it.attack));
+  const weaponsFor = (a) => (/^unarmed\b/i.test(a.name || '') ? [] : startingWeapons.filter((it) => matchesAttackName(a.name, it.name)));
+  const attacks = (def.attacks || []).map((a) => ({ ...a })).filter((a) => {
+    const from = heldOnly ? weaponsFor(a) : [];
+    return !from.length || from.some((it) => curEquippedIds.has(it.id));
+  });
   for (const slot of inv) {
     if (!slot.equipped) continue;
     const it = resolve(slot.itemId);
     if (!it || (it.kind !== 'weapon' && !it.attack)) continue;
-    if (attacks.some((a) => matchesAttackName(a.name, it.name))) continue;
+    const listed = heldOnly
+      ? attacks.some((a) => weaponsFor(a).some((w) => w.id === it.id))
+      : attacks.some((a) => matchesAttackName(a.name, it.name));
+    if (listed) continue;
     const derived = attackFromWeapon(it, stats, skills);
     if (derived) attacks.push(derived);
   }
@@ -363,6 +435,9 @@ export function sanitizeCustomItem(raw, { floor = 1, idPrefix = 'ai' } = {}) {
     const sl = String(raw.slot).toLowerCase();
     if (SINGLE_SLOTS.has(sl) || sl === 'hands' || sl === 'accessories') item.slot = sl;
   }
+  if (kind === 'weapon' || raw.attack) item.slot = 'hands';
+  else if (item.equippable) item.slot = slotOfItem(item);
+  if (item.slot === 'hands' && isTwoHanded({ ...item, twoHanded: raw.twoHanded === true })) item.twoHanded = true;
   if (Number.isFinite(Number(raw.dr)) && Number(raw.dr) > 0) {
     item.dr = Math.min(maxBonus, Math.round(Number(raw.dr)));
   }

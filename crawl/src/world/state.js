@@ -6,7 +6,7 @@
 import { STAT_KEYS } from '../pack.js';
 import { slotSize, difficultyFor, degreeOf } from '../rules.js';
 import { parseDice, rollDice, scoreFaces, withMod, doubleDice } from '../dice.js';
-import { effectiveCrawler, applyEquipSlotRules, sanitizeCustomItem, getItemDef } from '../gear.js';
+import { effectiveCrawler, applyEquipSlotRules, repairLoadout, sanitizeCustomItem, getItemDef } from '../gear.js';
 import { buildCrawler } from '../campaign/builder.js';
 import {
   WORLD_ROOMS,
@@ -524,6 +524,25 @@ export function migrateWorld(raw, { now = Date.now() } = {}) {
   return w;
 }
 
+/**
+ * Put away gear nobody could really be wearing or holding at once (two-handed weapon plus a sword,
+ * from a save made before the rules held) and tell the player. Needs the real item catalog, so the
+ * host calls it once the pack has opened; reduceWorld also runs it for whoever is acting.
+ * Returns true if anything changed.
+ */
+export function enforceLoadouts(world, catalog, now = Date.now(), onlyId = null) {
+  let changed = false;
+  for (const c of onlyId ? [world.crawlers?.[onlyId]] : Object.values(world.crawlers || {})) {
+    if (!c) continue;
+    const name = (id) => getItemDef(world, catalog, id)?.name || id;
+    const away = repairLoadout(c.inventory, (id) => getItemDef(world, catalog, id));
+    if (!away.length) continue;
+    changed = true;
+    pushFeed(c, { id: nextId(world, 'f'), at: now, kind: 'gear', text: `🎒 Put away ${away.map(name).join(', ')}: you only have two hands and one of everything else. It's still in your inventory.` });
+  }
+  return changed;
+}
+
 function nextId(world, prefix) {
   world.seq = (Number(world.seq) || 0) + 1;
   return uid(prefix, world.seq);
@@ -646,7 +665,7 @@ export function sheetCrawlerFromWorld(world, playerId, catalog) {
   const c = world?.crawlers?.[playerId];
   if (!c) return null;
   const def = crawlerDefOf(c);
-  const eff = effectiveCrawler(def, c, world, catalog);
+  const eff = effectiveCrawler(def, c, world, catalog, { heldOnly: true });
   const resolve = (id) => getItemDef(world, catalog, id);
   const stats = STAT_KEYS.map((k) => {
     const st = eff.stats[k] || {};
@@ -1172,7 +1191,8 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
   const type = String(act.type || '');
 
   // Always apply real-world passive healing & mob respawns first
-  const tickChanged = applyWorldTimeTick(world, now);
+  let tickChanged = applyWorldTimeTick(world, now);
+  if (enforceLoadouts(world, catalog, now, String(act.playerId || act.crawlerId || '').trim() || null)) tickChanged = true;
 
   // Admin reset works even after collapse (preserves saved Custom Crawler Blueprints!)
   if (type === 'world/reset') {
@@ -1877,7 +1897,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
       id: nextId(world, 'f'),
       at: now,
       kind: 'gear',
-      text: `${act.equipped ? 'Equipped' : 'Unequipped'} ${it?.name || itemId}.`,
+      text: `${act.equipped ? 'Equipped' : 'Unequipped'} ${it?.name || itemId}.${res.unequipped.length ? ` You put away ${res.unequipped.map((id) => resolve(id)?.name || id).join(' and ')}.` : ''}`,
     });
     return { ok: true, world };
   }
@@ -2398,7 +2418,8 @@ export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } 
               properties: {
                 name: { type: 'string' },
                 kind: { type: 'string', enum: ['weapon', 'armor', 'consumable', 'misc'] },
-                slot: { type: 'string' },
+                slot: { type: 'string', enum: ['head', 'torso', 'arms', 'hands', 'legs', 'feet', 'accessories'] },
+                twoHanded: { type: 'boolean' },
                 rarity: { type: 'string', enum: ['common', 'uncommon', 'rare'] },
                 icon: { type: 'string' },
                 text: { type: 'string' },

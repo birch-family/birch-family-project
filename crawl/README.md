@@ -121,6 +121,20 @@ emulators with these rules, then `node crawl/tools/test-firebase-rules.mjs http:
 join, claim, check the relay holds nothing readable, end). Locally, `?cloud=emu` on any page runs it
 against the emulators.
 
+## Crawl World (persistent Floor One)
+
+`world.html` is the player page and `world-host.html` the always-on host for a shared Floor One that
+runs for six real days. It has its own rules module, `src/world/state.js`; players only send
+requests, and the host's copy of that module decides what happens.
+
+**What you can have equipped.** One item each on head, torso, arms, legs and feet, up to ten
+accessories, and whatever fits in two hands. Shields are held, not worn. Cloaks, belts, quivers, pins
+and kneepads are accessories, as on the book's sheet. Equipping something that doesn't fit puts the
+old item back in your inventory and says so. Slots come from the pack's `slot` when an item has one;
+otherwise, and always for items the AI GM invents, from the item's name (`slotOfItem` and
+`isTwoHanded` in `src/gear.js`). A save that breaks these rules is put right when the host loads it.
+A starting weapon's attack is only available while you hold the weapon.
+
 ## The phone
 
 Each player's phone is their crawler, built around their own spot on the map (`src/play.js`).

@@ -18,6 +18,7 @@ import {
   buildWorldAiRequest,
   worldRosterSummary,
   applyWorldTimeTick,
+  enforceLoadouts,
 } from './state.js';
 import { takeKeysFromAddress } from '../cloud-config.js';
 import {
@@ -406,6 +407,7 @@ function triggerRestoreBackup() {
         return;
       }
       world = migrateWorld(parsed, { now: Date.now() });
+      enforceLoadouts(world, catalog);
       hostLog('restore-backup', { worldId: world.id, crawlers: Object.keys(world.crawlers).length });
       broadcastSnapshot();
       render();
@@ -769,6 +771,7 @@ async function boot() {
   const loaded = await loadWorldPack();
   catalog = buildWorldCatalog(loaded.pack);
   assetBase = loaded.assetBase || 'demo/';
+  enforceLoadouts(world, catalog); // needs the opened pack, so not part of migrateWorld
   try {
     transport = await startWorldHostTransport({
       firebaseApiKey: loaded.firebaseApiKey,

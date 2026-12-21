@@ -1,6 +1,8 @@
 // Pure data helpers for the 6-page official-style Desktop Paper Character Sheet and dynamic
 // crawler poses. No DOM — fully unit-tested in crawl/tests/sheet-core.test.js.
 
+import { slotOfItem } from './gear.js';
+
 export const SHEET_PAGES = [
   { id: 'combat', num: 1, label: 'Combat & Vitals' },
   { id: 'hotlist', num: 2, label: 'Hotlist & Story' },
@@ -122,20 +124,7 @@ export function gearSlotsOf(crawler) {
   const buckets = Object.fromEntries(GEAR_SLOT_ROWS.map((r) => [r.id, []]));
   const equipped = (crawler?.inventory || []).filter((it) => it.equipped);
   for (const it of equipped) {
-    const explicit = String(it.slot || '').toLowerCase();
-    let target = buckets[explicit] ? explicit : null;
-    if (!target) {
-      const nm = `${it.name || ''} ${it.kind || ''}`.toLowerCase();
-      if (it.kind === 'weapon') target = 'hands';
-      else if (/helmet|hat|crown|glasses|tiara|hood\b|bandana/.test(nm)) target = 'head';
-      else if (/gloves|gauntlet|bracer|sleeve/.test(nm)) target = 'arms';
-      else if (/boots|shoes|socks|sandals|slippers/.test(nm)) target = 'feet';
-      else if (/pants|jeans|shorts|boxers|leggings|skirt/.test(nm)) target = 'legs';
-      else if (/collar|bell|ring|necklace|ribbon|patch|charm|amulet|harness/.test(nm)) target = 'accessories';
-      else if (it.kind === 'armor' || it.kind === 'apparel') target = 'torso';
-      else target = 'accessories';
-    }
-    buckets[target].push(it);
+    buckets[slotOfItem(it)].push(it);
   }
   return GEAR_SLOT_ROWS.map((r) => ({ ...r, items: buckets[r.id] }));
 }

@@ -5,6 +5,7 @@
 
 import { STAT_NAMES } from './pack.js';
 import { h, btn, asset, modText, healthBar } from './ui.js';
+import { slotLabel } from './gear.js';
 import {
   SHEET_PAGES, attackFormula, hotlistOf, gearSlotsOf, notesBySection, poseArtFor,
 } from './sheet-core.js';
@@ -464,7 +465,8 @@ function pageInventory({ view, c, callbacks }) {
 
   const inv = c.inventory || [];
   const rows = inv.map((it) => h('div', { class: 'dcc-inv-row' },
-    h('span', { class: 'inv-name ink-val' }, `${it.icon ? `${it.icon} ` : ''}${it.name}${it.equipped ? ' (equipped)' : ''}`),
+    h('span', { class: 'inv-name ink-val' }, `${it.icon ? `${it.icon} ` : ''}${it.name}${it.equipped ? ' (equipped)' : ''}`,
+      it.equippable ? h('span', { class: 'inv-slot' }, slotLabel(it)) : null),
     h('span', { class: 'inv-qty ink-val' }, String(it.qty ?? 1)),
     h('span', { class: 'inv-notes' },
       h('span', { class: 'ink-val small' }, it.text || ''),
