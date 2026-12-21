@@ -7,7 +7,7 @@
 import { createGamepadMenuNav } from '../../../shared/gamepad-nav.js';
 import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
 import { h, btn, fill, keepAwake } from '../ui.js';
-import { AI_GM_MODELS, callGeminiAiGm, callGeminiLiveTts, downsampleWavForRelay, bytesToBase64, testGeminiKey } from '../aigm.js';
+import { AI_GM_MODELS, callGeminiAiGm, callGeminiLiveTts, packWavForRelayChunks, testGeminiKey } from '../aigm.js';
 import { createNightLog } from '../nightlog.js';
 import { formatCollapseCountdown, getRoom } from './map.js';
 import {
@@ -31,6 +31,7 @@ import {
 } from './net.js';
 import { renderWorldMap } from './map-ui.js';
 
+window.__crawlWorldBooted = true;
 applyVersionPills();
 takeKeysFromAddress();
 keepAwake();
@@ -211,17 +212,19 @@ async function streamGeminiVoice({ apiKey, queueId, crawlerId, title = '', text 
       hostLog('ai-tts-error', { error: tts.error || 'TTS failed', ms: Date.now() - t0, crawlerId }, 'warn');
       return;
     }
-    const compact = downsampleWavForRelay(tts.bytes, { maxBytes: 125000 });
-    if (!compact) return;
+    const packed = packWavForRelayChunks(tts.bytes, { targetRate: 16000, maxChunkBytes: 120000, maxChunks: 12 });
+    if (!packed || !packed.chunks.length) return;
     await transport.publishTts({
       id: `${queueId}-${Date.now()}`,
       crawlerId,
       title,
-      mime: compact.mime,
-      b64: bytesToBase64(compact.bytes),
+      mime: packed.mime,
+      sampleRate: packed.sampleRate,
+      bits: packed.bits,
+      chunks: packed.chunks,
       at: Date.now(),
     });
-    hostLog('ai-tts', { model: tts.model, ms: Date.now() - t0, bytes: compact.bytes.length, rate: compact.sampleRate, crawlerId });
+    hostLog('ai-tts', { model: tts.model, ms: Date.now() - t0, bytes: packed.totalBytes, chunks: packed.chunks.length, dur: packed.durationSec, rate: packed.sampleRate, crawlerId });
   } catch (e) {
     hostLog('ai-tts-error', { error: e?.message || String(e), ms: Date.now() - t0, crawlerId }, 'warn');
   }
@@ -425,7 +428,9 @@ function render() {
         btn('🔄 Reload Host to Patch', () => {
           saveHostWorld(world);
           nightLog?.save?.();
-          location.reload();
+          const u = new URL(location.href);
+          u.searchParams.set('v', latestVersion);
+          location.replace(u.toString());
         }, { class: 'primary small' }))
     : null;
 
@@ -720,8 +725,9 @@ async function boot() {
         recordLogs(entries, { fromScreen: true });
       },
       onStatus(st) {
+        const changed = st.state !== netStatus.state || st.closed !== netStatus.closed || st.code !== netStatus.code || st.mode !== netStatus.mode;
         netStatus = { ...netStatus, ...st };
-        render();
+        if (changed) render();
       },
     });
     if (worldIsCloud() && loaded.gmKey) {

@@ -184,6 +184,43 @@ export function adjacentRooms(roomId) {
   return (r.exits || []).map((id) => getRoom(id)).filter(Boolean);
 }
 
+/** Compass direction label from `fromRoom` to `toRoom` on the 1000x640 map. */
+export function directionLabel(fromRoom, toRoom) {
+  if (!fromRoom || !toRoom) return '';
+  const dx = (toRoom.x || 0) - (fromRoom.x || 0);
+  const dy = (toRoom.y || 0) - (fromRoom.y || 0);
+  if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return '';
+  const ang = Math.atan2(dy, dx) * (180 / Math.PI); // 0 = East, 90 = South, -90 = North
+  if (ang >= -22.5 && ang < 22.5) return 'East';
+  if (ang >= 22.5 && ang < 67.5) return 'Southeast';
+  if (ang >= 67.5 && ang < 112.5) return 'South';
+  if (ang >= 112.5 && ang < 157.5) return 'Southwest';
+  if (ang >= 157.5 || ang < -157.5) return 'West';
+  if (ang >= -157.5 && ang < -112.5) return 'Northwest';
+  if (ang >= -112.5 && ang < -67.5) return 'North';
+  return 'Northeast';
+}
+
+/** Shortest-path next hop from `fromId` toward `toId` (or null if same/unreachable). */
+export function shortestNextStep(fromId, toId) {
+  if (!fromId || !toId || fromId === toId) return null;
+  if (!ROOM_BY_ID.has(fromId) || !ROOM_BY_ID.has(toId)) return null;
+  const visited = new Set([fromId]);
+  const queue = [[fromId, null]];
+  while (queue.length) {
+    const [cur, firstHop] = queue.shift();
+    const r = ROOM_BY_ID.get(cur);
+    for (const ex of r?.exits || []) {
+      if (visited.has(ex)) continue;
+      const hop = firstHop || ex;
+      if (ex === toId) return getRoom(hop);
+      visited.add(ex);
+      queue.push([ex, hop]);
+    }
+  }
+  return null;
+}
+
 /** True when a crawler's last heartbeat is within ONLINE_WINDOW_MS. */
 export function isCrawlerOnline(crawler, now = Date.now()) {
   return !!crawler && Number.isFinite(crawler.lastSeen) && (now - crawler.lastSeen) <= ONLINE_WINDOW_MS;

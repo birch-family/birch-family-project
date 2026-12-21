@@ -7,11 +7,15 @@ import {
   ONLINE_WINDOW_MS,
   SAFEROOM_HP_INTERVAL_MS,
   SAFEROOM_MANA_INTERVAL_MS,
+  getRoom,
+  directionLabel,
+  shortestNextStep,
   effectiveFog,
   formatCollapseCountdown,
   isCrawlerOnline,
 } from '../src/world/map.js';
 import {
+  BOPCA_MEAL_COST,
   createWorld,
   migrateWorld,
   reduceWorld,
@@ -21,6 +25,8 @@ import {
   worldRosterSummary,
   applyWorldTimeTick,
   safeRoomHealStatus,
+  computeItemEffect,
+  formatDigitalItemText,
 } from '../src/world/state.js';
 import {
   AI_GM_MODELS,
@@ -29,6 +35,8 @@ import {
   extractApiErrorMessage,
   callGeminiAiGm,
   downsampleWavForRelay,
+  packWavForRelayChunks,
+  unpackWavFromRelayChunks,
   bytesToBase64,
 } from '../src/aigm.js';
 import { extractGmManifestKeys } from '../src/world/net.js';
@@ -585,12 +593,26 @@ test('createOptimisticTracker applies instant optimistic move/equip, tracks in-f
   assert.equal(tracker.isPending('world/move', 'hallway'), true);
   assert.match(subMove.entry.label, /Lichen-Lit Hallway/);
 
-  // Reconciling with an updated serverWorld (seq advanced) clears the pending move cleanly
-  const hostAfterMove = reduceWorld(serverWorld, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 300 }).world;
-  hostAfterMove.seq = serverWorld.seq + 1;
+  // Unrelated seq bump (another crawler registers!) must NOT prematurely snap p1 back to staircase!
+  const unrelatedSnap = reduceWorld(serverWorld, { type: 'world/register', playerId: 'p2', pregenId: 'carl' }, { catalog, now: T0 + 200 }).world;
+  const afterUnrelated = tracker.reconcile(unrelatedSnap, { catalog, now: T0 + 220 });
+  assert.equal(afterUnrelated.crawlers.p1.roomId, 'hallway', 'in-flight move must stay applied across unrelated server events');
+  assert.equal(tracker.isPending('world/move', 'hallway'), true);
+
+  // Stale out-of-order snapshot (older seq) must be ignored instead of snapping back!
+  const afterStale = tracker.reconcile(serverWorld, { catalog, now: T0 + 250 });
+  assert.equal(afterStale.crawlers.p1.roomId, 'hallway');
+
+  // Reconciling with an updated serverWorld carrying p1's acknowledged reqId clears the pending move cleanly
+  const hostAfterMove = reduceWorld(unrelatedSnap, subMove.action, { catalog, now: T0 + 300 }).world;
+  assert.ok(hostAfterMove.ackedReqs.p1.includes(subMove.reqId));
   const reconciled = tracker.reconcile(hostAfterMove, { catalog, now: T0 + 350 });
   assert.equal(reconciled.crawlers.p1.roomId, 'hallway');
   assert.equal(tracker.list().length, 0);
+
+  // Even AFTER confirmation, a delayed stale snapshot from earlier (seq < hostAfterMove.seq) must NEVER revert p1 to staircase!
+  const afterLateStale = tracker.reconcile(serverWorld, { catalog, now: T0 + 380 });
+  assert.equal(afterLateStale.crawlers.p1.roomId, 'hallway');
 
   // RNG action (world/attack) does NOT fake mob damage locally, but marks busy & describes weapon
   const mobId = hostAfterMove.rooms.hallway.mobs[0].id;
@@ -603,4 +625,159 @@ test('createOptimisticTracker applies instant optimistic move/equip, tracks in-f
   // Network failure cleanly removes pending intent & reverts optimistic state
   tracker.fail(subAtk.reqId, { catalog, now: T0 + 500 });
   assert.equal(tracker.isPending('world/attack', mobId), false);
+});
+
+test('Sealed use.healSlots/manaFull/spell-heal Free Quick Action, Opening Shot, Physical d20, AI Favor, Flee, Bopca Meal & Map Path Guidance', () => {
+  const catalog = buildWorldCatalog({
+    title: 'Floor One',
+    items: [
+      { id: 'healing-potion', name: 'Healing Potion', kind: 'consumable', usable: true, use: { healSlots: 5 }, text: 'Heal 5 health slots.' },
+      { id: 'mana-potion', name: 'Mana Potion', kind: 'consumable', usable: true, use: { manaFull: true }, text: 'Full mana.' },
+      { id: 'spell-heal', name: 'Heal (spell)', kind: 'spell', usable: true, use: { healSlots: 2, manaCost: 2, selfOnly: true }, text: 'Heal 2 health slots.' },
+    ],
+  });
+
+  // Map direction & shortest-path guidance when clicking non-adjacent rooms
+  assert.equal(shortestNextStep('hallway', 'bounty-alcove')?.id, 'tutorial-guild');
+  assert.equal(directionLabel(getRoom('hallway'), getRoom('bookstore')), 'East');
+  assert.equal(directionLabel(getRoom('hallway'), getRoom('food-stall')), 'Southeast');
+
+  let world = createWorld({ now: T0 });
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'prepotente' }, { catalog, now: T0 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 1000 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'tutorial-guild' }, { catalog, now: T0 + 2000 }).world;
+  // Give 30 HP crawler Healing Potion, Mana Potion, Heal spell, and Shortbow
+  const me0 = world.crawlers.p1;
+  me0.maxHp = 30;
+  me0.hp = 10;
+  me0.mana = 2;
+  me0.maxMana = 6;
+  me0.favor = 1;
+  me0.inventory.push({ itemId: 'spell-heal', qty: 1, equipped: false });
+  me0.inventory.push({ itemId: 'shortbow', qty: 1, equipped: true });
+
+  // Digital text translates 5 health slots -> 50% HP (+15 HP) for a 30 HP crawler!
+  const potDef = catalog.items.get('healing-potion');
+  assert.equal(computeItemEffect(potDef, me0).healHp, 15);
+  assert.match(formatDigitalItemText(potDef, me0), /50% HP \(\+15 HP\)/);
+
+  // Move back into hallway (with living Goblin Scavenger) to test combat mechanics
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 3000 }).world;
+
+  // Cast Heal (spell) in combat: heals 20% (+6 HP), costs 2 Mana, does NOT delete spell, Free Quick Action (still 2 actions!)
+  const castHeal = reduceWorld(world, { type: 'world/use-item', playerId: 'p1', itemId: 'spell-heal' }, { catalog, now: T0 + 3100 });
+  assert.equal(castHeal.ok, true);
+  assert.equal(castHeal.world.crawlers.p1.hp, 16);
+  assert.equal(castHeal.world.crawlers.p1.mana, 0);
+  assert.equal(castHeal.world.crawlers.p1.combatActions, 2); // Free Quick Action!
+  assert.ok(castHeal.world.crawlers.p1.inventory.some((x) => x.itemId === 'spell-heal')); // Spell NOT consumed!
+
+  // Drink Mana Potion -> refills 100% Mana (to 6/6)
+  const useMana = reduceWorld(castHeal.world, { type: 'world/use-item', playerId: 'p1', itemId: 'mana-potion' }, { catalog, now: T0 + 3200 });
+  assert.equal(useMana.ok, true);
+  assert.equal(useMana.world.crawlers.p1.mana, 6);
+
+  // Spend 1 AI Favor -> +1 extra action this round!
+  const fav = reduceWorld(useMana.world, { type: 'world/spend-favor', playerId: 'p1' }, { catalog, now: T0 + 3300 });
+  assert.equal(fav.ok, true);
+  assert.equal(fav.world.crawlers.p1.favor, 0);
+  assert.equal(fav.world.crawlers.p1.combatActions, useMana.world.crawlers.p1.combatActions + 1);
+
+  // Physical d20 Attack with Shortbow -> triggers Opening Shot (+2) and structured lastRollEvent with hitDie + dmgDice!
+  const sheet = sheetCrawlerFromWorld(fav.world, 'p1', catalog);
+  const bowIdx = sheet.attacks.findIndex((a) => /shortbow/i.test(a.name));
+  assert.ok(bowIdx >= 0);
+  const atk = reduceWorld(fav.world, { type: 'world/attack', playerId: 'p1', attackIndex: bowIdx, hitFace: 20 }, { catalog, now: T0 + 3400, rng: () => 4 });
+  assert.equal(atk.ok, true);
+  const ev = atk.world.crawlers.p1.lastRollEvent;
+  assert.equal(ev.kind, 'attack');
+  assert.equal(ev.hitDie.value, 20);
+  assert.equal(ev.crit, true);
+  assert.equal(ev.openingShot, true);
+  assert.ok(ev.dmgDice.length >= 1);
+
+  // Safe Room Bopca Bartender quick heal (5 Gold -> +50% HP & +50% Mana)
+  world = reduceWorld(atk.world, { type: 'world/move', playerId: 'p1', roomId: 'tutorial-guild' }, { catalog, now: T0 + 4000 }).world;
+  world.crawlers.p1.hp = 10;
+  world.crawlers.p1.mana = 1;
+  const goldBefore = world.crawlers.p1.gold;
+  const meal = reduceWorld(world, { type: 'world/bopca-heal', playerId: 'p1' }, { catalog, now: T0 + 4100 });
+  assert.equal(meal.ok, true);
+  assert.equal(meal.world.crawlers.p1.gold, goldBefore - BOPCA_MEAL_COST);
+  assert.equal(meal.world.crawlers.p1.hp, 25); // 10 + 15 (50% of 30)
+  assert.equal(meal.world.crawlers.p1.mana, 4); // 1 + 3 (50% of 6)
+});
+
+test('Gemini Live TTS relay packing preserves exact 1.000x pitch & duration on 30-second audio (zero chipmunk speed-up)', () => {
+  // Synthesize a 30-second 24 kHz 16-bit mono 440 Hz sine wave WAV (like a long Mordecai / Dungeon AI monologue)
+  const srcRate = 24000;
+  const durationSec = 30;
+  const freqHz = 440;
+  const srcFrames = srcRate * durationSec;
+  const wav = new Uint8Array(44 + srcFrames * 2);
+  const dv = new DataView(wav.buffer);
+  const writeStr = (pos, s) => { for (let i = 0; i < s.length; i += 1) wav[pos + i] = s.charCodeAt(i); };
+  writeStr(0, 'RIFF');
+  dv.setUint32(4, 36 + srcFrames * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  dv.setUint32(16, 16, true);
+  dv.setUint16(20, 1, true);
+  dv.setUint16(22, 1, true);
+  dv.setUint32(24, srcRate, true);
+  dv.setUint32(28, srcRate * 2, true);
+  dv.setUint16(32, 2, true);
+  dv.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  dv.setUint32(40, srcFrames * 2, true);
+  for (let i = 0; i < srcFrames; i += 1) {
+    const v = Math.round(Math.sin(2 * Math.PI * freqHz * (i / srcRate)) * 20000);
+    dv.setInt16(44 + i * 2, v, true);
+  }
+
+  // Multi-chunk 16 kHz 16-bit relay packing keeps ALL 30.00 seconds at exact 1.000x speed!
+  const packed = packWavForRelayChunks(wav, { targetRate: 16000, maxChunkBytes: 120000 });
+  assert.ok(packed);
+  assert.equal(packed.sampleRate, 16000);
+  assert.equal(packed.bits, 16);
+  assert.equal(packed.durationSec, 30);
+  assert.ok(packed.chunks.length === 8);
+  for (const ch of packed.chunks) {
+    assert.ok(ch.length < 170000, 'each chunk stays safely under Firebase 200 KB pub/ev/$id rule');
+  }
+
+  // Reassembled WAV has exact 16 kHz 16-bit header, 30.00s duration, and exact 440 Hz pitch (measured via zero-crossings!)
+  const rebuilt = unpackWavFromRelayChunks(packed.chunks, packed.sampleRate);
+  assert.ok(rebuilt);
+  const rv = new DataView(rebuilt.buffer);
+  const outRate = rv.getUint32(24, true);
+  const outBits = rv.getUint16(34, true);
+  const outDataBytes = rv.getUint32(40, true);
+  assert.equal(outRate, 16000);
+  assert.equal(outBits, 16);
+  assert.equal(outDataBytes / 2 / outRate, 30);
+
+  // Count rising zero-crossings in the first 1 second -> must match 440 Hz within ±2 Hz (NOT 880 Hz chipmunk!)
+  let crossings = 0;
+  let prev = rv.getInt16(44, true);
+  for (let i = 1; i < outRate; i += 1) {
+    const cur = rv.getInt16(44 + i * 2, true);
+    if (prev <= 0 && cur > 0) crossings += 1;
+    prev = cur;
+  }
+  assert.ok(Math.abs(crossings - freqHz) <= 2, `Expected ~${freqHz} Hz pitch, got ${crossings} Hz`);
+
+  // Single-buffer downsampleWavForRelay also preserves exact 440 Hz pitch (never compresses time!)
+  const single = downsampleWavForRelay(wav, { maxBytes: 125000 });
+  assert.ok(single);
+  const sv = new DataView(single.bytes.buffer);
+  const sRate = sv.getUint32(24, true);
+  let sCrossings = 0;
+  let sPrev = sv.getInt16(44, true);
+  for (let i = 1; i < sRate; i += 1) {
+    const cur = sv.getInt16(44 + i * 2, true);
+    if (sPrev <= 0 && cur > 0) sCrossings += 1;
+    sPrev = cur;
+  }
+  assert.ok(Math.abs(sCrossings - freqHz) <= 2, `Single WAV pitch must remain ~${freqHz} Hz, got ${sCrossings} Hz`);
 });

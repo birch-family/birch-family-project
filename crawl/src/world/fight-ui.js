@@ -1,0 +1,374 @@
+// Beat-by-Beat Combat Stage + Lazy 3D Tumbling Dice Tray for Crawl World (crawl/world.html).
+// Reuses `crawl/src/dice3d.js` (`createDiceTray`, zero idle WebGL draw calls!) to toss real 3D
+// d20 & damage dice that land on the exact faces rolled by the server, followed by a dramatic
+// Hit/Crit/Miss/SPLAT verdict banner and a paced Enemy Retaliation beat so fights feel awesome!
+
+import { h, btn, healthBar } from '../ui.js';
+import { play as playSfx } from '../sound.js';
+import { computeItemEffect } from './state.js';
+
+let dice3dModPromise = null;
+function loadDice3d() {
+  if (!dice3dModPromise) {
+    dice3dModPromise = import('../dice3d.js').catch(() => null);
+  }
+  return dice3dModPromise;
+}
+
+const MOB_ICON = (name = '') => {
+  const s = name.toLowerCase();
+  if (/baboon/.test(s)) return '🐒';
+  if (/goblin/.test(s)) return '👺';
+  if (/rat|scatter/.test(s)) return '🐀';
+  if (/slime|ooze/.test(s)) return '🧪';
+  return '👹';
+};
+
+/**
+ * Create a persistent Fight Stage + 3D Dice Tray controller that survives `render()` redraws
+ * (so the WebGL 3D dice canvas is created once and never rebuilt on every click!).
+ */
+export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
+  // Persistent DOM shell for the 3D dice tray canvas so WebGL context stays cached
+  const trayHost = h('div', { class: 'wfight-dice-canvas', 'aria-hidden': 'true' });
+  let tray = null;
+  let trayReady = false;
+  let lastPlayedId = null;
+  let activeEvent = null;
+  let phase = 'idle'; // 'idle' | 'rolling' | 'verdict' | 'retaliation'
+  let timers = [];
+  let lingerUntil = 0;
+
+  function clearTimers() {
+    for (const id of timers) clearTimeout(id);
+    timers = [];
+  }
+
+  function beep(kind) {
+    if (sfxEnabled()) playSfx(kind);
+  }
+
+  async function ensureTray() {
+    if (trayReady) return tray;
+    const mod = await loadDice3d();
+    trayReady = true;
+    if (mod?.createDiceTray) {
+      tray = mod.createDiceTray(trayHost);
+    }
+    return tray;
+  }
+
+  /** Trigger the 3D tumbling dice + paced beat-by-beat reveal when a new server `lastRollEvent` arrives. */
+  function observeRollEvent(ev, { initial = false } = {}) {
+    if (!ev?.id) return;
+    if (lastPlayedId === null && initial) {
+      lastPlayedId = ev.id;
+      return;
+    }
+    if (ev.id === lastPlayedId) return;
+    lastPlayedId = ev.id;
+    clearTimers();
+
+    activeEvent = ev;
+    lingerUntil = Date.now() + (ev.killed ? 5200 : 4200);
+
+    const diceToRoll = [];
+    if (ev.hitDie?.sides && ev.hitDie?.value) {
+      diceToRoll.push({
+        sides: ev.hitDie.sides,
+        value: ev.hitDie.value,
+        color: '#d6262b',
+        glow: ev.crit ? 'max' : (ev.fumble ? 'min' : null),
+      });
+    }
+    if (ev.hit && Array.isArray(ev.dmgDice)) {
+      for (const d of ev.dmgDice) {
+        if (d?.sides && d?.value) {
+          diceToRoll.push({ sides: d.sides, value: d.value, color: '#ff8a1f' });
+        }
+      }
+    }
+
+    if (diceToRoll.length) {
+      phase = 'rolling';
+      beep('dice');
+      ensureTray().then((t) => {
+        if (t && activeEvent?.id === ev.id) {
+          t.roll(diceToRoll);
+        }
+      }).catch(() => {});
+
+      // Beat 2: Dice land -> slam in Verdict Banner + impact SFX!
+      timers.push(setTimeout(() => {
+        if (activeEvent?.id !== ev.id) return;
+        phase = 'verdict';
+        beep('land');
+        if (ev.kind === 'attack') {
+          if (ev.killed) beep(/baboon/i.test(ev.mobName || '') ? 'baboon-kill' : 'monster-kill');
+          else if (ev.crit) beep('nat20');
+          else if (ev.fumble) beep('nat1');
+          else if (ev.hit) beep('hit');
+          else beep('miss');
+        } else if (ev.kind === 'check') {
+          beep(ev.crit ? 'nat20' : (ev.fumble ? 'nat1' : (ev.hit ? 'loot' : 'miss')));
+        }
+        onRerender();
+      }, 950));
+
+      // Beat 3: If enemy retaliated at end of round, reveal counter-strike after a dramatic pause!
+      if (Array.isArray(ev.retaliation) && ev.retaliation.length) {
+        timers.push(setTimeout(() => {
+          if (activeEvent?.id !== ev.id) return;
+          phase = 'retaliation';
+          const gotHit = ev.retaliation.some((r) => r.hit);
+          beep(gotHit ? 'hit' : 'step');
+          onRerender();
+        }, 1850));
+      }
+    } else if (Array.isArray(ev.retaliation) && ev.retaliation.length) {
+      phase = 'retaliation';
+      const gotHit = ev.retaliation.some((r) => r.hit);
+      beep(gotHit ? 'hit' : 'step');
+    } else {
+      phase = 'verdict';
+    }
+
+    // Gentle cleanup after linger window
+    timers.push(setTimeout(() => {
+      if (activeEvent?.id !== ev.id) return;
+      if (Date.now() >= lingerUntil - 100) {
+        tray?.clear?.();
+        onRerender();
+      }
+    }, 5500));
+  }
+
+  function renderVerdictBanner() {
+    if (!activeEvent || Date.now() > lingerUntil + 2000) return null;
+    const ev = activeEvent;
+    const showDiceTray = phase === 'rolling' || phase === 'verdict' || (phase === 'retaliation' && ev.hitDie);
+
+    let headline = '';
+    let subline = '';
+    let cls = 'wfight-verdict';
+
+    if (phase === 'rolling') {
+      headline = ev.kind === 'check' ? `🎲 Rolling ${ev.label}…` : `🎲 Rolling ${ev.weaponName}…`;
+      subline = ev.openingShot ? '🏹 Opening Shot (+2 accuracy)!' : 'Watch the 3D dice land…';
+      cls += ' rolling';
+    } else if (ev.kind === 'attack') {
+      const dieText = ev.hitDie ? `d${ev.hitDie.sides}(${ev.hitDie.value})${ev.hitMod >= 0 ? `+${ev.hitMod}` : ev.hitMod} = ${ev.hitTotal}` : String(ev.hitTotal);
+      if (ev.killed) {
+        headline = `💀 SPLAT! ${ev.mobName} Obliterated! (+${ev.xpGain || 15} XP)`;
+        subline = `${ev.weaponName}: ${dieText} vs Evade ${ev.targetEvade} · Dealt ${ev.dealt} damage${ev.crit ? ' (CRITICAL HIT!)' : ''}!`;
+        cls += ' kill';
+      } else if (ev.crit) {
+        headline = `💥 CRITICAL HIT! −${ev.dealt} HP!`;
+        subline = `${ev.weaponName}: Natural 20 (${dieText}) · Doubled dice dealt ${ev.dealt} dmg (${ev.mobHpAfter}/${ev.mobMaxHp} HP left)`;
+        cls += ' crit';
+      } else if (ev.hit) {
+        headline = `⚔️ HIT! −${ev.dealt} HP to ${ev.mobName}`;
+        subline = `${ev.weaponName}: ${dieText} vs Evade ${ev.targetEvade}${ev.openingShot ? ' (Opening Shot +2)' : ''} · ${ev.mobHpAfter}/${ev.mobMaxHp} HP left`;
+        cls += ' hit';
+      } else {
+        headline = ev.fumble ? `💥 CRITICAL MISS! (Natural 1)` : `💨 MISSED ${ev.mobName}!`;
+        subline = `${ev.weaponName}: ${dieText} vs Evade ${ev.targetEvade}`;
+        cls += ' miss';
+      }
+    } else if (ev.kind === 'check') {
+      const dieText = ev.hitDie ? `d${ev.hitDie.sides}(${ev.hitDie.value})${ev.hitMod >= 0 ? `+${ev.hitMod}` : ev.hitMod} = ${ev.hitTotal}` : String(ev.hitTotal);
+      headline = ev.hit ? `✨ ${ev.label}: SUCCESS! (${ev.degree || 'Success'})` : `❌ ${ev.label}: MISS (${ev.degree || 'Fail'})`;
+      subline = `${dieText} vs DC ${ev.targetEvade}`;
+      cls += ev.hit ? ' hit' : ' miss';
+    } else if (ev.kind === 'guard') {
+      headline = '🛡️ Guard Raised (+4 Evade)';
+      subline = 'Bracing for incoming attacks until end of round.';
+      cls += ' hit';
+    } else if (ev.kind === 'flee') {
+      headline = `🏃 ${ev.label}`;
+      subline = 'Disengaged from combat.';
+      cls += ' miss';
+    }
+
+    const retBeat = phase === 'retaliation' && Array.isArray(ev.retaliation) && ev.retaliation.length
+      ? h('div', { class: 'wfight-retaliation' },
+          h('div', { class: 'wfight-ret-head' }, '👹 Enemy Counter-Strike (End of Round)'),
+          ev.retaliation.map((r) => h('div', { class: `wfight-ret-line${r.hit ? ' dmg' : ' evade'}` },
+            r.hit
+              ? `💢 ${r.mobName} hits with ${r.attackName} (${r.hitVal} vs ${r.targetEvade}) for −${r.dealt} HP${r.dr ? ` (${r.dr} DR blocked)` : ''}${r.extracted ? ' — 🚨 Extracted to Safe Room!' : ''}`
+              : `🛡️ You EVADED ${r.mobName}’s ${r.attackName} (${r.hitVal} vs ${r.targetEvade})!`)))
+      : null;
+
+    return h('div', { class: 'wfight-stage-fx' },
+      showDiceTray ? h('div', { class: 'wfight-dice-wrap' }, trayHost) : null,
+      headline ? h('div', { class: cls, role: 'status' },
+        h('div', { class: 'wfight-verdict-title' }, headline),
+        subline ? h('div', { class: 'wfight-verdict-sub' }, subline) : null) : null,
+      retBeat);
+  }
+
+  /** Render standalone 3D Roll Showcase when outside combat (e.g. POI inspect / AI GM check). */
+  function renderOutOfCombatRoll() {
+    if (!activeEvent || Date.now() > lingerUntil) return null;
+    return renderVerdictBanner();
+  }
+
+  /**
+   * Render the full interactive Fight Stage card when living mobs are present
+   * (or briefly while celebrating a SPLAT victory!).
+   */
+  function renderFightStage({
+    me,
+    sheet,
+    rtMobs,
+    selectedAttackIdx,
+    autoRoll,
+    physicalTargetMobId,
+    combatBusy,
+    optimistic,
+    onSelectAttack,
+    onAttack,
+    onOpenPhysicalPad,
+    onCancelPhysicalPad,
+    onGuard,
+    onEndRound,
+    onUseItem,
+    onSpendFavor,
+    onFlee,
+  }) {
+    const celebratingKill = !rtMobs.length && activeEvent?.kind === 'attack' && activeEvent.killed && Date.now() < lingerUntil;
+    if (!rtMobs.length && !celebratingKill) return null;
+
+    const safeIdx = Math.max(0, Math.min(Math.max(0, sheet.attacks.length - 1), selectedAttackIdx));
+    const activeAtk = sheet.attacks[safeIdx] || { name: 'Unarmed Strike', toHit: '1d20+2', damage: '1d4+2' };
+    const openingReady = !sheet.firstStrikeUsed && Number(activeAtk.range) >= 10;
+
+    // Surface quick usable healing/mana items & Heal spell right in the fight bar!
+    const quickItems = (sheet.inventory || []).filter((it) => {
+      const ef = computeItemEffect(it, me);
+      if (!ef.usable || !ef.isQuickInterrupt) return false;
+      if (ef.isSpell && !me.hudUnlocked) return false;
+      return true;
+    }).slice(0, 3);
+
+    const actionPips = [];
+    const totalPips = Math.max(2, sheet.actions);
+    for (let i = 0; i < totalPips; i += 1) {
+      actionPips.push(h('span', { class: `wfight-pip${i < sheet.actions ? ' on' : ''}`, 'aria-hidden': 'true' }));
+    }
+
+    const atkPicker = sheet.attacks.length > 1
+      ? (sheet.attacks.length <= 4
+          ? h('div', { class: 'world-weapon-bar', role: 'group', 'aria-label': 'Choose attack weapon' },
+              h('span', { class: 'small muted' }, 'Weapon:'),
+              sheet.attacks.map((a, idx) => btn(
+                `${a.name} (${a.toHit} · ${a.damage}${a.mana ? ` · ${a.mana}M` : ''})`,
+                () => onSelectAttack(idx, a.name),
+                { class: `world-wep-pill${safeIdx === idx ? ' on' : ''}`, 'aria-pressed': String(safeIdx === idx) },
+              )))
+          : h('div', { class: 'row', style: { alignItems: 'center', gap: '8px' } },
+              h('span', { class: 'small muted' }, 'Weapon:'),
+              h('select', {
+                'aria-label': 'Choose attack weapon',
+                onchange: (e) => {
+                  const i = Number(e.target.value) || 0;
+                  onSelectAttack(i, sheet.attacks[i]?.name || '');
+                },
+                style: { minHeight: '34px', padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
+              }, sheet.attacks.map((a, idx) => h('option', { value: String(idx), selected: safeIdx === idx }, `${a.name} (${a.toHit}, ${a.damage}${a.mana ? `, ${a.mana} Mana` : ''})`)))))
+      : null;
+
+    // Inline physical d20 entry pad when Auto-Roll is OFF and player tapped Attack
+    let physicalPad = null;
+    if (physicalTargetMobId && !autoRoll) {
+      const targetMob = rtMobs.find((m) => m.id === physicalTargetMobId) || rtMobs[0];
+      if (targetMob) {
+        const dieIn = h('input', {
+          type: 'number',
+          min: '1',
+          max: '20',
+          placeholder: '1–20',
+          'aria-label': 'Physical d20 attack die face',
+          style: { width: '76px', minHeight: '36px', padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
+        });
+        physicalPad = h('form', {
+          class: 'wfight-phys-pad',
+          onsubmit: (e) => {
+            e.preventDefault();
+            const v = Number(dieIn.value);
+            if (Number.isInteger(v) && v >= 1 && v <= 20) {
+              onAttack(targetMob.id, safeIdx, activeAtk.name, v);
+            }
+          },
+        },
+          h('div', { class: 'small' },
+            h('b', null, `🎲 Physical d20 Roll — ${activeAtk.name} vs ${targetMob.name}`),
+            h('span', { class: 'muted' }, ` (${activeAtk.toHit}${openingReady ? ' +2 Opening Shot' : ''} vs Evade ${targetMob.evade})`)),
+          h('div', { class: 'row wrap', style: { gap: '6px', alignItems: 'center', marginTop: '6px' } },
+            dieIn,
+            h('button', { type: 'submit', class: 'primary small' }, 'Submit Roll'),
+            btn('🎲 Roll 3D Instead', () => onAttack(targetMob.id, safeIdx, activeAtk.name, null), { class: 'ghost small' }),
+            btn('Cancel', onCancelPhysicalPad, { class: 'ghost small' })));
+      }
+    }
+
+    return h('section', { class: `wfight-card${celebratingKill ? ' victory' : ''}` },
+      h('div', { class: 'wfight-head' },
+        h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center' } },
+          h('span', { class: 'wfight-badge' }, celebratingKill ? '🏆 ROOM CLEARED!' : `⚔️ COMBAT · Round ${sheet.combatRound || 1}`),
+          !celebratingKill
+            ? h('span', { class: 'wfight-pips', title: `${sheet.actions} actions remaining this round` },
+                ...actionPips,
+                h('span', { class: 'small', style: { marginLeft: '4px', fontWeight: '700' } }, `${sheet.actions} act`))
+            : null,
+          sheet.guarded ? h('span', { class: 'pill ok small' }, '🛡️ Guarded (+4 Evade)') : null,
+          openingReady ? h('span', { class: 'pill ok small', title: 'First Ranged/Reach attack in a room gets +2 accuracy!' }, '🏹 Opening Shot +2') : null),
+        h('span', { class: 'muted small' }, autoRoll ? '🎲 3D Auto-Roll' : '🎲 Physical Dice')),
+
+      renderVerdictBanner(),
+
+      !celebratingKill ? [
+        atkPicker,
+        h('div', { class: 'world-action-list', style: { margin: '8px 0' } },
+          rtMobs.map((mob) => {
+            const attackingThis = optimistic.isPending('world/attack', mob.id);
+            return h('div', { class: 'wfight-mob-card' },
+              h('div', { class: 'wfight-mob-ava', 'aria-hidden': 'true' }, MOB_ICON(mob.name)),
+              h('div', { style: { flex: '1 1 160px', minWidth: 0 } },
+                h('div', { class: 'row wrap', style: { gap: '6px', alignItems: 'baseline' } },
+                  h('b', null, mob.name),
+                  h('span', { class: 'muted small' }, `Evade ${mob.evade}${mob.dr ? ` · DR ${mob.dr}` : ''} · ${mob.hp}/${mob.maxHp} HP`)),
+                h('div', { style: { marginTop: '5px' } }, healthBar({ hp: mob.hp, max: mob.maxHp, label: `${mob.name} health` }))),
+              btn(
+                attackingThis ? `⚔️ Swinging…` : `⚔️ Attack (${activeAtk.name})`,
+                () => {
+                  if (!autoRoll) onOpenPhysicalPad(mob.id);
+                  else onAttack(mob.id, safeIdx, activeAtk.name, null);
+                },
+                { class: 'primary small', disabled: sheet.actions < 1 || combatBusy },
+              ));
+          })),
+        physicalPad,
+        h('div', { class: 'wfight-tactics' },
+          btn(optimistic.isPending('world/guard') ? '🛡️ Guarding…' : '🛡️ Guard (+4 Evade)', onGuard, { class: 'ghost small', disabled: sheet.actions < 1 || combatBusy }),
+          ...quickItems.map((it) => {
+            const ef = computeItemEffect(it, me);
+            const freeTag = !sheet.quickItemUsedThisRound ? 'Free' : '1 act';
+            const disabled = combatBusy
+              || (sheet.quickItemUsedThisRound && sheet.actions < 1)
+              || (ef.manaCost > 0 && me.mana < ef.manaCost);
+            const lbl = ef.isSpell
+              ? `💚 Heal (+${ef.healHp} HP · ${ef.manaCost}M · ${freeTag})`
+              : `${it.icon || '🧪'} ${it.name}${it.qty > 1 ? ` ×${it.qty}` : ''} (${ef.healHp > 0 ? `+${ef.healHp} HP` : 'Full Mana'} · ${freeTag})`;
+            return btn(lbl, () => onUseItem(it.itemId), { class: 'ghost small', disabled });
+          }),
+          sheet.favor > 0 && !sheet.favorUsedThisRound
+            ? btn(`⭐ Spend AI Favor (+1 Action · ${sheet.favor} left)`, onSpendFavor, { class: 'ghost small', disabled: combatBusy })
+            : null,
+          btn(optimistic.isPending('world/end-round') ? '⏭️ Ending…' : '⏭️ End Round', onEndRound, { class: 'ghost small', disabled: combatBusy }),
+          btn('🏃 Flee', onFlee, { class: 'ghost small', disabled: combatBusy })),
+      ] : null);
+  }
+
+  return { observeRollEvent, renderFightStage, renderOutOfCombatRoll };
+}

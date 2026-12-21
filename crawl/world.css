@@ -6,6 +6,10 @@
   padding-bottom: 32px;
 }
 
+.page-world button {
+  touch-action: manipulation;
+}
+
 .world-bar {
   position: sticky;
   top: 0;
@@ -175,17 +179,18 @@
 .wmap-node:focus-visible {
   transform: translate(-50%, -50%) scale(1.04);
   border-color: #fbbf24;
-  z-index: 6;
+  z-index: 8;
 }
 
 .wmap-node.is-here {
   border-color: #ef4444;
   box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.35), 0 8px 22px rgba(0, 0, 0, 0.45);
-  z-index: 5;
+  z-index: 4;
 }
 
 .wmap-node.can-move {
   border-color: #fbbf24;
+  z-index: 6;
 }
 
 .wmap-node.is-shared {
@@ -198,6 +203,12 @@
   border-color: rgba(148, 163, 184, 0.4);
   background: rgba(15, 23, 42, 0.72);
   color: #cbd5e1;
+}
+
+.wmap-node.is-fog.can-move {
+  border-color: #fbbf24;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.25), 0 6px 18px rgba(0, 0, 0, 0.35);
+  color: #f8fafc;
 }
 
 .wmap-node.kind-saferoom,
@@ -1193,4 +1204,197 @@ button.world-wep-pill[aria-pressed="true"] {
   background: color-mix(in srgb, var(--accent) 16%, var(--surface));
   color: var(--text);
   box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* Beat-by-Beat Fight Stage + 3D Dice Tray */
+.wfight-card {
+  margin: 0 0 14px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border));
+  background:
+    radial-gradient(circle at 90% 10%, rgba(239, 68, 68, 0.14), transparent 55%),
+    color-mix(in srgb, var(--bg) 55%, var(--surface));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wfight-card.victory {
+  border-color: rgba(34, 197, 94, 0.55);
+  background:
+    radial-gradient(circle at 90% 10%, rgba(34, 197, 94, 0.16), transparent 55%),
+    color-mix(in srgb, var(--bg) 55%, var(--surface));
+}
+
+.wfight-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wfight-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  background: var(--accent);
+  color: #fff;
+}
+
+.wfight-card.victory .wfight-badge {
+  background: #16a34a;
+}
+
+.wfight-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wfight-pip {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border);
+  background: transparent;
+}
+
+.wfight-pip.on {
+  background: #f59e0b;
+  border-color: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.55);
+}
+
+.wfight-stage-fx {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wfight-dice-wrap {
+  width: 100%;
+  height: 120px;
+  border-radius: 11px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: radial-gradient(circle at 50% 60%, rgba(255, 255, 255, 0.06), rgba(8, 11, 18, 0.88));
+}
+
+.wfight-dice-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.wfight-verdict {
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  animation: wfight-pop 0.22s ease-out;
+}
+
+.wfight-verdict.hit,
+.wfight-verdict.crit,
+.wfight-verdict.kill {
+  border-color: rgba(34, 197, 94, 0.55);
+  background: color-mix(in srgb, #22c55e 14%, var(--surface));
+}
+
+.wfight-verdict.crit,
+.wfight-verdict.kill {
+  border-color: #f59e0b;
+  background: color-mix(in srgb, #f59e0b 16%, var(--surface));
+}
+
+.wfight-verdict.miss {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+.wfight-verdict-title {
+  font-weight: 800;
+  font-size: 0.98rem;
+}
+
+.wfight-verdict-sub {
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.wfight-retaliation {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  animation: wfight-pop 0.22s ease-out;
+}
+
+.wfight-ret-head {
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 4px;
+  color: var(--accent);
+}
+
+.wfight-ret-line {
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.wfight-ret-line.evade {
+  color: #22c55e;
+  font-weight: 700;
+}
+
+.wfight-mob-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.wfight-mob-ava {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.4rem;
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  flex: 0 0 auto;
+}
+
+.wfight-tactics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.wfight-phys-pad {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+@keyframes wfight-pop {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
