@@ -526,10 +526,21 @@ function M.set(key, on)
   if key == "qMarkOff" and M.arm then M.arm() end
 end
 
--- What an open quest wants with this unit (a living mob, not a player), or nil.
+-- Your pet, anyone's pet or minion, or a unit you can't attack: never a quest mob. A tamed pet
+-- keeps its creature's name ("Sunscale Scytheclaw") until renamed, so its name alone would match.
+local function notAMob(unit)
+  if UnitIsUnit and UnitIsUnit(unit, "pet") then return true end
+  if UnitPlayerControlled and UnitPlayerControlled(unit) then return true end
+  if UnitCanAttack and not UnitCanAttack("player", unit) then return true end
+  return false
+end
+M.notAMob = notAMob
+
+-- What an open quest wants with this unit (a living mob you can attack, not a player or a pet), or nil.
 function M.wanted(unit)
   if not UnitExists or not UnitExists(unit) then return nil end
   if (UnitIsPlayer and UnitIsPlayer(unit)) or (UnitIsDead and UnitIsDead(unit)) then return nil end
+  if notAMob(unit) then return nil end
   local name = UnitName and UnitName(unit)
   local guess
   for _, m in ipairs(M.match(name)) do
@@ -694,7 +705,8 @@ function M.nextMarker()
   local inUse = {}
   local function look(u)
     local idx = GetRaidTargetIndex and GetRaidTargetIndex(u)
-    if idx and not (UnitIsDead and UnitIsDead(u)) then inUse[idx] = true end
+    -- a marker on your pet (or another friendly) is free to move onto a quest mob
+    if idx and not (UnitIsDead and UnitIsDead(u)) and not notAMob(u) then inUse[idx] = true end
   end
   for _, u in ipairs({ "target", "softenemy", "mouseover" }) do look(u) end
   for _, u in ipairs(plateTokens()) do look(u) end

@@ -323,7 +323,9 @@ the Warlock.
     - Each press picks its mob right then (out of combat WoW lets the button change just before its
       action runs): your target if a quest wants it, then your soft target, then the quest mobs
       noticed most recently, then any quest mob's nameplate, then the mouseover; never one already
-      marked or dead. Nameplates are tracked as they appear and disappear (and through the game's
+      marked or dead, and never your pet, another player's pet or a unit you can't attack (a tamed
+      pet keeps its creature's name, "Sunscale Scytheclaw", until you rename it). A marker sitting
+      on your pet doesn't count as taken, so the next press moves it onto the quest mob. Nameplates are tracked as they appear and disappear (and through the game's
       nameplate list too), so every quest mob with a nameplate is in the running. WoW freezes the key in combat, so it's emptied when combat starts and
       readied again when it ends. Diagnostics also says how mobs were noticed ("mobs noticed by:
       plate 30, softenemy 8, target 2").

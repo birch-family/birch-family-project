@@ -2493,6 +2493,30 @@ do
       "a nameplate addon's plates are left alone, and Diagnostics says so")
     fire("NAME_PLATE_UNIT_REMOVED", "nameplate15"); fire("NAME_PLATE_UNIT_REMOVED", "nameplate16")
     C_NamePlate, plates.nameplate14, plates.nameplate15, plates.nameplate16 = nil, nil, nil, nil
+    ;(function() -- your pet keeps its creature's name, so it looks like a quest mob by name: it's never marked,
+    -- and a star already on it is free for the next quest mob (a marker sits on one unit only)
+    local uiu, upc, uca = UnitIsUnit, UnitPlayerControlled, UnitCanAttack
+    UnitIsUnit = function(a, b) return a == b or (b == "pet" and a == "nameplate17") end
+    UnitPlayerControlled = function(u) return u == "pet" or u == "nameplate17" end
+    UnitCanAttack = function(_, u) return u ~= "nameplate19" end
+    plates.nameplate17 = { "Kolkar Stormer", "G-PET" }
+    plates.nameplate19 = { "Kolkar Stormer", "G-21" } -- a friendly one, as if a quest NPC shared the name
+    local keptIcons = {}
+    for g, k in pairs(icons) do keptIcons[g], icons[g] = k, nil end
+    icons["G-PET"] = 1
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate17"); fire("NAME_PLATE_UNIT_ADDED", "nameplate19"); settle()
+    local nMarks = #marks
+    press(); settle()
+    check(#marks == nMarks, "your pet (or a friendly unit) with a quest mob's name is never marked")
+    plates.nameplate18 = { "Kolkar Stormer", "G-20" }
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate18"); settle()
+    press(); settle()
+    check(marks[#marks] == "nameplate18=1", "the star on your pet moves to the next quest mob")
+    for _, u in ipairs({ "nameplate17", "nameplate18", "nameplate19" }) do fire("NAME_PLATE_UNIT_REMOVED", u); plates[u] = nil end
+    UnitIsUnit, UnitPlayerControlled, UnitCanAttack = uiu, upc, uca
+    for g in pairs(icons) do icons[g] = nil end
+    for g, k in pairs(keptIcons) do icons[g] = k end
+    end)()
     check(WarlockSixtyDB.diag.markKey:find("mobs noticed by: mouseover 2, plate ", 1, true)
       and WarlockSixtyDB.diag.markKey:find("softenemy 2", 1, true),
       "Diagnostics says how mobs were noticed (nameplates, soft target, target, mouseover)")
