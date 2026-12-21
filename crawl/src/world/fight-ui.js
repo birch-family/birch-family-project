@@ -6,6 +6,7 @@
 import { h, btn, healthBar } from '../ui.js';
 import { play as playSfx } from '../sound.js';
 import { computeItemEffect } from './state.js';
+import { degreeWord } from './feed-format.js';
 
 let dice3dModPromise = null;
 function loadDice3d() {
@@ -47,6 +48,8 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
   let phase = 'idle'; // 'idle' | 'rolling' | 'verdict' | 'retaliation'
   let timers = [];
   let lingerUntil = 0;
+  let heldSince = 0;
+  const HOLD_MAX_MS = 7000; // never hide a hit for longer than this, whatever happens to the dice
 
   function clearTimers() {
     for (const id of timers) clearTimeout(id);
@@ -111,8 +114,8 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
       }
     } else if (ev.kind === 'check') {
       const dieText = ev.hitDie ? `d${ev.hitDie.sides}(${ev.hitDie.value})${ev.hitMod >= 0 ? `+${ev.hitMod}` : ev.hitMod} = ${ev.hitTotal}` : String(ev.hitTotal);
-      headline = ev.hit ? `✨ ${ev.label}: SUCCESS! (${ev.degree || 'Success'})` : `❌ ${ev.label}: MISS (${ev.degree || 'Fail'})`;
-      subline = `${dieText} vs DC ${ev.targetEvade}`;
+      headline = ev.hit ? `✨ ${ev.label}: ${degreeWord(ev.degree || 'success').toUpperCase()}!` : `❌ ${ev.label}: ${degreeWord(ev.degree || 'fail').toUpperCase()}`;
+      subline = ev.needNat20 ? `${dieText} · needed a natural 20` : `${dieText} vs DC ${ev.targetEvade}`;
       cls += ev.hit ? ' hit' : ' miss';
     } else if (ev.kind === 'guard') {
       headline = '🛡️ Guard Raised (+4 Evade)';
@@ -138,6 +141,7 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
     clearTimers();
 
     activeEvent = ev;
+    heldSince = Date.now();
     lingerUntil = Date.now() + (ev.killed ? 4600 : 3800);
 
     const diceToRoll = [];
@@ -159,6 +163,7 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
 
     if (diceToRoll.length) {
       phase = 'rolling';
+      timers.push(setTimeout(onRerender, HOLD_MAX_MS + 50));
       beep('dice');
       overlayEl.classList.add('active');
       const r0 = describeEvent(ev, 'rolling');
@@ -217,6 +222,7 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
       phase = 'retaliation';
       const gotHit = ev.retaliation.some((r) => r.hit);
       beep(gotHit ? 'hit' : 'step');
+      timers.push(setTimeout(onRerender, 3900));
     } else {
       hideOverlay();
       phase = 'verdict';
@@ -230,7 +236,7 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
 
     const retBeat = phase === 'retaliation' && Array.isArray(ev.retaliation) && ev.retaliation.length
       ? h('div', { class: 'wfight-retaliation' },
-          h('div', { class: 'wfight-ret-head' }, '👹 Enemy Counter-Strike (End of Round)'),
+          h('div', { class: 'wfight-ret-head' }, ev.kind === 'retaliation' ? `👹 ${ev.label}` : '👹 Enemy Counter-Strike (End of Round)'),
           ev.retaliation.map((r) => h('div', { class: `wfight-ret-line${r.hit ? ' dmg' : ' evade'}` },
             r.hit
               ? `💢 ${r.mobName} hits with ${r.attackName} (${r.hitVal} vs ${r.targetEvade}) for −${r.dealt} HP${r.dr ? ` (${r.dr} DR blocked)` : ''}${r.extracted ? ' — 🚨 Extracted to Safe Room!' : ''}`
@@ -407,5 +413,14 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
       ] : null);
   }
 
-  return { observeRollEvent, renderFightStage, renderOutOfCombatRoll };
+  /** The dice are still telling the story of a hit the server has already counted. */
+  const holdsDamage = () => (phase === 'rolling' || phase === 'verdict')
+    && !!activeEvent?.retaliation?.length && Date.now() - heldSince < HOLD_MAX_MS;
+  /** Dice in the air, or a counter-strike still to come: a bad moment to throw the next roll. */
+  const busy = () => Date.now() - heldSince < HOLD_MAX_MS && (phase === 'rolling' || holdsDamage());
+
+  /** Would this feed line give away a roll that is still in the air? */
+  const spoils = (f) => phase === 'rolling' && Date.now() - heldSince < HOLD_MAX_MS && Number(f?.at) >= Number(activeEvent?.at);
+
+  return { observeRollEvent, renderFightStage, renderOutOfCombatRoll, holdsDamage, busy, spoils };
 }

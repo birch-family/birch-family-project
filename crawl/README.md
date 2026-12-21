@@ -121,6 +121,51 @@ emulators with these rules, then `node crawl/tools/test-firebase-rules.mjs http:
 join, claim, check the relay holds nothing readable, end). Locally, `?cloud=emu` on any page runs it
 against the emulators.
 
+## Crawl World (persistent Floor One)
+
+`world.html` is the player page and `world-host.html` the always-on host for a shared Floor One that
+runs for six real days. It has its own rules module, `src/world/state.js`; players only send
+requests, and the host's copy of that module decides what happens.
+
+**What you can have equipped.** One item each on head, torso, arms, legs and feet, up to ten
+accessories, and whatever fits in two hands. Shields are held, not worn. Cloaks, belts, quivers, pins
+and kneepads are accessories, as on the book's sheet. Equipping something that doesn't fit puts the
+old item back in your inventory and says so. Slots come from the pack's `slot` when an item has one;
+otherwise, and always for items the AI GM invents, from the item's name (`slotOfItem` and
+`isTwoHanded` in `src/gear.js`). A save that breaks these rules is put right when the host loads it.
+A starting weapon's attack is only available while you hold the weapon.
+
+**XP and levels.** Defeating a monster earns XP, and the header shows your level and how far the next one
+is. Each level takes 100 XP more than the last: 100 for Level 2, then 200, 300, 400 (`src/world/levels.js`).
+The book has no XP table, so this curve is ours, set to land near its pace of a level every two hours.
+Levels don't raise Health or stats on Floor One: Health is CON × 10 at any level, and the book
+doesn't let stat points be spent before the Third Floor.
+
+**The referee** (`src/world/referee.js`). The AI GM proposes and the rules decide, so talking the model
+into something doesn't get you it. Every prompt is sized by what it is after, and so is every reward:
+
+| Size | For example | What it takes |
+| --- | --- | --- |
+| Routine | look, listen, ask | nothing, or an easy roll |
+| Risky | sneak, climb, persuade | DC 13 or more |
+| Bold | craft, steal, find an item | DC 16 or more, rolled by the System |
+| Long shot | guns, stats you name yourself, "I rolled a 20" | a natural 20, one try every 30 minutes |
+
+- No item, loot box, healing, Mana or more than 1 Favor without a won roll. If the model hands one over
+  anyway, the player is asked to roll for it. A lost roll wins nothing, whatever the model says.
+- Items are cut to fit the roll (at most 1d8, one +1). Numbers in an AI-made item's description do nothing.
+- Per hour, the GM can give at most 2 items or boxes, 3 Favor, 2 heals and 2 lots of Mana.
+- Pushing the GM builds "heat", which raises DCs and brings on a System audit: a Charisma roll, or a fine.
+- Walking into a danger room with something alive in it is a roll to spot the ambush. Searching beside a
+  living monster gives it a swing, and changing gear once a fight has started takes an action.
+- You can't walk away from a roll you owe. The human GM's own replies on the host page skip all of this.
+
+**What the player sees.** Health and Mana bars stay pinned to the top; a hit drains the bar and says who
+did it. In the feed, item names open a card with what the item really does, and rewards, damage and
+directions stand out; when something points one way, that exit is marked until you take it. Tapping a skill
+on the sheet uses it, and shows its countdown. AI voice lines queue up instead of cutting each other off.
+If the GM doesn't answer within 30 seconds the player can take the prompt back.
+
 ## The phone
 
 Each player's phone is their crawler, built around their own spot on the map (`src/play.js`).

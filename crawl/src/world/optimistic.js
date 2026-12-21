@@ -4,7 +4,7 @@
 // busy/sync feedback for server-rolled RNG actions (combat attacks, checks, searches, loot).
 // Pure: no DOM, no network.
 
-import { reduceWorld } from './state.js';
+import { reduceWorld, isEngaged } from './state.js';
 import { getRoom } from './map.js';
 
 /** Deterministic non-RNG actions safe to apply optimistically on the client before Host confirms. */
@@ -61,11 +61,10 @@ export function createOptimisticTracker() {
     for (const p of pending) {
       if (!OPTIMISTIC_ACTIONS.has(p.action.type)) continue;
       // Don't fake optimistic room move if disengaging mid-combat will roll a server parting strike!
-      if (p.action.type === 'world/move') {
+      // (Changing gear mid-fight can end the round, so that waits for the host too.)
+      if (p.action.type === 'world/move' || p.action.type === 'world/equip') {
         const me = view?.crawlers?.[p.action.playerId];
-        const mobs = (view?.rooms?.[me?.roomId]?.mobs || []).filter((m) => !m.down);
-        const engaged = mobs.length > 0 && (me?.firstStrikeUsed || (Number.isFinite(me?.combatActions) && me.combatActions < 2) || (me?.combatRound || 1) > 1);
-        if (engaged && !me?.combatGuard) continue;
+        if (me && isEngaged(view, me) && (p.action.type === 'world/equip' || !me.combatGuard)) continue;
       }
       const res = reduceWorld(view, p.action, { catalog, now: p.startedAt || now });
       if (res.ok && res.world) view = res.world;
@@ -132,6 +131,7 @@ export function createOptimisticTracker() {
       pending = pending.filter((p) => {
         if ((now - p.startedAt) >= PENDING_TIMEOUT_MS) return false;
         const pid = p.action?.playerId;
+        if (pid && nextWorld.refusals?.[pid]?.reqId === p.reqId) return false; // the host said no
         if (hasAckMap && pid && Array.isArray(nextWorld.ackedReqs[pid]) && nextWorld.ackedReqs[pid].includes(p.reqId)) {
           return false;
         }

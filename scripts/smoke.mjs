@@ -37,10 +37,35 @@ const PAGES = [
   { name: 'crawl-play', path: '/crawl/play.html' },
   { name: 'crawl-tv', path: '/crawl/tv.html' },
   { name: 'crawl-world', path: '/crawl/world.html' },
+  { name: 'crawl-world-playing', path: '/crawl/world.html', storage: crawlWorldMidGame, done: crawlWorldStillAlive },
   { name: 'crawl-world-host', path: '/crawl/world-host.html' },
   { name: 'game-checks', path: '/game-checks/' },
   { name: 'game-checks-demo', path: '/game-checks/?demo' },
 ];
+
+// Crawl World with a crawler in a fight and a prompt cooldown that runs out while the test watches.
+// An empty world never shows the bugs a player meets; the page once froze whenever a countdown ended.
+async function crawlWorldMidGame() {
+  const { createWorld, reduceWorld, buildWorldCatalog } = await import('../crawl/src/world/state.js');
+  const now = Date.now();
+  const { world } = reduceWorld(createWorld({ now }), { type: 'world/register', playerId: 'smoke', name: 'Smoke Test' }, { catalog: buildWorldCatalog(), now });
+  Object.assign(world.crawlers.smoke, { hudUnlocked: true, roomId: 'hallway', discovered: ['staircase', 'hallway'], lastPromptAt: now - 13000, skillCooldowns: { 'skill:stealth': now + 540000 } });
+  return { 'crawl-world-player-id-v1': 'smoke', 'crawl-world-demo-snapshot-v1': JSON.stringify({ world, at: now }) };
+}
+async function crawlWorldStillAlive(p, vp) {
+  const errs = [];
+  const send = p.locator('.world-prompt-bar button[type=submit]');
+  await p.waitForFunction(() => document.querySelector('.world-prompt-bar button[type=submit]')?.textContent === 'Send', null, { timeout: 15000 })
+    .catch(async () => errs.push(`the prompt cooldown ended but the button still says "${await send.textContent()}"`));
+  for (const tab of ['Dungeon', 'Skills', 'Inventory', 'Combat']) {
+    if (tab === 'Skills') await p.getByRole('button', { name: /Character Sheet/ }).click({ timeout: 15000 });
+    if (tab !== 'Dungeon') await p.locator('.sheet-tab', { hasText: tab }).click({ timeout: 15000 });
+    const wide = await p.evaluate(() => document.documentElement.scrollWidth);
+    if (wide > vp.width) errs.push(`the ${tab} page is ${wide}px wide on a ${vp.width}px screen`);
+  }
+  return errs;
+}
+
 const VIEWPORTS = [
   { name: 'phone', width: 390, height: 844, isMobile: true, hasTouch: true },
   { name: 'laptop', width: 1280, height: 800 },
@@ -117,6 +142,7 @@ async function smokeOne({ page, vp, scheme }) {
     p.on('console', (m) => { if (m.type() === 'error') errs.push(`console.error: ${m.text()}`); });
     p.on('response', (r) => { if (r.status() >= 400 && r.url().startsWith(base)) errs.push(`${r.status()} ${r.url().slice(base.length)}`); });
     await p.addInitScript(instrument);
+    if (page.storage) await p.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); }, await page.storage());
     await p.goto(base + page.path, { waitUntil: 'load', timeout: opTimeout });
     await p.waitForTimeout(page.heavy ? 2000 : 1400); // let it settle (fonts, first build, background warm-up)
 
@@ -139,6 +165,8 @@ async function smokeOne({ page, vp, scheme }) {
     await p.waitForTimeout(150);
     const focused = await p.evaluate(() => !!document.querySelector('.gp-focus'));
     if (!focused) errs.push('controller connected and D-pad pressed, but nothing shows .gp-focus');
+
+    if (page.done) errs.push(...await page.done(p, vp));
 
     console.log(`${errs.length ? '✗' : '✓'} ${label}  (${layoutPerFrame.toFixed(2)} layout reads/frame, ${b.pads} pad reads idle)`);
     for (const e of errs) failures.push(`${label}: ${e}`);

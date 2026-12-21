@@ -133,7 +133,7 @@ export function renderWorldMap({ world, viewerId = null, selectedRoomId = null, 
   }
 
   return h('div', { class: 'wmap-wrap', role: 'region', 'aria-label': 'Floor One Persistent World Map' },
-    h('div', { class: 'wmap-canvas' }, svg, nodes),
+    h('div', { class: 'wmap-scroll' }, h('div', { class: 'wmap-canvas' }, svg, nodes)),
     h('div', { class: 'wmap-legend small muted' },
       h('span', null, h('span', { class: 'wdot on' }), ' Online crawler'),
       !godView ? h('span', null, h('span', { class: 'wmap-swatch shared' }), ' Shared by Party') : null,

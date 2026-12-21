@@ -18,6 +18,10 @@ import {
   buildWorldAiRequest,
   worldRosterSummary,
   applyWorldTimeTick,
+  enforceLoadouts,
+  recordRefusal,
+  fallbackOutcomeRuling,
+  PLAYER_ACTIONS,
 } from './state.js';
 import { takeKeysFromAddress } from '../cloud-config.js';
 import {
@@ -213,6 +217,23 @@ function dispatchHost(action) {
   return res;
 }
 
+/** A request from a player's device: only the things players may do, and a refusal goes back to them. */
+function onPlayerAction(action) {
+  const type = String(action?.type || '');
+  if (!PLAYER_ACTIONS.has(type)) {
+    hostLog('action', { type: type.slice(0, 40), playerId: action?.playerId || null, refused: 'not a player action' }, 'warn');
+    return;
+  }
+  const res = dispatchHost(action);
+  if (res.ok) return;
+  const told = recordRefusal(world, action, res.error);
+  if (told !== world) { world = told; broadcastSnapshot(); }
+}
+
+// One clip at a time: two rulings close together must reach players whole and in order.
+let voiceLine = Promise.resolve();
+const queueGeminiVoice = (clip) => { voiceLine = voiceLine.then(() => streamGeminiVoice(clip)).catch(() => {}); return voiceLine; };
+
 /** Synthesize and stream a real Gemini Live TTS voice clip to the player's browser (API key never leaves Host). */
 async function streamGeminiVoice({ apiKey, queueId, crawlerId, title = '', text = '' }) {
   if (!aiCfg.liveVoice || !apiKey || !text || !transport?.publishTts) return;
@@ -294,21 +315,16 @@ async function pumpAiQueue({ manual = false, queueId = null } = {}) {
       aiRetryCount = 0;
       recordAiUsage(res.usage, res.costUsd);
       hostLog('ai-gm', { model: res.model, ms: Date.now() - t0, decision: res.data.decision, crawlerId: next.crawlerId, costUsd: res.costUsd || 0, tokens: res.usage?.totalTokens || 0 });
-      dispatchHost({
+      const applied = dispatchHost({
         type: 'world/ai-apply',
         queueId: next.id,
         crawlerId: next.crawlerId,
         ruling: res.data,
         meta: { source: 'gemini', model: res.model },
       });
-      if (aiCfg.liveVoice && res.data.narration) {
-        streamGeminiVoice({
-          apiKey,
-          queueId: next.id,
-          crawlerId: next.crawlerId,
-          title: res.data.title || 'Dungeon AI',
-          text: res.data.narration,
-        });
+      // Speak what was ruled, which isn't always what the model said.
+      if (aiCfg.liveVoice && applied.ok && applied.narration) {
+        queueGeminiVoice({ apiKey, queueId: next.id, crawlerId: next.crawlerId, title: applied.title, text: applied.narration });
       }
     } else {
       lastAiError = res.error || 'Gemini AI GM call failed.';
@@ -318,6 +334,10 @@ async function pumpAiQueue({ manual = false, queueId = null } = {}) {
         aiRetryCount += 1;
         lastAiError += ` (auto-retrying in ${waitSec}s…)`;
         aiRetryTimer = setTimeout(() => pumpAiQueue(), waitSec * 1000);
+      } else if (next.kind === 'outcome' && !manual) {
+        // The dice have been rolled, so don't leave the player waiting on a GM that isn't answering.
+        aiRetryCount = 0;
+        dispatchHost({ type: 'world/ai-apply', queueId: next.id, crawlerId: next.crawlerId, ruling: fallbackOutcomeRuling(next), meta: { source: 'gemini', model: 'offline' } });
       }
     }
   } catch (e) {
@@ -406,6 +426,7 @@ function triggerRestoreBackup() {
         return;
       }
       world = migrateWorld(parsed, { now: Date.now() });
+      enforceLoadouts(world, catalog);
       hostLog('restore-backup', { worldId: world.id, crawlers: Object.keys(world.crawlers).length });
       broadcastSnapshot();
       render();
@@ -593,7 +614,7 @@ function render() {
             ttsTestBusy = true;
             lastTtsStatus = 'Synthesizing live Gemini test voice…';
             render();
-            await streamGeminiVoice({
+            await queueGeminiVoice({
               apiKey: getAiKey(),
               queueId: 'test',
               crawlerId: null,
@@ -722,7 +743,7 @@ function render() {
             h('b', null, c.name),
             ' ',
             h('span', { class: 'muted small' }, `· ${c.roomTitle}`),
-            h('div', { class: 'muted small' }, `HP ${c.hp}/${c.maxHp} · ${c.kills} kills · ${c.discoveredCount}/10 rooms mapped`)),
+            h('div', { class: 'muted small' }, `Level ${c.level} · HP ${c.hp}/${c.maxHp} · ${c.kills} kills · ${c.discoveredCount}/10 rooms mapped`)),
           c.partyId && world.parties[c.partyId]
             ? h('span', { class: 'pill small' }, `🤝 ${world.parties[c.partyId].name}`)
             : h('span', { class: 'muted small' }, 'Solo'))))
@@ -769,14 +790,13 @@ async function boot() {
   const loaded = await loadWorldPack();
   catalog = buildWorldCatalog(loaded.pack);
   assetBase = loaded.assetBase || 'demo/';
+  enforceLoadouts(world, catalog); // needs the opened pack, so not part of migrateWorld
   try {
     transport = await startWorldHostTransport({
       firebaseApiKey: loaded.firebaseApiKey,
       playersKey: loaded.playersKey,
       getCollapseAt: () => world.collapseAt,
-      onAction(action) {
-        dispatchHost(action);
-      },
+      onAction: onPlayerAction,
       onLogs(entries) {
         recordLogs(entries, { fromScreen: true });
       },
