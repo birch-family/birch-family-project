@@ -203,15 +203,18 @@ function pageCombat({ view, c, incoming, rerollable, callbacks }) {
   // Attacks table (includes attacks + Heal spell row when crawler has Heal, padded to 5 ruled rows)
   const attackRows = (c.attacks || []).map((a) => {
     const f = attackFormula(a);
-    const canStrike = hasFoes && attackPhase && c.actions > 0 && !c.down;
+    const manaNeed = Number(a.mana) || 0;
+    const lowMana = manaNeed > 0 && (c.mana ?? 0) < manaNeed;
+    const canStrike = hasFoes && attackPhase && c.actions > 0 && !c.down && !lowMana;
     return btn([
-      h('span', { class: 'atk-col-name ink-val' }, a.fromItem ? `${a.name} 🎒` : a.name),
+      h('span', { class: 'atk-col-name ink-val' }, a.fromItem ? `${a.name} 🎒` : a.name, manaNeed > 0 ? h('span', { class: 'pill small', style: { marginLeft: '6px' } }, `${manaNeed} Mana`) : null),
       h('span', { class: 'atk-col-hit ink-val' }, f.rank !== null && f.statMod !== null ? `${f.rank} + ${f.statMod}` : modText(f.hitTotal)),
       h('span', { class: 'atk-col-dmg ink-val' }, f.dmgMod !== null ? `${f.dice} ${f.dmgMod >= 0 ? '+' : '−'} ${Math.abs(f.dmgMod)}` : f.dice),
       h('span', { class: 'atk-col-fx ink-val small' }, a.effects || (a.range ? `Range ${a.range} ft` : 'Melee')),
     ], () => callbacks.onAttack?.(a.index), {
       class: `dcc-atk-row${canStrike ? ' ready' : ''}`,
-      title: canStrike ? `Attack with ${a.name}` : `${a.name} (${a.toHit}, ${a.damage})${a.fromItem ? ' · equipped gear' : ''}`,
+      disabled: lowMana,
+      title: lowMana ? `Needs ${manaNeed} Mana (you have ${c.mana ?? 0})` : canStrike ? `Attack with ${a.name}` : `${a.name} (${a.toHit}, ${a.damage})${a.fromItem ? ' · equipped gear' : ''}`,
     });
   });
 
@@ -236,8 +239,17 @@ function pageCombat({ view, c, incoming, rerollable, callbacks }) {
       h('span', { class: 'atk-col-fx' })));
   }
 
+  const actionsBadge = enc
+    ? h('span', {
+        class: `pill${c.actions > 0 && attackPhase ? ' ok' : ''}`,
+        style: { marginLeft: 'auto', fontSize: '0.78rem' },
+      }, enc.phase === 'surprise'
+        ? `⚡ Surprise: ${c.actions}/1 action`
+        : `⚡ ${c.actions}/2 actions left (${enc.phaseName || enc.phase})`)
+    : null;
+
   const attacksSection = h('section', { class: 'dcc-attacks' },
-    h('div', { class: 'dcc-bar' }, 'ATTACKS'),
+    h('div', { class: 'dcc-bar', style: { display: 'flex', alignItems: 'center', gap: '8px' } }, 'ATTACKS', actionsBadge),
     h('div', { class: 'dcc-atk-head' },
       h('span', null, 'Name'),
       h('span', null, h('small', null, 'TO HIT'), h('br'), 'Rank + Stat Mod'),

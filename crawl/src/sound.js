@@ -16,12 +16,12 @@ registerPageCleanup(() => {
 });
 
 export function unlock() {
-  if (!ctx) {
+  if (!ctx || ctx.state === 'closed') {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     ctx = new AC();
   }
-  if (ctx.state === 'suspended') ctx.resume();
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
 }
 
 export function setSound(on) { enabled = on; }

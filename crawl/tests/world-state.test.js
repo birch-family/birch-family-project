@@ -1,0 +1,356 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  FLOOR_ONE_COLLAPSE_DAYS,
+  DAY_MS,
+  ONLINE_WINDOW_MS,
+  SAFEROOM_HP_INTERVAL_MS,
+  SAFEROOM_MANA_INTERVAL_MS,
+  effectiveFog,
+  formatCollapseCountdown,
+  isCrawlerOnline,
+} from '../src/world/map.js';
+import {
+  createWorld,
+  migrateWorld,
+  reduceWorld,
+  buildWorldCatalog,
+  buildWorldAiRequest,
+  sheetCrawlerFromWorld,
+  worldRosterSummary,
+  applyWorldTimeTick,
+} from '../src/world/state.js';
+import {
+  AI_GM_MODELS,
+  parseInteractionsUsage,
+  estimateAiCostUsd,
+} from '../src/aigm.js';
+import { extractGmManifestKeys } from '../src/world/net.js';
+
+const T0 = 1_800_000_000_000;
+const fixedRng = (val) => (sides) => Math.max(1, Math.min(sides, val));
+
+test('Floor One persistent world initializes a 6-day real-world collapse timer that gameplay actions NEVER push forward', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  assert.equal(world.collapseAt, T0 + FLOOR_ONE_COLLAPSE_DAYS * DAY_MS);
+
+  // Register Prepotente and move through rooms, search, fight, and prompt AI GM
+  let r = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'prepotente' }, { catalog, now: T0 + 1000 });
+  assert.equal(r.ok, true);
+  world = r.world;
+  assert.equal(world.collapseAt, T0 + 6 * DAY_MS);
+
+  r = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 2000 });
+  assert.equal(r.ok, true);
+  world = r.world;
+
+  r = reduceWorld(world, { type: 'world/attack', playerId: 'p1', attackIndex: 0 }, { catalog, now: T0 + 3000, rng: fixedRng(15) });
+  assert.equal(r.ok, true);
+  world = r.world;
+
+  // Even an AI GM ruling trying to slip in `spend-hours` or `advance-clock` is blocked!
+  r = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'I wait around for 10 hours' }, { catalog, now: T0 + 4000 });
+  world = r.world;
+  const qId = world.aiQueue[0].id;
+  r = reduceWorld(world, {
+    type: 'world/ai-apply',
+    queueId: qId,
+    crawlerId: 'p1',
+    ruling: {
+      decision: 'resolve',
+      title: 'Dungeon AI',
+      narration: 'Time waits for no goat.',
+      effects: [
+        { type: 'spend-hours', amount: 12 },
+        { type: 'advance-clock', amount: 24 },
+      ],
+    },
+  }, { catalog, now: T0 + 5000 });
+  assert.equal(r.ok, true);
+  assert.equal(r.warnings.length, 2, 'Both clock-altering effects must be blocked');
+  assert.equal(r.world.collapseAt, T0 + 6 * DAY_MS, 'collapseAt must remain immutable');
+
+  // Countdown formatting works accurately
+  const cd = formatCollapseCountdown(r.world.collapseAt, T0 + DAY_MS + 3600_000);
+  assert.equal(cd.collapsed, false);
+  assert.equal(cd.days, 4);
+  assert.equal(cd.hours, 23);
+});
+
+test('Party formation automatically shares Fog-of-War map discoveries, live positions, and party chat', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'prepotente' }, { catalog, now: T0 }).world;
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p2', pregenId: 'carl' }, { catalog, now: T0 }).world;
+
+  // Prepotente explores hallway -> bookstore
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 1000 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'bookstore' }, { catalog, now: T0 + 2000 }).world;
+
+  // Before partying, Carl only sees staircase (and hallway as peekable)
+  const carlBefore = effectiveFog(world, 'p2');
+  assert.equal(carlBefore.discovered.has('bookstore'), false);
+  assert.equal(carlBefore.peekable.has('hallway'), true);
+
+  // Prepotente invites Carl; Carl accepts
+  world = reduceWorld(world, { type: 'world/party-invite', playerId: 'p1', targetId: 'p2' }, { catalog, now: T0 + 3000 }).world;
+  assert.equal(world.crawlers.p2.pendingInvites.length, 1);
+  const partyId = world.crawlers.p2.pendingInvites[0].partyId;
+  world = reduceWorld(world, { type: 'world/party-accept', playerId: 'p2', partyId }, { catalog, now: T0 + 4000 }).world;
+
+  // Now Carl IMMEDIATELY sees Bookstore & Hallway as shared from Prepotente!
+  const carlAfter = effectiveFog(world, 'p2');
+  assert.equal(carlAfter.discovered.has('bookstore'), true);
+  assert.equal(carlAfter.discovered.get('bookstore').shared, true);
+  assert.equal(carlAfter.discovered.get('bookstore').byName, 'Prepotente');
+
+  // Carl explores hallway -> tutorial-guild; Prepotente immediately sees Tutorial Guild mapped by Carl!
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p2', roomId: 'hallway' }, { catalog, now: T0 + 5000 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p2', roomId: 'tutorial-guild' }, { catalog, now: T0 + 6000 }).world;
+  const prepFog = effectiveFog(world, 'p1');
+  assert.equal(prepFog.discovered.has('tutorial-guild'), true);
+  assert.equal(prepFog.discovered.get('tutorial-guild').shared, true);
+  assert.equal(prepFog.discovered.get('tutorial-guild').byName, 'Carl');
+
+  // Party chat records the automatic map-sharing notification and direct player messages
+  const party = world.parties[partyId];
+  assert.ok(party.chat.some((m) => m.kind === 'map' && m.text.includes('Tutorial Guild')));
+
+  world = reduceWorld(world, { type: 'world/party-chat', playerId: 'p1', text: 'Meet me by the bookstore!' }, { catalog, now: T0 + 7000 }).world;
+  assert.ok(world.parties[partyId].chat.some((m) => m.kind === 'chat' && m.text === 'Meet me by the bookstore!'));
+
+  // Online presence checks
+  assert.equal(isCrawlerOnline(world.crawlers.p1, T0 + 7000), true);
+  assert.equal(isCrawlerOnline(world.crawlers.p1, T0 + 7000 + ONLINE_WINDOW_MS + 1000), false);
+
+  // Roster shows teammate room location when partied
+  const rosterForCarl = worldRosterSummary(world, 'p2', T0 + 7000);
+  const prepEntry = rosterForCarl.find((x) => x.id === 'p1');
+  assert.equal(prepEntry.sameParty, true);
+  assert.equal(prepEntry.roomId, 'bookstore');
+});
+
+test('Safe Room passively heals HP & Mana over real-world minutes without advancing collapse', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'prepotente' }, { catalog, now: T0 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 1000 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'tutorial-guild' }, { catalog, now: T0 + 2000 }).world;
+
+  // Manually injure & drain mana inside the Tutorial Guild saferoom
+  world.crawlers.p1.hp = 10;
+  world.crawlers.p1.mana = 2;
+  world.crawlers.p1.lastHealAt = T0 + 2000;
+  world.crawlers.p1.lastManaAt = T0 + 2000;
+
+  // 30 real minutes pass -> +2 health slots (+4 HP for 20 max / 10 boxes) and +3 mana
+  const later = T0 + 2000 + 2 * SAFEROOM_HP_INTERVAL_MS;
+  assert.equal(later - (T0 + 2000), 3 * SAFEROOM_MANA_INTERVAL_MS);
+  const r = reduceWorld(world, { type: 'world/heartbeat', playerId: 'p1' }, { catalog, now: later });
+  assert.equal(r.world.crawlers.p1.hp, 14);
+  assert.equal(r.world.crawlers.p1.mana, 5);
+  assert.equal(r.world.collapseAt, T0 + 6 * DAY_MS);
+});
+
+test('AI GM create-item and dynamic equip update live paper-sheet attacks & DR', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'prepotente' }, { catalog, now: T0 }).world;
+
+  const beforeSheet = sheetCrawlerFromWorld(world, 'p1', catalog);
+  assert.equal(beforeSheet.attacks.some((a) => a.name.includes('Bookcase Dagger')), false);
+
+  world = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'Search the bookcase' }, { catalog, now: T0 + 1000 }).world;
+  const qId = world.aiQueue[0].id;
+  world = reduceWorld(world, {
+    type: 'world/ai-apply',
+    queueId: qId,
+    crawlerId: 'p1',
+    ruling: {
+      decision: 'resolve',
+      title: 'Hidden Cache',
+      narration: 'You uncover a gleaming dagger tucked behind a dusty ledger!',
+      effects: [
+        {
+          type: 'create-item',
+          item: {
+            name: 'Bookcase Dagger',
+            kind: 'weapon',
+            slot: 'hands',
+            rarity: 'uncommon',
+            damage: '1d4 + DEX',
+            hitStat: 'dex',
+            damageType: 'piercing',
+          },
+        },
+      ],
+    },
+  }, { catalog, now: T0 + 2000 }).world;
+
+  const createdId = Object.keys(world.customItems)[0];
+  assert.ok(createdId, 'Custom item should be minted');
+  world = reduceWorld(world, { type: 'world/equip', playerId: 'p1', itemId: createdId, equipped: true }, { catalog, now: T0 + 3000 }).world;
+
+  const afterSheet = sheetCrawlerFromWorld(world, 'p1', catalog);
+  assert.equal(afterSheet.attacks.some((a) => a.name === 'Bookcase Dagger'), true, 'Equipped custom weapon appears on Paper Sheet Page 1');
+});
+
+test('Floor collapse blocks new exploration once 6 real days elapse', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'carl' }, { catalog, now: T0 }).world;
+
+  const afterCollapse = T0 + 6 * DAY_MS + 1000;
+  const res = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: afterCollapse });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /collapsed/i);
+});
+
+test('MMO room combat gives 2 actions per round before mobs retaliate, and deducts spell attack mana', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'prepotente' }, { catalog, now: T0 }).world;
+  // Give Prepotente a 1-mana spell attack like Dirt Clod
+  world.crawlers.p1.attacks.push({ name: 'Dirt Clod (spell)', rank: 3, statMod: 3, damage: '1d2+3', mana: 1, effects: '1 mana' });
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 1000 }).world;
+
+  const startHp = world.crawlers.p1.hp;
+  const startMana = world.crawlers.p1.mana;
+  assert.equal(world.crawlers.p1.combatActions, 2);
+
+  // Action 1: cast Dirt Clod (misses on low roll, spends 1 mana and 1 action — mob does NOT retaliate yet!)
+  let r = reduceWorld(world, { type: 'world/attack', playerId: 'p1', attackIndex: 2 }, { catalog, now: T0 + 2000, rng: fixedRng(2) });
+  assert.equal(r.ok, true);
+  assert.equal(r.world.crawlers.p1.mana, startMana - 1, 'Spell attack must spend mana');
+  assert.equal(r.world.crawlers.p1.combatActions, 1, 'Should have 1 action left in the 2-action round');
+  assert.equal(r.world.crawlers.p1.hp, startHp, 'Mob should not retaliate until 2 actions are spent');
+
+  // Action 2: Guard (+4 Evade) finishes the 2-action round -> mob retaliates -> actions refresh to 2!
+  r = reduceWorld(r.world, { type: 'world/guard', playerId: 'p1' }, { catalog, now: T0 + 3000, rng: fixedRng(5) });
+  assert.equal(r.ok, true);
+  assert.equal(r.world.crawlers.p1.combatActions, 2, 'Actions refresh to 2 after end-of-round retaliation');
+  assert.equal(r.world.crawlers.p1.combatGuard, false);
+
+  // Zero mana blocks spell attack
+  r.world.crawlers.p1.mana = 0;
+  const blocked = reduceWorld(r.world, { type: 'world/attack', playerId: 'p1', attackIndex: 2 }, { catalog, now: T0 + 4000, rng: fixedRng(15) });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /not enough mana/i);
+});
+
+test('migrateWorld preserves progress & collapseAt while filling missing fields from future patches', () => {
+  const legacySave = {
+    id: 'w-legacy',
+    startedAt: T0,
+    collapseAt: T0 + 6 * DAY_MS,
+    crawlers: {
+      p1: { id: 'p1', name: 'Prepotente', roomId: 'bookstore', hp: 14, maxHp: 20, mana: 5, maxMana: 6, discovered: ['staircase', 'hallway', 'bookstore'] },
+    },
+    rooms: { hallway: { mobs: [] } }, // missing newer rooms
+  };
+  const upgraded = migrateWorld(legacySave, { now: T0 + 50_000 });
+  assert.equal(upgraded.collapseAt, T0 + 6 * DAY_MS, 'Original 6-day collapseAt preserved');
+  assert.equal(upgraded.crawlers.p1.roomId, 'bookstore', 'Player room preserved');
+  assert.equal(upgraded.crawlers.p1.hp, 14, 'Player HP preserved');
+  assert.equal(upgraded.crawlers.p1.combatActions, 2, 'New combatActions field populated');
+  assert.ok(upgraded.rooms['floor1-stairs'], 'Missing rooms backfilled automatically');
+});
+
+test('Quiet heartbeats & idle time ticks avoid redundant Firebase broadcasts (6-day quota protection)', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'carl' }, { catalog, now: T0 }).world;
+
+  // Idle time tick when full HP/Mana & no dead mobs returns false (no broadcast!)
+  assert.equal(applyWorldTimeTick(world, T0 + 60_000), false);
+
+  // Heartbeat while already online & nothing healed -> silent: true (0 Firebase egress!)
+  const hb1 = reduceWorld(world, { type: 'world/heartbeat', playerId: 'p1' }, { catalog, now: T0 + 60_000 });
+  assert.equal(hb1.ok, true);
+  assert.equal(hb1.silent, true);
+
+  // Heartbeat after returning from offline (> ONLINE_WINDOW_MS) -> silent: false (broadcasts green online dot!)
+  const hb2 = reduceWorld(hb1.world, { type: 'world/heartbeat', playerId: 'p1' }, { catalog, now: T0 + 60_000 + ONLINE_WINDOW_MS + 5000 });
+  assert.equal(hb2.ok, true);
+  assert.equal(hb2.silent, false);
+});
+
+test('Persistent AI GM memory includes recentHistory, party chat, searched POIs, room-note consequences, and spend math', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'prepotente' }, { catalog, now: T0 }).world;
+  world = reduceWorld(world, { type: 'world/party-create', playerId: 'p1', name: 'Goat Squad' }, { catalog, now: T0 + 500 }).world;
+  world = reduceWorld(world, { type: 'world/party-chat', playerId: 'p1', text: 'Checking the bookstore next!' }, { catalog, now: T0 + 600 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 1000 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'bookstore' }, { catalog, now: T0 + 2000 }).world;
+
+  // Apply an AI ruling that leaves a lasting room-note in the Bookstore
+  world = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'Pry open the secret shelf' }, { catalog, now: T0 + 3000 }).world;
+  const q1 = world.aiQueue[0];
+  world = reduceWorld(world, {
+    type: 'world/ai-apply',
+    queueId: q1.id,
+    crawlerId: 'p1',
+    ruling: {
+      decision: 'resolve',
+      title: 'Secret Shelf',
+      narration: 'The mahogany shelf swings wide with a loud crack!',
+      effects: [{ type: 'room-note', text: 'The mahogany bookcase hangs open on broken brass hinges.' }],
+    },
+  }, { catalog, now: T0 + 4000 }).world;
+
+  assert.ok(world.rooms.bookstore.storyNotes.some((n) => n.includes('mahogany bookcase')));
+
+  // Next prompt in the same room carries full persistent memory!
+  world = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'Look inside the gap behind it' }, { catalog, now: T0 + 5000 }).world;
+  const req = buildWorldAiRequest(world, world.aiQueue[1], catalog, { now: T0 + 5000 });
+  const ctx = JSON.parse(req.userPrompt);
+  assert.ok(ctx.room.roomStoryNotes.some((n) => n.includes('mahogany bookcase')), 'roomStoryNotes passed to AI GM');
+  assert.ok(ctx.recentHistory.some((h) => h.includes('Secret Shelf')), 'recentHistory passed to AI GM');
+  assert.ok(ctx.recentPartyChat.some((c) => c.includes('Checking the bookstore next!')), 'recentPartyChat passed to AI GM');
+  assert.match(ctx.worldClock.collapseTimeLeft, /5d 23h/);
+
+  // Model list includes Hydrogen & Neon, and usage cost estimator calculates accurately
+  assert.ok(AI_GM_MODELS.some((m) => m.id === 'gemini-4-hydrogen'));
+  assert.ok(AI_GM_MODELS.some((m) => m.id === 'gemini-4-neon'));
+  const usage = parseInteractionsUsage({ usage: { total_input_tokens: 2000, total_output_tokens: 1000, total_thought_tokens: 400 } });
+  assert.equal(usage.inputTokens, 2000);
+  assert.equal(usage.outputTokens, 1000);
+  assert.equal(estimateAiCostUsd('gemini-4-hydrogen', usage), 0.0105);
+  assert.equal(estimateAiCostUsd('gemini-4-neon', usage), 0.021);
+});
+
+test('buildWorldCatalog loads pack.campaign.pregens (prioritizing Prepotente/Carl/Donut) and sceneImages', () => {
+  const cat = buildWorldCatalog({
+    title: 'Floor One',
+    cover: 'img/scenes/floor-one-cover.jpg',
+    scenes: [{ id: 'hallway', image: 'img/scenes/f1-hallway.jpg' }],
+    crawlers: [],
+    campaign: {
+      pregens: [
+        { id: 'brandon', name: 'Brandon', portrait: 'img/brandon.jpg' },
+        { id: 'prepotente', name: 'Prepotente', portrait: 'img/prepotente.jpg' },
+      ],
+    },
+  });
+  assert.equal(cat.pregens[0].id, 'prepotente');
+  assert.equal(cat.pregens[0].portrait, 'img/prepotente.jpg');
+  assert.equal(cat.sceneImages.hallway, 'img/scenes/f1-hallway.jpg');
+  assert.equal(cat.sceneImages.cover, 'img/scenes/floor-one-cover.jpg');
+});
+
+test('extractGmManifestKeys reads exact seal.mjs gm.bin fields (firebase.apiKey & players)', () => {
+  const gmBin = {
+    v: 1,
+    pack: { f: 'classic-hash' },
+    packs: { 'floor-one': { f: 'f1-hash' } },
+    players: 'players-art-key-123',
+    firebase: { apiKey: 'AIzaTestKey456' },
+  };
+  const out = extractGmManifestKeys(gmBin);
+  assert.equal(out.firebaseApiKey, 'AIzaTestKey456');
+  assert.equal(out.playersKey, 'players-art-key-123');
+  assert.deepEqual(out.packEntry, { f: 'f1-hash' });
+});

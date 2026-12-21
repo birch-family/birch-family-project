@@ -631,3 +631,18 @@ test('in a fight one blow finishes (hit, damage, applied) before the next roll i
   m = nextMove(s, idx, { now: 2000, rng: seeded() });
   assert.equal(m.acts[0].rollId, 'rB');
 });
+
+test('all players clicking Continue during read-aloud narration advances instead of waiting for the narrator', () => {
+  const s0 = run(party(1000), [{ type: 'beat', sceneId: 'closing-time', index: 0 }], 1000);
+  const spoken = nextMove(s0, idx, { now: 2000, voice: true });
+  assert.deepEqual(spoken.narrate, { sceneId: 'closing-time', paras: [0, 1] });
+  let s = run(s0, spoken.acts, 2000);
+  // While only one player has clicked Continue, narrator still holds
+  s = run(s, [{ type: 'continue', by: 'p1', promptId: s.prompt.id }], 2100);
+  assert.match(nextMove(s, idx, { now: 2200, narrating: true }).why, /narrator is reading/);
+  // Once all players click Continue, autopilot moves forward immediately even if narrating is true
+  s = run(s, [{ type: 'continue', by: 'p2', promptId: s.prompt.id }], 2300);
+  assert.equal(s.prompt.continued, true);
+  const move = nextMove(s, idx, { now: 2400, narrating: true });
+  assert.ok(move.acts.some((a) => a.type === 'prompt-clear'), 'clears the dialogue card and moves forward');
+});

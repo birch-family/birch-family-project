@@ -1451,6 +1451,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
       case 'evade': {
         const a = findAttack(action.incomingId);
         if (!a) return fail('no such attack');
+        if (by !== 'gm' && s.autopilot?.on && enc()?.phase === 'declare') return fail('Wait for all mobs to finish declaring first');
         const cid = a.targetId.slice(2);
         if (!owns(cid)) return fail('not your crawler');
         if (live(cid).hp <= 0) return fail('You’re at 0 health: no actions until someone heals you');
@@ -1470,6 +1471,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
       case 'take-hit': {
         const a = findAttack(action.incomingId);
         if (!a) return fail('no such attack');
+        if (by !== 'gm' && s.autopilot?.on && enc()?.phase === 'declare') return fail('Wait for all mobs to finish declaring first');
         if (!owns(a.targetId.slice(2))) return fail('not your crawler');
         if (a.status !== 'declared') return fail('that attack is already settled');
         a.status = 'hit';
@@ -1499,11 +1501,14 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const e = enc();
         if (e && live(cid).hp <= 0) return fail('You’re at 0 health: no actions until someone heals you');
         let summary;
+        let manaSpent = 0;
         if (a.kind === 'attack') {
           const atk = eff.attacks?.[a.attack];
           if (!atk) return fail('no such attack');
           if (!describeTarget(s, idx, a.targetId)) return fail('pick a target');
           if (e && e.phase !== 'act' && e.phase !== 'surprise') return fail(`Attacks happen in “${phaseName('act', rules)}”`);
+          const manaCost = Math.max(0, Math.round(Number(atk.mana) || 0));
+          if (manaCost > 0 && live(cid).mana < manaCost) return fail(`Not enough Mana for ${atk.name} (needs ${manaCost}, you have ${live(cid).mana})`);
           // in range by the map: within the attack's reach, or a Step (part of the attack) away from it
           const fb = e && fightBoard();
           const tok = crawlerTarget(cid);
@@ -1517,6 +1522,10 @@ export function reduce(prev, idx, action, now = Date.now()) {
               fb.board[tok] = step.cell;
               emit({ kind: 'moved', targetId: tok, name: def.name, ft: step.ft, step: true, toward: targetName(a.targetId) });
             }
+          }
+          if (manaCost > 0) {
+            live(cid).mana = Math.max(0, live(cid).mana - manaCost);
+            manaSpent = manaCost;
           }
           summary = `${atk.name} → ${targetName(a.targetId)}`;
         } else if (a.kind === 'item') {
@@ -1539,7 +1548,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         // in a fight, this is their pick for the current pass (autopilot waits for every pick,
         // then plays them out quickest first)
         if (e) { e.picked ??= {}; e.picked[cid] = e.pass ?? 0; }
-        s.queue.push({ id: id('q'), crawlerId: cid, action: a, summary, status: 'pending', at: now, inFight: !!e });
+        s.queue.push({ id: id('q'), crawlerId: cid, action: a, summary, status: 'pending', at: now, inFight: !!e, ...(manaSpent ? { manaSpent } : {}) });
         emit({ kind: 'submitted', crawlerId: cid, name: def.name, summary });
         break;
       }
@@ -1550,6 +1559,10 @@ export function reduce(prev, idx, action, now = Date.now()) {
         if (!q) return fail('nothing to take back');
         s.queue = s.queue.filter((x) => x !== q);
         if (q.inFight) refundAction(action.crawlerId);
+        if (q.manaSpent) {
+          const maxM = crawlerDef(action.crawlerId)?.mana?.max ?? live(action.crawlerId).mana + q.manaSpent;
+          live(action.crawlerId).mana = Math.min(maxM, live(action.crawlerId).mana + q.manaSpent);
+        }
         break;
       }
       case 'resolve-queue': {
@@ -1565,6 +1578,10 @@ export function reduce(prev, idx, action, now = Date.now()) {
           // someone got there first: the swing never happens and the action comes back
           s.queue = s.queue.filter((x) => x !== q);
           if (q.inFight) refundAction(q.crawlerId);
+          if (q.manaSpent) {
+            const maxM = crawlerDef(q.crawlerId)?.mana?.max ?? live(q.crawlerId).mana + q.manaSpent;
+            live(q.crawlerId).mana = Math.min(maxM, live(q.crawlerId).mana + q.manaSpent);
+          }
           log(`${crawlerDef(q.crawlerId).name}: ${target.name} was already down, action back`);
           emit({ kind: 'target-gone', crawlerId: q.crawlerId, name: crawlerDef(q.crawlerId).name, target: target.name });
           break;
@@ -1778,6 +1795,7 @@ export function reduce(prev, idx, action, now = Date.now()) {
         const e = enc();
         if (!e) return fail('no fight running');
         e.pass = (e.pass ?? 0) + 1;
+        emit({ kind: 'next-pass', round: e.round, pass: e.pass });
         break;
       }
       case 'pass': {

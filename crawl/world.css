@@ -1,0 +1,550 @@
+/* Crawl Persistent World — shared layout for world-host.html and world.html.
+   Built on top of crawl/style.css variables so light & dark mode match Crawl Night seamlessly. */
+
+.page-world {
+  min-height: 100dvh;
+  padding-bottom: 32px;
+}
+
+.world-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+}
+
+.world-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+  color: inherit;
+}
+
+.world-clock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.world-clock-pill.collapsed {
+  background: #8f1d1d;
+  color: #fff;
+  border-color: #ef4444;
+}
+
+.world-shell {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Top-level player tabs */
+.world-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.world-tab {
+  min-height: 38px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.world-tab.on {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+/* Two-column dungeon & host grids */
+.world-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(320px, 0.95fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.world-grid-equal {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 920px) {
+  .world-grid,
+  .world-grid-equal {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Interactive Floor One Fog-of-War World Map */
+.wmap-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wmap-canvas {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1000 / 640;
+  min-height: 340px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background:
+    radial-gradient(circle at 22% 35%, rgba(45, 212, 191, 0.10), transparent 45%),
+    radial-gradient(circle at 75% 70%, rgba(220, 38, 38, 0.10), transparent 48%),
+    linear-gradient(160deg, #131820 0%, #0d1118 100%);
+  color: #f3f4f6;
+}
+
+.wmap-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.wmap-edge {
+  stroke: rgba(148, 163, 184, 0.42);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
+
+.wmap-edge.can-move {
+  stroke: #fbbf24;
+  stroke-width: 5;
+}
+
+.wmap-edge.fog-edge {
+  stroke: rgba(148, 163, 184, 0.30);
+  stroke-dasharray: 8 7;
+}
+
+.wmap-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  min-width: 96px;
+  max-width: 132px;
+  min-height: 40px;
+  padding: 5px 7px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(148, 163, 184, 0.45);
+  background: rgba(20, 27, 38, 0.92);
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.wmap-node:hover,
+.wmap-node:focus-visible {
+  transform: translate(-50%, -50%) scale(1.04);
+  border-color: #fbbf24;
+  z-index: 6;
+}
+
+.wmap-node.is-here {
+  border-color: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.35), 0 8px 22px rgba(0, 0, 0, 0.45);
+  z-index: 5;
+}
+
+.wmap-node.can-move {
+  border-color: #fbbf24;
+}
+
+.wmap-node.is-shared {
+  border-color: #38bdf8;
+  background: rgba(12, 34, 52, 0.94);
+}
+
+.wmap-node.is-fog {
+  border-style: dashed;
+  border-color: rgba(148, 163, 184, 0.4);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+}
+
+.wmap-node.kind-saferoom,
+.wmap-node.kind-guild {
+  border-color: #22c55e;
+}
+
+.wmap-node.kind-stairwell {
+  border-color: #c084fc;
+}
+
+.wmap-node-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.wmap-ico {
+  flex: 0 0 auto;
+}
+
+.wmap-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.wmap-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.wmap-tag {
+  font-size: 0.64rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+}
+
+.wmap-tag.safe { background: rgba(34, 197, 94, 0.25); color: #86efac; }
+.wmap-tag.mob { background: rgba(239, 68, 68, 0.28); color: #fca5a5; }
+.wmap-tag.shared { background: rgba(56, 189, 248, 0.25); color: #7dd3fc; }
+.wmap-tag.go { background: rgba(251, 191, 36, 0.28); color: #fde68a; }
+
+.wmap-pins {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.wmap-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.wmap-pin.me {
+  background: #c2271d;
+  border-color: #fca5a5;
+}
+
+.wdot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #64748b;
+}
+
+.wdot.on {
+  background: #22c55e;
+  box-shadow: 0 0 6px #22c55e;
+}
+
+.wmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+}
+
+.wmap-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+
+.wmap-swatch.shared { background: #38bdf8; }
+.wmap-swatch.move { background: #fbbf24; }
+
+@media (max-width: 640px) {
+  .wmap-canvas {
+    min-height: 290px;
+  }
+  .wmap-node {
+    min-width: 78px;
+    max-width: 106px;
+    padding: 4px 5px;
+  }
+  .wmap-node-top {
+    font-size: 0.64rem;
+  }
+  .wmap-tag {
+    font-size: 0.56rem;
+  }
+}
+
+/* Room Stage, Feed, Chat, AI Bar */
+.world-section-title {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.world-action-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.world-mob-row,
+.world-poi-row,
+.world-roster-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 75%, var(--bg));
+}
+
+.world-feed,
+.world-chat-log,
+.world-ticker-log {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 270px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.world-feed-item {
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 0.88rem;
+  line-height: 1.38;
+  border-left: 3px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 60%, var(--surface));
+}
+
+.world-feed-item.kind-ai { border-left-color: #a855f7; }
+.world-feed-item.kind-loot { border-left-color: #f59e0b; }
+.world-feed-item.kind-combat { border-left-color: #ef4444; }
+.world-feed-item.kind-party,
+.world-feed-item.kind-map { border-left-color: #38bdf8; }
+.world-feed-item.kind-system { border-left-color: #22c55e; }
+
+.world-prompt-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.world-prompt-bar input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.94rem;
+}
+
+.world-code-badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.55rem;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  padding: 6px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.world-pregen-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  margin: 10px 0 14px;
+}
+
+.world-pregen-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--text) 18%, var(--border));
+  background: color-mix(in srgb, var(--bg) 45%, var(--surface));
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.world-pregen-card:hover,
+.world-pregen-card:focus-visible {
+  border-color: var(--accent);
+}
+
+.world-roll-banner {
+  padding: 12px;
+  border-radius: 12px;
+  border: 2px solid #f59e0b;
+  background: color-mix(in srgb, #f59e0b 14%, var(--surface));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.world-invite-banner {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px solid #38bdf8;
+  background: color-mix(in srgb, #38bdf8 14%, var(--surface));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.world-update-banner {
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1.5px solid #f59e0b;
+  background: color-mix(in srgb, #f59e0b 16%, var(--surface));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.92rem;
+}
+
+/* Personalized Room Stage Scene Hero + Portraits (replaces needing a TV screen!) */
+.world-room-hero {
+  position: relative;
+  min-height: 118px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background-size: cover;
+  background-position: center;
+  background-image:
+    radial-gradient(circle at 80% 25%, rgba(239, 68, 68, 0.24), transparent 55%),
+    linear-gradient(145deg, #1b2434 0%, #0e131d 100%);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.world-room-hero.kind-saferoom,
+.world-room-hero.kind-guild {
+  background-image:
+    radial-gradient(circle at 80% 25%, rgba(34, 197, 94, 0.24), transparent 55%),
+    linear-gradient(145deg, #132a23 0%, #0d1615 100%);
+}
+
+.world-room-hero.kind-stairwell {
+  background-image:
+    radial-gradient(circle at 80% 25%, rgba(192, 132, 252, 0.28), transparent 55%),
+    linear-gradient(145deg, #241736 0%, #0f101a 100%);
+}
+
+.world-room-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.world-room-hero-title {
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+}
+
+.world-hero-avas {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.world-hero-ava {
+  display: inline-flex;
+  border-radius: 50%;
+  padding: 2px;
+  background: rgba(15, 23, 42, 0.8);
+  border: 2px solid rgba(255, 255, 255, 0.35);
+}
+
+.world-hero-ava.me { border-color: #ef4444; }
+.world-hero-ava.online { border-color: #22c55e; }
+
+.world-hero-pic,
+.world-pregen-ava {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 0.85rem;
+  color: #fff;
+  flex: 0 0 auto;
+}

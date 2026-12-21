@@ -1,0 +1,1418 @@
+// Persistent Floor One World state engine (independent adventuring, real-world 6-day collapse clock,
+// passive Safe Room healing, parties with automatic shared fog-of-war & live presence/chat,
+// room combat, dynamic gear via gear.js, and 24/7 per-crawler AI GM prompts).
+// Pure: no DOM, no network. Injectable clock (`now`) and RNG (`rng`) for deterministic tests.
+
+import { STAT_KEYS } from '../pack.js';
+import { slotSize, difficultyFor, degreeOf } from '../rules.js';
+import { parseDice, rollDice, scoreFaces, withMod, doubleDice } from '../dice.js';
+import { effectiveCrawler, applyEquipSlotRules, sanitizeCustomItem, getItemDef } from '../gear.js';
+import {
+  WORLD_ROOMS,
+  ROOM_BY_ID,
+  FLOOR_ONE_COLLAPSE_DAYS,
+  DAY_MS,
+  SAFEROOM_HP_INTERVAL_MS,
+  SAFEROOM_MANA_INTERVAL_MS,
+  getRoom,
+  isCrawlerOnline,
+  effectiveFog,
+  formatCollapseCountdown,
+} from './map.js';
+
+export const MOB_RESPAWN_MS = 30 * 60 * 1000; // cleared room mobs respawn after 30 real minutes
+export const WORLD_SCHEMA_VERSION = 1;
+
+/** Built-in Floor One starter items so Demo & Sealed worlds always have complete gear definitions. */
+export const WORLD_BASE_ITEMS = [
+  { id: 'f1-knife', name: 'Knife (Dagger)', kind: 'weapon', slot: 'hands', rarity: 'common', icon: '🗡️', equippable: true, text: '1d4 + DEX piercing · Thrown 20 ft.', attack: { hitStat: 'dex', damage: '1d4 + DEX', type: 'piercing', range: 20 } },
+  { id: 'longsword', name: 'Keen Longsword', kind: 'weapon', slot: 'hands', rarity: 'uncommon', icon: '⚔️', equippable: true, text: '1d8 + STR slashing · Reliable Floor 1 blade.', attack: { hitStat: 'str', damage: '1d8 + STR', type: 'slashing' } },
+  { id: 'tire-iron', name: 'Heavy Tire Iron', kind: 'weapon', slot: 'hands', rarity: 'common', icon: '🔧', equippable: true, text: '1d6 + STR bludgeoning · Street-ready.', attack: { hitStat: 'str', damage: '1d6 + STR', type: 'bludgeoning' } },
+  { id: 'shortbow', name: 'Dungeon Shortbow', kind: 'weapon', slot: 'hands', rarity: 'uncommon', icon: '🏹', equippable: true, twoHanded: true, text: '1d6 + DEX piercing · Range 80 ft · Two-handed.', attack: { hitStat: 'dex', damage: '1d6 + DEX', type: 'piercing', range: 80 } },
+  { id: 'leather-jacket', name: 'Reinforced Leather Jacket', kind: 'armor', slot: 'torso', rarity: 'uncommon', icon: '🧥', equippable: true, dr: 1, text: 'DR 1 · Tough biker leather stitched with dungeon sinew.' },
+  { id: 'goblin-boots', name: 'Scavenger Boots', kind: 'armor', slot: 'feet', rarity: 'uncommon', icon: '🥾', equippable: true, evade: 1, text: '+1 Evade · Quiet soles built for stone hallways.' },
+  { id: 'healing-potion', name: 'Healing Potion', kind: 'consumable', rarity: 'common', icon: '🧪', usable: true, heal: 10, text: 'Restores 10 HP immediately (1 action).' },
+  { id: 'mana-potion', name: 'Mana Potion', kind: 'consumable', rarity: 'common', icon: '💧', usable: true, restoreMana: 3, text: 'Restores 3 Mana immediately.' },
+  { id: 'torch', name: 'Lichen Lantern', kind: 'misc', slot: 'accessories', rarity: 'common', icon: '🏮', equippable: true, text: 'Steady greenish light for dark maintenance shafts.' },
+];
+
+/** Sample pregens when running locally without the sealed private Floor One pack. */
+export const SAMPLE_WORLD_PREGENS = [
+  {
+    id: 'prepotente',
+    name: 'Prepotente',
+    race: 'Caprid (Enhanced Goat)',
+    pronouns: 'he/him',
+    level: 1,
+    crawlerNumber: '4,102,571',
+    class: 'Not yet assigned',
+    blurb: 'Fiercely intelligent caprid crawler in regal purple robes. Screams loudly when irritated.',
+    stats: {
+      str: { enhanced: 4, unenhanced: 4, mod: 2 },
+      int: { enhanced: 6, unenhanced: 6, mod: 3 },
+      con: { enhanced: 5, unenhanced: 5, mod: 2 },
+      dex: { enhanced: 4, unenhanced: 4, mod: 2 },
+      cha: { enhanced: 3, unenhanced: 3, mod: 1 },
+    },
+    health: { max: 20, boxes: 10 },
+    mana: { max: 6 },
+    evade: 2,
+    armor: 0,
+    move: 25,
+    step: 10,
+    aiFavor: 1,
+    size: 'Medium (4)',
+    attacks: [
+      { name: 'Horn Butt', rank: 2, statMod: 2, damage: '1d6+2', effects: 'Bludgeoning · Knockback threat' },
+      { name: 'Deafening Scream', rank: 2, statMod: 3, damage: '1d4+3', effects: 'Sonic · Distracts mobs' },
+    ],
+    inventory: [
+      { itemId: 'healing-potion', qty: 1, equipped: false },
+      { itemId: 'mana-potion', qty: 1, equipped: false },
+    ],
+    skills: [
+      { name: 'Perception', rank: 2, stat: 'int', type: 'Unopposed' },
+      { name: 'Alchemy', rank: 2, stat: 'int', type: 'Unopposed' },
+      { name: 'Intimidate', rank: 1, stat: 'cha', type: 'Opposed' },
+    ],
+    notes: [{ title: 'Before the dungeon', text: 'Refuses to be underestimated. Loves soda pop.' }],
+  },
+  {
+    id: 'carl',
+    name: 'Carl',
+    race: 'Human',
+    pronouns: 'he/him',
+    level: 1,
+    crawlerNumber: '4,102,570',
+    class: 'Not yet assigned',
+    blurb: 'Coast Guard veteran in heart-print boxers and a leather jacket. Improvises under pressure.',
+    stats: {
+      str: { enhanced: 6, unenhanced: 6, mod: 3 },
+      int: { enhanced: 4, unenhanced: 4, mod: 2 },
+      con: { enhanced: 5, unenhanced: 5, mod: 2 },
+      dex: { enhanced: 4, unenhanced: 4, mod: 2 },
+      cha: { enhanced: 3, unenhanced: 3, mod: 1 },
+    },
+    health: { max: 25, boxes: 10 },
+    mana: { max: 3 },
+    evade: 2,
+    armor: 1,
+    move: 25,
+    step: 10,
+    aiFavor: 2,
+    size: 'Medium (4)',
+    attacks: [
+      { name: 'Barefoot Stomp', rank: 3, statMod: 3, damage: '1d6+3', effects: 'Bludgeoning · Crowd favorite' },
+      { name: 'Heavy Punch', rank: 2, statMod: 3, damage: '1d4+3', effects: 'Bludgeoning' },
+    ],
+    inventory: [
+      { itemId: 'leather-jacket', qty: 1, equipped: true },
+      { itemId: 'healing-potion', qty: 1, equipped: false },
+    ],
+    skills: [
+      { name: 'Athletics', rank: 2, stat: 'str', type: 'Unopposed' },
+      { name: 'Explosives', rank: 1, stat: 'int', type: 'Unopposed' },
+      { name: 'Perception', rank: 1, stat: 'int', type: 'Unopposed' },
+    ],
+    notes: [{ title: 'Before the dungeon', text: 'Stepped outside at 2 AM to rescue a cat.' }],
+  },
+  {
+    id: 'donut',
+    name: 'Princess Donut',
+    race: 'Feline (Tortoiseshell)',
+    pronouns: 'she/her',
+    level: 1,
+    crawlerNumber: '4,102,572',
+    class: 'Not yet assigned',
+    blurb: 'Grand Champion Persian with scorching charisma, magical aptitude, and strong opinions.',
+    stats: {
+      str: { enhanced: 2, unenhanced: 2, mod: 1 },
+      int: { enhanced: 5, unenhanced: 5, mod: 2 },
+      con: { enhanced: 3, unenhanced: 3, mod: 1 },
+      dex: { enhanced: 5, unenhanced: 5, mod: 2 },
+      cha: { enhanced: 7, unenhanced: 7, mod: 3 },
+    },
+    health: { max: 18, boxes: 10 },
+    mana: { max: 6 },
+    evade: 3,
+    armor: 0,
+    move: 30,
+    step: 10,
+    aiFavor: 2,
+    size: 'Small (3)',
+    attacks: [
+      { name: 'Magic Missile', rank: 2, statMod: 3, damage: '1d6+3', effects: 'Force · Range 60 ft' },
+      { name: 'Razor Claws', rank: 2, statMod: 2, damage: '1d4+2', effects: 'Slashing' },
+    ],
+    inventory: [
+      { itemId: 'mana-potion', qty: 2, equipped: false },
+    ],
+    skills: [
+      { name: 'Persuasion', rank: 3, stat: 'cha', type: 'Opposed' },
+      { name: 'Stealth', rank: 2, stat: 'dex', type: 'Opposed' },
+      { name: 'Perception', rank: 2, stat: 'int', type: 'Unopposed' },
+    ],
+    notes: [{ title: 'Before the dungeon', text: 'Mongo would be appalled by this hallway decor.' }],
+  },
+];
+
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const uid = (prefix, seq) => `${prefix}-${seq}`;
+
+/** Build an item + pregen lookup index from an optional loaded Floor One pack + world built-ins. */
+export function buildWorldCatalog(pack = null) {
+  const items = new Map();
+  for (const it of WORLD_BASE_ITEMS) items.set(it.id, clone(it));
+  for (const it of pack?.items || []) {
+    if (it?.id) items.set(it.id, clone(it));
+  }
+
+  const pregens = [];
+  const seen = new Set();
+  const packPregens = [
+    ...(Array.isArray(pack?.campaign?.pregens) ? pack.campaign.pregens : []),
+    ...(Array.isArray(pack?.crawlers) ? pack.crawlers : []),
+  ];
+  // Put fan-favorite Floor One pregens first when present
+  const priority = { prepotente: 0, carl: 1, donut: 2 };
+  packPregens.sort((a, b) => (priority[a?.id] ?? 50) - (priority[b?.id] ?? 50));
+  for (const c of packPregens) {
+    if (!c?.id || seen.has(c.id)) continue;
+    seen.add(c.id);
+    pregens.push(clone(c));
+  }
+  for (const c of SAMPLE_WORLD_PREGENS) {
+    if (!seen.has(c.id)) {
+      seen.add(c.id);
+      pregens.push(clone(c));
+    }
+  }
+  const sceneImages = {};
+  if (pack?.cover) sceneImages.cover = pack.cover;
+  for (const sc of pack?.scenes || []) {
+    if (sc?.id && sc?.image) sceneImages[sc.id] = sc.image;
+  }
+  return {
+    items,
+    pregens,
+    pregenById: new Map(pregens.map((p) => [p.id, p])),
+    sceneImages,
+    packTitle: pack?.title || 'Floor One · Persistent World',
+    packLogo: pack?.logo || null,
+    rules: pack?.rules || null,
+  };
+}
+
+function initialRoomRuntime() {
+  const rooms = {};
+  for (const r of WORLD_ROOMS) {
+    rooms[r.id] = {
+      mobs: (r.mobs || []).map((m) => ({ ...m, down: false, respawnAt: 0 })),
+      storyNotes: [],
+      lastActivityAt: 0,
+    };
+  }
+  return rooms;
+}
+
+/** Create a brand-new 6-day Floor One persistent world. */
+export function createWorld({ name = 'Floor One Persistent World', now = Date.now(), collapseDays = FLOOR_ONE_COLLAPSE_DAYS } = {}) {
+  const days = Math.max(1, Math.min(30, Number(collapseDays) || FLOOR_ONE_COLLAPSE_DAYS));
+  return {
+    version: WORLD_SCHEMA_VERSION,
+    id: `w-${Math.floor(now / 1000).toString(36)}`,
+    name: String(name || 'Floor One Persistent World').slice(0, 80),
+    floor: 1,
+    startedAt: now,
+    collapseAt: now + days * DAY_MS,
+    seq: 1,
+    crawlers: {},
+    parties: {},
+    rooms: initialRoomRuntime(),
+    customItems: {},
+    aiQueue: [],
+    ticker: [
+      {
+        id: 't-0',
+        at: now,
+        kind: 'system',
+        text: `FLOOR ONE OPENED! Real-world collapse countdown active (${days} days). Reach the Floor 1 Stairwell before time runs out!`,
+      },
+    ],
+  };
+}
+
+/**
+ * Safely upgrade any saved or restored world JSON in-place without losing crawlers, items,
+ * parties, discovered map rooms, or the original collapseAt clock.
+ */
+export function migrateWorld(raw, { now = Date.now() } = {}) {
+  if (!raw || typeof raw !== 'object') return createWorld({ now });
+  const w = clone(raw);
+  const startedAt = Number.isFinite(Number(w.startedAt)) ? Number(w.startedAt) : now;
+  const collapseAt = Number.isFinite(Number(w.collapseAt))
+    ? Number(w.collapseAt)
+    : startedAt + FLOOR_ONE_COLLAPSE_DAYS * DAY_MS;
+
+  w.version = WORLD_SCHEMA_VERSION;
+  w.id = typeof w.id === 'string' && w.id ? w.id : `w-${Math.floor(startedAt / 1000).toString(36)}`;
+  w.name = String(w.name || 'Floor One Persistent World').slice(0, 80);
+  w.floor = Number(w.floor) || 1;
+  w.startedAt = startedAt;
+  w.collapseAt = collapseAt;
+  w.seq = Math.max(1, Number(w.seq) || 1);
+  w.crawlers = w.crawlers && typeof w.crawlers === 'object' ? w.crawlers : {};
+  w.parties = w.parties && typeof w.parties === 'object' ? w.parties : {};
+  w.customItems = w.customItems && typeof w.customItems === 'object' ? w.customItems : {};
+  w.aiQueue = Array.isArray(w.aiQueue) ? w.aiQueue : [];
+  w.ticker = Array.isArray(w.ticker) ? w.ticker : [];
+
+  // Ensure every room in WORLD_ROOMS exists in runtime rooms (supports adding new rooms in patches!)
+  const defaultRooms = initialRoomRuntime();
+  w.rooms = w.rooms && typeof w.rooms === 'object' ? w.rooms : {};
+  for (const [rid, defRt] of Object.entries(defaultRooms)) {
+    if (!w.rooms[rid] || !Array.isArray(w.rooms[rid].mobs)) {
+      w.rooms[rid] = defRt;
+    } else if (!Array.isArray(w.rooms[rid].storyNotes)) {
+      w.rooms[rid].storyNotes = [];
+    }
+  }
+
+  // Ensure every saved crawler has any newly introduced fields without touching progress
+  for (const [cid, c] of Object.entries(w.crawlers)) {
+    if (!c || typeof c !== 'object') { delete w.crawlers[cid]; continue; }
+    c.id = c.id || cid;
+    if (!ROOM_BY_ID.has(c.roomId)) c.roomId = 'staircase';
+    c.discovered = Array.isArray(c.discovered) && c.discovered.length ? c.discovered : [c.roomId];
+    c.searchedPois = Array.isArray(c.searchedPois) ? c.searchedPois : [];
+    c.pendingInvites = Array.isArray(c.pendingInvites) ? c.pendingInvites : [];
+    c.inventory = Array.isArray(c.inventory) ? c.inventory : [];
+    c.baseInventory = Array.isArray(c.baseInventory) ? c.baseInventory : [];
+    c.loot = Array.isArray(c.loot) ? c.loot : [];
+    c.effects = Array.isArray(c.effects) ? c.effects : [];
+    c.feed = Array.isArray(c.feed) ? c.feed : [];
+    if (!Number.isFinite(Number(c.combatActions))) c.combatActions = 2;
+    c.combatGuard = !!c.combatGuard;
+    if (!Number.isFinite(Number(c.lastHealAt))) c.lastHealAt = now;
+    if (!Number.isFinite(Number(c.lastManaAt))) c.lastManaAt = now;
+    if (!Number.isFinite(Number(c.lastSeen))) c.lastSeen = now;
+  }
+  return w;
+}
+
+function nextId(world, prefix) {
+  world.seq = (Number(world.seq) || 0) + 1;
+  return uid(prefix, world.seq);
+}
+
+function pushFeed(crawler, entry) {
+  if (!crawler) return;
+  crawler.feed = Array.isArray(crawler.feed) ? crawler.feed : [];
+  crawler.feed.push(entry);
+  if (crawler.feed.length > 45) crawler.feed = crawler.feed.slice(-45);
+}
+
+function pushTicker(world, entry) {
+  world.ticker = Array.isArray(world.ticker) ? world.ticker : [];
+  world.ticker.push(entry);
+  if (world.ticker.length > 40) world.ticker = world.ticker.slice(-40);
+}
+
+function pushPartyChat(party, entry) {
+  if (!party) return;
+  party.chat = Array.isArray(party.chat) ? party.chat : [];
+  party.chat.push(entry);
+  if (party.chat.length > 80) party.chat = party.chat.slice(-80);
+}
+
+/** Build a crawler's definition object for `effectiveCrawler(def, live, world, catalog)`. */
+export function crawlerDefOf(crawler) {
+  if (!crawler) return null;
+  return {
+    id: crawler.id,
+    name: crawler.name,
+    race: crawler.race || 'Human',
+    pronouns: crawler.pronouns || '',
+    level: crawler.level || 1,
+    crawlerNumber: crawler.crawlerNumber || '4,102,999',
+    class: crawler.class || 'Not yet assigned',
+    floor: crawler.floor || 1,
+    portrait: crawler.portrait || '',
+    art: crawler.art || '',
+    poses: crawler.poses || null,
+    blurb: crawler.blurb || '',
+    stats: crawler.stats || {},
+    health: { max: crawler.maxHp || 20, boxes: crawler.boxes || 10 },
+    mana: { max: crawler.maxMana || 3 },
+    evade: crawler.evade ?? 2,
+    armor: crawler.armor ?? 0,
+    move: crawler.move ?? 25,
+    step: crawler.step ?? 10,
+    aiFavor: crawler.favor ?? 1,
+    size: crawler.size || 'Medium (4)',
+    attacks: crawler.attacks || [],
+    inventory: crawler.baseInventory || [],
+    skills: crawler.skills || [],
+    notes: crawler.notes || [],
+    hotlist: crawler.hotlist || null,
+  };
+}
+
+/** Convert a world crawler into the full rich crawler object expected by `renderPaperSheet()`. */
+export function sheetCrawlerFromWorld(world, playerId, catalog) {
+  const c = world?.crawlers?.[playerId];
+  if (!c) return null;
+  const def = crawlerDefOf(c);
+  const eff = effectiveCrawler(def, c, world, catalog);
+  const resolve = (id) => getItemDef(world, catalog, id);
+  const stats = STAT_KEYS.map((k) => {
+    const st = eff.stats[k] || {};
+    return {
+      key: k,
+      enhanced: st.enhanced ?? 4,
+      unenhanced: st.unenhanced ?? 4,
+      mod: st.mod ?? 2,
+      gearBonus: st.gearBonus || 0,
+    };
+  });
+  const attacks = (eff.attacks || []).map((a) => ({
+    ...a,
+    toHit: withMod('1d20', (Number(a.rank) || 0) + (Number(a.statMod) || 0)),
+  }));
+  const inventory = (c.inventory || []).map((sl) => {
+    const it = resolve(sl.itemId) || { id: sl.itemId, name: sl.itemId, kind: 'misc', text: '' };
+    return {
+      ...it,
+      itemId: sl.itemId,
+      qty: sl.qty ?? 1,
+      equipped: !!sl.equipped,
+    };
+  });
+  return {
+    ...def,
+    hp: c.hp,
+    maxHp: c.maxHp,
+    boxes: c.boxes || 10,
+    mana: c.mana,
+    maxMana: c.maxMana,
+    favor: c.favor ?? 1,
+    armor: eff.armor,
+    evade: eff.evade,
+    penalty: 0,
+    down: c.hp <= 0,
+    stats,
+    attacks,
+    skills: eff.skills,
+    inventory,
+    loot: c.loot || [],
+    effects: c.effects || [],
+    kills: c.kills || 0,
+    xp: c.xp || 0,
+    roomId: c.roomId,
+    hudUnlocked: !!c.hudUnlocked,
+    actions: Number.isFinite(c.combatActions) ? c.combatActions : 2,
+    guarded: !!c.combatGuard,
+  };
+}
+
+/**
+ * Apply real-time Safe Room healing and mob respawns.
+ * Returns `true` only when visible world state actually changed (HP healed, Mana restored, or mob respawned)
+ * so the 24/7 Host never broadcasts redundant Firebase snapshots while idle.
+ * NEVER touches `world.collapseAt` — real-world time controls floor collapse strictly.
+ */
+export function applyWorldTimeTick(world, now = Date.now()) {
+  let changed = false;
+  // 1. Safe Room passive HP / Mana recovery over real minutes
+  for (const c of Object.values(world.crawlers || {})) {
+    const room = getRoom(c.roomId);
+    if (!room?.saferoom) {
+      c.lastHealAt = now;
+      c.lastManaAt = now;
+      continue;
+    }
+    const perSlot = Math.max(1, slotSize(c.maxHp, c.boxes || 10));
+    if (c.hp < c.maxHp) {
+      const elapsedHp = Math.max(0, now - (c.lastHealAt || now));
+      const ticks = Math.floor(elapsedHp / SAFEROOM_HP_INTERVAL_MS);
+      if (ticks > 0) {
+        const nextHp = Math.min(c.maxHp, c.hp + ticks * perSlot);
+        if (nextHp !== c.hp) changed = true;
+        c.hp = nextHp;
+        c.lastHealAt = (c.lastHealAt || now) + ticks * SAFEROOM_HP_INTERVAL_MS;
+      }
+    } else {
+      c.lastHealAt = now;
+    }
+    if (c.mana < c.maxMana) {
+      const elapsedMana = Math.max(0, now - (c.lastManaAt || now));
+      const ticks = Math.floor(elapsedMana / SAFEROOM_MANA_INTERVAL_MS);
+      if (ticks > 0) {
+        const nextMana = Math.min(c.maxMana, c.mana + ticks);
+        if (nextMana !== c.mana) changed = true;
+        c.mana = nextMana;
+        c.lastManaAt = (c.lastManaAt || now) + ticks * SAFEROOM_MANA_INTERVAL_MS;
+      }
+    } else {
+      c.lastManaAt = now;
+    }
+  }
+
+  // 2. Respawn cleared room mobs after MOB_RESPAWN_MS real time
+  for (const room of WORLD_ROOMS) {
+    const rt = world.rooms?.[room.id];
+    if (!rt) continue;
+    for (const mob of rt.mobs || []) {
+      if (mob.down && mob.respawnAt > 0 && now >= mob.respawnAt) {
+        mob.down = false;
+        mob.hp = mob.maxHp;
+        mob.respawnAt = 0;
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
+function addItemToInventory(crawler, itemId, qty = 1) {
+  const n = Math.max(1, Math.round(Number(qty) || 1));
+  crawler.inventory = Array.isArray(crawler.inventory) ? crawler.inventory : [];
+  const existing = crawler.inventory.find((x) => x.itemId === itemId);
+  if (existing) existing.qty = (existing.qty || 1) + n;
+  else crawler.inventory.push({ itemId, qty: n, equipped: false });
+}
+
+function buildNewCrawler(playerId, payload, catalog, now) {
+  const pregen = payload.pregenId ? catalog.pregenById.get(payload.pregenId) : null;
+  if (pregen) {
+    const maxHp = pregen.health?.max || 20;
+    const maxMana = pregen.mana?.max ?? 3;
+    const inv = clone(pregen.inventory || []).map((s) => ({ itemId: s.itemId, qty: s.qty ?? 1, equipped: !!s.equipped }));
+    return {
+      id: playerId,
+      pregenId: pregen.id,
+      name: String(payload.name || pregen.name).trim().slice(0, 40) || pregen.name,
+      race: pregen.race || 'Human',
+      pronouns: pregen.pronouns || '',
+      crawlerNumber: pregen.crawlerNumber || `4,102,${String(now).slice(-3)}`,
+      class: pregen.class || 'Not yet assigned',
+      level: pregen.level || 1,
+      floor: 1,
+      portrait: pregen.portrait || '',
+      art: pregen.art || '',
+      poses: pregen.poses ? clone(pregen.poses) : null,
+      blurb: pregen.blurb || '',
+      stats: clone(pregen.stats || {}),
+      hp: maxHp,
+      maxHp,
+      boxes: pregen.health?.boxes || 10,
+      mana: maxMana,
+      maxMana,
+      favor: pregen.aiFavor ?? 1,
+      armor: pregen.armor ?? 0,
+      evade: pregen.evade ?? 2,
+      move: pregen.move ?? 25,
+      step: pregen.step ?? 10,
+      size: pregen.size || 'Medium (4)',
+      attacks: clone(pregen.attacks || []),
+      baseInventory: clone(inv),
+      inventory: inv,
+      skills: clone(pregen.skills || []),
+      notes: clone(pregen.notes || []),
+      hotlist: pregen.hotlist ? clone(pregen.hotlist) : null,
+      loot: [],
+      effects: [],
+      roomId: 'staircase',
+      discovered: ['staircase'],
+      hudUnlocked: false,
+      searchedPois: [],
+      partyId: null,
+      pendingInvites: [],
+      pendingRoll: null,
+      combatActions: 2,
+      combatGuard: false,
+      kills: 0,
+      xp: 0,
+      survived: false,
+      joinedAt: now,
+      lastSeen: now,
+      lastHealAt: now,
+      lastManaAt: now,
+      feed: [
+        {
+          id: `f-join-${now}`,
+          at: now,
+          kind: 'system',
+          text: `Welcome to Floor One, ${pregen.name}! The Entry Stairwell seals behind you. Explore the Lichen-Lit Hallway to find the Tutorial Guild.`,
+        },
+      ],
+    };
+  }
+
+  // Custom Level 1 crawler
+  const cleanName = String(payload.name || '').trim().slice(0, 40) || 'New Crawler';
+  const focus = STAT_KEYS.includes(payload.primaryStat) ? payload.primaryStat : 'str';
+  const stats = {};
+  for (const k of STAT_KEYS) {
+    const val = k === focus ? 6 : 4;
+    const mod = k === focus ? 3 : 2;
+    stats[k] = { enhanced: val, unenhanced: val, mod };
+  }
+  const weaponId = catalog.items.has(payload.weaponId) ? payload.weaponId : 'f1-knife';
+  const inv = [
+    { itemId: weaponId, qty: 1, equipped: true },
+    { itemId: 'healing-potion', qty: 1, equipped: false },
+  ];
+  return {
+    id: playerId,
+    pregenId: null,
+    name: cleanName,
+    race: String(payload.race || 'Human').trim().slice(0, 32) || 'Human',
+    pronouns: String(payload.pronouns || '').trim().slice(0, 20),
+    crawlerNumber: `4,102,${String(now % 1000).padStart(3, '0')}`,
+    class: 'Not yet assigned',
+    level: 1,
+    floor: 1,
+    portrait: '',
+    art: '',
+    poses: null,
+    blurb: String(payload.blurb || 'Fresh Floor One crawler determined to survive the collapse.').slice(0, 140),
+    stats,
+    hp: 20,
+    maxHp: 20,
+    boxes: 10,
+    mana: 4,
+    maxMana: 4,
+    favor: 1,
+    armor: 0,
+    evade: 2,
+    move: 25,
+    step: 10,
+    size: 'Medium (4)',
+    attacks: [
+      { name: 'Unarmed Strike', rank: 1, statMod: stats.str.mod, damage: `1d4+${stats.str.mod}`, effects: 'Bludgeoning' },
+    ],
+    baseInventory: [],
+    inventory: inv,
+    skills: [
+      { name: 'Perception', rank: 2, stat: 'int', type: 'Unopposed' },
+      { name: 'Athletics', rank: 1, stat: 'str', type: 'Unopposed' },
+      { name: 'Stealth', rank: 1, stat: 'dex', type: 'Opposed' },
+    ],
+    notes: [{ title: 'Before the dungeon', text: 'Entered through a glowing staircase into Floor One.' }],
+    hotlist: null,
+    loot: [],
+    effects: [],
+    roomId: 'staircase',
+    discovered: ['staircase'],
+    hudUnlocked: false,
+    searchedPois: [],
+    partyId: null,
+    pendingInvites: [],
+    pendingRoll: null,
+    combatActions: 2,
+    combatGuard: false,
+    kills: 0,
+    xp: 0,
+    survived: false,
+    joinedAt: now,
+    lastSeen: now,
+    lastHealAt: now,
+    lastManaAt: now,
+    feed: [
+      {
+        id: `f-join-${now}`,
+        at: now,
+        kind: 'system',
+        text: `Welcome to Floor One, ${cleanName}! Step into the Lichen-Lit Hallway to begin exploring.`,
+      },
+    ],
+  };
+}
+
+/**
+ * Pure persistent world reducer. Returns `{ ok, world, note?, error? }` without mutating input `prev`.
+ * Enforces the real-world 6-day collapse clock invariant: no action ever shifts `collapseAt`.
+ */
+export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now = Date.now(), rng } = {}) {
+  const world = clone(prev);
+  const act = action && typeof action === 'object' ? action : {};
+  const type = String(act.type || '');
+
+  // Always apply real-world passive healing & mob respawns first
+  const tickChanged = applyWorldTimeTick(world, now);
+
+  // Admin reset works even after collapse
+  if (type === 'world/reset') {
+    const fresh = createWorld({ name: act.name || world.name, now, collapseDays: act.collapseDays || FLOOR_ONE_COLLAPSE_DAYS });
+    return { ok: true, world: fresh, note: 'Started a fresh 6-day Floor One world.' };
+  }
+
+  const collapsed = now >= world.collapseAt;
+  const pid = String(act.playerId || '').trim();
+
+  if (type === 'world/register') {
+    if (!pid) return { ok: false, world, error: 'Missing playerId' };
+    if (world.crawlers[pid]) {
+      world.crawlers[pid].lastSeen = now;
+      return { ok: true, world, note: `${world.crawlers[pid].name} reconnected.` };
+    }
+    const crawler = buildNewCrawler(pid, act, catalog, now);
+    world.crawlers[pid] = crawler;
+    pushTicker(world, {
+      id: nextId(world, 't'),
+      at: now,
+      kind: 'join',
+      text: `NEW CRAWLER ENTERED FLOOR ONE: ${crawler.name} (${crawler.race})!`,
+    });
+    return { ok: true, world, note: `${crawler.name} entered Floor One.` };
+  }
+
+  if (type === 'world/ai-apply') {
+    return applyWorldAiRuling(world, act, { catalog, now });
+  }
+
+  const me = pid ? world.crawlers[pid] : null;
+  if (!me) return { ok: false, world, error: 'Crawler not registered in this world.' };
+  const wasOnline = isCrawlerOnline(me, now);
+  me.lastSeen = now;
+
+  if (type === 'world/heartbeat') {
+    const newlySurvived = collapsed && me.roomId === 'floor1-stairs' && !me.survived;
+    if (newlySurvived) me.survived = true;
+    // Quiet heartbeat when already online and nothing healed/respawned: saves ~99% of Firebase egress!
+    return { ok: true, world, silent: !tickChanged && wasOnline && !newlySurvived };
+  }
+
+  // Party & chat work even after collapse so players can talk
+  if (type === 'world/party-create') {
+    if (me.partyId && world.parties[me.partyId]) return { ok: false, world, error: 'Already in a party.' };
+    const partyId = nextId(world, 'party');
+    const pName = String(act.name || `${me.name}’s Party`).trim().slice(0, 40) || `${me.name}’s Party`;
+    world.parties[partyId] = {
+      id: partyId,
+      name: pName,
+      leaderId: pid,
+      members: [pid],
+      chat: [{ id: nextId(world, 'c'), at: now, kind: 'system', fromId: null, fromName: 'System', text: `${me.name} formed "${pName}". Invite online friends to share map discoveries & chat!` }],
+      createdAt: now,
+    };
+    me.partyId = partyId;
+    return { ok: true, world, note: `Formed ${pName}.` };
+  }
+
+  if (type === 'world/party-invite') {
+    const targetId = String(act.targetId || '').trim();
+    const target = world.crawlers[targetId];
+    if (!target || targetId === pid) return { ok: false, world, error: 'Choose another crawler to invite.' };
+    if (target.partyId && target.partyId === me.partyId) return { ok: false, world, error: `${target.name} is already in your party.` };
+    // Auto-create party if inviter isn't in one yet
+    if (!me.partyId || !world.parties[me.partyId]) {
+      const partyId = nextId(world, 'party');
+      world.parties[partyId] = {
+        id: partyId,
+        name: `${me.name}’s Party`,
+        leaderId: pid,
+        members: [pid],
+        chat: [{ id: nextId(world, 'c'), at: now, kind: 'system', fromId: null, fromName: 'System', text: `${me.name} formed a party.` }],
+        createdAt: now,
+      };
+      me.partyId = partyId;
+    }
+    const party = world.parties[me.partyId];
+    target.pendingInvites = (target.pendingInvites || []).filter((i) => i.partyId !== party.id);
+    target.pendingInvites.push({ partyId: party.id, partyName: party.name, fromId: pid, fromName: me.name, at: now });
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'party', text: `Sent party invite to ${target.name}.` });
+    pushFeed(target, { id: nextId(world, 'f'), at: now, kind: 'party', text: `${me.name} invited you to join ${party.name}!` });
+    return { ok: true, world, note: `Invited ${target.name}.` };
+  }
+
+  if (type === 'world/party-accept') {
+    const partyId = String(act.partyId || '').trim();
+    const party = world.parties[partyId];
+    if (!party) {
+      me.pendingInvites = (me.pendingInvites || []).filter((i) => i.partyId !== partyId);
+      return { ok: false, world, error: 'That party no longer exists.' };
+    }
+    // Leave previous party cleanly if any
+    if (me.partyId && me.partyId !== partyId && world.parties[me.partyId]) {
+      const oldP = world.parties[me.partyId];
+      oldP.members = oldP.members.filter((m) => m !== pid);
+      if (!oldP.members.length) delete world.parties[me.partyId];
+      else if (oldP.leaderId === pid) oldP.leaderId = oldP.members[0];
+    }
+    if (!party.members.includes(pid)) party.members.push(pid);
+    me.partyId = partyId;
+    me.pendingInvites = (me.pendingInvites || []).filter((i) => i.partyId !== partyId);
+    const fog = effectiveFog(world, pid);
+    const sharedCount = [...fog.discovered.values()].filter((v) => v.shared).length;
+    pushPartyChat(party, {
+      id: nextId(world, 'c'),
+      at: now,
+      kind: 'system',
+      fromId: null,
+      fromName: 'System',
+      text: `${me.name} joined ${party.name}! Party maps synced (${fog.discovered.size} rooms mapped across teammates).`,
+    });
+    pushFeed(me, {
+      id: nextId(world, 'f'),
+      at: now,
+      kind: 'party',
+      text: `Joined ${party.name}! ${sharedCount > 0 ? `${sharedCount} new room(s) revealed from your party’s map notes.` : 'Your map explorations will now share live with teammates.'}`,
+    });
+    return { ok: true, world, note: `Joined ${party.name}.` };
+  }
+
+  if (type === 'world/party-decline') {
+    const partyId = String(act.partyId || '').trim();
+    me.pendingInvites = (me.pendingInvites || []).filter((i) => i.partyId !== partyId);
+    return { ok: true, world, note: 'Declined party invite.' };
+  }
+
+  if (type === 'world/party-leave') {
+    if (!me.partyId || !world.parties[me.partyId]) return { ok: false, world, error: 'Not in a party.' };
+    const party = world.parties[me.partyId];
+    party.members = party.members.filter((m) => m !== pid);
+    me.partyId = null;
+    if (!party.members.length) {
+      delete world.parties[party.id];
+    } else {
+      if (party.leaderId === pid) party.leaderId = party.members[0];
+      pushPartyChat(party, { id: nextId(world, 'c'), at: now, kind: 'system', fromId: null, fromName: 'System', text: `${me.name} left the party.` });
+    }
+    return { ok: true, world, note: 'Left party.' };
+  }
+
+  if (type === 'world/party-chat') {
+    if (!me.partyId || !world.parties[me.partyId]) return { ok: false, world, error: 'Join or form a party to use Party Chat.' };
+    const text = String(act.text || '').trim().slice(0, 320);
+    if (!text) return { ok: false, world, error: 'Empty message.' };
+    const party = world.parties[me.partyId];
+    pushPartyChat(party, {
+      id: nextId(world, 'c'),
+      at: now,
+      kind: 'chat',
+      fromId: pid,
+      fromName: me.name,
+      roomId: me.roomId,
+      text,
+    });
+    return { ok: true, world };
+  }
+
+  if (collapsed) {
+    return { ok: false, world, error: 'Floor One has collapsed! The 6-day countdown reached zero.' };
+  }
+
+  if (type === 'world/move') {
+    const toRoomId = String(act.roomId || '').trim();
+    const curRoom = getRoom(me.roomId);
+    const dest = getRoom(toRoomId);
+    if (!curRoom || !dest) return { ok: false, world, error: 'Unknown room.' };
+    if (!curRoom.exits.includes(toRoomId)) return { ok: false, world, error: `Cannot walk directly from ${curRoom.title} to ${dest.title}.` };
+
+    me.roomId = toRoomId;
+    me.combatActions = 2;
+    me.combatGuard = false;
+    me.lastHealAt = now;
+    me.lastManaAt = now;
+    const newlyDiscovered = !me.discovered.includes(toRoomId);
+    if (newlyDiscovered) me.discovered.push(toRoomId);
+
+    const unlockedNow = !!dest.unlocksHud && !me.hudUnlocked;
+    if (unlockedNow) me.hudUnlocked = true;
+    if (toRoomId === 'floor1-stairs') me.survived = true;
+
+    pushFeed(me, {
+      id: nextId(world, 'f'),
+      at: now,
+      kind: 'move',
+      text: `Entered ${dest.title}. ${dest.description}`,
+    });
+    if (unlockedNow) {
+      pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'system', text: '✨ CRAWLER INTERFACE UNLOCKED! Full stats, map telemetry, and AI prompts are live.' });
+    }
+    if (toRoomId === 'floor1-stairs' && newlyDiscovered) {
+      pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'milestone', text: `🏆 ${me.name} reached the Floor 1 Collapse Stairwell!` });
+    }
+
+    // Share new room discovery automatically with party teammates!
+    if (newlyDiscovered && me.partyId && world.parties[me.partyId]) {
+      const party = world.parties[me.partyId];
+      pushPartyChat(party, {
+        id: nextId(world, 'c'),
+        at: now,
+        kind: 'map',
+        fromId: pid,
+        fromName: me.name,
+        roomId: toRoomId,
+        text: `🗺️ ${me.name} mapped ${dest.title} — automatically revealed on your party’s World Map!`,
+      });
+    }
+    return { ok: true, world, note: `Moved to ${dest.title}.` };
+  }
+
+  if (type === 'world/search') {
+    const poiId = String(act.poiId || '').trim();
+    const room = getRoom(me.roomId);
+    const poi = room?.pois?.find((p) => p.id === poiId);
+    if (!poi) return { ok: false, world, error: 'Nothing like that in this room.' };
+    if ((me.searchedPois || []).includes(poiId)) {
+      pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'info', text: `You already checked ${poi.label}.` });
+      return { ok: true, world, note: 'Already searched.' };
+    }
+    if (!poi.check) {
+      me.searchedPois.push(poiId);
+      if (poi.rewardItem) addItemToInventory(me, poi.rewardItem, 1);
+      pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'loot', text: `${poi.icon} ${poi.label}: ${poi.text}` });
+      return { ok: true, world, note: `Inspected ${poi.label}.` };
+    }
+    // Queue a skill/stat roll for this crawler
+    const sheet = sheetCrawlerFromWorld(world, pid, catalog);
+    const statObj = sheet.stats.find((s) => s.key === poi.check.stat);
+    const skillObj = poi.check.skill ? sheet.skills.find((s) => s.name.toLowerCase() === poi.check.skill.toLowerCase()) : null;
+    const mod = (statObj?.mod || 0) + (skillObj?.rank || 0);
+    me.pendingRoll = {
+      id: nextId(world, 'roll'),
+      kind: 'poi',
+      poiId: poi.id,
+      roomId: room.id,
+      label: poi.check.label || `Inspect ${poi.label}`,
+      expr: withMod('1d20', mod),
+      difficulty: poi.check.difficulty || 12,
+      rewardItem: poi.rewardItem || null,
+      successText: poi.text,
+      failText: `You check ${poi.label}, but come up empty for now.`,
+    };
+    return { ok: true, world, note: `Roll requested for ${poi.label}.` };
+  }
+
+  if (type === 'world/roll-resolve') {
+    const pr = me.pendingRoll;
+    if (!pr) return { ok: false, world, error: 'No pending roll.' };
+    const spec = parseDice(pr.expr || '1d20');
+    const rolled = Array.isArray(act.faces) && act.faces.length
+      ? scoreFaces(spec, act.faces)
+      : rollDice(spec, rng);
+    const diff = pr.difficulty ?? 12;
+    const deg = degreeOf(rolled.total, diff, rolled.natural, catalog.rules || {});
+    const success = rolled.total >= diff || rolled.natural === 'max';
+    me.pendingRoll = null;
+
+    if (pr.kind === 'poi') {
+      if (success) {
+        if (!me.searchedPois.includes(pr.poiId)) me.searchedPois.push(pr.poiId);
+        if (pr.rewardItem) addItemToInventory(me, pr.rewardItem, 1);
+        pushFeed(me, {
+          id: nextId(world, 'f'),
+          at: now,
+          kind: 'loot',
+          text: `🎲 ${pr.label}: rolled ${rolled.total} vs DC ${diff} (${deg})! ${pr.successText}`,
+        });
+      } else {
+        pushFeed(me, {
+          id: nextId(world, 'f'),
+          at: now,
+          kind: 'info',
+          text: `🎲 ${pr.label}: rolled ${rolled.total} vs DC ${diff} (${deg}). ${pr.failText}`,
+        });
+      }
+      return { ok: true, world, note: `Rolled ${rolled.total}.` };
+    }
+
+    if (pr.kind === 'ai') {
+      pushFeed(me, {
+        id: nextId(world, 'f'),
+        at: now,
+        kind: 'roll',
+        text: `🎲 ${pr.label}: rolled ${rolled.total} vs DC ${diff} (${deg}) — waiting for Dungeon AI ruling…`,
+      });
+      world.aiQueue.push({
+        id: nextId(world, 'ai'),
+        kind: 'outcome',
+        crawlerId: pid,
+        crawlerName: me.name,
+        roomId: me.roomId,
+        label: pr.label,
+        total: rolled.total,
+        difficulty: diff,
+        degree: deg,
+        natural: rolled.natural,
+        aiPlan: pr.aiPlan || null,
+        status: 'pending',
+        createdAt: now,
+      });
+      return { ok: true, world, note: `Submitted roll (${rolled.total}) to AI GM.` };
+    }
+
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'roll', text: `🎲 ${pr.label}: rolled ${rolled.total}.` });
+    return { ok: true, world };
+  }
+
+  function runRoomMobRetaliation(meObj, sheetObj, nowTs) {
+    const rtNow = world.rooms[meObj.roomId];
+    const living = (rtNow?.mobs || []).filter((m) => !m.down);
+    const notes = [];
+    const guardBonus = meObj.combatGuard ? 4 : 0;
+    for (const m of living) {
+      if (meObj.hp <= 0) break;
+      const mobHit = rollDice(parseDice('1d20+2'), rng);
+      const targetEvade = 10 + (sheetObj.evade || 0) + guardBonus;
+      if (mobHit.total >= targetEvade) {
+        const rawDmg = rollDice(parseDice(m.damage || '1d4'), rng).total;
+        const dr = sheetObj.armor || 0;
+        const net = Math.max(1, rawDmg - dr);
+        meObj.hp = Math.max(0, meObj.hp - net);
+        notes.push(`${m.name} hits with ${m.attackName} (${rawDmg}${dr ? ` − ${dr} DR` : ''} = ${net} dmg)`);
+        if (meObj.hp <= 0) {
+          meObj.hp = 1;
+          meObj.roomId = meObj.discovered.includes('saferoom-14') ? 'saferoom-14' : 'tutorial-guild';
+          if (!meObj.discovered.includes(meObj.roomId)) meObj.discovered.push(meObj.roomId);
+          meObj.lastHealAt = nowTs;
+          notes.push(`🚨 EMERGENCY EXTRACTION to ${getRoom(meObj.roomId)?.title} (1 HP)`);
+          pushTicker(world, { id: nextId(world, 't'), at: nowTs, kind: 'system', text: `🚨 ${meObj.name} barely survived a ${m.name} and was extracted to a Safe Room!` });
+          break;
+        }
+      } else {
+        notes.push(`🛡️ Evaded ${m.name}’s ${m.attackName} (${mobHit.total} vs ${targetEvade}${guardBonus ? ' guarded' : ''})`);
+      }
+    }
+    meObj.combatActions = 2;
+    meObj.combatGuard = false;
+    return notes;
+  }
+
+  if (type === 'world/guard') {
+    const rt = world.rooms[me.roomId];
+    if (!(rt?.mobs || []).some((m) => !m.down)) return { ok: false, world, error: 'No living enemies to guard against.' };
+    if (!Number.isFinite(me.combatActions)) me.combatActions = 2;
+    if (me.combatActions < 1) return { ok: false, world, error: 'No actions left this round.' };
+    me.combatActions -= 1;
+    me.combatGuard = true;
+    const sheet = sheetCrawlerFromWorld(world, pid, catalog);
+    let summary = '🛡️ Braced & evasive (+4 Evade until end of round).';
+    if (me.combatActions <= 0) {
+      const ret = runRoomMobRetaliation(me, sheet, now);
+      if (ret.length) summary += ` End of round: ${ret.join('; ')}. (2 actions refreshed!)`;
+    } else {
+      summary += ` (${me.combatActions} action left this round!)`;
+    }
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'combat', text: summary });
+    return { ok: true, world, note: summary };
+  }
+
+  if (type === 'world/end-round') {
+    const rt = world.rooms[me.roomId];
+    if (!(rt?.mobs || []).some((m) => !m.down)) {
+      me.combatActions = 2;
+      me.combatGuard = false;
+      return { ok: true, world };
+    }
+    const sheet = sheetCrawlerFromWorld(world, pid, catalog);
+    const ret = runRoomMobRetaliation(me, sheet, now);
+    const summary = ret.length ? `⏭️ Round ended: ${ret.join('; ')}. (2 actions refreshed!)` : '⏭️ Round refreshed (2 actions).';
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'combat', text: summary });
+    return { ok: true, world, note: summary };
+  }
+
+  if (type === 'world/attack') {
+    const rt = world.rooms[me.roomId];
+    const mob = rt?.mobs?.find((m) => m.id === act.mobId && !m.down) || rt?.mobs?.find((m) => !m.down);
+    if (!mob) return { ok: false, world, error: 'No living enemies in this room.' };
+    if (!Number.isFinite(me.combatActions)) me.combatActions = 2;
+    if (me.combatActions < 1) return { ok: false, world, error: 'No actions left this round.' };
+    const sheet = sheetCrawlerFromWorld(world, pid, catalog);
+    const atkIdx = Math.max(0, Math.min((sheet.attacks.length || 1) - 1, Number(act.attackIndex) || 0));
+    const atk = sheet.attacks[atkIdx] || { name: 'Unarmed Strike', toHit: '1d20+2', damage: '1d4+2' };
+
+    const manaCost = Math.max(0, Math.round(Number(atk.mana) || 0));
+    if (manaCost > 0 && me.mana < manaCost) {
+      return { ok: false, world, error: `Not enough Mana for ${atk.name} (needs ${manaCost}, you have ${me.mana}).` };
+    }
+    if (manaCost > 0) me.mana = Math.max(0, me.mana - manaCost);
+    me.combatActions -= 1;
+
+    const hitRoll = rollDice(parseDice(atk.toHit), rng);
+    const hit = hitRoll.natural === 'max' || (hitRoll.natural !== 'min' && hitRoll.total >= mob.evade);
+    let summary = '';
+
+    if (hit) {
+      const dmgExpr = hitRoll.natural === 'max' ? doubleDice(atk.damage) : atk.damage;
+      const dmgRoll = rollDice(parseDice(dmgExpr), rng);
+      const mobDr = Math.max(0, Number(mob.dr) || 0);
+      const dealt = Math.max(1, dmgRoll.total - mobDr);
+      const drNote = mobDr ? ` (${dmgRoll.total} raw − ${mobDr} DR)` : '';
+      mob.hp = Math.max(0, mob.hp - dealt);
+      if (mob.hp <= 0) {
+        mob.down = true;
+        mob.respawnAt = now + MOB_RESPAWN_MS;
+        me.kills = (me.kills || 0) + 1;
+        me.xp = (me.xp || 0) + (mob.xp || 15);
+        const dropLoot = (mob.xp || 0) >= 25;
+        if (dropLoot) {
+          me.loot = Array.isArray(me.loot) ? me.loot : [];
+          me.loot.push({ id: nextId(world, 'box'), tier: 'bronze', label: `${mob.name} Loot Box` });
+        }
+        summary = `💥 ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''} hits ${mob.name} (${hitRoll.total} vs ${mob.evade}) for ${dealt} dmg${drNote} — SPLAT! ${mob.name} defeated (+${mob.xp || 15} XP${dropLoot ? ', +1 Bronze Loot Box' : ''})!`;
+        pushTicker(world, {
+          id: nextId(world, 't'),
+          at: now,
+          kind: 'kill',
+          text: `💀 ${me.name} obliterated a ${mob.name} in ${getRoom(me.roomId)?.title}!`,
+        });
+      } else {
+        summary = `⚔️ ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''} hits ${mob.name} (${hitRoll.total} vs ${mob.evade}) for ${dealt} dmg${drNote} (${mob.hp}/${mob.maxHp} HP left).`;
+      }
+    } else {
+      summary = `💨 ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''} misses ${mob.name} (${hitRoll.total} vs Evade ${mob.evade}).`;
+    }
+
+    const stillLiving = (rt.mobs || []).some((m) => !m.down);
+    if (!stillLiving) {
+      me.combatActions = 2;
+      me.combatGuard = false;
+    } else if (me.combatActions <= 0) {
+      const ret = runRoomMobRetaliation(me, sheet, now);
+      if (ret.length) summary += ` End of round: ${ret.join('; ')}. (2 actions refreshed!)`;
+    } else {
+      summary += ` ⚡ ${me.combatActions} action left this round!`;
+    }
+
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'combat', text: summary });
+    return { ok: true, world, note: summary };
+  }
+
+  if (type === 'world/equip') {
+    const itemId = String(act.itemId || '').trim();
+    const resolve = (id) => getItemDef(world, catalog, id);
+    const res = applyEquipSlotRules(me.inventory, itemId, !!act.equipped, resolve);
+    if (!res.ok) return { ok: false, world, error: res.error };
+    const it = resolve(itemId);
+    pushFeed(me, {
+      id: nextId(world, 'f'),
+      at: now,
+      kind: 'gear',
+      text: `${act.equipped ? 'Equipped' : 'Unequipped'} ${it?.name || itemId}.`,
+    });
+    return { ok: true, world };
+  }
+
+  if (type === 'world/use-item') {
+    const itemId = String(act.itemId || '').trim();
+    const slot = (me.inventory || []).find((x) => x.itemId === itemId && x.qty > 0);
+    if (!slot) return { ok: false, world, error: 'You do not have that item.' };
+    const it = getItemDef(world, catalog, itemId);
+    if (!it) return { ok: false, world, error: 'Unknown item.' };
+    if (it.heal) me.hp = Math.min(me.maxHp, me.hp + Number(it.heal));
+    if (it.restoreMana) me.mana = Math.min(me.maxMana, me.mana + Number(it.restoreMana));
+    slot.qty -= 1;
+    if (slot.qty <= 0) me.inventory = me.inventory.filter((x) => x !== slot);
+    let note = `Used ${it.name}.${it.heal ? ` (+${it.heal} HP)` : ''}${it.restoreMana ? ` (+${it.restoreMana} Mana)` : ''}`;
+    const inCombat = (world.rooms[me.roomId]?.mobs || []).some((m) => !m.down);
+    if (inCombat) {
+      if (!Number.isFinite(me.combatActions)) me.combatActions = 2;
+      me.combatActions = Math.max(0, me.combatActions - 1);
+      if (me.combatActions <= 0) {
+        const sheet = sheetCrawlerFromWorld(world, pid, catalog);
+        const ret = runRoomMobRetaliation(me, sheet, now);
+        if (ret.length) note += ` End of round: ${ret.join('; ')}. (2 actions refreshed!)`;
+      } else {
+        note += ` ⚡ ${me.combatActions} action left this round!`;
+      }
+    }
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'item', text: note });
+    return { ok: true, world };
+  }
+
+  if (type === 'world/open-loot') {
+    const room = getRoom(me.roomId);
+    if (!room?.saferoom) return { ok: false, world, error: 'Loot boxes can only be opened inside a Safe Room.' };
+    const idxBox = (me.loot || []).findIndex((b) => b.id === act.boxId);
+    if (idxBox < 0) return { ok: false, world, error: 'Loot box not found.' };
+    const [box] = me.loot.splice(idxBox, 1);
+    const pool = ['healing-potion', 'mana-potion', 'goblin-boots', 'shortbow', 'leather-jacket'];
+    const pick = pool[(world.seq + me.kills) % pool.length];
+    addItemToInventory(me, pick, 1);
+    const it = getItemDef(world, catalog, pick);
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'loot', text: `🎁 Opened ${box.label} — found ${it?.name || pick}!` });
+    return { ok: true, world };
+  }
+
+  if (type === 'world/prompt') {
+    const text = String(act.text || '').trim().slice(0, 400);
+    if (!text) return { ok: false, world, error: 'Say or type what your crawler attempts.' };
+    const qId = nextId(world, 'ai');
+    world.aiQueue.push({
+      id: qId,
+      kind: 'prompt',
+      crawlerId: pid,
+      crawlerName: me.name,
+      roomId: me.roomId,
+      text,
+      status: 'pending',
+      createdAt: now,
+    });
+    if (world.aiQueue.length > 60) world.aiQueue = world.aiQueue.slice(-60);
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'prompt', text: `💬 You: "${text}" (sent to 24/7 AI GM…)` });
+    return { ok: true, world, note: 'Prompt queued for AI GM.' };
+  }
+
+  return { ok: false, world, error: `Unknown world action "${type}".` };
+}
+
+/**
+ * Compile and apply a 24/7 AI Game Master ruling to the persistent world.
+ * STRICT RULE: Never allows any effect that changes `world.collapseAt` or advances real-world time.
+ */
+function applyWorldAiRuling(world, act, { catalog, now }) {
+  const qItem = (world.aiQueue || []).find((q) => q.id === act.queueId);
+  const pid = act.crawlerId || qItem?.crawlerId;
+  const me = pid ? world.crawlers[pid] : null;
+  if (!me) return { ok: false, world, error: 'Target crawler not found.' };
+
+  const ruling = act.ruling && typeof act.ruling === 'object' ? act.ruling : {};
+  const title = String(ruling.title || 'Dungeon AI').trim().slice(0, 80);
+  const narration = String(ruling.narration || '').trim().slice(0, 600);
+  const warnings = [];
+
+  if (qItem) qItem.status = 'done';
+
+  if (ruling.decision === 'ask-roll' && ruling.roll) {
+    const r = ruling.roll;
+    const sheet = sheetCrawlerFromWorld(world, pid, catalog);
+    const statKey = STAT_KEYS.includes(r.stat) ? r.stat : 'int';
+    const statObj = sheet.stats.find((s) => s.key === statKey);
+    const skillObj = r.skill ? sheet.skills.find((s) => s.name.toLowerCase() === String(r.skill).toLowerCase()) : null;
+    const mod = (statObj?.mod || 0) + (skillObj?.rank || 0);
+    const diff = Number.isFinite(Number(r.difficulty))
+      ? Math.max(5, Math.min(25, Math.round(Number(r.difficulty))))
+      : difficultyFor(r.skill ? 'unopposed' : 'stat', world.floor || 1);
+    me.pendingRoll = {
+      id: nextId(world, 'roll'),
+      kind: 'ai',
+      roomId: me.roomId,
+      label: String(r.label || `${r.skill || statKey.toUpperCase()} Check`).slice(0, 80),
+      expr: withMod('1d20', mod),
+      difficulty: diff,
+      aiPlan: {
+        promptText: qItem?.text || '',
+        onSuccess: String(r.onSuccess || '').slice(0, 220),
+        onFail: String(r.onFail || '').slice(0, 220),
+      },
+    };
+    pushFeed(me, {
+      id: nextId(world, 'f'),
+      at: now,
+      kind: 'ai',
+      text: `🤖 ${title}: ${narration || `Roll ${me.pendingRoll.label} (DC ${diff}).`}`,
+    });
+    return { ok: true, world, warnings };
+  }
+
+  // Apply safe mechanical effects (explicitly blocking clock/time mutations!)
+  const effects = Array.isArray(ruling.effects) ? ruling.effects.slice(0, 3) : [];
+  for (const ef of effects) {
+    if (!ef || typeof ef !== 'object') continue;
+    const kind = String(ef.type || '').toLowerCase();
+    if (kind === 'spend-hours' || kind === 'advance-clock' || kind === 'set-clock' || kind.includes('clock') || kind.includes('time')) {
+      warnings.push(`Blocked clock-altering effect "${kind}" — real-world collapse clock is immutable.`);
+      continue;
+    }
+    if (kind === 'damage') {
+      const amt = Math.max(1, Math.min(8, Math.round(Number(ef.amount) || 2)));
+      me.hp = Math.max(1, me.hp - amt);
+    } else if (kind === 'heal') {
+      const amt = Math.max(1, Math.min(10, Math.round(Number(ef.amount) || 4)));
+      me.hp = Math.min(me.maxHp, me.hp + amt);
+    } else if (kind === 'mana') {
+      const delta = Math.max(-3, Math.min(3, Math.round(Number(ef.delta) || 1)));
+      me.mana = Math.max(0, Math.min(me.maxMana, me.mana + delta));
+    } else if (kind === 'favor') {
+      const delta = Math.max(-1, Math.min(2, Math.round(Number(ef.delta) || 1)));
+      me.favor = Math.max(0, (me.favor || 0) + delta);
+    } else if (kind === 'give-item' && ef.itemId && getItemDef(world, catalog, ef.itemId)) {
+      addItemToInventory(me, ef.itemId, 1);
+    } else if (kind === 'create-item' && ef.item) {
+      const clean = sanitizeCustomItem(ef.item, { floor: world.floor || 1, idPrefix: `ai-${world.seq}` });
+      if (clean) {
+        world.customItems[clean.id] = clean;
+        addItemToInventory(me, clean.id, 1);
+      }
+    } else if (kind === 'award-loot') {
+      me.loot = Array.isArray(me.loot) ? me.loot : [];
+      me.loot.push({ id: nextId(world, 'box'), tier: 'bronze', label: String(ef.label || 'Bronze Dungeon Box').slice(0, 48) });
+    } else if (kind === 'ticker' && ef.text) {
+      pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'system', text: String(ef.text).slice(0, 180) });
+    } else if (kind === 'room-note' && ef.text) {
+      const rt = world.rooms?.[me.roomId];
+      if (rt) {
+        rt.storyNotes = Array.isArray(rt.storyNotes) ? rt.storyNotes : [];
+        const noteText = String(ef.text).trim().slice(0, 180);
+        if (noteText && !rt.storyNotes.includes(noteText)) {
+          rt.storyNotes.push(noteText);
+          if (rt.storyNotes.length > 6) rt.storyNotes = rt.storyNotes.slice(-6);
+        }
+      }
+    }
+  }
+
+  pushFeed(me, {
+    id: nextId(world, 'f'),
+    at: now,
+    kind: 'ai',
+    text: `🤖 ${title}: ${narration || 'The Dungeon AI notes your creativity with amusement.'}`,
+  });
+  return { ok: true, world, warnings };
+}
+
+/** Build the Gemini Interactions request for a pending persistent-world AI GM queue entry. */
+export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } = {}) {
+  const me = world?.crawlers?.[qItem?.crawlerId];
+  const room = me ? getRoom(me.roomId) : null;
+  const rtRoom = me ? world.rooms?.[me.roomId] : null;
+  const sheet = me ? sheetCrawlerFromWorld(world, me.id, catalog) : null;
+  const party = me?.partyId ? world.parties?.[me.partyId] : null;
+  const roomMobs = (rtRoom?.mobs || []).filter((m) => !m.down).map((m) => `${m.name} (${m.hp}/${m.maxHp} HP)`);
+  const teammatesHere = (party?.members || [])
+    .filter((id) => id !== me?.id && world.crawlers?.[id]?.roomId === me?.roomId)
+    .map((id) => world.crawlers[id].name);
+  const searchedHere = (room?.pois || [])
+    .filter((p) => (me?.searchedPois || []).includes(p.id))
+    .map((p) => p.label);
+  const recentHistory = (me?.feed || []).slice(-8).map((f) => f.text);
+  const recentPartyChat = (party?.chat || []).slice(-6).map((m) => (m.fromName ? `${m.fromName}: ${m.text}` : m.text));
+  const recentTicker = (world?.ticker || []).slice(-4).map((t) => t.text);
+  const collapse = formatCollapseCountdown(world?.collapseAt, now);
+
+  const systemInstruction = [
+    'You are the sharp, sardonic, fair Dungeon Crawler Carl Floor One Persistent World AI Game Master.',
+    'This is an asynchronous persistent MMORPG server on a real-world 6-day Floor Collapse timer.',
+    'TONE & LORE:',
+    '- Dungeon AI: witty, darkly funny reality-TV showrunner voice; rewards bold creativity with AI Favor or fun loot, never cruel.',
+    '- Mordecai (Tutorial Guild Game Guide): jaded, practical veteran alien guide who wants crawlers to survive Floor One.',
+    '- Keep continuity with recentHistory, recentPartyChat, alreadySearched, and roomStoryNotes so follow-up questions and past room events stay coherent!',
+    'CRITICAL RULES:',
+    '1. NEVER invent or emit any time/clock/hours effect — real-world time governs the collapse.',
+    '2. Never award duplicate loot from something listed in alreadySearched.',
+    '3. Keep Floor 1 loot balanced (common/uncommon/rare only, max +1 bonus, max 1d8 weapon dice). Use create-item when a player finds a cool custom Floor 1 weapon/gear item.',
+    '4. When a player leaves a lasting physical mark or change in a room (opened secret panel, broke a sign, left a message, struck a deal with an NPC), emit a short "room-note" effect so other crawlers who visit this room see it!',
+    '5. For a prompt with risk/uncertainty, return decision:"ask-roll" with a sensible stat/skill check (DC 10-15). For a settled roll outcome or simple RP/inspection, return decision:"resolve" with punchy 1-3 sentence narration.',
+    '6. Return ONLY valid JSON matching the schema.',
+  ].join('\n');
+
+  const context = {
+    mode: qItem.kind,
+    worldClock: { floor: world?.floor || 1, collapseTimeLeft: collapse.text, recentTicker },
+    crawler: sheet ? {
+      name: sheet.name,
+      race: sheet.race,
+      hp: `${sheet.hp}/${sheet.maxHp}`,
+      mana: `${sheet.mana}/${sheet.maxMana}`,
+      kills: sheet.kills || 0,
+      stats: Object.fromEntries(sheet.stats.map((s) => [s.key, s.mod])),
+      skills: sheet.skills.map((s) => `${s.name} (rank ${s.rank})`),
+      inventory: sheet.inventory.map((i) => `${i.name}${i.equipped ? ' [equipped]' : ''}`),
+    } : null,
+    room: room ? {
+      title: room.title,
+      description: room.description,
+      saferoom: !!room.saferoom,
+      npcs: room.npcs || [],
+      pois: (room.pois || []).map((p) => p.label),
+      alreadySearched: searchedHere,
+      roomStoryNotes: rtRoom?.storyNotes || [],
+      mobsHere: roomMobs,
+      teammatesHere,
+    } : null,
+    recentHistory,
+    recentPartyChat,
+    input: qItem.kind === 'outcome'
+      ? { rollLabel: qItem.label, total: qItem.total, difficulty: qItem.difficulty, degree: qItem.degree, natural: qItem.natural, plan: qItem.aiPlan }
+      : { playerPrompt: qItem.text },
+  };
+
+  const schema = {
+    type: 'object',
+    properties: {
+      decision: { type: 'string', enum: ['ask-roll', 'resolve'] },
+      title: { type: 'string' },
+      narration: { type: 'string' },
+      roll: {
+        type: 'object',
+        properties: {
+          label: { type: 'string' },
+          stat: { type: 'string', enum: ['str', 'int', 'con', 'dex', 'cha'] },
+          skill: { type: 'string' },
+          difficulty: { type: 'integer' },
+          onSuccess: { type: 'string' },
+          onFail: { type: 'string' },
+        },
+      },
+      effects: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            type: { type: 'string', enum: ['damage', 'heal', 'mana', 'favor', 'give-item', 'create-item', 'award-loot', 'ticker', 'room-note'] },
+            amount: { type: 'integer' },
+            delta: { type: 'integer' },
+            itemId: { type: 'string' },
+            label: { type: 'string' },
+            text: { type: 'string' },
+            item: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                kind: { type: 'string', enum: ['weapon', 'armor', 'consumable', 'misc'] },
+                slot: { type: 'string' },
+                rarity: { type: 'string', enum: ['common', 'uncommon', 'rare'] },
+                icon: { type: 'string' },
+                text: { type: 'string' },
+                dr: { type: 'integer' },
+                evade: { type: 'integer' },
+                damage: { type: 'string' },
+                hitStat: { type: 'string', enum: ['str', 'int', 'con', 'dex', 'cha'] },
+                damageType: { type: 'string' },
+              },
+            },
+          },
+          required: ['type'],
+        },
+      },
+    },
+    required: ['decision', 'title', 'narration'],
+  };
+
+  return {
+    systemInstruction,
+    userPrompt: JSON.stringify(context),
+    schema,
+  };
+}
+
+/** Summary of online/offline status and party-visible locations for the UI. */
+export function worldRosterSummary(world, viewerId, now = Date.now()) {
+  const viewer = viewerId ? world.crawlers?.[viewerId] : null;
+  const viewerPartyId = viewer?.partyId || null;
+  return Object.values(world.crawlers || {}).map((c) => {
+    const online = isCrawlerOnline(c, now);
+    const sameParty = !!viewerPartyId && c.partyId === viewerPartyId;
+    const canSeeLocation = !viewerId || c.id === viewerId || (sameParty && online) || sameParty;
+    return {
+      id: c.id,
+      name: c.name,
+      race: c.race,
+      portrait: c.portrait || '',
+      hp: c.hp,
+      maxHp: c.maxHp,
+      kills: c.kills || 0,
+      partyId: c.partyId || null,
+      online,
+      sameParty,
+      roomId: canSeeLocation ? c.roomId : null,
+      roomTitle: canSeeLocation ? (getRoom(c.roomId)?.title || '') : 'Unknown location',
+      survived: !!c.survived,
+      discoveredCount: (c.discovered || []).length,
+    };
+  });
+}
