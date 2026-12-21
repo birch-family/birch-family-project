@@ -655,6 +655,11 @@ export function sessionMove(state, idx, { now = Date.now(), auto = false, narrat
     if (now >= cp.countdownUntil) return next('the doors are open');
     return { at: cp.countdownUntil, acts: [], why: 'the countdown' };
   }
+  // If every player clicked Continue during a Session Zero dialogue (reveal/announce/stairs),
+  // immediately skip the rest of the narration and move forward (whether autopilot is on or off).
+  if (SEEN_PHASES.has(cp.phase) && playersOf(cp).length > 0 && notSeen(cp).length === 0) {
+    return { at: now, acts: [{ type: 'campaign/next' }], why: 'everyone clicked Continue', skipNarration: true };
+  }
   if (!auto) return idle;
   if (cp.phase === 'gather') {
     if (!everyoneReady(cp)) return { ...idle, why: 'players are making crawlers' };
