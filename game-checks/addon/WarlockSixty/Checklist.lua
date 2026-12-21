@@ -180,7 +180,8 @@ local function loadItems()
           local resolved = ns.resolveItemName(itemId)
           if resolved and resolved ~= "" then displayName = resolved; p.name = resolved end
         end
-        local ah = listOf(p.ah)
+        local ah, ahq = listOf(p.ah), nil
+        if ah and ns.shopping then ah, ahq = ns.shopping.splitCounts(ah, p.ahq) end
         local mats = listOf(p.mats)
         local id = p.id or (itemId and ("profit-" .. tostring(itemId))) or ("profit-" .. idx)
         local demand = type(p.demand) == "string" and p.demand ~= "" and p.demand or ""
@@ -201,6 +202,7 @@ local function loadItems()
             demand ~= "" and ("  |cffcccccc" .. demand .. "|r") or "",
             p.prof or "Craft"),
           ah = ah,
+          ahq = ahq,
           ahn = ah and ("JB: Craft " .. displayName) or nil,
         }
       end

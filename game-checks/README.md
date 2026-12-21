@@ -195,8 +195,11 @@ Diagnostics shows the currency it found, or lists every currency the game has if
   why in chat and saves the reason for **Diagnostics**. The same **AH list** button is also embedded
   directly inside your profession window (`ProfessionsFrame` via `C_TradeSkillUI` on `1.60.1`, or
   Classic `TradeSkillFrame` / `CraftFrame`) right below Auctionator's
-  `Profit:` line so you can build a component shopping list for any craft in one click (each craft
-  search includes its required quantity, e.g. `Mithril Casing 2`). (1.5.0 added
+  `Profit:` line so you can build a component shopping list for any craft in one click. Craft lists
+  (this button and the profit tracker's) search each component by its exact name with the count to
+  buy already filled in, through Auctionator's `ConvertToSearchString` (plain names with an older
+  Auctionator). Lists saved before 1.11.1 had the count on the end of the name (`Mithril Casing 2`):
+  it's split off, so they search exactly too. (1.5.0 added
   custom-task AH shopping lists and optional route notes/writ keys in `firebase-rules.json`, `sync.sh`,
   and the addon.)
 - Open it from the JB button, the menu's **Checklist** button, `/w60 list`, or a key (or Deck

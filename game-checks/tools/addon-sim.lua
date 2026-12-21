@@ -868,9 +868,14 @@ local aucHistory = {
 local vendorPrices = { [14341] = 5000 } -- Rune Thread 50s from vendor
 local aucDbCbs = {}
 lists = {}
+-- Auctionator's search string for an exact name and a count (its own format, simplified).
+local function exact(name, n) return ('"%s";;;;;;;;;;;;;%d'):format(name, n) end
 Auctionator = {
   API = { v1 = {
     CreateShoppingList = function(_, name, terms) lists[name] = terms end,
+    ConvertToSearchString = function(_, term)
+      return term.isExact and exact(term.searchString, term.quantity or 0) or term.searchString
+    end,
     GetAuctionPriceByItemID = function(_, id) return aucPrices[id] end,
     GetAuctionAgeByItemID = function(_, id) return aucAges[id] or 0 end,
     GetVendorPriceByItemID = function(_, id) return vendorPrices[id] end,
@@ -925,8 +930,12 @@ end
 check(not done("profit-14156"), "craft profit items stay unchecked until manually ticked")
 rows["profit-14156"].ah:Click()
 local bagMats = lists["JB: Craft Runecloth Bag"]
-check(bagMats and #bagMats == 2 and bagMats[1] == "Runecloth 20" and bagMats[2] == "Rugged Leather 2",
-  "clicking AH list on a profitable craft includes purchase quantities in each search term (skipping cheaper vendor mats)")
+check(bagMats and #bagMats == 2 and bagMats[1] == exact("Runecloth", 20) and bagMats[2] == exact("Rugged Leather", 2),
+  "clicking AH list on a profitable craft makes exact-name searches with the count to buy (skipping cheaper vendor mats)")
+local oldNames, oldCounts = ns.shopping.splitCounts({ "Runecloth 20", "Rugged Leather 2", "Arcane Crystal" })
+check(oldNames[1] == "Runecloth" and oldCounts[1] == 20 and oldNames[2] == "Rugged Leather" and oldCounts[2] == 2
+  and oldNames[3] == "Arcane Crystal" and oldCounts[3] == 0,
+  "a craft list saved the old way (count on the end of the name) is split into name and count")
 
 -- Check off Runecloth Bag, raise Thorium Grenade price, verify browsing does NOT recalc, then run a NEW Full Scan:
 -- Runecloth Bag stays excluded/checked, and unchecked crafts refill back to 10 (pulling in Thorium Shells #11)!
@@ -1186,7 +1195,7 @@ WarlockSixtyDB.checks["profit-14156"] = nil -- keep fixture checks clean (3 core
 ns.recalcProfits(false)
 rows["profit-15993"].ah:Click()
 local grenMats = lists["JB: Craft Thorium Grenade"]
-check(grenMats and #grenMats == 2 and grenMats[1] == "Thorium Bar 3" and grenMats[2] == "Dense Blasting Powder 3",
+check(grenMats and #grenMats == 2 and grenMats[1] == exact("Thorium Bar", 3) and grenMats[2] == exact("Dense Blasting Powder", 3),
   "the refreshed #1 craft's AH list button immediately targets its new components with quantities")
 
 -- ---------- embedded AH list button inside the profession window (below Auctionator's Profit: line) ----------
@@ -1213,7 +1222,7 @@ check(tsBtn and tsBtn.shown and tsBtn.anchor == profitFS and tsBtn:GetParent() =
   "profession window embeds AH list button anchored right below Auctionator's Profit: text")
 tsBtn:Click()
 local tsBag = lists["JB: Craft Runecloth Bag"]
-check(tsBag and #tsBag == 3 and tsBag[1] == "Runecloth 20" and tsBag[2] == "Rugged Leather 2" and tsBag[3] == "Rune Thread 1",
+check(tsBag and #tsBag == 3 and tsBag[1] == exact("Runecloth", 20) and tsBag[2] == exact("Rugged Leather", 2) and tsBag[3] == exact("Rune Thread", 1),
   "clicking profession AH list adds ALL components with required quantities to Auctionator")
 tsBtn.scripts.OnEnter(tsBtn)
 check(table.concat(GameTooltip.lines, "\n"):find("Runecloth x20", 1, true) and table.concat(GameTooltip.lines, "\n"):find("Rune Thread x1", 1, true),
@@ -1225,7 +1234,7 @@ TradeSkillFrame_SetSelection(1) -- Thorium Grenade
 for _, fn in ipairs(timers) do fn() end
 tsBtn:Click()
 local tsGren = lists["JB: Craft Thorium Grenade"]
-check(tsBtn.shown and tsGren and #tsGren == 2 and tsGren[1] == "Thorium Bar 3" and tsGren[2] == "Dense Blasting Powder 3",
+check(tsBtn.shown and tsGren and #tsGren == 2 and tsGren[1] == exact("Thorium Bar", 3) and tsGren[2] == exact("Dense Blasting Powder", 3),
   "switching recipe in the profession window updates the embedded AH list button automatically")
 -- Selecting no recipe / a header hides the button
 tradeProf = "Tailoring"
@@ -1322,12 +1331,12 @@ check(pBtn and pBtn.shown and pBtn.anchor == profProfitFS and pBtn:GetParent() =
   "modern ProfessionsFrame embeds AH list button directly below Auctionator's Profit: line")
 pBtn:Click()
 local modBag = lists["JB: Craft Runecloth Bag"]
-check(modBag and #modBag == 3 and modBag[1] == "Runecloth 20" and modBag[2] == "Rugged Leather 2" and modBag[3] == "Rune Thread 1",
+check(modBag and #modBag == 3 and modBag[1] == exact("Runecloth", 20) and modBag[2] == exact("Rugged Leather", 2) and modBag[3] == exact("Rune Thread", 1),
   "clicking ProfessionsFrame AH list adds all required craft components with quantities (skipping optional slots)")
 schemForm:Init({ recipeID = 19790, name = "Thorium Grenade" })
 pBtn:Click()
 local modGren = lists["JB: Craft Thorium Grenade"]
-check(modGren and #modGren == 2 and modGren[1] == "Thorium Bar 3" and modGren[2] == "Dense Blasting Powder 3",
+check(modGren and #modGren == 2 and modGren[1] == exact("Thorium Bar", 3) and modGren[2] == exact("Dense Blasting Powder", 3),
   "switching recipe in ProfessionsFrame updates the embedded AH list button automatically")
 
 C_TradeSkillUI, ProfessionsFrame = nil, nil
