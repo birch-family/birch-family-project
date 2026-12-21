@@ -16,7 +16,7 @@ export const OPTIMISTIC_ACTIONS = new Set([
   'world/party-chat',
 ]);
 
-export const PENDING_TIMEOUT_MS = 6500;
+export const PENDING_TIMEOUT_MS = 12000;
 
 /** Human-readable status label while an action is syncing with the 24/7 Host. */
 export function describePendingAction(action, { attackName = '' } = {}) {
@@ -71,24 +71,27 @@ export function createOptimisticTracker() {
   }
 
   return {
-    /** Record a newly sent player intent and return `{ reqId, displayWorld, optimistic }`. */
+    /** Record a newly sent player intent and return `{ reqId, action, entry, displayWorld }`. */
     submit(action, { catalog, now = Date.now(), attackName = '' } = {}) {
       pruneExpired(now);
-      const reqId = `req-${nextReq++}`;
+      const pidTag = String(action?.playerId || 'p').slice(-6).replace(/[^a-zA-Z0-9-]/g, '');
+      const reqId = action?.reqId || `r-${pidTag}-${now.toString(36)}-${nextReq++}`;
+      const actionWithId = { ...action, reqId };
       const baseSeq = Number(serverWorld?.seq) || 0;
       const entry = {
         reqId,
-        action,
-        type: action?.type || '',
-        key: action?.roomId || action?.mobId || action?.poiId || action?.boxId || action?.itemId || '',
-        label: describePendingAction(action, { attackName }),
+        action: actionWithId,
+        type: actionWithId?.type || '',
+        key: actionWithId?.roomId || actionWithId?.mobId || actionWithId?.poiId || actionWithId?.boxId || actionWithId?.itemId || '',
+        label: describePendingAction(actionWithId, { attackName }),
         baseSeq,
         startedAt: now,
-        optimistic: OPTIMISTIC_ACTIONS.has(action?.type),
+        optimistic: OPTIMISTIC_ACTIONS.has(actionWithId?.type),
       };
       pending.push(entry);
       return {
         reqId,
+        action: actionWithId,
         entry,
         displayWorld: computeDisplay(catalog, now),
       };
@@ -102,12 +105,35 @@ export function createOptimisticTracker() {
 
     /** Reconcile a newly arrived authoritative Host snapshot against in-flight intents. */
     reconcile(nextWorld, { catalog, now = Date.now() } = {}) {
+      if (!nextWorld) return computeDisplay(catalog, now);
+      // Guard against stale / out-of-order snapshots (allow full reset when world.id changes!)
+      if (serverWorld && serverWorld.id && nextWorld.id === serverWorld.id) {
+        const prevSeq = Number(serverWorld.seq) || 0;
+        const nextSeq = Number(nextWorld.seq) || 0;
+        if (nextSeq < prevSeq) {
+          return computeDisplay(catalog, now);
+        }
+      } else if (serverWorld && nextWorld.id && serverWorld.id && nextWorld.id !== serverWorld.id) {
+        // World was reset to a brand-new 6-day run: discard old-world pending actions
+        pending = [];
+      }
       serverWorld = nextWorld;
       const seq = Number(nextWorld?.seq) || 0;
+      const hasAckMap = !!nextWorld?.ackedReqs && typeof nextWorld.ackedReqs === 'object';
       pending = pending.filter((p) => {
         if ((now - p.startedAt) >= PENDING_TIMEOUT_MS) return false;
-        // Once the server's sequence has advanced past when this intent was sent, clear it
-        if (seq > p.baseSeq) return false;
+        const pid = p.action?.playerId;
+        if (hasAckMap && pid && Array.isArray(nextWorld.ackedReqs[pid]) && nextWorld.ackedReqs[pid].includes(p.reqId)) {
+          return false;
+        }
+        // Fallback if server doesn't emit ackedReqs yet (e.g., rolling upgrade):
+        if (!hasAckMap) {
+          if (seq > p.baseSeq) return false;
+        } else if (p.type === 'world/register' && pid && nextWorld.crawlers?.[pid]) {
+          return false;
+        } else if (!p.optimistic && seq > p.baseSeq && (now - p.startedAt) > 2500) {
+          return false;
+        }
         return true;
       });
       return computeDisplay(catalog, now);

@@ -266,6 +266,8 @@ export async function startWorldHostTransport({
   let lastCatalog = null;
   let publishTimer = null;
   let lastPublishAt = 0;
+  let publishing = false;
+  let publishDirty = false;
   let stopUp = null;
   let stopped = false;
   let manuallyClosed = false;
@@ -344,9 +346,23 @@ export async function startWorldHostTransport({
 
   async function flushPublish() {
     if (!lastSnapshot || stopped || manuallyClosed) return;
-    const payload = { ...lastSnapshot, playersKey: playersKey || lastSnapshot.playersKey || '' };
-    const sealed = await sealMessage(keys.msgKey, payload);
-    await relay.put(`rooms/${keys.room}/pub/view`, { c: sealed });
+    if (publishing) {
+      publishDirty = true;
+      return;
+    }
+    publishing = true;
+    try {
+      do {
+        publishDirty = false;
+        if (!lastSnapshot || stopped || manuallyClosed) break;
+        const snap = lastSnapshot;
+        const payload = { ...snap, playersKey: playersKey || snap.playersKey || '' };
+        const sealed = await sealMessage(keys.msgKey, payload);
+        await relay.put(`rooms/${keys.room}/pub/view`, { c: sealed });
+      } while (publishDirty && !stopped && !manuallyClosed);
+    } finally {
+      publishing = false;
+    }
   }
 
   return {
@@ -358,6 +374,29 @@ export async function startWorldHostTransport({
     },
     async publishTts(clip) {
       if (stopped || manuallyClosed || !clip) return;
+      if (Array.isArray(clip.chunks) && clip.chunks.length) {
+        const count = Math.min(12, clip.chunks.length);
+        for (let i = 0; i < count; i += 1) {
+          const sealedChunk = await sealMessage(keys.msgKey, { id: clip.id, idx: i, data: clip.chunks[i] });
+          if (sealedChunk.length >= 195000) return;
+          await relay.put(`rooms/${keys.room}/pub/ev/tts-${i}`, { c: sealedChunk });
+        }
+        const manifest = {
+          id: clip.id,
+          crawlerId: clip.crawlerId || null,
+          title: clip.title || '',
+          sampleRate: clip.sampleRate || 16000,
+          bits: clip.bits || 16,
+          mime: clip.mime || 'audio/wav',
+          chunkCount: count,
+          at: clip.at || Date.now(),
+        };
+        const sealedManifest = await sealMessage(keys.msgKey, manifest);
+        if (sealedManifest.length < 195000) {
+          await relay.put(`rooms/${keys.room}/pub/ev/tts`, { c: sealedManifest }).catch(() => {});
+        }
+        return;
+      }
       const sealed = await sealMessage(keys.msgKey, clip);
       if (sealed.length >= 195000) return; // keep safely below Firebase 200 KB pub/ev/$id rule
       await relay.put(`rooms/${keys.room}/pub/ev/tts`, { c: sealed }).catch(() => {});
@@ -428,7 +467,7 @@ export async function redeemWorldCode(code) {
  * Connect a Player client (`world.html`) to the 24/7 World Host.
  * Returns `{ sendAction(action), sendLogs(entries), close() }`.
  */
-export async function connectWorldPlayer({ secret = '', onSnapshot, onCatalog = () => {}, onTts = () => {}, onStatus = () => {} }) {
+export async function connectWorldPlayer({ secret = '', onSnapshot, onCatalog = () => {}, onTts = () => {}, onAssetsReady = () => {}, onStatus = () => {} }) {
   if (!worldIsCloud()) {
     const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(DEMO_CHANNEL) : null;
     if (bc) {
@@ -470,6 +509,14 @@ export async function connectWorldPlayer({ secret = '', onSnapshot, onCatalog = 
   const keys = await nightKeys(s);
   const relay = createRelay(relayConfig());
   let picturesLoaded = false;
+  const ttsChunks = new Map(); // clipId -> Map<idx, b64>
+
+  function ensurePictures(playersKey) {
+    if (!playersKey || picturesLoaded) return;
+    picturesLoaded = true;
+    // Never replay a stale snapshot or catalog when pictures finish loading — just refresh art!
+    loadPictures(playersKey).then(() => onAssetsReady()).catch(() => {});
+  }
 
   const stop = relay.listen(`rooms/${keys.room}/pub`, {
     onState(st) { onStatus({ state: st, mode: 'cloud' }); },
@@ -480,24 +527,52 @@ export async function connectWorldPlayer({ secret = '', onSnapshot, onCatalog = 
         if (ch.key === 'ev/catalog' && ch.c) {
           try {
             const cat = await openMessage(keys.msgKey, ch.c);
-            if (cat?.playersKey && !picturesLoaded) {
-              picturesLoaded = true;
-              loadPictures(cat.playersKey).then(() => onCatalog(cat)).catch(() => {});
-            }
+            ensurePictures(cat?.playersKey);
             onCatalog(cat);
+          } catch { /* ignore */ }
+        } else if (ch.key?.startsWith('ev/tts-') && ch.c && !ch.initial) {
+          try {
+            const part = await openMessage(keys.msgKey, ch.c);
+            if (part?.id && Number.isInteger(part.idx) && typeof part.data === 'string') {
+              let bag = ttsChunks.get(part.id);
+              if (!bag) {
+                if (ttsChunks.size > 4) ttsChunks.clear();
+                bag = new Map();
+                ttsChunks.set(part.id, bag);
+              }
+              bag.set(part.idx, part.data);
+            }
           } catch { /* ignore */ }
         } else if (ch.key === 'ev/tts' && ch.c && !ch.initial) {
           try {
             const clip = await openMessage(keys.msgKey, ch.c);
-            if (clip?.b64) onTts(clip);
+            if (clip?.chunkCount > 0 && clip.id) {
+              const bag = ttsChunks.get(clip.id) || new Map();
+              const ordered = [];
+              for (let i = 0; i < clip.chunkCount; i += 1) {
+                let d = bag.get(i);
+                if (!d) {
+                  const raw = await relay.get(`rooms/${keys.room}/pub/ev/tts-${i}`).catch(() => null);
+                  if (raw?.c) {
+                    const part = await openMessage(keys.msgKey, raw.c).catch(() => null);
+                    if (part?.id === clip.id && typeof part.data === 'string') d = part.data;
+                  }
+                }
+                if (!d) break;
+                ordered.push(d);
+              }
+              ttsChunks.delete(clip.id);
+              if (ordered.length === clip.chunkCount) {
+                onTts({ ...clip, chunks: ordered });
+              }
+            } else if (clip?.b64) {
+              onTts(clip);
+            }
           } catch { /* ignore */ }
         } else if (ch.key === 'view' && ch.c) {
           try {
             const snap = await openMessage(keys.msgKey, ch.c);
-            if (snap?.playersKey && !picturesLoaded) {
-              picturesLoaded = true;
-              loadPictures(snap.playersKey).then(() => onSnapshot?.(snap)).catch(() => {});
-            }
+            ensurePictures(snap?.playersKey);
             onSnapshot?.(snap);
           } catch { /* ignore */ }
         }
@@ -509,7 +584,13 @@ export async function connectWorldPlayer({ secret = '', onSnapshot, onCatalog = 
     mode: 'cloud',
     async sendAction(action) {
       const c = await sealMessage(keys.msgKey, { action, at: Date.now() });
-      await relay.post(`rooms/${keys.room}/up`, { c });
+      try {
+        await relay.post(`rooms/${keys.room}/up`, { c });
+      } catch (err) {
+        // Single fast automatic retry for brief Wi-Fi / TLS blips so a click never silently drops
+        await new Promise((r) => setTimeout(r, 250));
+        await relay.post(`rooms/${keys.room}/up`, { c });
+      }
     },
     async sendLogs(entries) {
       if (!Array.isArray(entries) || !entries.length) return;

@@ -35,6 +35,8 @@ import {
   extractApiErrorMessage,
   callGeminiAiGm,
   downsampleWavForRelay,
+  packWavForRelayChunks,
+  unpackWavFromRelayChunks,
   bytesToBase64,
 } from '../src/aigm.js';
 import { extractGmManifestKeys } from '../src/world/net.js';
@@ -591,12 +593,26 @@ test('createOptimisticTracker applies instant optimistic move/equip, tracks in-f
   assert.equal(tracker.isPending('world/move', 'hallway'), true);
   assert.match(subMove.entry.label, /Lichen-Lit Hallway/);
 
-  // Reconciling with an updated serverWorld (seq advanced) clears the pending move cleanly
-  const hostAfterMove = reduceWorld(serverWorld, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 300 }).world;
-  hostAfterMove.seq = serverWorld.seq + 1;
+  // Unrelated seq bump (another crawler registers!) must NOT prematurely snap p1 back to staircase!
+  const unrelatedSnap = reduceWorld(serverWorld, { type: 'world/register', playerId: 'p2', pregenId: 'carl' }, { catalog, now: T0 + 200 }).world;
+  const afterUnrelated = tracker.reconcile(unrelatedSnap, { catalog, now: T0 + 220 });
+  assert.equal(afterUnrelated.crawlers.p1.roomId, 'hallway', 'in-flight move must stay applied across unrelated server events');
+  assert.equal(tracker.isPending('world/move', 'hallway'), true);
+
+  // Stale out-of-order snapshot (older seq) must be ignored instead of snapping back!
+  const afterStale = tracker.reconcile(serverWorld, { catalog, now: T0 + 250 });
+  assert.equal(afterStale.crawlers.p1.roomId, 'hallway');
+
+  // Reconciling with an updated serverWorld carrying p1's acknowledged reqId clears the pending move cleanly
+  const hostAfterMove = reduceWorld(unrelatedSnap, subMove.action, { catalog, now: T0 + 300 }).world;
+  assert.ok(hostAfterMove.ackedReqs.p1.includes(subMove.reqId));
   const reconciled = tracker.reconcile(hostAfterMove, { catalog, now: T0 + 350 });
   assert.equal(reconciled.crawlers.p1.roomId, 'hallway');
   assert.equal(tracker.list().length, 0);
+
+  // Even AFTER confirmation, a delayed stale snapshot from earlier (seq < hostAfterMove.seq) must NEVER revert p1 to staircase!
+  const afterLateStale = tracker.reconcile(serverWorld, { catalog, now: T0 + 380 });
+  assert.equal(afterLateStale.crawlers.p1.roomId, 'hallway');
 
   // RNG action (world/attack) does NOT fake mob damage locally, but marks busy & describes weapon
   const mobId = hostAfterMove.rooms.hallway.mobs[0].id;
@@ -690,4 +706,78 @@ test('Sealed use.healSlots/manaFull/spell-heal Free Quick Action, Opening Shot, 
   assert.equal(meal.world.crawlers.p1.gold, goldBefore - BOPCA_MEAL_COST);
   assert.equal(meal.world.crawlers.p1.hp, 25); // 10 + 15 (50% of 30)
   assert.equal(meal.world.crawlers.p1.mana, 4); // 1 + 3 (50% of 6)
+});
+
+test('Gemini Live TTS relay packing preserves exact 1.000x pitch & duration on 30-second audio (zero chipmunk speed-up)', () => {
+  // Synthesize a 30-second 24 kHz 16-bit mono 440 Hz sine wave WAV (like a long Mordecai / Dungeon AI monologue)
+  const srcRate = 24000;
+  const durationSec = 30;
+  const freqHz = 440;
+  const srcFrames = srcRate * durationSec;
+  const wav = new Uint8Array(44 + srcFrames * 2);
+  const dv = new DataView(wav.buffer);
+  const writeStr = (pos, s) => { for (let i = 0; i < s.length; i += 1) wav[pos + i] = s.charCodeAt(i); };
+  writeStr(0, 'RIFF');
+  dv.setUint32(4, 36 + srcFrames * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  dv.setUint32(16, 16, true);
+  dv.setUint16(20, 1, true);
+  dv.setUint16(22, 1, true);
+  dv.setUint32(24, srcRate, true);
+  dv.setUint32(28, srcRate * 2, true);
+  dv.setUint16(32, 2, true);
+  dv.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  dv.setUint32(40, srcFrames * 2, true);
+  for (let i = 0; i < srcFrames; i += 1) {
+    const v = Math.round(Math.sin(2 * Math.PI * freqHz * (i / srcRate)) * 20000);
+    dv.setInt16(44 + i * 2, v, true);
+  }
+
+  // Multi-chunk 16 kHz 16-bit relay packing keeps ALL 30.00 seconds at exact 1.000x speed!
+  const packed = packWavForRelayChunks(wav, { targetRate: 16000, maxChunkBytes: 120000 });
+  assert.ok(packed);
+  assert.equal(packed.sampleRate, 16000);
+  assert.equal(packed.bits, 16);
+  assert.equal(packed.durationSec, 30);
+  assert.ok(packed.chunks.length === 8);
+  for (const ch of packed.chunks) {
+    assert.ok(ch.length < 170000, 'each chunk stays safely under Firebase 200 KB pub/ev/$id rule');
+  }
+
+  // Reassembled WAV has exact 16 kHz 16-bit header, 30.00s duration, and exact 440 Hz pitch (measured via zero-crossings!)
+  const rebuilt = unpackWavFromRelayChunks(packed.chunks, packed.sampleRate);
+  assert.ok(rebuilt);
+  const rv = new DataView(rebuilt.buffer);
+  const outRate = rv.getUint32(24, true);
+  const outBits = rv.getUint16(34, true);
+  const outDataBytes = rv.getUint32(40, true);
+  assert.equal(outRate, 16000);
+  assert.equal(outBits, 16);
+  assert.equal(outDataBytes / 2 / outRate, 30);
+
+  // Count rising zero-crossings in the first 1 second -> must match 440 Hz within ±2 Hz (NOT 880 Hz chipmunk!)
+  let crossings = 0;
+  let prev = rv.getInt16(44, true);
+  for (let i = 1; i < outRate; i += 1) {
+    const cur = rv.getInt16(44 + i * 2, true);
+    if (prev <= 0 && cur > 0) crossings += 1;
+    prev = cur;
+  }
+  assert.ok(Math.abs(crossings - freqHz) <= 2, `Expected ~${freqHz} Hz pitch, got ${crossings} Hz`);
+
+  // Single-buffer downsampleWavForRelay also preserves exact 440 Hz pitch (never compresses time!)
+  const single = downsampleWavForRelay(wav, { maxBytes: 125000 });
+  assert.ok(single);
+  const sv = new DataView(single.bytes.buffer);
+  const sRate = sv.getUint32(24, true);
+  let sCrossings = 0;
+  let sPrev = sv.getInt16(44, true);
+  for (let i = 1; i < sRate; i += 1) {
+    const cur = sv.getInt16(44 + i * 2, true);
+    if (sPrev <= 0 && cur > 0) sCrossings += 1;
+    sPrev = cur;
+  }
+  assert.ok(Math.abs(sCrossings - freqHz) <= 2, `Single WAV pitch must remain ~${freqHz} Hz, got ${sCrossings} Hz`);
 });

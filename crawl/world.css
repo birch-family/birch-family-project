@@ -6,6 +6,10 @@
   padding-bottom: 32px;
 }
 
+.page-world button {
+  touch-action: manipulation;
+}
+
 .world-bar {
   position: sticky;
   top: 0;
@@ -175,17 +179,18 @@
 .wmap-node:focus-visible {
   transform: translate(-50%, -50%) scale(1.04);
   border-color: #fbbf24;
-  z-index: 6;
+  z-index: 8;
 }
 
 .wmap-node.is-here {
   border-color: #ef4444;
   box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.35), 0 8px 22px rgba(0, 0, 0, 0.45);
-  z-index: 5;
+  z-index: 4;
 }
 
 .wmap-node.can-move {
   border-color: #fbbf24;
+  z-index: 6;
 }
 
 .wmap-node.is-shared {
@@ -198,6 +203,12 @@
   border-color: rgba(148, 163, 184, 0.4);
   background: rgba(15, 23, 42, 0.72);
   color: #cbd5e1;
+}
+
+.wmap-node.is-fog.can-move {
+  border-color: #fbbf24;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.25), 0 6px 18px rgba(0, 0, 0, 0.35);
+  color: #f8fafc;
 }
 
 .wmap-node.kind-saferoom,

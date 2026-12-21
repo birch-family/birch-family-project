@@ -666,7 +666,7 @@ export async function callGeminiLiveTts({ apiKey, text, voice = 'laomedeia', sty
         body: JSON.stringify({
           model: m,
           input: [{ type: 'user_input', content: [{ type: 'text', text: spoken, annotations: fullStyle ? [{ type: 'speech_metadata', style: fullStyle }] : undefined }] }],
-          response_format: { type: 'audio' },
+          response_format: { type: 'audio', mime_type: 'audio/wav', sample_rate: 16000 },
           generation_config: { speech_config: [{ voice }] },
         }),
       });
@@ -714,16 +714,23 @@ export function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
-/**
- * Downsample a Gemini Live TTS 24 kHz 16-bit PCM WAV into a compact mono 8-bit PCM WAV
- * that stays safely under Firebase's 200 KB `pub/ev/$id` rule (~12 KB/sec) and plays natively
- * on Chrome, Mac Safari, iPhone Safari, and Fire Tablet. Pure: no DOM/AudioContext needed.
- */
-export function downsampleWavForRelay(wavBytes, { maxBytes = 125000 } = {}) {
+/** Browser + Node safe base64 -> Uint8Array decoder. */
+export function base64ToBytes(b64) {
+  const s = String(b64 || '').trim();
+  if (!s) return new Uint8Array(0);
+  if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(s, 'base64'));
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function parseWavPcm(wavBytes) {
   if (!wavBytes || wavBytes.length < 44) return null;
   const view = new DataView(wavBytes.buffer, wavBytes.byteOffset, wavBytes.byteLength);
   if (view.getUint32(0, false) !== 0x52494646 || view.getUint32(8, false) !== 0x57415645) return null;
 
+  let fmtAudioFormat = 1;
   let fmtChannels = 1;
   let fmtRate = 24000;
   let fmtBits = 16;
@@ -734,64 +741,159 @@ export function downsampleWavForRelay(wavBytes, { maxBytes = 125000 } = {}) {
     const id = view.getUint32(off, false);
     const len = view.getUint32(off + 4, true);
     if (id === 0x666d7420 && off + 24 <= wavBytes.length) { // 'fmt '
+      fmtAudioFormat = view.getUint16(off + 8, true) || 1;
       fmtChannels = Math.max(1, view.getUint16(off + 10, true));
       fmtRate = Math.max(8000, view.getUint32(off + 12, true));
       fmtBits = view.getUint16(off + 22, true) || 16;
     } else if (id === 0x64617461) { // 'data'
       dataOffset = off + 8;
-      dataSize = Math.min(len, wavBytes.length - dataOffset);
+      dataSize = len === 0 || len === 0xffffffff
+        ? wavBytes.length - dataOffset
+        : Math.min(len, wavBytes.length - dataOffset);
       break;
     }
     off += 8 + len + (len & 1);
   }
   if (dataOffset < 0 || dataSize <= 0) return null;
+  if (fmtAudioFormat !== 1 && fmtAudioFormat !== 3) return null;
 
   const bytesPerSample = Math.max(1, fmtBits >> 3);
   const frameStride = fmtChannels * bytesPerSample;
   const srcFrames = Math.floor(dataSize / frameStride);
   if (!srcFrames) return null;
 
-  const durationSec = srcFrames / fmtRate;
-  const maxDataBytes = Math.max(4000, maxBytes - 44);
-  const candidates = [16000, 12000, 10000, 8000];
-  let outRate = 8000;
-  for (const r of candidates) {
-    if (r <= fmtRate && Math.ceil(durationSec * r) <= maxDataBytes) {
-      outRate = r;
-      break;
+  return { view, fmtAudioFormat, fmtChannels, fmtRate, fmtBits, dataOffset, bytesPerSample, frameStride, srcFrames };
+}
+
+function readMonoSample(parsed, wavBytes, frameIdx) {
+  const { view, fmtAudioFormat, fmtChannels, fmtBits, dataOffset, bytesPerSample, frameStride } = parsed;
+  let sum = 0;
+  const base = dataOffset + frameIdx * frameStride;
+  for (let ch = 0; ch < fmtChannels; ch += 1) {
+    const p = base + ch * bytesPerSample;
+    if (fmtAudioFormat === 3 && fmtBits === 32 && p + 3 < wavBytes.length) {
+      sum += view.getFloat32(p, true);
+    } else if (fmtBits === 16 && p + 1 < wavBytes.length) {
+      sum += view.getInt16(p, true) / 32768;
+    } else if (fmtBits === 8 && p < wavBytes.length) {
+      sum += (wavBytes[p] - 128) / 128;
     }
   }
-  const outSamples = Math.min(maxDataBytes, Math.max(1, Math.floor(durationSec * outRate)));
-  const out = new Uint8Array(44 + outSamples);
+  return Math.max(-1, Math.min(1, sum / fmtChannels));
+}
+
+function buildPcm16Wav(pcmBytes, sampleRate) {
+  const dataLen = pcmBytes.length;
+  const out = new Uint8Array(44 + dataLen);
   const ov = new DataView(out.buffer);
   const writeStr = (pos, s) => { for (let i = 0; i < s.length; i += 1) out[pos + i] = s.charCodeAt(i); };
-
   writeStr(0, 'RIFF');
-  ov.setUint32(4, 36 + outSamples, true);
+  ov.setUint32(4, 36 + dataLen, true);
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
   ov.setUint32(16, 16, true);
   ov.setUint16(20, 1, true); // PCM
   ov.setUint16(22, 1, true); // mono
-  ov.setUint32(24, outRate, true);
-  ov.setUint32(28, outRate, true); // byte rate (mono 8-bit)
-  ov.setUint16(32, 1, true); // block align
-  ov.setUint16(34, 8, true); // 8-bit unsigned PCM
+  ov.setUint32(24, sampleRate, true);
+  ov.setUint32(28, sampleRate * 2, true); // byte rate (mono 16-bit)
+  ov.setUint16(32, 2, true); // block align
+  ov.setUint16(34, 16, true); // 16-bit signed little-endian PCM
   writeStr(36, 'data');
-  ov.setUint32(40, outSamples, true);
+  ov.setUint32(40, dataLen, true);
+  out.set(pcmBytes, 44);
+  return out;
+}
 
-  const ratio = srcFrames / outSamples;
-  for (let i = 0; i < outSamples; i += 1) {
-    const srcIdx = Math.min(srcFrames - 1, Math.floor(i * ratio));
-    const bytePos = dataOffset + srcIdx * frameStride;
-    let sample01 = 0;
-    if (fmtBits === 16 && bytePos + 1 < wavBytes.length) {
-      sample01 = view.getInt16(bytePos, true) / 32768;
-    } else if (fmtBits === 8 && bytePos < wavBytes.length) {
-      sample01 = (wavBytes[bytePos] - 128) / 128;
-    }
-    out[44 + i] = Math.max(0, Math.min(255, Math.round((sample01 + 1) * 127.5)));
+/**
+ * Resample any PCM WAV to crisp anti-aliased mono 16-bit PCM at `targetRate` (default 16 kHz)
+ * with EXACT 1.000× speed preservation (never time-compresses / never speeds up!).
+ * Pure: no DOM/AudioContext needed.
+ */
+function resampleToMono16Pcm(wavBytes, targetRate = 16000) {
+  const parsed = parseWavPcm(wavBytes);
+  if (!parsed) return null;
+  const outRate = Math.min(parsed.fmtRate, Math.max(8000, Math.round(targetRate)));
+  const ratio = parsed.fmtRate / outRate; // ALWAYS exact sample-rate ratio -> 1.000x playback speed!
+  const outFrames = Math.max(1, Math.floor(parsed.srcFrames / ratio));
+  const pcm = new Uint8Array(outFrames * 2);
+  const pv = new DataView(pcm.buffer);
+
+  for (let i = 0; i < outFrames; i += 1) {
+    const s0 = Math.floor(i * ratio);
+    const s1 = Math.min(parsed.srcFrames, Math.max(s0 + 1, Math.floor((i + 1) * ratio)));
+    let acc = 0;
+    for (let s = s0; s < s1; s += 1) acc += readMonoSample(parsed, wavBytes, s);
+    const avg = acc / (s1 - s0);
+    const int16 = Math.max(-32768, Math.min(32767, Math.round(avg * 32767)));
+    pv.setInt16(i * 2, int16, true);
   }
+  const durationSec = Number((outFrames / outRate).toFixed(2));
+  return { pcm, sampleRate: outRate, durationSec };
+}
 
-  return { bytes: out, sampleRate: outRate, durationSec: Number(durationSec.toFixed(2)), mime: 'audio/wav' };
+/**
+ * Pack a Gemini Live TTS WAV into 1+ crisp 16-bit mono PCM chunks (each safely below Firebase's
+ * 200 KB `pub/ev/$id` rule) so clips of ANY length play at exact 1.000× speed with zero chipmunk
+ * distortion and zero 8-bit hiss!
+ */
+export function packWavForRelayChunks(wavBytes, { targetRate = 16000, maxChunkBytes = 120000, maxChunks = 12 } = {}) {
+  const res = resampleToMono16Pcm(wavBytes, targetRate);
+  if (!res) return null;
+  // Ensure chunk boundary stays 2-byte aligned for 16-bit PCM samples
+  const stride = Math.max(4000, maxChunkBytes - (maxChunkBytes % 2));
+  const chunks = [];
+  for (let off = 0; off < res.pcm.length && chunks.length < maxChunks; off += stride) {
+    const slice = res.pcm.subarray(off, Math.min(res.pcm.length, off + stride));
+    chunks.push(bytesToBase64(slice));
+  }
+  return {
+    sampleRate: res.sampleRate,
+    bits: 16,
+    durationSec: res.durationSec,
+    totalBytes: res.pcm.length,
+    chunks,
+    mime: 'audio/wav',
+  };
+}
+
+/** Reassemble relay PCM chunks back into a complete standard 16-bit mono RIFF WAV Uint8Array. */
+export function unpackWavFromRelayChunks(chunksB64, sampleRate = 16000) {
+  if (!Array.isArray(chunksB64) || !chunksB64.length) return null;
+  const parts = chunksB64.map((c) => base64ToBytes(c));
+  const total = parts.reduce((acc, p) => acc + p.length, 0);
+  if (!total) return null;
+  const pcm = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) {
+    pcm.set(p, off);
+    off += p.length;
+  }
+  return buildPcm16Wav(pcm, Math.max(8000, Number(sampleRate) || 16000));
+}
+
+/**
+ * Downsample a Gemini Live TTS WAV into a single compact anti-aliased mono 16-bit PCM WAV
+ * guaranteed to keep exact 1.000× playback speed (if longer than `maxBytes`, trims cleanly at
+ * 1.000× speed instead of speeding up into chipmunk pitch!).
+ */
+export function downsampleWavForRelay(wavBytes, { maxBytes = 125000 } = {}) {
+  const parsed = parseWavPcm(wavBytes);
+  if (!parsed) return null;
+  const srcDurationSec = parsed.srcFrames / parsed.fmtRate;
+  const maxDataBytes = Math.max(4000, maxBytes - 44);
+  const candidates = [16000, 12000, 10000, 8000];
+  let outRate = 8000;
+  for (const r of candidates) {
+    if (r <= parsed.fmtRate && Math.ceil(srcDurationSec * r) * 2 <= maxDataBytes) {
+      outRate = r;
+      break;
+    }
+  }
+  const res = resampleToMono16Pcm(wavBytes, outRate);
+  if (!res) return null;
+  const maxAligned = maxDataBytes - (maxDataBytes % 2);
+  const pcm = res.pcm.length > maxAligned ? res.pcm.subarray(0, maxAligned) : res.pcm;
+  const wav = buildPcm16Wav(pcm, res.sampleRate);
+  const durationSec = Number(((pcm.length / 2) / res.sampleRate).toFixed(2));
+  return { bytes: wav, sampleRate: res.sampleRate, durationSec, mime: 'audio/wav' };
 }

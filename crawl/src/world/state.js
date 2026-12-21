@@ -423,6 +423,7 @@ export function createWorld({ name = 'Floor One Persistent World', now = Date.no
     startedAt: now,
     collapseAt: now + days * DAY_MS,
     seq: 1,
+    ackedReqs: {},
     crawlers: {},
     parties: {},
     rooms: initialRoomRuntime(),
@@ -458,6 +459,7 @@ export function migrateWorld(raw, { now = Date.now() } = {}) {
   w.startedAt = startedAt;
   w.collapseAt = collapseAt;
   w.seq = Math.max(1, Number(w.seq) || 1);
+  w.ackedReqs = w.ackedReqs && typeof w.ackedReqs === 'object' ? w.ackedReqs : {};
   w.crawlers = w.crawlers && typeof w.crawlers === 'object' ? w.crawlers : {};
   w.parties = w.parties && typeof w.parties === 'object' ? w.parties : {};
   w.customItems = w.customItems && typeof w.customItems === 'object' ? w.customItems : {};
@@ -1052,9 +1054,24 @@ function buildNewCrawler(playerId, payload, catalog, now, world = null) {
  * Pure persistent world reducer. Returns `{ ok, world, note?, error? }` without mutating input `prev`.
  * Enforces the real-world 6-day collapse clock invariant: no action ever shifts `collapseAt`.
  */
-export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now = Date.now(), rng } = {}) {
-  const world = clone(prev);
+export function reduceWorld(prev, action, opts = {}) {
   const act = action && typeof action === 'object' ? action : {};
+  const pid = String(act.playerId || '').trim();
+  const reqId = typeof act.reqId === 'string' ? act.reqId.trim().slice(0, 48) : '';
+  const prevSeq = Number(prev?.seq) || 0;
+  const res = reduceWorldCore(prev, act, opts);
+  if (res.ok && !res.silent && res.world && pid && reqId) {
+    res.world.ackedReqs = res.world.ackedReqs && typeof res.world.ackedReqs === 'object' ? res.world.ackedReqs : {};
+    const ring = Array.isArray(res.world.ackedReqs[pid]) ? res.world.ackedReqs[pid].slice(-11) : [];
+    if (!ring.includes(reqId)) ring.push(reqId);
+    res.world.ackedReqs[pid] = ring;
+    if ((Number(res.world.seq) || 0) <= prevSeq) res.world.seq = prevSeq + 1;
+  }
+  return res;
+}
+
+function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.now(), rng } = {}) {
+  const world = clone(prev);
   const type = String(act.type || '');
 
   // Always apply real-world passive healing & mob respawns first

@@ -8,6 +8,7 @@ import { createGamepadMenuNav } from '../../../shared/gamepad-nav.js';
 import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
 import { h, btn, fill, healthBar, asset, portrait } from '../ui.js';
 import { unlock as unlockSound, play as playSfx, setSound } from '../sound.js';
+import { unpackWavFromRelayChunks, base64ToBytes } from '../aigm.js';
 import { renderPaperSheet } from '../sheet.js';
 import { createVoiceListener, voiceSupported } from '../voice-input.js';
 import {
@@ -61,6 +62,7 @@ let lastChatIdSeen = null;
 let lastTtsIdSeen = null;
 let lastOptimisticMoveAt = 0;
 let activeTtsAudio = null;
+let activeTtsUrl = '';
 let physicalTargetMobId = null;
 const optimistic = createOptimisticTracker();
 
@@ -83,14 +85,34 @@ function syncAudioBtns() {
   }
 }
 
+function stopActiveTts() {
+  try { activeTtsAudio?.pause?.(); } catch { /* */ }
+  activeTtsAudio = null;
+  if (activeTtsUrl) {
+    try { URL.revokeObjectURL(activeTtsUrl); } catch { /* */ }
+    activeTtsUrl = '';
+  }
+}
+
 function playGeminiTtsClip(clip) {
-  if (!readVoiceEnabled || !clip?.b64) return;
+  if (!readVoiceEnabled || !clip) return;
   if (clip.crawlerId && clip.crawlerId !== playerId) return;
   if (clip.id && clip.id === lastTtsIdSeen) return;
+  const wavBytes = Array.isArray(clip.chunks) && clip.chunks.length
+    ? unpackWavFromRelayChunks(clip.chunks, clip.sampleRate || 16000)
+    : (clip.b64 ? base64ToBytes(clip.b64) : null);
+  if (!wavBytes || wavBytes.length < 44) return;
   lastTtsIdSeen = clip.id || String(Date.now());
   try {
-    activeTtsAudio?.pause?.();
-    const audio = new Audio(`data:${clip.mime || 'audio/wav'};base64,${clip.b64}`);
+    stopActiveTts();
+    const blob = new Blob([wavBytes], { type: clip.mime || 'audio/wav' });
+    const url = URL.createObjectURL(blob);
+    activeTtsUrl = url;
+    const audio = new Audio(url);
+    audio.playbackRate = 1.0;
+    audio.onended = () => {
+      if (activeTtsUrl === url) stopActiveTts();
+    };
     activeTtsAudio = audio;
     audio.play().catch(() => {});
   } catch { /* autoplay blocked until user gesture */ }
@@ -148,7 +170,7 @@ voiceBtn?.addEventListener('click', () => {
   readVoiceEnabled = !readVoiceEnabled;
   try { localStorage.setItem('crawl-world-voice', readVoiceEnabled ? '1' : '0'); } catch { /* */ }
   syncAudioBtns();
-  if (!readVoiceEnabled) { try { activeTtsAudio?.pause?.(); } catch { /* */ } }
+  if (!readVoiceEnabled) stopActiveTts();
 });
 
 const playerId = getOrCreatePlayerId();
@@ -158,6 +180,9 @@ let catalog = buildWorldCatalog();
 let assetBase = 'demo/';
 let sceneImages = {};
 let world = null;
+let lastServerWorldId = '';
+let lastServerSeq = 0;
+let lastRenderSig = '';
 let firstSnapshotSeen = false;
 let client = null;
 let localSandboxMode = false;
@@ -284,7 +309,7 @@ function send(action, { attackName = '' } = {}) {
   }
 
   // Immediate optimistic UI update (for deterministic actions) + live in-flight busy feedback!
-  const { reqId, displayWorld } = optimistic.submit(full, { catalog, now: Date.now(), attackName });
+  const { reqId, action: taggedAction, displayWorld } = optimistic.submit(full, { catalog, now: Date.now(), attackName });
   if (displayWorld) world = displayWorld;
   if (action.type === 'world/move') {
     lastOptimisticMoveAt = Date.now();
@@ -305,7 +330,7 @@ function send(action, { attackName = '' } = {}) {
   }, PENDING_TIMEOUT_MS + 120);
 
   if (!client) return Promise.resolve();
-  return client.sendAction(full).catch(() => {
+  return client.sendAction(taggedAction).catch(() => {
     const reverted = optimistic.fail(reqId, { catalog, now: Date.now() });
     if (reverted) world = reverted;
     flashToast('Connection hiccup — please try that again.');
@@ -358,9 +383,67 @@ function applyCatalog(cat) {
   render();
 }
 
+/** Lightweight visible-state signature so confirming an already-rendered optimistic move never tears down the DOM mid-click! */
+function computeRenderSignature(w) {
+  if (!w) return `empty:${connState}`;
+  const me = w.crawlers?.[playerId];
+  if (!me) return `picker:${creatingCustom}:${w.id}:${remoteVersion}:${toastMsg}`;
+  const rt = w.rooms?.[me.roomId];
+  const mobs = (rt?.mobs || []).map((m) => `${m.id}:${m.hp}:${m.down ? 1 : 0}`).join(',');
+  const notes = (rt?.storyNotes || []).length;
+  const party = me.partyId ? w.parties?.[me.partyId] : null;
+  const partySig = party ? `${party.id}:${(party.members || []).length}:${party.chat?.at(-1)?.id || ''}` : '';
+  const invSig = (me.inventory || []).map((x) => `${x.itemId}:${x.qty}:${x.equipped ? 1 : 0}`).join(',');
+  const pendingNonOpt = optimistic.list().filter((p) => !p.optimistic).map((p) => `${p.type}:${p.key}`).join(',');
+  const feedTail = me.feed?.at(-1);
+  return [
+    w.id,
+    activeTab,
+    sheetPage,
+    remoteVersion,
+    toastMsg,
+    physicalTargetMobId || '',
+    me.roomId,
+    (me.discovered || []).length,
+    me.hp,
+    me.maxHp,
+    me.mana,
+    me.maxMana,
+    me.gold,
+    me.favor,
+    me.xp,
+    me.kills,
+    me.hudUnlocked ? 1 : 0,
+    me.combatActions,
+    me.combatRound,
+    me.combatGuard ? 1 : 0,
+    me.quickItemUsedThisRound ? 1 : 0,
+    me.favorUsedThisRound ? 1 : 0,
+    (me.searchedPois || []).length,
+    (me.loot || []).length,
+    (me.pendingInvites || []).length,
+    me.pendingRoll?.id || '',
+    me.lastRollEvent?.id || '',
+    feedTail ? `${feedTail.kind}:${String(feedTail.text || '').slice(0, 48)}` : '',
+    mobs,
+    notes,
+    invSig,
+    partySig,
+    pendingNonOpt,
+  ].join('|');
+}
+
 function applySnapshot(snap) {
   if (!snap?.world) return;
   localSandboxMode = false;
+  const incomingId = String(snap.world.id || '');
+  const incomingSeq = Number(snap.world.seq) || 0;
+  // Drop stale out-of-order snapshots for the same world run
+  if (lastServerWorldId && incomingId === lastServerWorldId && incomingSeq < lastServerSeq) {
+    return;
+  }
+  lastServerWorldId = incomingId;
+  lastServerSeq = incomingSeq;
   if (snap.assetBase) assetBase = snap.assetBase;
   if (snap.sceneImages && typeof snap.sceneImages === 'object') sceneImages = snap.sceneImages;
   const newest = snap.latestVersion || snap.hostVersion || '';
@@ -385,7 +468,12 @@ function applySnapshot(snap) {
     fightStage.observeRollEvent(meLive.lastRollEvent, { initial: wasFirst });
   }
   playNewWorldAudio(snap.world);
-  render();
+  const nextSig = computeRenderSignature(world);
+  if (wasFirst || nextSig !== lastRenderSig) {
+    render();
+  } else {
+    updateClockOnly();
+  }
 }
 
 const ROOM_ART_FALLBACK = {
@@ -745,15 +833,7 @@ function renderDungeonTab(me, sheet) {
           : null)
     : null;
 
-  const activePending = optimistic.list();
-  const syncBar = activePending.length
-    ? h('div', { class: 'world-sync-bar', role: 'status', 'aria-live': 'polite' },
-        h('span', { class: 'world-sync-dot', 'aria-hidden': 'true' }),
-        activePending.at(-1).label)
-    : null;
-
   return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
-    syncBar,
     hudBanner,
     ...inviteBanners,
     rollBanner,
@@ -860,6 +940,7 @@ function renderPartyTab(me) {
 }
 
 function render() {
+  lastRenderSig = computeRenderSignature(world);
   updateClockOnly();
   connPill.textContent = localSandboxMode
     ? 'Sample Preview'
@@ -943,9 +1024,18 @@ async function connectWithSecret(secret) {
     onCatalog: applyCatalog,
     onSnapshot: applySnapshot,
     onTts: playGeminiTtsClip,
-    onStatus(st) {
-      connState = st.state || 'online';
+    onAssetsReady: () => {
+      // Refresh room & portrait art once pictures.bin decrypts without replaying stale state
       render();
+    },
+    onStatus(st) {
+      const next = st.state || 'online';
+      if (next === connState) return; // Never tear down the DOM on keep-alive or duplicate 'online' ticks!
+      connState = next;
+      connPill.textContent = localSandboxMode
+        ? 'Sample Preview'
+        : (connState === 'online' ? '● Live World' : connState);
+      if (!world || connState === 'closed') render();
     },
   });
   logPlayer('page-load', { mode: worldIsCloud() ? 'cloud' : 'demo', screen: `${window.innerWidth}×${window.innerHeight}` });
