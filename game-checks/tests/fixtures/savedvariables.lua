@@ -101,7 +101,7 @@ WarlockSixtyDB = {
 				[1] = {
 					["max"] = 150,
 					["name"] = "Leatherworking",
-					["rank"] = 87,
+					["rank"] = 100,
 				},
 				[2] = {
 					["max"] = 300,
@@ -497,7 +497,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.11.1",
+		["addon"] = "1.11.2",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -511,7 +511,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.11.1",
+		["errsFor"] = "1.11.2",
 		["features"] = "checklist on, revive on (2 picks)",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",
