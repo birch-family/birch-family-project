@@ -1,0 +1,594 @@
+// Invite-Only Persistent Floor One World Player Client (crawl/world.html).
+// Independent exploration, real-world 6-day Floor Collapse countdown, interactive Fog-of-War
+// World Map with automatic Party Map Sharing, live online teammate presence & Party Chat,
+// embedded 6-page official Paper Character Sheet, and typed + voice 24/7 AI GM prompts.
+
+import { createGamepadMenuNav } from '../../../shared/gamepad-nav.js';
+import { applyVersionPills } from '../../../shared/version.js';
+import { h, btn, fill, healthBar } from '../ui.js';
+import { renderPaperSheet } from '../sheet.js';
+import { createVoiceListener, voiceSupported } from '../voice-input.js';
+import {
+  getRoom,
+  adjacentRooms,
+  effectiveFog,
+  formatCollapseCountdown,
+  isCrawlerOnline,
+} from './map.js';
+import {
+  createWorld,
+  reduceWorld,
+  buildWorldCatalog,
+  sheetCrawlerFromWorld,
+  worldRosterSummary,
+} from './state.js';
+import {
+  worldIsCloud,
+  takeWorldSecretFromHash,
+  getOrCreatePlayerId,
+  redeemWorldCode,
+  connectWorldPlayer,
+  forgetWorldSecret,
+} from './net.js';
+import { renderWorldMap } from './map-ui.js';
+
+applyVersionPills();
+
+const appEl = document.getElementById('worldApp');
+const clockEl = document.getElementById('worldClock');
+const mePill = document.getElementById('worldMePill');
+const connPill = document.getElementById('worldConnPill');
+
+const playerId = getOrCreatePlayerId();
+let catalog = buildWorldCatalog();
+let assetBase = 'demo/';
+let world = null;
+let client = null;
+let localSandboxMode = false;
+let connState = 'connecting';
+let activeTab = 'dungeon'; // 'dungeon' | 'sheet' | 'party'
+let sheetPage = 'combat';
+let selectedAttackIdx = 0;
+let joinErr = '';
+let promptDraft = '';
+let chatDraft = '';
+let voiceActive = false;
+let voiceStop = null;
+let customForm = { name: '', race: 'Human', primaryStat: 'str', weaponId: 'f1-knife' };
+
+function send(action) {
+  const full = { ...action, playerId };
+  if (localSandboxMode && world) {
+    const res = reduceWorld(world, full, { catalog, now: Date.now() });
+    if (res.ok) {
+      world = res.world;
+      // In local demo sandbox, auto-resolve prompts quickly so standalone testing feels responsive
+      if (full.type === 'world/prompt') {
+        const q = world.aiQueue.at(-1);
+        if (q?.status === 'pending') {
+          const r2 = reduceWorld(world, {
+            type: 'world/ai-apply',
+            queueId: q.id,
+            crawlerId: playerId,
+            ruling: {
+              decision: 'resolve',
+              title: 'Dungeon AI (Local Preview)',
+              narration: `The System notes "${q.text}". Open 24/7 World Host with a Gemini API key for live improvised rulings!`,
+              effects: [{ type: 'favor', delta: 1 }],
+            },
+          }, { catalog, now: Date.now() });
+          if (r2.ok) world = r2.world;
+        }
+      }
+      render();
+    }
+    return;
+  }
+  client?.sendAction(full).catch(() => {});
+}
+
+function updateClockOnly() {
+  if (!world) {
+    clockEl.textContent = '⏳ Floor 1 · 6-Day World';
+    return;
+  }
+  const cd = formatCollapseCountdown(world.collapseAt, Date.now());
+  clockEl.textContent = cd.collapsed ? '💥 FLOOR COLLAPSED' : `⏳ Collapse: ${cd.text}`;
+  clockEl.className = `world-clock-pill${cd.collapsed ? ' collapsed' : ''}`;
+}
+
+function applySnapshot(snap) {
+  if (!snap?.world) return;
+  localSandboxMode = false;
+  world = snap.world;
+  if (snap.assetBase) assetBase = snap.assetBase;
+  if (Array.isArray(snap.pregens) && snap.pregens.length) {
+    catalog = buildWorldCatalog({
+      title: snap.packTitle || catalog.packTitle,
+      logo: snap.packLogo || catalog.packLogo,
+      crawlers: snap.pregens,
+    });
+  }
+  render();
+}
+
+function renderCloudJoinGate() {
+  const input = h('input', {
+    type: 'text',
+    class: 'code-input',
+    maxlength: '4',
+    autocomplete: 'off',
+    autocapitalize: 'characters',
+    spellcheck: 'false',
+    placeholder: 'K7MP',
+    'aria-label': '4-character World Code',
+  });
+  const form = h('form', {
+    class: 'row wrap',
+    style: { gap: '8px', alignItems: 'center', marginTop: '10px' },
+    onsubmit: async (e) => {
+      e.preventDefault();
+      joinErr = '';
+      render();
+      const res = await redeemWorldCode(input.value);
+      if (!res.ok) {
+        joinErr = res.error || 'Could not find that World Code.';
+        render();
+        return;
+      }
+      await connectWithSecret(res.secret);
+    },
+  },
+    input,
+    h('button', { type: 'submit', class: 'primary' }, 'Enter World'));
+
+  return h('section', { class: 'card', style: { maxWidth: '560px', margin: '24px auto' } },
+    h('h1', { style: { marginTop: 0 } }, '🌍 Enter Floor One Persistent World'),
+    h('p', { class: 'muted' }, 'This is an invite-only multi-player dungeon running on a shared 6-day real-world collapse timer. Open your invite link or enter the 4-character World Code from the GM Host screen.'),
+    form,
+    joinErr ? h('p', { class: 'small', style: { color: 'var(--accent)', marginTop: '8px' }, role: 'alert' }, joinErr) : null);
+}
+
+function renderCharacterPicker() {
+  const nameIn = h('input', {
+    type: 'text',
+    value: customForm.name,
+    placeholder: 'Crawler Name (e.g. Alex)',
+    'aria-label': 'Custom crawler name',
+    oninput: (e) => { customForm.name = e.target.value; },
+    style: { flex: '1 1 180px', minHeight: '38px', padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
+  });
+  const statSel = h('select', {
+    'aria-label': 'Primary stat',
+    onchange: (e) => { customForm.primaryStat = e.target.value; },
+    style: { minHeight: '38px', padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
+  }, [
+    ['str', 'Focus: Strength (STR)'],
+    ['dex', 'Focus: Dexterity (DEX)'],
+    ['int', 'Focus: Intelligence (INT)'],
+    ['con', 'Focus: Constitution (CON)'],
+    ['cha', 'Focus: Charisma (CHA)'],
+  ].map(([k, lbl]) => h('option', { value: k, selected: customForm.primaryStat === k }, lbl)));
+  const wepSel = h('select', {
+    'aria-label': 'Starting weapon',
+    onchange: (e) => { customForm.weaponId = e.target.value; },
+    style: { minHeight: '38px', padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
+  }, [
+    ['f1-knife', 'Weapon: Knife / Dagger (DEX)'],
+    ['tire-iron', 'Weapon: Heavy Tire Iron (STR)'],
+    ['longsword', 'Weapon: Keen Longsword (STR)'],
+    ['shortbow', 'Weapon: Dungeon Shortbow (DEX)'],
+  ].map(([k, lbl]) => h('option', { value: k, selected: customForm.weaponId === k }, lbl)));
+
+  return h('section', { class: 'card' },
+    h('h1', { style: { marginTop: 0 } }, '🗝️ Pick Your Floor One Crawler'),
+    h('p', { class: 'muted' }, 'Your progress, loot, kills, and discovered map rooms persist on the server across the entire 6-day Floor Collapse. Pick a ready-made Floor One crawler or create a custom Level 1 crawler.'),
+    h('div', { class: 'world-pregen-grid' }, catalog.pregens.slice(0, 8).map((p) => h('button', {
+      type: 'button',
+      class: 'world-pregen-card',
+      onclick: () => send({ type: 'world/register', pregenId: p.id }),
+    },
+      h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'center' } },
+        h('b', null, p.name),
+        h('span', { class: 'pill small' }, p.race || 'Human')),
+      h('div', { class: 'muted small' }, p.blurb || 'Level 1 Floor One Crawler'),
+      h('div', { class: 'small', style: { marginTop: 'auto', fontWeight: '700', color: 'var(--accent)' } }, 'Enter Floor One →')))),
+    h('hr', { style: { border: 0, borderTop: '1px solid var(--border)', margin: '14px 0' } }),
+    h('h2', { class: 'world-section-title' }, '✨ Or Build a Custom Level 1 Crawler'),
+    h('form', {
+      class: 'row wrap',
+      style: { gap: '8px', alignItems: 'center' },
+      onsubmit: (e) => {
+        e.preventDefault();
+        send({
+          type: 'world/register',
+          name: customForm.name.trim() || 'Crawler ' + playerId.slice(-3).toUpperCase(),
+          race: customForm.race,
+          primaryStat: customForm.primaryStat,
+          weaponId: customForm.weaponId,
+        });
+      },
+    },
+      nameIn,
+      statSel,
+      wepSel,
+      h('button', { type: 'submit', class: 'primary' }, 'Create & Enter')));
+}
+
+function renderDungeonTab(me, sheet) {
+  const now = Date.now();
+  const room = getRoom(me.roomId);
+  const exits = adjacentRooms(me.roomId);
+  const rtMobs = (world.rooms?.[me.roomId]?.mobs || []).filter((m) => !m.down);
+  const fog = effectiveFog(world, playerId);
+  const party = me.partyId ? world.parties?.[me.partyId] : null;
+  const matesHere = (party?.members || [])
+    .filter((id) => id !== playerId && world.crawlers?.[id]?.roomId === me.roomId)
+    .map((id) => ({ ...world.crawlers[id], online: isCrawlerOnline(world.crawlers[id], now) }));
+
+  // Pending party invites banner
+  const inviteBanners = (me.pendingInvites || []).map((inv) => h('div', { class: 'world-invite-banner' },
+    h('span', null, h('b', null, `🤝 ${inv.fromName}`), ` invited you to join `, h('b', null, inv.partyName), ' (shares all discovered map rooms & party chat!)'),
+    h('div', { class: 'row', style: { gap: '6px' } },
+      btn('Accept & Sync Maps', () => send({ type: 'world/party-accept', partyId: inv.partyId }), { class: 'primary small' }),
+      btn('Decline', () => send({ type: 'world/party-decline', partyId: inv.partyId }), { class: 'ghost small' }))));
+
+  // Pending skill/AI roll banner
+  let rollBanner = null;
+  if (me.pendingRoll) {
+    const pr = me.pendingRoll;
+    const faceInput = h('input', {
+      type: 'number',
+      min: '1',
+      max: '20',
+      placeholder: 'd20',
+      'aria-label': 'Physical d20 die face',
+      style: { width: '68px', minHeight: '36px', padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
+    });
+    rollBanner = h('div', { class: 'world-roll-banner' },
+      h('div', null,
+        h('b', null, `🎲 Roll Requested: ${pr.label}`),
+        ' ',
+        h('span', { class: 'pill small' }, `${pr.expr} vs DC ${pr.difficulty}`)),
+      h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center' } },
+        btn(`🎲 Roll ${pr.expr}`, () => send({ type: 'world/roll-resolve' }), { class: 'primary' }),
+        h('span', { class: 'muted small' }, 'or physical d20:'),
+        faceInput,
+        btn('Submit Die', () => {
+          const v = Number(faceInput.value);
+          if (Number.isInteger(v) && v >= 1 && v <= 20) send({ type: 'world/roll-resolve', faces: [v] });
+        }, { class: 'ghost small' })));
+  }
+
+  // Left: Interactive Fog-of-War World Map
+  const mapCard = h('section', { class: 'card' },
+    h('h2', { class: 'world-section-title' },
+      `🗺️ Floor One Map (${fog.discovered.size}/10 Mapped)`,
+      party ? h('span', { class: 'pill ok small' }, `🤝 ${party.name} Synced`) : h('span', { class: 'muted small' }, 'Tap gold rooms to walk')),
+    renderWorldMap({
+      world,
+      viewerId: playerId,
+      now,
+      onRoomClick: (rid, info) => {
+        if (info.canMove) send({ type: 'world/move', roomId: rid });
+      },
+    }));
+
+  // Right: Current Room Stage + Combat + POIs + Always-on AI Prompt Bar + Log
+  const atkSelect = sheet.attacks.length > 1
+    ? h('select', {
+        'aria-label': 'Choose attack weapon',
+        onchange: (e) => { selectedAttackIdx = Number(e.target.value) || 0; },
+        style: { minHeight: '34px', padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
+      }, sheet.attacks.map((a, idx) => h('option', { value: String(idx), selected: selectedAttackIdx === idx }, `${a.name} (${a.toHit}, ${a.damage})`)))
+    : null;
+
+  const promptInput = h('input', {
+    type: 'text',
+    value: promptDraft,
+    placeholder: 'Ask or try anything in this room (AI GM)…',
+    'aria-label': 'Action prompt for AI Game Master',
+    oninput: (e) => { promptDraft = e.target.value; },
+  });
+
+  const micBtn = voiceSupported()
+    ? btn(voiceActive ? '⏹️' : '🎙️', () => {
+        if (voiceActive) {
+          voiceStop?.();
+          voiceActive = false;
+          render();
+          return;
+        }
+        voiceActive = true;
+        render();
+        voiceStop = createVoiceListener({
+          onTranscript: (t) => { promptDraft = t; promptInput.value = t; },
+          onFinal: (t) => {
+            voiceActive = false;
+            promptDraft = '';
+            if (t.trim()) send({ type: 'world/prompt', text: t.trim() });
+            render();
+          },
+          onEnd: () => { voiceActive = false; render(); },
+        });
+      }, { class: voiceActive ? 'primary' : 'ghost', 'aria-label': 'Speak action to AI Game Master', title: 'Speak action to AI GM' })
+    : null;
+
+  const stageCard = h('section', { class: 'card' },
+    h('h2', { class: 'world-section-title' },
+      `${room?.title || me.roomId}`,
+      room?.saferoom
+        ? h('span', { class: 'pill ok small' }, '🛡️ Safe Room · Healing')
+        : h('span', { class: 'pill small' }, room?.subtitle || 'Floor 1')),
+    h('p', { class: 'small', style: { marginTop: 0 } }, room?.description || ''),
+
+    matesHere.length
+      ? h('div', { class: 'row wrap', style: { gap: '6px', marginBottom: '10px' } },
+          h('span', { class: 'small muted' }, 'Teammates here:'),
+          matesHere.map((m) => h('span', { class: 'pill small' }, h('span', { class: `wdot${m.online ? ' on' : ''}`, style: { marginRight: '5px' } }), m.name)))
+      : null,
+
+    // Exits row
+    h('div', { class: 'row wrap', style: { gap: '6px', marginBottom: '12px' } },
+      exits.map((ex) => {
+        const known = fog.discovered.has(ex.id);
+        return btn(known ? `Walk → ${ex.title}` : 'Walk → ❓ Unexplored', () => send({ type: 'world/move', roomId: ex.id }), { class: 'ghost small' });
+      })),
+
+    // Living Mobs + 2-Actions-Per-Round Combat Bar
+    rtMobs.length
+      ? h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
+          h('div', { class: 'row wrap', style: { alignItems: 'center', justifyContent: 'space-between', gap: '8px' } },
+            h('span', { class: 'pill ok small' }, `⚡ ${sheet.actions}/2 actions left this round${sheet.guarded ? ' · 🛡️ Guarded (+4 Evade)' : ''}`),
+            h('div', { class: 'row', style: { gap: '6px' } },
+              btn('🛡️ Guard (+4 Evade, 1 act)', () => send({ type: 'world/guard' }), { class: 'ghost small', disabled: sheet.actions < 1 }),
+              btn('⏭️ End Round', () => send({ type: 'world/end-round' }), { class: 'ghost small' }))),
+          atkSelect ? h('div', { class: 'row', style: { alignItems: 'center', gap: '8px' } }, h('span', { class: 'small muted' }, 'Weapon:'), atkSelect) : null,
+          rtMobs.map((mob) => h('div', { class: 'world-mob-row' },
+            h('div', { style: { flex: '1 1 160px' } },
+              h('b', null, `👹 ${mob.name}`),
+              ' ',
+              h('span', { class: 'muted small' }, `Evade ${mob.evade}`),
+              h('div', { style: { marginTop: '4px' } }, healthBar({ hp: mob.hp, max: mob.maxHp, label: `${mob.name} health` }))),
+            btn(`⚔️ Attack (${sheet.attacks[selectedAttackIdx]?.name || 'Strike'}) · 1 act`, () => send({ type: 'world/attack', mobId: mob.id, attackIndex: selectedAttackIdx }), { class: 'primary small', disabled: sheet.actions < 1 }))))
+      : null,
+
+    // Searchable POIs
+    (room?.pois || []).length
+      ? h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
+          room.pois.map((poi) => {
+            const done = (me.searchedPois || []).includes(poi.id);
+            return h('div', { class: 'world-poi-row' },
+              h('span', { class: 'small' }, `${poi.icon} `, h('b', null, poi.label)),
+              btn(done ? '✓ Checked' : (poi.check ? '🔍 Inspect / Roll' : '🔍 Inspect'), () => send({ type: 'world/search', poiId: poi.id }), { class: 'ghost small', disabled: done }));
+          }))
+      : null,
+
+    // Safe Room Loot Boxes
+    room?.saferoom && (me.loot || []).length
+      ? h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
+          me.loot.map((box) => h('div', { class: 'world-poi-row' },
+            h('span', { class: 'small' }, `🎁 ${box.label}`),
+            btn('Open Box', () => send({ type: 'world/open-loot', boxId: box.id }), { class: 'primary small' }))))
+      : null,
+
+    // Always-on AI GM Prompt Bar
+    h('form', {
+      class: 'world-prompt-bar',
+      onsubmit: (e) => {
+        e.preventDefault();
+        const text = promptInput.value.trim();
+        if (!text) return;
+        promptDraft = '';
+        promptInput.value = '';
+        send({ type: 'world/prompt', text });
+      },
+    },
+      promptInput,
+      micBtn,
+      h('button', { type: 'submit', class: 'primary' }, 'Send')),
+
+    // Personal Adventure Feed
+    h('h3', { class: 'world-section-title', style: { marginTop: '14px', fontSize: '0.95rem' } }, '📜 Your Dungeon Feed'),
+    h('div', { class: 'world-feed' },
+      [...(me.feed || [])].reverse().slice(0, 15).map((f) => h('div', { class: `world-feed-item kind-${f.kind || 'info'}` }, f.text))));
+
+  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+    ...inviteBanners,
+    rollBanner,
+    h('div', { class: 'world-grid' }, mapCard, stageCard));
+}
+
+function renderSheetTab(me, sheet) {
+  const rtMobs = (world.rooms?.[me.roomId]?.mobs || []).filter((m) => !m.down);
+  const paperView = {
+    assetBase,
+    packTitle: catalog.packTitle,
+    packLogo: catalog.packLogo,
+    scene: { title: getRoom(me.roomId)?.title || 'Floor One', saferoom: !!getRoom(me.roomId)?.saferoom },
+    campaign: { hudLocked: false },
+    encounter: rtMobs.length ? { phase: 'act', monsters: rtMobs } : null,
+  };
+  return renderPaperSheet({
+    view: paperView,
+    crawler: sheet,
+    page: sheetPage,
+    incoming: [],
+    rerollable: null,
+    callbacks: {
+      onPage: (p) => { sheetPage = p; render(); },
+      onRerender: () => render(),
+      onAttack: (atkIdx) => {
+        selectedAttackIdx = atkIdx;
+        if (rtMobs.length) send({ type: 'world/attack', mobId: rtMobs[0].id, attackIndex: atkIdx });
+        else { activeTab = 'dungeon'; render(); }
+      },
+      onEquip: (itemId, equipped) => send({ type: 'world/equip', itemId, equipped }),
+      onUseItem: (itemId) => send({ type: 'world/use-item', itemId }),
+      onOpenLoot: (boxId) => send({ type: 'world/open-loot', boxId }),
+      onStatRoll: (statKey) => send({ type: 'world/prompt', text: `I attempt a ${statKey.toUpperCase()} check here.` }),
+      onSkillRoll: (sk) => send({ type: 'world/prompt', text: `I use my ${sk.name} skill here.` }),
+    },
+  });
+}
+
+function renderPartyTab(me) {
+  const now = Date.now();
+  const roster = worldRosterSummary(world, playerId, now);
+  const party = me.partyId ? world.parties?.[me.partyId] : null;
+  const fog = effectiveFog(world, playerId);
+  const sharedRooms = [...fog.discovered.entries()].filter(([, v]) => v.shared);
+
+  const chatInput = h('input', {
+    type: 'text',
+    value: chatDraft,
+    placeholder: party ? `Message ${party.name}…` : 'Join or create a party to chat',
+    disabled: !party,
+    'aria-label': 'Party chat message',
+    oninput: (e) => { chatDraft = e.target.value; },
+  });
+
+  const partyCard = h('section', { class: 'card' },
+    h('h2', { class: 'world-section-title' },
+      party ? `🤝 ${party.name}` : '🤝 Party & Shared Fog-of-War',
+      party
+        ? btn('Leave Party', () => send({ type: 'world/party-leave' }), { class: 'ghost small' })
+        : btn('✨ Form Party', () => send({ type: 'world/party-create' }), { class: 'primary small' })),
+    h('p', { class: 'muted small' },
+      party
+        ? `Party Map Sync Active: ${fog.discovered.size}/10 rooms mapped (${sharedRooms.length} revealed by teammates). Online teammates appear live on your Dungeon Map.`
+        : 'Form or join a party to automatically share newly discovered rooms on each other’s World Map, see teammates’ live room pins, and use Party Chat!'),
+    party
+      ? h('div', { style: { marginTop: '10px' } },
+          h('div', { class: 'world-chat-log' },
+            (party.chat || []).slice(-25).map((m) => h('div', { class: `world-feed-item kind-${m.kind || 'party'}` },
+              m.fromName && m.kind === 'chat' ? [h('b', null, `${m.fromName}: `), m.text] : m.text))),
+          h('form', {
+            class: 'world-prompt-bar',
+            onsubmit: (e) => {
+              e.preventDefault();
+              const text = chatInput.value.trim();
+              if (!text) return;
+              chatDraft = '';
+              chatInput.value = '';
+              send({ type: 'world/party-chat', text });
+            },
+          },
+            chatInput,
+            h('button', { type: 'submit', class: 'primary' }, 'Send')))
+      : null);
+
+  const rosterCard = h('section', { class: 'card' },
+    h('h2', { class: 'world-section-title' }, `🧭 Floor One Crawlers (${roster.length})`),
+    h('div', { class: 'world-action-list', style: { marginBottom: '14px' } },
+      roster.map((c) => h('div', { class: 'world-roster-row' },
+        h('div', null,
+          h('span', { class: `wdot${c.online ? ' on' : ''}`, style: { marginRight: '6px' } }),
+          h('b', null, c.name),
+          c.id === playerId ? h('span', { class: 'pill small', style: { marginLeft: '6px' } }, 'You') : null,
+          h('div', { class: 'muted small' }, `${c.online ? 'Online' : 'Offline'} · ${c.roomTitle} · ${c.kills} kills`)),
+        c.id !== playerId && !c.sameParty
+          ? btn('Invite to Party', () => send({ type: 'world/party-invite', targetId: c.id }), { class: 'ghost small' })
+          : (c.sameParty && c.id !== playerId ? h('span', { class: 'pill ok small' }, 'In Your Party') : null)))),
+    h('h3', { class: 'world-section-title', style: { fontSize: '0.95rem' } }, '📢 Server-Wide Dungeon AI Ticker'),
+    h('div', { class: 'world-ticker-log' },
+      [...(world.ticker || [])].reverse().slice(0, 12).map((t) => h('div', { class: `world-feed-item kind-${t.kind || 'system'}` }, t.text))));
+
+  return h('div', { class: 'world-grid-equal' }, partyCard, rosterCard);
+}
+
+function render() {
+  updateClockOnly();
+  connPill.textContent = localSandboxMode
+    ? 'Sample Preview'
+    : (connState === 'online' ? '● Live World' : connState);
+
+  if (worldIsCloud() && !world && !client) {
+    mePill.hidden = true;
+    fill(appEl, renderCloudJoinGate());
+    return;
+  }
+
+  if (!world) {
+    mePill.hidden = true;
+    fill(appEl, h('section', { class: 'card' },
+      h('h2', null, 'Connecting to Floor One Persistent World…'),
+      h('p', { class: 'muted' }, 'Waiting for the 24/7 World Host snapshot.'),
+      worldIsCloud()
+        ? btn('Switch World Code', () => { forgetWorldSecret(); client?.close?.(); client = null; render(); }, { class: 'ghost small' })
+        : null));
+    return;
+  }
+
+  const me = world.crawlers?.[playerId];
+  if (!me) {
+    mePill.hidden = true;
+    fill(appEl, renderCharacterPicker());
+    return;
+  }
+
+  const sheet = sheetCrawlerFromWorld(world, playerId, catalog);
+  mePill.hidden = false;
+  mePill.textContent = `${me.name} · HP ${me.hp}/${me.maxHp} · Mana ${me.mana}/${me.maxMana}`;
+
+  const inviteCount = (me.pendingInvites || []).length;
+  const tabs = h('nav', { class: 'world-tabs', 'aria-label': 'Persistent World views' },
+    btn('🗺️ Dungeon & Map', () => { activeTab = 'dungeon'; render(); }, { class: `world-tab${activeTab === 'dungeon' ? ' on' : ''}` }),
+    btn('📄 Character Sheet', () => { activeTab = 'sheet'; render(); }, { class: `world-tab${activeTab === 'sheet' ? ' on' : ''}` }),
+    btn(`👥 Party & Chat${inviteCount ? ` (${inviteCount})` : ''}`, () => { activeTab = 'party'; render(); }, { class: `world-tab${activeTab === 'party' ? ' on' : ''}` }));
+
+  let body;
+  if (activeTab === 'sheet') body = renderSheetTab(me, sheet);
+  else if (activeTab === 'party') body = renderPartyTab(me);
+  else body = renderDungeonTab(me, sheet);
+
+  fill(appEl, tabs, body);
+}
+
+async function connectWithSecret(secret) {
+  client?.close?.();
+  connState = 'connecting';
+  render();
+  client = await connectWorldPlayer({
+    secret,
+    onSnapshot: applySnapshot,
+    onStatus(st) {
+      connState = st.state || 'online';
+      render();
+    },
+  });
+}
+
+async function boot() {
+  const secret = takeWorldSecretFromHash();
+  if (!worldIsCloud()) {
+    await connectWithSecret('demo-world');
+    // If no World Host tab responded within 300ms, load a live local preview world so
+    // standalone world.html opens cleanly (and still upgrades automatically if host appears!)
+    setTimeout(() => {
+      if (!world) {
+        localSandboxMode = true;
+        world = createWorld();
+        render();
+      }
+    }, 300);
+  } else if (secret) {
+    await connectWithSecret(secret);
+  } else {
+    connState = 'code-required';
+    render();
+  }
+
+  setInterval(updateClockOnly, 1000);
+  // Keep online presence & passive Safe Room healing fresh every 30s
+  setInterval(() => {
+    if (world?.crawlers?.[playerId]) send({ type: 'world/heartbeat' });
+  }, 30 * 1000);
+}
+
+boot();
+
+createGamepadMenuNav({
+  getItems: () => Array.from(document.querySelectorAll('#worldApp button:not(:disabled), #worldApp a, .world-bar a')),
+  getInitialItem: (items) => items[0] || null,
+});

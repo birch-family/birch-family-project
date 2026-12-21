@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#c2271d">
+  <title>Crawl World · Persistent Floor One</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="world.css">
+</head>
+<body class="page-world">
+  <header class="world-bar">
+    <a class="world-brand" href="index.html">🌍 Crawl World</a>
+    <span class="world-clock-pill" id="worldClock" aria-live="off">⏳ Floor 1</span>
+    <span class="pill" id="worldMePill" hidden>—</span>
+    <span class="pill" id="worldConnPill">Connecting…</span>
+    <span class="spacer"></span>
+    <span class="pill version-pill" data-repo-version title="Birch Family Hub build version">v0.13.0</span>
+  </header>
+
+  <main class="world-shell" id="worldApp"></main>
+  <script type="module" src="src/world/player.js"></script>
+</body>
+</html>
