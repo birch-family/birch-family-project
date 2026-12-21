@@ -19,6 +19,9 @@ import {
   worldRosterSummary,
   applyWorldTimeTick,
   enforceLoadouts,
+  recordRefusal,
+  fallbackOutcomeRuling,
+  PLAYER_ACTIONS,
 } from './state.js';
 import { takeKeysFromAddress } from '../cloud-config.js';
 import {
@@ -214,6 +217,23 @@ function dispatchHost(action) {
   return res;
 }
 
+/** A request from a player's device: only the things players may do, and a refusal goes back to them. */
+function onPlayerAction(action) {
+  const type = String(action?.type || '');
+  if (!PLAYER_ACTIONS.has(type)) {
+    hostLog('action', { type: type.slice(0, 40), playerId: action?.playerId || null, refused: 'not a player action' }, 'warn');
+    return;
+  }
+  const res = dispatchHost(action);
+  if (res.ok) return;
+  const told = recordRefusal(world, action, res.error);
+  if (told !== world) { world = told; broadcastSnapshot(); }
+}
+
+// One clip at a time: two rulings close together must reach players whole and in order.
+let voiceLine = Promise.resolve();
+const queueGeminiVoice = (clip) => { voiceLine = voiceLine.then(() => streamGeminiVoice(clip)).catch(() => {}); return voiceLine; };
+
 /** Synthesize and stream a real Gemini Live TTS voice clip to the player's browser (API key never leaves Host). */
 async function streamGeminiVoice({ apiKey, queueId, crawlerId, title = '', text = '' }) {
   if (!aiCfg.liveVoice || !apiKey || !text || !transport?.publishTts) return;
@@ -295,21 +315,16 @@ async function pumpAiQueue({ manual = false, queueId = null } = {}) {
       aiRetryCount = 0;
       recordAiUsage(res.usage, res.costUsd);
       hostLog('ai-gm', { model: res.model, ms: Date.now() - t0, decision: res.data.decision, crawlerId: next.crawlerId, costUsd: res.costUsd || 0, tokens: res.usage?.totalTokens || 0 });
-      dispatchHost({
+      const applied = dispatchHost({
         type: 'world/ai-apply',
         queueId: next.id,
         crawlerId: next.crawlerId,
         ruling: res.data,
         meta: { source: 'gemini', model: res.model },
       });
-      if (aiCfg.liveVoice && res.data.narration) {
-        streamGeminiVoice({
-          apiKey,
-          queueId: next.id,
-          crawlerId: next.crawlerId,
-          title: res.data.title || 'Dungeon AI',
-          text: res.data.narration,
-        });
+      // Speak what was ruled, which isn't always what the model said.
+      if (aiCfg.liveVoice && applied.ok && applied.narration) {
+        queueGeminiVoice({ apiKey, queueId: next.id, crawlerId: next.crawlerId, title: applied.title, text: applied.narration });
       }
     } else {
       lastAiError = res.error || 'Gemini AI GM call failed.';
@@ -319,6 +334,10 @@ async function pumpAiQueue({ manual = false, queueId = null } = {}) {
         aiRetryCount += 1;
         lastAiError += ` (auto-retrying in ${waitSec}s…)`;
         aiRetryTimer = setTimeout(() => pumpAiQueue(), waitSec * 1000);
+      } else if (next.kind === 'outcome' && !manual) {
+        // The dice have been rolled, so don't leave the player waiting on a GM that isn't answering.
+        aiRetryCount = 0;
+        dispatchHost({ type: 'world/ai-apply', queueId: next.id, crawlerId: next.crawlerId, ruling: fallbackOutcomeRuling(next), meta: { source: 'gemini', model: 'offline' } });
       }
     }
   } catch (e) {
@@ -595,7 +614,7 @@ function render() {
             ttsTestBusy = true;
             lastTtsStatus = 'Synthesizing live Gemini test voice…';
             render();
-            await streamGeminiVoice({
+            await queueGeminiVoice({
               apiKey: getAiKey(),
               queueId: 'test',
               crawlerId: null,
@@ -777,9 +796,7 @@ async function boot() {
       firebaseApiKey: loaded.firebaseApiKey,
       playersKey: loaded.playersKey,
       getCollapseAt: () => world.collapseAt,
-      onAction(action) {
-        dispatchHost(action);
-      },
+      onAction: onPlayerAction,
       onLogs(entries) {
         recordLogs(entries, { fromScreen: true });
       },

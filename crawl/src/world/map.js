@@ -104,7 +104,7 @@ export const WORLD_ROOMS = [
     saferoom: true,
     description: 'Holographic viewer-ratings boards flicker above a bronze trading kiosk. Crawlers leave chalk notes here for whoever comes next.',
     pois: [
-      { id: 'bounty-board', label: 'Glowing Bounty Board', icon: '📋', check: null, text: 'BOUNTY ACTIVE: Clear the Screaming Baboons in the Commons or locate the Floor 1 Collapse Stairwell before Day 6!' },
+      { id: 'bounty-board', label: 'Glowing Bounty Board', icon: '📋', check: null, text: 'BOUNTY ACTIVE: Clear the Screaming Baboons in the Commons or locate the Floor 1 Collapse Stairwell before Day 6!', leadsTo: 'baboon-den', leadText: 'The bounty is on the baboons in the Commons.' },
     ],
     mobs: [],
   },

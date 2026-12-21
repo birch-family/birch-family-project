@@ -149,12 +149,16 @@ export function repairLoadout(inventory, resolveItem) {
   return putAway;
 }
 
+// A pack's author means the numbers in an item's text. The AI GM's items (`custom`) get theirs from
+// sanitizeCustomItem; whatever the description of an older one claims counts for 1 at most.
+const fromText = (it, n) => (it.custom ? Math.max(-1, Math.min(1, n)) : n);
+
 /** Extract DR bonus from an item (explicit `it.dr` or `"DR 1"` in its text). */
 export function itemDr(it) {
   if (!it) return 0;
   if (Number.isFinite(Number(it.dr))) return Number(it.dr);
   const m = /\bDR\s*\+?(\d+)\b/i.exec(String(it.text || ''));
-  return m ? Number(m[1]) : 0;
+  return m ? fromText(it, Number(m[1])) : 0;
 }
 
 /** Extract Evade bonus from an item (explicit `it.evade` or `"+1 Evade"` in its text). */
@@ -162,7 +166,7 @@ export function itemEvade(it) {
   if (!it) return 0;
   if (Number.isFinite(Number(it.evade))) return Number(it.evade);
   const m = /([+-]\d+)\s+(?:to\s+)?evade\b/i.exec(String(it.text || ''));
-  return m ? Number(m[1]) : 0;
+  return m ? fromText(it, Number(m[1])) : 0;
 }
 
 /** Extract stat score bonuses (`{ str, int, con, dex, cha }`) from an item. */
@@ -180,8 +184,64 @@ export function itemStatMods(it) {
   for (const k of STAT_KEYS) {
     const re = new RegExp(`([+-]\\d+)\\s+(?:to\\s+)?${k}\\b`, 'i');
     const m = re.exec(text);
-    if (m) out[k] = Number(m[1]);
+    if (m) out[k] = fromText(it, Number(m[1]));
   }
+  return out;
+}
+
+const STAT_CLAIMS = [
+  /[+-]\s?\d+\s*(?:to\s+|on\s+)?(?:all\s+)?(?:str(?:ength)?|int(?:elligence)?|con(?:stitution)?|dex(?:terity)?|cha(?:risma)?|evade|armou?r|dr|ac|(?:to[- ])?hit|attack|damage|dmg|stats?|health|hp|mana)\b(?:\s+rolls?)?/gi,
+  /\b(?:DR|AC|evade)\s*[+:]?\s*\d+\b/gi,
+  /\b(?:deals?\s+)?\d*d\d+(?:\s*\+\s*(?:\d+|str|int|con|dex|cha)\b)?(?:\s+(?:bludgeoning|piercing|slashing|fire|cold|lightning|acid|poison|psychic|force))?(?:\s+(?:damage|dmg))?/gi,
+  /\brange\s*:?\s*\d+\s*(?:ft|feet)?\.?|\b\d+\s*(?:ft|feet)\.?(?:\s+range)?/gi,
+];
+
+/**
+ * An AI-made item's description without the numbers it claims for itself. Its real numbers live in
+ * its fields, and itemStatLine() shows those, so a description can't promise more than the item does.
+ */
+export function descriptionOnly(text) {
+  let t = String(text || '');
+  for (const re of STAT_CLAIMS) t = t.replace(re, '');
+  return t.replace(/\(\s*[,;·]*\s*\)/g, '').replace(/(?:\s*[,;·]\s*)+(?=[,;·.!]|$)/g, '').replace(/^[\s,;·.&]+/, '').replace(/([.!?])(?:\s*[.,;·])+/g, '$1').replace(/\s+([,.;!?])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+}
+
+const plus = (n) => (n >= 0 ? `+${n}` : String(n));
+
+/** What an item really does, from its fields: "Two hands · 1d8+1 piercing · DEX to hit · 150 ft". */
+export function itemStatLine(it) {
+  if (!it) return '';
+  const out = [];
+  if (it.equippable || it.kind === 'weapon' || it.kind === 'armor') out.push(slotLabel(it));
+  if (it.attack) {
+    if (it.attack.damage) out.push(`${String(it.attack.damage).replace(/\s+/g, '')} ${it.attack.type || ''}`.trim());
+    if (it.attack.hitStat) out.push(`${String(it.attack.hitStat).toUpperCase()} to hit`);
+    if (it.attack.range) out.push(`${it.attack.range} ft`);
+  }
+  const dr = itemDr(it);
+  const ev = itemEvade(it);
+  if (dr) out.push(`DR ${dr}`);
+  if (ev) out.push(`${plus(ev)} Evade`);
+  for (const [k, v] of Object.entries(itemStatMods(it))) out.push(`${plus(v)} ${k.toUpperCase()}`);
+  for (const g of it.grantsSkills || []) if (g?.name) out.push(`${g.name} rank ${g.rank || 1}`);
+  return out.join(' · ');
+}
+
+/**
+ * Make an AI-made item honest: a bonus that only its text mentions becomes a real, capped field, and
+ * the claims come out of the text. Safe to run twice, so saves from before this rule can use it too.
+ */
+export function settleCustomItem(it, maxBonus = 1) {
+  if (!it?.custom) return it;
+  const out = { ...it };
+  const cap = (n) => Math.min(maxBonus, Math.max(0, n));
+  if (out.dr === undefined && itemDr(it) > 0 && it.kind === 'armor') out.dr = cap(itemDr(it));
+  if (out.evade === undefined && itemEvade(it) > 0 && !out.dr) out.evade = cap(itemEvade(it));
+  if (!out.statMods && !out.dr && !out.evade) {
+    const [k, v] = Object.entries(itemStatMods(it))[0] || [];
+    if (v > 0) out.statMods = { [k]: cap(v) };
+  }
+  out.text = descriptionOnly(it.text);
   return out;
 }
 
@@ -491,5 +551,5 @@ export function sanitizeCustomItem(raw, { floor = 1, idPrefix = 'ai' } = {}) {
       }];
     }
   }
-  return item;
+  return settleCustomItem(item, maxBonus);
 }
