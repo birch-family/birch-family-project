@@ -2267,7 +2267,12 @@ do
       -- the header button binds it
       local binds, saved = {}, 0
       local gbk, gba, sb, svb = GetBindingKey, GetBindingAction, SetBinding, SaveBindings
-      GetBindingKey = function(action) for k, v in pairs(binds) do if v == action then return k end end end
+      GetBindingKey = function(action) -- every key bound to it, as WoW gives them
+        local out = {}
+        for k, v in pairs(binds) do if v == action then out[#out + 1] = k end end
+        table.sort(out)
+        return unpack(out)
+      end
       GetBindingAction = function(k) return binds[k] or "" end
       SetBinding = function(k, v) binds[k] = v end
       SaveBindings = function() saved = saved + 1 end
@@ -2291,6 +2296,21 @@ do
       dk.scripts.OnGamePadButtonDown(dk, "PAD2")
       check(not dk.capturing and binds.PADPADDLE1 == DE and WarlockSixtyDB.diag.keyBind == "Disenchant key: cancelled (PAD2)",
         "B on the controller cancels and keeps the key")
+      -- WoW's own click-binding call is used when there is one
+      SetBindingClick = function(k, name, btn) binds[k] = ("CLICK %s:%s"):format(name, btn) end
+      dk:Click(); dk.scripts.OnKeyDown(dk, "Z")
+      check(binds.Z == DE and binds.PADPADDLE1 == nil and dk:GetText() == "Disenchant key: Z", "the key is bound through SetBindingClick, WoW's call for binding a button")
+      -- WoW refusing the binding says so, and the old key stays
+      local sbr = SetBinding
+      SetBindingClick, SetBinding = function() end, function(k, v) if v == nil then binds[k] = nil elseif v ~= DE then binds[k] = v end end
+      local nChat2 = #chat
+      dk:Click(); dk.scripts.OnKeyDown(dk, "'")
+      SetBinding = sbr
+      check(binds["'"] == nil and binds.Z == DE and dk:GetText() == "Disenchant key: Z"
+        and chat[nChat2 + 1] and chat[nChat2 + 1]:find("Couldn't set the disenchant key: WoW didn't take '", 1, true)
+        and WarlockSixtyDB.diag.keyBind:find("key ' refused: WoW didn't take '", 1, true),
+        "if WoW doesn't take the key, chat and Diagnostics say so and the old key stays bound")
+      SetBindingClick = nil
       IsPlayerSpell = function() return false end
       hui.win.scripts.OnShow(hui.win)
       check(not dk.shown, "a character that doesn't know Disenchant doesn't get the button")

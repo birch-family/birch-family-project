@@ -334,6 +334,9 @@ the Warlock.
       those as gamepad presses, not keys. The press that clicked the button doesn't count, and B
       cancels. Diagnostics shows the last try ("Last key binding: Disenchant key: controller
       button PADPADDLE1 bound", or "refused: …", or "waiting for a key").
+      Keys are bound with WoW's `SetBindingClick` (falling back to `SetBinding("CLICK …")`) and
+      checked afterwards: if WoW didn't take the key, chat says so and the old key stays bound
+      (it's freed only once the new one took).
     - On the Steam Deck, have a button you press often (A) also send that key in Steam Input. Each
       press then marks the newest quest mob still near and unmarked; with nothing to mark it does
       nothing.
