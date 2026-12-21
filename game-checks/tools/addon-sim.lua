@@ -48,6 +48,7 @@ function W:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
 function W:SetCooldown(start, dur) self.cdStart, self.cdDur = start, dur end
 function W:Clear() self.cdStart, self.cdDur = 0, 0 end
 function W:SetTexture(t) self.texture = t end
+function W:SetTexCoord(...) self.coords = { ... } end
 function W:GetWidth() return 140 end
 function W:GetHeight() return 100 end
 function W:GetStringHeight() return 14 end
@@ -1950,6 +1951,9 @@ do
     [900001] = { "Test Attack Power Ribs", 0, 5, 10, 5, "Use: Restores 243 health over 21 sec. If you spend at least 10 seconds eating you will become well fed and gain 8 Attack Power for 15 min." },
     [900002] = { "Test Agility Jerky", 0, 5, 10, 5, "Use: Restores 243 health over 21 sec. If you spend at least 10 seconds eating you will become well fed and gain 4 Agility for 15 min." },
     [13928] = { "Grilled Squid", 0, 5, 45, 35, "Use: Restores 874 health over 27 sec. If you spend at least 10 seconds eating you will become well fed and gain 10 Agility for 10 min." },
+    [117] = { "Tough Jerky", 0, 5, 5, 1, "Use: Restores 61 health over 18 sec." },
+    [2287] = { "Haunch of Meat", 0, 5, 15, 5, "Use: Restores 243 health over 21 sec." },
+    [4540] = { "Tough Hunk of Bread", 0, 5, 5, 1, "Use: Restores 61 health over 18 sec." },
   }
   local gear = { [18] = 2504, [0] = 2512 }
   GetInventoryItemID = function(_, slot) return gear[slot] end
@@ -1960,10 +1964,15 @@ do
     local i = items[id]
     if i then return { lines = { { leftText = i[1] }, { leftText = i[6] or "" } } } end
   end }
-  local hunterBags = { 2512, 2515, 4592, 2680, 900001, 900002, 13928 }
+  local hunterBags = { 2512, 2515, 4592, 2680, 900001, 900002, 13928, 117, 2287, 4540 }
   for k in pairs(bagSlots) do bagSlots[k] = nil end
   for k, id in ipairs(hunterBags) do bagSlots[k] = id end
   bags[2512], bags[2515], bags[4592], bags[2680], bags[900001], bags[900002], bags[13928] = 100, 150, 5, 4, 3, 2, 6
+  bags[117], bags[2287], bags[4540] = 10, 4, 7
+  -- the pet eats meat and fish (not bread); it's level 11
+  GetPetFoodTypes = function() if pet.out then return "Meat", "Fish" end end
+  local realUnitLevel = UnitLevel
+  UnitLevel = function(u) if u == "pet" then return pet.out and 11 or 0 end return realUnitLevel(u) end
   auras = {}
   -- professions: Leatherworking 87 (cap 150), Enchanting 75 at its Apprentice cap
   local hprofs = { { "Leatherworking", 133611, 87, 150 }, { "Enchanting", 136244, 75, 75 } }
@@ -2080,8 +2089,8 @@ do
   local hrb = hns.raidBuffs.ui()
   local hb = {}
   for _, b in ipairs(hrb.buttons) do hb[b.slot.id] = b end
-  check(#hrb.buttons == 5 and hb.aspect and hb.pet and hb.ammo and hb.agility and hb.food and not hb.soulstone,
-    "on a Hunter the bar has Aspect, Pet, Ammo, Agility and Food boxes")
+  check(#hrb.buttons == 6 and hb.aspect and hb.pet and hb.feed and hb.ammo and hb.agility and hb.food and not hb.soulstone,
+    "on a Hunter the bar has Aspect, Pet, Pet happiness, Ammo, Agility and Food boxes")
   local mightIn = false
   for _, rb in ipairs(hns.raidBuffs.RAID_BUFFS) do if rb.name == "Blessing of Might" then mightIn = true end end
   check(mightIn and hrb.raidState.total == 6, "a Hunter's raid buffs count Blessing of Might instead of Divine Spirit")
@@ -2113,12 +2122,39 @@ do
   known[136] = true
   fire("SPELLS_CHANGED"); settle()
   check(hb.pet.attrs.macrotext == "/cast [@pet,dead] Revive Pet; [nopet] Call Pet; Mend Pet", "once Mend Pet is learned the click mends a pet that's out")
+  -- the Pet happiness box: the happiness face, and a click feeds the best food the pet eats
+  local feed = hb.feed
+  check(feed.face.shown and feed.face.coords[1] == 0 and not feed.glow.shown and feed.count.text == "19"
+    and feed.attrs.macrotext == "/cast Feed Pet\n/use 0 9",
+    "a happy pet: a happy face, no glow, 19 foods it eats (meat and fish, not bread or Well Fed food), and the click feeds the best (Haunch of Meat, bag 0 slot 9)")
+  local chatBefore = #chat
+  pet.happy = 2
+  fire("UNIT_HAPPINESS", "pet"); settle()
+  check(feed.face.coords[1] == 0.1875 and feed.glow.shown and hb.pet.attrs.macrotext:find("Call Pet", 1, true)
+    and chat[#chat]:find("Snort is content: click the Pet happiness box to feed it (Haunch of Meat).", 1, true) and #chat == chatBefore + 1,
+    "less happy: a content face, the box glows, one nudge in chat, and the Pet box still calls or mends")
   pet.happy = 1
   fire("UNIT_HAPPINESS", "pet"); settle()
-  check(hb.pet.attrs.macrotext == "/cast Feed Pet" and hb.pet.glow.shown, "an unhappy pet: the click starts Feed Pet and the box glows")
+  check(feed.face.coords[1] == 0.375 and feed.glow.shown and chat[#chat]:find("Snort is unhappy", 1, true),
+    "unhappy: an unhappy face and the box glows")
+  fire("UNIT_HAPPINESS", "pet"); settle()
+  check(#chat == chatBefore + 2, "no repeat nudge while it stays unhappy")
+  hb.feed.scripts.OnEnter(hb.feed)
+  local tip = table.concat(GameTooltip.lines, "\n")
+  check(tip:find("Snort: Unhappy (75% damage): feed it", 1, true) and tip:find("Eats: Fish, Meat", 1, true)
+    and tip:find("Feeds Haunch of Meat · 19 it eats in your bags", 1, true) and tip:find("Click to feed it Haunch of Meat", 1, true),
+    "its tooltip says how happy the pet is, what it eats and what the click feeds")
+  bags[2287] = nil; table.remove(hunterBags, 9); bagSlots[9], bagSlots[10] = 4540, nil
+  fire("BAG_UPDATE_DELAYED"); settle()
+  check(feed.attrs.macrotext == "/cast Feed Pet\n/use 0 3" and feed.count.text == "15",
+    "out of Haunch of Meat it feeds the next best (Longjaw Mud Snapper over Tough Jerky: same level, found first)")
+  pet.happy = 3
+  fire("UNIT_HAPPINESS", "pet"); settle()
+  check(not feed.glow.shown and feed.face.coords[1] == 0, "fed back to Happy: no glow")
   pet.happy, pet.dead = 3, true
   fire("UNIT_HEALTH", "pet"); settle()
   check(hb.pet.attrs.macrotext == "/cast Revive Pet" and hunt.petDead, "a dead pet: the click revives it")
+  check(not feed.face.shown and not feed.glow.shown, "a dead pet: no face and no glow on the Pet happiness box")
   pet.out, pet.dead = false, false
   fire("UNIT_PET", "player"); settle()
   check(hb.pet.attrs.macrotext == "/cast Revive Pet", "...also after its body is gone (a relog), instead of a Call Pet that fails")
@@ -2155,7 +2191,7 @@ do
   for k in pairs(WarlockSixtyDB.diag.errs) do
     if not errsBefore[k] then n = n + 1; print("     unexpected error: " .. k) end
   end
-  check(WarlockSixtyDB.diag.hunterBar == "ammo 250 (Sharp Arrow); food no Well Fed food; pet out, happiness 3",
+  check(WarlockSixtyDB.diag.hunterBar == "ammo 250 (Sharp Arrow); food no Well Fed food; pet out, happiness 3; pet food Longjaw Mud Snapper x15",
     "Diagnostics say what the Hunter boxes found")
   check(n == 0, "the Hunter session runs without errors")
   auras = {}

@@ -240,8 +240,15 @@ the Warlock.
 - **The buffs bar shows Hunter boxes**, following what you know as you level:
   - **Aspect:** casts Aspect of the Hawk, or Monkey before 10. It glows while no combat aspect is
     on, including Cheetah after travel.
-  - **Pet:** calls the pet, revives it (also after a relog), starts Feed Pet when it's not Happy,
-    and casts Mend Pet once learned. The tooltip shows happiness and health.
+  - **Pet:** calls the pet, revives it (also after a relog), and casts Mend Pet once learned. The
+    tooltip shows happiness and health.
+  - **Pet happiness:** the pet's happiness face (Happy, Content or Unhappy, as on the game's pet
+    frame) sits on the box, and the box glows whenever the pet is out and less than Happy. Chat
+    says so once when it drops. The click casts Feed Pet on the best food in your bags it eats:
+    its diet (`GetPetFoodTypes`) against a list of vendor and raw leveling foods, highest level
+    first, skipping food 30+ levels below the pet. Well Fed food is kept for you. With nothing it
+    knows to give, the click starts Feed Pet so you can pick a food. The count is how many foods it
+    eats are in your bags.
   - **Ammo:** counts arrows (bow, crossbow) or bullets (gun) you can use, glows under 200, and
     the click equips the best (highest item level).
   - **Agility:** the best Agility elixir or scroll in your bags. It glows only in a raid.
