@@ -10,10 +10,9 @@
   <link rel="stylesheet" href="world.css?v=0.17.0">
 </head>
 <body class="page-world">
-  <header class="world-bar">
+  <header class="world-bar scrolls">
     <a class="world-brand" href="index.html">🌍 Crawl World</a>
     <span class="world-clock-pill" id="worldClock" aria-live="off">⏳ Floor 1</span>
-    <span class="pill" id="worldMePill" hidden>—</span>
     <span class="pill" id="worldConnPill">Connecting…</span>
     <span class="spacer"></span>
     <button type="button" class="ghost small" id="worldSwitchBtn" hidden title="Resume this crawler on your phone or laptop (QR + link + PIN)">📱 Switch Device</button>
@@ -22,8 +21,11 @@
     <button type="button" class="small" id="worldVoiceBtn" aria-pressed="true" title="Play live Gemini AI GM narration voice streamed from the Host">🎙️ AI Voice</button>
     <button type="button" class="ghost small" id="worldBugBtn" title="Report a bug to the host logs">🐞 Bug</button>
     <span class="pill version-pill" data-repo-version title="Birch Family Hub build version">v0.17.0</span>
-    <div class="world-xp" id="worldXp" hidden></div>
   </header>
+  <section class="world-vitals" aria-label="Your crawler">
+    <div class="whud" id="worldHud" hidden></div>
+    <div class="world-xp" id="worldXp" hidden></div>
+  </section>
 
   <main class="world-shell" id="worldApp"></main>
   <script type="module" src="src/world/player.js?v=0.17.0"></script>

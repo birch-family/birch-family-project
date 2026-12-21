@@ -31,7 +31,7 @@ function saveLocal(crawlerId, data) {
  * Render the 6-page Paper Character Sheet binder.
  * callbacks: { onPage, onAttack, onUseItem, onEquip, onGive, onOpenLoot, onEvade, onReroll, onSkillRoll, onStatRoll }
  */
-export function renderPaperSheet({ view, crawler: c, page = 'combat', incoming = [], rerollable = null, cooldowns = null, usedSkills = null, now = Date.now(), callbacks = {} }) {
+export function renderPaperSheet({ view, crawler: c, page = 'combat', incoming = [], rerollable = null, cooldowns = null, usedSkills = null, now = Date.now(), skillStatus = null, callbacks = {} }) {
   const activePage = SHEET_PAGES.some((p) => p.id === page) ? page : 'combat';
   const notes = loadLocal(c.id);
   const patchNote = (key, val) => {
@@ -64,7 +64,7 @@ export function renderPaperSheet({ view, crawler: c, page = 'combat', incoming =
   let body;
   if (activePage === 'combat') body = pageCombat({ view, c, incoming, rerollable, cdMap, now, callbacks });
   else if (activePage === 'hotlist') body = pageHotlist({ view, c, notes, patchNote, callbacks });
-  else if (activePage === 'skills') body = pageSkills({ c, checkedSkills, toggleSkillCheck, cdMap, now, callbacks });
+  else if (activePage === 'skills') body = pageSkills({ c, checkedSkills, toggleSkillCheck, cdMap, now, skillStatus, callbacks });
   else if (activePage === 'inventory') body = pageInventory({ view, c, callbacks });
   else if (activePage === 'dossier') body = pageDossier({ view, c, notes, patchNote });
   else body = pageAbilities({ c, notes, patchNote });
@@ -388,8 +388,16 @@ function storyBox(label, text, onEdit = null, editable = false) {
 }
 
 // ------------------------------------------------------------------ Page 3: Skills Ledger
-function pageSkills({ c, checkedSkills, toggleSkillCheck, cdMap = {}, now = Date.now(), callbacks }) {
+function pageSkills({ c, checkedSkills, toggleSkillCheck, cdMap = {}, now = Date.now(), skillStatus = null, callbacks }) {
   const skills = c.skills || [];
+  // Crawl World passes skillStatus: there a tap on a skill uses it, so each row says whether it can be.
+  const useTag = (k, isPassive, cdRem, readyAt) => {
+    if (!skillStatus || isPassive) return null;
+    if (skillStatus.using === k.name) return h('span', { class: 'sk-use busy' }, 'Using…');
+    if (cdRem > 0) return h('span', { class: 'sk-use wait', 'data-cd-until': String(readyAt), 'data-cd-prefix': '⏳ Ready in ' }, `⏳ Ready in ${formatCooldown(cdRem)}`);
+    if (skillStatus.wait || skillStatus.using) return h('span', { class: 'sk-use wait' }, skillStatus.wait || 'Wait');
+    return h('span', { class: 'sk-use ready' }, '▶ Use');
+  };
   const rows = skills.map((k) => {
     const statText = k.stat ? `${k.stat[0].toUpperCase()}${k.stat.slice(1)} ${modText(k.mod ?? 0)}` : '—';
     const checked = checkedSkills.has(k.name);
@@ -402,7 +410,8 @@ function pageSkills({ c, checkedSkills, toggleSkillCheck, cdMap = {}, now = Date
       btn([
         h('span', { class: 'sk-name ink-val' },
           k.fromItem ? `${k.name} 🎒` : k.name,
-          cdRem > 0
+          useTag(k, isPassive, cdRem, readyAt),
+          cdRem > 0 && !skillStatus
             ? h('span', {
                 class: 'dcc-cd-pill',
                 style: { marginLeft: '6px' },
@@ -416,7 +425,7 @@ function pageSkills({ c, checkedSkills, toggleSkillCheck, cdMap = {}, now = Date
         h('span', { class: 'sk-notes ink-val small' }, k.fromItem && !String(k.notes || '').includes(k.fromItem) ? `${k.notes ? `${k.notes} · ` : ''}From ${k.fromItem}` : (k.notes || '')),
       ], () => callbacks.onSkillRoll?.(k), {
         class: `dcc-skill-btn${cdRem > 0 ? ' on-cooldown' : ''}`,
-        disabled: isPassive || cdRem > 0,
+        disabled: isPassive || cdRem > 0 || !!skillStatus?.using || !!skillStatus?.wait,
         title: isPassive
           ? `${k.name} (Passive)`
           : cdRem > 0
@@ -474,7 +483,7 @@ function pageInventory({ view, c, callbacks }) {
       h('span', { class: 'inv-acts' },
         it.usable || it.heal ? btn('Use', () => callbacks.onUseItem?.(it.itemId, `c:${c.id}`), { class: 'ghost small', disabled: hudLocked && !!it.heal }) : null,
         it.equippable ? btn(it.equipped ? 'Unequip' : 'Equip', () => callbacks.onEquip?.(it.itemId, !it.equipped), { class: 'ghost small' }) : null,
-        btn('Give', () => callbacks.onGive?.(it.itemId), { class: 'ghost small' })))));
+        callbacks.onGive ? btn('Give', () => callbacks.onGive(it.itemId), { class: 'ghost small' }) : null))));
   while (rows.length < 15) {
     rows.push(h('div', { class: 'dcc-inv-row blank', 'aria-hidden': 'true' },
       h('span', { class: 'inv-name' }), h('span', { class: 'inv-qty' }), h('span', { class: 'inv-notes' })));
@@ -493,7 +502,7 @@ function pageInventory({ view, c, callbacks }) {
 
 // ------------------------------------------------------------------ Page 5: Kills, Guilds & Pets
 function pageDossier({ view, c, notes, patchNote }) {
-  const kills = c.kills || [];
+  const kills = c.killLog || (Array.isArray(c.kills) ? c.kills : []); // Crawl World keeps the count in `kills`
   const guilds = [];
   if (view.campaign?.guide) guilds.push(`Tutorial Guild · Game Guide: ${view.campaign.guide.name}`);
   if (c.achievements?.length) {

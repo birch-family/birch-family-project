@@ -7,6 +7,7 @@ import { STAT_KEYS } from '../pack.js';
 import { slotSize, difficultyFor, degreeOf } from '../rules.js';
 import { parseDice, rollDice, scoreFaces, withMod, doubleDice } from '../dice.js';
 import { levelForXp, xpForLevel, xpProgress } from './levels.js';
+import { degreeWord } from './feed-format.js';
 import { effectiveCrawler, applyEquipSlotRules, repairLoadout, sanitizeCustomItem, settleCustomItem, itemStatLine, getItemDef } from '../gear.js';
 import {
   LONG_SHOT_COOLDOWN_MS, HEAT_SPOT_CHECK, MAX_DC, maxTier, assessAsk, guessStat, rewardKind, tierOfEffects, isOutsized,
@@ -1680,7 +1681,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
           id: nextId(world, 'f'),
           at: now,
           kind: 'loot',
-          text: `🎲 ${pr.label}: rolled ${rolled.total} vs DC ${diff} (${deg})! ${pr.successText}`,
+          text: `🎲 ${pr.label}: rolled ${rolled.total} vs DC ${diff} (${degreeWord(deg)})! ${pr.successText}`,
           ...(pr.rewardItem ? { gains: [{ k: 'item', itemId: pr.rewardItem, text: getItemDef(world, catalog, pr.rewardItem)?.name || pr.rewardItem }] } : {}),
         });
       } else {
@@ -1689,7 +1690,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
           id: nextId(world, 'f'),
           at: now,
           kind: 'info',
-          text: `🎲 ${pr.label}: rolled ${rolled.total} vs DC ${diff} (${deg}). ${pr.failText} (⏳ Retry available in ${formatCooldown(POI_RETRY_COOLDOWN_MS)}, or spend 1 AI Favor to retry now.)`,
+          text: `🎲 ${pr.label}: rolled ${rolled.total} vs DC ${diff} (${degreeWord(deg)}). ${pr.failText} (⏳ Retry available in ${formatCooldown(POI_RETRY_COOLDOWN_MS)}, or spend 1 AI Favor to retry now.)`,
         });
       }
       return { ok: true, world, note: `Rolled ${rolled.total}.` };
@@ -1700,7 +1701,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
         id: nextId(world, 'f'),
         at: now,
         kind: 'roll',
-        text: `🎲 ${pr.label}: rolled ${rolled.total}${pr.needNat20 ? `, ${success ? 'a natural 20!' : 'and it needed a natural 20'}` : ` vs DC ${diff} (${deg})`} — waiting for Dungeon AI ruling…`,
+        text: `🎲 ${pr.label}: rolled ${rolled.total}${pr.needNat20 ? `, ${success ? 'a natural 20!' : 'and it needed a natural 20'}` : ` vs DC ${diff} (${degreeWord(deg)})`} — waiting for Dungeon AI ruling…`,
       });
       world.aiQueue.push({
         id: nextId(world, 'ai'),
@@ -1790,7 +1791,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
         hits.push({ name: m.name, attack: m.attackName, amount: net });
         hurt(world, meObj, net, hits, nowTs);
         meObj.lastHurt.amount = hits.reduce((n, x) => n + x.amount, 0);
-        notes.push(`${m.name} hits with ${m.attackName} (${rawDmg}${dr ? ` − ${dr} DR` : ''} = ${net} dmg)`);
+        notes.push(`${m.name} hits you with ${m.attackName} for ${net} damage${dr ? ` (${rawDmg} − ${dr} DR)` : ''}`);
         let extracted = false;
         if (meObj.hp <= 0) {
           meObj.hp = 1;
@@ -2234,7 +2235,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
         const checkFace = rolled.faces?.[0] || { sides: 20, value: Math.max(1, rolled.total - mod) };
         let healed = 0;
         if (success) {
-          const slots = rolled.natural === 'max' ? 3 : (deg === 'major' || rolled.total >= diff + 5 ? 2 : 1);
+          const slots = rolled.natural === 'max' ? 3 : (rolled.total >= diff + 5 ? 2 : 1);
           const perSlot = Math.max(1, slotSize(me.maxHp, me.boxes || 10));
           const before = me.hp;
           me.hp = Math.min(me.maxHp, me.hp + slots * perSlot);
