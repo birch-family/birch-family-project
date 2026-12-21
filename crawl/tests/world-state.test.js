@@ -320,3 +320,22 @@ test('Persistent AI GM memory includes recentHistory, party chat, searched POIs,
   assert.equal(estimateAiCostUsd('gemini-4-hydrogen', usage), 0.0105);
   assert.equal(estimateAiCostUsd('gemini-4-neon', usage), 0.021);
 });
+
+test('buildWorldCatalog loads pack.campaign.pregens (prioritizing Prepotente/Carl/Donut) and sceneImages', () => {
+  const cat = buildWorldCatalog({
+    title: 'Floor One',
+    cover: 'img/scenes/floor-one-cover.jpg',
+    scenes: [{ id: 'hallway', image: 'img/scenes/f1-hallway.jpg' }],
+    crawlers: [],
+    campaign: {
+      pregens: [
+        { id: 'brandon', name: 'Brandon', portrait: 'img/brandon.jpg' },
+        { id: 'prepotente', name: 'Prepotente', portrait: 'img/prepotente.jpg' },
+      ],
+    },
+  });
+  assert.equal(cat.pregens[0].id, 'prepotente');
+  assert.equal(cat.pregens[0].portrait, 'img/prepotente.jpg');
+  assert.equal(cat.sceneImages.hallway, 'img/scenes/f1-hallway.jpg');
+  assert.equal(cat.sceneImages.cover, 'img/scenes/floor-one-cover.jpg');
+});

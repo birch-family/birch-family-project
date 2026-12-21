@@ -140,6 +140,7 @@ function broadcastSnapshot() {
     world,
     packTitle: catalog.packTitle,
     packLogo: catalog.packLogo,
+    sceneImages: catalog.sceneImages || {},
     assetBase,
     pregens: catalog.pregens,
     hostVersion: REPO_VERSION,
@@ -506,6 +507,7 @@ async function boot() {
     transport = await startWorldHostTransport({
       firebaseApiKey: loaded.firebaseApiKey,
       playersKey: loaded.playersKey,
+      getCollapseAt: () => world.collapseAt,
       onAction(action) {
         dispatchHost(action);
       },

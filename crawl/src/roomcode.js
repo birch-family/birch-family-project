@@ -58,40 +58,50 @@ export async function roomCodeKeys(code) {
   };
 }
 
-/** Seal a night secret payload for storage in rooms/<codeRoom>/pub/view. */
-export async function sealRoomCodePayload(msgKey, { secret, expires }) {
-  return sealMessage(msgKey, { s: secret, expires });
+/** Seal a night or persistent-world secret payload for storage in rooms/<codeRoom>/pub/view. */
+export async function sealRoomCodePayload(msgKey, { secret, expires, mode = 'night' }) {
+  return sealMessage(msgKey, { s: secret, expires, mode: mode === 'world' ? 'world' : 'night' });
 }
 
-/** Human-friendly remaining time label (e.g. "54m left" or "1h 20m left"). */
+/** Human-friendly remaining time label (e.g. "54m left", "1h 20m left", or "5d 23h left"). */
 export function formatMinutesLeft(expires, now = Date.now()) {
   const mins = Math.max(0, Math.round((Number(expires) - now) / 60000));
   if (mins <= 0) return 'ending soon';
+  if (mins >= 1440) {
+    const days = Math.floor(mins / 1440);
+    const hrs = Math.floor((mins % 1440) / 60);
+    return `${days}d ${hrs}h left`;
+  }
   if (mins >= 60) return `${Math.floor(mins / 60)}h ${mins % 60}m left`;
   return `${mins}m left`;
 }
 
 /**
- * Check whether the GM currently has a Crawl Night game open with time loaded.
- * Reads ONLY { live: true, expires } — contains zero secrets, room codes, or campaign data.
+ * Check whether the GM currently has Crawl Night or Crawl World open.
+ * Reads ONLY { live: true, mode, expires, collapseAt? } — contains zero secrets, room codes, or campaign data.
  */
 export async function checkLiveBeacon(dbUrl, { fetchImpl = fetch, now = Date.now(), timeoutMs = 4500 } = {}) {
   const base = String(dbUrl || '').replace(/\/+$/, '');
-  if (!base) return { live: false, expires: 0 };
+  if (!base) return { live: false, expires: 0, mode: 'night', collapseAt: 0 };
   try {
     const res = await fetchImpl(`${base}/rooms/${LIVE_BEACON_ROOM}/pub/view.json`, {
       cache: 'no-store',
       signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined,
     });
-    if (!res.ok) return { live: false, expires: 0 };
+    if (!res.ok) return { live: false, expires: 0, mode: 'night', collapseAt: 0 };
     const data = await res.json().catch(() => null);
-    if (!data || typeof data.c !== 'string') return { live: false, expires: 0 };
+    if (!data || typeof data.c !== 'string') return { live: false, expires: 0, mode: 'night', collapseAt: 0 };
     const parsed = JSON.parse(data.c);
     if (parsed?.live && Number(parsed.expires) > now) {
-      return { live: true, expires: Number(parsed.expires) };
+      return {
+        live: true,
+        expires: Number(parsed.expires),
+        mode: parsed.mode === 'world' ? 'world' : 'night',
+        collapseAt: Number(parsed.collapseAt) || 0,
+      };
     }
   } catch { /* offline or no open game */ }
-  return { live: false, expires: 0 };
+  return { live: false, expires: 0, mode: 'night', collapseAt: 0 };
 }
 
 /**
@@ -124,16 +134,23 @@ export async function redeemRoomCode(code, dbUrl, { fetchImpl = fetch, now = Dat
     if (Number(opened.expires) && Number(opened.expires) <= now) {
       return { ok: false, error: `Game ${clean} has expired. Ask the GM to add time or start a new game.` };
     }
-    return { ok: true, code: clean, secret: opened.s, expires: Number(opened.expires) || 0 };
+    return {
+      ok: true,
+      code: clean,
+      secret: opened.s,
+      expires: Number(opened.expires) || 0,
+      mode: opened.mode === 'world' ? 'world' : 'night',
+    };
   } catch (e) {
     return { ok: false, error: e?.name === 'TimeoutError' ? 'Timed out reaching the game server. Try again.' : `Couldn’t join with code ${clean}.` };
   }
 }
 
-/** Build the destination URL for TV or Player given a verified night secret. */
+/** Build the destination URL for TV, Player, or Persistent World given a verified secret. */
 export function joinUrlForRole(role, secret, { basePath = 'crawl/' } = {}) {
   const prefix = String(basePath || '');
   const s = encodeURIComponent(String(secret || ''));
+  if (role === 'world') return `${prefix}world.html#w=${s}`;
   if (role === 'tv') return `${prefix}tv.html#s=${s}`;
   if (role === 'sheet') return `${prefix}play.html?view=sheet#s=${s}`;
   if (role === 'phone') return `${prefix}play.html?view=phone#s=${s}`;
