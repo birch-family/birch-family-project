@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.11.0"
+local VERSION = "1.11.1"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -1109,10 +1109,10 @@ local function recalcProfits(announce, fromFullScan)
                     end
                   end
                 end
-                -- Append required purchase count to each AH search term (e.g. "Mithril Casing 2").
-                for idx, mName in ipairs(ahNames) do
-                  ahNames[idx] = mName .. " " .. (ahQty[mName] or 1)
-                end
+                -- The count to buy for each search (Shopping.lua makes them exact-name searches for
+                -- that many, e.g. Mithril Casing x2).
+                local ahQ = {}
+                for idx, mName in ipairs(ahNames) do ahQ[idx] = ahQty[mName] or 1 end
                 local liq, demand = scoreLiquidity(hist, classID, stackCount)
                 ranked[#ranked + 1] = {
                   id = "profit-" .. tostring(rec.o),
@@ -1126,6 +1126,7 @@ local function recalcProfits(announce, fromFullScan)
                   score = math.floor(netProfit * liq + 0.5),
                   demand = demand,
                   ah = ahNames,
+                  ahq = ahQ,
                   mats = matLines,
                 }
               end

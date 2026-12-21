@@ -347,8 +347,12 @@ WarlockSixtyDB = {
 			["profits"] = {
 				[1] = {
 					["ah"] = {
-						[1] = "Thorium Bar 3",
-						[2] = "Dense Blasting Powder 3",
+						[1] = "Thorium Bar",
+						[2] = "Dense Blasting Powder",
+					},
+					["ahq"] = {
+						[1] = 3,
+						[2] = 3,
 					},
 					["cost"] = 36000,
 					["demand"] = "High demand (~29/day, 5d)",
@@ -366,8 +370,12 @@ WarlockSixtyDB = {
 				},
 				[2] = {
 					["ah"] = {
-						[1] = "Runecloth 20",
-						[2] = "Rugged Leather 2",
+						[1] = "Runecloth",
+						[2] = "Rugged Leather",
+					},
+					["ahq"] = {
+						[1] = 20,
+						[2] = 2,
 					},
 					["cost"] = 45000,
 					["demand"] = "High demand (~21/day, 5d)",
@@ -386,8 +394,12 @@ WarlockSixtyDB = {
 				},
 				[3] = {
 					["ah"] = {
-						[1] = "Arcanite Bar 1",
-						[2] = "Thorium Bar 3",
+						[1] = "Arcanite Bar",
+						[2] = "Thorium Bar",
+					},
+					["ahq"] = {
+						[1] = 1,
+						[2] = 3,
 					},
 					["cost"] = 130000,
 					["demand"] = "High demand (~14/day, 5d)",
@@ -485,7 +497,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.11.0",
+		["addon"] = "1.11.1",
 		["build"] = "1.60.1.71346",
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
@@ -499,7 +511,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.11.0",
+		["errsFor"] = "1.11.1",
 		["features"] = "checklist on, revive on (2 picks)",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",

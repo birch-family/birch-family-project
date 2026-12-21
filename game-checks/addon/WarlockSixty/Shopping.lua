@@ -22,8 +22,8 @@ end
 local function hasList(item) return type(item.ah) == "table" and #item.ah > 0 end
 local function listName(item) return item.ahn or ("JB: " .. tostring(item.t):gsub("%s*%(%d+%)$", "")) end
 
--- One search. With a count to buy (item.ahq, the profession lists), an exact-name search for that
--- many, through Auctionator's own converter; a plain name search where it hasn't one.
+-- One search. With a count to buy (item.ahq: the craft and profession lists), an exact-name search
+-- for that many, through Auctionator's own converter; a plain name search where it hasn't one.
 local function term(a, name, qty)
   if qty and qty > 0 and type(a.ConvertToSearchString) == "function" then
     local ok, s = pcall(a.ConvertToSearchString, CALLER, { searchString = name, isExact = true, quantity = qty })
@@ -159,8 +159,8 @@ local function isBasicSlot(slot)
   return true
 end
 
--- Collect deduplicated craft components, summing quantities if repeated, and format each
--- Auctionator search term with its required purchase count (e.g. "Mithril Casing 2").
+-- Collect deduplicated craft components, summing quantities if repeated: one search per component
+-- (ah) with its purchase count (ahq), made into exact-name searches for that many.
 local function newMatCollector()
   local order, qtys, lines = {}, {}, {}
   return {
@@ -177,11 +177,11 @@ local function newMatCollector()
     end,
     build = function(rName)
       if #order == 0 then return nil end
-      local terms = {}
+      local terms, counts = {}, {}
       for i, mName in ipairs(order) do
-        terms[i] = mName .. " " .. qtys[mName]
+        terms[i], counts[i] = mName, qtys[mName]
       end
-      return { t = rName, ah = terms, ahn = "JB: Craft " .. rName, lines = lines }
+      return { t = rName, ah = terms, ahq = counts, ahn = "JB: Craft " .. rName, lines = lines }
     end,
     count = function() return #order end,
   }
@@ -483,7 +483,21 @@ for _, e in ipairs({
   pcall(ev.RegisterEvent, ev, e)
 end
 
+-- A craft list's searches and their counts. Lists saved before counts were kept apart have the
+-- count on the end of the name ("Runecloth 20"): split it off, so they search exactly too.
+local function splitCounts(names, counts)
+  if not names then return nil, nil end
+  if type(counts) == "table" and #counts == #names then return names, counts end
+  local plain, qty = {}, {}
+  for i, n in ipairs(names) do
+    local name, q = n:match("^(.-) (%d+)$")
+    plain[i], qty[i] = name or n, tonumber(q) or 0
+  end
+  return plain, qty
+end
+
 ns.shopping = {
+  splitCounts = splitCounts,
   available = function() return api() ~= nil end,
   hasList = hasList,
   make = make,
