@@ -1,10 +1,14 @@
 -- Hunt: see what to kill without selecting it (part of JB Warlock Sixty).
 --
--- WoW's raid markers are the wrong tool for this on Forever: an addon can't place one, so each takes
--- a key press, the key freezes in combat, and there are only eight. What an addon may do freely is
--- draw its own art on a mob's nameplate, for any number of mobs, in combat too. So this file draws:
+-- WoW's raid markers are the wrong tool for this on Forever: an addon can't place one, and there are
+-- only eight. What an addon may do freely is draw its own art on a nameplate, for any number of mobs,
+-- in combat too. So this file draws:
 --   * over every mob an open quest wants (Hunter): an icon for why (sword: kill, bag: drops, paw: tame),
 --     how many are left, and a beam of light standing on it;
+--   * the same over an object on the ground an open quest wants (a herb like Serpentbloom, a crate):
+--     WoW gives an object a nameplate only while it's your "soft interact" target, so that's one at a
+--     time, close by and in front of you (see "quest items on the ground");
+--   * over a body or a chest with loot for you (Hunter): a pale loot bag, one at a time in the same way;
 --   * over every mob on your hunt list (any character): a big skull, a pulsing glow, a taller beam and a
 --     line from the middle of the screen to it, with an alarm, a banner and a flash the first time;
 --   * over rare mobs (Hunter, outdoors): their own colour and sound.
@@ -12,8 +16,7 @@
 -- "Nearby" is a small list on screen of what's around, for mobs behind you, and of who's still missing.
 --
 -- Mobs are spotted when their nameplate shows (Hunter.lua raises that range), or when you target, soft
--- target or mouse over them. What a quest wants comes from ns.hunter.map (Hunter.lua). The marker key
--- (Hunter.lua) puts WoW's own skull on a hunted mob, and looks for one past nameplate range.
+-- target or mouse over them. What a quest wants comes from ns.hunter.map (Hunter.lua).
 --
 -- Cheap: nothing runs until a wanted mob is near, then one check five times a second, which only
 -- touches what changed. Art is built once per nameplate frame and reused, as WoW reuses those frames.
@@ -24,11 +27,12 @@ local _, ns = ...
 ns = ns or {}
 
 local M = ns.hunter and ns.hunter.map
-if not M or not M.plain then return end -- half an update loaded: JB.lua tells you to restart WoW
+if not M or not M.there then return end -- half an update loaded: JB.lua tells you to restart WoW
 local N = {}
 ns.hunt = N
 
-local plain, guidOf, nameOf, is, markOf = M.plain, M.guidOf, M.nameOf, M.is, M.markOf
+local plain, guidOf, nameOf, is = M.plain, M.guidOf, M.nameOf, M.is
+local isObject, there = M.isObject, M.there
 local MAX_PINS = 8
 local AGAIN_AFTER = 300 -- seconds before the same mob can alarm again
 local TICK = 0.2
@@ -40,9 +44,10 @@ local LOOK = {
   kill = { "Interface\\Icons\\INV_Sword_04", { 1, 0.35, 0.2 }, 28, 70 },
   loot = { "Interface\\Icons\\INV_Misc_Bag_08", { 1, 0.82, 0.1 }, 28, 70 },
   tame = { "Interface\\Icons\\Ability_Hunter_BeastTaming", { 0.4, 1, 0.5 }, 28, 70 },
+  take = { "Interface\\Icons\\INV_Misc_Bag_10", { 0.75, 0.85, 1 }, 28, 70 }, -- a body or chest to loot
   other = { "Interface\\GossipFrame\\AvailableQuestIcon", { 1, 1, 0.5 }, 28, 70 },
 }
-local RANK = { pin = 1, rare = 2, tame = 3, kill = 4, loot = 5, other = 6 }
+local RANK = { pin = 1, rare = 2, tame = 3, kill = 4, loot = 5, other = 6, take = 7 }
 local GREEN = { 0.2, 1, 0.3 }
 local SIZES = { { "small", 0.75 }, { "medium", 1 }, { "large", 1.35 }, { "huge", 1.8 } }
 -- The alarm for the hunt list; a rare mob plays the ready check, a quest mob a map ping (Hunter.lua).
@@ -52,14 +57,16 @@ local RARE_SOUND = { "Ready check", "READY_CHECK", 8960 }
 local SHOT = { HUNTER = { "Auto Shot", "Raptor Strike" }, WARLOCK = { "Shadow Bolt" } }
 
 local plates = {}  -- nameplate unit -> true while it shows
-local near = {}    -- nameplate unit -> { unit, guid, name, kind, m, art, inRange, tapped, mark }
+local near = {}    -- nameplate unit -> { unit, guid, name, kind, m, art, inRange, tapped }
 local arts = {}    -- nameplate frame -> its art (never stored on Blizzard's frame)
 local alerted = {} -- guid -> when it last alarmed or was last near
-local stats = { drawn = 0, alarms = 0, last = "none yet" }
+local stats = { drawn = 0, alarms = 0, items = 0, last = "none yet" }
+local itemsWaiting -- "once" or "again": itemSettings came up in combat
+local itemNote
 local problem      -- the last thing WoW refused, for Diagnostics
 local ticker, list, win, banner, flash
-local step = 1     -- where in the hunt list the next search press starts
-local drawList, drawWin
+local drawList, drawWin, plateOfItem
+local ITEM = "softinteract" -- the object (or NPC, or corpse) WoW's Interact would act on
 
 local function opt()
   if type(WarlockSixtyDB) ~= "table" then return {} end
@@ -81,13 +88,17 @@ function N.iconsOn() return opt().huntIconOff ~= true end
 function N.beamsOn() return opt().huntBeamOff ~= true end
 function N.listOn() return opt().huntListOff ~= true end
 function N.raresOn() return opt().huntRareOff ~= true end
+function N.itemsOn() return opt().huntItemOff ~= true and N.iconsOn() end
+function N.lootOn() return opt().huntLootOff ~= true end
+--- How solid the quest and loot markers are: 0.1 to 1. Hunted and rare mobs are always fully solid.
+function N.opacity() return math.max(0.1, math.min(1, tonumber(opt().huntAlpha) or 1)) end
 
 local function note()
   local diag = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.diag
   if not diag or not (hunter() or N.hasPins()) then return end
   local t = type(WarlockSixtyDB.tipQuests) == "table" and WarlockSixtyDB.tipQuests or {}
-  diag.hunt = ("%d icons drawn, %d alarms (last: %s); hunting %d; mob tooltips list kills: %s, drops: %s%s"):format(
-    stats.drawn, stats.alarms, stats.last, #N.pins(), t.kill and "yes" or "not seen", t.loot and "yes" or "not seen",
+  diag.hunt = ("%d icons drawn, %d alarms (last: %s); hunting %d; quest items and loot: %d, interact settings %s; mob tooltips list kills: %s, drops: %s%s"):format(
+    stats.drawn, stats.alarms, stats.last, #N.pins(), stats.items, itemNote(), t.kill and "yes" or "not seen", t.loot and "yes" or "not seen",
     problem and ("; problem: " .. problem) or "")
 end
 
@@ -115,7 +126,7 @@ function N.isPinned(name) return type(name) == "string" and set()[name:lower()] 
 --- The name if this unit is a living one on the hunt list. A friendly one counts too (an NPC you're
 --- looking for); players and pets never do.
 function N.pinOn(unit)
-  if not next(set()) or not is(UnitExists, unit) or is(UnitIsPlayer, unit) or is(UnitIsDead, unit) then return nil end
+  if not next(set()) or not there(unit) or is(UnitIsPlayer, unit) or is(UnitIsDead, unit) then return nil end
   if is(UnitIsUnit, unit, "pet") or is(UnitPlayerControlled, unit) then return nil end
   local name = nameOf(unit)
   return name and N.isPinned(name) and name or nil
@@ -124,10 +135,8 @@ end
 local refreshAll
 local function changed()
   pinSet = nil
-  step = 1
   if M.widenPlates then pcall(M.widenPlates) end
   refreshAll()
-  if M.arm then pcall(M.arm) end
   if drawWin then drawWin() end
 end
 
@@ -181,42 +190,65 @@ local function inView()
   return here
 end
 
---- The macro a search press runs: target anything on the hunt list that isn't already near. WoW limits
---- a button's macro to 255 characters, so a long list is searched a few names per press.
-function N.searchMacro()
-  local here, missing = inView(), {}
-  for _, n in ipairs(N.pins()) do if not here[n:lower()] then missing[#missing + 1] = n end end
-  if #missing == 0 then return nil end
-  local lines, names, size = {}, {}, 0
-  for i = 0, #missing - 1 do
-    local n = missing[(step - 1 + i) % #missing + 1]
-    local line = "/targetexact [nocombat] " .. n
-    if size + #line + 1 > 250 then break end
-    lines[#lines + 1], names[#names + 1], size = line, n, size + #line + 1
-  end
-  return table.concat(lines, "\n"), table.concat(names, ", ")
-end
---- A search press ran: the next one starts with the names this one had no room for.
-function N.searched()
-  local _, names = N.searchMacro()
-  if names then step = step + select(2, names:gsub(", ", "")) + 1 end
-end
-
 -- ---------- what a unit is ----------
 local function outdoors()
   local inside = IsInInstance and is(IsInInstance)
   return not inside
 end
 
---- Why this unit matters: "pin", a quest kind or "rare", with the quest match; or nil.
+-- Loot for you. A body: the game knows. An object: WoW doesn't tell a chest from a mailbox, so it's one
+-- you've looted something from before (learned, all characters), or one named like a container.
+local CONTAINER = { "chest", "footlocker", "strongbox", "lockbox", "coffer", "cache", "crate", "barrel", "clam", "^box of", "^sack of" }
+local function body(unit) return not isObject(unit) and is(UnitExists, unit) and is(UnitIsDead, unit) and not is(UnitIsPlayer, unit) end
+local function pickable(unit) return isObject(unit) or body(unit) end
+local function hasLoot(unit)
+  if isObject(unit) then
+    local name = nameOf(unit)
+    if not name then return false end
+    local known = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.lootPlaces
+    if type(known) == "table" and known[name] then return true end
+    for _, w in ipairs(CONTAINER) do if name:lower():find(w) then return true end end
+    return false
+  end
+  if not body(unit) then return false end
+  local guid = guidOf(unit)
+  if CanLootUnit and guid then
+    local ok, has = pcall(CanLootUnit, guid)
+    has = ok and plain(has)
+    if type(has) == "boolean" and ok then return has end
+  end
+  -- the game doesn't say: WoW's Interact only picks bodies there's something to do with
+  return unit == ITEM or is(UnitIsUnit, unit, ITEM)
+end
+
+--- You opened loot: an object it came from is a place with loot from now on (not your fishing bobber).
+function N.learnPlace()
+  if not hunter() or type(WarlockSixtyDB) ~= "table" or is(IsFishingLoot) then return end
+  local ok, n = pcall(GetNumLootItems or function() end)
+  for slot = 1, (ok and tonumber(n)) or 0 do
+    local okS, guid = pcall(GetLootSourceInfo or function() end, slot)
+    guid = okS and plain(guid)
+    if type(guid) == "string" and guid:find("^GameObject%-") then
+      local name = M.seenName(guid) or (guidOf(ITEM) == guid and nameOf(ITEM))
+      if name then
+        if type(WarlockSixtyDB.lootPlaces) ~= "table" then WarlockSixtyDB.lootPlaces = {} end
+        WarlockSixtyDB.lootPlaces[name] = true
+      end
+    end
+  end
+end
+
+--- Why this unit matters: "pin", a quest kind, "rare" or "take" (loot), with the quest match; or nil.
 function N.classify(unit)
   if N.pinOn(unit) then return "pin", nil, nameOf(unit) end
-  if not hunter() or not is(UnitExists, unit) then return nil end
-  if N.iconsOn() then
+  if not hunter() or not there(unit) then return nil end
+  local object = isObject(unit)
+  if (object and N.itemsOn()) or (not object and N.iconsOn()) then
     local m, name = M.wanted(unit)
     if m then return m.kind, m, name end
   end
-  if N.raresOn() and outdoors() and UnitClassification then
+  if N.lootOn() and hasLoot(unit) then return "take", nil, nameOf(unit) end
+  if not object and N.raresOn() and outdoors() and UnitClassification then
     local ok, c = pcall(UnitClassification, unit)
     c = ok and plain(c)
     if (c == "rare" or c == "rareelite") and not is(UnitIsDead, unit) and not is(UnitIsPlayer, unit) and not M.notAMob(unit) then
@@ -227,6 +259,7 @@ end
 
 --- True in your shooting range, false out of it, nil when this character has no spell to tell.
 local function inShot(unit)
+  if isObject(unit) then return nil end
   local _, class = UnitClass("player")
   local known
   for _, spell in ipairs(SHOT[class] or {}) do
@@ -310,9 +343,8 @@ local function style(t)
   local ui = (UIParent.GetEffectiveScale and tonumber(UIParent:GetEffectiveScale())) or 1
   f:SetScale(ui * SIZES[opt().huntSize or 2][2])
   f:ClearAllPoints()
-  -- above a raid marker when the mob wears one (Hunter.lua puts that over the nameplate)
-  f:SetPoint("BOTTOM", f.plate, "TOP", 0, t.mark and 34 or 6)
-  f:SetAlpha(t.tapped and 0.35 or 1)
+  f:SetPoint("BOTTOM", f.plate, "TOP", 0, 6)
+  f:SetAlpha((hunted and 1 or N.opacity()) * (t.tapped and 0.35 or 1))
 
   f.icon:SetSize(size, size)
   f.icon:SetTexture(look[1])
@@ -355,15 +387,28 @@ local function plateFor(unit)
   return plate
 end
 
+-- WoW puts a small icon of its own on the nameplate of what you'd interact with; the marker takes its place.
+local function gameIcon(f, on)
+  pcall(function()
+    local uf = f.plate.UnitFrame
+    local g = uf and uf.SoftTargetFrame
+    if g and not (g.IsForbidden and g:IsForbidden() == true) then g:SetAlpha(on and 1 or 0) end
+  end)
+end
+local function hideArt(t)
+  local f = t.art
+  if not f then return end
+  if f.pulse then f.pulse:Stop() end
+  if t.object then gameIcon(f, true) end
+  f:Hide()
+end
+
 local function drop(unit)
   local t = near[unit]
   if not t then return end
   near[unit] = nil
   if t.guid and alerted[t.guid] then alerted[t.guid] = now() end
-  if t.art then
-    if t.art.pulse then t.art.pulse:Stop() end
-    t.art:Hide()
-  end
+  hideArt(t)
   if drawList then drawList() end
 end
 
@@ -441,10 +486,23 @@ local function keepHidden(t)
   return false
 end
 
+-- The nameplate unit of the object or body you'd interact with, if it has one.
+function plateOfItem()
+  local g = guidOf(ITEM)
+  for u in pairs(plates) do
+    if pickable(u) and (is(UnitIsUnit, u, ITEM) or (g and guidOf(u) == g)) then return u end
+  end
+end
+
 --- Looks at a nameplate's unit: draws, updates or removes its art.
 function N.look(unit)
+  if unit == ITEM then
+    -- the object or body you'd interact with: its own nameplate's entry is used when WoW has announced one
+    local u = pickable(ITEM) and plateOfItem()
+    if u then drop(ITEM); unit = u elseif not pickable(ITEM) then drop(ITEM); return end
+  end
   local t = near[unit]
-  if t and t.name and is(UnitExists, unit) and not is(UnitIsDead, unit) and not nameOf(unit) then
+  if t and t.name and not t.object and is(UnitExists, unit) and not is(UnitIsDead, unit) and not nameOf(unit) then
     if keepHidden(t) then pcall(style, t); drawList() else drop(unit) end
     return
   end
@@ -457,15 +515,18 @@ function N.look(unit)
     near[unit] = t
   end
   t.kind, t.m, t.name = kind, m, name
-  t.inRange, t.tapped, t.mark = inShot(unit), is(UnitIsTapDenied, unit), markOf(unit)
+  t.inRange, t.tapped, t.object = inShot(unit), is(UnitIsTapDenied, unit), pickable(unit)
   local plate = plateFor(unit)
+  if t.object and t.art and t.art.plate ~= plate then hideArt(t); t.art = nil end
+  if t.object and not plate then problem = "no nameplate for " .. tostring(name or "a quest item") .. (body(unit) and " (a body)" or "") end
   if plate then
     if not arts[plate] then
       local ok, f = pcall(buildArt, plate)
       if ok then arts[plate] = f; f.plate = plate else problem = "couldn't draw on a nameplate (" .. tostring(f):sub(1, 80) .. ")" end
     end
-    if t.art ~= arts[plate] then t.art = arts[plate]; stats.drawn = stats.drawn + (t.art and 1 or 0) end
+    if t.art ~= arts[plate] then t.art = arts[plate]; stats.drawn = stats.drawn + (t.art and 1 or 0); if t.object and t.art then stats.items = stats.items + 1 end end
     local ok, err = pcall(style, t)
+    if ok and t.object then gameIcon(t.art, false) end
     if not ok then problem = "couldn't draw on a nameplate (" .. tostring(err):sub(1, 80) .. ")" end
   end
   alarm(kind, guid, name, t.inRange)
@@ -479,14 +540,21 @@ function refreshAll()
   for u in pairs(plates) do all[u] = true end
   for _, u in ipairs(M.plateTokens()) do all[u] = true end
   for u in pairs(all) do N.look(u) end
+  N.look(ITEM)
   drawList()
   note()
 end
 N.refresh = refreshAll
 
+--- Sets the quest markers' opacity (0.1 to 1); the ones showing change at once.
+function N.setOpacity(v)
+  opt().huntAlpha = math.floor(math.max(0.1, math.min(1, tonumber(v) or 1)) * 20 + 0.5) / 20
+  for _, t in pairs(near) do pcall(style, t) end
+end
+
 local queued = false
 local function refreshSoon()
-  if queued or not (next(plates) or next(near)) then return end
+  if queued or not (next(plates) or next(near) or pickable(ITEM)) then return end
   queued = true
   later(0.2, function() queued = false; refreshAll() end)
 end
@@ -499,25 +567,77 @@ function N.glance(unit)
 end
 
 local function tick()
-  local dirty
+  local dirty, died
   for unit, t in pairs(near) do
-    if not is(UnitExists, unit) or is(UnitIsDead, unit) then drop(unit)
-    else
-      local r, tap, mark = inShot(unit), is(UnitIsTapDenied, unit), markOf(unit)
-      if r ~= t.inRange or tap ~= t.tapped or mark ~= t.mark then
+    if not there(unit) then drop(unit)
+    elseif t.kind == "take" then if not hasLoot(unit) then drop(unit) end -- looted
+    elseif is(UnitIsDead, unit) then drop(unit); died = true
+    elseif unit ~= ITEM then
+      local r, tap = inShot(unit), is(UnitIsTapDenied, unit)
+      if r ~= t.inRange or tap ~= t.tapped then
         -- a hunted mob walking into shooting range gets a second, shorter cue
         if r and not t.inRange and t.kind == "pin" and not tap then
           play(RARE_SOUND)
           showBanner(tostring(t.name):upper(), "In shooting range", GREEN)
         end
-        t.inRange, t.tapped, t.mark = r, tap, mark
+        t.inRange, t.tapped = r, tap
         pcall(style, t)
         dirty = true
       end
     end
   end
+  -- the interact target moves from object to object, and its nameplate can come or go after it
+  local t = near[ITEM]
+  if died or t and (guidOf(ITEM) ~= t.guid or (t.art and t.art.plate) ~= plateFor(ITEM)) then N.look(ITEM) end
+  if died then later(0.5, function() N.look(ITEM) end) end -- its loot can take a moment
   if dirty then drawList() end
   if not next(near) then ticker:Hide() end
+end
+
+-- ---------- quest items on the ground ----------
+-- WoW shows an addon an object only while it's the soft interact target, with a nameplate to draw on
+-- only if SoftTargetNameplateInteract says so. These are WoW's own settings, kept per character: on the
+-- Hunter they're raised once (never lowered), and put back when both options are unticked. If you change
+-- them yourself afterwards, they stay as you set them. They can't be changed in combat.
+local ITEM_CVARS = {
+  { "SoftTargetInteract", 3 },          -- 0 off, 1 gamepad, 2 mouse and keyboard, 3 always
+  { "SoftTargetNameplateInteract", 1 }, -- a nameplate on it, objects included
+  { "SoftTargetIconGameObject", 1 },    -- WoW's own icon on objects (the marker covers it)
+  { "SoftTargetInteractArc", 1 },       -- 0 straight ahead only, 1 anywhere in front, 2 all around
+  { "SoftTargetInteractRange", 30 },    -- yards; WoW also limits each object to its own range
+}
+
+--- Raises (or, with the option off, restores) the settings. again: even if it was done before.
+function N.itemSettings(again)
+  local c = ns.live and ns.live()
+  if type(c) ~= "table" or not hunter() then return end
+  if InCombatLockdown and InCombatLockdown() then itemsWaiting = again and "again" or itemsWaiting or "once"; return end
+  itemsWaiting = nil
+  local was = type(c.itemCvars) == "table" and c.itemCvars or nil
+  if opt().huntItemOff ~= true or N.lootOn() then
+    if was and not again then return end
+    was = was or {}
+    for _, v in ipairs(ITEM_CVARS) do
+      local cur = M.getCvar(v[1])
+      if cur and cur < v[2] then
+        M.setCvar(v[1], v[2])
+        was[v[1]] = { was[v[1]] and was[v[1]][1] or cur, M.getCvar(v[1]) } -- before, and what WoW took
+      end
+    end
+    c.itemCvars = was
+  elseif was then
+    for _, v in ipairs(ITEM_CVARS) do
+      -- only what still stands as it was raised: your own later change is kept
+      local w = was[v[1]]
+      if w and M.getCvar(v[1]) == w[2] then M.setCvar(v[1], w[1]) end
+    end
+    c.itemCvars = nil
+  end
+end
+function itemNote()
+  local out = {}
+  for _, v in ipairs(ITEM_CVARS) do out[#out + 1] = tostring(M.getCvar(v[1]) or "none") end
+  return table.concat(out, "/")
 end
 
 -- ---------- the Nearby list ----------
@@ -551,7 +671,7 @@ local function buildList()
   head:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText("Nearby")
-    GameTooltip:AddLine("Mobs around you that count, also the ones behind you. Click a name to hunt it (alarm, skull, line), or to stop. Click here for the hunt list; drag to move.", 1, 1, 1, true)
+    GameTooltip:AddLine("Mobs around you that count, also the ones behind you, and the quest item or loot in front of you. Click a name to hunt it (alarm, skull, line), or to stop. Click here for the hunt list; drag to move.", 1, 1, 1, true)
     GameTooltip:Show()
   end)
   head:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -581,7 +701,7 @@ function N.rows()
     local key = t.kind .. ":" .. (t.name or "?")
     local e = by[key]
     if not e then
-      e = { name = t.name, kind = t.kind, n = 0, left = left(t.m), maybe = t.m and t.m.maybe, tapped = true }
+      e = { name = t.name, kind = t.kind, n = 0, object = t.object, left = left(t.m), maybe = t.m and t.m.maybe, tapped = true }
       by[key] = e
       out[#out + 1] = e
     end
@@ -611,10 +731,10 @@ function drawList()
   for i = 1, math.min(#rows, ROWS) do
     local e = rows[i]
     local c = e.missing and "888888" or (e.tapped and "777777") or (e.inRange and "33ff4d") or "ffffff"
-    lines[i] = ("|cff%s%s%s|r%s%s"):format(c, e.name or "Quest mob", (e.n or 0) > 1 and (" x" .. e.n) or "",
+    lines[i] = ("|cff%s%s%s|r%s%s"):format(c, e.name or (e.kind == "take" and "Loot" or e.object and "Quest item" or "Quest mob"), (e.n or 0) > 1 and (" x" .. e.n) or "",
       e.left and (" |cffffd100%d left|r"):format(e.left) or "",
       (e.missing and " |cff888888· not seen|r") or (e.tapped and " |cff777777· tapped|r") or (e.inRange and " |cff33ff4d· in range|r")
-        or (e.maybe and " |cffaaaaaa· maybe|r") or "")
+        or (e.kind == "take" and " |cffbfd9ff· loot|r") or (e.maybe and " |cffaaaaaa· maybe|r") or "")
   end
   local sig = table.concat(lines, "\n")
   if sig == drawn then return end
@@ -658,7 +778,7 @@ function N.suggest()
         local mobs = {}
         for mob in pairs(drops[o.lower]) do mobs[#mobs + 1] = mob end
         table.sort(mobs)
-        for _, mob in ipairs(mobs) do add(mob, "drops " .. o.name, 3) end
+        for _, mob in ipairs(mobs) do if mob:lower() ~= o.lower then add(mob, "drops " .. o.name, 3) end end
       end
     end
   end
@@ -669,7 +789,7 @@ end
 
 local function buildWindow()
   win = CreateFrame("Frame", "JBHunt", UIParent)
-  win:SetSize(400, 500)
+  win:SetSize(400, 526)
   win:SetPoint("CENTER")
   win:SetFrameStrata("FULLSCREEN_DIALOG")
   win:SetClampedToScreen(true)
@@ -754,6 +874,7 @@ local function buildWindow()
     l:SetText(text)
     cb:SetScript("OnClick", function(self)
       opt()[key] = (not self:GetChecked()) and true or nil
+      if key == "huntItemOff" or key == "huntLootOff" then N.itemSettings(true) end
       refreshAll()
     end)
     cb:SetScript("OnEnter", function(self)
@@ -771,18 +892,20 @@ local function buildWindow()
     check(204, -346, "Light beams and lines", "huntBeamOff", "A beam standing on each of them, and a line from the middle of the screen to a hunted or rare mob."),
     check(10, -372, "Nearby list on screen", "huntListOff", "What's around you, also behind you, and which hunted mobs haven't been seen."),
     check(204, -372, "Alarm for rare mobs", "huntRareOff", "Hunter, outdoors: a sound, a banner and a blue beam when a rare mob comes near."),
+    check(10, -398, "Quest items on the ground", "huntItemOff", "Hunter: the same icon over a herb, crate or other object your quests need. WoW only shows an addon the one its Interact feature would pick, so it's one at a time, close by and in front of you. Turns on WoW's Interact targeting for this character; unticking this and Loot bags puts your settings back."),
+    check(204, -398, "Loot bags on bodies, chests", "huntLootOff", "Hunter: a pale loot bag over a body or chest with loot for you, one at a time, close by and in front of you (the same WoW limit). Other objects count once you've looted one."),
   }
   win.size = button("", 180, function()
     opt().huntSize = (opt().huntSize or 2) % #SIZES + 1
     refreshAll(); drawWin()
   end)
-  win.size:SetPoint("TOPLEFT", 12, -406)
+  win.size:SetPoint("TOPLEFT", 12, -432)
   win.sound = button("", 180, function()
     opt().huntSound = (opt().huntSound or 1) % #ALARMS + 1
     play(N.alarmSound()); drawWin()
   end)
-  win.sound:SetPoint("TOPLEFT", 206, -406)
-  win.foot = label("GameFontDisableSmall", 12, -438, nil, 376)
+  win.sound:SetPoint("TOPLEFT", 206, -432)
+  win.foot = label("GameFontDisableSmall", 12, -464, nil, 376)
   win:Hide()
 end
 
@@ -804,10 +927,7 @@ function drawWin()
   for _, cb in ipairs(win.checks) do cb:SetChecked(opt()[cb.key] ~= true) end
   win.size:SetText("Icon size: " .. SIZES[opt().huntSize or 2][1])
   win.sound:SetText("Alarm: " .. N.alarmSound()[1])
-  local key = M.key()
-  win.foot:SetText((M.platesOff() and "|cffff6060Enemy nameplates are off, so nothing can be spotted: press V.|r " or "")
-    .. (key and ("Your marker key (" .. key .. ") also looks for these past nameplate range, out of combat: press it as you walk, and it targets one as soon as WoW allows.")
-      or "Set a marker key (Hunter checklist, or Key Bindings > JB Warlock Sixty) and each press also looks for these past nameplate range."))
+  win.foot:SetText(M.platesOff() and "|cffff6060Enemy nameplates are off, so nothing can be spotted: press V.|r" or "")
 end
 
 function N.toggleWindow()
@@ -846,23 +966,40 @@ end)
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT",
-  "PLAYER_SOFT_ENEMY_CHANGED", "QUEST_LOG_UPDATE", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT" }) do
+  "PLAYER_SOFT_ENEMY_CHANGED", "PLAYER_SOFT_INTERACT_CHANGED", "LOOT_OPENED", "QUEST_LOG_UPDATE", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT" }) do
   pcall(ev.RegisterEvent, ev, e)
 end
 local UNIT = { PLAYER_TARGET_CHANGED = "target", UPDATE_MOUSEOVER_UNIT = "mouseover", PLAYER_SOFT_ENEMY_CHANGED = "softenemy" }
 ev:SetScript("OnEvent", function(_, e, unit)
   local ok, err = pcall(function()
     if e == "NAME_PLATE_UNIT_REMOVED" then
-      if unit then plates[unit] = nil; drop(unit) end
+      if unit then
+        local object = near[unit] and near[unit].object
+        plates[unit] = nil
+        drop(unit)
+        if object then later(0.1, function() N.look(ITEM) end) end -- once WoW has let go of the nameplate
+      end
       return
     end
     if e == "NAME_PLATE_UNIT_ADDED" and unit then plates[unit] = true end
     if not (hunter() or N.hasPins()) then return end
-    if e == "NAME_PLATE_UNIT_ADDED" then if unit then N.look(unit) end
+    if e == "NAME_PLATE_UNIT_ADDED" then
+      if unit then
+        N.look(unit)
+        if near[ITEM] then N.look(ITEM) end -- it may be this one: don't show it twice
+      end
+    elseif e == "PLAYER_SOFT_INTERACT_CHANGED" then
+      if isObject(ITEM) then M.remember(ITEM) end -- so what you loot from it can be learned
+      N.look(ITEM)
+      if body(ITEM) and not near[ITEM] then later(0.4, function() N.look(ITEM) end) end -- its loot can take a moment
+    elseif e == "LOOT_OPENED" then N.learnPlace()
     elseif UNIT[e] then N.glance(UNIT[e])
     elseif e == "PLAYER_LOGOUT" then note()
-    elseif e == "PLAYER_ENTERING_WORLD" then later(1.5, refreshAll)
-    else refreshSoon() end
+    elseif e == "PLAYER_ENTERING_WORLD" then later(1.5, function() N.itemSettings(); refreshAll() end)
+    else
+      if e == "PLAYER_REGEN_ENABLED" and itemsWaiting then N.itemSettings(itemsWaiting == "again") end
+      refreshSoon()
+    end
   end)
   if not ok and ns.noteError then ns.noteError("Hunt " .. tostring(e), err) end
 end)

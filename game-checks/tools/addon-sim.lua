@@ -45,6 +45,15 @@ function W:SetText(t) self.text = t end
 function W:GetText() return self.text end
 function W:SetTextColor(r, g, b) self.textColor = { r, g, b } end
 function W:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
+function W:SetAlpha(a) self.alpha = a end
+function W:SetMinMaxValues(lo, hi) self.lo, self.hi = lo, hi end
+function W:GetValue() return self.value end
+function W:SetValue(v)
+  v = math.max(self.lo or v, math.min(self.hi or v, v))
+  local was = self.value
+  self.value = v
+  if v ~= was and self.scripts.OnValueChanged then self.scripts.OnValueChanged(self, v) end
+end
 function W:SetCooldown(start, dur) self.cdStart, self.cdDur = start, dur end
 function W:Clear() self.cdStart, self.cdDur = 0, 0 end
 function W:SetTexture(t) self.texture = t end
@@ -2331,120 +2340,46 @@ do
     check(#GameTooltip.lines == 1, "only the minimap's tooltip is added to")
     check(WarlockSixtyDB.diag.minimap and WarlockSixtyDB.diag.minimap:find("^1 names %(Kolkar Drudge%): 0 quest lines"),
       "the last minimap tooltip read goes to the diagnostics")
-    -- nearby quest mobs: a sound once per mob, and the marker key readied for it, with on/off in the header
+    -- nearby quest mobs: a sound once per mob, with on/off in the header
     local plates = { nameplate1 = { "Ornery Plainstrider", "G-1" }, nameplate2 = { "Kolkar Drudge", "G-2" } }
-    local played, marks = {}, {}
+    local played = {}
     local un2, ue2, ps = UnitName, UnitExists, PlaySound
     UnitName = function(u) if plates[u] then return plates[u][1] end return un2(u) end
     UnitExists = function(u) return plates[u] ~= nil or ue2(u) end
     UnitGUID = function(u) return plates[u] and plates[u][2] end
     UnitIsPlayer = function() return false end
     PlaySound = function(id) played[#played + 1] = id end
-    SetRaidTarget = function() error("an addon may not call SetRaidTarget on Forever") end
-    check(hui.qSound and hui.qMark and hui.qSound:GetChecked() and hui.qMark:GetChecked(),
-      "the Hunter checklist header has Quest mob sound and Mark quest mobs, both on")
-    -- the marker key: WoW only lets a key you press place a marker, so a secure button does it
-    local MARK = "CLICK JBQuestMark:LeftButton"
-    local mb = _G.JBQuestMark
-    check(mb and table.concat(mb.clicks or {}, ",") == "LeftButtonDown", "the marker key's secure button exists and acts on one half of a press")
-    -- what WoW does on a press: the secure button places the marker its attributes say (each way can
-    -- be switched off here, as if the game didn't honour it), or refuses it
-    local refuse, ignores, icons, late = false, {}, {}, nil
-    GetRaidTargetIndex = function(u) return plates[u] and icons[plates[u][2]] end
-    local function press()
-      mb.scripts.PreClick(mb, "LeftButton")
-      local t, unit, k = mb.attrs.type, nil, nil
-      if t == "raidtarget" and mb.attrs.action == "set" then unit, k = mb.attrs.unit, mb.attrs.marker
-      elseif t == "macro" then unit, k = mb.attrs.macrotext:match("^/tm %[@(%w+)%] (%d)$") end
-      if unit and not ignores[t] then
-        if refuse then fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "UNKNOWN()")
-        elseif plates[unit] then
-          if late then late[#late + 1] = { plates[unit][2], tonumber(k) } else icons[plates[unit][2]] = tonumber(k) end
-          marks[#marks + 1] = unit .. "=" .. k
-        end
-      end
-      mb.scripts.PostClick(mb, "LeftButton")
-    end
-    -- what the key is readied for, whichever way it places markers: "nameplate1=1", or nil
-    local function readied()
-      local a = mb.attrs
-      if a.type == "raidtarget" then return a.unit .. "=" .. a.marker end
-      if a.type == "macro" then local u, k = a.macrotext:match("^/tm %[@(%w+)%] (%d)$"); return u and (u .. "=" .. k) end
-    end
-    local binds, savedB = { F12 = "TOGGLEWORLDSTATESCORES" }, 0
-    local gbk = GetBindingKey
-    GetBindingKey = function(action)
-      local out = {}
-      for k, a in pairs(binds) do if a == action then out[#out + 1] = k end end
-      table.sort(out)
-      return unpack(out)
-    end
-    GetBindingAction = function(k) return binds[k] or "" end
-    SetBinding = function(k, a) binds[k] = a end
-    SaveBindings = function() savedB = savedB + 1 end
-    local mk = hui.markKey
-    check(mk and mk:GetText() == "Set marker key", "the Hunter checklist header has a Set marker key button")
-    mk:Click()
-    check(mk.capturing and mk:GetText():find("Press a key", 1, true), "clicking it waits for the next key")
-    mk.scripts.OnKeyDown(mk, "LSHIFT")
-    check(mk.capturing, "a modifier on its own isn't taken as the key")
-    mk.scripts.OnKeyDown(mk, "F12")
-    check(binds.F12 == MARK and savedB == 1 and mk:GetText() == "Marker key: F12" and not mk.capturing,
-      "the next key pressed is bound to the marker button and saved, and the button shows it")
-    mk:Click(); mk.scripts.OnKeyDown(mk, "ESCAPE")
-    check(binds.F12 == MARK and mk:GetText() == "Marker key: F12", "Esc cancels and keeps the key")
-    mk:Click(); mk.scripts.OnKeyDown(mk, "F11")
-    check(binds.F11 == MARK and binds.F12 == nil and mk:GetText() == "Marker key: F11", "binding another key moves it (the old key is freed)")
+    WarlockSixtyDB.markBlockedBuild, WarlockSixtyDB.opt.qMarkOff, WarlockSixtyDB.diag.markKey = "1", true, "key F12"
+    fire("PLAYER_ENTERING_WORLD"); settle()
+    check(_G.JBQuestMark == nil and WarlockSixtyDB.markBlockedBuild == nil and WarlockSixtyDB.opt.qMarkOff == nil and WarlockSixtyDB.diag.markKey == nil,
+      "the raid marker key is gone, with what it had saved")
+    check(hui.qSound and hui.qSound:GetChecked() and hui.opacity and hui.opacity:GetValue() == 100 and hui.opacity.label.text == "Marker opacity 100%",
+      "the Hunter checklist header has Quest mob sound, on, and a Marker opacity slider, full")
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
     fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
-    check(#played == 1 and played[1] == 3175 and mb.attrs.type == "raidtarget" and readied() == "nameplate1=1",
-      "a quest mob coming near plays one sound and readies a star for it; a mob no quest wants gets nothing, and nothing repeats")
-    press()
-    check(marks[1] == "nameplate1=1" and mb.attrs.type == nil, "pressing the key places the star, and then there's nothing left to mark")
-    press()
-    check(#marks == 1, "pressing it with nothing readied does nothing")
-    check(WarlockSixtyDB.diag.markKey:find("via raidtarget: 2 presses, 1 placed, 0 placed nothing, 1 with nothing readied", 1, true)
-      and WarlockSixtyDB.diag.markKey:find("last press: nothing readied: no (looked at 2 mobs near you: none a quest wants unmarked; 0 noticed earlier not found)", 1, true),
-      "Diagnostics counts the presses, what they placed, and why a press had nothing readied")
+    check(#played == 1 and played[1] == 3175, "a quest mob coming near plays one sound; a mob no quest wants gets none, and nothing repeats")
     T = T + 1
     plates.nameplate3 = { "Adult Plainstrider", "G-3" }
     fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
-    -- if the game ignores one way of placing markers, the key notices and switches to the other
-    ignores.raidtarget = true
-    press()
-    settle()
-    check(#marks == 1 and mb.attrs.type == "macro" and readied() == "nameplate3=3"
-      and WarlockSixtyDB.diag.markKey:find("no marker appeared on Adult Plainstrider (raidtarget); next press tries macro", 1, true),
-      "a press that places nothing is noticed a moment later, and the key switches to /tm for the same mob")
-    press()
-    check(#played == 1 and marks[2] == "nameplate3=3",
-      "while the star's mob is alive and in view, the next quest mob gets the purple diamond; sounds are at most one every 3 seconds")
+    check(#played == 1, "sounds are at most one every 3 seconds")
     T = T + 5
     state.combat = true
     plates.mouseover = { "Ornery Plainstrider", "G-4" }
     fire("UPDATE_MOUSEOVER_UNIT")
-    check(#played == 1 and mb.attrs.type == nil, "in combat: no sound, and the key can't be readied (WoW freezes it)")
+    check(#played == 1, "in combat: no sound")
     state.combat = false
-    fire("PLAYER_REGEN_ENABLED")
-    press()
-    check(marks[3] == "mouseover=2", "after combat the key is readied for it (circle: star and diamond are taken)")
     hui.qSound:SetChecked(false); hui.qSound:Click()
-    hui.qMark:SetChecked(false); hui.qMark:Click()
     plates.nameplate1[2] = "G-5"
     T = T + 5
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
-    check(#played == 1 and mb.attrs.type == nil and WarlockSixtyDB.opt.qSoundOff and WarlockSixtyDB.opt.qMarkOff,
-      "with both switched off in the header, a new quest mob gets neither")
+    check(#played == 1 and WarlockSixtyDB.opt.qSoundOff, "switched off in the header, a new quest mob is silent")
     hui.qSound:SetChecked(true); hui.qSound:Click()
-    hui.qMark:SetChecked(true); hui.qMark:Click()
     plates.nameplate1[2] = "G-6"
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
-    press()
-    check(#played == 2 and marks[4] == "nameplate1=1" and not WarlockSixtyDB.opt.qSoundOff,
-      "switched back on, they work again; the star's first mob is gone, so the star goes on this one")
-    check(WarlockSixtyDB.diag.nearby == "6 mobs came near, 4 quest mobs, 2 sounds, 4 marks; last: marker 1 on Ornery Plainstrider",
-      "what they did goes to the diagnostics, with how many mobs came near and how many a quest wanted")
+    check(#played == 2 and not WarlockSixtyDB.opt.qSoundOff, "switched back on, it sounds again")
+    check(WarlockSixtyDB.diag.nearby == "6 mobs came near, 4 quest mobs, 2 sounds; last: sound for Ornery Plainstrider",
+      "what it did goes to the diagnostics, with how many mobs came near and how many a quest wanted")
     -- counts first ("0/6 Kolkar Stormer slain", with no objective type) is still a kill objective,
     -- and a mob whose name only suggests the quest item (Barrens Kodo, Kodo Horn) counts too
     table.insert(quests[3].objs, { text = "0/6 Kolkar Stormer slain", finished = false })
@@ -2455,17 +2390,12 @@ do
     fire("NAME_PLATE_UNIT_ADDED", "nameplate4")
     T = T + 5
     fire("NAME_PLATE_UNIT_ADDED", "nameplate5")
-    press(); press()
-    check(#played == 4 and marks[5] == "nameplate5=4" and marks[6] == "nameplate4=5",
-      "a kill objective written counts-first and a probable drop both get the sound; the key marks the newest first, then the one before")
+    check(#played == 4, "a kill objective written counts-first and a probable drop both get the sound")
     -- gamepad soft targeting notices a mob too
     plates.softenemy = { "Kolkar Stormer", "G-10" }
     T = T + 5
     fire("PLAYER_SOFT_ENEMY_CHANGED")
-    check(#played == 5 and readied() == "softenemy=6", "a soft-targeted quest mob (Steam Deck gamepad) gets them too")
-    plates.softenemy = { "Kolkar Drudge", "G-2" }
-    fire("PLAYER_SOFT_ENEMY_CHANGED")
-    check(mb.attrs.type == nil, "when the soft target moves to another mob, the key no longer points at it")
+    check(#played == 5, "a soft-targeted quest mob (Steam Deck gamepad) gets it too")
     plates.softenemy = nil
     -- looting a corpse that isn't your target: the game's loot source names it (a mob seen near you)
     GetNumLootItems = function() return 1 end
@@ -2480,7 +2410,6 @@ do
     local text, lines = hns.hunter.map.status()
     local all = table.concat(lines, "\n")
     check(text == "Watching 5 objectives · 9 mobs near, 7 wanted"
-      and all:find("Marker key: |cffffd100F11|r. Nothing to mark right now.", 1, true)
       and all:find("Kill Kolkar Stormer 0/6", 1, true) and all:find("Collect Kodo Horn 0/5: from Barrens Kodo", 1, true)
       and all:find("\nTame an Adult Plainstrider\n", 1, true) and all:find("Collect Plainstrider Beak 2/8: from Ornery Plainstrider", 1, true),
       "the header status counts the objectives and mobs, and its tooltip lists each with where it drops")
@@ -2495,127 +2424,22 @@ do
       "an empty quest log says so in red instead of looking fine")
     quests = saved
     fire("QUEST_LOG_UPDATE")
-    -- a nameplate going away takes the key off it; combat disarms it and the end of combat re-arms it
-    plates.nameplate6 = { "Kolkar Stormer", "G-12" }
-    fire("NAME_PLATE_UNIT_ADDED", "nameplate6")
-    check(readied() == "nameplate6=6", "a new quest mob readies the key (square: star to moon are taken)")
-    plates.nameplate6 = nil
-    fire("NAME_PLATE_UNIT_REMOVED", "nameplate6")
-    check(mb.attrs.type == nil, "its nameplate going away (out of range) unreadies it")
-    plates.nameplate7 = { "Kolkar Stormer", "G-13" }
-    fire("NAME_PLATE_UNIT_ADDED", "nameplate7")
-    fire("PLAYER_REGEN_DISABLED")
-    check(mb.attrs.type == nil, "entering combat unreadies the key, so a frozen key can't mark the wrong mob")
-    fire("PLAYER_REGEN_ENABLED")
-    press()
-    check(marks[7] == "nameplate7=6", "leaving combat readies it again")
-    -- each press looks again right then: your target comes first, and a quest mob whose nameplate
-    -- showed without the key hearing of it (or that it lost track of) is still found
-    plates.nameplate12 = { "Kolkar Stormer", "G-14" }
-    plates.target = { "Ornery Plainstrider", "G-15" }
-    press()
-    check(marks[8] == "target=7", "a press marks your target first when a quest wants it")
-    press()
-    check(marks[9] == "nameplate12=8", "the next press finds a quest mob's nameplate it was never told about (skull, the last free one)")
-    -- the star's mob dies: the star is free again and goes on the next quest mob first
-    local deadG = plates.nameplate1[2]
-    local uid = UnitIsDead
-    UnitIsDead = function(u) return plates[u] ~= nil and plates[u][2] == deadG or (uid and uid(u)) or false end
-    plates.nameplate13 = { "Kolkar Stormer", "G-16" }
-    press()
-    check(marks[10] == "nameplate13=1", "when the star's mob dies, the next quest mob gets the star again")
-    UnitIsDead = uid
-    plates.target, plates.nameplate12, plates.nameplate13 = nil, nil, nil
-    -- the game shows the marker a moment after the press, and meanwhile a mouseover re-readies the
-    -- key: the press still counts once the marker shows
-    local placedBefore = tonumber(WarlockSixtyDB.diag.markKey:match("(%d+) placed"))
-    local missedBefore = WarlockSixtyDB.diag.markKey:match("(%d+) placed nothing")
-    plates.nameplate14 = { "Kolkar Stormer", "G-17" }
-    fire("NAME_PLATE_UNIT_ADDED", "nameplate14")
-    late = {}
-    press()
-    fire("UPDATE_MOUSEOVER_UNIT")
-    for _, l in ipairs(late) do icons[l[1]] = l[2] end
-    late = nil
-    settle()
-    check(tonumber(WarlockSixtyDB.diag.markKey:match("(%d+) placed")) == placedBefore + 1
-      and WarlockSixtyDB.diag.markKey:match("(%d+) placed nothing") == missedBefore,
-      "a marker that shows a moment late still counts as placed, not as a miss")
-    -- the marker sits above Blizzard's nameplate, bigger, so it reads as over the mob's head
-    local rtf = widget()
-    rtf.SetPoint = function(self, p, _, rp, x, y) self.pt = ("%s>%s:%s,%s"):format(p, rp, x, y) end
-    rtf.SetScale = function(self, sc) self.sc = sc end
-    C_NamePlate = { GetNamePlates = function() return {} end, GetNamePlateForUnit = function(u)
-      if u == "nameplate15" then return { UnitFrame = { RaidTargetFrame = rtf, name = widget() } } end
-      if u == "nameplate16" then return {} end
-    end }
-    plates.nameplate15 = { "Kolkar Drudge", "G-18" }
-    fire("NAME_PLATE_UNIT_ADDED", "nameplate15"); settle()
-    check(rtf.pt == "BOTTOM>TOP:0,2" and rtf.sc == 1.5 and WarlockSixtyDB.diag.raidIcon == "1 nameplates lifted (marker above the nameplate)",
-      "on Blizzard's nameplates the raid marker is moved above the nameplate and made half as big again")
-    plates.nameplate16 = { "Kolkar Drudge", "G-19" }
-    fire("NAME_PLATE_UNIT_ADDED", "nameplate16"); settle()
-    check(WarlockSixtyDB.diag.raidIcon:find("last problem: no Blizzard nameplate frame", 1, true),
-      "a nameplate addon's plates are left alone, and Diagnostics says so")
-    fire("NAME_PLATE_UNIT_REMOVED", "nameplate15"); fire("NAME_PLATE_UNIT_REMOVED", "nameplate16")
-    C_NamePlate, plates.nameplate14, plates.nameplate15, plates.nameplate16 = nil, nil, nil, nil
-    ;(function() -- your pet keeps its creature's name, so it looks like a quest mob by name: it's never marked,
-    -- and a star already on it is free for the next quest mob (a marker sits on one unit only)
-    local uiu, upc, uca = UnitIsUnit, UnitPlayerControlled, UnitCanAttack
+    -- your pet keeps its creature's name, so by name it looks like a quest mob; a friendly NPC may share one
+    ;(function()
+    local uiu, upc, uca, n = UnitIsUnit, UnitPlayerControlled, UnitCanAttack, #played
     UnitIsUnit = function(a, b) return a == b or (b == "pet" and a == "nameplate17") end
     UnitPlayerControlled = function(u) return u == "pet" or u == "nameplate17" end
     UnitCanAttack = function(_, u) return u ~= "nameplate19" end
     plates.nameplate17 = { "Kolkar Stormer", "G-PET" }
-    plates.nameplate19 = { "Kolkar Stormer", "G-21" } -- a friendly one, as if a quest NPC shared the name
-    local keptIcons = {}
-    for g, k in pairs(icons) do keptIcons[g], icons[g] = k, nil end
-    icons["G-PET"] = 1
+    plates.nameplate19 = { "Kolkar Stormer", "G-21" }
+    T = T + 5
     fire("NAME_PLATE_UNIT_ADDED", "nameplate17"); fire("NAME_PLATE_UNIT_ADDED", "nameplate19"); settle()
-    local nMarks = #marks
-    press(); settle()
-    check(#marks == nMarks, "your pet (or a friendly unit) with a quest mob's name is never marked")
-    plates.nameplate18 = { "Kolkar Stormer", "G-20" }
-    fire("NAME_PLATE_UNIT_ADDED", "nameplate18"); settle()
-    press(); settle()
-    check(marks[#marks] == "nameplate18=1", "the star on your pet moves to the next quest mob")
-    for _, u in ipairs({ "nameplate17", "nameplate18", "nameplate19" }) do fire("NAME_PLATE_UNIT_REMOVED", u); plates[u] = nil end
+    check(#played == n, "your pet (or a friendly unit) with a quest mob's name is never taken for one")
+    for _, u in ipairs({ "nameplate17", "nameplate19" }) do fire("NAME_PLATE_UNIT_REMOVED", u); plates[u] = nil end
     UnitIsUnit, UnitPlayerControlled, UnitCanAttack = uiu, upc, uca
-    for g in pairs(icons) do icons[g] = nil end
-    for g, k in pairs(keptIcons) do icons[g] = k end
     end)()
-    check(WarlockSixtyDB.diag.markKey:find("mobs noticed by: mouseover 2, plate ", 1, true)
-      and WarlockSixtyDB.diag.markKey:find("softenemy 2", 1, true),
-      "Diagnostics says how mobs were noticed (nameplates, soft target, target, mouseover)")
-    check(hns.hunter.map.status():find("set a marker key", 1, true) == nil, "with a key bound, the header doesn't ask for one")
-    -- if WoW refused even the key's marker (it names it "UNKNOWN()"), marking stops for the game build
-    local before = WarlockSixtyDB.diag.nearby:match("(%d+) marks")
-    local playedN = #played
-    plates.nameplate1[2] = "G-7"
-    T = T + 5
-    fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
-    refuse = true
-    press()
-    refuse = false
-    check(#played == playedN + 1 and WarlockSixtyDB.diag.nearby:find("marking blocked by WoW", 1, true)
-      and WarlockSixtyDB.diag.nearby:match("(%d+) marks") == before,
-      "a refused marker is recognised and not counted; the sound still played")
-    plates.nameplate1[2] = "G-11"
-    T = T + 5
-    fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
-    check(mb.attrs.type == nil and #played == playedN + 2, "after a refusal the key isn't readied again; sounds carry on")
-    check(WarlockSixtyDB.markBlockedBuild and hns.hunter.map.status():find("no markers", 1, true),
-      "the refusal is kept for this game build, and the header status says no markers")
-    local errs = WarlockSixtyDB.diag.errs or {}
-    local logged, others = nil, {}
-    for k in pairs(errs) do
-      if k:find("SetRaidTarget() (Hunter quest mob marker", 1, true) then logged = k elseif k:find("UNKNOWN", 1, true) then others[#others + 1] = k end
-    end
-    check(logged and #others == 0, "Diagnostics names the refused marker instead of UNKNOWN()")
-    errs[logged] = nil
-    WarlockSixtyDB.markBlockedBuild = nil
-    GetBindingKey, GetBindingAction, SetBinding, SaveBindings = gbk, nil, nil, nil
     UnitName, UnitExists, PlaySound = un2, ue2, ps
-    UnitGUID, UnitIsPlayer, SetRaidTarget, GetRaidTargetIndex = nil, nil, nil, nil
+    UnitGUID, UnitIsPlayer = nil, nil
     GameTooltip.SetOwner, GameTooltip.GetOwner, GameTooltip.NumLines = setOwner, nil, nil
     C_QuestLog.GetNumQuestLogEntries, C_QuestLog.GetInfo, C_QuestLog.GetQuestObjectives = nil, nil, nil
     for i = 1, 8 do _G["GameTooltipTextLeft" .. i] = nil end
@@ -2624,14 +2448,14 @@ do
   ;(function() -- the hunt: the addon's own art over quest mobs, and named mobs you pick
     local keep = {}
     for _, k in ipairs({ "UnitName", "UnitExists", "UnitGUID", "UnitIsPlayer", "UnitIsDead", "UnitCanAttack", "UnitIsUnit", "UnitPlayerControlled",
-      "UnitClassification", "UnitIsTapDenied", "IsSpellInRange", "GetRaidTargetIndex", "SetRaidTarget", "PlaySound", "C_NamePlate", "C_TooltipInfo",
-      "issecretvalue", "GetBindingKey", "IsInInstance", "GetCVar", "SetCVar" }) do keep[k] = _G[k] end
+      "UnitClassification", "UnitIsTapDenied", "IsSpellInRange", "UnitIsGameObject", "PlaySound", "C_NamePlate", "C_TooltipInfo",
+      "issecretvalue", "IsInInstance", "GetCVar", "SetCVar" }) do keep[k] = _G[k] end
     local keepLog = {}
     for _, k in ipairs({ "GetNumQuestLogEntries", "GetInfo", "GetQuestObjectives", "UnitIsRelatedToActiveQuest" }) do keepLog[k] = C_QuestLog[k] end
 
     local SECRET = "\1hidden" -- what Forever hands an addon when it hides a value: it still says it's a string
     issecretvalue = function(v) return v == SECRET end
-    local u, frames_, hidden, played, dead, tapped, range, icon = {}, {}, false, {}, {}, {}, {}, {}
+    local u, frames_, hidden, played, dead, tapped, range = {}, {}, false, {}, {}, {}, {}
     local tips, related = {}, {}
     UnitExists = function(x) return u[x] ~= nil or x == "player" end
     UnitName = function(x) if not u[x] then return keep.UnitName(x) end return hidden and SECRET or u[x][1] end
@@ -2644,11 +2468,8 @@ do
     UnitClassification = function(x) return u[x] and u[x].class or "normal" end
     UnitIsTapDenied = function(x) return u[x] and tapped[u[x][2]] or false end
     IsSpellInRange = function(spell, x) if spell == "Auto Shot" or spell == "Shadow Bolt" then return range[u[x][2]] and 1 or 0 end end
-    GetRaidTargetIndex = function(x) return u[x] and icon[u[x][2]] end
-    SetRaidTarget = function() error("an addon may not call SetRaidTarget on Forever") end
     PlaySound = function(id) played[#played + 1] = id end
     IsInInstance = function() return false end
-    GetBindingKey = function(a) if a == "CLICK JBQuestMark:LeftButton" then return "F11" end end
     C_NamePlate = { GetNamePlates = function() return {} end, GetNamePlateForUnit = function(x) return frames_[x] end }
     C_TooltipInfo = { GetUnit = function(x)
       local lines = { { leftText = u[x][1] } }
@@ -2757,7 +2578,7 @@ do
       "clicking one puts it on this character's hunt list, and the Nearby list says it hasn't been seen")
     w.box:SetText("  Mazz[ra];nache ")
     w.add:Click()
-    check(hh.isPinned("Mazzranache"), "a typed name is cleaned of anything that means something in a macro")
+    check(hh.isPinned("Mazzranache"), "a typed name is cleaned of brackets, slashes and the like")
     local n = #played
     show("nameplate1", "Barak Kodobane", "H-40")
     local p = near.nameplate1
@@ -2773,31 +2594,16 @@ do
       "walking into shooting range gives a second, different cue, and the line goes")
     settle()
 
-    -- the marker key: skull for a hunted mob first, then look for the missing one
-    local mb = _G.JBQuestMark
-    show("nameplate2", "Kolkar Stormer", "H-41")
-    WarlockSixtyDB.markBlockedBuild = nil
-    mb.scripts.PreClick(mb)
-    -- (the earlier refusal blocks markers for this session, so the key only searches)
-    check(mb.attrs.type == "macro" and mb.attrs.macrotext == "/targetexact [nocombat] Mazzranache",
-      "a press with nothing to mark looks for the hunted mob that isn't near, out of combat only")
-    mb.scripts.PostClick(mb)
-    check(WarlockSixtyDB.diag.markKey:find("hunt list searches: 1", 1, true), "Diagnostics counts the searches")
-    check(hns.hunter.map.candidates()[1].unit == "nameplate1" and hns.hunter.map.nextMarker(true) == 8,
-      "the hunted mob comes before a quest mob for the marker key, and its marker is the skull")
+    -- targeted beyond nameplate range
     u.target = { "Mazzranache", "H-42" }
     n = #played
     fire("PLAYER_TARGET_CHANGED")
-    check(played[n + 1] == 12889 and not rowText():find("not seen", 1, true) and hh.searchMacro() == nil,
-      "a hunted mob found past nameplate range alarms as it's targeted, and the search stops")
+    check(played[n + 1] == 12889 and not rowText():find("not seen", 1, true),
+      "a hunted mob past nameplate range alarms as it's targeted")
     u.target = nil
     settle()
     for i = 1, 6 do hh.add("A Rather Long Mob Name Number " .. i) end
-    local first, names1 = hh.searchMacro()
-    hh.searched()
-    local second = hh.searchMacro()
-    check(#first <= 255 and #second <= 255 and first ~= second and #hh.pins() == 8 and hh.add("One Too Many") == nil,
-      "a long hunt list is searched a few names per press (WoW's 255-character limit); it holds eight")
+    check(#hh.pins() == 8 and hh.add("One Too Many") == nil, "the hunt list holds eight")
     hide("nameplate1"); hide("nameplate2")
 
     -- a pet or a player with the name isn't it; a friendly NPC is
@@ -2836,6 +2642,220 @@ do
     hh.slash("clear")
     WarlockSixtyDB.opt.huntSize, WarlockSixtyDB.opt.huntSound = nil, nil
 
+    -- the opacity slider in the checklist header
+    show("nameplate1", "Kolkar Stormer", "H-90"); show("nameplate2", "Sister Rathtalon", "H-91", { class = "rare" })
+    local slider = hns.checklist.ui().opacity
+    slider:SetValue(42)
+    check(near.nameplate1.art.alpha == 0.4 and near.nameplate2.art.alpha == 1 and WarlockSixtyDB.opt.huntAlpha == 0.4
+      and slider.label.text == "Marker opacity 40%" and slider.icon.alpha == 0.4,
+      "sliding Marker opacity changes the quest markers showing right away (in 5% steps), not a rare mob's")
+    tapped["H-90"] = true; ticks()
+    check(math.abs(near.nameplate1.art.alpha - 0.14) < 1e-9, "a tapped mob is fainter still")
+    slider.scripts.OnMouseWheel(slider, -20)
+    check(hh.opacity() == 0.1, "it stops at 10%, so the markers can't get lost")
+    slider:SetValue(100)
+    hide("nameplate1"); hide("nameplate2"); settle()
+
+    -- quest items on the ground: the object WoW's Interact would pick gets the same marker
+    ;(function()
+    local cv = { SoftTargetInteract = 1, SoftTargetNameplateInteract = 0, SoftTargetInteractArc = 0, SoftTargetInteractRange = 10, SoftTargetIconGameObject = 0 }
+    local tried = 0
+    GetCVar = function(k) if cv[k] then return tostring(cv[k]) end return keep.GetCVar(k) end
+    SetCVar = function(k, v)
+      if cv[k] then
+        tried = tried + 1
+        if state.combat then error("blocked in combat") end
+        cv[k] = math.min(tonumber(v), k == "SoftTargetInteractRange" and 20 or 99)
+      elseif keep.SetCVar then keep.SetCVar(k, v) end
+    end
+    hunt.itemCvars = nil
+    state.combat = true
+    fire("PLAYER_ENTERING_WORLD"); settle()
+    check(tried == 0, "WoW's interact settings aren't touched in combat")
+    state.combat = false
+    fire("PLAYER_REGEN_ENABLED"); settle()
+    check(cv.SoftTargetInteract == 3 and cv.SoftTargetNameplateInteract == 1 and cv.SoftTargetInteractArc == 1 and cv.SoftTargetInteractRange == 20,
+      "after combat they're raised on the Hunter, so WoW gives an object a nameplate")
+    cv.SoftTargetInteractArc = 0
+    fire("PLAYER_ENTERING_WORLD"); settle()
+    check(cv.SoftTargetInteractArc == 0, "only once: a setting you change yourself afterwards stays")
+
+    UnitIsGameObject = function(x) return u[x] ~= nil and u[x].object == true end
+    UnitExists = function(x) return (u[x] ~= nil and not u[x].object) or x == "player" end -- in case WoW says no for objects
+    UnitIsUnit = function(a, b) return a == b or (u[a] ~= nil and u[b] ~= nil and u[a][2] == u[b][2]) end
+    objs[#objs + 1] = { text = "Serpentbloom: 3/10", type = "item" }
+    fire("QUEST_LOG_UPDATE"); settle()
+    local function face(name, guid, plateUnit)
+      u.softinteract = name and { name, guid, object = true, friendly = true } or nil
+      if plateUnit then u[plateUnit] = { name, guid, object = true, friendly = true }; frames_[plateUnit] = frames_[plateUnit] or widget() end
+      fire("PLAYER_SOFT_INTERACT_CHANGED")
+      if plateUnit then fire("NAME_PLATE_UNIT_ADDED", plateUnit) end
+    end
+    local function count() local n = 0; for _ in pairs(near) do n = n + 1 end return n end
+    local sounds = #played
+    state.combat = true
+    face("Serpentbloom", "GameObject-0-1", "nameplate5")
+    local b = near.nameplate5
+    check(b and b.kind == "loot" and b.art.shown and b.art.count.text == "7" and b.art.icon.texture:find("Bag_08", 1, true) and b.art.beam[1].shown
+      and count() == 1 and rowText() == "Serpentbloom 7 left" and #played == sounds,
+      "a Serpentbloom in front of you gets the bag, the count left and the beam, once, in combat too")
+    state.combat = false
+    local art = b.art
+    u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); hide("nameplate5"); settle()
+    check(count() == 0 and not art.shown and rowText() == "", "turning away takes it off")
+
+    -- a client that never announces an object's nameplate, only answers for softinteract
+    frames_.softinteract = widget()
+    face("Serpentbloom", "GameObject-0-2")
+    check(near.softinteract and near.softinteract.art.shown and near.softinteract.art.plate == frames_.softinteract, "it's drawn on the interact target's nameplate when WoW announces none")
+    local first = near.softinteract.art
+    frames_.softinteract = widget()
+    u.softinteract[2] = "GameObject-0-3"
+    ticks()
+    check(near.softinteract.art ~= first and not first.shown and near.softinteract.art.shown, "moving on to the next plant moves the marker, leaving none behind")
+    objs[#objs] = { text = "Serpentbloom: 4/10", type = "item" }
+    fire("QUEST_LOG_UPDATE"); settle()
+    check(near.softinteract.art.count.text == "6", "picking one counts down")
+    frames_.softinteract = nil
+    ticks()
+    check(near.softinteract and near.softinteract.art == nil and rowText() == "Serpentbloom 6 left" and WarlockSixtyDB.diag.hunt ~= nil,
+      "with no nameplate at all it's still in the Nearby list")
+    hh.refresh()
+    check(WarlockSixtyDB.diag.hunt:find("quest items and loot: 3, interact settings 3/1/1/0/20", 1, true)
+      and WarlockSixtyDB.diag.hunt:find("no nameplate for Serpentbloom", 1, true), "Diagnostics says so, with the items drawn and WoW's settings")
+
+    face("Mailbox", "GameObject-0-4")
+    check(count() == 0, "an object no quest wants gets nothing")
+    u.softinteract = { "Serpentbloom", "Creature-0-9", friendly = true }; fire("PLAYER_SOFT_INTERACT_CHANGED")
+    check(count() == 0, "a friendly NPC or a corpse you could interact with isn't an object")
+
+    -- a quest taken while already facing its plant (and no nameplates about)
+    for x in pairs(u) do if x:find("^nameplate") then hide(x) end end
+    face("Peacebloom", "GameObject-0-10")
+    objs[#objs + 1] = { text = "Peacebloom: 0/2", type = "item" }
+    fire("QUEST_LOG_UPDATE"); settle()
+    check(near.softinteract and near.softinteract.name == "Peacebloom", "a quest accepted while facing its plant marks it at once")
+    table.remove(objs)
+
+    -- what comes out of an object is learned, whatever it's called
+    objs[#objs + 1] = { text = "Stolen Silver: 0/1", type = "item" }
+    fire("QUEST_LOG_UPDATE"); settle()
+    face("Raptor Nest Pile", "GameObject-0-5")
+    check(count() == 0, "an object whose name says nothing isn't known yet")
+    GetNumLootItems = function() return 1 end
+    GetLootSlotInfo = function() return "Interface\\Icons\\INV_Misc_Coin_01", "Stolen Silver", 1 end
+    GetLootSourceInfo = function() return "GameObject-0-5", 1 end
+    fire("LOOT_OPENED")
+    GetNumLootItems, GetLootSlotInfo, GetLootSourceInfo = nil, nil, nil
+    face("Raptor Nest Pile", "GameObject-0-6")
+    check(near.softinteract and near.softinteract.kind == "loot" and WarlockSixtyDB.questDrops["stolen silver"]["Raptor Nest Pile"], "...until you loot the quest item from one")
+    WarlockSixtyDB.questDrops["stolen silver"] = nil
+
+    -- in a dungeon WoW may hide its name: the game's own yes still marks it
+    for i = #objs, 1, -1 do if objs[i].type == "item" and not objs[i].text:find("Serpentbloom") then table.remove(objs, i) end end
+    fire("QUEST_LOG_UPDATE"); settle()
+    hidden = true
+    C_QuestLog.UnitIsRelatedToActiveQuest = function(x) return x == "softinteract" end
+    face("Serpentbloom", "GameObject-0-7")
+    check(near.softinteract and near.softinteract.kind == "loot" and near.softinteract.m.maybe and rowText():find("Quest item 6 left", 1, true),
+      "with its name hidden, an object the game says a quest wants is taken for the only item you're collecting (marked maybe)")
+    hidden = false
+    C_QuestLog.UnitIsRelatedToActiveQuest = function() return false end
+
+    -- the option in the hunt list window, which puts WoW's settings back
+    face("Serpentbloom", "GameObject-0-8")
+    if not hh.ui().win.shown then hh.toggleWindow() end
+    local cb = hh.ui().win.checks[5]
+    check(cb.key == "huntItemOff" and cb:GetChecked() and near.softinteract, "the hunt list window has Quest items on the ground, on")
+    local lb = hh.ui().win.checks[6]
+    cb:SetChecked(false); cb:Click()
+    check(near.softinteract == nil and cv.SoftTargetInteract == 3, "unticking it stops the markers; loot bags still need WoW's settings")
+    lb:SetChecked(false); lb:Click()
+    check(cv.SoftTargetIconGameObject == 0 and cv.SoftTargetInteract == 1 and cv.SoftTargetNameplateInteract == 0 and cv.SoftTargetInteractArc == 0
+      and cv.SoftTargetInteractRange == 10 and hunt.itemCvars == nil, "unticking loot bags too puts WoW's settings back as they were")
+    cb:SetChecked(true); cb:Click()
+    check(near.softinteract and cv.SoftTargetInteract == 3 and cv.SoftTargetInteractArc == 1, "ticking it raises them again")
+    lb:SetChecked(true); lb:Click()
+
+    -- loot: a bag over a body or a chest
+    local loot, reads = { ["Creature-0-20"] = true }, 0
+    CanLootUnit = function(g) reads = reads + 1; return loot[g] == true, true end
+    local soft = widget()
+    local function bodyAt(name, guid, plateUnit)
+      dead[guid] = true
+      u.softinteract = { name, guid }
+      frames_[plateUnit] = frames_[plateUnit] or widget()
+      frames_[plateUnit].UnitFrame = { SoftTargetFrame = soft }
+      fire("PLAYER_SOFT_INTERACT_CHANGED")
+      u[plateUnit] = { name, guid }
+      fire("NAME_PLATE_UNIT_ADDED", plateUnit); settle()
+    end
+    sounds = #played
+    bodyAt("Kolkar Drudge", "Creature-0-20", "nameplate6")
+    b = near.nameplate6
+    check(count() == 1 and b.kind == "take" and b.art.shown and b.art.icon.texture:find("Bag_10", 1, true) and b.art.count.text == "" and b.art.beam[1].shown
+      and rowText() == "Kolkar Drudge · loot" and #played == sounds and soft.alpha == 0,
+      "a body with loot for you gets a loot bag and a beam, in place of WoW's own little icon")
+    WarlockSixtyDB.opt.huntAlpha = 0.5; hh.refresh()
+    check(b.art.alpha == 0.5, "Marker opacity applies to it")
+    WarlockSixtyDB.opt.huntAlpha = nil
+    loot["Creature-0-20"] = nil
+    ticks()
+    check(count() == 0 and not b.art.shown and soft.alpha == 1, "once it's looted the bag goes, and WoW's icon is put back")
+    hide("nameplate6")
+    bodyAt("Kolkar Drudge", "Creature-0-21", "nameplate6")
+    check(count() == 0, "a body with nothing for you gets none")
+    loot["Creature-0-21"] = true
+    fire("PLAYER_SOFT_INTERACT_CHANGED")
+    check(count() == 1, "...until it has")
+    u.softinteract = nil; hide("nameplate6"); settle()
+    -- a quest mob dying in front of you turns from a sword into a bag
+    show("nameplate7", "Kolkar Stormer", "Creature-0-22")
+    check(near.nameplate7.kind == "kill", "a living quest mob has its sword")
+    dead["Creature-0-22"] = true
+    u.softinteract = u.nameplate7
+    ticks()
+    loot["Creature-0-22"] = true -- a moment after it dies
+    settle()
+    check(near.nameplate7 and near.nameplate7.kind == "take" and count() == 1, "killed, it gets the loot bag instead")
+    u.softinteract = nil; hide("nameplate7"); fire("PLAYER_SOFT_INTERACT_CHANGED"); settle()
+    CanLootUnit = nil
+    -- places
+    WarlockSixtyDB.lootPlaces = nil
+    face("Battered Chest", "GameObject-0-30")
+    check(near.softinteract.kind == "take", "a chest gets a loot bag")
+    face("Peacebloom", "GameObject-0-31")
+    check(count() == 0, "a herb no quest wants gets none at first")
+    GetNumLootItems, GetLootSourceInfo = function() return 1 end, function() return "GameObject-0-31", 1 end
+    IsFishingLoot = function() return true end
+    fire("LOOT_OPENED")
+    check(WarlockSixtyDB.lootPlaces == nil, "fishing teaches it nothing")
+    IsFishingLoot = nil
+    fire("LOOT_OPENED")
+    GetNumLootItems, GetLootSourceInfo = nil, nil
+    face("Peacebloom", "GameObject-0-32")
+    check(near.softinteract and near.softinteract.kind == "take" and WarlockSixtyDB.lootPlaces.Peacebloom, "once you've gathered one, it does")
+    face("Serpentbloom", "GameObject-0-33")
+    check(near.softinteract.kind == "loot", "a quest item keeps its quest bag and count")
+    objs[#objs + 1] = { text = "Odd Thing: 0/2", type = "item" }
+    fire("QUEST_LOG_UPDATE"); settle()
+    C_QuestLog.UnitIsRelatedToActiveQuest = function(x) return x == "softinteract" end
+    face("Strange Lump", "GameObject-0-34")
+    check(near.softinteract.kind == "loot", "an object the game says a quest wants shows a bag, not an exclamation mark, even when it isn't clear which item")
+    C_QuestLog.UnitIsRelatedToActiveQuest = function() return false end
+    table.remove(objs); fire("QUEST_LOG_UPDATE"); settle()
+    face("Battered Chest", "GameObject-0-35")
+    WarlockSixtyDB.opt.huntLootOff = true; hh.refresh()
+    check(count() == 0, "with loot bags off, none")
+    WarlockSixtyDB.opt.huntLootOff, WarlockSixtyDB.lootPlaces = nil, nil
+    hh.toggleWindow()
+    u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); settle()
+    hunt.itemCvars = nil
+    GetCVar, SetCVar = keep.GetCVar, keep.SetCVar
+    UnitExists = function(x) return u[x] ~= nil or x == "player" end
+    UnitIsUnit = function(a, b) return a == b end
+    end)()
+
     -- the Warlock has a hunt list of its own (no quest icons there)
     ns.hunt.add("Mazzranache")
     show("nameplate1", "Mazzranache", "H-80")
@@ -2856,8 +2876,8 @@ do
     for k in pairs(keepLog) do C_QuestLog[k] = nil end
     for _, k in ipairs({ "GetNumQuestLogEntries", "GetInfo", "GetQuestObjectives", "UnitIsRelatedToActiveQuest" }) do C_QuestLog[k] = keepLog[k] end
     for _, k in ipairs({ "UnitName", "UnitExists", "UnitGUID", "UnitIsPlayer", "UnitIsDead", "UnitCanAttack", "UnitIsUnit", "UnitPlayerControlled",
-      "UnitClassification", "UnitIsTapDenied", "IsSpellInRange", "GetRaidTargetIndex", "SetRaidTarget", "PlaySound", "C_NamePlate", "C_TooltipInfo",
-      "issecretvalue", "GetBindingKey", "IsInInstance", "GetCVar", "SetCVar" }) do _G[k] = keep[k] end
+      "UnitClassification", "UnitIsTapDenied", "IsSpellInRange", "UnitIsGameObject", "PlaySound", "C_NamePlate", "C_TooltipInfo",
+      "issecretvalue", "IsInInstance", "GetCVar", "SetCVar" }) do _G[k] = keep[k] end
     WarlockSixtyDB.tipQuests, hunt.hunt = nil, nil
   end)()
 

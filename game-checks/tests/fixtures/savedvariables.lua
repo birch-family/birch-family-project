@@ -93,9 +93,9 @@ WarlockSixtyDB = {
 				},
 			},
 			["mooncloth"] = {
-				["checkedAt"] = 1797300471,
+				["checkedAt"] = 1797301502,
 				["known"] = true,
-				["readyAt"] = 1797309471,
+				["readyAt"] = 1797310502,
 			},
 			["profs"] = {
 				[1] = {
@@ -132,18 +132,18 @@ WarlockSixtyDB = {
 				["barrow"] = {
 					["locked"] = true,
 					["progress"] = 2,
-					["resetAt"] = 1797700471,
+					["resetAt"] = 1797701502,
 					["total"] = 5,
 				},
 				["onyraid"] = {
 					["locked"] = true,
 					["progress"] = 1,
-					["resetAt"] = 1797700471,
+					["resetAt"] = 1797701502,
 					["total"] = 1,
 				},
 			},
 			["rankPts"] = {
-				["at"] = 1797300471,
+				["at"] = 1797301502,
 				["m"] = 5000,
 				["q"] = 12000,
 				["w"] = 3000,
@@ -497,7 +497,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.17.0",
+		["addon"] = "1.18.0",
 		["build"] = "1.60.1.71346",
 		["camp"] = "Loom [1229741] covers spirit: Spirit increased by 32.; Camp Chair [1229741] extra: Critical strike chance increased by 1%.; Sharpening Wheel [0] extra: Strength increased by 34.; First Aid Kit [0] covers fort: Stamina increased by 56.",
 		["errs"] = {
@@ -512,7 +512,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.17.0",
+		["errsFor"] = "1.18.0",
 		["features"] = "checklist on, revive on (2 picks)",
 		["food"] = "no caster Well Fed food in bags",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
