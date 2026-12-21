@@ -548,3 +548,66 @@
   color: #fff;
   flex: 0 0 auto;
 }
+
+/* Host AI GM inline reply box & resolution tracker */
+.world-ai-pending-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.world-ai-reply-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+}
+
+.world-ai-history {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.world-ai-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.world-ai-res-card {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.86rem;
+}
+
+.world-ai-res-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.8rem;
+}
+
+.world-ai-res-quote {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.world-ai-res-reply {
+  line-height: 1.4;
+}

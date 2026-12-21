@@ -672,6 +672,14 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
     return applyWorldAiRuling(world, act, { catalog, now });
   }
 
+  if (type === 'world/ai-dismiss') {
+    const qid = String(act.queueId || '').trim();
+    const item = (world.aiQueue || []).find((q) => q.id === qid);
+    if (!item) return { ok: false, world, error: 'Prompt not found.' };
+    item.status = 'dismissed';
+    return { ok: true, world, note: 'Dismissed queued prompt.' };
+  }
+
   const me = pid ? world.crawlers[pid] : null;
   if (!me) return { ok: false, world, error: 'Crawler not registered in this world.' };
   const wasOnline = isCrawlerOnline(me, now);
@@ -1171,9 +1179,13 @@ function applyWorldAiRuling(world, act, { catalog, now }) {
   if (!me) return { ok: false, world, error: 'Target crawler not found.' };
 
   const ruling = act.ruling && typeof act.ruling === 'object' ? act.ruling : {};
-  const title = String(ruling.title || 'Dungeon AI').trim().slice(0, 80);
+  const meta = act.meta && typeof act.meta === 'object' ? act.meta : {};
+  const source = meta.source === 'gm' ? 'gm' : 'gemini';
+  const model = String(meta.model || '').slice(0, 60);
+  const title = String(ruling.title || (source === 'gm' ? 'Game Master' : 'Dungeon AI')).trim().slice(0, 80);
   const narration = String(ruling.narration || '').trim().slice(0, 600);
   const warnings = [];
+  const effectsSummary = [];
 
   if (qItem) qItem.status = 'done';
 
@@ -1200,13 +1212,31 @@ function applyWorldAiRuling(world, act, { catalog, now }) {
         onFail: String(r.onFail || '').slice(0, 220),
       },
     };
+    const finalText = narration || `Roll ${me.pendingRoll.label} (DC ${diff}).`;
+    effectsSummary.push(`🎲 ${me.pendingRoll.label} (DC ${diff})`);
+    if (qItem) {
+      qItem.resolution = {
+        at: now,
+        source,
+        model,
+        decision: 'ask-roll',
+        title,
+        narration: finalText,
+        effectsSummary,
+      };
+    }
     pushFeed(me, {
       id: nextId(world, 'f'),
       at: now,
       kind: 'ai',
-      text: `🤖 ${title}: ${narration || `Roll ${me.pendingRoll.label} (DC ${diff}).`}`,
+      text: `${source === 'gm' ? '🎙️' : '🤖'} ${title}: ${finalText}`,
     });
-    return { ok: true, world, warnings };
+    return {
+      ok: true,
+      world,
+      warnings,
+      note: `[${model || source}] Asked ${me.name} for ${me.pendingRoll.label} (DC ${diff})`,
+    };
   }
 
   // Apply safe mechanical effects (explicitly blocking clock/time mutations!)
@@ -1221,28 +1251,37 @@ function applyWorldAiRuling(world, act, { catalog, now }) {
     if (kind === 'damage') {
       const amt = Math.max(1, Math.min(8, Math.round(Number(ef.amount) || 2)));
       me.hp = Math.max(1, me.hp - amt);
+      effectsSummary.push(`❤️ −${amt} HP`);
     } else if (kind === 'heal') {
       const amt = Math.max(1, Math.min(10, Math.round(Number(ef.amount) || 4)));
       me.hp = Math.min(me.maxHp, me.hp + amt);
+      effectsSummary.push(`💚 +${amt} HP`);
     } else if (kind === 'mana') {
       const delta = Math.max(-3, Math.min(3, Math.round(Number(ef.delta) || 1)));
       me.mana = Math.max(0, Math.min(me.maxMana, me.mana + delta));
+      effectsSummary.push(`✨ ${delta >= 0 ? '+' : ''}${delta} Mana`);
     } else if (kind === 'favor') {
       const delta = Math.max(-1, Math.min(2, Math.round(Number(ef.delta) || 1)));
       me.favor = Math.max(0, (me.favor || 0) + delta);
+      effectsSummary.push(`⭐ ${delta >= 0 ? '+' : ''}${delta} AI Favor`);
     } else if (kind === 'give-item' && ef.itemId && getItemDef(world, catalog, ef.itemId)) {
       addItemToInventory(me, ef.itemId, 1);
+      effectsSummary.push(`🎒 +${getItemDef(world, catalog, ef.itemId)?.name || ef.itemId}`);
     } else if (kind === 'create-item' && ef.item) {
       const clean = sanitizeCustomItem(ef.item, { floor: world.floor || 1, idPrefix: `ai-${world.seq}` });
       if (clean) {
         world.customItems[clean.id] = clean;
         addItemToInventory(me, clean.id, 1);
+        effectsSummary.push(`🎒 +${clean.name}`);
       }
     } else if (kind === 'award-loot') {
       me.loot = Array.isArray(me.loot) ? me.loot : [];
-      me.loot.push({ id: nextId(world, 'box'), tier: 'bronze', label: String(ef.label || 'Bronze Dungeon Box').slice(0, 48) });
+      const lbl = String(ef.label || 'Bronze Dungeon Box').slice(0, 48);
+      me.loot.push({ id: nextId(world, 'box'), tier: 'bronze', label: lbl });
+      effectsSummary.push(`🎁 +${lbl}`);
     } else if (kind === 'ticker' && ef.text) {
       pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'system', text: String(ef.text).slice(0, 180) });
+      effectsSummary.push('📢 Server Ticker');
     } else if (kind === 'room-note' && ef.text) {
       const rt = world.rooms?.[me.roomId];
       if (rt) {
@@ -1251,18 +1290,37 @@ function applyWorldAiRuling(world, act, { catalog, now }) {
         if (noteText && !rt.storyNotes.includes(noteText)) {
           rt.storyNotes.push(noteText);
           if (rt.storyNotes.length > 6) rt.storyNotes = rt.storyNotes.slice(-6);
+          effectsSummary.push(`📌 Room Note`);
         }
       }
     }
+  }
+
+  const finalNarration = narration || 'The Dungeon AI notes your creativity with amusement.';
+  if (qItem) {
+    qItem.resolution = {
+      at: now,
+      source,
+      model,
+      decision: 'resolve',
+      title,
+      narration: finalNarration,
+      effectsSummary,
+    };
   }
 
   pushFeed(me, {
     id: nextId(world, 'f'),
     at: now,
     kind: 'ai',
-    text: `🤖 ${title}: ${narration || 'The Dungeon AI notes your creativity with amusement.'}`,
+    text: `${source === 'gm' ? '🎙️' : '🤖'} ${title}: ${finalNarration}`,
   });
-  return { ok: true, world, warnings };
+  return {
+    ok: true,
+    world,
+    warnings,
+    note: `[${model || source}] ${title} → ${me.name}: ${finalNarration.slice(0, 90)}`,
+  };
 }
 
 /** Build the Gemini Interactions request for a pending persistent-world AI GM queue entry. */

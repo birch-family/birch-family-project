@@ -25,6 +25,8 @@ import {
   AI_GM_MODELS,
   parseInteractionsUsage,
   estimateAiCostUsd,
+  extractApiErrorMessage,
+  callGeminiAiGm,
 } from '../src/aigm.js';
 import { extractGmManifestKeys } from '../src/world/net.js';
 
@@ -353,4 +355,71 @@ test('extractGmManifestKeys reads exact seal.mjs gm.bin fields (firebase.apiKey 
   assert.equal(out.firebaseApiKey, 'AIzaTestKey456');
   assert.equal(out.playersKey, 'players-art-key-123');
   assert.deepEqual(out.packEntry, { f: 'f1-hash' });
+});
+
+test('extractApiErrorMessage unwraps array errors, callGeminiAiGm falls back across models, and world/ai-dismiss clears stale prompts', async () => {
+  const arrBody = JSON.stringify([{ error: { code: 400, message: 'API key not valid. Please pass a valid API key.' } }]);
+  assert.equal(extractApiErrorMessage(arrBody, 400), 'API key not valid. Please pass a valid API key.');
+
+  // Simulate 503 on hydrogen, neon & 3.6-flash, succeeding on 3.8-flash
+  const tried = [];
+  const res = await callGeminiAiGm({
+    apiKey: 'AIzaFakeTestKey1234567890',
+    model: 'gemini-4-hydrogen',
+    systemInstruction: 'Return JSON',
+    userPrompt: 'test',
+    schema: { type: 'object' },
+    fetchImpl: async (_url, init) => {
+      const m = JSON.parse(init.body).model;
+      tried.push(m);
+      if (m === 'gemini-4-hydrogen' || m === 'gemini-4-neon' || m === 'gemini-3.6-flash') {
+        return { ok: false, status: 503, text: async () => JSON.stringify([{ error: { message: 'High demand' } }]) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          steps: [{ type: 'model_output', content: [{ type: 'text', text: '{"decision":"resolve","title":"OK","narration":"Hi"}' }] }],
+        }),
+      };
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.deepEqual(tried, ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.6-flash', 'gemini-3.8-flash']);
+  assert.equal(res.model, 'gemini-3.8-flash');
+
+  // Dismissing a queued prompt marks it dismissed cleanly, and resolving stores a full resolution summary
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'prepotente' }, { catalog, now: T0 }).world;
+  world = reduceWorld(world, { type: 'world/prompt', playerId: 'p1', text: 'stale prompt' }, { catalog, now: T0 + 1000 }).world;
+  const qid = world.aiQueue[0].id;
+  const dis = reduceWorld(world, { type: 'world/ai-dismiss', queueId: qid }, { catalog, now: T0 + 2000 });
+  assert.equal(dis.ok, true);
+  assert.equal(dis.world.aiQueue[0].status, 'dismissed');
+
+  // Resolving a prompt records full GM/Gemini resolution metadata & effects summary on the queue entry
+  world = reduceWorld(dis.world, { type: 'world/prompt', playerId: 'p1', text: 'Ask Mordecai about safe rooms' }, { catalog, now: T0 + 3000 }).world;
+  const q2 = world.aiQueue[1].id;
+  const applied = reduceWorld(world, {
+    type: 'world/ai-apply',
+    queueId: q2,
+    crawlerId: 'p1',
+    meta: { source: 'gemini', model: 'gemini-4-hydrogen' },
+    ruling: {
+      decision: 'resolve',
+      title: 'Mordecai',
+      narration: 'Keep your head down and check the supply locker.',
+      effects: [{ type: 'favor', delta: 1 }, { type: 'room-note', text: 'Mordecai warned Prepotente about goblins.' }],
+    },
+  }, { catalog, now: T0 + 4000 });
+  assert.equal(applied.ok, true);
+  assert.match(applied.note, /gemini-4-hydrogen/);
+  const rec = applied.world.aiQueue[1].resolution;
+  assert.equal(rec.source, 'gemini');
+  assert.equal(rec.model, 'gemini-4-hydrogen');
+  assert.equal(rec.title, 'Mordecai');
+  assert.match(rec.narration, /supply locker/);
+  assert.ok(rec.effectsSummary.some((s) => /AI Favor/.test(s)));
+  assert.ok(rec.effectsSummary.some((s) => /Room Note/.test(s)));
 });

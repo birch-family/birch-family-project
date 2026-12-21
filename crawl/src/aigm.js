@@ -19,6 +19,8 @@ export const AI_GM_MODELS = [
 
 /** Official Gemini API standard rates per 1M tokens (USD, output includes thinking tokens). */
 export const AI_MODEL_PRICING = {
+  'gemini-3.5-flash-lite': { inPerM: 0.50, outPerM: 2.50 },
+  'gemini-3.6-flash': { inPerM: 1.00, outPerM: 5.00 },
   'gemini-3.8-flash': { inPerM: 1.50, outPerM: 7.50 },
   'gemini-4-hydrogen': { inPerM: 1.50, outPerM: 7.50 },
   'gemini-4-neon': { inPerM: 3.00, outPerM: 15.00 },
@@ -592,12 +594,26 @@ function parseJsonLoose(text) {
   return JSON.parse(s);
 }
 
-/** Call Gemini Interactions API for a structured JSON GM ruling (with automatic fallback to 3.8-flash). */
+/** Extract a readable message from Gemini REST error bodies (supports both `{ error }` and `[{ error }]`). */
+export function extractApiErrorMessage(body, status) {
+  let msg = `HTTP ${status}`;
+  try {
+    const parsed = JSON.parse(body);
+    const obj = Array.isArray(parsed) ? parsed[0] : parsed;
+    msg = obj?.error?.message || obj?.message || msg;
+  } catch { /* plain text */ }
+  return msg;
+}
+
+const FALLBACK_CHAIN = ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+
+/** Call Gemini Interactions API for a structured JSON GM ruling (with resilient 429/503 fallback chain). */
 export async function callGeminiAiGm({ apiKey, model = AI_GM_DEFAULTS.model, systemInstruction, userPrompt, schema, fetchImpl = fetch, timeoutMs = 25000 }) {
   const key = String(apiKey || '').trim();
   if (!key) return { ok: false, error: 'Missing Gemini API key (paste it in Setup).' };
-  const tries = model === 'gemini-3.8-flash' ? [model] : [model, 'gemini-3.8-flash'];
-  let lastErr = 'No response';
+  const tries = [model, ...FALLBACK_CHAIN.filter((m) => m !== model)];
+  const attempts = [];
+  let lastStatus = 0;
   for (const m of tries) {
     try {
       const res = await fetchImpl(INTERACTIONS_URL, {
@@ -613,11 +629,11 @@ export async function callGeminiAiGm({ apiKey, model = AI_GM_DEFAULTS.model, sys
       });
       const body = await res.text();
       if (!res.ok) {
-        let msg = `HTTP ${res.status}`;
-        try { msg = JSON.parse(body)?.error?.message || msg; } catch { /* plain text */ }
-        lastErr = `${m}: ${msg}`;
+        const msg = extractApiErrorMessage(body, res.status);
+        attempts.push(`${m}: ${msg}`);
+        lastStatus = res.status;
         if ((res.status === 429 || res.status === 503) && m !== tries.at(-1)) continue;
-        return { ok: false, error: lastErr, status: res.status };
+        return { ok: false, error: attempts.join(' → '), status: res.status, retryable: res.status === 429 || res.status === 503 };
       }
       const rawJson = JSON.parse(body);
       const parsed = parseJsonLoose(parseInteractionsText(rawJson));
@@ -625,10 +641,11 @@ export async function callGeminiAiGm({ apiKey, model = AI_GM_DEFAULTS.model, sys
       const costUsd = estimateAiCostUsd(m, usage);
       return { ok: true, data: parsed, model: m, fallback: m !== model, usage, costUsd };
     } catch (e) {
-      lastErr = `${m}: ${e?.message || String(e)}`;
+      attempts.push(`${m}: ${e?.message || String(e)}`);
+      lastStatus = 503;
     }
   }
-  return { ok: false, error: lastErr };
+  return { ok: false, error: attempts.join(' → ') || 'No response', status: lastStatus, retryable: lastStatus === 429 || lastStatus === 503 };
 }
 
 /** Synthesize a single improvised GM/NPC line into a WAV Uint8Array using Gemini Live TTS. */
@@ -655,8 +672,7 @@ export async function callGeminiLiveTts({ apiKey, text, voice = 'laomedeia', sty
       });
       const body = await res.text();
       if (!res.ok) {
-        let msg = `HTTP ${res.status}`;
-        try { msg = JSON.parse(body)?.error?.message || msg; } catch { /* plain */ }
+        const msg = extractApiErrorMessage(body, res.status);
         lastErr = `${m}: ${msg}`;
         if ((res.status === 429 || res.status === 503) && m !== AI_TTS_MODELS.at(-1)) continue;
         return { ok: false, error: lastErr };
