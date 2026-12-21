@@ -251,9 +251,12 @@ the Warlock.
     tooltip shows happiness and health.
   - **Pet happiness:** the pet's happiness face (Happy, Content or Unhappy, as on the game's pet
     frame) sits on the box, and the box glows whenever the pet is out and less than Happy. Chat
-    says so once when it drops. The click casts Feed Pet on the best food in your bags it eats:
-    its diet (`GetPetFoodTypes`) against a list of vendor and raw leveling foods, highest level
-    first, skipping food 30+ levels below the pet. Well Fed food is kept for you. With nothing it
+    says so once when it drops. Forever's `GetPetHappiness` answers nothing, so the happiness also
+    comes from the game's pet frame face, or a pet aura named for it. The click casts Feed Pet on
+    the best food in your bags it eats: its diet (`GetPetFoodTypes`, which Forever also leaves
+    empty, so else the pet family's Classic diet: a Wolf eats meat, a Cat fish and meat, …) against
+    a list of vendor and raw leveling foods, highest level first, skipping food 30+ levels below
+    the pet. Diagnostics shows what each source answered ("Pet happiness sources: …"). Well Fed food is kept for you. With nothing it
     knows to give, the click starts Feed Pet so you can pick a food. The count is how many foods it
     eats are in your bags.
   - **Ammo:** counts arrows (bow, crossbow) or bullets (gun) you can use, glows under 200, and
@@ -278,6 +281,17 @@ the Warlock.
   Finished objectives are left out. The quest log is read again only after it changes, and only
   when a minimap tooltip needs it. Diagnostics shows the last minimap tooltip read ("Minimap quest
   tooltip: 2 names (…): 1 quest lines").
+- **Disenchant fades your bags** (any character). While Disenchant waits for you to pick an
+  item, bag slots you can't disenchant fade:
+  - **Strongly** when the item can't be disenchanted at all: not an uncommon, rare or epic weapon
+    or armor piece.
+  - **Half** when it's an uncommon or rare above your Enchanting skill. This uses Classic's table:
+    item level 20 needs 1, 25 needs 25, 30 needs 50, … 60 needs 200, 65 needs 225.
+
+  Everything goes back to normal once the spell is cast or cancelled. While it waits, the bags are
+  re-checked four times a second, so bags you open then fade too. This works on Blizzard's own bags
+  (separate or combined); a bag addon's own frames aren't touched. Diagnostics shows the last
+  check ("Disenchant bag fade: 30 bag slots looked at, 22 faded (Enchanting 75)").
 - **Nearby quest mobs** (Hunter only, each with an on/off in the checklist header). Both act
   when a mob your open quests want comes near: its nameplate appears (about 40 yards; turn on
   enemy nameplates), or you mouse over or target it. Kill, tame and other objectives count, and so
@@ -330,7 +344,7 @@ the Warlock.
   (the stat it raises). Diagnostics shows the camp buffs seen and what each covered.
   Consumables show bag counts (total charges across bottles for Wizard Oil), active buffs show
   radial cooldown sweeps + remaining duration, and missing or <5m buffs pulse gold (Flask & Elixir
-  glow only while in a raid group). Left and right click do the same thing on every box (right click acts on release, so a right-drag only moves the bar). Right-drag to reposition; `/w60 buffs debug` lists active buff
+  glow only while in a raid group). Left and right click do the same thing on every box, both on the press with WoW's "cast on key down" setting (else both on release; the game's secure buttons only act on that half of a click). Shift-drag a box, or drag the bar's edge or header, to reposition it (Shift+click does nothing on a box); `/w60 buffs debug` lists active buff
   names and spell IDs.
 - Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 revive` (a test run), `/w60 ah`
   (the Auctionator lists of every unfinished item that has one), `/w60 buffs` (toggle the raid buffs

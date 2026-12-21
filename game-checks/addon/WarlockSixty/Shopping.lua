@@ -462,8 +462,135 @@ local function ensureHooks()
   end
 end
 
+-- ---------- Disenchant: fade what can't be disenchanted ----------
+-- While Disenchant waits for you to pick an item, every bag slot you can't disenchant is faded:
+-- strongly when it can't be disenchanted at all (not an uncommon, rare or epic weapon or armor
+-- piece), half when it's an uncommon or rare above your Enchanting skill (Classic's table: item
+-- level 20 needs 1, 25 needs 25, ... 60 needs 200, 65 needs 225). Back to normal as soon as the
+-- spell is cast or cancelled. Only while it waits, the bags are looked at four times a second, so
+-- bags opened then fade too. Blizzard's bags (separate or combined); a bag addon's own frames
+-- aren't touched. Any character.
+local DISENCHANT = 13262
+local DE_SKILL = { { 20, 1 }, { 25, 25 }, { 30, 50 }, { 35, 75 }, { 40, 100 }, { 45, 125 }, { 50, 150 }, { 55, 175 }, { 60, 200 }, { 65, 225 } }
+local de = { on = false, dimmed = {} }
+
+local function deWaiting()
+  if not (SpellIsTargeting and SpellIsTargeting()) then return false end
+  local fn = (C_Spell and C_Spell.IsCurrentSpell) or IsCurrentSpell
+  if not fn then return false end
+  local ok, cur = pcall(fn, DISENCHANT)
+  return ok and cur == true
+end
+
+--- How visible a bag slot should be while Disenchant waits: 1, 0.5 (your skill is too low yet),
+--- 0.25 (can't be disenchanted), or nil for an empty slot.
+local function deAlpha(bag, slot, skill)
+  local id, quality
+  if C_Container and C_Container.GetContainerItemInfo then
+    local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+    if ok and type(info) == "table" then id, quality = info.itemID, info.quality end
+  elseif GetContainerItemInfo then
+    local ok, _, _, _, q, _, _, _, _, _, iid = pcall(GetContainerItemInfo, bag, slot)
+    if ok then id, quality = iid, q end
+  end
+  if not id then return nil end
+  local classID
+  if GetItemInfoInstant then
+    local ok, _, _, _, _, _, c = pcall(GetItemInfoInstant, id)
+    if ok then classID = c end
+  end
+  quality = tonumber(quality) or 0
+  if quality < 2 or quality > 4 or (classID ~= 2 and classID ~= 4) then return 0.25 end
+  if skill and skill > 0 and quality <= 3 then
+    local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    local ok, _, _, _, ilvl = pcall(info, id)
+    ilvl = ok and tonumber(ilvl)
+    if ilvl then
+      local need = 250
+      for _, r in ipairs(DE_SKILL) do
+        if ilvl <= r[1] then need = r[2]; break end
+      end
+      if need > skill then return 0.5 end
+    end
+  end
+  return 1
+end
+
+-- Every shown item button of Blizzard's bags: fn(button, bag, slot).
+local function eachBagButton(fn)
+  local frames = {}
+  for i = 1, (NUM_CONTAINER_FRAMES or 13) do frames[#frames + 1] = _G["ContainerFrame" .. i] end
+  frames[#frames + 1] = ContainerFrameCombinedBags
+  for _, f in ipairs(frames) do
+    if type(f) == "table" and f.IsShown and f:IsShown() then
+      local bagID = f.GetID and f:GetID()
+      local function one(b)
+        if type(b) == "table" and b.IsShown and b:IsShown() and b.GetID then
+          fn(b, (b.GetBagID and b:GetBagID()) or bagID, b:GetID())
+        end
+      end
+      if f.EnumerateValidItems then
+        local ok, iter, st, k = pcall(f.EnumerateValidItems, f)
+        if ok and type(iter) == "function" then
+          for _, b in iter, st, k do one(b) end
+        end
+      else
+        local name = f.GetName and f:GetName()
+        for j = 1, 40 do
+          local b = name and _G[name .. "Item" .. j]
+          if not b then break end
+          one(b)
+        end
+      end
+    end
+  end
+end
+
+local function deRestore()
+  for b in pairs(de.dimmed) do pcall(b.SetAlpha, b, 1) end
+  de.dimmed = {}
+end
+
+local function deApply()
+  local skill = 0
+  if ns.hunter and ns.hunter.prof and ns.PROFS and ns.PROFS.enchanting then skill = ns.hunter.prof.skill("enchanting") end
+  local n, faded = 0, 0
+  eachBagButton(function(b, bag, slot)
+    local a = deAlpha(bag, slot, skill) or 1
+    n = n + 1
+    if a < 1 then
+      faded = faded + 1
+      de.dimmed[b] = true
+      b:SetAlpha(a)
+    elseif de.dimmed[b] then
+      de.dimmed[b] = nil
+      b:SetAlpha(1)
+    end
+  end)
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  local seen = ("%d bag slots looked at, %d faded (Enchanting %d)"):format(n, faded, skill)
+  if diag and diag.disenchant ~= seen then diag.disenchant = seen end
+end
+
+local function deTick()
+  if not de.on then return end
+  if not deWaiting() then de.on = false; deRestore(); return end
+  pcall(deApply)
+  if C_Timer and C_Timer.After then C_Timer.After(0.25, deTick) end
+end
+
+local function deCheck()
+  if deWaiting() then
+    if not de.on then de.on = true; deTick() end
+  elseif de.on then
+    de.on = false
+    deRestore()
+  end
+end
+
 local ev = CreateFrame("Frame")
 ev:SetScript("OnEvent", function(_, event)
+  if event == "CURRENT_SPELL_CAST_CHANGED" then pcall(deCheck); return end
   ensureHooks()
   if event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE"
     or event == "TRADE_SKILL_DATA_SOURCE_READY" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED"
@@ -479,6 +606,7 @@ for _, e in ipairs({
   "TRADE_SKILL_SHOW", "TRADE_SKILL_UPDATE",
   "TRADE_SKILL_DATA_SOURCE_READY", "TRADE_SKILL_DATA_SOURCE_CHANGED", "TRADE_SKILL_LIST_UPDATE",
   "CRAFT_SHOW", "CRAFT_UPDATE",
+  "CURRENT_SPELL_CAST_CHANGED",
 }) do
   pcall(ev.RegisterEvent, ev, e)
 end
