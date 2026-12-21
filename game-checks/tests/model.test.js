@@ -144,6 +144,13 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
     /Hunter buffs bar: ammo 250 \(Sharp Arrow\); food no Well Fed food; pet none out/);
   g.diag = { ...g.diag, hunt: '3 icons drawn, 1 alarms (last: Mazzranache); hunting 1' };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Hunt: 3 icons drawn, 1 alarms \(last: Mazzranache\); hunting 1/);
+  assert.match(text, /Lua errors seen in game.*\n  - 3x Blizzard_X\.lua:1: oops/, 'what the addon recorded comes through');
+  g.diag = { ...g.diag, luaErrs: undefined, redErrs: undefined };
+  assert.doesNotMatch(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Lua errors seen|Red messages/, 'no lists without any');
+  g.diag = { ...g.diag, luaErrs: [{ msg: 'Blizzard_X.lua:1: oops', n: 40 }], redErrs: { 1: { msg: 'Too far away.', n: 3 } } };
+  assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Lua errors seen in game.*\n  - 40x Blizzard_X\.lua:1: oops\nRed messages seen in game:\n  - 3x Too far away\./);
+  g.diag = { ...g.diag, interact: '4 changes; last object: Serpentbloom, cursor pickup' };
+  assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Interact target: 4 changes; last object: Serpentbloom, cursor pickup/);
   g.diag = { ...g.diag, disenchant: '7 bag slots looked at, 4 faded (Enchanting 75)', petProbe: 'GetPetHappiness=nil; family Cat' };
   const more = diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 });
   assert.match(more, /Disenchant bag fade: 7 bag slots looked at, 4 faded \(Enchanting 75\)/);

@@ -347,18 +347,20 @@ the Warlock.
   - **Bodies:** the game says whether one still has loot for you (`CanLootUnit`); the bag goes once it's
     empty. A quest mob's sword turns into the bag when you kill it.
   - **Chests and other objects:** WoW doesn't tell an addon a chest from a mailbox, so it goes by names like
-    chest, footlocker, crate, barrel or clam, and learns the name of anything else you loot (herbs, ore,
+    chest, footlocker, crate, barrel or clam, by a loot, herb or ore cursor, and learns the name of anything else you loot (herbs, ore,
     odd containers) for every character (`lootPlaces`). Fishing doesn't count.
-  - It takes the place of WoW's own small interact icon on that nameplate.
-  - **WoW settings these two change:** once per Hunter, out of combat, it raises `SoftTargetInteract` (3, always),
-    `SoftTargetNameplateInteract` (1), `SoftTargetIconGameObject` (1), `SoftTargetInteractArc` (1, anywhere in front) and
-    `SoftTargetInteractRange` (30 yards; WoW also limits each object to its own range). WoW keeps them per
-    character. Side effects: the Interact key reaches things a little to the side or farther off, and NPCs,
-    mailboxes and the like can show WoW's interact icon and a nameplate as you face them. Unticking both
-    **Quest items on the ground** and **Loot bags on bodies, chests** in the hunt list window puts back what they were (`itemCvars`), except any you've changed since.
+  - **Where the marker goes** (quest items and loot): on the thing's nameplate if WoW gives it one, else in
+    the middle of the screen, above your character, with its name and no beam ("Serpentbloom 7"). Not
+    mid-screen while you're fighting.
+  - **It only watches.** WoW's Interact Key has to be on (it is with the gamepad); the hunt list window says
+    so when it's off. 1.18.0 also raised WoW's `SoftTarget*` settings. On Forever's Gamepad interface,
+    Blizzard's own code runs on each such write, as if the addon had called it, and can then be blocked
+    until `/reload`. So 1.18.1 writes none of them, doesn't touch Blizzard's nameplate frames, and puts back
+    what 1.18.0 raised (`itemCvars`) at the first logout or `/reload`.
 
-  Diagnostics' "Hunt" line says how many icons were drawn, how many were on ground items and loot, those five settings, the last alarm, whether tooltips list kills
-  and drops on this client, and anything WoW refused. Nothing runs until a wanted mob is near; then one
+  Diagnostics' "Hunt" line says how many icons were drawn, how many were on ground items and loot, WoW's five interact settings, the last alarm, whether tooltips list kills
+  and drops on this client, and anything WoW refused. The "Interact target" line says what WoW reported
+  about the last object and the last body, and where its marker went. Nothing runs until a wanted mob is near; then one
   check five times a second (0.06 ms with 40 of them in the simulator).
 - **Quest mob sound** (Hunter only, on/off in the checklist header): a short ping when a mob your open
   quests want comes near: its nameplate appears (turn on enemy nameplates), or you mouse over, target or
@@ -560,7 +562,8 @@ The page warns you on its own:
 To fix it:
 1. Open **Diagnostics** on the page and press **Copy diagnostics**. Paste the text to Claude (or
    whoever is fixing it). It holds the game build, interface number, addon and sync versions, the
-   last upload, the recorded errors, recent quest turn-ins and every recorded event key. Nothing in
+   last upload, the recorded errors (the addon's own, plus every Lua error and red message seen on
+   screen, whoever caused it), recent quest turn-ins and every recorded event key. Nothing in
    it is secret.
 2. Fix it and test locally with the fake WoW API harness (step 4 above). Add whatever API the patch
    changed to the harness.

@@ -456,6 +456,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     ...(d.questLoot ? [`Last quest item looted: ${d.questLoot}`] : []),
     ...(d.nearby ? [`Nearby quest mobs: ${d.nearby}`] : []),
     ...(d.hunt ? [`Hunt: ${d.hunt}`] : []),
+    ...(d.interact ? [`Interact target: ${d.interact}`] : []),
     ...(d.plates ? [`Nameplate range: ${d.plates}`] : []),
     ...(d.disenchant ? [`Disenchant bag fade: ${d.disenchant}`] : []),
     ...(d.petProbe ? [`Pet happiness sources: ${d.petProbe}`] : []),
@@ -468,6 +469,12 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
   const errs = Object.values(d.errs || {});
   lines.push(errs.length ? 'Addon errors:' : 'Addon errors: none');
   for (const e of errs.slice(0, 10)) lines.push(`  - ${e.n || 1}x ${e.msg || e}`);
+  const seen = (title, list) => {
+    const l = Object.values(list || {});
+    if (l.length) lines.push(title, ...l.map((e) => `  - ${e.n || 1}x ${e.msg}`));
+  };
+  seen('Lua errors seen in game (any addon, or WoW itself):', d.luaErrs);
+  seen('Red messages seen in game:', d.redErrs);
   const log = (game && game.log) || [];
   lines.push(log.length ? 'Recent quest turn-ins:' : 'Recent quest turn-ins: none');
   for (const e of log.slice(0, 10)) lines.push(`  - ${e.q} ${e.title || ''}`);

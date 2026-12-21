@@ -8,6 +8,10 @@ local dir, out = arg[1], arg[2]
 
 -- ---------- fake UI widgets: remember what matters, accept everything else ----------
 local frames = {}
+gameErrs = 0
+theHandler = function() gameErrs = gameErrs + 1 end
+function geterrorhandler() return theHandler end
+function seterrorhandler(h) theHandler = h end
 local W = {}
 local function widget(name)
   local w = setmetatable({ scripts = {}, attrs = {}, events = {}, shown = true, name = name }, W)
@@ -441,6 +445,12 @@ fire("UPDATE_INSTANCE_INFO")
 fire("QUEST_COMPLETE"); fire("QUEST_TURNED_IN", 94265)
 title = "In Demand - Blackrock Legal Records"; fire("QUEST_COMPLETE"); fire("QUEST_TURNED_IN", 95001)
 T = T + 61; fire("ENCOUNTER_END", 1, "General Drakkisath", 1, 5, 1)
+-- errors on screen that never pass through the addon are listed too, and still reach the game's handler
+check(gameErrs == 0, "no Lua errors so far")
+for _ = 1, 3 do theHandler("Blizzard_X.lua:1: oops") end
+fire("UI_ERROR_MESSAGE", 50, "You are too far away.")
+check(gameErrs == 3 and WarlockSixtyDB.diag.luaErrs[1].n == 3 and WarlockSixtyDB.diag.luaErrs[1].msg == "Blizzard_X.lua:1: oops"
+  and WarlockSixtyDB.diag.redErrs[1].msg == "You are too far away.", "Lua errors and red messages on screen are counted for Diagnostics, and the game's own handler still gets them")
 -- a broken game API must be recorded in diag.errs, not stop the addon
 local savedTitleFn = C_QuestLog.GetTitleForQuestID
 C_QuestLog.GetTitleForQuestID = function() error("simulated API change", 0) end
@@ -480,11 +490,23 @@ local before = 0
 for _ in pairs(WarlockSixtyDB.diag.errs) do before = before + 1 end
 fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "SimulatedProtectedCall()")
 local found
-for k in pairs(WarlockSixtyDB.diag.errs) do if k:find("SimulatedProtectedCall", 1, true) then found = k end end
+for _, e in pairs(WarlockSixtyDB.diag.errs) do if e.msg:find("SimulatedProtectedCall", 1, true) then found = e.msg end end
 check(found and found:find("last JB action", 1, true), "a call WoW blocks is saved with the function name and what JB did last")
 local after = 0
 for _ in pairs(WarlockSixtyDB.diag.errs) do after = after + 1 end
 check(after == before + 1, "other addons' blocked calls are ignored")
+do -- the same call blocked again and again counts up, instead of filling the list with near-copies
+  local sa = ns.lastAction
+  for i = 1, 12 do
+    ns.lastAction = function() return "last JB action: test, " .. i .. "s earlier" end
+    fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "SpammyCall()")
+  end
+  ns.lastAction = sa
+  local n, e = 0, WarlockSixtyDB.diag.errs["blocked by WoW: SpammyCall()"]
+  for _ in pairs(WarlockSixtyDB.diag.errs) do n = n + 1 end
+  check(n == after + 1 and e and e.n == 12, "a call blocked over and over is one entry, counted")
+  WarlockSixtyDB.diag.errs["blocked by WoW: SpammyCall()"] = nil
+end
 
 -- ---------- JB menu and status ----------
 local jb = ns.jb
@@ -2668,17 +2690,15 @@ do
         cv[k] = math.min(tonumber(v), k == "SoftTargetInteractRange" and 20 or 99)
       elseif keep.SetCVar then keep.SetCVar(k, v) end
     end
-    hunt.itemCvars = nil
-    state.combat = true
+    -- what 1.18.0 raised is put back as you log out (or /reload), and nothing is written before
+    hunt.itemCvars = { SoftTargetNameplateInteract = { 0, 1 }, SoftTargetInteractRange = { 10, 20 }, SoftTargetInteractArc = { 0, 1 } }
+    cv.SoftTargetNameplateInteract, cv.SoftTargetInteractRange, cv.SoftTargetInteractArc = 1, 20, 2
     fire("PLAYER_ENTERING_WORLD"); settle()
-    check(tried == 0, "WoW's interact settings aren't touched in combat")
-    state.combat = false
-    fire("PLAYER_REGEN_ENABLED"); settle()
-    check(cv.SoftTargetInteract == 3 and cv.SoftTargetNameplateInteract == 1 and cv.SoftTargetInteractArc == 1 and cv.SoftTargetInteractRange == 20,
-      "after combat they're raised on the Hunter, so WoW gives an object a nameplate")
-    cv.SoftTargetInteractArc = 0
-    fire("PLAYER_ENTERING_WORLD"); settle()
-    check(cv.SoftTargetInteractArc == 0, "only once: a setting you change yourself afterwards stays")
+    check(tried == 0, "WoW's interact settings aren't written while you play")
+    fire("PLAYER_LOGOUT")
+    check(cv.SoftTargetNameplateInteract == 0 and cv.SoftTargetInteractRange == 10 and cv.SoftTargetInteractArc == 2 and hunt.itemCvars == nil,
+      "logging out puts back what 1.18.0 raised, except one you've changed since")
+    cv.SoftTargetInteractArc, tried = 0, 0
 
     UnitIsGameObject = function(x) return u[x] ~= nil and u[x].object == true end
     UnitExists = function(x) return (u[x] ~= nil and not u[x].object) or x == "player" end -- in case WoW says no for objects
@@ -2718,11 +2738,21 @@ do
     check(near.softinteract.art.count.text == "6", "picking one counts down")
     frames_.softinteract = nil
     ticks()
-    check(near.softinteract and near.softinteract.art == nil and rowText() == "Serpentbloom 6 left" and WarlockSixtyDB.diag.hunt ~= nil,
-      "with no nameplate at all it's still in the Nearby list")
+    local mid = near.softinteract.art
+    check(mid.spot and mid.shown and mid.count.text == "Serpentbloom 6" and not mid.beam[1].shown and rowText() == "Serpentbloom 6 left",
+      "with no nameplate at all the bag shows mid-screen, with its name and no beam")
+    state.combat = true; ticks()
+    check(near.softinteract.art == nil and not mid.shown and rowText() == "Serpentbloom 6 left", "not mid-screen while you're fighting (the Nearby list still has it)")
+    state.combat = false; ticks()
+    check(near.softinteract.art == mid and mid.shown, "it's back after")
+    local covered = widget(); covered.IsVisible = function() return false end
+    frames_.softinteract = covered; ticks()
+    check(near.softinteract.art == mid, "a nameplate that isn't showing doesn't count")
+    frames_.softinteract = nil
     hh.refresh()
-    check(WarlockSixtyDB.diag.hunt:find("quest items and loot: 3, interact settings 3/1/1/0/20", 1, true)
+    check(WarlockSixtyDB.diag.hunt:find("quest items and loot: 5, interact settings 1/0/0/0/10", 1, true)
       and WarlockSixtyDB.diag.hunt:find("no nameplate for Serpentbloom", 1, true), "Diagnostics says so, with the items drawn and WoW's settings")
+    check(WarlockSixtyDB.diag.interact:find("last object: Serpentbloom, cursor none, quest says no, marker mid-screen (no nameplate)", 1, true), "...and what WoW said about it")
 
     face("Mailbox", "GameObject-0-4")
     check(count() == 0, "an object no quest wants gets nothing")
@@ -2767,15 +2797,14 @@ do
     if not hh.ui().win.shown then hh.toggleWindow() end
     local cb = hh.ui().win.checks[5]
     check(cb.key == "huntItemOff" and cb:GetChecked() and near.softinteract, "the hunt list window has Quest items on the ground, on")
-    local lb = hh.ui().win.checks[6]
     cb:SetChecked(false); cb:Click()
-    check(near.softinteract == nil and cv.SoftTargetInteract == 3, "unticking it stops the markers; loot bags still need WoW's settings")
-    lb:SetChecked(false); lb:Click()
-    check(cv.SoftTargetIconGameObject == 0 and cv.SoftTargetInteract == 1 and cv.SoftTargetNameplateInteract == 0 and cv.SoftTargetInteractArc == 0
-      and cv.SoftTargetInteractRange == 10 and hunt.itemCvars == nil, "unticking loot bags too puts WoW's settings back as they were")
+    check(near.softinteract == nil, "unticking it stops the markers")
     cb:SetChecked(true); cb:Click()
-    check(near.softinteract and cv.SoftTargetInteract == 3 and cv.SoftTargetInteractArc == 1, "ticking it raises them again")
-    lb:SetChecked(true); lb:Click()
+    check(near.softinteract and tried == 0, "ticking it brings them back, and neither writes a WoW setting")
+    cv.SoftTargetInteract = 0; hh.toggleWindow(); hh.toggleWindow()
+    check(hh.ui().win.foot.text:find("Interact Key is off", 1, true), "the window says when WoW's Interact Key is off")
+    cv.SoftTargetInteract, cv.GamePadEnable = 1, 1; hh.toggleWindow(); hh.toggleWindow()
+    check(not hh.ui().win.foot.text:find("Interact Key", 1, true), "...and not when it's on for the gamepad in use")
 
     -- loot: a bag over a body or a chest
     local loot, reads = { ["Creature-0-20"] = true }, 0
@@ -2794,14 +2823,14 @@ do
     bodyAt("Kolkar Drudge", "Creature-0-20", "nameplate6")
     b = near.nameplate6
     check(count() == 1 and b.kind == "take" and b.art.shown and b.art.icon.texture:find("Bag_10", 1, true) and b.art.count.text == "" and b.art.beam[1].shown
-      and rowText() == "Kolkar Drudge · loot" and #played == sounds and soft.alpha == 0,
-      "a body with loot for you gets a loot bag and a beam, in place of WoW's own little icon")
+      and rowText() == "Kolkar Drudge · loot" and #played == sounds and soft.alpha == nil,
+      "a body with loot for you gets a loot bag and a beam, and Blizzard's own frames aren't touched")
     WarlockSixtyDB.opt.huntAlpha = 0.5; hh.refresh()
     check(b.art.alpha == 0.5, "Marker opacity applies to it")
     WarlockSixtyDB.opt.huntAlpha = nil
     loot["Creature-0-20"] = nil
     ticks()
-    check(count() == 0 and not b.art.shown and soft.alpha == 1, "once it's looted the bag goes, and WoW's icon is put back")
+    check(count() == 0 and not b.art.shown, "once it's looted the bag goes")
     hide("nameplate6")
     bodyAt("Kolkar Drudge", "Creature-0-21", "nameplate6")
     check(count() == 0, "a body with nothing for you gets none")
@@ -2824,6 +2853,13 @@ do
     WarlockSixtyDB.lootPlaces = nil
     face("Battered Chest", "GameObject-0-30")
     check(near.softinteract.kind == "take", "a chest gets a loot bag")
+    -- WoW's cursor knows a herb it can gather, whatever its name
+    SetUnitCursorTexture = function(tex, x) tex.GetAtlas = function() return u[x][1] == "Silverleaf" and "Cursor Crosshair_GatherHerbs_64" or "Cursor_Mail_32" end return true end
+    face("Silverleaf", "GameObject-0-36")
+    check(near.softinteract and near.softinteract.kind == "take", "a herb you can gather gets one by its cursor")
+    face("Mailbox", "GameObject-0-37")
+    check(count() == 0, "a mailbox doesn't")
+    SetUnitCursorTexture = nil
     face("Peacebloom", "GameObject-0-31")
     check(count() == 0, "a herb no quest wants gets none at first")
     GetNumLootItems, GetLootSourceInfo = function() return 1 end, function() return "GameObject-0-31", 1 end

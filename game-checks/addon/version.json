@@ -1,10 +1,10 @@
 {
-  "addon": "1.18.0",
+  "addon": "1.18.1",
   "files": [
     {
       "path": "addon/WarlockSixty/WarlockSixty.toc",
       "to": "addon",
-      "sha256": "bbb1b28f4196245c04e1b9d25a6133cb7afdc18e316ddf8db1bb0485b50be113"
+      "sha256": "7b2cb9851d770bfb463371bd5c1a1900bb6d6a86200df8fdb6aebeed303b78f0"
     },
     {
       "path": "addon/WarlockSixty/Data.lua",
@@ -24,7 +24,7 @@
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "deedbe4f327ac10b440a46c87dc9a33294e8ea93b6951fa7d36e4b00960f49cb"
+      "sha256": "24ae1085da0dafe4944a0980fc045ad86ebaadf5df587c9959fcae9057f19773"
     },
     {
       "path": "addon/WarlockSixty/Hunter.lua",
@@ -34,7 +34,7 @@
     {
       "path": "addon/WarlockSixty/Hunt.lua",
       "to": "addon",
-      "sha256": "8965c9e2adae3c8e9a4fec9d342490e9e170d3791c8070057fa199ca834ecac5"
+      "sha256": "129a77f152aa19b1e9a91a5fb2dd69111c7613443e072dc0485407ec5f88c413"
     },
     {
       "path": "addon/WarlockSixty/Shopping.lua",
