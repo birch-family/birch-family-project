@@ -245,6 +245,46 @@ local STOP = { young = true, elder = true, greater = true, lesser = true, large 
 
 local objectives, dirty = {}, true
 
+-- Forever (like retail since Midnight) can hide who a mob is from addons, in combat or a dungeon: the
+-- value comes back "secret", and comparing it or using it as a table key is an error. These read a
+-- unit safely: a hidden answer is nil (or false).
+local function plain(v)
+  if v ~= nil and ns.isSecret and ns.isSecret(v) then return nil end
+  return v
+end
+local function text(fn, unit)
+  if not fn or not unit then return nil end
+  local ok, v = pcall(fn, unit)
+  v = ok and plain(v) or nil
+  return type(v) == "string" and v ~= "" and v or nil
+end
+local function guidOf(unit) return text(UnitGUID, unit) end
+local function nameOf(unit) return text(UnitName, unit) end
+local function is(fn, ...)
+  if not fn then return false end
+  local ok, v = pcall(fn, ...)
+  return ok and plain(v) and true or false
+end
+local function markOf(unit)
+  if not GetRaidTargetIndex then return nil end
+  local ok, k = pcall(GetRaidTargetIndex, unit)
+  return ok and tonumber((plain(k))) or nil
+end
+M.plain, M.guidOf, M.nameOf, M.is, M.markOf = plain, guidOf, nameOf, is, markOf
+
+-- Your pet, anyone's pet or minion, or a unit you can't attack: never a quest mob. A tamed pet
+-- keeps its creature's name ("Sunscale Scytheclaw") until renamed, so its name alone would match.
+local function notAMob(unit)
+  if is(UnitIsUnit, unit, "pet") or is(UnitPlayerControlled, unit) then return true end
+  if UnitCanAttack then
+    local ok, can = pcall(UnitCanAttack, "player", unit)
+    -- hidden from addons: not known to be friendly, so it isn't ruled out
+    if ok and not (ns.isSecret and ns.isSecret(can)) and not can then return true end
+  end
+  return false
+end
+M.notAMob = notAMob
+
 --- "Kobold Vermin slain: 3/10" or "3/10 Kobold Vermin slain" -> "Kobold Vermin", 3, 10;
 --- "Tame a Large Crag Boar" -> the text.
 function M.parse(text)
@@ -362,6 +402,68 @@ function M.match(unitName)
   return out
 end
 
+-- What the game itself says. A mob's own tooltip lists the open objectives it counts for (that covers
+-- groups like "Centaur slain", and drops nobody has looted yet), so it's read once per mob name until
+-- the quest log changes. Whether Forever's tooltips do this for kills, and for drops, isn't documented,
+-- so each is trusted to rule a guess out only after it has been seen to work (WarlockSixtyDB.tipQuests).
+local wants = {} -- mob name -> its match, or false
+local function trusted(kind)
+  local t = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.tipQuests
+  return type(t) == "table" and t[kind] == true
+end
+
+--- The open objective this mob's tooltip lists: a match, false (none listed) or nil (can't be read now).
+function M.ask(unit)
+  if not (C_TooltipInfo and C_TooltipInfo.GetUnit) then return nil end
+  local ok, data = pcall(C_TooltipInfo.GetUnit, unit)
+  local lines = ok and type(plain(data)) == "table" and plain(data.lines)
+  if type(lines) ~= "table" or #lines == 0 then return nil end
+  for _, l in ipairs(lines) do
+    local t = type(l) == "table" and l.leftText
+    if t ~= nil and plain(t) == nil then return nil end
+    if type(t) == "string" then
+      t = t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s*%-?%s*", "")
+      local name, _, need = M.parse(t)
+      for _, o in ipairs(current()) do
+        if (need and o.lower == name:lower()) or o.text:lower() == t:lower() then
+          if type(WarlockSixtyDB) == "table" then
+            if type(WarlockSixtyDB.tipQuests) ~= "table" then WarlockSixtyDB.tipQuests = {} end
+            WarlockSixtyDB.tipQuests[o.kind] = true
+          end
+          return { kind = o.kind, o = o, game = true }
+        end
+      end
+    end
+  end
+  return false
+end
+
+--- The game's yes/no "this mob counts for an open quest" (it works on a mob whose name is hidden).
+function M.related(unit)
+  return is(C_QuestLog and C_QuestLog.UnitIsRelatedToActiveQuest, unit)
+end
+local function someQuest()
+  return { kind = "other", game = true, o = { quest = "quest", text = "Counts for an open quest", name = "quest mob", lower = "quest mob", kind = "other" } }
+end
+
+-- The best match for a mob: sure by name or learned drop, else what its tooltip says, else the game's
+-- yes/no, else a guess from a shared word (dropped once tooltips are known to list drops and this one doesn't).
+local function bestMatch(unit, name)
+  if wants[name] ~= nil then return wants[name] or nil end
+  local best, guess
+  for _, m in ipairs(M.match(name)) do
+    if not m.maybe then best = best or m else guess = guess or m end
+  end
+  local says = M.ask(unit)
+  if not best and says then best = says end
+  if not best and says == false and guess and trusted("loot") then guess = nil end
+  if not best and not guess and not (says == false and trusted("kill")) and M.related(unit) then best = someQuest() end
+  best = best or guess
+  -- a tooltip that couldn't be read just now is asked again next time
+  if says ~= nil or not (C_TooltipInfo and C_TooltipInfo.GetUnit) then wants[name] = best or false end
+  return best
+end
+
 --- The tooltip line for one match.
 function M.line(unitName, m, named)
   local o = m.o
@@ -432,14 +534,22 @@ end
 -- Names of mobs seen near you this session, by GUID, so a corpse you loot can be named even when
 -- it isn't your target (gamepad soft targeting loots without targeting).
 local guidName, guidN = {}, 0
+local recent = {} -- their names, newest first (a dozen), to suggest for the hunt list
 local function remember(unit)
-  local guid = UnitGUID and UnitGUID(unit)
-  local name = UnitName and UnitName(unit)
-  if not guid or type(name) ~= "string" or guidName[guid] then return end
+  local guid, name = guidOf(unit), nameOf(unit)
+  if not guid or not name or guidName[guid] then return end
   if guidN > 500 then guidName, guidN = {}, 0 end
   guidName[guid], guidN = name, guidN + 1
+  if is(UnitIsPlayer, unit) or notAMob(unit) then return end
+  for i, n in ipairs(recent) do if n == name then table.remove(recent, i); break end end
+  table.insert(recent, 1, name)
+  recent[13] = nil
 end
 M.remember = remember
+--- Names of the mobs that last came near, newest first.
+function M.recent() return recent end
+--- The open objectives (read from the quest log only after it changed), and the learned drops.
+function M.open() return current(), drops() end
 
 -- The dead mob a loot slot came from: the game's loot source, else a dead target or soft-interact unit.
 -- Returns the name and how it was found, or nil and why not (for Diagnostics).
@@ -480,6 +590,7 @@ function M.onLoot()
         d[item:lower()] = d[item:lower()] or {}
         if not d[item:lower()][mob] then
           d[item:lower()][mob] = true
+          wants = {}
           if M.onStatus then pcall(M.onStatus) end
         end
       end
@@ -489,6 +600,7 @@ end
 
 function M.questsChanged()
   dirty = true
+  wants = {}
   if M.onStatus then pcall(M.onStatus) end
 end
 
@@ -503,6 +615,9 @@ end
 -- Learned drops, kill/tame/other objectives and "probably drops" guesses all count (most quests here
 -- are collect quests, and a drop is only learned once you loot one).
 -- Both have an on/off in the checklist header (opt().qSoundOff, opt().qMarkOff).
+-- The markers are the extra: Hunt.lua draws the addon's own icon over every quest mob with no key
+-- press. The key puts the skull on a mob from the hunt list first (any character), and with nothing
+-- to mark it looks for one farther off than nameplates reach (/targetexact).
 
 local heard, marked, seen, wantedSeen, seenN = {}, {}, {}, {}, 0
 local pending, order = {}, {} -- quest mobs waiting for the marker key: guid -> true, and oldest first
@@ -526,28 +641,20 @@ function M.set(key, on)
   if key == "qMarkOff" and M.arm then M.arm() end
 end
 
--- Your pet, anyone's pet or minion, or a unit you can't attack: never a quest mob. A tamed pet
--- keeps its creature's name ("Sunscale Scytheclaw") until renamed, so its name alone would match.
-local function notAMob(unit)
-  if UnitIsUnit and UnitIsUnit(unit, "pet") then return true end
-  if UnitPlayerControlled and UnitPlayerControlled(unit) then return true end
-  if UnitCanAttack and not UnitCanAttack("player", unit) then return true end
-  return false
-end
-M.notAMob = notAMob
+local function hunt() return ns.hunt end
+-- On the hunt list (Hunt.lua): a living unit whose name you pinned.
+local function pinned(unit) return hunt() and hunt().pinOn(unit) or nil end
+local function hasPins() return hunt() ~= nil and hunt().hasPins() end
+local function watching() return H.active() or hasPins() end
 
 -- What an open quest wants with this unit (a living mob you can attack, not a player or a pet), or nil.
 function M.wanted(unit)
-  if not UnitExists or not UnitExists(unit) then return nil end
-  if (UnitIsPlayer and UnitIsPlayer(unit)) or (UnitIsDead and UnitIsDead(unit)) then return nil end
-  if notAMob(unit) then return nil end
-  local name = UnitName and UnitName(unit)
-  local guess
-  for _, m in ipairs(M.match(name)) do
-    if not m.maybe then return m, name end
-    guess = guess or m
-  end
-  if guess then return guess, name end
+  if not H.active() or not is(UnitExists, unit) then return nil end
+  if is(UnitIsPlayer, unit) or is(UnitIsDead, unit) or notAMob(unit) then return nil end
+  local name = nameOf(unit)
+  if not name then return M.related(unit) and someQuest() or nil end
+  local m = bestMatch(unit, name)
+  if m then return m, name end
 end
 
 -- The game build WoW refused addon raid markers on (kept, so it's tried once per build, not every login).
@@ -583,9 +690,9 @@ end
 
 --- A unit came near (a nameplate, the mouseover or the target).
 function M.nearby(unit)
-  if not H.active() then return end
+  if not unit or not watching() then return end
   remember(unit)
-  local guid = UnitGUID and UnitGUID(unit)
+  local guid = guidOf(unit)
   if not guid then return end
   local src = unit:match("^nameplate") and "plate" or unit
   stats.src[src] = (stats.src[src] or 0) + 1
@@ -596,11 +703,12 @@ function M.nearby(unit)
     if stats.seen % 1000 == 0 then seen, lastToken = {}, {} end
     if stats.seen == 1 or stats.seen % 20 == 0 then noteNearby() end
   end
-  local sound, mark = M.soundOn(), M.markOn() and canMark()
+  local pin = pinned(unit) -- Hunt.lua sounds its own alarm for these
+  local sound, mark = M.soundOn() and not pin, M.markOn() and canMark()
   if not sound and not mark then return end
   if heard[guid] and (marked[guid] or pending[guid]) then return end
   local m, name = M.wanted(unit)
-  if not m then return end
+  if not m and not pin then return end
   if not wantedSeen[guid] then
     wantedSeen[guid], stats.wanted = true, stats.wanted + 1
     noteNearby()
@@ -647,19 +755,19 @@ local function plateTokens()
   end
   return out
 end
+M.plateTokens = plateTokens
 local function tokenFor(guid, skip)
-  if not UnitGUID then return nil end
   local t = lastToken[guid]
-  if t and t ~= skip and UnitGUID(t) == guid then return t end
+  if t and t ~= skip and guidOf(t) == guid then return t end
   for _, u in ipairs(plateTokens()) do
-    if u ~= skip and UnitGUID(u) == guid then return u end
+    if u ~= skip and guidOf(u) == guid then return u end
   end
   for i = 1, 40 do
     local u = "nameplate" .. i
-    if u ~= skip and UnitGUID(u) == guid then return u end
+    if u ~= skip and guidOf(u) == guid then return u end
   end
   for _, u in ipairs({ "target", "softenemy", "mouseover" }) do
-    if u ~= skip and UnitGUID(u) == guid then return u end
+    if u ~= skip and guidOf(u) == guid then return u end
   end
 end
 
@@ -668,7 +776,8 @@ end
 -- button's own marker action; "macro" runs /tm [@unit] k.
 local METHODS = { "raidtarget", "macro" }
 local method = 1
-local keyStats = { presses = 0, placed = 0, missed = 0, idle = 0 }
+local keyStats = { presses = 0, placed = 0, missed = 0, idle = 0, searches = 0 }
+local searching -- true while the key is readied to look for the hunt list instead of to mark
 local armWhy, lastPress = "nothing yet", "none yet"
 
 local function noteKey()
@@ -677,9 +786,10 @@ local function noteKey()
     local src = {}
     for k, n in pairs(stats.src) do src[#src + 1] = k .. " " .. n end
     table.sort(src)
-    diag.markKey = ("key %s via %s: %d presses, %d placed, %d placed nothing, %d with nothing readied; readied: %s; last press: %s; mobs noticed by: %s"):format(
+    diag.markKey = ("key %s via %s: %d presses, %d placed, %d placed nothing, %d with nothing readied; readied: %s; last press: %s; mobs noticed by: %s%s"):format(
       tostring(M.key and M.key() or "none"), METHODS[method], keyStats.presses, keyStats.placed, keyStats.missed,
-      keyStats.idle, armWhy, lastPress, #src > 0 and table.concat(src, ", ") or "nothing yet")
+      keyStats.idle, armWhy, lastPress, #src > 0 and table.concat(src, ", ") or "nothing yet",
+      keyStats.searches > 0 and ("; hunt list searches: " .. keyStats.searches) or "")
   end
   if M.onStatus then pcall(M.onStatus) end
 end
@@ -698,15 +808,18 @@ end
 
 -- The order markers are handed out in: star, diamond, then the rest in WoW's order. Each press takes
 -- the first one no living mob in view wears, so a freed star (its mob died or left) is used again first.
+-- The skull is the hunt list's: while something is on it, quest mobs get the other seven.
 local MARKER_ORDER = { 1, 3, 2, 4, 5, 6, 7, 8 }
+local SKULL = 8
 
 --- The first marker in MARKER_ORDER that no living mob you can see has (star when all are taken).
-function M.nextMarker()
-  local inUse = {}
+function M.nextMarker(forPin)
+  if forPin then return SKULL end
+  local inUse = { [SKULL] = hasPins() or nil }
   local function look(u)
-    local idx = GetRaidTargetIndex and GetRaidTargetIndex(u)
+    local idx = markOf(u)
     -- a marker on your pet (or another friendly) is free to move onto a quest mob
-    if idx and not (UnitIsDead and UnitIsDead(u)) and not notAMob(u) then inUse[idx] = true end
+    if idx and not is(UnitIsDead, u) and not notAMob(u) then inUse[idx] = true end
   end
   for _, u in ipairs({ "target", "softenemy", "mouseover" }) do look(u) end
   for _, u in ipairs(plateTokens()) do look(u) end
@@ -717,18 +830,20 @@ function M.nextMarker()
   return MARKER_ORDER[1]
 end
 
---- Quest mobs near you right now, unmarked and alive, best first: your target, your soft target,
+--- Mobs to mark near you right now, unmarked and alive, best first: any on the hunt list, then quest
+--- mobs: your target, your soft target,
 --- the ones noticed most recently, then any nameplate (and the mouseover). Returns the list
 --- ({ guid, unit }) and how many units were looked at. Looked up afresh on each key press.
 function M.candidates(skip)
-  local seenG, list, scanned = {}, {}, 0
+  local seenG, list, pins, scanned = {}, {}, {}, 0
   local function consider(u)
     if not u or u == skip then return end
-    local g = UnitGUID and UnitGUID(u)
+    local g = guidOf(u)
     if not g or seenG[g] then return end
     seenG[g], scanned = true, scanned + 1
-    if marked[g] or (GetRaidTargetIndex and GetRaidTargetIndex(u)) then return end
-    if M.wanted(u) then list[#list + 1] = { guid = g, unit = u } end
+    if marked[g] or markOf(u) then return end
+    if pinned(u) then pins[#pins + 1] = { guid = g, unit = u, pin = true }
+    elseif M.wanted(u) then list[#list + 1] = { guid = g, unit = u } end
   end
   consider("target")
   consider("softenemy")
@@ -738,24 +853,27 @@ function M.candidates(skip)
   for _, u in ipairs(plateTokens()) do consider(u) end
   for i = 1, 40 do consider("nameplate" .. i) end
   consider("mouseover")
-  return list, scanned
+  for i, c in ipairs(list) do pins[#pins + 1] = c end
+  return pins, scanned
 end
 
---- Points the marker key at the best quest mob near you and unmarked (see M.candidates), with the next marker;
---- with none, the key does nothing. Out of combat only (WoW's rule for secure buttons).
+--- Points the marker key at the best mob near you and unmarked (see M.candidates), with the next marker.
+--- With none, a press looks for the hunt list's mobs instead (/targetexact: it targets one as soon as the
+--- game lets you, farther off than nameplates show); with no hunt list the key does nothing.
+--- Out of combat only (WoW's rule for secure buttons).
 function M.arm(skip)
   if not markBtn then return end
   if locked() then armWhy = "no (in combat)"; return end
-  armed = nil
+  armed, searching = nil, nil
   if not M.markOn() then armWhy = "no (Mark quest mobs is off)"
   elseif not canMark() then armWhy = markBlocked and "no (WoW refused the marker)" or "no (in a raid, not leader or assist)"
   else
     local found, scanned = M.candidates(skip)
     local c = found[1]
     if c then
-      local marker = M.nextMarker()
+      local marker = M.nextMarker(c.pin)
       setMethod(c.unit, marker)
-      armed = { guid = c.guid, unit = c.unit, marker = marker, name = UnitName and UnitName(c.unit) }
+      armed = { guid = c.guid, unit = c.unit, marker = marker, name = nameOf(c.unit) }
       armWhy = ("%s for %s on %s"):format(MARKER_NAMES[marker], tostring(armed.name), c.unit)
       noteKey()
       return
@@ -764,7 +882,15 @@ function M.arm(skip)
     for _, g in ipairs(order) do if pending[g] then waiting = waiting + 1 end end
     armWhy = ("no (looked at %d mobs near you: none a quest wants unmarked; %d noticed earlier not found)"):format(scanned, waiting)
   end
-  markBtn:SetAttribute("type", nil)
+  local macro, who
+  if hunt() then macro, who = hunt().searchMacro() end
+  if macro then
+    markBtn:SetAttribute("type", "macro")
+    markBtn:SetAttribute("macrotext", macro)
+    searching, armWhy = true, "looking for " .. who
+  else
+    markBtn:SetAttribute("type", nil)
+  end
   noteKey()
 end
 
@@ -772,17 +898,17 @@ function M.armed() return armed end
 
 --- The armed token may now be another mob (a new target or mouseover): arm again if so.
 function M.recheck()
-  if armed and not (UnitGUID and UnitGUID(armed.unit) == armed.guid) then M.arm() end
+  if armed and guidOf(armed.unit) ~= armed.guid then M.arm() end
 end
 
 local function disarm()
   if not markBtn or locked() then return end
-  armed = nil
+  armed, searching = nil, nil
   markBtn:SetAttribute("type", nil)
 end
 
 local function placedOn(a)
-  return UnitGUID and UnitGUID(a.unit) == a.guid and GetRaidTargetIndex and GetRaidTargetIndex(a.unit) == a.marker
+  return guidOf(a.unit) == a.guid and markOf(a.unit) == a.marker
 end
 
 -- The marker is on the mob: count it, move to the next marker and the next mob.
@@ -811,6 +937,13 @@ end
 local function afterPress()
   keyStats.presses = keyStats.presses + 1
   local a = armed
+  if searching then
+    keyStats.searches = keyStats.searches + 1
+    lastPress = armWhy
+    if hunt() then hunt().searched() end
+    M.arm()
+    return
+  end
   if not a then
     keyStats.idle = keyStats.idle + 1
     lastPress = "nothing readied: " .. armWhy
@@ -819,7 +952,7 @@ local function afterPress()
   end
   if markBlocked then noteKey(); return end
   if placedOn(a) then placed(a); return end
-  if not (UnitGUID and UnitGUID(a.unit) == a.guid) then -- it had moved: nothing to judge
+  if guidOf(a.unit) ~= a.guid then -- it had moved: nothing to judge
     lastPress = "its mob had moved off " .. a.unit
     M.arm()
     return
@@ -850,7 +983,7 @@ if CreateFrame then
     -- PreClick, before its action runs, so whatever is near right now is what gets marked
     b:SetScript("PreClick", function()
       markingAt = (GetTime and GetTime()) or 0
-      if not locked() and H.active() then pcall(M.arm) end
+      if not locked() and watching() then pcall(M.arm) end
     end)
     b:SetScript("PostClick", function() pcall(afterPress) end)
   end
@@ -922,6 +1055,10 @@ function M.status()
   if markBlocked and M.markOn() then text = text .. " · |cffff6060no markers|r"
   elseif M.markOn() and not M.key() then text = text .. " · |cffffd100set a marker key|r" end
   if platesNote then lines[#lines + 1] = "Nameplate range: " .. platesNote end
+  if M.platesOff() then
+    text = text .. " · |cffff6060nameplates are off (V)|r"
+    lines[#lines + 1] = "|cffff6060Enemy nameplates are off,|r so quest mobs can't be spotted or get an icon. Press V to show them."
+  end
   if stats.seen == 0 then
     lines[#lines + 1] = " "
     lines[#lines + 1] = "|cffffd100No mobs noticed yet.|r Mobs are noticed when their nameplate shows (turn enemy nameplates on), or when you target or soft-target them."
@@ -933,7 +1070,7 @@ function M.status()
     local key = M.key()
     lines[#lines + 1] = key and ("Marker key: |cffffd100%s|r. %s"):format(key, armed
       and ("Next press puts the %s on %s."):format(MARKER_NAMES[armed.marker], tostring(armed.name))
-      or "Nothing to mark right now.") or "|cffffd100No marker key yet:|r click Marker key at the top right and press a key."
+      or (searching and ("Next press is " .. armWhy .. ".")) or "Nothing to mark right now.") or "|cffffd100No marker key yet:|r click Marker key at the top right and press a key."
     if key then
       lines[#lines + 1] = ("Presses: %d (%d placed, %d placed nothing). Last: %s"):format(keyStats.presses,
         keyStats.placed, keyStats.missed, lastPress)
@@ -984,10 +1121,13 @@ end
 
 -- ---------- Nameplate range ----------
 -- Quest mobs are noticed when their nameplate shows, so on the Hunter (with the sound or markers on)
--- the nameplate range is raised to the most the game allows, once per login, out of combat. It's
--- WoW's nameplateMaxDistance setting (saved by the game). Each client caps it (Classic Era 20 yards,
--- TBC/Wrath Classic 41, retail 60), refusing or lowering a bigger number, so it asks for 60, then 41,
--- and keeps what the game reports. It never lowers it.
+-- (any character with a hunt list) the nameplate range is raised to the most the game allows, once per
+-- login, out of combat. It's WoW's nameplateMaxDistance setting (saved by the game). Each client caps
+-- it (Classic Era 20 yards, TBC/Wrath Classic 41, retail 60; Forever's cap isn't published, and
+-- RareScanner tells its Forever players to ask for 80), refusing or lowering a bigger number, so it asks
+-- for 80, then 60, then 41, and keeps what the game reports. It never lowers it.
+-- With enemy nameplates off nothing can be noticed or drawn, so they're switched on, once ever: turn
+-- them off again (V) and they stay off, and the header status says so.
 local PLATE_CVAR = "nameplateMaxDistance"
 local platesDone, platesWanted = false, false
 
@@ -1001,17 +1141,27 @@ local function setCvar(name, v)
   if set then pcall(set, name, tostring(v)) end
 end
 
+--- True when the game's enemy nameplates are switched off.
+function M.platesOff() return getCvar("nameplateShowEnemies") == 0 end
+
 --- Raises the nameplate range. Returns the note it saved ("41 yd (raised from 20 …)").
 function M.widenPlates()
-  if platesDone or not H.active() or not (M.soundOn() or M.markOn()) then return platesNote end
+  local quest = H.active() and (M.soundOn() or M.markOn() or (hunt() and hunt().iconsOn()))
+  if platesDone or not (quest or hasPins()) then return platesNote end
   if locked() then platesWanted = true; return platesNote end
   platesDone, platesWanted = true, false
+  if getCvar("nameplateShowEnemies") == 0 and not off("platesAsked") then
+    WarlockSixtyDB.opt = WarlockSixtyDB.opt or {}
+    WarlockSixtyDB.opt.platesAsked = true
+    setCvar("nameplateShowEnemies", 1)
+    if ns.say then ns.say("Switched enemy nameplates on: quest mobs are spotted by them. V turns them off again.") end
+  end
   local was = getCvar(PLATE_CVAR)
   if not was then
     platesNote = "no " .. PLATE_CVAR .. " setting on this client"
   else
     local now = was
-    for _, want in ipairs({ 60, 41 }) do
+    for _, want in ipairs({ 80, 60, 41 }) do
       if want <= now then break end
       setCvar(PLATE_CVAR, want)
       now = getCvar(PLATE_CVAR) or now
@@ -1064,7 +1214,7 @@ if CreateFrame then
       -- a moment later: which character this is is known once the main file has logged in
       if C_Timer and C_Timer.After then C_Timer.After(1, function() pcall(M.widenPlates) end) else pcall(M.widenPlates) end
     elseif e == "PLAYER_REGEN_ENABLED" then
-      if H.active() then M.arm() end
+      if watching() then M.arm() end
       if platesWanted then pcall(M.widenPlates) end
     elseif e == "NAME_PLATE_UNIT_REMOVED" then
       if a1 then plateUnits[a1] = nil end

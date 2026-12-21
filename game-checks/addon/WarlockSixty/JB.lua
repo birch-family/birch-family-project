@@ -680,6 +680,8 @@ local function openChecklist() local c = need("checklist"); if c then c.toggle()
 
 local bList = button("Checklist", 84, function() openChecklist() end)
 bList:SetPoint("TOPRIGHT", -28, -10)
+local bHunt = button("Hunt list...", 92, function() local h = need("hunt"); if h then h.toggleWindow() end end)
+bHunt:SetPoint("TOPRIGHT", -12, -180)
 
 function refresh()
   if not opt then return end
@@ -790,11 +792,15 @@ ui.events:SetScript("OnEvent", function(_, event, ...)
   wrapped[event](...)
 end)
 
--- /w60 list (checklist), /w60 menu, /w60 revive (a test run), /w60 ah (Auctionator lists), /w60 buffs (raid buffs bar), everything else goes to the checklist's /w60.
+-- /w60 list (checklist), /w60 menu, /w60 revive (a test run), /w60 ah (Auctionator lists), /w60 buffs (raid buffs bar), /w60 hunt [name|target|clear] (hunt list), everything else goes to the checklist's /w60.
 local checklistSlash = SlashCmdList.WARLOCKSIXTY
 SlashCmdList.WARLOCKSIXTY = function(msg)
+  local hunted = (msg or ""):match("^%s*[Hh][Uu][Nn][Tt]%f[%W]%s*(.*)$") -- before lower(): it can carry a mob's name
   msg = (msg or ""):lower()
-  if msg == "menu" then togglePanel()
+  if hunted then
+    local h = need("hunt")
+    if h then h.slash(hunted) end
+  elseif msg == "menu" then togglePanel()
   elseif msg == "revive" then arm("test")
   elseif msg == "list" then openChecklist()
   elseif msg == "buffs debug" or msg == "raid-buffs debug" then
@@ -813,5 +819,5 @@ end
 
 -- For tools/addon-sim.lua only.
 ns.jb = { arm = arm, addPick = addPick, removePick = removePick, spellPick = spellPick, itemPick = itemPick, macroFor = macroFor,
-  button = rb, panel = panel, listButton = bList, picker = picker, openPicker = openPicker, minimap = mb, status = status,
+  button = rb, panel = panel, listButton = bList, huntButton = bHunt, picker = picker, openPicker = openPicker, minimap = mb, status = status,
   pending = function() return pending end }

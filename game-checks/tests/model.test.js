@@ -142,6 +142,8 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   g.diag = { ...g.diag, hunterBar: 'ammo 250 (Sharp Arrow); food no Well Fed food; pet none out' };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }),
     /Hunter buffs bar: ammo 250 \(Sharp Arrow\); food no Well Fed food; pet none out/);
+  g.diag = { ...g.diag, hunt: '3 icons drawn, 1 alarms (last: Mazzranache); hunting 1' };
+  assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Hunt: 3 icons drawn, 1 alarms \(last: Mazzranache\); hunting 1/);
   g.diag = { ...g.diag, disenchant: '7 bag slots looked at, 4 faded (Enchanting 75)', petProbe: 'GetPetHappiness=nil; family Cat' };
   const more = diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 });
   assert.match(more, /Disenchant bag fade: 7 bag slots looked at, 4 faded \(Enchanting 75\)/);

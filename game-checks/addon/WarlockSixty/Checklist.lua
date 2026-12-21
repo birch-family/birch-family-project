@@ -35,7 +35,7 @@ local RAID_IDS = { barrow = true, hyjal = true, onyraid = true }
 local MOONCLOTH_HEADSUP = 4 * 3600 -- pop up with a heads-up badge within 4 hours of ready
 
 local win, scroll, content, summary, foot, hideDone
-local qSound, qMark, qStatus, markKey -- Hunter: nearby quest mob sound and markers on/off, what they watch, the marker key
+local qSound, qMark, qStatus, markKey, huntBtn -- Hunter: nearby quest mob sound and markers on/off, what they watch, the marker key
 local profitBar, profitBarTitle, profitTrackerBtn, profitEmpty, profitMore, undercutStrip, undercutText
 -- AH craft rows shown under Daily (left column); the rest (6-10) go in the right column under Weekly.
 local PROFIT_LEFT = 5
@@ -557,7 +557,7 @@ local function build()
       return cb
     end
     qSound = toggle("qSoundOff", "Quest mob sound", "A short sound when a mob your open quests want comes near (its nameplate shows, or you mouse over or target it). Once per mob, not in combat.", 110)
-    qMark = toggle("qMarkOff", "Mark quest mobs", "Readies a raid marker for each quest mob that comes near: the first free of star, diamond, circle, triangle, moon, square, cross, skull; your Marker key (top right) places it. Solo they're yours alone; in a party everyone sees them; in a raid only as leader or assist.", 250)
+    qMark = toggle("qMarkOff", "Mark quest mobs", "The icons over quest mobs need no key (see Hunt list). This adds WoW's own raid markers, for a party to see: each press of your Marker key (top right) puts the first free of star, diamond, circle, triangle, moon, square, cross, skull on a quest mob near you, or the skull on a mob from your hunt list. Solo they're yours alone; in a party everyone sees them; in a raid only as leader or assist.", 250)
     -- what they're watching, so a quiet session says why (hover for each objective)
     qStatus = CreateFrame("Button", nil, win)
     qStatus:SetPoint("TOPLEFT", 390, -50)
@@ -619,11 +619,24 @@ local function build()
     markKey:SetScript("OnEnter", function(self)
       tooltip(self, "Marker key", { "Click, then press a key you don't use (F12, say). That key puts the next raid marker on the quest mob that last came near.",
         "WoW only lets a marker be placed from a key you press. On the Steam Deck, set A (or another button you press often) to also send this key in Steam Input; each press then marks the next quest mob near you with the first marker no living mob in view has: star, then diamond, then the rest.",
+        "With nothing to mark, a press looks for the mobs on your hunt list instead, farther off than nameplates show, and targets one as soon as WoW allows.",
         "Out of combat only: WoW freezes the key in combat." })
     end)
     markKey:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     win:HookScript("OnShow", keyText)
     keyText()
+    if ns.hunt then
+      local okH, hb = pcall(CreateFrame, "Button", nil, win, "UIPanelButtonTemplate")
+      huntBtn = okH and hb or CreateFrame("Button", nil, win)
+      huntBtn:SetSize(86, 20)
+      huntBtn:SetPoint("RIGHT", markKey, "LEFT", -6, 0)
+      huntBtn:SetText("Hunt list")
+      huntBtn:SetScript("OnClick", function() ns.hunt.toggleWindow() end)
+      huntBtn:SetScript("OnEnter", function(self)
+        tooltip(self, "Hunt list", { "Pick named mobs to watch for: an alarm, a big skull over them and a line to them when they come near. Also the settings for the icons over quest mobs." })
+      end)
+      huntBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    end
   end
 
   -- The scroll frame template draws a scroll bar with arrows the gamepad cursor can click. If a
