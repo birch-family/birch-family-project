@@ -557,7 +557,7 @@ local function build()
       return cb
     end
     qSound = toggle("qSoundOff", "Quest mob sound", "A short sound when a mob your open quests want comes near (its nameplate shows, or you mouse over or target it). Once per mob, not in combat.", 110)
-    qMark = toggle("qMarkOff", "Mark quest mobs", "Readies the next raid marker for each quest mob that comes near, cycling star to skull; your Marker key (top right) places it. Solo they're yours alone; in a party everyone sees them; in a raid only as leader or assist.", 250)
+    qMark = toggle("qMarkOff", "Mark quest mobs", "Readies a raid marker for each quest mob that comes near: the first free of star, diamond, circle, triangle, moon, square, cross, skull; your Marker key (top right) places it. Solo they're yours alone; in a party everyone sees them; in a raid only as leader or assist.", 250)
     -- what they're watching, so a quiet session says why (hover for each objective)
     qStatus = CreateFrame("Button", nil, win)
     qStatus:SetPoint("TOPLEFT", 390, -50)
@@ -618,7 +618,7 @@ local function build()
     end)
     markKey:SetScript("OnEnter", function(self)
       tooltip(self, "Marker key", { "Click, then press a key you don't use (F12, say). That key puts the next raid marker on the quest mob that last came near.",
-        "WoW only lets a marker be placed from a key you press. On the Steam Deck, set A (or another button you press often) to also send this key in Steam Input; each press then marks the next quest mob, cycling star to skull.",
+        "WoW only lets a marker be placed from a key you press. On the Steam Deck, set A (or another button you press often) to also send this key in Steam Input; each press then marks the next quest mob near you with the first marker no living mob in view has: star, then diamond, then the rest.",
         "Out of combat only: WoW freezes the key in combat." })
     end)
     markKey:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)

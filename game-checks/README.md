@@ -302,9 +302,12 @@ the Warlock.
   targeting). Kill, tame and other objectives count, and so do quest drops, learned or "probably"
   (most Barrens quests are collect quests, and a drop is only learned once you loot one).
   - **Quest mob sound:** a short ping, once per mob. None in combat, at most one every 3 seconds.
-  - **Mark quest mobs:** readies the next raid marker for each one, cycling star, circle, diamond,
-    triangle, moon, square, cross, skull, then star again (the marker moves off the mob that had
-    it). WoW (Forever) doesn't let an addon place a marker by itself, only from a key you press, so
+  - **Mark quest mobs:** readies a raid marker for each one: the first marker that no living mob
+    in view wears, in the order star, diamond, circle, triangle, moon, square, cross, skull. So the
+    first quest mob always gets the star, a second one alive at the same time the purple diamond,
+    and so on; once the star's mob dies or leaves view, the star is free and goes on the next one.
+    (With all eight taken, the star moves.) Ground (world) markers can't be put under a mob: WoW
+    places those only at your feet or your cursor, and only in a group. WoW (Forever) doesn't let an addon place a marker by itself, only from a key you press, so
     a **Marker key** places it:
     - Click **Set marker key** at the top right of the Hunter checklist, then press a key you don't
       use (F12, say). It's bound to the secure button `JBQuestMark` and saved; it's also in WoW's
@@ -320,10 +323,20 @@ the Warlock.
     - Each press picks its mob right then (out of combat WoW lets the button change just before its
       action runs): your target if a quest wants it, then your soft target, then the quest mobs
       noticed most recently, then any quest mob's nameplate, then the mouseover; never one already
-      marked or dead. Nameplates are found through the game's nameplate list as well as the event
-      that showed them. WoW freezes the key in combat, so it's emptied when combat starts and
+      marked or dead, and never your pet, another player's pet or a unit you can't attack (a tamed
+      pet keeps its creature's name, "Sunscale Scytheclaw", until you rename it). A marker sitting
+      on your pet doesn't count as taken, so the next press moves it onto the quest mob. Nameplates are tracked as they appear and disappear (and through the game's
+      nameplate list too), so every quest mob with a nameplate is in the running. WoW freezes the key in combat, so it's emptied when combat starts and
       readied again when it ends. Diagnostics also says how mobs were noticed ("mobs noticed by:
       plate 30, softenemy 8, target 2").
+    - A marker that shows a moment after the press still counts as placed, even if a mouseover
+      readied the key for another mob meanwhile.
+    - **Marker above the head:** WoW draws raid markers only on nameplates, never on the mob
+      itself, and Blizzard's nameplate puts it beside the name. On the Hunter the addon moves it to
+      just above the nameplate and makes it half as big again, so it reads as over the mob's head.
+      That works on Blizzard's own nameplates only: a nameplate addon (Plater, say) draws its own
+      markers where it chooses. Diagnostics shows it ("Raid marker placement: 12 nameplates lifted
+      (marker above the nameplate)", or the problem with the latest nameplate).
 
     Solo the markers are yours alone, in a party everyone sees them, and in a raid it marks only if
     you're leader or assist. If WoW refuses a marker (Forever reports that as `UNKNOWN()`), marking

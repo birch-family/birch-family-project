@@ -495,7 +495,7 @@ end
 -- ---------- Nearby quest mobs: a sound and a raid marker ----------
 -- When a mob an open quest wants comes near (its nameplate appears, about 40 yards; or you mouse
 -- over, target or soft-target it), play a short sound once for it (not in combat, at most every 3
--- seconds) and arm the marker key for it with the next raid marker, cycling star, circle, ... skull.
+-- seconds) and arm the marker key for it with the first free raid marker: star, diamond, circle, ... skull.
 -- WoW (Forever) doesn't let an addon place a marker by itself, only from a key you press: the
 -- secure button JBQuestMark places it, from a key bound in the checklist header. On the Steam Deck
 -- one button you press often (A) can also send that key. WoW freezes the button in combat, so it's
@@ -507,9 +507,10 @@ end
 local heard, marked, seen, wantedSeen, seenN = {}, {}, {}, {}, 0
 local pending, order = {}, {} -- quest mobs waiting for the marker key: guid -> true, and oldest first
 local lastToken = {} -- guid -> the unit token it was last seen with (a nameplate preferred)
+local plateUnits = {} -- nameplate unit tokens showing now, from the game's added/removed events
 local armed, markBtn -- what the marker key will mark ({ guid, unit, marker, name }), and its secure button
 local platesNote -- the nameplate range, once raised (see M.widenPlates)
-local lastSound, lastMark, markBlocked = 0, 0, false
+local lastSound, markBlocked = 0, false
 local stats = { seen = 0, wanted = 0, sounds = 0, marks = 0, src = {} }
 
 local function off(key)
@@ -525,10 +526,21 @@ function M.set(key, on)
   if key == "qMarkOff" and M.arm then M.arm() end
 end
 
--- What an open quest wants with this unit (a living mob, not a player), or nil.
+-- Your pet, anyone's pet or minion, or a unit you can't attack: never a quest mob. A tamed pet
+-- keeps its creature's name ("Sunscale Scytheclaw") until renamed, so its name alone would match.
+local function notAMob(unit)
+  if UnitIsUnit and UnitIsUnit(unit, "pet") then return true end
+  if UnitPlayerControlled and UnitPlayerControlled(unit) then return true end
+  if UnitCanAttack and not UnitCanAttack("player", unit) then return true end
+  return false
+end
+M.notAMob = notAMob
+
+-- What an open quest wants with this unit (a living mob you can attack, not a player or a pet), or nil.
 function M.wanted(unit)
   if not UnitExists or not UnitExists(unit) then return nil end
   if (UnitIsPlayer and UnitIsPlayer(unit)) or (UnitIsDead and UnitIsDead(unit)) then return nil end
+  if notAMob(unit) then return nil end
   local name = UnitName and UnitName(unit)
   local guess
   for _, m in ipairs(M.match(name)) do
@@ -623,12 +635,14 @@ local function locked() return InCombatLockdown and InCombatLockdown() end
 -- A unit token that is this mob right now: its nameplate first (steady while it shows), then
 -- target, soft target or mouseover (those move to other mobs; see M.recheck).
 local function plateTokens()
-  local out = {}
+  local out, have = {}, {}
+  for u in pairs(plateUnits) do out[#out + 1], have[u] = u, true end
+  table.sort(out)
   if C_NamePlate and C_NamePlate.GetNamePlates then
     local ok, plates = pcall(C_NamePlate.GetNamePlates)
     for _, p in ipairs((ok and type(plates) == "table") and plates or {}) do
       local u = p.namePlateUnitToken or (p.UnitFrame and p.UnitFrame.unit)
-      if type(u) == "string" then out[#out + 1] = u end
+      if type(u) == "string" and not have[u] then out[#out + 1], have[u] = u, true end
     end
   end
   return out
@@ -682,6 +696,27 @@ local function setMethod(unit, marker)
   end
 end
 
+-- The order markers are handed out in: star, diamond, then the rest in WoW's order. Each press takes
+-- the first one no living mob in view wears, so a freed star (its mob died or left) is used again first.
+local MARKER_ORDER = { 1, 3, 2, 4, 5, 6, 7, 8 }
+
+--- The first marker in MARKER_ORDER that no living mob you can see has (star when all are taken).
+function M.nextMarker()
+  local inUse = {}
+  local function look(u)
+    local idx = GetRaidTargetIndex and GetRaidTargetIndex(u)
+    -- a marker on your pet (or another friendly) is free to move onto a quest mob
+    if idx and not (UnitIsDead and UnitIsDead(u)) and not notAMob(u) then inUse[idx] = true end
+  end
+  for _, u in ipairs({ "target", "softenemy", "mouseover" }) do look(u) end
+  for _, u in ipairs(plateTokens()) do look(u) end
+  for i = 1, 40 do look("nameplate" .. i) end
+  for _, k in ipairs(MARKER_ORDER) do
+    if not inUse[k] then return k end
+  end
+  return MARKER_ORDER[1]
+end
+
 --- Quest mobs near you right now, unmarked and alive, best first: your target, your soft target,
 --- the ones noticed most recently, then any nameplate (and the mouseover). Returns the list
 --- ({ guid, unit }) and how many units were looked at. Looked up afresh on each key press.
@@ -718,7 +753,7 @@ function M.arm(skip)
     local found, scanned = M.candidates(skip)
     local c = found[1]
     if c then
-      local marker = lastMark % 8 + 1
+      local marker = M.nextMarker()
       setMethod(c.unit, marker)
       armed = { guid = c.guid, unit = c.unit, marker = marker, name = UnitName and UnitName(c.unit) }
       armWhy = ("%s for %s on %s"):format(MARKER_NAMES[marker], tostring(armed.name), c.unit)
@@ -752,7 +787,6 @@ end
 
 -- The marker is on the mob: count it, move to the next marker and the next mob.
 local function placed(a)
-  lastMark = a.marker
   marked[a.guid], pending[a.guid] = true, nil
   for i = #order, 1, -1 do if order[i] == a.guid then table.remove(order, i) end end
   stats.marks, keyStats.placed = stats.marks + 1, keyStats.placed + 1
@@ -791,9 +825,12 @@ local function afterPress()
     return
   end
   if C_Timer and C_Timer.After then
+    -- events may re-ready the key in this half second (a new table for the same mob), so judge by
+    -- the mob: its marker showing counts, whatever the key is readied for now
     C_Timer.After(0.5, function()
-      if armed ~= a then return end
-      if placedOn(a) then pcall(placed, a) else pcall(missed, a) end
+      if marked[a.guid] then return end
+      if placedOn(a) then pcall(placed, a)
+      elseif not armed or armed.guid == a.guid then pcall(missed, a) end
     end)
   else
     missed(a)
@@ -905,6 +942,46 @@ function M.status()
   return text, lines
 end
 
+-- ---------- Raid markers above the nameplate ----------
+-- WoW draws a raid marker only on the mob's nameplate (and unit frames); Blizzard's nameplates put it
+-- at the side. On the Hunter it's moved to sit centred above the nameplate, half as big again, so it
+-- reads as over the mob's head. Blizzard's own nameplates only: a nameplate addon draws its own.
+local lift = { moved = 0, why = nil }
+function M.liftIcon(unit)
+  if not H.active() then return end
+  local why
+  if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then why = "no C_NamePlate"
+  else
+    local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+    local uf = ok and type(plate) == "table" and plate.UnitFrame
+    local f = uf and (uf.RaidTargetFrame or uf.RaidTargetIcon or uf.raidTargetIcon)
+    if not uf then why = "no Blizzard nameplate frame (a nameplate addon draws them)"
+    elseif not f then why = "no raid icon on Blizzard's nameplate frame"
+    elseif f.IsForbidden and f:IsForbidden() == true then why = "nameplate locked by WoW here"
+    else
+      local anchor = uf.name or uf.healthBar or uf
+      local okP = pcall(function()
+        f:ClearAllPoints()
+        f:SetPoint("BOTTOM", anchor, "TOP", 0, 2)
+        if f.SetScale then f:SetScale(1.5) end
+      end)
+      if okP and not f.jbLifted then f.jbLifted, lift.moved = true, lift.moved + 1 end
+      if not okP then why = "WoW refused moving it" end
+    end
+  end
+  lift.why = why -- describes the latest nameplate, so one that worked clears an older problem
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if diag then
+    diag.raidIcon = lift.why and ("%d nameplates lifted; last problem: %s"):format(lift.moved, lift.why)
+      or ("%d nameplates lifted (marker above the nameplate)"):format(lift.moved)
+  end
+end
+
+-- Blizzard re-anchors a nameplate as it sets it up, so this runs a moment after the game's own handler.
+local function liftSoon(unit)
+  if C_Timer and C_Timer.After then C_Timer.After(0, function() pcall(M.liftIcon, unit) end) else pcall(M.liftIcon, unit) end
+end
+
 -- ---------- Nameplate range ----------
 -- Quest mobs are noticed when their nameplate shows, so on the Hunter (with the sound or markers on)
 -- the nameplate range is raised to the most the game allows, once per login, out of combat. It's
@@ -970,11 +1047,17 @@ if CreateFrame then
   ev:RegisterEvent("PLAYER_REGEN_DISABLED")
   ev:RegisterEvent("PLAYER_REGEN_ENABLED")
   ev:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+  ev:RegisterEvent("RAID_TARGET_UPDATE")
   -- gamepad soft targeting (Steam Deck): newer clients only, so a client without it isn't an error
   pcall(ev.RegisterEvent, ev, "PLAYER_SOFT_ENEMY_CHANGED")
   ev:SetScript("OnEvent", function(_, e, a1, a2)
     if e == "LOOT_OPENED" then M.onLoot()
-    elseif e == "NAME_PLATE_UNIT_ADDED" then M.nearby(a1)
+    elseif e == "NAME_PLATE_UNIT_ADDED" then
+      if a1 then plateUnits[a1] = true end
+      M.nearby(a1)
+      if H.active() then liftSoon(a1) end
+    elseif e == "RAID_TARGET_UPDATE" then
+      if H.active() then for u in pairs(plateUnits) do liftSoon(u) end end
     elseif e == "PLAYER_SOFT_ENEMY_CHANGED" then M.nearby("softenemy"); M.recheck()
     elseif e == "PLAYER_REGEN_DISABLED" then disarm()
     elseif e == "PLAYER_ENTERING_WORLD" then
@@ -983,7 +1066,9 @@ if CreateFrame then
     elseif e == "PLAYER_REGEN_ENABLED" then
       if H.active() then M.arm() end
       if platesWanted then pcall(M.widenPlates) end
-    elseif e == "NAME_PLATE_UNIT_REMOVED" then if armed and armed.unit == a1 then M.arm(a1) end
+    elseif e == "NAME_PLATE_UNIT_REMOVED" then
+      if a1 then plateUnits[a1] = nil end
+      if armed and armed.unit == a1 then M.arm(a1) end
     elseif e == "PLAYER_LOGOUT" then if H.active() then noteNearby(); noteKey() end
     elseif e == "UPDATE_MOUSEOVER_UNIT" then M.nearby("mouseover"); M.recheck()
     elseif e == "PLAYER_TARGET_CHANGED" then M.nearby("target"); M.recheck()

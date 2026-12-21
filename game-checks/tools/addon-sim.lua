@@ -2283,7 +2283,7 @@ do
     check(mb and table.concat(mb.clicks or {}, ",") == "LeftButtonDown", "the marker key's secure button exists and acts on one half of a press")
     -- what WoW does on a press: the secure button places the marker its attributes say (each way can
     -- be switched off here, as if the game didn't honour it), or refuses it
-    local refuse, ignores, icons = false, {}, {}
+    local refuse, ignores, icons, late = false, {}, {}, nil
     GetRaidTargetIndex = function(u) return plates[u] and icons[plates[u][2]] end
     local function press()
       mb.scripts.PreClick(mb, "LeftButton")
@@ -2293,7 +2293,7 @@ do
       if unit and not ignores[t] then
         if refuse then fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "UNKNOWN()")
         elseif plates[unit] then
-          icons[plates[unit][2]] = tonumber(k)
+          if late then late[#late + 1] = { plates[unit][2], tonumber(k) } else icons[plates[unit][2]] = tonumber(k) end
           marks[#marks + 1] = unit .. "=" .. k
         end
       end
@@ -2348,12 +2348,12 @@ do
     ignores.raidtarget = true
     press()
     settle()
-    check(#marks == 1 and mb.attrs.type == "macro" and readied() == "nameplate3=2"
+    check(#marks == 1 and mb.attrs.type == "macro" and readied() == "nameplate3=3"
       and WarlockSixtyDB.diag.markKey:find("no marker appeared on Adult Plainstrider (raidtarget); next press tries macro", 1, true),
       "a press that places nothing is noticed a moment later, and the key switches to /tm for the same mob")
     press()
-    check(#played == 1 and marks[2] == "nameplate3=2",
-      "the next quest mob gets the next marker (circle); sounds are at most one every 3 seconds")
+    check(#played == 1 and marks[2] == "nameplate3=3",
+      "while the star's mob is alive and in view, the next quest mob gets the purple diamond; sounds are at most one every 3 seconds")
     T = T + 5
     state.combat = true
     plates.mouseover = { "Ornery Plainstrider", "G-4" }
@@ -2362,7 +2362,7 @@ do
     state.combat = false
     fire("PLAYER_REGEN_ENABLED")
     press()
-    check(marks[3] == "mouseover=3", "after combat the key is readied for it")
+    check(marks[3] == "mouseover=2", "after combat the key is readied for it (circle: star and diamond are taken)")
     hui.qSound:SetChecked(false); hui.qSound:Click()
     hui.qMark:SetChecked(false); hui.qMark:Click()
     plates.nameplate1[2] = "G-5"
@@ -2375,9 +2375,9 @@ do
     plates.nameplate1[2] = "G-6"
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
     press()
-    check(#played == 2 and marks[4] == "nameplate1=4" and not WarlockSixtyDB.opt.qSoundOff,
-      "switched back on, they work again")
-    check(WarlockSixtyDB.diag.nearby == "6 mobs came near, 4 quest mobs, 2 sounds, 4 marks; last: marker 4 on Ornery Plainstrider",
+    check(#played == 2 and marks[4] == "nameplate1=1" and not WarlockSixtyDB.opt.qSoundOff,
+      "switched back on, they work again; the star's first mob is gone, so the star goes on this one")
+    check(WarlockSixtyDB.diag.nearby == "6 mobs came near, 4 quest mobs, 2 sounds, 4 marks; last: marker 1 on Ornery Plainstrider",
       "what they did goes to the diagnostics, with how many mobs came near and how many a quest wanted")
     -- counts first ("0/6 Kolkar Stormer slain", with no objective type) is still a kill objective,
     -- and a mob whose name only suggests the quest item (Barrens Kodo, Kodo Horn) counts too
@@ -2390,13 +2390,13 @@ do
     T = T + 5
     fire("NAME_PLATE_UNIT_ADDED", "nameplate5")
     press(); press()
-    check(#played == 4 and marks[5] == "nameplate5=5" and marks[6] == "nameplate4=6",
+    check(#played == 4 and marks[5] == "nameplate5=4" and marks[6] == "nameplate4=5",
       "a kill objective written counts-first and a probable drop both get the sound; the key marks the newest first, then the one before")
     -- gamepad soft targeting notices a mob too
     plates.softenemy = { "Kolkar Stormer", "G-10" }
     T = T + 5
     fire("PLAYER_SOFT_ENEMY_CHANGED")
-    check(#played == 5 and readied() == "softenemy=7", "a soft-targeted quest mob (Steam Deck gamepad) gets them too")
+    check(#played == 5 and readied() == "softenemy=6", "a soft-targeted quest mob (Steam Deck gamepad) gets them too")
     plates.softenemy = { "Kolkar Drudge", "G-2" }
     fire("PLAYER_SOFT_ENEMY_CHANGED")
     check(mb.attrs.type == nil, "when the soft target moves to another mob, the key no longer points at it")
@@ -2432,7 +2432,7 @@ do
     -- a nameplate going away takes the key off it; combat disarms it and the end of combat re-arms it
     plates.nameplate6 = { "Kolkar Stormer", "G-12" }
     fire("NAME_PLATE_UNIT_ADDED", "nameplate6")
-    check(readied() == "nameplate6=7", "a new quest mob readies the key (moon)")
+    check(readied() == "nameplate6=6", "a new quest mob readies the key (square: star to moon are taken)")
     plates.nameplate6 = nil
     fire("NAME_PLATE_UNIT_REMOVED", "nameplate6")
     check(mb.attrs.type == nil, "its nameplate going away (out of range) unreadies it")
@@ -2442,17 +2442,82 @@ do
     check(mb.attrs.type == nil, "entering combat unreadies the key, so a frozen key can't mark the wrong mob")
     fire("PLAYER_REGEN_ENABLED")
     press()
-    check(marks[7] == "nameplate7=7", "leaving combat readies it again")
+    check(marks[7] == "nameplate7=6", "leaving combat readies it again")
     -- each press looks again right then: your target comes first, and a quest mob whose nameplate
     -- showed without the key hearing of it (or that it lost track of) is still found
     plates.nameplate12 = { "Kolkar Stormer", "G-14" }
     plates.target = { "Ornery Plainstrider", "G-15" }
     press()
-    check(marks[8] == "target=8", "a press marks your target first when a quest wants it")
+    check(marks[8] == "target=7", "a press marks your target first when a quest wants it")
     press()
-    check(marks[9] == "nameplate12=1", "the next press finds a quest mob's nameplate it was never told about, and the markers wrap to star")
-    plates.target, plates.nameplate12 = nil, nil
-    check(WarlockSixtyDB.diag.markKey:find("mobs noticed by: mouseover 1, plate ", 1, true)
+    check(marks[9] == "nameplate12=8", "the next press finds a quest mob's nameplate it was never told about (skull, the last free one)")
+    -- the star's mob dies: the star is free again and goes on the next quest mob first
+    local deadG = plates.nameplate1[2]
+    local uid = UnitIsDead
+    UnitIsDead = function(u) return plates[u] ~= nil and plates[u][2] == deadG or (uid and uid(u)) or false end
+    plates.nameplate13 = { "Kolkar Stormer", "G-16" }
+    press()
+    check(marks[10] == "nameplate13=1", "when the star's mob dies, the next quest mob gets the star again")
+    UnitIsDead = uid
+    plates.target, plates.nameplate12, plates.nameplate13 = nil, nil, nil
+    -- the game shows the marker a moment after the press, and meanwhile a mouseover re-readies the
+    -- key: the press still counts once the marker shows
+    local placedBefore = tonumber(WarlockSixtyDB.diag.markKey:match("(%d+) placed"))
+    local missedBefore = WarlockSixtyDB.diag.markKey:match("(%d+) placed nothing")
+    plates.nameplate14 = { "Kolkar Stormer", "G-17" }
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate14")
+    late = {}
+    press()
+    fire("UPDATE_MOUSEOVER_UNIT")
+    for _, l in ipairs(late) do icons[l[1]] = l[2] end
+    late = nil
+    settle()
+    check(tonumber(WarlockSixtyDB.diag.markKey:match("(%d+) placed")) == placedBefore + 1
+      and WarlockSixtyDB.diag.markKey:match("(%d+) placed nothing") == missedBefore,
+      "a marker that shows a moment late still counts as placed, not as a miss")
+    -- the marker sits above Blizzard's nameplate, bigger, so it reads as over the mob's head
+    local rtf = widget()
+    rtf.SetPoint = function(self, p, _, rp, x, y) self.pt = ("%s>%s:%s,%s"):format(p, rp, x, y) end
+    rtf.SetScale = function(self, sc) self.sc = sc end
+    C_NamePlate = { GetNamePlates = function() return {} end, GetNamePlateForUnit = function(u)
+      if u == "nameplate15" then return { UnitFrame = { RaidTargetFrame = rtf, name = widget() } } end
+      if u == "nameplate16" then return {} end
+    end }
+    plates.nameplate15 = { "Kolkar Drudge", "G-18" }
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate15"); settle()
+    check(rtf.pt == "BOTTOM>TOP:0,2" and rtf.sc == 1.5 and WarlockSixtyDB.diag.raidIcon == "1 nameplates lifted (marker above the nameplate)",
+      "on Blizzard's nameplates the raid marker is moved above the nameplate and made half as big again")
+    plates.nameplate16 = { "Kolkar Drudge", "G-19" }
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate16"); settle()
+    check(WarlockSixtyDB.diag.raidIcon:find("last problem: no Blizzard nameplate frame", 1, true),
+      "a nameplate addon's plates are left alone, and Diagnostics says so")
+    fire("NAME_PLATE_UNIT_REMOVED", "nameplate15"); fire("NAME_PLATE_UNIT_REMOVED", "nameplate16")
+    C_NamePlate, plates.nameplate14, plates.nameplate15, plates.nameplate16 = nil, nil, nil, nil
+    ;(function() -- your pet keeps its creature's name, so it looks like a quest mob by name: it's never marked,
+    -- and a star already on it is free for the next quest mob (a marker sits on one unit only)
+    local uiu, upc, uca = UnitIsUnit, UnitPlayerControlled, UnitCanAttack
+    UnitIsUnit = function(a, b) return a == b or (b == "pet" and a == "nameplate17") end
+    UnitPlayerControlled = function(u) return u == "pet" or u == "nameplate17" end
+    UnitCanAttack = function(_, u) return u ~= "nameplate19" end
+    plates.nameplate17 = { "Kolkar Stormer", "G-PET" }
+    plates.nameplate19 = { "Kolkar Stormer", "G-21" } -- a friendly one, as if a quest NPC shared the name
+    local keptIcons = {}
+    for g, k in pairs(icons) do keptIcons[g], icons[g] = k, nil end
+    icons["G-PET"] = 1
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate17"); fire("NAME_PLATE_UNIT_ADDED", "nameplate19"); settle()
+    local nMarks = #marks
+    press(); settle()
+    check(#marks == nMarks, "your pet (or a friendly unit) with a quest mob's name is never marked")
+    plates.nameplate18 = { "Kolkar Stormer", "G-20" }
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate18"); settle()
+    press(); settle()
+    check(marks[#marks] == "nameplate18=1", "the star on your pet moves to the next quest mob")
+    for _, u in ipairs({ "nameplate17", "nameplate18", "nameplate19" }) do fire("NAME_PLATE_UNIT_REMOVED", u); plates[u] = nil end
+    UnitIsUnit, UnitPlayerControlled, UnitCanAttack = uiu, upc, uca
+    for g in pairs(icons) do icons[g] = nil end
+    for g, k in pairs(keptIcons) do icons[g] = k end
+    end)()
+    check(WarlockSixtyDB.diag.markKey:find("mobs noticed by: mouseover 2, plate ", 1, true)
       and WarlockSixtyDB.diag.markKey:find("softenemy 2", 1, true),
       "Diagnostics says how mobs were noticed (nameplates, soft target, target, mouseover)")
     check(hns.hunter.map.status():find("set a marker key", 1, true) == nil, "with a key bound, the header doesn't ask for one")
