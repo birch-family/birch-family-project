@@ -2276,6 +2276,21 @@ do
       check(dk and dk.shown and dk:GetText() == "Set disenchant key", "the checklist header has a Set disenchant key button")
       dk:Click(); dk.scripts.OnKeyDown(dk, "F10")
       check(binds.F10 == DE and saved == 1 and dk:GetText() == "Disenchant key: F10", "the next key pressed is bound to the Disenchant key and saved")
+      -- a Deck button WoW sees as a controller button (a back paddle) binds too; the press that
+      -- clicked the button doesn't count, and B cancels
+      dk:Click()
+      check(WarlockSixtyDB.diag.keyBind == "Disenchant key: waiting for a key", "Diagnostics shows the button waiting for a key")
+      dk.scripts.OnGamePadButtonDown(dk, "PAD1")
+      check(dk.capturing and binds.PAD1 == nil, "the controller press that clicked the button isn't taken as the key")
+      T = T + 1
+      dk.scripts.OnGamePadButtonDown(dk, "PADPADDLE1")
+      check(binds.PADPADDLE1 == DE and binds.F10 == nil and dk:GetText() == "Disenchant key: PADPADDLE1"
+        and WarlockSixtyDB.diag.keyBind == "Disenchant key: controller button PADPADDLE1 bound",
+        "a controller button (a Steam Deck back paddle) can be the Disenchant key, and Diagnostics says what was bound")
+      dk:Click(); T = T + 1
+      dk.scripts.OnGamePadButtonDown(dk, "PAD2")
+      check(not dk.capturing and binds.PADPADDLE1 == DE and WarlockSixtyDB.diag.keyBind == "Disenchant key: cancelled (PAD2)",
+        "B on the controller cancels and keeps the key")
       IsPlayerSpell = function() return false end
       hui.win.scripts.OnShow(hui.win)
       check(not dk.shown, "a character that doesn't know Disenchant doesn't get the button")
