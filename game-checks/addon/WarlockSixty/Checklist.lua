@@ -36,7 +36,6 @@ local MOONCLOTH_HEADSUP = 4 * 3600 -- pop up with a heads-up badge within 4 hour
 
 local win, scroll, content, summary, foot, hideDone
 local qSound, qMark, qStatus, markKey -- Hunter: nearby quest mob sound and markers on/off, what they watch, the marker key
-local deKey -- the Disenchant key button (any character that knows Disenchant)
 local profitBar, profitBarTitle, profitTrackerBtn, profitEmpty, profitMore, undercutStrip, undercutText
 -- AH craft rows shown under Daily (left column); the rest (6-10) go in the right column under Weekly.
 local PROFIT_LEFT = 5
@@ -541,52 +540,6 @@ local function build()
   hdText:SetText("Hide done")
   hideDone:SetScript("OnClick", function(self) opt().clHide = self:GetChecked() and true or nil; refresh() end)
 
-  -- A header button that binds a key: click it, then press the key (Esc cancels). getKey() gives the
-  -- key bound now, bind(key) binds it (ok, or nil and why; and the action the key had before).
-  local MODS = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true, LMETA = true, RMETA = true }
-  local function keyButton(label, unset, getKey, bind, x, after, tip)
-    local okK, kb = pcall(CreateFrame, "Button", nil, win, "UIPanelButtonTemplate")
-    local btn = okK and kb or CreateFrame("Button", nil, win)
-    btn:SetSize(150, 20)
-    btn:SetPoint("TOPRIGHT", x, -12)
-    local function keyText()
-      local key = getKey()
-      btn:SetText(key and (label .. ": " .. key) or unset)
-    end
-    local function stop()
-      btn.capturing = nil
-      if btn.EnableKeyboard then btn:EnableKeyboard(false) end
-      keyText()
-    end
-    btn:SetScript("OnClick", function(self)
-      if self.capturing then stop(); return end
-      if InCombatLockdown and InCombatLockdown() then say(("Set the %s out of combat."):format(label:lower())); return end
-      self.capturing = true
-      self:SetText("Press a key (Esc cancels)")
-      if self.EnableKeyboard then self:EnableKeyboard(true) end
-      if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(false) end
-    end)
-    btn:SetScript("OnKeyDown", function(self, key)
-      if not self.capturing or MODS[key] then return end
-      if key == "ESCAPE" then stop(); return end
-      local combo = ((IsAltKeyDown and IsAltKeyDown()) and "ALT-" or "") .. ((IsControlKeyDown and IsControlKeyDown()) and "CTRL-" or "")
-        .. ((IsShiftKeyDown and IsShiftKeyDown()) and "SHIFT-" or "") .. key
-      local ok, was = bind(combo)
-      if ok then
-        say(("%s set to %s.%s"):format(label, combo, was and (" It was bound to " .. tostring(_G["BINDING_NAME_" .. was] or was) .. ", which lost it.") or ""))
-      else
-        say(("Couldn't set the %s: %s"):format(label:lower(), tostring(was)))
-      end
-      stop()
-      if after then after() end
-    end)
-    btn:SetScript("OnEnter", function(self) tooltip(self, label, tip) end)
-    btn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-    win:HookScript("OnShow", keyText)
-    keyText()
-    return btn
-  end
-
   -- Hunter: on/off for the nearby quest mob sound and raid markers (Hunter.lua)
   if hunter and ns.hunter.map then
     local M = ns.hunter.map
@@ -627,21 +580,50 @@ local function build()
     win:HookScript("OnShow", update)
 
     -- the marker key: click, then press the key (Steam Deck: have A also send it)
-    markKey = keyButton("Marker key", "Set marker key", M.key, M.bindKey, -36, update, {
-      "Click, then press a key you don't use (F12, say). That key puts the next raid marker on the quest mob that last came near.",
-      "WoW only lets a marker be placed from a key you press. On the Steam Deck, set A (or another button you press often) to also send this key in Steam Input; each press then marks the next quest mob near you with the first marker no living mob in view has: star, then diamond, then the rest.",
-      "Out of combat only: WoW freezes the key in combat." })
-  end
-
-  -- the Disenchant key, for any character that knows Disenchant (Shopping.lua)
-  if ns.bindDisenchantKey then
-    deKey = keyButton("Disenchant key", "Set disenchant key", ns.disenchantKey, ns.bindDisenchantKey, markKey and -192 or -36, nil, {
-      "Click, then press a key you don't use. Each press of that key casts Disenchant on the item in your bags worth least that you can disenchant: no picking with the cursor.",
-      "Worth is Auctionator's price when it has one, else the vendor price. Only uncommon, rare and epic weapons and armor your Enchanting allows; the item is picked at the press.",
-      "On the Steam Deck, set a button to send this key in Steam Input. Out of combat only: WoW freezes the key in combat." })
-    local function shown() deKey:SetShown(ns.disenchantKnown()) end
-    win:HookScript("OnShow", shown)
-    shown()
+    local MODS = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true, LMETA = true, RMETA = true }
+    local okK, kb = pcall(CreateFrame, "Button", nil, win, "UIPanelButtonTemplate")
+    markKey = okK and kb or CreateFrame("Button", nil, win)
+    markKey:SetSize(150, 20)
+    markKey:SetPoint("TOPRIGHT", -36, -12)
+    local function keyText()
+      local key = M.key()
+      markKey:SetText(key and ("Marker key: " .. key) or "Set marker key")
+    end
+    local function stop()
+      markKey.capturing = nil
+      if markKey.EnableKeyboard then markKey:EnableKeyboard(false) end
+      keyText()
+    end
+    markKey:SetScript("OnClick", function(self)
+      if self.capturing then stop(); return end
+      if InCombatLockdown and InCombatLockdown() then say("Set the marker key out of combat."); return end
+      self.capturing = true
+      self:SetText("Press a key (Esc cancels)")
+      if self.EnableKeyboard then self:EnableKeyboard(true) end
+      if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(false) end
+    end)
+    markKey:SetScript("OnKeyDown", function(self, key)
+      if not self.capturing or MODS[key] then return end
+      if key == "ESCAPE" then stop(); return end
+      local combo = ((IsAltKeyDown and IsAltKeyDown()) and "ALT-" or "") .. ((IsControlKeyDown and IsControlKeyDown()) and "CTRL-" or "")
+        .. ((IsShiftKeyDown and IsShiftKeyDown()) and "SHIFT-" or "") .. key
+      local ok, was = M.bindKey(combo)
+      if ok then
+        say(("Marker key set to %s.%s"):format(combo, was and (" It was bound to " .. tostring(_G["BINDING_NAME_" .. was] or was) .. ", which lost it.") or ""))
+      else
+        say("Couldn't set the marker key: " .. tostring(was))
+      end
+      stop()
+      update()
+    end)
+    markKey:SetScript("OnEnter", function(self)
+      tooltip(self, "Marker key", { "Click, then press a key you don't use (F12, say). That key puts the next raid marker on the quest mob that last came near.",
+        "WoW only lets a marker be placed from a key you press. On the Steam Deck, set A (or another button you press often) to also send this key in Steam Input; each press then marks the next quest mob near you with the first marker no living mob in view has: star, then diamond, then the rest.",
+        "Out of combat only: WoW freezes the key in combat." })
+    end)
+    markKey:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    win:HookScript("OnShow", keyText)
+    keyText()
   end
 
   -- The scroll frame template draws a scroll bar with arrows the gamepad cursor can click. If a
@@ -1547,5 +1529,5 @@ ns.checklist = { toggle = toggle, refresh = refresh, reload = reloadItems, isDon
   toggleProfitChart = toggleProfitChart, showQuests = showQuests, profAhTip = profAhTip, profLines = profLines,
   allItems = function() loadItems(); return items end,
   -- for tools/addon-sim.lua
-  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, qSound = qSound, qMark = qMark, qStatus = qStatus, markKey = markKey, deKey = deKey } end,
+  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, qSound = qSound, qMark = qMark, qStatus = qStatus, markKey = markKey } end,
   chartUi = function() return { win = chartWin, summary = chartSummary, totals = chartTotals, cols = chartCols, empty = chartEmpty } end }
