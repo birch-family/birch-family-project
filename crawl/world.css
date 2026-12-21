@@ -611,3 +611,528 @@
 .world-ai-res-reply {
   line-height: 1.4;
 }
+
+/* Crawl World Full 7-Step Character Creation Wizard */
+.wb-entry-banner,
+.wb-hud-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+
+.wb-shell {
+  max-width: 980px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.wb-steps {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 820px) {
+  .wb-steps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.wb-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 4px;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+}
+
+.wb-step.now,
+button.wb-step.now {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.wb-step.done:not(.now),
+button.wb-step.done:not(.now) {
+  border-color: rgba(34, 197, 94, 0.5);
+  color: var(--text);
+  background: color-mix(in srgb, #22c55e 12%, var(--surface));
+}
+
+.wb-step-num {
+  font-size: 0.85rem;
+  font-weight: 800;
+}
+
+.wb-step-lbl {
+  line-height: 1.15;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.wb-title {
+  margin: 0 0 8px;
+  font-size: 1.35rem;
+}
+
+.wb-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wb-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 680px) {
+  .wb-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wb-field input[type="text"],
+.wb-field textarea,
+.wb-select {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.wb-label {
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.wb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.wb-chip.on,
+.wb-chip.on {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.wb-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: inline-block;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+}
+
+.wb-choice-card,
+.wb-mini-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.wb-mini-card {
+  padding: 9px 11px;
+}
+
+button.wb-choice-card.on,
+button.wb-mini-card.on,
+button.wb-choice-card[aria-pressed="true"],
+button.wb-mini-card[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.wb-card-title {
+  font-weight: 800;
+  font-size: 0.98rem;
+}
+
+.wb-callout {
+  padding: 11px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 60%, var(--surface));
+}
+
+.wb-callout.ok {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: color-mix(in srgb, #22c55e 11%, var(--surface));
+}
+
+.wb-callout.warn {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+}
+
+.wb-stage-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 45%, var(--surface));
+}
+
+.wb-option-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.wb-opt-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button.wb-opt-btn.on,
+button.wb-opt-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--text);
+}
+
+.wb-num-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 6px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.wb-skill-box {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.wb-skill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.wb-skill-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button.wb-skill-btn.on,
+button.wb-skill-btn[aria-pressed="true"] {
+  border-color: #22c55e;
+  background: color-mix(in srgb, #22c55e 14%, var(--surface));
+  color: var(--text);
+}
+
+.wb-check-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  font-weight: 800;
+  flex: 0 0 auto;
+}
+
+.wb-skill-btn.on .wb-check-mark {
+  background: #22c55e;
+  border-color: #22c55e;
+  color: #fff;
+}
+
+.wb-warn-tag {
+  display: inline-flex;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: color-mix(in srgb, #f59e0b 20%, transparent);
+  color: #d97706;
+}
+
+@media (prefers-color-scheme: dark) {
+  .wb-warn-tag { color: #fbbf24; }
+}
+
+.wb-r5-note {
+  margin-top: 3px;
+  font-size: 0.78rem;
+  color: var(--accent);
+  opacity: 0.92;
+}
+
+.wb-stat-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wb-stat-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.wb-val-group {
+  display: flex;
+  gap: 6px;
+}
+
+.wb-val-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+button.wb-val-btn.on,
+button.wb-val-btn[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.wb-rolled-num {
+  font-size: 1.3rem;
+  font-weight: 800;
+  min-width: 36px;
+  text-align: center;
+}
+
+.wb-derived-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.wb-derived-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
+}
+
+.wb-derived-box b {
+  font-size: 1.15rem;
+}
+
+.wb-combat-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wb-group-title {
+  margin: 4px 0 0;
+  font-size: 0.96rem;
+}
+
+.wb-combat-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wb-combat-btn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  padding: 11px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button.wb-combat-btn.on,
+button.wb-combat-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.wb-combat-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.wb-combat-nums {
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  white-space: nowrap;
+}
+
+.wb-sub-picker {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
+.wb-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  cursor: pointer;
+}
+
+.wb-peek,
+.wb-preview-card {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 50%, var(--surface));
+}
+
+.wb-peek summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.92rem;
+}
+
+.wb-ava-dot {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: #fff;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.wb-stat-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.wb-stat-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.wb-foot {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wb-saferoom-card {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(34, 197, 94, 0.42);
+  background: color-mix(in srgb, #22c55e 10%, var(--surface));
+}

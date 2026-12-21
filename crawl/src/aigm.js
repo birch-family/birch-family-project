@@ -701,3 +701,97 @@ export async function testGeminiKey({ apiKey, model = AI_GM_DEFAULTS.model, fetc
   if (!r.ok) return { ok: false, error: r.error };
   return { ok: true, model: r.model, fallback: r.fallback, reply: String(r.data?.reply || 'Ready!') };
 }
+
+/** Browser + Node safe Uint8Array -> base64 encoder. */
+export function bytesToBase64(bytes) {
+  if (!bytes || !bytes.length) return '';
+  if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+/**
+ * Downsample a Gemini Live TTS 24 kHz 16-bit PCM WAV into a compact mono 8-bit PCM WAV
+ * that stays safely under Firebase's 200 KB `pub/ev/$id` rule (~12 KB/sec) and plays natively
+ * on Chrome, Mac Safari, iPhone Safari, and Fire Tablet. Pure: no DOM/AudioContext needed.
+ */
+export function downsampleWavForRelay(wavBytes, { maxBytes = 125000 } = {}) {
+  if (!wavBytes || wavBytes.length < 44) return null;
+  const view = new DataView(wavBytes.buffer, wavBytes.byteOffset, wavBytes.byteLength);
+  if (view.getUint32(0, false) !== 0x52494646 || view.getUint32(8, false) !== 0x57415645) return null;
+
+  let fmtChannels = 1;
+  let fmtRate = 24000;
+  let fmtBits = 16;
+  let dataOffset = -1;
+  let dataSize = 0;
+  let off = 12;
+  while (off + 8 <= wavBytes.length) {
+    const id = view.getUint32(off, false);
+    const len = view.getUint32(off + 4, true);
+    if (id === 0x666d7420 && off + 24 <= wavBytes.length) { // 'fmt '
+      fmtChannels = Math.max(1, view.getUint16(off + 10, true));
+      fmtRate = Math.max(8000, view.getUint32(off + 12, true));
+      fmtBits = view.getUint16(off + 22, true) || 16;
+    } else if (id === 0x64617461) { // 'data'
+      dataOffset = off + 8;
+      dataSize = Math.min(len, wavBytes.length - dataOffset);
+      break;
+    }
+    off += 8 + len + (len & 1);
+  }
+  if (dataOffset < 0 || dataSize <= 0) return null;
+
+  const bytesPerSample = Math.max(1, fmtBits >> 3);
+  const frameStride = fmtChannels * bytesPerSample;
+  const srcFrames = Math.floor(dataSize / frameStride);
+  if (!srcFrames) return null;
+
+  const durationSec = srcFrames / fmtRate;
+  const maxDataBytes = Math.max(4000, maxBytes - 44);
+  const candidates = [16000, 12000, 10000, 8000];
+  let outRate = 8000;
+  for (const r of candidates) {
+    if (r <= fmtRate && Math.ceil(durationSec * r) <= maxDataBytes) {
+      outRate = r;
+      break;
+    }
+  }
+  const outSamples = Math.min(maxDataBytes, Math.max(1, Math.floor(durationSec * outRate)));
+  const out = new Uint8Array(44 + outSamples);
+  const ov = new DataView(out.buffer);
+  const writeStr = (pos, s) => { for (let i = 0; i < s.length; i += 1) out[pos + i] = s.charCodeAt(i); };
+
+  writeStr(0, 'RIFF');
+  ov.setUint32(4, 36 + outSamples, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  ov.setUint32(16, 16, true);
+  ov.setUint16(20, 1, true); // PCM
+  ov.setUint16(22, 1, true); // mono
+  ov.setUint32(24, outRate, true);
+  ov.setUint32(28, outRate, true); // byte rate (mono 8-bit)
+  ov.setUint16(32, 1, true); // block align
+  ov.setUint16(34, 8, true); // 8-bit unsigned PCM
+  writeStr(36, 'data');
+  ov.setUint32(40, outSamples, true);
+
+  const ratio = srcFrames / outSamples;
+  for (let i = 0; i < outSamples; i += 1) {
+    const srcIdx = Math.min(srcFrames - 1, Math.floor(i * ratio));
+    const bytePos = dataOffset + srcIdx * frameStride;
+    let sample01 = 0;
+    if (fmtBits === 16 && bytePos + 1 < wavBytes.length) {
+      sample01 = view.getInt16(bytePos, true) / 32768;
+    } else if (fmtBits === 8 && bytePos < wavBytes.length) {
+      sample01 = (wavBytes[bytePos] - 128) / 128;
+    }
+    out[44 + i] = Math.max(0, Math.min(255, Math.round((sample01 + 1) * 127.5)));
+  }
+
+  return { bytes: out, sampleRate: outRate, durationSec: Number(durationSec.toFixed(2)), mime: 'audio/wav' };
+}

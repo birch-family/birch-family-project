@@ -20,6 +20,7 @@ import {
   sheetCrawlerFromWorld,
   worldRosterSummary,
   applyWorldTimeTick,
+  safeRoomHealStatus,
 } from '../src/world/state.js';
 import {
   AI_GM_MODELS,
@@ -27,6 +28,8 @@ import {
   estimateAiCostUsd,
   extractApiErrorMessage,
   callGeminiAiGm,
+  downsampleWavForRelay,
+  bytesToBase64,
 } from '../src/aigm.js';
 import { extractGmManifestKeys } from '../src/world/net.js';
 
@@ -422,4 +425,148 @@ test('extractApiErrorMessage unwraps array errors, callGeminiAiGm falls back acr
   assert.match(rec.narration, /supply locker/);
   assert.ok(rec.effectsSummary.some((s) => /AI Favor/.test(s)));
   assert.ok(rec.effectsSummary.some((s) => /Room Note/.test(s)));
+});
+
+test('Full 7-step Crawl World Character Builder (Human & Animal), Hand-to-Hand Damage Effect choice, Bronze Weapon Box & Tutorial Guild HUD unlock', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+
+  // 1. Human crawler with early Class, Hand-to-Hand Style choosing secondary Damage Effect ("Powerful Strike"), and Custom Kit
+  const humanDraft = {
+    name: 'Samira Voss',
+    pronouns: 'she/her',
+    crawlerNumber: '4,105,222',
+    kind: 'human',
+    earlyClass: 'Brawler / Scrapper',
+    avatarColor: '#b91c1c',
+    blurb: 'Night-shift mechanic in grease-stained coveralls.',
+    backgrounds: {
+      childhood: { option: 'street-kid', skills: ['Streetwise', 'Perception'] },
+      adolescence: { option: 'athlete-teen', skills: ['Running', 'Endurance'] },
+      career: { option: 'medic-pro', skills: ['First Aid', 'Detect Lies'] },
+      hobby: { option: 'camper-hobby', skills: ['Survival', 'Tracking'] },
+    },
+    stats: { method: 'array', values: { str: 5, int: 4, con: 6, dex: 3, cha: 2 } },
+    combat: { id: 'pugilism', effectName: 'Powerful Strike' },
+    personal: {
+      trauma: 'A terrible accident',
+      looseEnd: 'Made a promise I might not fulfill',
+      regret: 'Stayed quiet when I shouldn’t have',
+      secret: { trauma: true },
+    },
+    story: { outside: 'Fixing a generator on the roof.', party: 'Knows nobody yet.' },
+    kit: 'custom',
+    custom: { clothes: 'Grease-stained coveralls', useful: 'Multi-tool', weird: 'Lucky lug nut' },
+  };
+
+  const regH = reduceWorld(world, { type: 'world/register', playerId: 'p-samira', draft: humanDraft }, { catalog, now: T0 });
+  assert.equal(regH.ok, true);
+  world = regH.world;
+  const samira = world.crawlers['p-samira'];
+  assert.equal(samira.name, 'Samira Voss');
+  assert.equal(samira.class, 'Brawler / Scrapper');
+  assert.equal(samira.maxHp, 30); // CON 6 -> +3 mod × 10 slots = 30 HP
+  assert.equal(samira.maxMana, 4); // INT score = 4
+  assert.equal(samira.hudUnlocked, false);
+  assert.ok(samira.skills.some((s) => s.name === 'Powerful Strike' && s.rank === 3));
+  assert.ok(samira.loot.some((b) => b.weaponBox)); // Bronze Weapon Box granted by Pugilism!
+  assert.ok(world.customItems['p-samira-clothes']); // Custom kit registered!
+
+  // AI GM context includes early Class & backstory hooks
+  world = reduceWorld(world, { type: 'world/prompt', playerId: 'p-samira', text: 'Inspect the walls' }, { catalog, now: T0 + 1000 }).world;
+  const aiReq = buildWorldAiRequest(world, world.aiQueue[0], catalog, { now: T0 + 1000 });
+  const aiCtx = JSON.parse(aiReq.userPrompt);
+  assert.equal(aiCtx.crawler.class, 'Brawler / Scrapper');
+  assert.ok(aiCtx.crawler.backstory.some((b) => /generator on the roof/.test(b)));
+
+  // Move staircase -> hallway -> tutorial-guild unlocks HUD & lets Bronze Weapon Box open
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p-samira', roomId: 'hallway' }, { catalog, now: T0 + 2000 }).world;
+  assert.equal(world.crawlers['p-samira'].hudUnlocked, false);
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p-samira', roomId: 'tutorial-guild' }, { catalog, now: T0 + 3000 }).world;
+  assert.equal(world.crawlers['p-samira'].hudUnlocked, true);
+  const boxId = world.crawlers['p-samira'].loot[0].id;
+  const opened = reduceWorld(world, { type: 'world/open-loot', playerId: 'p-samira', boxId }, { catalog, now: T0 + 4000 });
+  assert.equal(opened.ok, true);
+  assert.equal(opened.world.crawlers['p-samira'].loot.length, 0);
+
+  // 2. Enhanced Earth Animal crawler with Starting Spell (INT 6) + 5 Mana Potions + 0 AI Favor
+  const animalDraft = {
+    name: 'Barnaby',
+    pronouns: 'he/him',
+    crawlerNumber: '4,109,001',
+    kind: 'animal',
+    species: 'Enhanced Goat',
+    size: 'Medium (4)',
+    earlyClass: 'Arcane Dabbler',
+    backgrounds: {
+      youth: { option: 'house-kit', skills: ['Persuasion', 'Perception'] },
+      training: { option: 'clever-pet', skills: ['Investigation', 'Dodge'] },
+      adult: { option: 'guard-pet', skills: ['Catcher', 'Taunt'] },
+      quirk: { option: 'curious-pet', skills: ['Intimidate', 'First Aid'] },
+    },
+    stats: { method: 'array', values: { str: 3, int: 6, con: 5, dex: 4, cha: 2 } },
+    combat: { id: 'dirt-clod' },
+    personal: {
+      trauma: 'A terrible accident',
+      looseEnd: 'Never finished my big project',
+      regret: 'Trusted the wrong people',
+    },
+    story: { outside: 'Eating prize roses on the lawn.' },
+    kit: 'show-animal',
+  };
+  const regA = reduceWorld(opened.world, { type: 'world/register', playerId: 'p-barnaby', draft: animalDraft }, { catalog, now: T0 + 5000 });
+  assert.equal(regA.ok, true);
+  const barnaby = regA.world.crawlers['p-barnaby'];
+  assert.equal(barnaby.race, 'Enhanced Goat');
+  assert.equal(barnaby.favor, 0); // Animals start with 0 AI Favor
+  assert.equal(barnaby.maxMana, 6);
+  assert.ok(barnaby.attacks.some((a) => a.name === 'Slice Attack'));
+  assert.ok(barnaby.attacks.some((a) => a.name === 'Dirt Clod'));
+  assert.ok(barnaby.inventory.some((i) => i.itemId === 'mana-potion' && i.qty >= 5));
+});
+
+test('Safe Room heal countdown & feed tick registration + downsampleWavForRelay compacts 24kHz WAV under Firebase limit', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'prepotente' }, { catalog, now: T0 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: T0 + 1000 }).world;
+  world = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'tutorial-guild' }, { catalog, now: T0 + 2000 }).world;
+  world.crawlers.p1.hp = 14;
+  world.crawlers.p1.mana = 3;
+
+  // 5 minutes into safe room rest: 10m 00s left for HP (15m interval), 5m 00s left for Mana (10m interval)
+  const st = safeRoomHealStatus(world.crawlers.p1, T0 + 2000 + 5 * 60 * 1000);
+  assert.equal(st.inSafeRoom, true);
+  assert.equal(st.hpPerTick, 2);
+  assert.equal(st.hpIntervalMin, 15);
+  assert.equal(st.hpCountdown, '10m 00s');
+  assert.equal(st.manaCountdown, '5m 00s');
+
+  // After 15 minutes: HP & Mana ticks fire AND register visibly in the crawler's feed
+  const changed = applyWorldTimeTick(world, T0 + 2000 + SAFEROOM_HP_INTERVAL_MS);
+  assert.equal(changed, true);
+  assert.equal(world.crawlers.p1.hp, 16);
+  assert.equal(world.crawlers.p1.mana, 4);
+  const healEntry = world.crawlers.p1.feed.at(-1);
+  assert.equal(healEntry.kind, 'heal');
+  assert.match(healEntry.text, /\+2 HP/);
+  assert.match(healEntry.text, /\+1 Mana/);
+
+  // Build a synthetic 5-second 24 kHz 16-bit mono WAV (240,044 bytes -> way over 200 KB) and compact it for Firebase
+  const samples = 24000 * 5;
+  const wav = new Uint8Array(44 + samples * 2);
+  const dv = new DataView(wav.buffer);
+  const wStr = (p, s) => { for (let i = 0; i < s.length; i += 1) wav[p + i] = s.charCodeAt(i); };
+  wStr(0, 'RIFF'); dv.setUint32(4, 36 + samples * 2, true); wStr(8, 'WAVE');
+  wStr(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, 24000, true); dv.setUint32(28, 48000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+  wStr(36, 'data'); dv.setUint32(40, samples * 2, true);
+  for (let i = 0; i < samples; i += 1) dv.setInt16(44 + i * 2, Math.round(Math.sin(i * 0.1) * 12000), true);
+
+  const compact = downsampleWavForRelay(wav, { maxBytes: 125000 });
+  assert.ok(compact);
+  assert.equal(compact.mime, 'audio/wav');
+  assert.ok(compact.bytes.length <= 125000);
+  assert.equal(String.fromCharCode(...compact.bytes.slice(0, 4)), 'RIFF');
+  assert.ok(bytesToBase64(compact.bytes).length < 180000);
 });
