@@ -13,10 +13,12 @@ import {
 } from '../src/world/map.js';
 import {
   createWorld,
+  migrateWorld,
   reduceWorld,
   buildWorldCatalog,
   sheetCrawlerFromWorld,
   worldRosterSummary,
+  applyWorldTimeTick,
 } from '../src/world/state.js';
 
 const T0 = 1_800_000_000_000;
@@ -229,4 +231,41 @@ test('MMO room combat gives 2 actions per round before mobs retaliate, and deduc
   const blocked = reduceWorld(r.world, { type: 'world/attack', playerId: 'p1', attackIndex: 2 }, { catalog, now: T0 + 4000, rng: fixedRng(15) });
   assert.equal(blocked.ok, false);
   assert.match(blocked.error, /not enough mana/i);
+});
+
+test('migrateWorld preserves progress & collapseAt while filling missing fields from future patches', () => {
+  const legacySave = {
+    id: 'w-legacy',
+    startedAt: T0,
+    collapseAt: T0 + 6 * DAY_MS,
+    crawlers: {
+      p1: { id: 'p1', name: 'Prepotente', roomId: 'bookstore', hp: 14, maxHp: 20, mana: 5, maxMana: 6, discovered: ['staircase', 'hallway', 'bookstore'] },
+    },
+    rooms: { hallway: { mobs: [] } }, // missing newer rooms
+  };
+  const upgraded = migrateWorld(legacySave, { now: T0 + 50_000 });
+  assert.equal(upgraded.collapseAt, T0 + 6 * DAY_MS, 'Original 6-day collapseAt preserved');
+  assert.equal(upgraded.crawlers.p1.roomId, 'bookstore', 'Player room preserved');
+  assert.equal(upgraded.crawlers.p1.hp, 14, 'Player HP preserved');
+  assert.equal(upgraded.crawlers.p1.combatActions, 2, 'New combatActions field populated');
+  assert.ok(upgraded.rooms['floor1-stairs'], 'Missing rooms backfilled automatically');
+});
+
+test('Quiet heartbeats & idle time ticks avoid redundant Firebase broadcasts (6-day quota protection)', () => {
+  const catalog = buildWorldCatalog();
+  let world = createWorld({ now: T0 });
+  world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'carl' }, { catalog, now: T0 }).world;
+
+  // Idle time tick when full HP/Mana & no dead mobs returns false (no broadcast!)
+  assert.equal(applyWorldTimeTick(world, T0 + 60_000), false);
+
+  // Heartbeat while already online & nothing healed -> silent: true (0 Firebase egress!)
+  const hb1 = reduceWorld(world, { type: 'world/heartbeat', playerId: 'p1' }, { catalog, now: T0 + 60_000 });
+  assert.equal(hb1.ok, true);
+  assert.equal(hb1.silent, true);
+
+  // Heartbeat after returning from offline (> ONLINE_WINDOW_MS) -> silent: false (broadcasts green online dot!)
+  const hb2 = reduceWorld(hb1.world, { type: 'world/heartbeat', playerId: 'p1' }, { catalog, now: T0 + 60_000 + ONLINE_WINDOW_MS + 5000 });
+  assert.equal(hb2.ok, true);
+  assert.equal(hb2.silent, false);
 });

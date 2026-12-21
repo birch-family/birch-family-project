@@ -3,7 +3,7 @@
 
 export const FLOOR_ONE_COLLAPSE_DAYS = 6;
 export const DAY_MS = 24 * 3600 * 1000;
-export const ONLINE_WINDOW_MS = 90 * 1000; // considered online if heartbeated within 90s
+export const ONLINE_WINDOW_MS = 150 * 1000; // considered online if heartbeated within 2.5 min (pairs with 60s visible-tab heartbeat)
 export const SAFEROOM_HP_INTERVAL_MS = 15 * 60 * 1000; // +1 health slot every 15 real min in a saferoom
 export const SAFEROOM_MANA_INTERVAL_MS = 10 * 60 * 1000; // +1 mana every 10 real min in a saferoom
 

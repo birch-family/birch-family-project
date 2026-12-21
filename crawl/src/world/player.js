@@ -1,10 +1,11 @@
 // Invite-Only Persistent Floor One World Player Client (crawl/world.html).
 // Independent exploration, real-world 6-day Floor Collapse countdown, interactive Fog-of-War
 // World Map with automatic Party Map Sharing, live online teammate presence & Party Chat,
-// embedded 6-page official Paper Character Sheet, and typed + voice 24/7 AI GM prompts.
+// embedded 6-page official Paper Character Sheet, typed + voice 24/7 AI GM prompts,
+// zero-poll version update banner, and encrypted player debug logging (`🐞 Bug`).
 
 import { createGamepadMenuNav } from '../../../shared/gamepad-nav.js';
-import { applyVersionPills } from '../../../shared/version.js';
+import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
 import { h, btn, fill, healthBar } from '../ui.js';
 import { renderPaperSheet } from '../sheet.js';
 import { createVoiceListener, voiceSupported } from '../voice-input.js';
@@ -38,6 +39,7 @@ const appEl = document.getElementById('worldApp');
 const clockEl = document.getElementById('worldClock');
 const mePill = document.getElementById('worldMePill');
 const connPill = document.getElementById('worldConnPill');
+const bugBtn = document.getElementById('worldBugBtn');
 
 const playerId = getOrCreatePlayerId();
 let catalog = buildWorldCatalog();
@@ -46,6 +48,7 @@ let world = null;
 let client = null;
 let localSandboxMode = false;
 let connState = 'connecting';
+let remoteVersion = REPO_VERSION;
 let activeTab = 'dungeon'; // 'dungeon' | 'sheet' | 'party'
 let sheetPage = 'combat';
 let selectedAttackIdx = 0;
@@ -54,15 +57,52 @@ let promptDraft = '';
 let chatDraft = '';
 let voiceActive = false;
 let voiceStop = null;
+let toastMsg = '';
 let customForm = { name: '', race: 'Human', primaryStat: 'str', weaponId: 'f1-knife' };
+
+// Lightweight player debug log batcher (flushed every 60s or immediately on error / 🐞 Bug)
+let playerLogQueue = [];
+
+function flashToast(msg) {
+  toastMsg = msg;
+  render();
+  setTimeout(() => { if (toastMsg === msg) { toastMsg = ''; render(); } }, 3500);
+}
+
+function flushPlayerLogs() {
+  if (!playerLogQueue.length || !client || localSandboxMode) return;
+  const batch = playerLogQueue.splice(0, 40);
+  client.sendLogs(batch).catch(() => {
+    playerLogQueue = [...batch, ...playerLogQueue].slice(-80);
+  });
+}
+
+function logPlayer(ev, data = {}, lvl = 'info') {
+  const me = world?.crawlers?.[playerId];
+  playerLogQueue.push({
+    t: new Date().toISOString(),
+    page: 'world-play',
+    dev: playerId,
+    lvl,
+    ev,
+    ver: REPO_VERSION,
+    crawler: me?.name || null,
+    room: me?.roomId || null,
+    ...data,
+  });
+  if (playerLogQueue.length > 80) playerLogQueue = playerLogQueue.slice(-80);
+  if (lvl === 'bug' || lvl === 'error') flushPlayerLogs();
+}
 
 function send(action) {
   const full = { ...action, playerId };
+  if (action.type !== 'world/heartbeat') {
+    logPlayer('intent', { action: action.type });
+  }
   if (localSandboxMode && world) {
     const res = reduceWorld(world, full, { catalog, now: Date.now() });
     if (res.ok) {
       world = res.world;
-      // In local demo sandbox, auto-resolve prompts quickly so standalone testing feels responsive
       if (full.type === 'world/prompt') {
         const q = world.aiQueue.at(-1);
         if (q?.status === 'pending') {
@@ -102,6 +142,8 @@ function applySnapshot(snap) {
   localSandboxMode = false;
   world = snap.world;
   if (snap.assetBase) assetBase = snap.assetBase;
+  const newest = snap.latestVersion || snap.hostVersion || '';
+  if (newest && newest !== REPO_VERSION) remoteVersion = newest;
   if (Array.isArray(snap.pregens) && snap.pregens.length) {
     catalog = buildWorldCatalog({
       title: snap.packTitle || catalog.packTitle,
@@ -110,6 +152,15 @@ function applySnapshot(snap) {
     });
   }
   render();
+}
+
+function renderUpdateBanner() {
+  if (!remoteVersion || remoteVersion === REPO_VERSION) return null;
+  return h('div', { class: 'world-update-banner', role: 'status' },
+    h('span', null,
+      h('b', null, `✨ New version live (${remoteVersion})`),
+      ' — Reload to get the latest fixes. Your character, items, and map progress stay safely saved on the server!'),
+    btn('🔄 Update Now', () => location.reload(), { class: 'primary small' }));
 }
 
 function renderCloudJoinGate() {
@@ -226,14 +277,12 @@ function renderDungeonTab(me, sheet) {
     .filter((id) => id !== playerId && world.crawlers?.[id]?.roomId === me.roomId)
     .map((id) => ({ ...world.crawlers[id], online: isCrawlerOnline(world.crawlers[id], now) }));
 
-  // Pending party invites banner
   const inviteBanners = (me.pendingInvites || []).map((inv) => h('div', { class: 'world-invite-banner' },
     h('span', null, h('b', null, `🤝 ${inv.fromName}`), ` invited you to join `, h('b', null, inv.partyName), ' (shares all discovered map rooms & party chat!)'),
     h('div', { class: 'row', style: { gap: '6px' } },
       btn('Accept & Sync Maps', () => send({ type: 'world/party-accept', partyId: inv.partyId }), { class: 'primary small' }),
       btn('Decline', () => send({ type: 'world/party-decline', partyId: inv.partyId }), { class: 'ghost small' }))));
 
-  // Pending skill/AI roll banner
   let rollBanner = null;
   if (me.pendingRoll) {
     const pr = me.pendingRoll;
@@ -260,7 +309,6 @@ function renderDungeonTab(me, sheet) {
         }, { class: 'ghost small' })));
   }
 
-  // Left: Interactive Fog-of-War World Map
   const mapCard = h('section', { class: 'card' },
     h('h2', { class: 'world-section-title' },
       `🗺️ Floor One Map (${fog.discovered.size}/10 Mapped)`,
@@ -274,13 +322,12 @@ function renderDungeonTab(me, sheet) {
       },
     }));
 
-  // Right: Current Room Stage + Combat + POIs + Always-on AI Prompt Bar + Log
   const atkSelect = sheet.attacks.length > 1
     ? h('select', {
         'aria-label': 'Choose attack weapon',
         onchange: (e) => { selectedAttackIdx = Number(e.target.value) || 0; },
         style: { minHeight: '34px', padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
-      }, sheet.attacks.map((a, idx) => h('option', { value: String(idx), selected: selectedAttackIdx === idx }, `${a.name} (${a.toHit}, ${a.damage})`)))
+      }, sheet.attacks.map((a, idx) => h('option', { value: String(idx), selected: selectedAttackIdx === idx }, `${a.name} (${a.toHit}, ${a.damage}${a.mana ? `, ${a.mana} Mana` : ''})`)))
     : null;
 
   const promptInput = h('input', {
@@ -328,14 +375,12 @@ function renderDungeonTab(me, sheet) {
           matesHere.map((m) => h('span', { class: 'pill small' }, h('span', { class: `wdot${m.online ? ' on' : ''}`, style: { marginRight: '5px' } }), m.name)))
       : null,
 
-    // Exits row
     h('div', { class: 'row wrap', style: { gap: '6px', marginBottom: '12px' } },
       exits.map((ex) => {
         const known = fog.discovered.has(ex.id);
         return btn(known ? `Walk → ${ex.title}` : 'Walk → ❓ Unexplored', () => send({ type: 'world/move', roomId: ex.id }), { class: 'ghost small' });
       })),
 
-    // Living Mobs + 2-Actions-Per-Round Combat Bar
     rtMobs.length
       ? h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
           h('div', { class: 'row wrap', style: { alignItems: 'center', justifyContent: 'space-between', gap: '8px' } },
@@ -353,7 +398,6 @@ function renderDungeonTab(me, sheet) {
             btn(`⚔️ Attack (${sheet.attacks[selectedAttackIdx]?.name || 'Strike'}) · 1 act`, () => send({ type: 'world/attack', mobId: mob.id, attackIndex: selectedAttackIdx }), { class: 'primary small', disabled: sheet.actions < 1 }))))
       : null,
 
-    // Searchable POIs
     (room?.pois || []).length
       ? h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
           room.pois.map((poi) => {
@@ -364,7 +408,6 @@ function renderDungeonTab(me, sheet) {
           }))
       : null,
 
-    // Safe Room Loot Boxes
     room?.saferoom && (me.loot || []).length
       ? h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
           me.loot.map((box) => h('div', { class: 'world-poi-row' },
@@ -372,7 +415,6 @@ function renderDungeonTab(me, sheet) {
             btn('Open Box', () => send({ type: 'world/open-loot', boxId: box.id }), { class: 'primary small' }))))
       : null,
 
-    // Always-on AI GM Prompt Bar
     h('form', {
       class: 'world-prompt-bar',
       onsubmit: (e) => {
@@ -388,7 +430,6 @@ function renderDungeonTab(me, sheet) {
       micBtn,
       h('button', { type: 'submit', class: 'primary' }, 'Send')),
 
-    // Personal Adventure Feed
     h('h3', { class: 'world-section-title', style: { marginTop: '14px', fontSize: '0.95rem' } }, '📜 Your Dungeon Feed'),
     h('div', { class: 'world-feed' },
       [...(me.feed || [])].reverse().slice(0, 15).map((f) => h('div', { class: `world-feed-item kind-${f.kind || 'info'}` }, f.text))));
@@ -503,17 +544,22 @@ function render() {
     ? 'Sample Preview'
     : (connState === 'online' ? '● Live World' : connState);
 
+  const updateBanner = renderUpdateBanner();
+  const toastEl = toastMsg ? h('div', { class: 'world-invite-banner', role: 'status' }, toastMsg) : null;
+
   if (worldIsCloud() && !world && !client) {
     mePill.hidden = true;
-    fill(appEl, renderCloudJoinGate());
+    fill(appEl, updateBanner, toastEl, renderCloudJoinGate());
     return;
   }
 
   if (!world) {
     mePill.hidden = true;
-    fill(appEl, h('section', { class: 'card' },
-      h('h2', null, 'Connecting to Floor One Persistent World…'),
-      h('p', { class: 'muted' }, 'Waiting for the 24/7 World Host snapshot.'),
+    fill(appEl, updateBanner, toastEl, h('section', { class: 'card' },
+      h('h2', null, connState === 'closed' ? 'World is Currently Closed' : 'Connecting to Floor One Persistent World…'),
+      h('p', { class: 'muted' }, connState === 'closed'
+        ? 'The GM closed this world temporarily. Your progress is safe—refresh once the GM reopens it.'
+        : 'Waiting for the 24/7 World Host snapshot.'),
       worldIsCloud()
         ? btn('Switch World Code', () => { forgetWorldSecret(); client?.close?.(); client = null; render(); }, { class: 'ghost small' })
         : null));
@@ -523,7 +569,7 @@ function render() {
   const me = world.crawlers?.[playerId];
   if (!me) {
     mePill.hidden = true;
-    fill(appEl, renderCharacterPicker());
+    fill(appEl, updateBanner, toastEl, renderCharacterPicker());
     return;
   }
 
@@ -542,8 +588,28 @@ function render() {
   else if (activeTab === 'party') body = renderPartyTab(me);
   else body = renderDungeonTab(me, sheet);
 
-  fill(appEl, tabs, body);
+  fill(appEl, updateBanner, toastEl, tabs, body);
 }
+
+bugBtn?.addEventListener('click', () => {
+  const note = prompt('What went wrong? (Sent straight to the GM Host debug logs)');
+  if (note === null) return;
+  const me = world?.crawlers?.[playerId];
+  logPlayer('bug', {
+    note: note.trim() || 'Player bug report',
+    hp: me?.hp ?? null,
+    mana: me?.mana ?? null,
+    screen: `${window.innerWidth}×${window.innerHeight}`,
+  }, 'bug');
+  flashToast('🐞 Bug report sent to the GM Host logs — thank you!');
+});
+
+window.addEventListener('error', (e) => {
+  logPlayer('page-error', { message: e.message || String(e.error || 'error') }, 'error');
+});
+window.addEventListener('unhandledrejection', (e) => {
+  logPlayer('promise-error', { reason: String(e.reason?.message || e.reason || 'rejection') }, 'error');
+});
 
 async function connectWithSecret(secret) {
   client?.close?.();
@@ -557,14 +623,13 @@ async function connectWithSecret(secret) {
       render();
     },
   });
+  logPlayer('page-load', { mode: worldIsCloud() ? 'cloud' : 'demo', screen: `${window.innerWidth}×${window.innerHeight}` });
 }
 
 async function boot() {
   const secret = takeWorldSecretFromHash();
   if (!worldIsCloud()) {
     await connectWithSecret('demo-world');
-    // If no World Host tab responded within 300ms, load a live local preview world so
-    // standalone world.html opens cleanly (and still upgrades automatically if host appears!)
     setTimeout(() => {
       if (!world) {
         localSandboxMode = true;
@@ -580,15 +645,26 @@ async function boot() {
   }
 
   setInterval(updateClockOnly, 1000);
-  // Keep online presence & passive Safe Room healing fresh every 30s
-  setInterval(() => {
-    if (world?.crawlers?.[playerId]) send({ type: 'world/heartbeat' });
-  }, 30 * 1000);
+
+  // Bandwidth-friendly 60s heartbeat: ONLY fires while this tab is visible (0 traffic when backgrounded!)
+  const sendHeartbeat = () => {
+    if (document.visibilityState === 'visible' && world?.crawlers?.[playerId]) {
+      send({ type: 'world/heartbeat' });
+    }
+  };
+  setInterval(sendHeartbeat, 60 * 1000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') sendHeartbeat();
+    else flushPlayerLogs();
+  });
+
+  // Flush batched player debug logs once per minute when entries exist
+  setInterval(flushPlayerLogs, 60 * 1000);
 }
 
 boot();
 
 createGamepadMenuNav({
-  getItems: () => Array.from(document.querySelectorAll('#worldApp button:not(:disabled), #worldApp a, .world-bar a')),
+  getItems: () => Array.from(document.querySelectorAll('#worldApp button:not(:disabled), #worldApp a, .world-bar a, .world-bar button')),
   getInitialItem: (items) => items[0] || null,
 });

@@ -227,6 +227,62 @@ export function createWorld({ name = 'Floor One Persistent World', now = Date.no
   };
 }
 
+/**
+ * Safely upgrade any saved or restored world JSON in-place without losing crawlers, items,
+ * parties, discovered map rooms, or the original collapseAt clock.
+ */
+export function migrateWorld(raw, { now = Date.now() } = {}) {
+  if (!raw || typeof raw !== 'object') return createWorld({ now });
+  const w = clone(raw);
+  const startedAt = Number.isFinite(Number(w.startedAt)) ? Number(w.startedAt) : now;
+  const collapseAt = Number.isFinite(Number(w.collapseAt))
+    ? Number(w.collapseAt)
+    : startedAt + FLOOR_ONE_COLLAPSE_DAYS * DAY_MS;
+
+  w.version = WORLD_SCHEMA_VERSION;
+  w.id = typeof w.id === 'string' && w.id ? w.id : `w-${Math.floor(startedAt / 1000).toString(36)}`;
+  w.name = String(w.name || 'Floor One Persistent World').slice(0, 80);
+  w.floor = Number(w.floor) || 1;
+  w.startedAt = startedAt;
+  w.collapseAt = collapseAt;
+  w.seq = Math.max(1, Number(w.seq) || 1);
+  w.crawlers = w.crawlers && typeof w.crawlers === 'object' ? w.crawlers : {};
+  w.parties = w.parties && typeof w.parties === 'object' ? w.parties : {};
+  w.customItems = w.customItems && typeof w.customItems === 'object' ? w.customItems : {};
+  w.aiQueue = Array.isArray(w.aiQueue) ? w.aiQueue : [];
+  w.ticker = Array.isArray(w.ticker) ? w.ticker : [];
+
+  // Ensure every room in WORLD_ROOMS exists in runtime rooms (supports adding new rooms in patches!)
+  const defaultRooms = initialRoomRuntime();
+  w.rooms = w.rooms && typeof w.rooms === 'object' ? w.rooms : {};
+  for (const [rid, defRt] of Object.entries(defaultRooms)) {
+    if (!w.rooms[rid] || !Array.isArray(w.rooms[rid].mobs)) {
+      w.rooms[rid] = defRt;
+    }
+  }
+
+  // Ensure every saved crawler has any newly introduced fields without touching progress
+  for (const [cid, c] of Object.entries(w.crawlers)) {
+    if (!c || typeof c !== 'object') { delete w.crawlers[cid]; continue; }
+    c.id = c.id || cid;
+    if (!ROOM_BY_ID.has(c.roomId)) c.roomId = 'staircase';
+    c.discovered = Array.isArray(c.discovered) && c.discovered.length ? c.discovered : [c.roomId];
+    c.searchedPois = Array.isArray(c.searchedPois) ? c.searchedPois : [];
+    c.pendingInvites = Array.isArray(c.pendingInvites) ? c.pendingInvites : [];
+    c.inventory = Array.isArray(c.inventory) ? c.inventory : [];
+    c.baseInventory = Array.isArray(c.baseInventory) ? c.baseInventory : [];
+    c.loot = Array.isArray(c.loot) ? c.loot : [];
+    c.effects = Array.isArray(c.effects) ? c.effects : [];
+    c.feed = Array.isArray(c.feed) ? c.feed : [];
+    if (!Number.isFinite(Number(c.combatActions))) c.combatActions = 2;
+    c.combatGuard = !!c.combatGuard;
+    if (!Number.isFinite(Number(c.lastHealAt))) c.lastHealAt = now;
+    if (!Number.isFinite(Number(c.lastManaAt))) c.lastManaAt = now;
+    if (!Number.isFinite(Number(c.lastSeen))) c.lastSeen = now;
+  }
+  return w;
+}
+
 function nextId(world, prefix) {
   world.seq = (Number(world.seq) || 0) + 1;
   return uid(prefix, world.seq);
@@ -344,9 +400,12 @@ export function sheetCrawlerFromWorld(world, playerId, catalog) {
 
 /**
  * Apply real-time Safe Room healing and mob respawns.
+ * Returns `true` only when visible world state actually changed (HP healed, Mana restored, or mob respawned)
+ * so the 24/7 Host never broadcasts redundant Firebase snapshots while idle.
  * NEVER touches `world.collapseAt` — real-world time controls floor collapse strictly.
  */
 export function applyWorldTimeTick(world, now = Date.now()) {
+  let changed = false;
   // 1. Safe Room passive HP / Mana recovery over real minutes
   for (const c of Object.values(world.crawlers || {})) {
     const room = getRoom(c.roomId);
@@ -360,7 +419,9 @@ export function applyWorldTimeTick(world, now = Date.now()) {
       const elapsedHp = Math.max(0, now - (c.lastHealAt || now));
       const ticks = Math.floor(elapsedHp / SAFEROOM_HP_INTERVAL_MS);
       if (ticks > 0) {
-        c.hp = Math.min(c.maxHp, c.hp + ticks * perSlot);
+        const nextHp = Math.min(c.maxHp, c.hp + ticks * perSlot);
+        if (nextHp !== c.hp) changed = true;
+        c.hp = nextHp;
         c.lastHealAt = (c.lastHealAt || now) + ticks * SAFEROOM_HP_INTERVAL_MS;
       }
     } else {
@@ -370,7 +431,9 @@ export function applyWorldTimeTick(world, now = Date.now()) {
       const elapsedMana = Math.max(0, now - (c.lastManaAt || now));
       const ticks = Math.floor(elapsedMana / SAFEROOM_MANA_INTERVAL_MS);
       if (ticks > 0) {
-        c.mana = Math.min(c.maxMana, c.mana + ticks);
+        const nextMana = Math.min(c.maxMana, c.mana + ticks);
+        if (nextMana !== c.mana) changed = true;
+        c.mana = nextMana;
         c.lastManaAt = (c.lastManaAt || now) + ticks * SAFEROOM_MANA_INTERVAL_MS;
       }
     } else {
@@ -387,9 +450,11 @@ export function applyWorldTimeTick(world, now = Date.now()) {
         mob.down = false;
         mob.hp = mob.maxHp;
         mob.respawnAt = 0;
+        changed = true;
       }
     }
   }
+  return changed;
 }
 
 function addItemToInventory(crawler, itemId, qty = 1) {
@@ -558,7 +623,7 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
   const type = String(act.type || '');
 
   // Always apply real-world passive healing & mob respawns first
-  applyWorldTimeTick(world, now);
+  const tickChanged = applyWorldTimeTick(world, now);
 
   // Admin reset works even after collapse
   if (type === 'world/reset') {
@@ -592,11 +657,14 @@ export function reduceWorld(prev, action, { catalog = buildWorldCatalog(), now =
 
   const me = pid ? world.crawlers[pid] : null;
   if (!me) return { ok: false, world, error: 'Crawler not registered in this world.' };
+  const wasOnline = isCrawlerOnline(me, now);
   me.lastSeen = now;
 
   if (type === 'world/heartbeat') {
-    if (collapsed && me.roomId === 'floor1-stairs') me.survived = true;
-    return { ok: true, world };
+    const newlySurvived = collapsed && me.roomId === 'floor1-stairs' && !me.survived;
+    if (newlySurvived) me.survived = true;
+    // Quiet heartbeat when already online and nothing healed/respawned: saves ~99% of Firebase egress!
+    return { ok: true, world, silent: !tickChanged && wasOnline && !newlySurvived };
   }
 
   // Party & chat work even after collapse so players can talk
