@@ -272,14 +272,18 @@ the Warlock.
   when you hover dots, under the names the game lists it adds what your open quests want with them:
   - a sword for a kill objective (`Kill Ornery Plainstrider 3/10 · Plainstrider Menace`);
   - a bag for a quest item it drops. The addon learns this the first time you loot one from it (kept
-    for every character in `questDrops`). Until then, a word shared by the item and the mob
+    for every character in `questDrops`). It knows which corpse you looted from the game's loot
+    source, so this works without targeting the corpse (gamepad soft targeting); a dead target
+    works too. Until then, a word shared by the item and the mob
     (Plainstrider Beak, Ornery Plainstrider) shows the line with "probably drops". A herb or ore node
     with the item's own name also gets a bag;
   - a paw for a "Tame a …" pet quest;
   - a quest mark for any other objective that names it.
 
-  Finished objectives are left out. The quest log is read again only after it changes, and only
-  when a minimap tooltip needs it. Diagnostics shows the last minimap tooltip read ("Minimap quest
+  Finished objectives are left out. Objectives written either way round count ("Kolkar Stormer
+  slain: 0/6" or "0/6 Kolkar Stormer slain"). The quest log is read again only after it changes,
+  and only when something needs it. Diagnostics shows what the last read found ("Quest log read: 5
+  open objectives via C_QuestLog: 2 kill, 2 collect, …", with the first objective's exact text). Diagnostics shows the last minimap tooltip read ("Minimap quest
   tooltip: 2 names (…): 1 quest lines").
 - **Disenchant fades your bags** (any character). While Disenchant waits for you to pick an
   item, bag slots you can't disenchant fade:
@@ -294,8 +298,9 @@ the Warlock.
   check ("Disenchant bag fade: 30 bag slots looked at, 22 faded (Enchanting 75)").
 - **Nearby quest mobs** (Hunter only, each with an on/off in the checklist header). Both act
   when a mob your open quests want comes near: its nameplate appears (about 40 yards; turn on
-  enemy nameplates), or you mouse over or target it. Kill, tame and other objectives count, and so
-  do learned quest drops. A "probably drops" guess doesn't.
+  enemy nameplates), or you mouse over, target or soft-target it (the Steam Deck's gamepad
+  targeting). Kill, tame and other objectives count, and so do quest drops, learned or "probably"
+  (most Barrens quests are collect quests, and a drop is only learned once you loot one).
   - **Quest mob sound:** a short ping, once per mob. None in combat, at most one every 3 seconds.
   - **Mark quest mobs:** puts the next raid marker on each one, cycling star, circle, diamond,
     triangle, moon, square, cross, skull, then star again (the marker moves off the mob that had
@@ -303,7 +308,11 @@ the Warlock.
     only if you're leader or assist. If WoW refuses an addon's markers, marking stops for the
     session, and Diagnostics shows the refusal.
 
-  Diagnostics shows what they did ("Nearby quest mobs: 2 sounds, 4 marks; last: …").
+  Next to the two on/offs, the header says what they're watching ("Watching 5 objectives · 9 mobs
+  near, 7 wanted"), or in red that the quest log read nothing. Hover it for each objective and
+  which mobs drop its item, and a hint when no mob has come near yet (enemy nameplates off).
+  Diagnostics shows the same counts and what they did ("Nearby quest mobs: 9 mobs came near, 7
+  quest mobs, 5 sounds, 7 marks; last: …"); it's saved when you log out, too.
 
 ### The menu (right-click)
 

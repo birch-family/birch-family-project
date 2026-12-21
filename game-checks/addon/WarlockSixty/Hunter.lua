@@ -245,16 +245,20 @@ local STOP = { young = true, elder = true, greater = true, lesser = true, large 
 
 local objectives, dirty = {}, true
 
---- "Kobold Vermin slain: 3/10" -> "Kobold Vermin", 3, 10; "Tame a Large Crag Boar" -> the text.
+--- "Kobold Vermin slain: 3/10" or "3/10 Kobold Vermin slain" -> "Kobold Vermin", 3, 10;
+--- "Tame a Large Crag Boar" -> the text.
 function M.parse(text)
-  local name, have, need = text:match("^(.-):%s*(%d+)%s*/%s*(%d+)%s*$")
-  name = (name or text):gsub("%s+slain$", "")
+  text = text:gsub("%s*%(Complete%)%s*$", "")
+  local have, need, name = text:match("^(%d+)%s*/%s*(%d+)%s+(.-)%s*$")
+  if not name then name, have, need = text:match("^(.-):%s*(%d+)%s*/%s*(%d+)%s*$") end
+  name = (name or text):gsub("%s+slain$", ""):gsub("%s+killed$", "")
   return name, tonumber(have), tonumber(need)
 end
 
 local function kindOf(t, text)
   if t == "monster" then return "kill" end
   if t == "item" then return "loot" end
+  if text:lower():find("%s+slain") then return "kill" end
   if text:lower():find("^tame ") or text:lower():find(" tamed") then return "tame" end
   return "other"
 end
@@ -269,7 +273,9 @@ end
 --- Every unfinished objective in the quest log: { quest, text, name, lower, kind, have, need }.
 function M.read()
   local out = {}
+  M.api = "none"
   if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo and C_QuestLog.GetQuestObjectives then
+    M.api = "C_QuestLog"
     local okN, n = pcall(C_QuestLog.GetNumQuestLogEntries)
     for i = 1, (okN and tonumber(n)) or 0 do
       local ok, info = pcall(C_QuestLog.GetInfo, i)
@@ -281,6 +287,7 @@ function M.read()
       end
     end
   elseif GetNumQuestLogEntries and GetQuestLogTitle and GetNumQuestLeaderBoards and GetQuestLogLeaderBoard then
+    M.api = "GetQuestLogLeaderBoard"
     local okN, n = pcall(GetNumQuestLogEntries)
     for i = 1, (okN and tonumber(n)) or 0 do
       local ok, title, _, _, isHeader = pcall(GetQuestLogTitle, i)
@@ -296,8 +303,20 @@ function M.read()
   return out
 end
 
+local function noteRead(list)
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if not diag then return end
+  local n = { kill = 0, loot = 0, tame = 0, other = 0 }
+  for _, o in ipairs(list) do n[o.kind] = n[o.kind] + 1 end
+  diag.questRead = ("%d open objectives via %s: %d kill, %d collect, %d tame, %d other%s"):format(#list,
+    tostring(M.api), n.kill, n.loot, n.tame, n.other, list[1] and (' (first: "' .. list[1].text .. '")') or "")
+end
+
 local function current()
-  if dirty then objectives, dirty = M.read(), false end
+  if dirty then
+    objectives, dirty = M.read(), false
+    noteRead(objectives)
+  end
   return objectives
 end
 
@@ -410,7 +429,34 @@ function M.annotate(tip)
   return #lines
 end
 
---- A quest item was looted: remember which mob it came from (the dead target you're looting).
+-- Names of mobs seen near you this session, by GUID, so a corpse you loot can be named even when
+-- it isn't your target (gamepad soft targeting loots without targeting).
+local guidName, guidN = {}, 0
+local function remember(unit)
+  local guid = UnitGUID and UnitGUID(unit)
+  local name = UnitName and UnitName(unit)
+  if not guid or type(name) ~= "string" or guidName[guid] then return end
+  if guidN > 500 then guidName, guidN = {}, 0 end
+  guidName[guid], guidN = name, guidN + 1
+end
+M.remember = remember
+
+-- The dead mob a loot slot came from: the game's loot source, else a dead target or soft-interact unit.
+local function lootMob(slot)
+  if GetLootSourceInfo then
+    local ok, guid = pcall(GetLootSourceInfo, slot)
+    if ok and guid and guidName[guid] then return guidName[guid] end
+  end
+  for _, u in ipairs({ "target", "softinteract" }) do
+    local okE, e = pcall(UnitExists or function() end, u)
+    if okE and e and UnitIsDead and UnitIsDead(u) then
+      local name = UnitName and UnitName(u)
+      if type(name) == "string" and name ~= "" then return name end
+    end
+  end
+end
+
+--- A quest item was looted: remember which mob it came from.
 function M.onLoot()
   if not H.active() or not GetNumLootItems or not GetLootSlotInfo then return end
   local want = {}
@@ -418,31 +464,39 @@ function M.onLoot()
     if o.kind == "loot" then want[o.lower] = true end
   end
   if not next(want) then return end
-  local mob = UnitName and UnitIsDead and UnitExists and UnitExists("target") and UnitIsDead("target") and UnitName("target")
-  if type(mob) ~= "string" or mob == "" then return end
   local okN, n = pcall(GetNumLootItems)
   for slot = 1, (okN and tonumber(n)) or 0 do
     local ok, _, item = pcall(GetLootSlotInfo, slot)
     if ok and type(item) == "string" and want[item:lower()] then
-      local d = drops()
-      d[item:lower()] = d[item:lower()] or {}
-      d[item:lower()][mob] = true
+      local mob = lootMob(slot)
+      if mob then
+        local d = drops()
+        d[item:lower()] = d[item:lower()] or {}
+        if not d[item:lower()][mob] then
+          d[item:lower()][mob] = true
+          if M.onStatus then pcall(M.onStatus) end
+        end
+      end
     end
   end
 end
 
-function M.questsChanged() dirty = true end
+function M.questsChanged()
+  dirty = true
+  if M.onStatus then pcall(M.onStatus) end
+end
 
 -- ---------- Nearby quest mobs: a sound and a raid marker ----------
 -- When a mob an open quest wants comes near (its nameplate appears, about 40 yards; or you mouse
 -- over or target it), play a short sound once for it (not in combat, at most every 3 seconds) and
 -- put the next raid marker on it, cycling star, circle, ... skull. Each mob gets one of each.
--- Learned drops and kill/tame/other objectives count; a "probably drops" guess doesn't.
+-- Learned drops, kill/tame/other objectives and "probably drops" guesses all count (most quests here
+-- are collect quests, and a drop is only learned once you loot one).
 -- Both have an on/off in the checklist header (opt().qSoundOff, opt().qMarkOff).
 
-local heard, marked, seenN = {}, {}, 0
+local heard, marked, seen, wantedSeen, seenN = {}, {}, {}, {}, 0
 local lastSound, lastMark, markBlocked = 0, 0, false
-local stats = { sounds = 0, marks = 0 }
+local stats = { seen = 0, wanted = 0, sounds = 0, marks = 0 }
 
 local function off(key)
   local o = WarlockSixtyDB and WarlockSixtyDB.opt
@@ -461,9 +515,12 @@ function M.wanted(unit)
   if not UnitExists or not UnitExists(unit) then return nil end
   if (UnitIsPlayer and UnitIsPlayer(unit)) or (UnitIsDead and UnitIsDead(unit)) then return nil end
   local name = UnitName and UnitName(unit)
+  local guess
   for _, m in ipairs(M.match(name)) do
     if not m.maybe then return m, name end
+    guess = guess or m
   end
+  if guess then return guess, name end
 end
 
 -- Markers are yours alone solo; in a party everyone sees them; in a raid only a leader or assist may set them.
@@ -475,34 +532,48 @@ local function canMark()
   return true
 end
 
+local lastWhat
 local function noteNearby(name, what)
+  if what then lastWhat = what .. " " .. tostring(name) end
   local diag = WarlockSixtyDB and WarlockSixtyDB.diag
   if diag then
-    diag.nearby = ("%d sounds, %d marks%s; last: %s %s"):format(stats.sounds, stats.marks,
-      markBlocked and " (marking blocked by WoW)" or "", what, tostring(name))
+    diag.nearby = ("%d mobs came near, %d quest mobs, %d sounds, %d marks%s%s"):format(stats.seen,
+      stats.wanted, stats.sounds, stats.marks, markBlocked and " (marking blocked by WoW)" or "",
+      lastWhat and ("; last: " .. lastWhat) or "")
   end
+  if M.onStatus then pcall(M.onStatus) end
 end
 
 --- A unit came near (a nameplate, the mouseover or the target).
 function M.nearby(unit)
   if not H.active() then return end
+  remember(unit)
+  local guid = UnitGUID and UnitGUID(unit)
+  if not guid then return end
+  if not seen[guid] then
+    seen[guid], stats.seen = true, stats.seen + 1
+    if stats.seen % 1000 == 0 then seen = {} end
+    if stats.seen == 1 or stats.seen % 20 == 0 then noteNearby() end
+  end
   local sound, mark = M.soundOn(), M.markOn() and canMark()
   if not sound and not mark then return end
-  local guid = UnitGUID and UnitGUID(unit)
-  if not guid or (heard[guid] and marked[guid]) then return end
+  if heard[guid] and marked[guid] then return end
   local m, name = M.wanted(unit)
   if not m then return end
-  if seenN > 300 then heard, marked, seenN = {}, {}, 0 end
+  if not wantedSeen[guid] then
+    wantedSeen[guid], stats.wanted = true, stats.wanted + 1
+    noteNearby()
+  end
+  if seenN > 300 then heard, marked, seen, wantedSeen, seenN = {}, {}, {}, {}, 0 end
   seenN = seenN + 1
   local now = (GetTime and GetTime()) or 0
-  if sound and not heard[guid] then
+  -- the sound counts as heard only once it plays: a mob first seen in combat gets it on its next show
+  if sound and not heard[guid] and not (InCombatLockdown and InCombatLockdown()) and now - lastSound >= 3 and PlaySound then
     heard[guid] = true
-    if not (InCombatLockdown and InCombatLockdown()) and now - lastSound >= 3 and PlaySound then
-      lastSound = now
-      pcall(PlaySound, (SOUNDKIT and SOUNDKIT.MAP_PING) or 3175, "Master")
-      stats.sounds = stats.sounds + 1
-      noteNearby(name, "sound for")
-    end
+    lastSound = now
+    pcall(PlaySound, (SOUNDKIT and SOUNDKIT.MAP_PING) or 3175, "Master")
+    stats.sounds = stats.sounds + 1
+    noteNearby(name, "sound for")
   end
   if mark and not marked[guid] then
     marked[guid] = true
@@ -525,6 +596,41 @@ function M.blocked(addon, fn)
   end
 end
 
+--- The checklist header's status: one short line, plus tooltip lines saying what's watched and why.
+function M.status()
+  local list = current()
+  local learned = drops()
+  local lines, n = {}, 0
+  for _, o in ipairs(list) do
+    local count = o.need and (" %d/%d"):format(o.have or 0, o.need) or ""
+    if o.kind == "kill" or o.kind == "tame" then
+      n = n + 1
+      lines[#lines + 1] = o.kind == "tame" and o.text or ("Kill %s%s"):format(o.name, count)
+    elseif o.kind == "loot" then
+      n = n + 1
+      local from = {}
+      for mob in pairs(type(learned[o.lower]) == "table" and learned[o.lower] or {}) do from[#from + 1] = mob end
+      table.sort(from)
+      lines[#lines + 1] = ("Collect %s%s: %s"):format(o.name, count, #from > 0 and ("from " .. table.concat(from, ", "))
+        or "|cffaaaaaamobs whose name shares a word with it (learned for sure once you loot one)|r")
+    else
+      lines[#lines + 1] = "|cffaaaaaaQuest: " .. o.text .. " (only if a mob is named in it)|r"
+    end
+  end
+  local text
+  if #list == 0 then
+    text = ("|cffff6060No open quest objectives read|r (%s)"):format(tostring(M.api))
+  else
+    text = ("Watching %d objective%s · %d mobs near, %d wanted"):format(n, n == 1 and "" or "s", stats.seen, stats.wanted)
+  end
+  if stats.seen == 0 then
+    lines[#lines + 1] = " "
+    lines[#lines + 1] = "|cffffd100No mobs noticed yet.|r Mobs are noticed when their nameplate shows (turn enemy nameplates on), or when you target or soft-target them."
+  end
+  if markBlocked then lines[#lines + 1] = "|cffff6060WoW refused the raid markers this session.|r" end
+  return text, lines
+end
+
 if GameTooltip and hooksecurefunc then
   -- pcall: a tooltip the game fills in an unexpected way must never become a Lua error on screen
   hooksecurefunc(GameTooltip, "SetText", function(self) pcall(M.annotate, self) end)
@@ -539,9 +645,14 @@ if CreateFrame then
   ev:RegisterEvent("PLAYER_TARGET_CHANGED")
   ev:RegisterEvent("ADDON_ACTION_BLOCKED")
   ev:RegisterEvent("ADDON_ACTION_FORBIDDEN")
+  ev:RegisterEvent("PLAYER_LOGOUT")
+  -- gamepad soft targeting (Steam Deck): newer clients only, so a client without it isn't an error
+  pcall(ev.RegisterEvent, ev, "PLAYER_SOFT_ENEMY_CHANGED")
   ev:SetScript("OnEvent", function(_, e, a1, a2)
     if e == "LOOT_OPENED" then M.onLoot()
     elseif e == "NAME_PLATE_UNIT_ADDED" then M.nearby(a1)
+    elseif e == "PLAYER_SOFT_ENEMY_CHANGED" then M.nearby("softenemy")
+    elseif e == "PLAYER_LOGOUT" then if H.active() then noteNearby() end
     elseif e == "UPDATE_MOUSEOVER_UNIT" then M.nearby("mouseover")
     elseif e == "PLAYER_TARGET_CHANGED" then M.nearby("target")
     elseif e == "ADDON_ACTION_BLOCKED" or e == "ADDON_ACTION_FORBIDDEN" then M.blocked(a1, a2)

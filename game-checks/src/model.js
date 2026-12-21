@@ -451,6 +451,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     ...(d.hunterBar ? [`Hunter buffs bar: ${d.hunterBar}`] : []),
     ...(d.camp ? [`Camp buffs: ${d.camp}`] : []),
     ...(d.minimap ? [`Minimap quest tooltip: ${d.minimap}`] : []),
+    ...(d.questRead ? [`Quest log read: ${d.questRead}`] : []),
     ...(d.nearby ? [`Nearby quest mobs: ${d.nearby}`] : []),
     ...(d.disenchant ? [`Disenchant bag fade: ${d.disenchant}`] : []),
     ...(d.petProbe ? [`Pet happiness sources: ${d.petProbe}`] : []),

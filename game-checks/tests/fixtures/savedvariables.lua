@@ -497,7 +497,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.14.0",
+		["addon"] = "1.14.1",
 		["build"] = "1.60.1.71346",
 		["camp"] = "Camp Benefits [1229741] covers spirit: Spirit increased by 32.; Sharpening Wheel [0] extra: Strength increased by 34.; First Aid Kit [0] covers fort: Stamina increased by 56.",
 		["errs"] = {
@@ -512,7 +512,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.14.0",
+		["errsFor"] = "1.14.1",
 		["features"] = "checklist on, revive on (2 picks)",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",
@@ -546,6 +546,9 @@ WarlockSixtyDB = {
 		["revive"] = true,
 	},
 	["questDrops"] = {
+		["kodo horn"] = {
+			["Barrens Kodo"] = true,
+		},
 		["plainstrider beak"] = {
 			["Ornery Plainstrider"] = true,
 		},

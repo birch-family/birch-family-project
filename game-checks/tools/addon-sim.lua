@@ -2288,12 +2288,57 @@ do
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
     check(#played == 2 and #marks == 4 and marks[4] == "nameplate1=4" and not WarlockSixtyDB.opt.qSoundOff,
       "switched back on, they work again")
-    check(WarlockSixtyDB.diag.nearby == "2 sounds, 4 marks; last: marker 4 on Ornery Plainstrider", "what they did goes to the diagnostics")
+    check(WarlockSixtyDB.diag.nearby == "6 mobs came near, 4 quest mobs, 2 sounds, 4 marks; last: marker 4 on Ornery Plainstrider",
+      "what they did goes to the diagnostics, with how many mobs came near and how many a quest wanted")
+    -- counts first ("0/6 Kolkar Stormer slain", with no objective type) is still a kill objective,
+    -- and a mob whose name only suggests the quest item (Barrens Kodo, Kodo Horn) counts too
+    table.insert(quests[3].objs, { text = "0/6 Kolkar Stormer slain", finished = false })
+    fire("QUEST_LOG_UPDATE")
+    plates.nameplate4 = { "Kolkar Stormer", "G-8" }
+    plates.nameplate5 = { "Barrens Kodo", "G-9" }
+    T = T + 5
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate4")
+    T = T + 5
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate5")
+    check(#played == 4 and marks[5] == "nameplate4=5" and marks[6] == "nameplate5=6",
+      "a kill objective written counts-first and a probable drop both get the sound and the next marker")
+    -- gamepad soft targeting notices a mob too
+    plates.softenemy = { "Kolkar Stormer", "G-10" }
+    T = T + 5
+    fire("PLAYER_SOFT_ENEMY_CHANGED")
+    check(#played == 5 and marks[7] == "softenemy=7", "a soft-targeted quest mob (Steam Deck gamepad) gets them too")
+    -- looting a corpse that isn't your target: the game's loot source names it (a mob seen near you)
+    GetNumLootItems = function() return 1 end
+    GetLootSlotInfo = function() return "Interface\\Icons\\INV_Misc_Horn_01", "Kodo Horn", 1 end
+    GetLootSourceInfo = function() return "G-9", 1 end
+    fire("LOOT_OPENED")
+    GetNumLootItems, GetLootSlotInfo, GetLootSourceInfo = nil, nil, nil
+    check(WarlockSixtyDB.questDrops["kodo horn"] and WarlockSixtyDB.questDrops["kodo horn"]["Barrens Kodo"],
+      "a quest item looted with no target is learned from the loot source")
+    -- the checklist header says what's watched, and Diagnostics says what the quest log read
+    local text, lines = hns.hunter.map.status()
+    local all = table.concat(lines, "\n")
+    check(text == "Watching 5 objectives · 9 mobs near, 7 wanted"
+      and all:find("Kill Kolkar Stormer 0/6", 1, true) and all:find("Collect Kodo Horn 0/5: from Barrens Kodo", 1, true)
+      and all:find("\nTame an Adult Plainstrider\n", 1, true) and all:find("Collect Plainstrider Beak 2/8: from Ornery Plainstrider", 1, true),
+      "the header status counts the objectives and mobs, and its tooltip lists each with where it drops")
+    check(hui.qStatus and (not hui.win:IsShown() or hui.qStatus.text:GetText() == text), "the status sits in the Hunter checklist header")
+    check(WarlockSixtyDB.diag.questRead == '5 open objectives via C_QuestLog: 2 kill, 2 collect, 1 tame, 0 other (first: "Ornery Plainstrider slain: 3/10")',
+      "what the quest log read goes to the diagnostics, with the first objective's exact text")
+    local saved = quests
+    quests = {}
+    fire("QUEST_LOG_UPDATE")
+    text, lines = hns.hunter.map.status()
+    check(text:find("No open quest objectives read", 1, true) and table.concat(lines, " "):find("No mobs", 1, true) == nil,
+      "an empty quest log says so in red instead of looking fine")
+    quests = saved
+    fire("QUEST_LOG_UPDATE")
+    local playedN, marksN = #played, #marks
     fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "SetRaidTarget()")
     plates.nameplate1[2] = "G-7"
     T = T + 5
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
-    check(#marks == 4 and #played == 3 and WarlockSixtyDB.diag.nearby:find("marking blocked by WoW", 1, true),
+    check(#marks == marksN and #played == playedN + 1 and WarlockSixtyDB.diag.nearby:find("marking blocked by WoW", 1, true),
       "if WoW refuses the markers, they stop for the session and the sound carries on")
     local errs = WarlockSixtyDB.diag.errs or {}
     local logged
