@@ -494,13 +494,19 @@ end
 
 -- ---------- Nearby quest mobs: a sound and a raid marker ----------
 -- When a mob an open quest wants comes near (its nameplate appears, about 40 yards; or you mouse
--- over or target it), play a short sound once for it (not in combat, at most every 3 seconds) and
--- put the next raid marker on it, cycling star, circle, ... skull. Each mob gets one of each.
+-- over, target or soft-target it), play a short sound once for it (not in combat, at most every 3
+-- seconds) and arm the marker key for it with the next raid marker, cycling star, circle, ... skull.
+-- WoW (Forever) doesn't let an addon place a marker by itself, only from a key you press: the
+-- secure button JBQuestMark places it, from a key bound in the checklist header. On the Steam Deck
+-- one button you press often (A) can also send that key. WoW freezes the button in combat, so it's
+-- disarmed when combat starts and armed again when it ends.
 -- Learned drops, kill/tame/other objectives and "probably drops" guesses all count (most quests here
 -- are collect quests, and a drop is only learned once you loot one).
 -- Both have an on/off in the checklist header (opt().qSoundOff, opt().qMarkOff).
 
 local heard, marked, seen, wantedSeen, seenN = {}, {}, {}, {}, 0
+local pending, order = {}, {} -- quest mobs waiting for the marker key: guid -> true, and oldest first
+local armed, markBtn -- what the marker key will mark ({ guid, unit, marker, name }), and its secure button
 local lastSound, lastMark, markBlocked = 0, 0, false
 local stats = { seen = 0, wanted = 0, sounds = 0, marks = 0 }
 
@@ -514,6 +520,7 @@ function M.set(key, on)
   if type(WarlockSixtyDB) ~= "table" then return end
   WarlockSixtyDB.opt = WarlockSixtyDB.opt or {}
   WarlockSixtyDB.opt[key] = (not on) and true or nil
+  if key == "qMarkOff" and M.arm then M.arm() end
 end
 
 -- What an open quest wants with this unit (a living mob, not a player), or nil.
@@ -534,7 +541,7 @@ local function build()
   local _, b = GetBuildInfo and GetBuildInfo()
   return tostring(b or "?")
 end
-local markingAt -- GetTime() of the last SetRaidTarget call
+local markingAt, countedAt -- GetTime() of the last marker key press, and of the last one counted as placed
 
 -- Markers are yours alone solo; in a party everyone sees them; in a raid only a leader or assist may set them.
 local function canMark()
@@ -573,7 +580,7 @@ function M.nearby(unit)
   end
   local sound, mark = M.soundOn(), M.markOn() and canMark()
   if not sound and not mark then return end
-  if heard[guid] and marked[guid] then return end
+  if heard[guid] and (marked[guid] or pending[guid]) then return end
   local m, name = M.wanted(unit)
   if not m then return end
   if not wantedSeen[guid] then
@@ -591,20 +598,115 @@ function M.nearby(unit)
     stats.sounds = stats.sounds + 1
     noteNearby(name, "sound for")
   end
-  if mark and not marked[guid] then
-    marked[guid] = true
-    local cur = GetRaidTargetIndex and GetRaidTargetIndex(unit)
-    if not cur then
-      lastMark = lastMark % 8 + 1
-      markingAt = (GetTime and GetTime()) or 0
-      stats.marks = stats.marks + 1 -- counted first: a refusal (below) takes it back
-      if pcall(SetRaidTarget, unit, lastMark) and not markBlocked then
-        noteNearby(name, "marker " .. lastMark .. " on")
-      elseif not markBlocked then
-        stats.marks = stats.marks - 1
+  if mark and not marked[guid] and not pending[guid] then
+    pending[guid] = true
+    order[#order + 1] = guid
+    if #order > 30 then pending[table.remove(order, 1)] = nil end
+    M.arm()
+  end
+end
+
+-- ---------- The marker key ----------
+local MARK_BIND = "CLICK JBQuestMark:LeftButton"
+M.BIND = MARK_BIND
+_G["BINDING_NAME_" .. MARK_BIND] = "Mark the quest mob that came near"
+local MARKER_NAMES = { "star", "circle", "diamond", "triangle", "moon", "square", "cross", "skull" }
+
+local function locked() return InCombatLockdown and InCombatLockdown() end
+
+-- A unit token that is this mob right now: its nameplate first (steady while it shows), then
+-- target, soft target or mouseover (those move to other mobs; see M.recheck).
+local function tokenFor(guid, skip)
+  if not UnitGUID then return nil end
+  for i = 1, 40 do
+    local u = "nameplate" .. i
+    if u ~= skip and UnitGUID(u) == guid then return u end
+  end
+  for _, u in ipairs({ "target", "softenemy", "mouseover" }) do
+    if u ~= skip and UnitGUID(u) == guid then return u end
+  end
+end
+
+--- Points the marker key at the newest quest mob still near and unmarked, with the next marker;
+--- with none, the key does nothing. Out of combat only (WoW's rule for secure buttons).
+function M.arm(skip)
+  if not markBtn or locked() then return end
+  armed = nil
+  if M.markOn() and canMark() then
+    for i = #order, 1, -1 do
+      local guid = order[i]
+      local unit = pending[guid] and tokenFor(guid, skip)
+      if unit and not (GetRaidTargetIndex and GetRaidTargetIndex(unit)) and not (UnitIsDead and UnitIsDead(unit)) then
+        local marker = lastMark % 8 + 1
+        markBtn:SetAttribute("type", "macro")
+        markBtn:SetAttribute("macrotext", ("/tm [@%s] %d"):format(unit, marker))
+        armed = { guid = guid, unit = unit, marker = marker, name = UnitName and UnitName(unit) }
+        if M.onStatus then pcall(M.onStatus) end
+        return
       end
     end
   end
+  markBtn:SetAttribute("type", nil)
+  if M.onStatus then pcall(M.onStatus) end
+end
+
+function M.armed() return armed end
+
+--- The armed token may now be another mob (a new target or mouseover): arm again if so.
+function M.recheck()
+  if armed and not (UnitGUID and UnitGUID(armed.unit) == armed.guid) then M.arm() end
+end
+
+local function disarm()
+  if not markBtn or locked() then return end
+  armed = nil
+  markBtn:SetAttribute("type", nil)
+end
+
+-- The key was pressed with the button armed: the marker is placed (unless WoW refused it).
+local function marked1()
+  local a = armed
+  if not a or markBlocked then return end
+  if not (UnitGUID and UnitGUID(a.unit) == a.guid) then M.arm(); return end -- it had moved: nothing placed
+  lastMark = a.marker
+  marked[a.guid], pending[a.guid] = true, nil
+  for i = #order, 1, -1 do if order[i] == a.guid then table.remove(order, i) end end
+  stats.marks = stats.marks + 1
+  countedAt = markingAt
+  noteNearby(a.name, "marker " .. a.marker .. " on")
+  M.arm()
+end
+
+if CreateFrame then
+  local ok, b = pcall(CreateFrame, "Button", "JBQuestMark", UIParent, "SecureActionButtonTemplate")
+  if ok and b then
+    markBtn = b
+    b:SetSize(1, 1)
+    if b.EnableMouse then b:EnableMouse(false) end
+    -- one half of the press only: the half WoW's "cast on key down" setting acts on
+    local keyDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
+    b:RegisterForClicks(keyDown and "LeftButtonDown" or "LeftButtonUp")
+    b:SetScript("PreClick", function() markingAt = (GetTime and GetTime()) or 0 end)
+    b:SetScript("PostClick", function() pcall(marked1) end)
+  end
+end
+
+--- The key bound to the marker button, or nil.
+function M.key()
+  return GetBindingKey and GetBindingKey(MARK_BIND) or nil
+end
+
+--- Binds the marker button to this key (its old key is unbound). Returns ok, and the action the key
+--- had before (that action loses it), or nil and why not.
+function M.bindKey(key)
+  if type(key) ~= "string" or key == "" or not SetBinding then return nil, "no key" end
+  if locked() then return nil, "not in combat" end
+  local was = GetBindingAction and GetBindingAction(key)
+  for _, old in ipairs({ GetBindingKey and GetBindingKey(MARK_BIND) }) do SetBinding(old) end
+  SetBinding(key, MARK_BIND)
+  if SaveBindings then SaveBindings((GetCurrentBindingSet and GetCurrentBindingSet()) or 1) end
+  if was == MARK_BIND or was == "" then was = nil end
+  return true, was
 end
 
 --- WoW refused an action. If it was a raid marker (named, or "UNKNOWN()" right after one; Forever
@@ -614,8 +716,11 @@ function M.blocked(addon, fn)
   local named = type(fn) == "string" and fn:find("SetRaidTarget", 1, true)
   local now = (GetTime and GetTime()) or 0
   if not named and not (markingAt and now - markingAt <= 1) then return false end
-  if not markBlocked then stats.marks = math.max(0, stats.marks - 1) end
+  -- a refusal arriving after the press was counted takes it back
+  if not markBlocked and countedAt and countedAt == markingAt then stats.marks = math.max(0, stats.marks - 1) end
   markBlocked = true
+  armed = nil
+  if markBtn and not locked() then markBtn:SetAttribute("type", nil) end
   if type(WarlockSixtyDB) == "table" then WarlockSixtyDB.markBlockedBuild = build() end
   noteNearby("-", "blocked:")
   return true
@@ -649,13 +754,20 @@ function M.status()
     text = ("Watching %d objective%s · %d mobs near, %d wanted"):format(n, n == 1 and "" or "s", stats.seen, stats.wanted)
   end
   canMark()
-  if markBlocked and M.markOn() then text = text .. " · |cffff6060no markers|r" end
+  if markBlocked and M.markOn() then text = text .. " · |cffff6060no markers|r"
+  elseif M.markOn() and not M.key() then text = text .. " · |cffffd100set a marker key|r" end
   if stats.seen == 0 then
     lines[#lines + 1] = " "
     lines[#lines + 1] = "|cffffd100No mobs noticed yet.|r Mobs are noticed when their nameplate shows (turn enemy nameplates on), or when you target or soft-target them."
   end
   if markBlocked then
-    lines[#lines + 1] = "|cffff6060WoW doesn't let addons place raid markers on this client,|r so Mark quest mobs is off until the game changes. The sound still plays."
+    lines[#lines + 1] = "|cffff6060WoW refused the marker key's raid marker on this client,|r so Mark quest mobs is off until the game changes. The sound still plays."
+  elseif M.markOn() then
+    lines[#lines + 1] = " "
+    local key = M.key()
+    lines[#lines + 1] = key and ("Marker key: |cffffd100%s|r. %s"):format(key, armed
+      and ("Next press puts the %s on %s."):format(MARKER_NAMES[armed.marker], tostring(armed.name))
+      or "Nothing to mark right now.") or "|cffffd100No marker key yet:|r click Marker key at the top right and press a key."
   end
   return text, lines
 end
@@ -673,15 +785,21 @@ if CreateFrame then
   ev:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
   ev:RegisterEvent("PLAYER_TARGET_CHANGED")
   ev:RegisterEvent("PLAYER_LOGOUT")
+  ev:RegisterEvent("PLAYER_REGEN_DISABLED")
+  ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+  ev:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
   -- gamepad soft targeting (Steam Deck): newer clients only, so a client without it isn't an error
   pcall(ev.RegisterEvent, ev, "PLAYER_SOFT_ENEMY_CHANGED")
   ev:SetScript("OnEvent", function(_, e, a1, a2)
     if e == "LOOT_OPENED" then M.onLoot()
     elseif e == "NAME_PLATE_UNIT_ADDED" then M.nearby(a1)
-    elseif e == "PLAYER_SOFT_ENEMY_CHANGED" then M.nearby("softenemy")
+    elseif e == "PLAYER_SOFT_ENEMY_CHANGED" then M.nearby("softenemy"); M.recheck()
+    elseif e == "PLAYER_REGEN_DISABLED" then disarm()
+    elseif e == "PLAYER_REGEN_ENABLED" then if H.active() then M.arm() end
+    elseif e == "NAME_PLATE_UNIT_REMOVED" then if armed and armed.unit == a1 then M.arm(a1) end
     elseif e == "PLAYER_LOGOUT" then if H.active() then noteNearby() end
-    elseif e == "UPDATE_MOUSEOVER_UNIT" then M.nearby("mouseover")
-    elseif e == "PLAYER_TARGET_CHANGED" then M.nearby("target")
+    elseif e == "UPDATE_MOUSEOVER_UNIT" then M.nearby("mouseover"); M.recheck()
+    elseif e == "PLAYER_TARGET_CHANGED" then M.nearby("target"); M.recheck()
     else M.questsChanged() end
   end)
 end
