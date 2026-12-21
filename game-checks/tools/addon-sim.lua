@@ -2247,7 +2247,7 @@ do
     check(#GameTooltip.lines == 1, "only the minimap's tooltip is added to")
     check(WarlockSixtyDB.diag.minimap and WarlockSixtyDB.diag.minimap:find("^1 names %(Kolkar Drudge%): 0 quest lines"),
       "the last minimap tooltip read goes to the diagnostics")
-    -- nearby quest mobs: a sound once per mob and the next raid marker, with on/off in the header
+    -- nearby quest mobs: a sound once per mob, and the marker key readied for it, with on/off in the header
     local plates = { nameplate1 = { "Ornery Plainstrider", "G-1" }, nameplate2 = { "Kolkar Drudge", "G-2" },
       nameplate3 = { "Adult Plainstrider", "G-3" }, mouseover = { "Ornery Plainstrider", "G-4" } }
     local played, marks = {}, {}
@@ -2257,36 +2257,81 @@ do
     UnitGUID = function(u) return plates[u] and plates[u][2] end
     UnitIsPlayer = function() return false end
     PlaySound = function(id) played[#played + 1] = id end
-    SetRaidTarget = function(u, i) marks[#marks + 1] = u .. "=" .. i end
+    SetRaidTarget = function() error("an addon may not call SetRaidTarget on Forever") end
     GetRaidTargetIndex = function() return nil end
     check(hui.qSound and hui.qMark and hui.qSound:GetChecked() and hui.qMark:GetChecked(),
       "the Hunter checklist header has Quest mob sound and Mark quest mobs, both on")
+    -- the marker key: WoW only lets a key you press place a marker, so a secure button does it
+    local MARK = "CLICK JBQuestMark:LeftButton"
+    local mb = _G.JBQuestMark
+    check(mb and table.concat(mb.clicks or {}, ",") == "LeftButtonDown", "the marker key's secure button exists and acts on one half of a press")
+    local refuse = false
+    local function press()
+      mb.scripts.PreClick(mb, "LeftButton")
+      if mb.attrs.type == "macro" then
+        if refuse then fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "UNKNOWN()") else marks[#marks + 1] = mb.attrs.macrotext end
+      end
+      mb.scripts.PostClick(mb, "LeftButton")
+    end
+    local binds, savedB = { F12 = "TOGGLEWORLDSTATESCORES" }, 0
+    local gbk = GetBindingKey
+    GetBindingKey = function(action)
+      local out = {}
+      for k, a in pairs(binds) do if a == action then out[#out + 1] = k end end
+      table.sort(out)
+      return unpack(out)
+    end
+    GetBindingAction = function(k) return binds[k] or "" end
+    SetBinding = function(k, a) binds[k] = a end
+    SaveBindings = function() savedB = savedB + 1 end
+    local mk = hui.markKey
+    check(mk and mk:GetText() == "Set marker key", "the Hunter checklist header has a Set marker key button")
+    mk:Click()
+    check(mk.capturing and mk:GetText():find("Press a key", 1, true), "clicking it waits for the next key")
+    mk.scripts.OnKeyDown(mk, "LSHIFT")
+    check(mk.capturing, "a modifier on its own isn't taken as the key")
+    mk.scripts.OnKeyDown(mk, "F12")
+    check(binds.F12 == MARK and savedB == 1 and mk:GetText() == "Marker key: F12" and not mk.capturing,
+      "the next key pressed is bound to the marker button and saved, and the button shows it")
+    mk:Click(); mk.scripts.OnKeyDown(mk, "ESCAPE")
+    check(binds.F12 == MARK and mk:GetText() == "Marker key: F12", "Esc cancels and keeps the key")
+    mk:Click(); mk.scripts.OnKeyDown(mk, "F11")
+    check(binds.F11 == MARK and binds.F12 == nil and mk:GetText() == "Marker key: F11", "binding another key moves it (the old key is freed)")
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
     fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
-    check(#played == 1 and played[1] == 3175 and #marks == 1 and marks[1] == "nameplate1=1",
-      "a quest mob coming near plays one sound and gets a star; a mob no quest wants gets nothing, and nothing repeats")
+    check(#played == 1 and played[1] == 3175 and mb.attrs.type == "macro" and mb.attrs.macrotext == "/tm [@nameplate1] 1",
+      "a quest mob coming near plays one sound and readies a star for it; a mob no quest wants gets nothing, and nothing repeats")
+    press()
+    check(marks[1] == "/tm [@nameplate1] 1" and mb.attrs.type == nil, "pressing the key places the star, and then there's nothing left to mark")
+    press()
+    check(#marks == 1, "pressing it with nothing readied does nothing")
     T = T + 1
     fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
-    check(#played == 1 and #marks == 2 and marks[2] == "nameplate3=2",
+    press()
+    check(#played == 1 and marks[2] == "/tm [@nameplate3] 2",
       "the next quest mob gets the next marker (circle); sounds are at most one every 3 seconds")
     T = T + 5
     state.combat = true
     fire("UPDATE_MOUSEOVER_UNIT")
+    check(#played == 1 and mb.attrs.type == nil, "in combat: no sound, and the key can't be readied (WoW freezes it)")
     state.combat = false
-    check(#played == 1 and #marks == 3 and marks[3] == "mouseover=3", "mousing over one marks it too, but no sound in combat")
+    fire("PLAYER_REGEN_ENABLED")
+    press()
+    check(marks[3] == "/tm [@mouseover] 3", "after combat the key is readied for it")
     hui.qSound:SetChecked(false); hui.qSound:Click()
     hui.qMark:SetChecked(false); hui.qMark:Click()
     plates.nameplate1[2] = "G-5"
     T = T + 5
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
-    check(#played == 1 and #marks == 3 and WarlockSixtyDB.opt.qSoundOff and WarlockSixtyDB.opt.qMarkOff,
+    check(#played == 1 and mb.attrs.type == nil and WarlockSixtyDB.opt.qSoundOff and WarlockSixtyDB.opt.qMarkOff,
       "with both switched off in the header, a new quest mob gets neither")
     hui.qSound:SetChecked(true); hui.qSound:Click()
     hui.qMark:SetChecked(true); hui.qMark:Click()
     plates.nameplate1[2] = "G-6"
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
-    check(#played == 2 and #marks == 4 and marks[4] == "nameplate1=4" and not WarlockSixtyDB.opt.qSoundOff,
+    press()
+    check(#played == 2 and marks[4] == "/tm [@nameplate1] 4" and not WarlockSixtyDB.opt.qSoundOff,
       "switched back on, they work again")
     check(WarlockSixtyDB.diag.nearby == "6 mobs came near, 4 quest mobs, 2 sounds, 4 marks; last: marker 4 on Ornery Plainstrider",
       "what they did goes to the diagnostics, with how many mobs came near and how many a quest wanted")
@@ -2300,13 +2345,18 @@ do
     fire("NAME_PLATE_UNIT_ADDED", "nameplate4")
     T = T + 5
     fire("NAME_PLATE_UNIT_ADDED", "nameplate5")
-    check(#played == 4 and marks[5] == "nameplate4=5" and marks[6] == "nameplate5=6",
-      "a kill objective written counts-first and a probable drop both get the sound and the next marker")
+    press(); press()
+    check(#played == 4 and marks[5] == "/tm [@nameplate5] 5" and marks[6] == "/tm [@nameplate4] 6",
+      "a kill objective written counts-first and a probable drop both get the sound; the key marks the newest first, then the one before")
     -- gamepad soft targeting notices a mob too
     plates.softenemy = { "Kolkar Stormer", "G-10" }
     T = T + 5
     fire("PLAYER_SOFT_ENEMY_CHANGED")
-    check(#played == 5 and marks[7] == "softenemy=7", "a soft-targeted quest mob (Steam Deck gamepad) gets them too")
+    check(#played == 5 and mb.attrs.macrotext == "/tm [@softenemy] 7", "a soft-targeted quest mob (Steam Deck gamepad) gets them too")
+    plates.softenemy = { "Kolkar Drudge", "G-2" }
+    fire("PLAYER_SOFT_ENEMY_CHANGED")
+    check(mb.attrs.type == nil, "when the soft target moves to another mob, the key no longer points at it")
+    plates.softenemy = nil
     -- looting a corpse that isn't your target: the game's loot source names it (a mob seen near you)
     GetNumLootItems = function() return 1 end
     GetLootSlotInfo = function() return "Interface\\Icons\\INV_Misc_Horn_01", "Kodo Horn", 1 end
@@ -2315,10 +2365,12 @@ do
     GetNumLootItems, GetLootSlotInfo, GetLootSourceInfo = nil, nil, nil
     check(WarlockSixtyDB.questDrops["kodo horn"] and WarlockSixtyDB.questDrops["kodo horn"]["Barrens Kodo"],
       "a quest item looted with no target is learned from the loot source")
+    check(WarlockSixtyDB.diag.questLoot == "Kodo Horn from Barrens Kodo (loot source)", "Diagnostics says the last quest item looted and how its mob was found")
     -- the checklist header says what's watched, and Diagnostics says what the quest log read
     local text, lines = hns.hunter.map.status()
     local all = table.concat(lines, "\n")
     check(text == "Watching 5 objectives · 9 mobs near, 7 wanted"
+      and all:find("Marker key: |cffffd100F11|r. Nothing to mark right now.", 1, true)
       and all:find("Kill Kolkar Stormer 0/6", 1, true) and all:find("Collect Kodo Horn 0/5: from Barrens Kodo", 1, true)
       and all:find("\nTame an Adult Plainstrider\n", 1, true) and all:find("Collect Plainstrider Beak 2/8: from Ornery Plainstrider", 1, true),
       "the header status counts the objectives and mobs, and its tooltip lists each with where it drops")
@@ -2333,18 +2385,48 @@ do
       "an empty quest log says so in red instead of looking fine")
     quests = saved
     fire("QUEST_LOG_UPDATE")
-    local playedN, marksN = #played, #marks
-    fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "SetRaidTarget()")
+    -- a nameplate going away takes the key off it; combat disarms it and the end of combat re-arms it
+    plates.nameplate6 = { "Kolkar Stormer", "G-12" }
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate6")
+    check(mb.attrs.macrotext == "/tm [@nameplate6] 7", "a new quest mob readies the key (moon)")
+    plates.nameplate6 = nil
+    fire("NAME_PLATE_UNIT_REMOVED", "nameplate6")
+    check(mb.attrs.type == nil, "its nameplate going away (out of range) unreadies it")
+    plates.nameplate7 = { "Kolkar Stormer", "G-13" }
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate7")
+    fire("PLAYER_REGEN_DISABLED")
+    check(mb.attrs.type == nil, "entering combat unreadies the key, so a frozen key can't mark the wrong mob")
+    fire("PLAYER_REGEN_ENABLED")
+    press()
+    check(marks[7] == "/tm [@nameplate7] 7", "leaving combat readies it again")
+    check(hns.hunter.map.status():find("set a marker key", 1, true) == nil, "with a key bound, the header doesn't ask for one")
+    -- if WoW refused even the key's marker (it names it "UNKNOWN()"), marking stops for the game build
+    local before = WarlockSixtyDB.diag.nearby:match("(%d+) marks")
+    local playedN = #played
     plates.nameplate1[2] = "G-7"
     T = T + 5
     fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
-    check(#marks == marksN and #played == playedN + 1 and WarlockSixtyDB.diag.nearby:find("marking blocked by WoW", 1, true),
-      "if WoW refuses the markers, they stop for the session and the sound carries on")
+    refuse = true
+    press()
+    refuse = false
+    check(#played == playedN + 1 and WarlockSixtyDB.diag.nearby:find("marking blocked by WoW", 1, true)
+      and WarlockSixtyDB.diag.nearby:match("(%d+) marks") == before,
+      "a refused marker is recognised and not counted; the sound still played")
+    plates.nameplate1[2] = "G-11"
+    T = T + 5
+    fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    check(mb.attrs.type == nil and #played == playedN + 2, "after a refusal the key isn't readied again; sounds carry on")
+    check(WarlockSixtyDB.markBlockedBuild and hns.hunter.map.status():find("no markers", 1, true),
+      "the refusal is kept for this game build, and the header status says no markers")
     local errs = WarlockSixtyDB.diag.errs or {}
-    local logged
-    for k in pairs(errs) do if k:find("SetRaidTarget", 1, true) then logged = k end end
-    check(logged, "and the refusal is in the Diagnostics errors, like any blocked action")
+    local logged, others = nil, {}
+    for k in pairs(errs) do
+      if k:find("SetRaidTarget() (Hunter quest mob marker", 1, true) then logged = k elseif k:find("UNKNOWN", 1, true) then others[#others + 1] = k end
+    end
+    check(logged and #others == 0, "Diagnostics names the refused marker instead of UNKNOWN()")
     errs[logged] = nil
+    WarlockSixtyDB.markBlockedBuild = nil
+    GetBindingKey, GetBindingAction, SetBinding, SaveBindings = gbk, nil, nil, nil
     UnitName, UnitExists, PlaySound = un2, ue2, ps
     UnitGUID, UnitIsPlayer, SetRaidTarget, GetRaidTargetIndex = nil, nil, nil, nil
     GameTooltip.SetOwner, GameTooltip.GetOwner, GameTooltip.NumLines = setOwner, nil, nil

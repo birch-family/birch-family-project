@@ -35,7 +35,7 @@ local RAID_IDS = { barrow = true, hyjal = true, onyraid = true }
 local MOONCLOTH_HEADSUP = 4 * 3600 -- pop up with a heads-up badge within 4 hours of ready
 
 local win, scroll, content, summary, foot, hideDone
-local qSound, qMark, qStatus -- Hunter: nearby quest mob sound and markers on/off, and what they watch
+local qSound, qMark, qStatus, markKey -- Hunter: nearby quest mob sound and markers on/off, what they watch, the marker key
 local profitBar, profitBarTitle, profitTrackerBtn, profitEmpty, profitMore, undercutStrip, undercutText
 -- AH craft rows shown under Daily (left column); the rest (6-10) go in the right column under Weekly.
 local PROFIT_LEFT = 5
@@ -557,7 +557,7 @@ local function build()
       return cb
     end
     qSound = toggle("qSoundOff", "Quest mob sound", "A short sound when a mob your open quests want comes near (its nameplate shows, or you mouse over or target it). Once per mob, not in combat.", 110)
-    qMark = toggle("qMarkOff", "Mark quest mobs", "Puts the next raid marker on each quest mob that comes near, cycling star to skull. Solo they're yours alone; in a party everyone sees them; in a raid only as leader or assist.", 250)
+    qMark = toggle("qMarkOff", "Mark quest mobs", "Readies the next raid marker for each quest mob that comes near, cycling star to skull; your Marker key (top right) places it. Solo they're yours alone; in a party everyone sees them; in a raid only as leader or assist.", 250)
     -- what they're watching, so a quiet session says why (hover for each objective)
     qStatus = CreateFrame("Button", nil, win)
     qStatus:SetPoint("TOPLEFT", 390, -50)
@@ -578,6 +578,52 @@ local function build()
     qStatus:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     M.onStatus = update
     win:HookScript("OnShow", update)
+
+    -- the marker key: click, then press the key (Steam Deck: have A also send it)
+    local MODS = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true, LMETA = true, RMETA = true }
+    local okK, kb = pcall(CreateFrame, "Button", nil, win, "UIPanelButtonTemplate")
+    markKey = okK and kb or CreateFrame("Button", nil, win)
+    markKey:SetSize(150, 20)
+    markKey:SetPoint("TOPRIGHT", -36, -12)
+    local function keyText()
+      local key = M.key()
+      markKey:SetText(key and ("Marker key: " .. key) or "Set marker key")
+    end
+    local function stop()
+      markKey.capturing = nil
+      if markKey.EnableKeyboard then markKey:EnableKeyboard(false) end
+      keyText()
+    end
+    markKey:SetScript("OnClick", function(self)
+      if self.capturing then stop(); return end
+      if InCombatLockdown and InCombatLockdown() then say("Set the marker key out of combat."); return end
+      self.capturing = true
+      self:SetText("Press a key (Esc cancels)")
+      if self.EnableKeyboard then self:EnableKeyboard(true) end
+      if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(false) end
+    end)
+    markKey:SetScript("OnKeyDown", function(self, key)
+      if not self.capturing or MODS[key] then return end
+      if key == "ESCAPE" then stop(); return end
+      local combo = ((IsAltKeyDown and IsAltKeyDown()) and "ALT-" or "") .. ((IsControlKeyDown and IsControlKeyDown()) and "CTRL-" or "")
+        .. ((IsShiftKeyDown and IsShiftKeyDown()) and "SHIFT-" or "") .. key
+      local ok, was = M.bindKey(combo)
+      if ok then
+        say(("Marker key set to %s.%s"):format(combo, was and (" It was bound to " .. tostring(_G["BINDING_NAME_" .. was] or was) .. ", which lost it.") or ""))
+      else
+        say("Couldn't set the marker key: " .. tostring(was))
+      end
+      stop()
+      update()
+    end)
+    markKey:SetScript("OnEnter", function(self)
+      tooltip(self, "Marker key", { "Click, then press a key you don't use (F12, say). That key puts the next raid marker on the quest mob that last came near.",
+        "WoW only lets a marker be placed from a key you press. On the Steam Deck, set A (or another button you press often) to also send this key in Steam Input; each press then marks the next quest mob, cycling star to skull.",
+        "Out of combat only: WoW freezes the key in combat." })
+    end)
+    markKey:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    win:HookScript("OnShow", keyText)
+    keyText()
   end
 
   -- The scroll frame template draws a scroll bar with arrows the gamepad cursor can click. If a
@@ -1483,5 +1529,5 @@ ns.checklist = { toggle = toggle, refresh = refresh, reload = reloadItems, isDon
   toggleProfitChart = toggleProfitChart, showQuests = showQuests, profAhTip = profAhTip, profLines = profLines,
   allItems = function() loadItems(); return items end,
   -- for tools/addon-sim.lua
-  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, qSound = qSound, qMark = qMark, qStatus = qStatus } end,
+  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, qSound = qSound, qMark = qMark, qStatus = qStatus, markKey = markKey } end,
   chartUi = function() return { win = chartWin, summary = chartSummary, totals = chartTotals, cols = chartCols, empty = chartEmpty } end }

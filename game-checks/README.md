@@ -274,7 +274,8 @@ the Warlock.
   - a bag for a quest item it drops. The addon learns this the first time you loot one from it (kept
     for every character in `questDrops`). It knows which corpse you looted from the game's loot
     source, so this works without targeting the corpse (gamepad soft targeting); a dead target
-    works too. Until then, a word shared by the item and the mob
+    works too. Diagnostics shows the last quest item looted and how its mob was found
+    ("Last quest item looted: Kodo Horn from Barrens Kodo (loot source)"). Until then, a word shared by the item and the mob
     (Plainstrider Beak, Ornery Plainstrider) shows the line with "probably drops". A herb or ore node
     with the item's own name also gets a bag;
   - a paw for a "Tame a …" pet quest;
@@ -302,15 +303,29 @@ the Warlock.
   targeting). Kill, tame and other objectives count, and so do quest drops, learned or "probably"
   (most Barrens quests are collect quests, and a drop is only learned once you loot one).
   - **Quest mob sound:** a short ping, once per mob. None in combat, at most one every 3 seconds.
-  - **Mark quest mobs:** puts the next raid marker on each one, cycling star, circle, diamond,
+  - **Mark quest mobs:** readies the next raid marker for each one, cycling star, circle, diamond,
     triangle, moon, square, cross, skull, then star again (the marker moves off the mob that had
-    it). Solo the markers are yours alone, in a party everyone sees them, and in a raid it marks
-    only if you're leader or assist. If WoW refuses an addon's markers, marking stops for the
-    session, and Diagnostics shows the refusal.
+    it). WoW (Forever) doesn't let an addon place a marker by itself, only from a key you press, so
+    a **Marker key** places it:
+    - Click **Set marker key** at the top right of the Hunter checklist, then press a key you don't
+      use (F12, say). It's bound to the secure button `JBQuestMark` and saved; it's also in WoW's
+      Key Bindings under JB Warlock Sixty. Click again and press another key to move it; Esc cancels.
+    - On the Steam Deck, have a button you press often (A) also send that key in Steam Input. Each
+      press then marks the newest quest mob still near and unmarked; with nothing to mark it does
+      nothing.
+    - The key points at the mob's nameplate (or your target, soft target or mouseover, and moves off
+      it when those change to another mob). WoW freezes the key in combat, so it's emptied when combat
+      starts and readied again when it ends.
+
+    Solo the markers are yours alone, in a party everyone sees them, and in a raid it marks only if
+    you're leader or assist. If WoW refuses a marker (Forever reports that as `UNKNOWN()`), marking
+    stops for that game build (`markBlockedBuild`), the header status says "no markers", and
+    Diagnostics names it as the quest mob marker. The sound carries on.
 
   Next to the two on/offs, the header says what they're watching ("Watching 5 objectives · 9 mobs
-  near, 7 wanted"), or in red that the quest log read nothing. Hover it for each objective and
-  which mobs drop its item, and a hint when no mob has come near yet (enemy nameplates off).
+  near, 7 wanted", plus "set a marker key" until there is one), or in red that the quest log read
+  nothing. Hover it for each objective and which mobs drop its item, what the next key press will
+  mark, and a hint when no mob has come near yet (enemy nameplates off).
   Diagnostics shows the same counts and what they did ("Nearby quest mobs: 9 mobs came near, 7
   quest mobs, 5 sounds, 7 marks; last: …"); it's saved when you log out, too.
 
