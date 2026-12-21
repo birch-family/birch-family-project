@@ -588,9 +588,192 @@ local function deCheck()
   end
 end
 
+-- ---------- Disenchant key: one press disenchants the item worth least ----------
+-- An addon can't move WoW's gamepad cursor, so a key does the picking instead: the secure button
+-- JBDisenchant casts Disenchant and, in the same press, applies it to the bag item worth least that
+-- you can disenchant (what the fade above leaves bright: an uncommon, rare or epic weapon or armor
+-- piece your skill allows). Worth is Auctionator's price when it has one, else the vendor price;
+-- items with neither go last. Blizzard's button applies it only while Disenchant waits for an
+-- item, so the press never equips or uses the item. The item is picked at the press, out of
+-- combat; in combat the key does nothing (WoW freezes it, and the bags may have changed).
+-- Any character that knows Disenchant. Bound from the checklist header (Checklist.lua).
+local DE_BIND = "CLICK JBDisenchant:LeftButton"
+_G["BINDING_NAME_" .. DE_BIND] = "Disenchant the item worth least"
+local deKey = { presses = 0, done = 0, none = 0, waiting = 0, last = nil, btn = nil }
+
+local function deKnown()
+  local fn = IsPlayerSpell or IsSpellKnown
+  if not fn then return true end
+  local ok, known = pcall(fn, DISENCHANT)
+  return not ok or known == true
+end
+
+-- The item's link and whether it's locked (being moved, traded or already being disenchanted).
+local function deSlot(bag, slot)
+  if C_Container and C_Container.GetContainerItemInfo then
+    local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+    if ok and type(info) == "table" then return info.itemID, info.hyperlink, info.isLocked == true end
+  elseif GetContainerItemInfo then
+    local ok, _, _, locked, _, _, _, link, _, _, iid = pcall(GetContainerItemInfo, bag, slot)
+    if ok then return iid, link, locked and true or false end
+  end
+end
+
+local function money(c)
+  c = math.floor(tonumber(c) or 0)
+  local g, sv, cp = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+  if g > 0 then return ("%dg %ds"):format(g, sv) end
+  if sv > 0 then return ("%ds %dc"):format(sv, cp) end
+  return ("%dc"):format(cp)
+end
+
+-- What an item is worth: Auctionator's price (by link, so "of the Monkey" counts), else the vendor's.
+local function deWorth(id, link)
+  local a = Auctionator and Auctionator.API and Auctionator.API.v1
+  if type(a) == "table" then
+    local ok, p
+    if link and type(a.GetAuctionPriceByItemLink) == "function" then ok, p = pcall(a.GetAuctionPriceByItemLink, "WarlockSixty", link) end
+    if not (ok and tonumber(p)) and type(a.GetAuctionPriceByItemID) == "function" then ok, p = pcall(a.GetAuctionPriceByItemID, "WarlockSixty", id) end
+    if ok and tonumber(p) then return tonumber(p), "AH" end
+  end
+  local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  if info then
+    local ok, _, _, _, _, _, _, _, _, _, _, sell = pcall(info, link or id)
+    if ok and tonumber(sell) then return tonumber(sell), "vendor" end
+  end
+end
+
+--- The bag item worth least that you can disenchant: { bag, slot, id, link, worth, from }, or nil.
+function ns.disenchantPick()
+  local skill = 0
+  if ns.hunter and ns.hunter.prof and ns.PROFS and ns.PROFS.enchanting then skill = ns.hunter.prof.skill("enchanting") end
+  local slots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+  if not slots then return nil end
+  local best
+  for bag = 0, (NUM_BAG_SLOTS or 4) do
+    local okN, n = pcall(slots, bag)
+    for slot = 1, (okN and tonumber(n)) or 0 do
+      if deAlpha(bag, slot, skill) == 1 then
+        local id, link, locked = deSlot(bag, slot)
+        if id and not locked then
+          local worth, from = deWorth(id, link)
+          local w = worth or math.huge
+          if not best or w < best.w then
+            best = { bag = bag, slot = slot, id = id, link = link, worth = worth, from = from, w = w }
+          end
+        end
+      end
+    end
+  end
+  return best
+end
+
+function ns.disenchantKey() return GetBindingKey and GetBindingKey(DE_BIND) or nil end
+
+local function deNote()
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if not diag then return end
+  diag.deKey = ("key %s: %d presses, %d disenchanted, %d with nothing to disenchant, %d left waiting for a pick%s"):format(
+    tostring(ns.disenchantKey() or "none"), deKey.presses, deKey.done, deKey.none, deKey.waiting,
+    deKey.last and ("; last: " .. deKey.last) or "")
+end
+
+local function deLocked() return InCombatLockdown and InCombatLockdown() end
+
+-- Empty the key (a press then does nothing); out of combat only.
+local function deClear()
+  local b = deKey.btn
+  if not b or deLocked() then return end
+  b:SetAttribute("type", nil)
+  b:SetAttribute("spell", nil)
+  b:SetAttribute("target-bag", nil)
+  b:SetAttribute("target-slot", nil)
+end
+
+-- At the press, before Blizzard's action runs: pick the item and ready the button for it.
+local function deReady()
+  deKey.presses, deKey.pick = deKey.presses + 1, nil
+  local b = deKey.btn
+  if deLocked() then
+    deKey.last = "in combat: the key does nothing until combat ends"
+    deNote()
+    return
+  end
+  deClear()
+  if not deKnown() then
+    deKey.last = "this character doesn't know Disenchant"
+    say("This character doesn't know Disenchant.")
+    deNote()
+    return
+  end
+  local pick = ns.disenchantPick()
+  if not pick then
+    deKey.none = deKey.none + 1
+    deKey.last = "nothing in your bags to disenchant"
+    say("Nothing in your bags you can disenchant.")
+    deNote()
+    return
+  end
+  b:SetAttribute("type", "spell")
+  b:SetAttribute("spell", DISENCHANT)
+  b:SetAttribute("target-bag", pick.bag)
+  b:SetAttribute("target-slot", pick.slot)
+  deKey.pick = pick
+  deKey.last = ("%s (%s), bag %d slot %d"):format(tostring(pick.link or pick.id),
+    pick.worth and (pick.from .. " " .. money(pick.worth)) or "no price", pick.bag, pick.slot)
+  deNote()
+end
+
+-- After the press: if Disenchant is still waiting, the item wasn't applied (pick it by hand; the
+-- fade shows which can be).
+local function deAfter()
+  local pick = deKey.pick
+  if not pick then return end
+  local function check()
+    if deWaiting() then
+      deKey.waiting = deKey.waiting + 1
+      say("Disenchant is waiting: pick the item (the key couldn't).")
+    else
+      deKey.done = deKey.done + 1
+    end
+    deNote()
+  end
+  if C_Timer and C_Timer.After then C_Timer.After(0.3, function() pcall(check) end) else check() end
+end
+
+if CreateFrame then
+  local ok, b = pcall(CreateFrame, "Button", "JBDisenchant", UIParent, "SecureActionButtonTemplate")
+  if ok and b then
+    deKey.btn = b
+    b:SetSize(1, 1)
+    if b.EnableMouse then b:EnableMouse(false) end
+    -- one half of the press only: the half WoW's "cast on key down" setting acts on
+    local keyDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
+    b:RegisterForClicks(keyDown and "LeftButtonDown" or "LeftButtonUp")
+    b:SetScript("PreClick", function() pcall(deReady) end)
+    b:SetScript("PostClick", function() pcall(deAfter) end)
+  end
+end
+
+--- Binds the Disenchant key (its old key is unbound). Returns ok and the action the key had before,
+--- or nil and why not.
+function ns.bindDisenchantKey(key)
+  if type(key) ~= "string" or key == "" or not SetBinding then return nil, "no key" end
+  if deLocked() then return nil, "not in combat" end
+  local was = GetBindingAction and GetBindingAction(key)
+  for _, old in ipairs({ GetBindingKey and GetBindingKey(DE_BIND) }) do SetBinding(old) end
+  SetBinding(key, DE_BIND)
+  if SaveBindings then SaveBindings((GetCurrentBindingSet and GetCurrentBindingSet()) or 1) end
+  if was == DE_BIND or was == "" then was = nil end
+  deNote()
+  return true, was
+end
+ns.disenchantKnown = deKnown
+
 local ev = CreateFrame("Frame")
 ev:SetScript("OnEvent", function(_, event)
   if event == "CURRENT_SPELL_CAST_CHANGED" then pcall(deCheck); return end
+  if event == "PLAYER_REGEN_DISABLED" then pcall(deClear); return end
   ensureHooks()
   if event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE"
     or event == "TRADE_SKILL_DATA_SOURCE_READY" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED"
@@ -606,7 +789,7 @@ for _, e in ipairs({
   "TRADE_SKILL_SHOW", "TRADE_SKILL_UPDATE",
   "TRADE_SKILL_DATA_SOURCE_READY", "TRADE_SKILL_DATA_SOURCE_CHANGED", "TRADE_SKILL_LIST_UPDATE",
   "CRAFT_SHOW", "CRAFT_UPDATE",
-  "CURRENT_SPELL_CAST_CHANGED",
+  "CURRENT_SPELL_CAST_CHANGED", "PLAYER_REGEN_DISABLED",
 }) do
   pcall(ev.RegisterEvent, ev, e)
 end
