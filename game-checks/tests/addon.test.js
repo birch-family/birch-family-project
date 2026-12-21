@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, chmodSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, mkdirSync, rmSync, chmodSync, statSync } from 'node:fs';
 import { spawnSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -125,7 +125,7 @@ test('any item with Auctionator searches gets its own list, made from the checkl
   assert.match(data, /\{ id = "pots", s = "weekly", t = "Raid consumables", ah = \{ "Major Mana Potion", "Flask of Supreme Power" \}, ahn = "JB: Raid consumables" \}/);
   assert.doesNotMatch(buildData(), /WRITS/, 'no separate writ table');
   const checklist = read('addon/WarlockSixty/Checklist.lua');
-  assert.match(checklist, /if hasList\(item\) then\s+r\.ah = CreateFrame/, 'the button comes from the item data');
+  assert.match(checklist, /if hasList\(item\) or item\.prof then\s+r\.ah = CreateFrame/, 'the button comes from the item data (and every profession row has one)');
   assert.match(checklist, /if done then r\.ah:Hide\(\)/, 'and goes once the item is done');
   assert.equal(luaString('Say "hi" \\o/'), '"Say \\"hi\\" \\\\o/"');
   assert.equal(luaString('59–60'), '"59\\226\\128\\14760"', 'non-ASCII goes in as UTF-8 bytes');
@@ -199,7 +199,7 @@ function fakeDeck() {
 out=""; url=""; put=""
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; -X) [ "$2" = PUT ] && put=1; shift;; http*) url="$1";; esac; shift; done
 b="$(basename "\${url%%\\?*}")"
-if [ -n "$put" ]; then cat > "${dir}/srv/put-$b"; exit 0; fi
+if [ -n "$put" ]; then tee "${dir}/srv/put-$b" >> "${dir}/srv/puts-$b"; echo >> "${dir}/srv/puts-$b"; exit 0; fi
 f="${dir}/srv/$b"; [ -f "$f" ] || exit 22
 if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi
 `);
@@ -282,41 +282,93 @@ test('the Deck writes the page’s ticks into the saved file for the next login,
   }
 });
 
-test('"Update the Deck now": the Deck acts on a new request once, not on an old one, and answers', async (t) => {
+// Run the listener until `ready()` holds (or 15 s pass), then stop it and everything it started.
+async function runListener(d, ready) {
+  const p = spawn('bash', [join(d.conf, 'sync.sh'), 'listen'], { env: d.env, stdio: 'ignore', detached: true });
+  const exited = new Promise((r) => p.on('exit', (code) => r(code)));
+  const until = Date.now() + 15000;
+  let stillRunning = true;
+  p.on('exit', () => { stillRunning = false; });
+  while (Date.now() < until && stillRunning && !ready()) await new Promise((r) => setTimeout(r, 100));
+  const ok = ready();
+  const running = stillRunning; // before it's stopped below
+  if (running) try { process.kill(-p.pid, 'SIGKILL'); } catch { /* already gone */ }
+  await exited;
+  return { ok, stillRunning: running };
+}
+
+test('"Update the Deck now": the Deck acts on a new request once, not on an old one, answers at once, then with the result', async (t) => {
   if (!hasDeckShell()) { t.skip('POSIX bash + python3 required'); return; }
   const d = fakeDeck();
+  let connections = 0;
   const server = createServer((req, res) => {
+    connections += 1;
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    const events = [
+    // The first connection carries the press and then drops (as Firebase or the Wi-Fi might);
+    // the listener reconnects and must not act on the same press again.
+    const events = connections === 1 ? [
       'event: put\ndata: {"path":"/","data":{"update":100}}\n\n', // already there when it connects
       'event: keep-alive\ndata: null\n\n',
       'event: put\ndata: {"path":"/update","data":200}\n\n', // pressed
       'event: put\ndata: {"path":"/update","data":200}\n\n', // the same press again
-    ];
+    ] : ['event: put\ndata: {"path":"/","data":{"update":200}}\n\n'];
     let k = 0;
-    const next = () => (k < events.length ? (res.write(events[k++]), setTimeout(next, 100)) : res.end());
+    const next = () => {
+      if (k < events.length) { res.write(events[k++]); setTimeout(next, 100); } else if (connections === 1) res.end();
+    };
     next();
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   try {
     writeFileSync(join(d.conf, 'db'), `http://127.0.0.1:${server.address().port}\n`);
     writeFileSync(join(d.dir, 'srv/version.json'), JSON.stringify({ addon: '9.9.9', files: [] }));
-    const code = await new Promise((r) => spawn('bash', [join(d.conf, 'sync.sh'), 'listen'], { env: d.env, stdio: 'ignore' }).on('exit', r));
-    assert.equal(code, 0);
-    assert.equal(readFileSync(join(d.conf, 'cmd-seen'), 'utf8'), '200');
-    const answer = JSON.parse(readFileSync(join(d.dir, 'srv/put-deck.json'), 'utf8'));
-    assert.equal(answer.v, '6');
-    assert.match(answer.msg, /^Already up to date: addon 9\.9\.9\./);
-    const asked = readFileSync(join(d.conf, 'sync.log'), 'utf8').match(/asked for from the checklist page/g) || [];
-    assert.equal(asked.length, 1, 'one press, one update');
-    // Uploading also reports the on-disk .toc version whenever it changes (even if SavedVariables is older).
     const addonDir = join(d.dir, 'game/Interface/AddOns/WarlockSixty');
     mkdirSync(addonDir, { recursive: true });
+    writeFileSync(join(addonDir, 'WarlockSixty.toc'), '## Interface: 16001\n## Version: 9.9.8\n');
+    const puts = join(d.dir, 'srv/puts-deck.json');
+    const run = await runListener(d, () => connections >= 2 && existsSync(puts) && /Already up to date/.test(readFileSync(puts, 'utf8')));
+    assert.ok(run.stillRunning, 'the listener keeps running after the connection drops');
+    assert.ok(run.ok, `it reconnected (${connections} connections) and answered`);
+    assert.equal(readFileSync(join(d.conf, 'cmd-seen'), 'utf8'), '200');
+    const answers = readFileSync(puts, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
+    assert.equal(answers.length, 2, 'one "Got it", then one result');
+    assert.equal(answers[0].v, '7');
+    assert.equal(answers[0].msg, 'Got it: checking the Birch hub for updates. Deck addon 9.9.8 is installed.');
+    assert.match(answers[1].msg, /^Already up to date: addon 9\.9\.9\./);
+    const asked = readFileSync(join(d.conf, 'sync.log'), 'utf8').match(/asked for from the checklist page/g) || [];
+    assert.equal(asked.length, 1, 'one press, one update, even across a reconnect');
+    // Uploading also reports the on-disk .toc version whenever it changes (even if SavedVariables is older).
     writeFileSync(join(addonDir, 'WarlockSixty.toc'), '## Interface: 16001\n## Version: 9.9.9\n');
     rmSync(join(d.dir, 'srv/put-deck.json'));
     assert.equal(d.run('upload').status, 0);
     const reported = JSON.parse(readFileSync(join(d.dir, 'srv/put-deck.json'), 'utf8'));
     assert.equal(reported.msg, 'Deck addon 9.9.9 is installed.');
+  } finally {
+    server.close();
+    rmSync(d.dir, { recursive: true, force: true });
+  }
+});
+
+test('"Update the Deck now": a press made while the Deck was offline is acted on when it reconnects', async (t) => {
+  if (!hasDeckShell()) { t.skip('POSIX bash + python3 required'); return; }
+  const d = fakeDeck();
+  let connections = 0;
+  const server = createServer((req, res) => {
+    connections += 1;
+    if (connections === 2) { req.socket.destroy(); return; } // offline for a moment
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const value = connections === 1 ? 100 : 300; // pressed while it couldn't connect
+    res.write(`event: put\ndata: {"path":"/","data":{"update":${value}}}\n\n`);
+    if (connections === 1) setTimeout(() => res.end(), 100);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    writeFileSync(join(d.conf, 'db'), `http://127.0.0.1:${server.address().port}\n`);
+    writeFileSync(join(d.dir, 'srv/version.json'), JSON.stringify({ addon: '9.9.9', files: [] }));
+    const puts = join(d.dir, 'srv/puts-deck.json');
+    const run = await runListener(d, () => existsSync(puts) && /Already up to date/.test(readFileSync(puts, 'utf8')));
+    assert.ok(run.ok, `it retried after a failed connection and acted on the press (${connections} connections)`);
+    assert.equal(readFileSync(join(d.conf, 'cmd-seen'), 'utf8'), '300');
   } finally {
     server.close();
     rmSync(d.dir, { recursive: true, force: true });

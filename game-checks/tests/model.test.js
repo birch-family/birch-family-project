@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lastDaily, lastWeekly, nextDaily, dailyKey, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, validRec, compareSemver, deckReportedAddon, deckVersionState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut } from '../src/model.js';
+import { lastDaily, lastWeekly, nextDaily, dailyKey, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, validRec, compareSemver, deckReportedAddon, deckVersionState, deckBusy, deckRequestState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut } from '../src/model.js';
 import { ITEMS, SECS, GROUPS, DEFAULT_DONE } from '../src/items.js';
 import { demoSavedVariables, demoTree } from '../src/demo.js';
 
@@ -330,4 +330,22 @@ test('every item is well formed', () => {
     if (i.w && i.ev && i.ev.length > 1) assert.equal(i.w.length, i.ev.length, `${i.id}: one list entry per ev key`);
   }
   for (const id of Object.keys(DEFAULT_DONE)) assert.ok(ids.has(id), `DEFAULT_DONE names unknown item ${id}`);
+});
+
+test('"Update the Deck now": the page tells asking, working, done, stalled and silent apart', () => {
+  const ask = 1_000_000;
+  const gotIt = { at: ask + 800, msg: 'Got it: checking the Birch hub for updates. Deck addon 1.10.0 is installed.' };
+  const result = { at: ask + 6000, msg: 'Installed addon 1.10.1 (2 files). Restart WoW if it\'s running.' };
+  assert.equal(deckBusy(gotIt), true);
+  assert.equal(deckBusy(result), false);
+  assert.equal(deckBusy(null), false);
+  // The "Got it" still says which addon is on disk, so the version pill doesn't flicker.
+  assert.equal(deckReportedAddon(gotIt), '1.10.0');
+  assert.equal(deckRequestState({ ask: 0, deckAnswer: result, now: ask }), '');
+  assert.equal(deckRequestState({ ask, deckAnswer: { at: ask - 5000, msg: 'old' }, now: ask + 500 }), 'asking');
+  assert.equal(deckRequestState({ ask, deckAnswer: null, now: ask + 91000 }), 'silent');
+  assert.equal(deckRequestState({ ask, deckAnswer: gotIt, now: ask + 1000 }), 'working');
+  assert.equal(deckRequestState({ ask, deckAnswer: gotIt, now: ask + 95000 }), 'working', 'heard it: no "no answer yet" at 90 s');
+  assert.equal(deckRequestState({ ask, deckAnswer: gotIt, now: gotIt.at + 121000 }), 'stalled');
+  assert.equal(deckRequestState({ ask, deckAnswer: result, now: ask + 7000 }), 'done');
 });

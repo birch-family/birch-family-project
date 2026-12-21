@@ -377,6 +377,28 @@ export function deckReportedAddon(deckAnswer) {
   return m ? m[1] : '';
 }
 
+/** True when the Deck's answer is only its "Got it" (it heard the button and is still updating). */
+export function deckBusy(deckAnswer) {
+  return Boolean(deckAnswer && typeof deckAnswer.msg === 'string' && /^Got it:/.test(deckAnswer.msg));
+}
+
+/**
+ * Where an "Update the Deck now" press stands, from when it was pressed (`ask`, ms) and the
+ * Deck's last answer. The Deck says "Got it" the moment it hears the press, then its result.
+ *  - asking: no word from the Deck yet (for up to 90 seconds)
+ *  - working: the Deck heard it and is updating (for up to 2 minutes after its "Got it")
+ *  - done: the Deck sent its result
+ *  - stalled: it said "Got it" but no result came within 2 minutes
+ *  - silent: no word at all within 90 seconds
+ */
+export function deckRequestState({ ask, deckAnswer, now }) {
+  if (!ask) return '';
+  const answered = Boolean(deckAnswer && deckAnswer.at >= ask);
+  if (!answered) return now - ask < 90000 ? 'asking' : 'silent';
+  if (!deckBusy(deckAnswer)) return 'done';
+  return now - deckAnswer.at < 120000 ? 'working' : 'stalled';
+}
+
 /**
  * Determine the Steam Deck's real installed addon version by combining:
  *  - `deckAnswer` (written by sync.sh right when files are installed/verified on disk), and

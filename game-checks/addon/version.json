@@ -1,15 +1,15 @@
 {
-  "addon": "1.10.0",
+  "addon": "1.11.2",
   "files": [
     {
       "path": "addon/WarlockSixty/WarlockSixty.toc",
       "to": "addon",
-      "sha256": "1275169b98c50c76526a73fb5063e20951aa348f3b238d58d5cf17ba515a3caa"
+      "sha256": "5608be23f1436bca446ac0cb235f2efcade96e49dc9bb8d51a8ae007ba64f806"
     },
     {
       "path": "addon/WarlockSixty/Data.lua",
       "to": "addon",
-      "sha256": "eea0b62edf133460791512f42aaeaa2001dd6fc4a07690d613cdc3e3711fe47c"
+      "sha256": "1bf8687bac7f20a2438c8d140acc2fedec26966b6c60c393a58f2aec5b8dcbe7"
     },
     {
       "path": "addon/WarlockSixty/Board.lua",
@@ -24,27 +24,27 @@
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "249fa094679cd7ff3159059e067f08527cd3a5510ee1d3f1cf3b505e139d4863"
+      "sha256": "569b3b471c8b8d0fac383fe0422c2d2a42e123402f822c1e9c7d7095cf6f65af"
     },
     {
       "path": "addon/WarlockSixty/Hunter.lua",
       "to": "addon",
-      "sha256": "be0bab8d64d679791130e19388709dc2ae4104ad173ab61369381287ad22a818"
+      "sha256": "cb6134b8f29030a848072130bf2efb799573c7e2cf9abfb36522d4d7d4a16f31"
     },
     {
       "path": "addon/WarlockSixty/Shopping.lua",
       "to": "addon",
-      "sha256": "cde639687b67ed9c8f81f38eab749e07abbc3c6340a823c032dbc9086d5ce466"
+      "sha256": "b9f96e549b5334ba8983219fc53ba2c02694ca28f0c8282819d56658ab711470"
     },
     {
       "path": "addon/WarlockSixty/Checklist.lua",
       "to": "addon",
-      "sha256": "624c866e0fff0ccf0bbf181e557a22787aa33b350a46b76731169b235035ca59"
+      "sha256": "8b17532cceb0f6a7f39109f82a3c63f56113c4766fc5cbc5c6b84484418ce506"
     },
     {
       "path": "addon/WarlockSixty/RaidBuffs.lua",
       "to": "addon",
-      "sha256": "edf2f53f21730bc22e32b998f1a7a9f1bf661a359e71d155382c939ba8e1b932"
+      "sha256": "5db8ca67342aacfb9482e354c7f92d135d31cdf7187338d609554df69d56649e"
     },
     {
       "path": "addon/WarlockSixty/JB.lua",
@@ -59,7 +59,7 @@
     {
       "path": "addon/sync.sh",
       "to": "sync",
-      "sha256": "3f15321f07ca32ef122ccfd612207ec3b595032174782f14da501e3c800668ff"
+      "sha256": "921d06784da46d10bf849f08f252cf72cb2eaa888d6c92b06a8cca5aa7c49449"
     }
   ]
 }

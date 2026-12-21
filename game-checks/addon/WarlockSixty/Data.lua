@@ -65,7 +65,7 @@ ns.HUNTER = {
   SECS = {
     { id = "once", name = "Leveling 10-20", sub = "Quest hubs in route order. Click a hub for the quests to take and skip." },
   },
-  GROUPS = { "Hunter", "Mulgore (10-12)", "The Barrens: Crossroads (12-16)", "The Barrens: Ratchet (14-18)", "The Barrens: Camp Taurajo (17-20)", "Next (20+)" },
+  GROUPS = { "Hunter", "Mulgore (10-12)", "The Barrens: Crossroads (12-16)", "The Barrens: Ratchet (14-18)", "The Barrens: Camp Taurajo (17-20)", "Next (20+)", "Professions" },
   ITEMS = {
     { id = "h-tame", s = "once", g = 1, t = "Pet taming quests (Tame Beast)", n = "Yaw Sharpmane, hunter trainer in Bloodhoof Village (Mulgore). Tame each beast with the Taming Rod, then learn Tame Beast from a hunter trainer in Thunder Bluff. Ticks itself when you know Tame Beast, even if Forever gives you a different chain.", ev = { "spell:tamebeast" }, v = true, qs = {
       { q = 6061, t = "Taming the Beast", take = true, n = "Adult Plainstrider, around Bloodhoof Village" },
@@ -177,5 +177,47 @@ ns.HUNTER = {
       { q = 6442, t = "Naga at the Zoram Strand", take = true, n = "Ashenvale" },
       { q = 6383, t = "The Ashenvale Hunt", take = false, n = "only one of the three Ashenvale Hunt quests counts; any is fine" },
     } },
+    { id = "h-leatherworking", s = "once", g = 7, t = "Leatherworking 1-300", n = "Wowhead's Forever planner, Easiest route. Train at a leatherworking trainer (Thunder Bluff or Orgrimmar). Skinning on the same character pays for most of it. Click for the next five crafts and what to buy.", prof = "leatherworking" },
+    { id = "h-enchanting", s = "once", g = 7, t = "Enchanting 1-300", n = "Wowhead's Forever planner, Easiest route. Train at an enchanting trainer (Thunder Bluff or Orgrimmar). Disenchant the green items you loot while leveling: that's where the dust and essences come from. Click for the next five crafts and what to buy.", prof = "enchanting" },
   },
+}
+
+-- Profession routes (src/professions.js, from Wowhead's Forever guides): a Hunter item with prof
+-- shows its step for your skill and the next ones. n: crafts in the step; mats n: the step's total.
+ns.PROFS = {
+  SHOW = 5,
+  VENDOR = { [2320] = true, [2321] = true, [2325] = true, [4289] = true, [4291] = true, [4340] = true, [6217] = true, [8343] = true, [14341] = true, [247786] = true },
+  RANKS = { { cap = 75, name = "Apprentice", level = 5 }, { cap = 150, name = "Journeyman", level = 10 }, { cap = 225, name = "Expert", level = 20 }, { cap = 300, name = "Artisan", level = 35 } },
+  leatherworking = { name = "Leatherworking", steps = {
+      { from = 1, to = 40, n = 41, safe = 43, t = "Light Armor Kit", sp = 2152, src = "Trainer", mats = { { id = 2318, t = "Light Leather", n = 41 } } },
+      { from = 40, to = 59, n = 21, safe = 24, t = "Cured Light Hide", sp = 3816, src = "Trainer", mats = { { id = 783, t = "Light Hide", n = 21 }, { id = 4289, t = "Salt", n = 21 } } },
+      { from = 59, to = 75, n = 16, safe = 17, t = "Embossed Leather Gloves", sp = 3756, src = "Trainer", mats = { { id = 2318, t = "Light Leather", n = 48 }, { id = 2320, t = "Coarse Thread", n = 32 } } },
+      { from = 75, to = 98, n = 26, safe = 29, t = "Cured Medium Hide", sp = 3817, src = "Trainer", mats = { { id = 4232, t = "Medium Hide", n = 26 }, { id = 4289, t = "Salt", n = 26 } } },
+      { from = 98, to = 105, n = 7, safe = 8, t = "Gray Leather Boots", sp = 2167, src = "Trainer", mats = { { id = 2319, t = "Medium Leather", n = 28 }, { id = 2321, t = "Fine Thread", n = 14 }, { id = 4340, t = "Gray Dye", n = 7 } } },
+      { from = 105, to = 125, n = 20, safe = 21, t = "Nimble Leather Gloves", sp = 9074, src = "Trainer", mats = { { id = 2457, t = "Elixir of Minor Agility", n = 20 }, { id = 2319, t = "Medium Leather", n = 120 }, { id = 2321, t = "Fine Thread", n = 20 } } },
+      { from = 125, to = 139, n = 14, safe = 16, t = "Cured Heavy Hide", sp = 3818, src = "Trainer", mats = { { id = 4235, t = "Heavy Hide", n = 14 }, { id = 4289, t = "Salt", n = 42 } } },
+      { from = 139, to = 155, n = 19, safe = 22, t = "Heavy Armor Kit", sp = 3780, src = "Trainer", mats = { { id = 4234, t = "Heavy Leather", n = 95 }, { id = 2321, t = "Fine Thread", n = 19 } } },
+      { from = 155, to = 175, n = 20, safe = 20, t = "Frost Leather Cloak", sp = 9198, src = "Trainer", mats = { { id = 4234, t = "Heavy Leather", n = 120 }, { id = 7067, t = "Elemental Earth", n = 40 }, { id = 7070, t = "Elemental Water", n = 40 }, { id = 2321, t = "Fine Thread", n = 40 } } },
+      { from = 175, to = 200, n = 25, safe = 27, t = "Thick Armor Kit", sp = 10487, src = "Trainer", mats = { { id = 4304, t = "Thick Leather", n = 125 }, { id = 4291, t = "Silken Thread", n = 25 } } },
+      { from = 200, to = 211, n = 15, safe = 19, t = "Nightscape Headband", sp = 10507, src = "Trainer", mats = { { id = 4304, t = "Thick Leather", n = 75 }, { id = 4291, t = "Silken Thread", n = 30 } } },
+      { from = 211, to = 225, n = 14, safe = 14, t = "Nightscape Boots", sp = 10558, src = "Trainer", mats = { { id = 4304, t = "Thick Leather", n = 224 }, { id = 8343, t = "Heavy Silken Thread", n = 28 } } },
+      { from = 225, to = 235, n = 13, safe = 16, t = "Rugged Armor Kit", sp = 19058, src = "Trainer", mats = { { id = 8170, t = "Rugged Leather", n = 65 } } },
+      { from = 235, to = 265, n = 33, safe = 36, t = "Wicked Leather Gauntlets", sp = 19049, src = "Pattern: Werg Thickblade (Tirisfal Glades, The Bulwark)", mats = { { id = 8170, t = "Rugged Leather", n = 264 }, { id = 2325, t = "Black Dye", n = 33 }, { id = 14341, t = "Rune Thread", n = 33 } } },
+      { from = 265, to = 290, n = 25, safe = 27, t = "Heavy Timbermaw Belt", sp = 23628, src = "Pattern: Meilosh (Felwood, Timbermaw Hold; Honored)", mats = { { id = 8170, t = "Rugged Leather", n = 300 }, { id = 7076, t = "Essence of Earth", n = 75 }, { id = 12803, t = "Living Essence", n = 75 }, { id = 14341, t = "Rune Thread", n = 25 } }, note = "Needs Honored with Timbermaw Hold for the pattern." },
+      { from = 290, to = 299, n = 11, safe = 15, t = "Scalegut Belt", sp = 1297133, src = "Pattern: Aendel Windspear (Silithus, Cenarion Hold; Honored)", mats = { { id = 15408, t = "Heavy Scorpid Scale", n = 77 }, { id = 12810, t = "Enchanted Leather", n = 33 }, { id = 7078, t = "Essence of Fire", n = 33 }, { id = 14341, t = "Rune Thread", n = 66 } }, note = "Needs a Sewing Machine in your bags. Needs Honored with Cenarion Circle for the pattern." },
+      { from = 299, to = 300, n = 3, safe = 7, t = "Heavy Timbermaw Belt", sp = 23628, src = "Pattern: Meilosh (Felwood, Timbermaw Hold; Honored)", mats = { { id = 8170, t = "Rugged Leather", n = 36 }, { id = 7076, t = "Essence of Earth", n = 9 }, { id = 12803, t = "Living Essence", n = 9 }, { id = 14341, t = "Rune Thread", n = 3 } }, note = "Needs Honored with Timbermaw Hold for the pattern. Low odds: about 3.3 crafts per point." },
+  } },
+  enchanting = { name = "Enchanting", steps = {
+      { from = 1, to = 2, n = 1, safe = 1, t = "Enchant Bracer - Minor Deflect", sp = 7428, src = "Trainer", mats = { { id = 10938, t = "Lesser Magic Essence", n = 1 } }, tool = { id = 6218, t = "Runed Copper Rod", sp = 7421, mats = { { id = 6217, t = "Copper Rod", n = 1 }, { id = 247786, t = "Mote of Magic", n = 1 } } } },
+      { from = 2, to = 20, n = 0, safe = 0, t = "Disenchant green (or better) items", sp = 0, src = "Disenchant", mats = {  }, note = "Each disenchant is a skill point up to 20 (less often after, none after 60)." },
+      { from = 20, to = 89, n = 70, safe = 72, t = "Enchant Bracer - Minor Deflect", sp = 7428, src = "Trainer", mats = { { id = 10938, t = "Lesser Magic Essence", n = 70 } } },
+      { from = 89, to = 103, n = 16, safe = 19, t = "Enchant Chest - Minor Absorption", sp = 7426, src = "Trainer", mats = { { id = 10938, t = "Lesser Magic Essence", n = 16 } } },
+      { from = 103, to = 132, n = 29, safe = 29, t = "Enchant 2H Weapon - Minor Impact", sp = 7745, src = "Trainer", mats = { { id = 10940, t = "Strange Dust", n = 29 }, { id = 10978, t = "Small Glimmering Shard", n = 29 } } },
+      { from = 132, to = 164, n = 33, safe = 34, t = "Enchant Bracer - Lesser Stamina", sp = 13501, src = "Trainer", mats = { { id = 11083, t = "Soul Dust", n = 33 } }, tool = { id = 6339, t = "Runed Silver Rod", sp = 7795, mats = { { id = 6338, t = "Silver Rod", n = 1 }, { id = 10940, t = "Strange Dust", n = 3 }, { id = 10938, t = "Lesser Magic Essence", n = 4 }, { id = 1210, t = "Shadowgem", n = 1 } } } },
+      { from = 164, to = 189, n = 26, safe = 27, t = "Enchant Boots - Lesser Agility", sp = 13637, src = "Trainer", mats = { { id = 11083, t = "Soul Dust", n = 26 } }, tool = { id = 11130, t = "Runed Golden Rod", sp = 13628, mats = { { id = 11128, t = "Golden Rod", n = 1 }, { id = 5500, t = "Iridescent Pearl", n = 1 }, { id = 11082, t = "Greater Astral Essence", n = 1 }, { id = 11083, t = "Soul Dust", n = 1 } } } },
+      { from = 189, to = 214, n = 26, safe = 28, t = "Enchant Chest - Greater Intellect", sp = 13663, src = "Trainer", mats = { { id = 11134, t = "Lesser Mystic Essence", n = 26 } } },
+      { from = 214, to = 239, n = 26, safe = 27, t = "Enchant Gloves - Agility", sp = 13815, src = "Trainer", mats = { { id = 11137, t = "Vision Dust", n = 26 } }, tool = { id = 11145, t = "Runed Truesilver Rod", sp = 13702, mats = { { id = 11144, t = "Truesilver Rod", n = 1 }, { id = 7971, t = "Black Pearl", n = 1 }, { id = 11135, t = "Greater Mystic Essence", n = 1 }, { id = 11137, t = "Vision Dust", n = 1 } } } },
+      { from = 239, to = 268, n = 31, safe = 34, t = "Enchant Boots - Agility", sp = 13935, src = "Trainer", mats = { { id = 11175, t = "Greater Nether Essence", n = 31 } } },
+      { from = 268, to = 300, n = 56, safe = 67, t = "Enchant Gloves - Minor Haste", sp = 13948, src = "Trainer", mats = { { id = 11178, t = "Large Radiant Shard", n = 56 }, { id = 8153, t = "Wildvine", n = 56 } } },
+  } },
 }
