@@ -20,6 +20,16 @@ import {
   effectiveFog,
   formatCollapseCountdown,
 } from './map.js';
+import {
+  POI_RETRY_COOLDOWN_MS,
+  AI_PROMPT_COOLDOWN_MS,
+  STAT_CHECK_COOLDOWN_MS,
+  skillCooldownKey,
+  statCooldownKey,
+  cooldownRuleForSkill,
+  remainingCooldownMs,
+  formatCooldown,
+} from './cooldowns.js';
 
 export const MOB_RESPAWN_MS = 30 * 60 * 1000; // cleared room mobs respawn after 30 real minutes
 export const WORLD_SCHEMA_VERSION = 1;
@@ -424,6 +434,7 @@ export function createWorld({ name = 'Floor One Persistent World', now = Date.no
     collapseAt: now + days * DAY_MS,
     seq: 1,
     ackedReqs: {},
+    blueprints: [],
     crawlers: {},
     parties: {},
     rooms: initialRoomRuntime(),
@@ -460,6 +471,7 @@ export function migrateWorld(raw, { now = Date.now() } = {}) {
   w.collapseAt = collapseAt;
   w.seq = Math.max(1, Number(w.seq) || 1);
   w.ackedReqs = w.ackedReqs && typeof w.ackedReqs === 'object' ? w.ackedReqs : {};
+  w.blueprints = Array.isArray(w.blueprints) ? w.blueprints : [];
   w.crawlers = w.crawlers && typeof w.crawlers === 'object' ? w.crawlers : {};
   w.parties = w.parties && typeof w.parties === 'object' ? w.parties : {};
   w.customItems = w.customItems && typeof w.customItems === 'object' ? w.customItems : {};
@@ -503,6 +515,11 @@ export function migrateWorld(raw, { now = Date.now() } = {}) {
     if (c.firstStrikeUsed === undefined) c.firstStrikeUsed = false;
     if (c.quickItemUsedThisRound === undefined) c.quickItemUsedThisRound = false;
     if (c.favorUsedThisRound === undefined) c.favorUsedThisRound = false;
+    if (!c.skillCooldowns || typeof c.skillCooldowns !== 'object') c.skillCooldowns = {};
+    if (!c.poiCooldowns || typeof c.poiCooldowns !== 'object') c.poiCooldowns = {};
+    if (!Array.isArray(c.usedSkills)) c.usedSkills = [];
+    if (!Number.isFinite(Number(c.lastPromptAt))) c.lastPromptAt = 0;
+    if (typeof c.pin !== 'string') c.pin = '';
   }
   return w;
 }
@@ -689,6 +706,10 @@ export function sheetCrawlerFromWorld(world, playerId, catalog) {
     firstStrikeUsed: !!c.firstStrikeUsed,
     quickItemUsedThisRound: !!c.quickItemUsedThisRound,
     favorUsedThisRound: !!c.favorUsedThisRound,
+    skillCooldowns: c.skillCooldowns || {},
+    poiCooldowns: c.poiCooldowns || {},
+    usedSkills: Array.isArray(c.usedSkills) ? c.usedSkills : [],
+    hasPin: !!c.pin,
   };
 }
 
@@ -810,12 +831,77 @@ function addItemToInventory(crawler, itemId, qty = 1) {
   else crawler.inventory.push({ itemId, qty: n, equipped: false });
 }
 
+function cleanPin(raw) {
+  const s = String(raw ?? '').trim();
+  return /^\d{4}$/.test(s) ? s : '';
+}
+
+function saveBlueprint(world, draft, built, now) {
+  if (!world || !draft || typeof draft !== 'object' || !built?.name) return;
+  world.blueprints = Array.isArray(world.blueprints) ? world.blueprints : [];
+  const cleanDraft = clone(draft);
+  delete cleanDraft.pin;
+  delete cleanDraft.step;
+  const weaponName = (built.attacks || []).find((a) => !/^unarmed/i.test(a.name || ''))?.name
+    || built.attacks?.[0]?.name
+    || 'Unarmed';
+  const topSkills = (built.skills || [])
+    .slice()
+    .sort((a, b) => (b.rank || 0) - (a.rank || 0))
+    .slice(0, 4)
+    .map((s) => `${s.name} R${s.rank || 1}`);
+  const bpId = `bp-${String(built.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'crawler'}-${(now % 10000).toString(36)}`;
+  const entry = {
+    id: bpId,
+    name: String(built.name).slice(0, 40),
+    race: String(built.race || 'Human').slice(0, 40),
+    class: String(built.class || 'Not yet assigned').slice(0, 40),
+    avatarColor: String(built.avatarColor || '#7c3aed').slice(0, 20),
+    blurb: String(built.blurb || '').slice(0, 140),
+    weaponName: String(weaponName).slice(0, 40),
+    topSkills,
+    maxHp: built.health?.max || 20,
+    maxMana: built.mana?.max ?? 3,
+    createdAt: now,
+    draft: cleanDraft,
+  };
+  // Deduplicate by exact name (case-insensitive) so tweaking and re-saving updates the blueprint cleanly
+  const idx = world.blueprints.findIndex((b) => String(b.name || '').toLowerCase() === entry.name.toLowerCase());
+  if (idx >= 0) {
+    entry.id = world.blueprints[idx].id;
+    world.blueprints[idx] = entry;
+  } else {
+    world.blueprints.unshift(entry);
+    if (world.blueprints.length > 24) world.blueprints = world.blueprints.slice(0, 24);
+  }
+}
+
 function buildNewCrawler(playerId, payload, catalog, now, world = null) {
+  const pin = cleanPin(payload.pin ?? payload.draft?.pin);
+  // 0. Blueprint As-Is registration (`blueprintId`) -> reuse the saved custom draft
+  let resolvedDraft = payload.draft && typeof payload.draft === 'object' ? clone(payload.draft) : null;
+  let fromBlueprint = false;
+  if (!resolvedDraft && payload.blueprintId && Array.isArray(world?.blueprints)) {
+    const bp = world.blueprints.find((b) => b.id === payload.blueprintId);
+    if (bp?.draft) {
+      resolvedDraft = clone(bp.draft);
+      fromBlueprint = true;
+      if (payload.name && String(payload.name).trim()) {
+        resolvedDraft.name = String(payload.name).trim().slice(0, 40);
+      }
+      // Give each clone their own fresh crawler number
+      resolvedDraft.crawlerNumber = `4,102,${String(now % 1000).padStart(3, '0')}`;
+    }
+  }
+
   // 1. Full 7-Step Book Character Builder draft (`campaign/builder.js`)
-  if (payload.draft && typeof payload.draft === 'object') {
+  if (resolvedDraft && typeof resolvedDraft === 'object') {
     const tables = catalog.builder?.tables || SAMPLE_WORLD_BUILDER.tables;
     const rules = { ...(catalog.builder?.rules || {}), allowAnimals: true };
-    const built = buildCrawler(payload.draft, tables, rules, { id: playerId });
+    const built = buildCrawler(resolvedDraft, tables, rules, { id: playerId });
+    if (world && !fromBlueprint && payload.saveBlueprint !== false) {
+      saveBlueprint(world, resolvedDraft, built, now);
+    }
     if (world && Array.isArray(built.newItems)) {
       for (const it of built.newItems) {
         if (it?.id) world.customItems[it.id] = clone(it);
@@ -833,6 +919,7 @@ function buildNewCrawler(playerId, payload, catalog, now, world = null) {
     return {
       id: playerId,
       pregenId: null,
+      pin,
       name: built.name,
       race: built.race || 'Human',
       pronouns: built.pronouns || '',
@@ -869,6 +956,10 @@ function buildNewCrawler(playerId, payload, catalog, now, world = null) {
       discovered: ['staircase'],
       hudUnlocked: false,
       searchedPois: [],
+      poiCooldowns: {},
+      skillCooldowns: {},
+      usedSkills: [],
+      lastPromptAt: 0,
       partyId: null,
       pendingInvites: [],
       pendingRoll: null,
@@ -906,6 +997,7 @@ function buildNewCrawler(playerId, payload, catalog, now, world = null) {
     return {
       id: playerId,
       pregenId: pregen.id,
+      pin,
       name: String(payload.name || pregen.name).trim().slice(0, 40) || pregen.name,
       race: pregen.race || 'Human',
       pronouns: pregen.pronouns || '',
@@ -941,6 +1033,10 @@ function buildNewCrawler(playerId, payload, catalog, now, world = null) {
       discovered: ['staircase'],
       hudUnlocked: false,
       searchedPois: [],
+      poiCooldowns: {},
+      skillCooldowns: {},
+      usedSkills: [],
+      lastPromptAt: 0,
       partyId: null,
       pendingInvites: [],
       pendingRoll: null,
@@ -986,6 +1082,7 @@ function buildNewCrawler(playerId, payload, catalog, now, world = null) {
   return {
     id: playerId,
     pregenId: null,
+    pin,
     name: cleanName,
     race: String(payload.race || 'Human').trim().slice(0, 32) || 'Human',
     pronouns: String(payload.pronouns || '').trim().slice(0, 20),
@@ -1077,10 +1174,34 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
   // Always apply real-world passive healing & mob respawns first
   const tickChanged = applyWorldTimeTick(world, now);
 
-  // Admin reset works even after collapse
+  // Admin reset works even after collapse (preserves saved Custom Crawler Blueprints!)
   if (type === 'world/reset') {
     const fresh = createWorld({ name: act.name || world.name, now, collapseDays: act.collapseDays || FLOOR_ONE_COLLAPSE_DAYS });
-    return { ok: true, world: fresh, note: 'Started a fresh 6-day Floor One world.' };
+    fresh.blueprints = Array.isArray(act.keepBlueprints)
+      ? clone(act.keepBlueprints)
+      : (Array.isArray(world.blueprints) ? clone(world.blueprints) : []);
+    return { ok: true, world: fresh, note: 'Started a fresh 6-day Floor One world (kept saved blueprints).' };
+  }
+
+  if (type === 'world/delete-blueprint') {
+    const bid = String(act.blueprintId || '').trim();
+    world.blueprints = (world.blueprints || []).filter((b) => b.id !== bid);
+    return { ok: true, world, note: 'Removed custom crawler blueprint.' };
+  }
+
+  if (type === 'world/seed-blueprints') {
+    if (!Array.isArray(act.blueprints) || !act.blueprints.length) return { ok: true, world, silent: true };
+    world.blueprints = Array.isArray(world.blueprints) ? world.blueprints : [];
+    let added = false;
+    for (const bp of act.blueprints) {
+      if (!bp?.id || !bp?.draft) continue;
+      if (!world.blueprints.some((x) => x.id === bp.id)) {
+        world.blueprints.push(clone(bp));
+        added = true;
+      }
+    }
+    if (world.blueprints.length > 24) world.blueprints = world.blueprints.slice(0, 24);
+    return { ok: true, world, silent: !added };
   }
 
   const collapsed = now >= world.collapseAt;
@@ -1117,6 +1238,9 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     const item = (world.aiQueue || []).find((q) => q.id === qid);
     if (!item) return { ok: false, world, error: 'Prompt not found.' };
     item.status = 'dismissed';
+    if (item.crawlerId && world.crawlers[item.crawlerId]) {
+      world.crawlers[item.crawlerId].lastPromptAt = 0;
+    }
     return { ok: true, world, note: 'Dismissed queued prompt.' };
   }
 
@@ -1252,6 +1376,21 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     return { ok: false, world, error: 'Floor One has collapsed! The 6-day countdown reached zero.' };
   }
 
+  if (type === 'world/set-pin') {
+    const raw = String(act.pin ?? '').trim();
+    if (raw && !/^\d{4}$/.test(raw)) {
+      return { ok: false, world, error: 'PIN must be exactly 4 digits (or leave blank to clear).' };
+    }
+    me.pin = raw;
+    pushFeed(me, {
+      id: nextId(world, 'f'),
+      at: now,
+      kind: 'system',
+      text: raw ? '🔐 Saved your 4-digit Cross-Device Resume PIN.' : '🔓 Cleared your Cross-Device Resume PIN.',
+    });
+    return { ok: true, world, note: raw ? 'Updated PIN.' : 'Cleared PIN.' };
+  }
+
   if (type === 'world/move') {
     const toRoomId = String(act.roomId || '').trim();
     const curRoom = getRoom(me.roomId);
@@ -1259,7 +1398,22 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     if (!curRoom || !dest) return { ok: false, world, error: 'Unknown room.' };
     if (!curRoom.exits.includes(toRoomId)) return { ok: false, world, error: `Cannot walk directly from ${curRoom.title} to ${dest.title}.` };
 
+    // Anti-exploit: walking out mid-combat after engaging triggers a parting strike (unless Guarding!)
+    const curMobs = (world.rooms[me.roomId]?.mobs || []).filter((m) => !m.down);
+    const engagedInFight = curMobs.length > 0 && (me.firstStrikeUsed || (Number.isFinite(me.combatActions) && me.combatActions < 2) || (me.combatRound || 1) > 1);
+    let disengageNotes = [];
+    if (engagedInFight && !me.combatGuard) {
+      const sheet = sheetCrawlerFromWorld(world, pid, catalog);
+      const ret = runRoomMobRetaliation(me, sheet, now);
+      disengageNotes = ret.notes;
+      if (ret.details.some((d) => d.extracted)) {
+        me.pendingRoll = null;
+        return { ok: true, world, note: 'Extracted to Safe Room while trying to disengage!' };
+      }
+    }
+
     me.roomId = toRoomId;
+    me.pendingRoll = null;
     me.combatActions = 2;
     me.combatRound = 1;
     me.combatGuard = false;
@@ -1279,7 +1433,9 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
       id: nextId(world, 'f'),
       at: now,
       kind: 'move',
-      text: `Entered ${dest.title}. ${dest.description}`,
+      text: disengageNotes.length
+        ? `🏃 Disengaged to ${dest.title} (parting strike: ${disengageNotes.join('; ')}). ${dest.description}`
+        : `Entered ${dest.title}. ${dest.description}`,
     });
     if (unlockedNow) {
       const boxNote = (me.loot || []).length ? ` Your ${me.loot.length} pending Loot Box${me.loot.length > 1 ? 'es' : ''} can now be opened right here!` : '';
@@ -1313,6 +1469,21 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     if ((me.searchedPois || []).includes(poiId)) {
       pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'info', text: `You already checked ${poi.label}.` });
       return { ok: true, world, note: 'Already searched.' };
+    }
+    // Anti-exploit: failed POI checks have a 30-min real-world cooldown (unless spending 1 AI Favor!)
+    me.poiCooldowns = me.poiCooldowns && typeof me.poiCooldowns === 'object' ? me.poiCooldowns : {};
+    const poiRem = remainingCooldownMs(me.poiCooldowns, poiId, now);
+    if (poiRem > 0) {
+      if (act.spendFavor) {
+        if ((me.favor || 0) < 1) {
+          return { ok: false, world, error: `Need 1 AI Favor to retry ${poi.label} early (${formatCooldown(poiRem)} left).` };
+        }
+        me.favor -= 1;
+        delete me.poiCooldowns[poiId];
+        pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'system', text: `⭐ Spent 1 AI Favor to take a second look at ${poi.label}! (${me.favor} Favor left)` });
+      } else {
+        return { ok: false, world, error: `⏳ Already checked ${poi.label} — retry in ${formatCooldown(poiRem)} (or spend 1 AI Favor to retry now).` };
+      }
     }
     if (!poi.check) {
       me.searchedPois.push(poiId);
@@ -1369,7 +1540,9 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     };
 
     if (pr.kind === 'poi') {
+      me.poiCooldowns = me.poiCooldowns && typeof me.poiCooldowns === 'object' ? me.poiCooldowns : {};
       if (success) {
+        delete me.poiCooldowns[pr.poiId];
         if (!me.searchedPois.includes(pr.poiId)) me.searchedPois.push(pr.poiId);
         if (pr.rewardItem) addItemToInventory(me, pr.rewardItem, 1);
         pushFeed(me, {
@@ -1379,11 +1552,12 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
           text: `🎲 ${pr.label}: rolled ${rolled.total} vs DC ${diff} (${deg})! ${pr.successText}`,
         });
       } else {
+        me.poiCooldowns[pr.poiId] = now + POI_RETRY_COOLDOWN_MS;
         pushFeed(me, {
           id: nextId(world, 'f'),
           at: now,
           kind: 'info',
-          text: `🎲 ${pr.label}: rolled ${rolled.total} vs DC ${diff} (${deg}). ${pr.failText}`,
+          text: `🎲 ${pr.label}: rolled ${rolled.total} vs DC ${diff} (${deg}). ${pr.failText} (⏳ Retry available in ${formatCooldown(POI_RETRY_COOLDOWN_MS)}, or spend 1 AI Favor to retry now.)`,
         });
       }
       return { ok: true, world, note: `Rolled ${rolled.total}.` };
@@ -1719,6 +1893,13 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     if (ef.isSpell && !me.hudUnlocked) {
       return { ok: false, world, error: 'Reach The Tutorial Guild to initialize your HUD before casting Heal!' };
     }
+    // Prevent wasting Healing/Mana consumables when already full!
+    if (ef.healHp > 0 && !ef.manaFull && !ef.manaGain && me.hp >= me.maxHp) {
+      return { ok: false, world, error: `You are already at full Health (${me.hp}/${me.maxHp})!` };
+    }
+    if ((ef.manaFull || ef.manaGain > 0) && !ef.healHp && me.mana >= me.maxMana) {
+      return { ok: false, world, error: `Your Mana is already full (${me.mana}/${me.maxMana})!` };
+    }
     if (ef.manaCost > 0 && me.mana < ef.manaCost) {
       return { ok: false, world, error: `Not enough Mana for ${it.name} (needs ${ef.manaCost}, you have ${me.mana}).` };
     }
@@ -1803,9 +1984,144 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     return { ok: true, world };
   }
 
+  if (type === 'world/use-skill') {
+    me.skillCooldowns = me.skillCooldowns && typeof me.skillCooldowns === 'object' ? me.skillCooldowns : {};
+    me.usedSkills = Array.isArray(me.usedSkills) ? me.usedSkills : [];
+    const sheet = sheetCrawlerFromWorld(world, pid, catalog);
+    const rawSkill = String(act.skillName || '').trim();
+    const rawStat = String(act.statKey || '').trim().toLowerCase();
+
+    if (rawSkill) {
+      const sk = sheet.skills.find((s) => s.name.toLowerCase() === rawSkill.toLowerCase())
+        || { name: rawSkill, rank: 1, stat: 'int', type: 'Unopposed', check: sheet.stats.find((s) => s.key === 'int')?.mod || 0 };
+      if (String(sk.type || '').toLowerCase() === 'passive') {
+        return { ok: false, world, error: `${sk.name} is a Passive skill — it applies automatically!` };
+      }
+      const cdKey = skillCooldownKey(sk.name);
+      const rem = remainingCooldownMs(me.skillCooldowns, cdKey, now);
+      if (rem > 0) {
+        return { ok: false, world, error: `⏳ ${sk.name} is on cooldown — ready in ${formatCooldown(rem)}.` };
+      }
+      const rule = cooldownRuleForSkill(sk.name, sk.rank || 1);
+      me.skillCooldowns[cdKey] = now + rule.ms;
+      if (!me.usedSkills.includes(sk.name)) me.usedSkills.push(sk.name);
+
+      // Direct mechanical resolution for First Aid (heals 1-3 Health slots, no AI API call needed!)
+      if (sk.name.toLowerCase() === 'first aid') {
+        if (me.hp >= me.maxHp) {
+          delete me.skillCooldowns[cdKey];
+          return { ok: false, world, error: `You are already at full Health (${me.hp}/${me.maxHp})!` };
+        }
+        const intMod = sheet.stats.find((s) => s.key === 'int')?.mod ?? 0;
+        const mod = (Number(sk.rank) || 1) + intMod;
+        const spec = parseDice(withMod('1d20', mod));
+        const rolled = rollDice(spec, rng);
+        const diff = 11;
+        const deg = degreeOf(rolled.total, diff, rolled.natural, catalog.rules || {});
+        const success = rolled.total >= diff || rolled.natural === 'max';
+        const checkFace = rolled.faces?.[0] || { sides: 20, value: Math.max(1, rolled.total - mod) };
+        let healed = 0;
+        if (success) {
+          const slots = rolled.natural === 'max' ? 3 : (deg === 'major' || rolled.total >= diff + 5 ? 2 : 1);
+          const perSlot = Math.max(1, slotSize(me.maxHp, me.boxes || 10));
+          const before = me.hp;
+          me.hp = Math.min(me.maxHp, me.hp + slots * perSlot);
+          healed = me.hp - before;
+        }
+        me.lastRollEvent = {
+          id: nextId(world, 're'),
+          at: now,
+          kind: 'check',
+          label: `First Aid (Rank ${sk.rank || 1})`,
+          hitDie: { sides: 20, value: checkFace.value },
+          hitMod: mod,
+          hitTotal: rolled.total,
+          targetEvade: diff,
+          hit: success,
+          crit: rolled.natural === 'max',
+          fumble: rolled.natural === 'min',
+          degree: deg,
+          retaliation: [],
+        };
+        const msg = success
+          ? `🩹 First Aid (rolled ${rolled.total} vs DC ${diff}, ${deg}): patched yourself up for +${healed} HP (${me.hp}/${me.maxHp})! ⏳ CD ${rule.label}.`
+          : `🩹 First Aid (rolled ${rolled.total} vs DC ${diff}, ${deg}): bandages slipped — no HP restored. ⏳ CD ${rule.label}.`;
+        pushFeed(me, { id: nextId(world, 'f'), at: now, kind: success ? 'heal' : 'roll', text: msg });
+        return { ok: true, world, note: msg };
+      }
+
+      // Queue a contextual AI GM skill action (with cooldown locked so it can't be spammed!)
+      const hasPending = (world.aiQueue || []).some((q) => q.crawlerId === pid && q.status === 'pending');
+      if (hasPending) {
+        delete me.skillCooldowns[cdKey];
+        return { ok: false, world, error: '⏳ Wait for the Dungeon AI to finish your current action first.' };
+      }
+      const room = getRoom(me.roomId);
+      const qId = nextId(world, 'ai');
+      const promptText = `I actively use my ${sk.name} skill (Rank ${sk.rank || 1}, modifier ${withMod('d20', sk.check ?? 0)}) in ${room?.title || 'this room'}.`;
+      world.aiQueue.push({
+        id: qId,
+        kind: 'prompt',
+        crawlerId: pid,
+        crawlerName: me.name,
+        roomId: me.roomId,
+        text: promptText,
+        skillUsed: sk.name,
+        status: 'pending',
+        createdAt: now,
+      });
+      if (world.aiQueue.length > 60) world.aiQueue = world.aiQueue.slice(-60);
+      me.lastPromptAt = now;
+      pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'prompt', text: `🎯 Used ${sk.name} (Rank ${sk.rank || 1}) in ${room?.title || 'this room'} — sent to AI GM… (⏳ CD ${rule.label})` });
+      return { ok: true, world, note: `Used ${sk.name} (CD ${rule.label}).` };
+    }
+
+    if (STAT_KEYS.includes(rawStat)) {
+      const cdKey = statCooldownKey(rawStat);
+      const rem = remainingCooldownMs(me.skillCooldowns, cdKey, now);
+      if (rem > 0) {
+        return { ok: false, world, error: `⏳ ${rawStat.toUpperCase()} check is on cooldown — ready in ${formatCooldown(rem)}.` };
+      }
+      const hasPending = (world.aiQueue || []).some((q) => q.crawlerId === pid && q.status === 'pending');
+      if (hasPending) {
+        return { ok: false, world, error: '⏳ Wait for the Dungeon AI to finish your current action first.' };
+      }
+      me.skillCooldowns[cdKey] = now + STAT_CHECK_COOLDOWN_MS;
+      const room = getRoom(me.roomId);
+      const qId = nextId(world, 'ai');
+      world.aiQueue.push({
+        id: qId,
+        kind: 'prompt',
+        crawlerId: pid,
+        crawlerName: me.name,
+        roomId: me.roomId,
+        text: `I attempt a ${rawStat.toUpperCase()} check in ${room?.title || 'this room'}.`,
+        status: 'pending',
+        createdAt: now,
+      });
+      if (world.aiQueue.length > 60) world.aiQueue = world.aiQueue.slice(-60);
+      me.lastPromptAt = now;
+      pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'prompt', text: `🎲 Attempted ${rawStat.toUpperCase()} check in ${room?.title || 'this room'} — sent to AI GM… (⏳ CD ${formatCooldown(STAT_CHECK_COOLDOWN_MS)})` });
+      return { ok: true, world, note: `Attempted ${rawStat.toUpperCase()} check.` };
+    }
+
+    return { ok: false, world, error: 'Specify a skill or stat to use.' };
+  }
+
   if (type === 'world/prompt') {
     const text = String(act.text || '').trim().slice(0, 400);
     if (!text) return { ok: false, world, error: 'Say or type what your crawler attempts.' };
+    if (me.pendingRoll) {
+      return { ok: false, world, error: '🎲 Resolve your pending roll first before sending a new prompt!' };
+    }
+    if ((world.aiQueue || []).some((q) => q.crawlerId === pid && q.status === 'pending')) {
+      return { ok: false, world, error: '⏳ The Dungeon AI is already judging your last prompt — wait a moment!' };
+    }
+    const promptRem = Math.max(0, (Number(me.lastPromptAt) || 0) + AI_PROMPT_COOLDOWN_MS - now);
+    if (promptRem > 0) {
+      return { ok: false, world, error: `⏳ Take a breath — you can prompt the AI GM again in ${formatCooldown(promptRem)}.` };
+    }
+    me.lastPromptAt = now;
     const qId = nextId(world, 'ai');
     world.aiQueue.push({
       id: qId,
@@ -2120,9 +2436,15 @@ export function worldRosterSummary(world, viewerId, now = Date.now()) {
       id: c.id,
       name: c.name,
       race: c.race,
+      class: c.class || 'Not yet assigned',
+      level: c.level || 1,
       portrait: c.portrait || '',
+      avatarColor: c.avatarColor || '',
+      hasPin: !!c.pin,
       hp: c.hp,
       maxHp: c.maxHp,
+      mana: c.mana ?? 0,
+      maxMana: c.maxMana ?? 0,
       kills: c.kills || 0,
       partyId: c.partyId || null,
       online,

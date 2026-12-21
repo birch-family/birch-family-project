@@ -7,6 +7,7 @@
 import { createGamepadMenuNav } from '../../../shared/gamepad-nav.js';
 import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
 import { h, btn, fill, healthBar, asset, portrait } from '../ui.js';
+import { qrSvg } from '../qr.js';
 import { unlock as unlockSound, play as playSfx, setSound } from '../sound.js';
 import { unpackWavFromRelayChunks, base64ToBytes } from '../aigm.js';
 import { renderPaperSheet } from '../sheet.js';
@@ -21,6 +22,12 @@ import {
   isCrawlerOnline,
 } from './map.js';
 import {
+  AI_PROMPT_COOLDOWN_MS,
+  remainingCooldownMs,
+  formatCooldown,
+  activeCooldownList,
+} from './cooldowns.js';
+import {
   BOPCA_MEAL_COST,
   createWorld,
   reduceWorld,
@@ -32,7 +39,10 @@ import {
 import {
   worldIsCloud,
   takeWorldSecretFromHash,
+  savedWorldSecret,
   getOrCreatePlayerId,
+  setSavedPlayerId,
+  resetToNewPlayerId,
   redeemWorldCode,
   connectWorldPlayer,
   forgetWorldSecret,
@@ -49,6 +59,7 @@ const appEl = document.getElementById('worldApp');
 const clockEl = document.getElementById('worldClock');
 const mePill = document.getElementById('worldMePill');
 const connPill = document.getElementById('worldConnPill');
+const switchBtn = document.getElementById('worldSwitchBtn');
 const autoRollBtn = document.getElementById('worldAutoRollBtn');
 const sfxBtn = document.getElementById('worldSfxBtn');
 const voiceBtn = document.getElementById('worldVoiceBtn');
@@ -61,36 +72,96 @@ let lastFeedIdSeen = null;
 let lastChatIdSeen = null;
 let lastTtsIdSeen = null;
 let lastOptimisticMoveAt = 0;
+let lastAutoRolledId = null;
+let voiceCtx = null;
+let activeTtsSource = null;
 let activeTtsAudio = null;
 let activeTtsUrl = '';
+let lastTtsWavBytes = null;
+let ttsAutoplayBlocked = false;
 let physicalTargetMobId = null;
 const optimistic = createOptimisticTracker();
+
+function ensureVoiceCtx() {
+  if (typeof window === 'undefined') return null;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  if (!voiceCtx) {
+    try { voiceCtx = new AC(); } catch { return null; }
+  }
+  if (voiceCtx.state === 'suspended') {
+    voiceCtx.resume().catch(() => {});
+  }
+  return voiceCtx;
+}
 
 function syncAudioBtns() {
   setSound(sfxEnabled);
   if (autoRollBtn) {
-    autoRollBtn.textContent = autoRollEnabled ? '🎲 Auto-Roll' : '🎲 Physical Dice';
-    autoRollBtn.className = autoRollEnabled ? 'small' : 'ghost small';
+    autoRollBtn.textContent = autoRollEnabled ? '🎲 Auto-Roll: ON' : '🎲 Physical Dice';
+    autoRollBtn.className = autoRollEnabled ? 'small on' : 'ghost small';
     autoRollBtn.setAttribute('aria-pressed', String(autoRollEnabled));
   }
   if (sfxBtn) {
-    sfxBtn.textContent = sfxEnabled ? '🔊 SFX' : '🔇 SFX';
-    sfxBtn.className = sfxEnabled ? 'small' : 'ghost small';
+    sfxBtn.textContent = sfxEnabled ? '🔊 SFX: ON' : '🔇 SFX: OFF';
+    sfxBtn.className = sfxEnabled ? 'small on' : 'ghost small';
     sfxBtn.setAttribute('aria-pressed', String(sfxEnabled));
   }
   if (voiceBtn) {
-    voiceBtn.textContent = readVoiceEnabled ? '🎙️ AI Voice' : '🔇 AI Voice';
-    voiceBtn.className = readVoiceEnabled ? 'small' : 'ghost small';
+    voiceBtn.textContent = readVoiceEnabled ? '🎙️ AI Voice: ON' : '🔇 AI Voice: OFF';
+    voiceBtn.className = readVoiceEnabled ? 'small on' : 'ghost small';
     voiceBtn.setAttribute('aria-pressed', String(readVoiceEnabled));
   }
 }
 
 function stopActiveTts() {
+  try { activeTtsSource?.stop?.(); } catch { /* */ }
+  activeTtsSource = null;
   try { activeTtsAudio?.pause?.(); } catch { /* */ }
   activeTtsAudio = null;
   if (activeTtsUrl) {
     try { URL.revokeObjectURL(activeTtsUrl); } catch { /* */ }
     activeTtsUrl = '';
+  }
+}
+
+async function playWavBytes(wavBytes) {
+  if (!wavBytes || wavBytes.length < 44) return;
+  lastTtsWavBytes = wavBytes;
+  stopActiveTts();
+  // Prefer unlocked Web Audio API AudioContext so async SSE voice clips NEVER get blocked by Chrome autoplay policy!
+  const ctx = ensureVoiceCtx();
+  if (ctx) {
+    try {
+      if (ctx.state === 'suspended') await ctx.resume();
+      if (ctx.state === 'running') {
+        const copy = wavBytes.slice().buffer;
+        const decoded = await ctx.decodeAudioData(copy);
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        src.playbackRate.value = 1.0;
+        src.connect(ctx.destination);
+        src.onended = () => { if (activeTtsSource === src) activeTtsSource = null; };
+        activeTtsSource = src;
+        src.start(0);
+        ttsAutoplayBlocked = false;
+        return;
+      }
+    } catch { /* fall through to HTML Audio */ }
+  }
+  try {
+    const blob = new Blob([wavBytes], { type: 'audio/wav' });
+    const url = URL.createObjectURL(blob);
+    activeTtsUrl = url;
+    const audio = new Audio(url);
+    audio.playbackRate = 1.0;
+    audio.onended = () => { if (activeTtsUrl === url) stopActiveTts(); };
+    activeTtsAudio = audio;
+    await audio.play();
+    ttsAutoplayBlocked = false;
+  } catch {
+    ttsAutoplayBlocked = true;
+    render();
   }
 }
 
@@ -103,19 +174,7 @@ function playGeminiTtsClip(clip) {
     : (clip.b64 ? base64ToBytes(clip.b64) : null);
   if (!wavBytes || wavBytes.length < 44) return;
   lastTtsIdSeen = clip.id || String(Date.now());
-  try {
-    stopActiveTts();
-    const blob = new Blob([wavBytes], { type: clip.mime || 'audio/wav' });
-    const url = URL.createObjectURL(blob);
-    activeTtsUrl = url;
-    const audio = new Audio(url);
-    audio.playbackRate = 1.0;
-    audio.onended = () => {
-      if (activeTtsUrl === url) stopActiveTts();
-    };
-    activeTtsAudio = audio;
-    audio.play().catch(() => {});
-  } catch { /* autoplay blocked until user gesture */ }
+  playWavBytes(wavBytes);
 }
 
 function playNewWorldAudio(w) {
@@ -152,12 +211,21 @@ function playNewWorldAudio(w) {
 }
 
 syncAudioBtns();
-window.addEventListener('pointerdown', () => { if (sfxEnabled) unlockSound(); }, { once: true });
+window.addEventListener('pointerdown', () => {
+  if (sfxEnabled) unlockSound();
+  if (readVoiceEnabled) ensureVoiceCtx();
+}, { once: true });
 autoRollBtn?.addEventListener('click', () => {
   autoRollEnabled = !autoRollEnabled;
   physicalTargetMobId = null;
   try { localStorage.setItem('crawl-world-autoroll', autoRollEnabled ? '1' : '0'); } catch { /* */ }
   syncAudioBtns();
+  // If a pending roll is already waiting and player just switched Auto-Roll ON, roll it right away!
+  const pr = world?.crawlers?.[playerId]?.pendingRoll;
+  if (autoRollEnabled && pr?.id && pr.id !== lastAutoRolledId) {
+    lastAutoRolledId = pr.id;
+    send({ type: 'world/roll-resolve' });
+  }
   render();
 });
 sfxBtn?.addEventListener('click', () => {
@@ -170,12 +238,50 @@ voiceBtn?.addEventListener('click', () => {
   readVoiceEnabled = !readVoiceEnabled;
   try { localStorage.setItem('crawl-world-voice', readVoiceEnabled ? '1' : '0'); } catch { /* */ }
   syncAudioBtns();
-  if (!readVoiceEnabled) stopActiveTts();
+  if (!readVoiceEnabled) {
+    stopActiveTts();
+  } else {
+    ensureVoiceCtx();
+    if (lastTtsWavBytes) playWavBytes(lastTtsWavBytes);
+  }
 });
 
-const playerId = getOrCreatePlayerId();
-const PREF_WEP_KEY = `crawl-world-pref-weapon:${playerId}`;
-let preferredWeaponName = (() => { try { return localStorage.getItem(PREF_WEP_KEY) || ''; } catch { return ''; } })();
+let playerId = getOrCreatePlayerId();
+const prefWepKey = () => `crawl-world-pref-weapon:${playerId}`;
+let preferredWeaponName = (() => { try { return localStorage.getItem(prefWepKey()) || ''; } catch { return ''; } })();
+let activeSecret = savedWorldSecret() || '';
+let showSwitchDrawer = false;
+let resumePinForId = null;
+let resumePinDraft = '';
+let resumePinErr = '';
+let blueprintPlayId = null;
+let blueprintNameDraft = '';
+let switchPinDraft = '';
+
+function switchActivePlayerId(nextId, { resetToNew = false } = {}) {
+  playerId = resetToNew ? resetToNewPlayerId() : (setSavedPlayerId(nextId) || playerId);
+  try { preferredWeaponName = localStorage.getItem(prefWepKey()) || ''; } catch { preferredWeaponName = ''; }
+  lastFeedIdSeen = null;
+  lastChatIdSeen = null;
+  physicalTargetMobId = null;
+  showSwitchDrawer = false;
+  resumePinForId = null;
+  resumePinDraft = '';
+  resumePinErr = '';
+  blueprintPlayId = null;
+  blueprintNameDraft = '';
+  optimistic.clear();
+  if (world?.crawlers?.[playerId]) {
+    send({ type: 'world/heartbeat' });
+  }
+  render();
+}
+
+switchBtn?.addEventListener('click', () => {
+  showSwitchDrawer = !showSwitchDrawer;
+  switchPinDraft = '';
+  render();
+});
 let catalog = buildWorldCatalog();
 let assetBase = 'demo/';
 let sceneImages = {};
@@ -207,7 +313,7 @@ function savePreferredWeapon(idx, name) {
   selectedAttackIdx = idx;
   if (name) {
     preferredWeaponName = name;
-    try { localStorage.setItem(PREF_WEP_KEY, name); } catch { /* */ }
+    try { localStorage.setItem(prefWepKey(), name); } catch { /* */ }
   }
 }
 
@@ -298,10 +404,29 @@ function send(action, { attackName = '' } = {}) {
       }
       const meAfter = world.crawlers?.[playerId];
       if (meAfter?.lastRollEvent) fightStage.observeRollEvent(meAfter.lastRollEvent, { initial: false });
+      if (autoRollEnabled && meAfter?.pendingRoll?.id && meAfter.pendingRoll.id !== lastAutoRolledId) {
+        lastAutoRolledId = meAfter.pendingRoll.id;
+        setTimeout(() => {
+          if (world?.crawlers?.[playerId]?.pendingRoll?.id === lastAutoRolledId) {
+            send({ type: 'world/roll-resolve' });
+          }
+        }, 120);
+      }
       playNewWorldAudio(world);
       render();
+    } else if (res.error) {
+      flashToast(res.error);
     }
     return Promise.resolve(res);
+  }
+
+  // Client-side pre-validation for cooldowns & full-HP/Mana potion guards so clicks give instant feedback!
+  if (world && (action.type === 'world/use-skill' || action.type === 'world/use-item' || action.type === 'world/search' || action.type === 'world/prompt')) {
+    const pre = reduceWorld(world, full, { catalog, now: Date.now() });
+    if (!pre.ok && pre.error) {
+      flashToast(pre.error);
+      return Promise.resolve(pre);
+    }
   }
 
   if (action.type === 'world/heartbeat') {
@@ -363,6 +488,20 @@ function updateClockOnly() {
         ? `🔷 Next +${hs.manaPerTick} Mana in ${hs.manaCountdown}`
         : `✓ Mana Full (${me.mana}/${me.maxMana})`;
     }
+    // Live 1s countdown updates for active skill/POI/prompt cooldown pills (textContent only, 0 layout reads!)
+    const cdEls = appEl.querySelectorAll('[data-cd-until]');
+    let anyExpired = false;
+    for (const el of cdEls) {
+      const until = Number(el.dataset.cdUntil) || 0;
+      const rem = until - now;
+      if (rem <= 0) {
+        anyExpired = true;
+      } else {
+        const prefix = el.dataset.cdPrefix || '⏳ ';
+        el.textContent = `${prefix}${formatCooldown(rem)}`;
+      }
+    }
+    if (anyExpired) render();
   }
 }
 
@@ -396,12 +535,18 @@ function computeRenderSignature(w) {
   const invSig = (me.inventory || []).map((x) => `${x.itemId}:${x.qty}:${x.equipped ? 1 : 0}`).join(',');
   const pendingNonOpt = optimistic.list().filter((p) => !p.optimistic).map((p) => `${p.type}:${p.key}`).join(',');
   const feedTail = me.feed?.at(-1);
+  const cdSig = [
+    ...Object.entries(me.skillCooldowns || {}).filter(([, v]) => v > Date.now()).map(([k, v]) => `${k}=${v}`),
+    ...Object.entries(me.poiCooldowns || {}).filter(([, v]) => v > Date.now()).map(([k, v]) => `p:${k}=${v}`),
+  ].sort().join(',');
+  const hasQueuedPrompt = (w.aiQueue || []).some((q) => q.crawlerId === playerId && q.status === 'pending') ? 1 : 0;
   return [
     w.id,
     activeTab,
     sheetPage,
     remoteVersion,
     toastMsg,
+    showSwitchDrawer ? 1 : 0,
     physicalTargetMobId || '',
     me.roomId,
     (me.discovered || []).length,
@@ -413,6 +558,7 @@ function computeRenderSignature(w) {
     me.favor,
     me.xp,
     me.kills,
+    me.pin ? 1 : 0,
     me.hudUnlocked ? 1 : 0,
     me.combatActions,
     me.combatRound,
@@ -424,6 +570,9 @@ function computeRenderSignature(w) {
     (me.pendingInvites || []).length,
     me.pendingRoll?.id || '',
     me.lastRollEvent?.id || '',
+    hasQueuedPrompt,
+    me.lastPromptAt || 0,
+    cdSig,
     feedTail ? `${feedTail.kind}:${String(feedTail.text || '').slice(0, 48)}` : '',
     mobs,
     notes,
@@ -466,6 +615,15 @@ function applySnapshot(snap) {
   const meLive = snap.world.crawlers?.[playerId];
   if (meLive?.lastRollEvent) {
     fightStage.observeRollEvent(meLive.lastRollEvent, { initial: wasFirst });
+  }
+  // True Auto-Roll: when Auto-Roll is ON, any newly requested POI or AI GM check auto-rolls & throws 3D dice immediately!
+  if (autoRollEnabled && meLive?.pendingRoll?.id && meLive.pendingRoll.id !== lastAutoRolledId && !wasFirst) {
+    lastAutoRolledId = meLive.pendingRoll.id;
+    setTimeout(() => {
+      if (world?.crawlers?.[playerId]?.pendingRoll?.id === lastAutoRolledId) {
+        send({ type: 'world/roll-resolve' });
+      }
+    }, 120);
   }
   playNewWorldAudio(snap.world);
   const nextSig = computeRenderSignature(world);
@@ -556,19 +714,153 @@ function renderCharacterPicker() {
     return worldBuilder.render(catalog.builder);
   }
   const hasDraft = worldBuilder.hasSavedDraft();
+  const now = Date.now();
+  const existing = Object.values(world?.crawlers || {});
+  const blueprints = Array.isArray(world?.blueprints) ? world.blueprints : [];
+
+  const resumeSection = existing.length
+    ? h('div', { class: 'wresume-box' },
+        h('div', { class: 'row wrap', style: { alignItems: 'center', justifyContent: 'space-between', gap: '6px', marginBottom: '8px' } },
+          h('h2', { class: 'world-section-title', style: { margin: 0 } }, `🔄 Resume an Existing Crawler (${existing.length})`),
+          h('span', { class: 'muted small' }, 'Play seamlessly across your phone & laptop')),
+        h('div', { class: 'wresume-grid' }, existing.map((c) => {
+          const online = isCrawlerOnline(c, now);
+          const askingPin = resumePinForId === c.id;
+          const pinInput = askingPin
+            ? h('input', {
+                type: 'text',
+                inputmode: 'numeric',
+                maxlength: '4',
+                autocomplete: 'off',
+                value: resumePinDraft,
+                placeholder: '4-digit PIN',
+                'aria-label': `4-digit PIN for ${c.name}`,
+                oninput: (e) => {
+                  resumePinDraft = e.target.value.replace(/\D/g, '').slice(0, 4);
+                  e.target.value = resumePinDraft;
+                  resumePinErr = '';
+                },
+                style: { width: '104px', minHeight: '34px', padding: '4px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)', textAlign: 'center', fontWeight: '700', letterSpacing: '0.12em' },
+              })
+            : null;
+          return h('div', { class: 'wresume-card' },
+            h('div', { class: 'row', style: { gap: '10px', alignItems: 'center' } },
+              portrait(assetBase, c.portrait, c.name, 'world-pregen-ava'),
+              h('div', { style: { flex: '1 1 auto', minWidth: 0 } },
+                h('div', { class: 'row', style: { gap: '6px', alignItems: 'center' } },
+                  h('span', { class: `wdot${online ? ' on' : ''}`, title: online ? 'Recently active' : 'Offline' }),
+                  h('b', null, c.name),
+                  c.pin ? h('span', { class: 'pill small', title: 'Protected by 4-digit PIN' }, '🔐 PIN') : null),
+                h('div', { class: 'muted small' }, `${c.race || 'Human'} · ${getRoom(c.roomId)?.title || 'Floor One'}`),
+                h('div', { class: 'muted small' }, `HP ${c.hp}/${c.maxHp} · Mana ${c.mana}/${c.maxMana} · ${c.kills || 0} kills`))),
+            askingPin
+              ? h('form', {
+                  class: 'row wrap',
+                  style: { gap: '6px', alignItems: 'center', marginTop: '8px' },
+                  onsubmit: (e) => {
+                    e.preventDefault();
+                    if (resumePinDraft === c.pin) {
+                      switchActivePlayerId(c.id);
+                    } else {
+                      resumePinErr = 'Incorrect 4-digit PIN — try again.';
+                      render();
+                    }
+                  },
+                },
+                  pinInput,
+                  h('button', { type: 'submit', class: 'primary small' }, 'Unlock & Resume'),
+                  btn('Cancel', () => { resumePinForId = null; resumePinDraft = ''; resumePinErr = ''; render(); }, { class: 'ghost small' }),
+                  resumePinErr ? h('div', { class: 'small', style: { color: 'var(--accent)', width: '100%' } }, resumePinErr) : null)
+              : h('div', { class: 'row', style: { marginTop: '8px', justifyContent: 'flex-end' } },
+                  btn(c.pin ? '🔐 Enter PIN to Resume →' : '▶ Resume Crawler →', () => {
+                    if (c.pin) {
+                      resumePinForId = c.id;
+                      resumePinDraft = '';
+                      resumePinErr = '';
+                      render();
+                    } else {
+                      switchActivePlayerId(c.id);
+                    }
+                  }, { class: 'primary small' })));
+        })))
+    : null;
+
+  const blueprintSection = blueprints.length
+    ? h('div', { style: { marginTop: '18px' } },
+        h('div', { class: 'row wrap', style: { alignItems: 'center', justifyContent: 'space-between', gap: '6px', marginBottom: '8px' } },
+          h('h2', { class: 'world-section-title', style: { margin: 0 } }, `🧬 Custom Crawler Blueprints (${blueprints.length})`),
+          h('span', { class: 'muted small' }, 'Play a family-built crawler as-is, or clone & tweak it in the wizard')),
+        h('div', { class: 'wbp-grid' }, blueprints.map((bp) => {
+          const playingNow = blueprintPlayId === bp.id;
+          const nameIn = playingNow
+            ? h('input', {
+                type: 'text',
+                maxlength: '40',
+                value: blueprintNameDraft,
+                placeholder: bp.name,
+                'aria-label': `Crawler name for ${bp.name} blueprint`,
+                oninput: (e) => { blueprintNameDraft = e.target.value; },
+                style: { flex: '1 1 130px', minHeight: '34px', padding: '5px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)' },
+              })
+            : null;
+          return h('div', { class: 'wbp-card' },
+            h('div', { class: 'row', style: { gap: '10px', alignItems: 'center' } },
+              h('span', { class: 'wbp-ava', style: { background: bp.avatarColor || '#7c3aed' }, 'aria-hidden': 'true' },
+                String(bp.name || '?').slice(0, 2).toUpperCase()),
+              h('div', { style: { flex: '1 1 auto', minWidth: 0 } },
+                h('b', null, bp.name),
+                h('div', { class: 'muted small' }, `${bp.race || 'Human'}${bp.class && !/not yet/i.test(bp.class) ? ` · ${bp.class}` : ''}`),
+                h('div', { class: 'muted small' }, `⚔️ ${bp.weaponName || 'Custom'} · HP ${bp.maxHp || 20} · Mana ${bp.maxMana ?? 3}`))),
+            (bp.topSkills || []).length
+              ? h('div', { class: 'row wrap', style: { gap: '4px', marginTop: '6px' } },
+                  bp.topSkills.map((sk) => h('span', { class: 'pill small' }, sk)))
+              : null,
+            bp.blurb ? h('div', { class: 'muted small', style: { marginTop: '4px' } }, bp.blurb) : null,
+            playingNow
+              ? h('form', {
+                  class: 'row wrap',
+                  style: { gap: '6px', marginTop: '8px', alignItems: 'center' },
+                  onsubmit: (e) => {
+                    e.preventDefault();
+                    const chosenName = blueprintNameDraft.trim() || bp.name;
+                    blueprintPlayId = null;
+                    blueprintNameDraft = '';
+                    send({ type: 'world/register', blueprintId: bp.id, name: chosenName });
+                  },
+                },
+                  nameIn,
+                  h('button', { type: 'submit', class: 'primary small' }, 'Enter Floor One →'),
+                  btn('Cancel', () => { blueprintPlayId = null; render(); }, { class: 'ghost small' }))
+              : h('div', { class: 'row wrap', style: { gap: '6px', marginTop: 'auto', paddingTop: '8px' } },
+                  btn('▶ Play As-Is', () => {
+                    blueprintPlayId = bp.id;
+                    blueprintNameDraft = bp.name;
+                    render();
+                  }, { class: 'primary small' }),
+                  btn('✏️ Clone & Tweak', () => {
+                    worldBuilder.loadDraft(bp.draft, { fromName: bp.name });
+                    creatingCustom = true;
+                    render();
+                  }, { class: 'ghost small' })));
+        })))
+    : null;
 
   return h('section', { class: 'card' },
-    h('h1', { style: { marginTop: 0 } }, '🗝️ Enter Floor One — Create or Pick Your Crawler'),
-    h('p', { class: 'muted' }, 'Your crawler, backstory, gear, kills, and mapped rooms persist on the server across the entire 6-day Floor Collapse. Build a custom Level 1 crawler with the full Crawlers & Customization book wizard, or jump right in with a ready-made crawler!'),
+    h('h1', { style: { marginTop: 0 } }, '🗝️ Enter Floor One — Create, Resume, or Pick Your Crawler'),
+    h('p', { class: 'muted' }, 'Your crawler, backstory, gear, kills, cooldowns, and mapped rooms persist on the server across the entire 6-day Floor Collapse—and you can juggle seamlessly between your phone and laptop anytime.'),
+
+    resumeSection,
 
     h('div', { class: 'wb-entry-banner' },
       h('div', { style: { flex: '1 1 280px' } },
         h('h2', { style: { margin: '0 0 4px', fontSize: '1.12rem' } }, '🛠️ Build Your Own Level 1 Crawler (Full 7-Step Book Wizard)'),
-        h('p', { class: 'muted small', style: { margin: 0 } }, 'Choose Human or Enhanced Earth Animal, optional early Floor 1–2 Class, 4 Life Background tables with (STAT) skills & Rank 5 previews, Table 9 Stats (Array or Roll 1d6), Weapons / Hand-to-Hand Styles / Starting Spells, Personal Hooks, and Starting Kit. Auto-saves as you go!')),
+        h('p', { class: 'muted small', style: { margin: 0 } }, 'Choose Human or Enhanced Earth Animal, optional early Floor 1–2 Class, 4 Life Background tables with (STAT) skills & Rank 5 previews, Table 9 Stats (Array or Roll 1d6), Weapons / Hand-to-Hand Styles / Starting Spells, Personal Hooks, and Starting Kit. Finished custom builds also save as reusable Blueprints!')),
       btn(hasDraft ? '✏️ Continue Saved Character Draft →' : '🛠️ Start 7-Step Character Creation →', () => {
         creatingCustom = true;
         render();
       }, { class: 'primary', style: { minHeight: '44px', padding: '10px 18px', fontSize: '0.98rem' } })),
+
+    blueprintSection,
 
     h('h2', { class: 'world-section-title', style: { marginTop: '18px' } }, '🎭 Or Jump In with a Ready-Made Floor One Crawler'),
     h('div', { class: 'world-pregen-grid' }, catalog.pregens.slice(0, 8).map((p) => h('button', {
@@ -583,6 +875,74 @@ function renderCharacterPicker() {
           h('div', { class: 'muted small' }, p.race || 'Human'))),
       h('div', { class: 'muted small' }, p.blurb || 'Level 1 Floor One Crawler'),
       h('div', { class: 'small', style: { marginTop: 'auto', fontWeight: '700', color: 'var(--accent)' } }, 'Enter Floor One →')))));
+}
+
+function renderSwitchDevicePanel(me) {
+  if (!showSwitchDrawer || !me) return null;
+  const sec = activeSecret || savedWorldSecret();
+  const baseUrl = `${location.origin}${location.pathname}?pid=${encodeURIComponent(playerId)}`;
+  const resumeUrl = worldIsCloud() && sec ? `${baseUrl}#w=${encodeURIComponent(sec)}` : baseUrl;
+  const qr = qrSvg(resumeUrl, `Scan to resume ${me.name} on another device`);
+  const pinInput = h('input', {
+    type: 'text',
+    inputmode: 'numeric',
+    maxlength: '4',
+    autocomplete: 'off',
+    value: switchPinDraft,
+    placeholder: me.pin ? '•••• (PIN set)' : '4-digit PIN',
+    'aria-label': 'Set 4-digit cross-device resume PIN',
+    oninput: (e) => {
+      switchPinDraft = e.target.value.replace(/\D/g, '').slice(0, 4);
+      e.target.value = switchPinDraft;
+    },
+    style: { width: '148px', minHeight: '36px', padding: '6px 9px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)', textAlign: 'center', fontWeight: '700', letterSpacing: '0.12em' },
+  });
+
+  return h('section', { class: 'card wswitch-panel', role: 'region', 'aria-label': 'Switch Device & Cross-Device Resume' },
+    h('div', { class: 'row wrap', style: { alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px' } },
+      h('h2', { style: { margin: 0, fontSize: '1.05rem' } }, `📱 Play ${me.name} on Your Phone or Laptop`),
+      btn('✕ Close', () => { showSwitchDrawer = false; render(); }, { class: 'ghost small' })),
+    h('div', { class: 'wswitch-grid' },
+      h('div', { class: 'wswitch-qr-wrap' },
+        qr,
+        h('div', { class: 'muted small', style: { textAlign: 'center', marginTop: '6px' } }, 'Scan with phone camera to pick up right where you left off!')),
+      h('div', { class: 'wswitch-info' },
+        h('p', { class: 'small', style: { marginTop: 0 } },
+          'Your progress lives on the 24/7 Host server. Scan the QR code, copy your personal resume link, or open Crawl World on any device and tap ',
+          h('b', null, `Resume ${me.name}`),
+          '.'),
+        h('div', { class: 'row wrap', style: { gap: '8px', marginBottom: '12px' } },
+          btn('📋 Copy Personal Resume Link', async () => {
+            try {
+              await navigator.clipboard.writeText(resumeUrl);
+              flashToast('📋 Personal resume link copied — open it on your phone or laptop!');
+            } catch {
+              flashToast('Copy failed — scan the QR code or use Resume on the join screen.');
+            }
+          }, { class: 'primary small' }),
+          btn('🚪 Switch / Create Another Crawler', () => {
+            switchActivePlayerId('', { resetToNew: true });
+          }, { class: 'ghost small' })),
+        h('form', {
+          class: 'row wrap',
+          style: { gap: '6px', alignItems: 'center', paddingTop: '10px', borderTop: '1px dashed var(--border)' },
+          onsubmit: (e) => {
+            e.preventDefault();
+            if (switchPinDraft && switchPinDraft.length !== 4) {
+              flashToast('PIN must be exactly 4 digits.');
+              return;
+            }
+            const nextPin = switchPinDraft;
+            switchPinDraft = '';
+            send({ type: 'world/set-pin', pin: nextPin });
+          },
+        },
+          h('span', { class: 'small', style: { fontWeight: '700' } }, me.pin ? '🔐 PIN active:' : '🔓 Optional 4-digit PIN:'),
+          pinInput,
+          h('button', { type: 'submit', class: 'ghost small' }, me.pin ? 'Update PIN' : 'Save PIN'),
+          me.pin
+            ? btn('Clear PIN', () => { switchPinDraft = ''; send({ type: 'world/set-pin', pin: '' }); }, { class: 'ghost small' })
+            : null))));
 }
 
 function renderDungeonTab(me, sheet) {
@@ -752,9 +1112,41 @@ function renderDungeonTab(me, sheet) {
     onFlee: () => { physicalTargetMobId = null; send({ type: 'world/flee' }); },
   });
 
+  const activeCds = activeCooldownList(me, now, { roomPois: room?.pois || [] });
+  const cooldownStrip = activeCds.length
+    ? h('div', { class: 'wcd-strip', role: 'status', 'aria-label': 'Active skill and check cooldowns' },
+        h('span', { class: 'wcd-head' }, '⏱️ Cooldowns:'),
+        activeCds.map((cd) => h('span', {
+          class: `wcd-pill kind-${cd.kind}`,
+          title: `${cd.label} — ready in ${cd.text}`,
+        },
+          h('span', { class: 'wcd-name' }, cd.label),
+          h('span', {
+            class: 'wcd-timer',
+            'data-cd-until': String(cd.readyAt),
+            'data-cd-prefix': '⏳ ',
+          }, `⏳ ${cd.text}`))))
+    : null;
+
+  const engagedInCombat = rtMobs.length > 0 && (me.firstStrikeUsed || (Number.isFinite(me.combatActions) && me.combatActions < 2) || (me.combatRound || 1) > 1);
+  const hasQueuedPrompt = (world.aiQueue || []).some((q) => q.crawlerId === playerId && q.status === 'pending');
+  const promptCdRem = Math.max(0, (Number(me.lastPromptAt) || 0) + AI_PROMPT_COOLDOWN_MS - now);
+  const promptCdUntil = promptCdRem > 0 ? (Number(me.lastPromptAt) + AI_PROMPT_COOLDOWN_MS) : 0;
+  const promptLocked = optimistic.isPending('world/prompt') || hasQueuedPrompt || !!me.pendingRoll || promptCdRem > 0;
+  const promptBtnLabel = optimistic.isPending('world/prompt')
+    ? 'Sending…'
+    : hasQueuedPrompt
+      ? '🤖 Judging…'
+      : me.pendingRoll
+        ? '🎲 Roll First'
+        : promptCdRem > 0
+          ? `⏳ ${formatCooldown(promptCdRem)}`
+          : 'Send';
+
   const stageCard = h('section', { class: 'card' },
     roomHero,
     h('p', { class: 'small', style: { marginTop: '10px' } }, room?.description || ''),
+    cooldownStrip,
     safeRoomCard,
     fightStageEl || fightStage.renderOutOfCombatRoll(),
 
@@ -773,8 +1165,16 @@ function renderDungeonTab(me, sheet) {
       exits.map((ex) => {
         const known = fog.discovered.has(ex.id);
         const dir = directionLabel(room, ex);
-        const lbl = known ? `Walk → ${ex.title}` : `Walk → ❓ Unexplored${dir ? ` (${dir})` : ''}`;
-        return btn(lbl, () => { physicalTargetMobId = null; send({ type: 'world/move', roomId: ex.id }); }, { class: 'ghost small' });
+        const targetText = known ? ex.title : `❓ Unexplored${dir ? ` (${dir})` : ''}`;
+        const lbl = engagedInCombat
+          ? `🏃 Disengage → ${targetText}`
+          : `Walk → ${targetText}`;
+        return btn(lbl, () => { physicalTargetMobId = null; send({ type: 'world/move', roomId: ex.id }); }, {
+          class: 'ghost small',
+          title: engagedInCombat
+            ? (me.combatGuard ? 'Guarded — safe disengage!' : 'In active combat — walking out triggers a parting strike unless you Guard first!')
+            : `Walk to ${targetText}`,
+        });
       })),
 
     (room?.pois || []).length
@@ -782,13 +1182,34 @@ function renderDungeonTab(me, sheet) {
           room.pois.map((poi) => {
             const done = (me.searchedPois || []).includes(poi.id);
             const searchingThis = optimistic.isPending('world/search', poi.id);
+            const poiRem = remainingCooldownMs(me.poiCooldowns, poi.id, now);
+            const poiReadyAt = poiRem > 0 ? Number(me.poiCooldowns[poi.id]) : 0;
             return h('div', { class: 'world-poi-row' },
               h('span', { class: 'small' }, `${poi.icon} `, h('b', null, poi.label)),
-              btn(
-                done ? '✓ Checked' : (searchingThis ? '🔍 Inspecting…' : (poi.check ? '🔍 Inspect / Roll' : '🔍 Inspect')),
-                () => send({ type: 'world/search', poiId: poi.id }),
-                { class: 'ghost small', disabled: done || searchingThis },
-              ));
+              h('div', { class: 'row wrap', style: { gap: '6px', alignItems: 'center' } },
+                poiRem > 0 && !done
+                  ? [
+                      h('button', {
+                        type: 'button',
+                        class: 'ghost small',
+                        disabled: true,
+                        'data-cd-until': String(poiReadyAt),
+                        'data-cd-prefix': '⏳ Retry in ',
+                        title: `Failed check cooldown — ready again in ${formatCooldown(poiRem)}`,
+                      }, `⏳ Retry in ${formatCooldown(poiRem)}`),
+                      (me.favor || 0) >= 1
+                        ? btn('⭐ Retry Now (1 Favor)', () => send({ type: 'world/search', poiId: poi.id, spendFavor: true }), {
+                            class: 'primary small',
+                            disabled: searchingThis,
+                            title: 'Spend 1 AI Favor to bypass the 30-min re-search cooldown',
+                          })
+                        : null,
+                    ]
+                  : btn(
+                      done ? '✓ Checked' : (searchingThis ? '🔍 Inspecting…' : (poi.check ? '🔍 Inspect / Roll' : '🔍 Inspect')),
+                      () => send({ type: 'world/search', poiId: poi.id }),
+                      { class: 'ghost small', disabled: done || searchingThis },
+                    )));
           }))
       : null,
 
@@ -806,6 +1227,7 @@ function renderDungeonTab(me, sheet) {
       class: 'world-prompt-bar',
       onsubmit: (e) => {
         e.preventDefault();
+        if (promptLocked) return;
         const text = promptInput.value.trim();
         if (!text) return;
         promptDraft = '';
@@ -815,7 +1237,12 @@ function renderDungeonTab(me, sheet) {
     },
       promptInput,
       micBtn,
-      h('button', { type: 'submit', class: 'primary', disabled: optimistic.isPending('world/prompt') }, optimistic.isPending('world/prompt') ? 'Sending…' : 'Send')),
+      h('button', {
+        type: 'submit',
+        class: 'primary',
+        disabled: promptLocked,
+        ...(promptCdUntil ? { 'data-cd-until': String(promptCdUntil), 'data-cd-prefix': '⏳ ' } : {}),
+      }, promptBtnLabel)),
 
     h('h3', { class: 'world-section-title', style: { marginTop: '14px', fontSize: '0.95rem' } }, '📜 Your Dungeon Feed'),
     h('div', { class: 'world-feed' },
@@ -833,7 +1260,14 @@ function renderDungeonTab(me, sheet) {
           : null)
     : null;
 
+  const voiceReplayBanner = ttsAutoplayBlocked && lastTtsWavBytes && readVoiceEnabled
+    ? h('div', { class: 'world-invite-banner', role: 'status' },
+        h('span', null, '🎙️ New Dungeon AI voice narration ready (browser paused autoplay before your first tap).'),
+        btn('🔊 Play Voice Now', () => { ttsAutoplayBlocked = false; playWavBytes(lastTtsWavBytes); render(); }, { class: 'primary small' }))
+    : null;
+
   return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+    voiceReplayBanner,
     hudBanner,
     ...inviteBanners,
     rollBanner,
@@ -857,6 +1291,9 @@ function renderSheetTab(me, sheet) {
     page: sheetPage,
     incoming: [],
     rerollable: null,
+    cooldowns: me.skillCooldowns || {},
+    usedSkills: me.usedSkills || [],
+    now: Date.now(),
     callbacks: {
       onPage: (p) => { sheetPage = p; render(); },
       onRerender: () => render(),
@@ -868,8 +1305,8 @@ function renderSheetTab(me, sheet) {
       onEquip: (itemId, equipped) => send({ type: 'world/equip', itemId, equipped }),
       onUseItem: (itemId) => send({ type: 'world/use-item', itemId }),
       onOpenLoot: (boxId) => send({ type: 'world/open-loot', boxId }),
-      onStatRoll: (statKey) => send({ type: 'world/prompt', text: `I attempt a ${statKey.toUpperCase()} check here.` }),
-      onSkillRoll: (sk) => send({ type: 'world/prompt', text: `I use my ${sk.name} skill here.` }),
+      onStatRoll: (statKey) => send({ type: 'world/use-skill', statKey }),
+      onSkillRoll: (sk) => send({ type: 'world/use-skill', skillName: sk.name }),
     },
   });
 }
@@ -951,12 +1388,14 @@ function render() {
 
   if (worldIsCloud() && !world && !client) {
     mePill.hidden = true;
+    if (switchBtn) switchBtn.hidden = true;
     fill(appEl, updateBanner, toastEl, renderCloudJoinGate());
     return;
   }
 
   if (!world) {
     mePill.hidden = true;
+    if (switchBtn) switchBtn.hidden = true;
     fill(appEl, updateBanner, toastEl, h('section', { class: 'card' },
       h('h2', null, connState === 'closed' ? 'World is Currently Closed' : 'Connecting to Floor One Persistent World…'),
       h('p', { class: 'muted' }, connState === 'closed'
@@ -971,16 +1410,22 @@ function render() {
   const me = world.crawlers?.[playerId];
   if (!me) {
     mePill.hidden = true;
+    if (switchBtn) switchBtn.hidden = true;
     fill(appEl, updateBanner, toastEl, renderCharacterPicker());
     return;
   }
 
   const sheet = sheetCrawlerFromWorld(world, playerId, catalog);
   mePill.hidden = false;
+  if (switchBtn) {
+    switchBtn.hidden = false;
+    switchBtn.className = showSwitchDrawer ? 'primary small' : 'ghost small';
+  }
   mePill.textContent = me.hudUnlocked
     ? `${me.name} · HP ${me.hp}/${me.maxHp} · Mana ${me.mana}/${me.maxMana} · 🪙 ${sheet.gold}g`
     : `${me.name} · 🔒 HUD Offline (Find Tutorial Guild)`;
 
+  const switchPanel = renderSwitchDevicePanel(me);
   const inviteCount = (me.pendingInvites || []).length;
   const tabs = h('nav', { class: 'world-tabs', 'aria-label': 'Persistent World views' },
     btn('🗺️ Dungeon & Map', () => { activeTab = 'dungeon'; render(); }, { class: `world-tab${activeTab === 'dungeon' ? ' on' : ''}` }),
@@ -992,7 +1437,7 @@ function render() {
   else if (activeTab === 'party') body = renderPartyTab(me);
   else body = renderDungeonTab(me, sheet);
 
-  fill(appEl, updateBanner, toastEl, tabs, body);
+  fill(appEl, updateBanner, toastEl, switchPanel, tabs, body);
 }
 
 bugBtn?.addEventListener('click', () => {
@@ -1016,6 +1461,7 @@ window.addEventListener('unhandledrejection', (e) => {
 });
 
 async function connectWithSecret(secret) {
+  activeSecret = secret || savedWorldSecret() || '';
   client?.close?.();
   connState = 'connecting';
   render();

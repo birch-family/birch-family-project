@@ -25,12 +25,21 @@ const MOB_ICON = (name = '') => {
 };
 
 /**
- * Create a persistent Fight Stage + 3D Dice Tray controller that survives `render()` redraws
- * (so the WebGL 3D dice canvas is created once and never rebuilt on every click!).
+ * Create a persistent Fight Stage + Full-Viewport 3D Tabletop Dice Overlay controller.
+ * The 3D WebGL canvas mounts once over the full viewport (`position: fixed; inset: 0; pointer-events: none`)
+ * so dice roll dramatically right across the game board like physical dice on a table — never clipped
+ * inside a tiny embedded box, and with 0 idle GPU draw calls when settled!
  */
 export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
-  // Persistent DOM shell for the 3D dice tray canvas so WebGL context stays cached
-  const trayHost = h('div', { class: 'wfight-dice-canvas', 'aria-hidden': 'true' });
+  // Full-viewport fixed transparent overlay mounted directly on document.body (always exact viewport size!)
+  const overlayEl = h('div', { class: 'wdice-overlay', 'aria-hidden': 'true' });
+  const canvasHost = h('div', { class: 'wdice-canvas-host' });
+  const toastHost = h('div', { class: 'wdice-toast-host' });
+  overlayEl.append(canvasHost, toastHost);
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.append(overlayEl);
+  }
+
   let tray = null;
   let trayReady = false;
   let lastPlayedId = null;
@@ -48,113 +57,38 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
     if (sfxEnabled()) playSfx(kind);
   }
 
+  function updateOverlayToast(headline = '', subline = '', cls = '') {
+    toastHost.replaceChildren();
+    if (!headline) return;
+    toastHost.append(h('div', { class: `wdice-toast ${cls}`.trim() },
+      h('div', { class: 'wdice-toast-title' }, headline),
+      subline ? h('div', { class: 'wdice-toast-sub' }, subline) : null));
+  }
+
+  function hideOverlay() {
+    overlayEl.classList.remove('active');
+    tray?.clear?.();
+    updateOverlayToast();
+  }
+
   async function ensureTray() {
     if (trayReady) return tray;
     const mod = await loadDice3d();
     trayReady = true;
     if (mod?.createDiceTray) {
-      tray = mod.createDiceTray(trayHost);
+      // Full-screen tabletop camera framing (near: 1.05, lift: 0.25) so dice bounce & settle dead-center in full view!
+      tray = mod.createDiceTray(canvasHost, { speed: 1.25, near: 1.05, lift: 0.25, maxDpr: 2 });
     }
     return tray;
   }
 
-  /** Trigger the 3D tumbling dice + paced beat-by-beat reveal when a new server `lastRollEvent` arrives. */
-  function observeRollEvent(ev, { initial = false } = {}) {
-    if (!ev?.id) return;
-    if (lastPlayedId === null && initial) {
-      lastPlayedId = ev.id;
-      return;
-    }
-    if (ev.id === lastPlayedId) return;
-    lastPlayedId = ev.id;
-    clearTimers();
-
-    activeEvent = ev;
-    lingerUntil = Date.now() + (ev.killed ? 5200 : 4200);
-
-    const diceToRoll = [];
-    if (ev.hitDie?.sides && ev.hitDie?.value) {
-      diceToRoll.push({
-        sides: ev.hitDie.sides,
-        value: ev.hitDie.value,
-        color: '#d6262b',
-        glow: ev.crit ? 'max' : (ev.fumble ? 'min' : null),
-      });
-    }
-    if (ev.hit && Array.isArray(ev.dmgDice)) {
-      for (const d of ev.dmgDice) {
-        if (d?.sides && d?.value) {
-          diceToRoll.push({ sides: d.sides, value: d.value, color: '#ff8a1f' });
-        }
-      }
-    }
-
-    if (diceToRoll.length) {
-      phase = 'rolling';
-      beep('dice');
-      ensureTray().then((t) => {
-        if (t && activeEvent?.id === ev.id) {
-          t.roll(diceToRoll);
-        }
-      }).catch(() => {});
-
-      // Beat 2: Dice land -> slam in Verdict Banner + impact SFX!
-      timers.push(setTimeout(() => {
-        if (activeEvent?.id !== ev.id) return;
-        phase = 'verdict';
-        beep('land');
-        if (ev.kind === 'attack') {
-          if (ev.killed) beep(/baboon/i.test(ev.mobName || '') ? 'baboon-kill' : 'monster-kill');
-          else if (ev.crit) beep('nat20');
-          else if (ev.fumble) beep('nat1');
-          else if (ev.hit) beep('hit');
-          else beep('miss');
-        } else if (ev.kind === 'check') {
-          beep(ev.crit ? 'nat20' : (ev.fumble ? 'nat1' : (ev.hit ? 'loot' : 'miss')));
-        }
-        onRerender();
-      }, 950));
-
-      // Beat 3: If enemy retaliated at end of round, reveal counter-strike after a dramatic pause!
-      if (Array.isArray(ev.retaliation) && ev.retaliation.length) {
-        timers.push(setTimeout(() => {
-          if (activeEvent?.id !== ev.id) return;
-          phase = 'retaliation';
-          const gotHit = ev.retaliation.some((r) => r.hit);
-          beep(gotHit ? 'hit' : 'step');
-          onRerender();
-        }, 1850));
-      }
-    } else if (Array.isArray(ev.retaliation) && ev.retaliation.length) {
-      phase = 'retaliation';
-      const gotHit = ev.retaliation.some((r) => r.hit);
-      beep(gotHit ? 'hit' : 'step');
-    } else {
-      phase = 'verdict';
-    }
-
-    // Gentle cleanup after linger window
-    timers.push(setTimeout(() => {
-      if (activeEvent?.id !== ev.id) return;
-      if (Date.now() >= lingerUntil - 100) {
-        tray?.clear?.();
-        onRerender();
-      }
-    }, 5500));
-  }
-
-  function renderVerdictBanner() {
-    if (!activeEvent || Date.now() > lingerUntil + 2000) return null;
-    const ev = activeEvent;
-    const showDiceTray = phase === 'rolling' || phase === 'verdict' || (phase === 'retaliation' && ev.hitDie);
-
+  function describeEvent(ev, currentPhase) {
     let headline = '';
     let subline = '';
     let cls = 'wfight-verdict';
-
-    if (phase === 'rolling') {
+    if (currentPhase === 'rolling') {
       headline = ev.kind === 'check' ? `🎲 Rolling ${ev.label}…` : `🎲 Rolling ${ev.weaponName}…`;
-      subline = ev.openingShot ? '🏹 Opening Shot (+2 accuracy)!' : 'Watch the 3D dice land…';
+      subline = ev.openingShot ? '🏹 Opening Shot (+2 accuracy)!' : 'Dice rolling across the board…';
       cls += ' rolling';
     } else if (ev.kind === 'attack') {
       const dieText = ev.hitDie ? `d${ev.hitDie.sides}(${ev.hitDie.value})${ev.hitMod >= 0 ? `+${ev.hitMod}` : ev.hitMod} = ${ev.hitTotal}` : String(ev.hitTotal);
@@ -189,6 +123,110 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
       subline = 'Disengaged from combat.';
       cls += ' miss';
     }
+    return { headline, subline, cls };
+  }
+
+  /** Trigger the full-screen 3D tumbling dice + paced beat-by-beat reveal when a new server `lastRollEvent` arrives. */
+  function observeRollEvent(ev, { initial = false } = {}) {
+    if (!ev?.id) return;
+    if (lastPlayedId === null && initial) {
+      lastPlayedId = ev.id;
+      return;
+    }
+    if (ev.id === lastPlayedId) return;
+    lastPlayedId = ev.id;
+    clearTimers();
+
+    activeEvent = ev;
+    lingerUntil = Date.now() + (ev.killed ? 4600 : 3800);
+
+    const diceToRoll = [];
+    if (ev.hitDie?.sides && ev.hitDie?.value) {
+      diceToRoll.push({
+        sides: ev.hitDie.sides,
+        value: ev.hitDie.value,
+        color: '#d6262b',
+        glow: ev.crit ? 'max' : (ev.fumble ? 'min' : null),
+      });
+    }
+    if (ev.hit && Array.isArray(ev.dmgDice)) {
+      for (const d of ev.dmgDice) {
+        if (d?.sides && d?.value) {
+          diceToRoll.push({ sides: d.sides, value: d.value, color: '#ff8a1f' });
+        }
+      }
+    }
+
+    if (diceToRoll.length) {
+      phase = 'rolling';
+      beep('dice');
+      overlayEl.classList.add('active');
+      const r0 = describeEvent(ev, 'rolling');
+      updateOverlayToast(r0.headline, r0.subline, r0.cls);
+
+      const finishLanding = () => {
+        if (activeEvent?.id !== ev.id || phase !== 'rolling') return;
+        phase = 'verdict';
+        beep('land');
+        if (ev.kind === 'attack') {
+          if (ev.killed) beep(/baboon/i.test(ev.mobName || '') ? 'baboon-kill' : 'monster-kill');
+          else if (ev.crit) beep('nat20');
+          else if (ev.fumble) beep('nat1');
+          else if (ev.hit) beep('hit');
+          else beep('miss');
+        } else if (ev.kind === 'check') {
+          beep(ev.crit ? 'nat20' : (ev.fumble ? 'nat1' : (ev.hit ? 'loot' : 'miss')));
+        }
+        const rv = describeEvent(ev, 'verdict');
+        updateOverlayToast(rv.headline, rv.subline, rv.cls);
+        onRerender();
+
+        // Beat 3: If enemy retaliated at end of round, reveal counter-strike after a dramatic pause!
+        if (Array.isArray(ev.retaliation) && ev.retaliation.length) {
+          timers.push(setTimeout(() => {
+            if (activeEvent?.id !== ev.id) return;
+            phase = 'retaliation';
+            const gotHit = ev.retaliation.some((r) => r.hit);
+            beep(gotHit ? 'hit' : 'step');
+            onRerender();
+          }, 950));
+        }
+
+        // Linger 2.6s AFTER the dice have actually landed so players always see the settled numbers clearly!
+        const holdMs = ev.killed ? 3200 : 2600;
+        lingerUntil = Date.now() + holdMs + 1500;
+        timers.push(setTimeout(() => {
+          if (activeEvent?.id !== ev.id) return;
+          hideOverlay();
+          onRerender();
+        }, holdMs));
+      };
+
+      ensureTray().then((t) => {
+        if (activeEvent?.id !== ev.id) return;
+        if (t) {
+          t.roll(diceToRoll).then(finishLanding).catch(finishLanding);
+        } else {
+          timers.push(setTimeout(finishLanding, 900));
+        }
+      }).catch(() => {
+        timers.push(setTimeout(finishLanding, 900));
+      });
+    } else if (Array.isArray(ev.retaliation) && ev.retaliation.length) {
+      hideOverlay();
+      phase = 'retaliation';
+      const gotHit = ev.retaliation.some((r) => r.hit);
+      beep(gotHit ? 'hit' : 'step');
+    } else {
+      hideOverlay();
+      phase = 'verdict';
+    }
+  }
+
+  function renderVerdictBanner() {
+    if (!activeEvent || Date.now() > lingerUntil + 2000) return null;
+    const ev = activeEvent;
+    const { headline, subline, cls } = describeEvent(ev, phase);
 
     const retBeat = phase === 'retaliation' && Array.isArray(ev.retaliation) && ev.retaliation.length
       ? h('div', { class: 'wfight-retaliation' },
@@ -200,7 +238,6 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
       : null;
 
     return h('div', { class: 'wfight-stage-fx' },
-      showDiceTray ? h('div', { class: 'wfight-dice-wrap' }, trayHost) : null,
       headline ? h('div', { class: cls, role: 'status' },
         h('div', { class: 'wfight-verdict-title' }, headline),
         subline ? h('div', { class: 'wfight-verdict-sub' }, subline) : null) : null,

@@ -26,6 +26,8 @@ import {
   loadWorldPack,
   loadSavedHostWorld,
   saveHostWorld,
+  loadSavedBlueprints,
+  saveBlueprints,
   startWorldHostTransport,
   fetchLatestRepoVersion,
 } from './net.js';
@@ -51,7 +53,18 @@ const bugBtn = document.getElementById('hostBugBtn');
 
 let catalog = buildWorldCatalog();
 let assetBase = 'demo/';
-let world = migrateWorld(loadSavedHostWorld() || createWorld());
+let world = (() => {
+  const w = migrateWorld(loadSavedHostWorld() || createWorld());
+  const savedBps = loadSavedBlueprints();
+  if (savedBps.length) {
+    const ids = new Set((w.blueprints || []).map((b) => b.id));
+    for (const bp of savedBps) {
+      if (bp?.id && bp?.draft && !ids.has(bp.id)) w.blueprints.push(bp);
+    }
+    w.blueprints = w.blueprints.slice(0, 24);
+  }
+  return w;
+})();
 let transport = null;
 let nightLog = null;
 let netStatus = { state: 'starting', closed: false, mode: worldIsCloud() ? 'cloud' : 'demo', code: '…', inviteUrl: '', expires: 0, nextRenewAt: 0 };
@@ -60,6 +73,8 @@ let selectedRoomId = 'hallway';
 let aiBusy = false;
 let aiTestBusy = false;
 let aiTestMsg = '';
+let ttsTestBusy = false;
+let lastTtsStatus = '';
 let aiRetryCount = 0;
 let aiRetryTimer = null;
 let lastAiError = '';
@@ -164,6 +179,7 @@ function broadcastCatalog() {
 
 function broadcastSnapshot() {
   saveHostWorld(world);
+  if (Array.isArray(world.blueprints)) saveBlueprints(world.blueprints);
   if (!transport || netStatus.closed) return;
   transport.publish({
     world,
@@ -209,11 +225,13 @@ async function streamGeminiVoice({ apiKey, queueId, crawlerId, title = '', text 
   try {
     const tts = await callGeminiLiveTts({ apiKey, text, voice, style });
     if (!tts.ok || !tts.bytes) {
+      lastTtsStatus = `⚠️ Voice error: ${tts.error || 'TTS failed'}`;
       hostLog('ai-tts-error', { error: tts.error || 'TTS failed', ms: Date.now() - t0, crawlerId }, 'warn');
-      return;
+      render();
+      return { ok: false, error: tts.error || 'TTS failed' };
     }
     const packed = packWavForRelayChunks(tts.bytes, { targetRate: 16000, maxChunkBytes: 120000, maxChunks: 12 });
-    if (!packed || !packed.chunks.length) return;
+    if (!packed || !packed.chunks.length) return { ok: false, error: 'Could not pack WAV audio' };
     await transport.publishTts({
       id: `${queueId}-${Date.now()}`,
       crawlerId,
@@ -224,9 +242,16 @@ async function streamGeminiVoice({ apiKey, queueId, crawlerId, title = '', text 
       chunks: packed.chunks,
       at: Date.now(),
     });
+    lastTtsStatus = `✓ Streamed ${packed.durationSec}s ${voice} voice (${packed.chunks.length} chunk${packed.chunks.length === 1 ? '' : 's'}, ${packed.sampleRate} Hz 16-bit)`;
     hostLog('ai-tts', { model: tts.model, ms: Date.now() - t0, bytes: packed.totalBytes, chunks: packed.chunks.length, dur: packed.durationSec, rate: packed.sampleRate, crawlerId });
+    render();
+    return { ok: true, durationSec: packed.durationSec };
   } catch (e) {
-    hostLog('ai-tts-error', { error: e?.message || String(e), ms: Date.now() - t0, crawlerId }, 'warn');
+    const err = e?.message || String(e);
+    lastTtsStatus = `⚠️ Voice error: ${err}`;
+    hostLog('ai-tts-error', { error: err, ms: Date.now() - t0, crawlerId }, 'warn');
+    render();
+    return { ok: false, error: err };
   }
 }
 
@@ -476,14 +501,14 @@ function render() {
           }, { class: 'ghost small' })
         : null,
       btn('🔁 Reset 6-Day World', () => {
-        if (confirm('Start a brand-new 6-day Floor One world? All current crawlers, parties, and pending prompts will reset.')) {
+        if (confirm('Start a brand-new 6-day Floor One world? Active crawlers & parties reset, while your saved Custom Crawler Blueprints are preserved!')) {
           clearTimeout(aiRetryTimer);
           aiRetryCount = 0;
           lastAiError = '';
           gmReplyForId = null;
           gmReplyDraft = '';
-          dispatchHost({ type: 'world/reset' });
-          flash('Fresh 6-day Floor One world created!');
+          dispatchHost({ type: 'world/reset', keepBlueprints: world.blueprints || loadSavedBlueprints() });
+          flash('Fresh 6-day Floor One world created (blueprints preserved)!');
         }
       }, { class: 'ghost small' })),
     statusFlash ? h('p', { class: 'small', style: { color: '#22c55e', margin: '8px 0 0', fontWeight: '700' } }, statusFlash) : null);
@@ -562,7 +587,24 @@ function render() {
         aiCfg.liveVoice = !aiCfg.liveVoice;
         saveAiCfg();
         render();
-      }, { class: aiCfg.liveVoice ? 'ghost small' : 'ghost small', 'aria-pressed': String(!!aiCfg.liveVoice), title: 'Stream real Gemini Live TTS narration to player browsers (API key stays on Host)' })),
+      }, { class: aiCfg.liveVoice ? 'small on' : 'ghost small', 'aria-pressed': String(!!aiCfg.liveVoice), title: 'Stream real Gemini Live TTS narration to player browsers (API key stays on Host)' }),
+      keyVal && aiCfg.liveVoice
+        ? btn(ttsTestBusy ? '🔊 Testing…' : '🔊 Test Voice', async () => {
+            ttsTestBusy = true;
+            lastTtsStatus = 'Synthesizing live Gemini test voice…';
+            render();
+            await streamGeminiVoice({
+              apiKey: getAiKey(),
+              queueId: 'test',
+              crawlerId: null,
+              title: 'Dungeon AI',
+              text: 'Welcome to Floor One, crawlers. Try not to die immediately.',
+            });
+            ttsTestBusy = false;
+            render();
+          }, { class: 'ghost small', disabled: ttsTestBusy, title: 'Send a short live Gemini voice test to connected player screens' })
+        : null),
+    lastTtsStatus ? h('div', { class: 'small', style: { marginBottom: '8px', color: lastTtsStatus.startsWith('✓') ? '#22c55e' : 'var(--accent)' } }, lastTtsStatus) : null,
     h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' } },
       h('span', { class: 'muted small' }, `💰 Est. Spend: $${aiUsage.costUsd.toFixed(2)} / $10.00 (${aiUsage.calls} call${aiUsage.calls === 1 ? '' : 's'})`),
       aiUsage.calls > 0
@@ -685,6 +727,20 @@ function render() {
             ? h('span', { class: 'pill small' }, `🤝 ${world.parties[c.partyId].name}`)
             : h('span', { class: 'muted small' }, 'Solo'))))
       : h('p', { class: 'muted small' }, 'Waiting for invited crawlers to enter Floor One…'),
+    (world.blueprints || []).length
+      ? h('div', { style: { marginBottom: '12px' } },
+          h('h3', { class: 'world-section-title', style: { fontSize: '0.95rem' } }, `🧬 Saved Custom Blueprints (${world.blueprints.length})`),
+          h('div', { class: 'world-action-list' }, world.blueprints.slice(0, 8).map((bp) => h('div', { class: 'world-roster-row' },
+            h('div', null,
+              h('b', null, bp.name),
+              ' ',
+              h('span', { class: 'muted small' }, `· ${bp.race || 'Human'} · ${bp.weaponName || 'Custom'}`)),
+            btn('🗑️', () => {
+              if (confirm(`Delete blueprint "${bp.name}"?`)) {
+                dispatchHost({ type: 'world/delete-blueprint', blueprintId: bp.id });
+              }
+            }, { class: 'ghost small', 'aria-label': `Delete ${bp.name} blueprint`, title: 'Delete blueprint' })))))
+      : null,
     h('h3', { class: 'world-section-title', style: { marginTop: '10px', fontSize: '0.95rem' } }, '📢 Server-Wide Dungeon AI Ticker'),
     h('div', { class: 'world-ticker-log' }, [...(world.ticker || [])].reverse().slice(0, 12).map((t) => h('div', { class: `world-feed-item kind-${t.kind || 'system'}` }, t.text))));
 
