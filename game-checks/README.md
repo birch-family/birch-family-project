@@ -342,23 +342,29 @@ the Warlock.
     shared word (`7?`). In a dungeon, where WoW can hide its name, the game's yes is enough: with one
     collect objective open it's taken for that one.
   - **It never shows an exclamation mark:** a quest object it can't match to an item still gets the bag.
-- **Loot bags on bodies and chests** (Hunter only): a pale bag and beam over a body or chest with loot for
-  you, in the same way and with the same limit (one at a time, a few yards away, in front of you).
-  - **Bodies:** the game says whether one still has loot for you (`CanLootUnit`); the bag goes once it's
-    empty. A quest mob's sword turns into the bag when you kill it.
-  - **Chests and other objects:** WoW doesn't tell an addon a chest from a mailbox, so it goes by names like
-    chest, footlocker, crate, barrel or clam, and learns the name of anything else you loot (herbs, ore,
-    odd containers) for every character (`lootPlaces`). Fishing doesn't count.
-  - It takes the place of WoW's own small interact icon on that nameplate.
-  - **WoW settings these two change:** once per Hunter, out of combat, it raises `SoftTargetInteract` (3, always),
-    `SoftTargetNameplateInteract` (1), `SoftTargetIconGameObject` (1), `SoftTargetInteractArc` (1, anywhere in front) and
-    `SoftTargetInteractRange` (30 yards; WoW also limits each object to its own range). WoW keeps them per
-    character. Side effects: the Interact key reaches things a little to the side or farther off, and NPCs,
-    mailboxes and the like can show WoW's interact icon and a nameplate as you face them. Unticking both
-    **Quest items on the ground** and **Loot bags on bodies, chests** in the hunt list window puts back what they were (`itemCvars`), except any you've changed since.
+- **Loot bags on bodies and chests** (every character): a pale bag for whatever you could loot.
+  - **Which body:** the one your Interact button would pick, else your target once it's dead (so also one
+    you shot from a distance). The game says whether it has loot for you, with the same check Blizzard's
+    own gamepad Interact button uses (`UnitHasLootInteraction`, else `CanLootUnit`). The bag turns green once the body is
+    in reach, and goes when it's empty.
+  - **Where the marker goes** (quest items and loot): on the thing's nameplate if WoW gives it one, else in
+    the middle of the screen, above your character, with its name and no beam ("Loot: Kolkar Drudge",
+    "Serpentbloom 7"). With a gamepad it's always mid-screen: Blizzard's gamepad code keeps
+    `SoftTargetNameplateInteract` at 0. Not mid-screen while you're fighting.
+  - **The other bodies around you** are counted in the Nearby list ("Kolkar Drudge x2 · loot"). They're mobs you
+    targeted, or whose nameplate went during a fight, asked about once a second for three minutes. WoW
+    doesn't tell an addon where a body lies, so there's no marker over those.
+  - **Chests and other objects:** WoW doesn't tell an addon a chest from a mailbox, so it goes by the game's
+    loot check, a loot, herb or ore cursor, and names like chest, footlocker, crate, barrel or clam. It
+    learns the name of anything else you loot for every character (`lootPlaces`). Fishing doesn't count.
+  - **It only watches.** 1.18.0 also raised WoW's `SoftTarget*` settings. Each such write runs Blizzard's own code on the
+    addon's account, and WoW can then block that code, with errors until `/reload` (other addons' authors
+    report the same). So 1.18.1 writes none of them, doesn't touch Blizzard's nameplate frames, and puts
+    back what 1.18.0 raised (`itemCvars`) at the first logout or `/reload`.
 
-  Diagnostics' "Hunt" line says how many icons were drawn, how many were on ground items and loot, those five settings, the last alarm, whether tooltips list kills
-  and drops on this client, and anything WoW refused. Nothing runs until a wanted mob is near; then one
+  Diagnostics' "Hunt" line says how many icons were drawn, how many were on ground items and loot, WoW's five interact settings, the last alarm, whether tooltips list kills
+  and drops on this client, and anything WoW refused. The "Interact target" line says what WoW reported
+  about the last object and the last body, and where its marker went. Nothing runs until a wanted mob is near; then one
   check five times a second (0.06 ms with 40 of them in the simulator).
 - **Quest mob sound** (Hunter only, on/off in the checklist header): a short ping when a mob your open
   quests want comes near: its nameplate appears (turn on enemy nameplates), or you mouse over, target or
@@ -560,7 +566,8 @@ The page warns you on its own:
 To fix it:
 1. Open **Diagnostics** on the page and press **Copy diagnostics**. Paste the text to Claude (or
    whoever is fixing it). It holds the game build, interface number, addon and sync versions, the
-   last upload, the recorded errors, recent quest turn-ins and every recorded event key. Nothing in
+   last upload, the recorded errors (the addon's own, plus every Lua error and red message seen on
+   screen, whoever caused it), recent quest turn-ins and every recorded event key. Nothing in
    it is secret.
 2. Fix it and test locally with the fake WoW API harness (step 4 above). Add whatever API the patch
    changed to the harness.

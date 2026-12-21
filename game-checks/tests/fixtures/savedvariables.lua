@@ -497,7 +497,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.18.0",
+		["addon"] = "1.18.1",
 		["build"] = "1.60.1.71346",
 		["camp"] = "Loom [1229741] covers spirit: Spirit increased by 32.; Camp Chair [1229741] extra: Critical strike chance increased by 1%.; Sharpening Wheel [0] extra: Strength increased by 34.; First Aid Kit [0] covers fort: Stamina increased by 56.",
 		["errs"] = {
@@ -506,23 +506,37 @@ WarlockSixtyDB = {
 				["n"] = 1,
 				["t"] = 1797300061,
 			},
-			["blocked by WoW: SimulatedProtectedCall() (last JB action: PLAYER_ENTERING_WORLD, 0s earlier)"] = {
+			["blocked by WoW: SimulatedProtectedCall()"] = {
 				["msg"] = "blocked by WoW: SimulatedProtectedCall() (last JB action: PLAYER_ENTERING_WORLD, 0s earlier)",
 				["n"] = 1,
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.18.0",
+		["errsFor"] = "1.18.1",
 		["features"] = "checklist on, revive on (2 picks)",
 		["food"] = "no caster Well Fed food in bags",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",
+		["hunt"] = "0 icons drawn, 0 alarms (last: none yet); hunting 0; quest items and loot: 0, interact settings none/none/none/none/none (gamepad on); mob tooltips list kills: not seen, drops: not seen",
 		["iface"] = 16001,
+		["interact"] = "0 changes; last object: none yet; last body: none yet; bodies with loot found without facing them: 0",
+		["luaErrs"] = {
+			[1] = {
+				["msg"] = "Blizzard_X.lua:1: oops",
+				["n"] = 3,
+			},
+		},
 		["mainhand"] = "enchant 2628: Wizard Oil box (remembered)",
 		["owned"] = "C_AuctionHouse: 5 active, 0 sold",
 		["profUI"] = "ProfessionsFrame: Thorium Grenade (2 mats, anchor=region)",
 		["profit"] = "T=1 E=2 sell=3 excl=0 stale=0 matMiss=0 prof=3 top=3 checked=0",
 		["rankcap"] = "Rank Points (id 1901): 3000/5000 this week, 12000 total",
+		["redErrs"] = {
+			[1] = {
+				["msg"] = "You are too far away.",
+				["n"] = 1,
+			},
+		},
 		["spellbook"] = "GetSpellTabInfo: 2 spells",
 		["spellstone"] = "Major Spellstone (item 13603) x1: click applies it",
 		["toc"] = 16001,
