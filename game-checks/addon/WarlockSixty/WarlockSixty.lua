@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.16.4"
+local VERSION = "1.17.0"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -3269,7 +3269,7 @@ local function blocked(kind)
     local okM, marker = pcall(function() return map and map.blocked(addon, func) end)
     if okM and marker then
       noteError(kind, "SetRaidTarget() (Hunter quest mob marker: WoW doesn't allow it from addons, so marking is off)")
-      say("WoW doesn't let addons place raid markers here, so Mark quest mobs is off. The quest mob sound still works.")
+      say("WoW doesn't let addons place raid markers here, so Mark quest mobs is off. The icons over quest mobs and the sounds still work.")
       return
     end
     local ctx = ns.lastAction and ns.lastAction() or ""
@@ -3321,5 +3321,5 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
   end
   local n = 0
   for _ in pairs(ev) do n = n + 1 end
-  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 profit refreshes the top 10 craft profits, /w60 chart opens the daily profit tracker.")
+  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 hunt the hunt list, /w60 profit refreshes the top 10 craft profits, /w60 chart opens the daily profit tracker.")
 end

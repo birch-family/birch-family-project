@@ -456,6 +456,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     ...(d.questLoot ? [`Last quest item looted: ${d.questLoot}`] : []),
     ...(d.nearby ? [`Nearby quest mobs: ${d.nearby}`] : []),
     ...(d.markKey ? [`Marker key: ${d.markKey}`] : []),
+    ...(d.hunt ? [`Hunt: ${d.hunt}`] : []),
     ...(d.plates ? [`Nameplate range: ${d.plates}`] : []),
     ...(d.raidIcon ? [`Raid marker placement: ${d.raidIcon}`] : []),
     ...(d.disenchant ? [`Disenchant bag fade: ${d.disenchant}`] : []),

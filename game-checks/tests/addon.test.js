@@ -39,6 +39,7 @@ test('the Deck installs every file it is meant to, and the installer uses the sa
     'addon/WarlockSixty/Board.lua',
     'addon/WarlockSixty/Checklist.lua',
     'addon/WarlockSixty/Data.lua',
+    'addon/WarlockSixty/Hunt.lua',
     'addon/WarlockSixty/Hunter.lua',
     'addon/WarlockSixty/JB.lua',
     'addon/WarlockSixty/RaidBuffs.lua',
@@ -50,7 +51,7 @@ test('the Deck installs every file it is meant to, and the installer uses the sa
   ]);
   // Every Lua file the game loads is listed in the .toc, and every one of them ships to the Deck.
   const tocFiles = toc.split('\n').map((l) => l.trim()).filter((l) => /\.lua$/.test(l));
-  assert.deepEqual(tocFiles, ['Data.lua', 'Board.lua', 'Rules.lua', 'WarlockSixty.lua', 'Hunter.lua', 'Shopping.lua', 'Checklist.lua', 'RaidBuffs.lua', 'JB.lua']);
+  assert.deepEqual(tocFiles, ['Data.lua', 'Board.lua', 'Rules.lua', 'WarlockSixty.lua', 'Hunter.lua', 'Hunt.lua', 'Shopping.lua', 'Checklist.lua', 'RaidBuffs.lua', 'JB.lua']);
   for (const f of tocFiles) assert.ok(DECK_FILES.some((d) => d.path === `addon/WarlockSixty/${f}`), f);
   assert.ok(installer.includes(`DB="${CHECKLIST_DB}"`), 'installer DB matches src/config.js');
   assert.ok(installer.includes(`b"${SALT}", ${ITERATIONS}, dklen=${KEY_LEN / 2}`), 'installer key recipe matches src/sync.js');
@@ -138,6 +139,9 @@ test('the key bindings point at the revive button and the checklist window', () 
   assert.match(xml, /<Binding name="JBCHECKLIST">JBChecklist_Toggle\(\)<\/Binding>/);
   assert.match(read('addon/WarlockSixty/Checklist.lua'), /^function JBChecklist_Toggle\(\)/m);
   assert.match(jb, /^BINDING_NAME_JBCHECKLIST = /m);
+  assert.match(xml, /<Binding name="JBHUNTTARGET">JBHunt_Target\(\)<\/Binding>/);
+  assert.match(read('addon/WarlockSixty/Hunt.lua'), /^function JBHunt_Target\(\)/m);
+  assert.match(read('addon/WarlockSixty/Hunt.lua'), /^BINDING_NAME_JBHUNTTARGET = /m);
   const name = /<Binding name="CLICK (\w+):LeftButton" header="(\w+)"/.exec(xml);
   assert.ok(name, 'Bindings.xml has a CLICK binding');
   assert.ok(jb.includes(`CreateFrame("Button", "${name[1]}", UIParent, "SecureActionButtonTemplate")`));
