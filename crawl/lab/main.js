@@ -48,8 +48,8 @@ function hud() {
   const due = busy ? 0 : R.forecast(s); const h = s.hero;
   $('hearts').innerHTML = Array.from({ length: h.maxHp }, (_, i) => `<i class="${i < h.hp - due ? 'on' : i < h.hp ? 'due' : ''}"></i>`).join(''); $('hearts').setAttribute('aria-label', `Health ${h.hp} of ${h.maxHp}`);
   $('due').textContent = s.over ? '' : due ? `−${due} if you end now` : busy ? '' : 'Safe if you end now'; $('due').className = due ? 'bad' : '';
-  $('acts').innerHTML = [0, 1].map((i) => `<i class="${i < s.actions && !busy ? 'on' : ''}"></i>`).join(''); $('round').textContent = `Round ${s.round}${s.waiting.length ? ` · something big arrives in round ${s.waiting[0].round}` : ''}`;
-  const tier = R.tierOf(s.viewers); const next = R.TIERS[R.TIERS.indexOf(tier) + 1]; $('viewers').textContent = s.viewers.toLocaleString('en-US'); $('tier').textContent = next ? `${tier.name} box · ${(next.at - s.viewers).toLocaleString('en-US')} to ${next.name}` : 'Gold box'; $('fill').style.width = `${Math.min(100, (s.viewers / R.TIERS[2].at) * 100)}%`;
+  $('acts').innerHTML = [0, 1].map((i) => `<i class="${i < s.actions && !busy ? 'on' : ''}"></i>`).join(''); $('round').textContent = `Round ${s.round}${s.waiting.length ? ` · boss in round ${s.waiting[0].round}` : ''}`;
+  const tier = R.tierOf(s.viewers); const next = R.TIERS[R.TIERS.indexOf(tier) + 1]; $('viewers').textContent = s.viewers.toLocaleString('en-US'); $('tier').textContent = next ? `${tier.name} · ${(next.at - s.viewers).toLocaleString('en-US')} to ${next.name}` : 'Gold box'; $('fill').style.width = `${Math.min(100, (s.viewers / R.TIERS[2].at) * 100)}%`;
   $('end').disabled = busy || !!s.over; $('undo').hidden = !undo || busy; $('end').classList.toggle('go', !busy && s.actions === 0); $('say').disabled = busy;
 }
 const optionsFor = (id) => R.options(s).filter((o) => o.target === id).map((o) => ({ o, d: R.describe(s, o) })).sort((a, b) => b.d.worth - a.d.worth || a.o.cost - b.o.cost);
@@ -70,7 +70,7 @@ function chips() {
   if (!target && !list.length) { const p = document.createElement('p'); p.textContent = s.actions ? 'Tap a goblin or something in the room. Tap a dotted tile to walk.' : 'No actions left. End your turn.'; box.append(p); }
   list.forEach(({ o, d }, i) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = `chip${d.sure ? '' : ' dice'}`; const name = document.createElement('strong'); name.textContent = `${d.label}${o.kind === 'shove' || o.kind === 'kick' ? ` ${ARROW(o.dir)}` : ''}`; const res = document.createElement('span'); res.textContent = d.result; if (!target) name.textContent = 'Step out of the way'; const cost = document.createElement('em'); cost.textContent = o.cost === 2 ? 'Walk + act' : '1 action';
-    b.append(name, res, cost); b.addEventListener('click', () => act(o)); b.addEventListener('pointerenter', () => preview(o)); b.addEventListener('focus', () => preview(o)); box.append(b); if (!i && target) preview(o);
+    b.append(name, res, cost); b.preview = () => preview(o); b.addEventListener('click', () => act(o)); b.addEventListener('pointerenter', () => preview(o)); b.addEventListener('focus', () => preview(o)); box.append(b); if (!i && target) preview(o);
   });
 }
 function marksOn() { // red is what is coming; dots are where you can go
@@ -127,6 +127,11 @@ function measure() { const wide = innerWidth > innerHeight && innerWidth > 760; 
 const seen = new ResizeObserver(measure); seen.observe($('panel')); addEventListener('resize', measure);
 $('start').addEventListener('click', () => { sfx.start(); begun = true; $('intro').hidden = true; document.body.classList.remove('sheeted'); busy = false; say('Red tiles get hit next. Move, or move the goblin.'); draw(); });
 stage.sync(s); draw(); measure();
-applyVersionPills(); createGamepadMenuNav(); installSafeLinkNavigation(); registerPageCleanup(() => sfx.stop());
+applyVersionPills(); createGamepadMenuNav({
+  getItems: () => document.querySelectorAll('.sheet button, .sheet a, #tags button, #chips button, #bar button, #opts button'),
+  getInitialItem: () => $('start').offsetParent && $('start') || $('chips').querySelector('button'),
+  onBack: () => { target = null; draw(); },
+  onFocusChange: (el) => el?.preview?.(),
+}); installSafeLinkNavigation(); registerPageCleanup(() => sfx.stop());
 globalThis.lab = { get s() { return s; }, set s(v) { s = v; stage.sync(s); draw(); }, stage, R, act, end, get busy() { return busy; } };
 document.body.classList.add('ready');

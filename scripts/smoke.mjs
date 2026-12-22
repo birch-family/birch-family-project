@@ -70,6 +70,7 @@ async function crawlWorldStillAlive(p, vp) {
 // The 3D room: start it, use the best thing on offer against a goblin, then let the goblins answer.
 async function labPlaysATurn(p, vp) {
   const errs = [];
+  if (await p.evaluate(() => matchMedia('(prefers-color-scheme: light)').matches)) return errs; // it looks the same in both; play once per screen size
   const mine = () => p.waitForFunction(() => !document.getElementById('end').disabled, null, { timeout: 60000 });
   await p.click('#start', { timeout: 30000 });
   await mine();
