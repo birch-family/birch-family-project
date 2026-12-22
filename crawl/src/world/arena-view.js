@@ -23,7 +23,7 @@ export function createArenaView({ onToggle = () => {} } = {}) {
     for (const t of items) { // keep names off each other and inside the frame
       t.x = Math.max(58, Math.min(box.w - 58, t.x)); t.y = Math.max(30, t.y);
       for (const o of done) if (Math.abs(o.x - t.x) < 112 && Math.abs(o.y - t.y) < 30) t.y = o.y - 30;
-      if (t.y < 28) { t.y = 28; for (const o of done) if (Math.abs(o.x - t.x) < 112 && Math.abs(o.y - t.y) < 30) t.x = o.x + (t.side === 'foe' ? 114 : -114); }
+      if (t.y < 28) { t.y = 28; for (const o of done) if (Math.abs(o.x - t.x) < 112 && Math.abs(o.y - t.y) < 30) { t.x = Math.max(58, Math.min(box.w - 58, o.x + (t.side === 'foe' ? 114 : -114))); if (Math.abs(o.x - t.x) < 112) o.x = t.x + (t.side === 'foe' ? -114 : 114); } }
       done.push(t);
     }
     tagLayer.replaceChildren(...done.map((t) => h('div', { class: `warena-tag ${t.side}${t.me ? ' me' : ''}`, style: { transform: `translate(${Math.round(t.x)}px, ${Math.round(t.y)}px) translate(-50%, -100%)` } },

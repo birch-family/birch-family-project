@@ -1,14 +1,21 @@
-// Persistent Floor One World state engine (independent adventuring, real-world 6-day collapse clock,
+// Persistent world state engine for every floor (independent adventuring, real-world collapse clocks,
 // passive Safe Room healing, parties with automatic shared fog-of-war & live presence/chat,
 // room combat, dynamic gear via gear.js, and 24/7 per-crawler AI GM prompts).
 // Pure: no DOM, no network. Injectable clock (`now`) and RNG (`rng`) for deterministic tests.
 
 import { STAT_KEYS } from '../pack.js';
-import { slotSize, difficultyFor, degreeOf } from '../rules.js';
+import { slotSize, difficultyFor, degreeOf, statModFor } from '../rules.js';
 import { parseDice, rollDice, scoreFaces, withMod, doubleDice } from '../dice.js';
 import { boostDice, extraDice, nextUpgrade, pointsNeeded, rankProgress, skillBonus, skillForBase, useOnce, LEARN_AT } from './ranks.js';
 import { cleanLook } from '../arena/plan.js';
-import { levelForXp, xpForLevel, xpProgress } from './levels.js';
+import { levelForXp, savedPoints, xpForLevel, xpProgress, GROWTH_STATS, POINTS_PER_LEVEL } from './levels.js';
+import { nextId, pushFeed, pushTicker, pushPartyChat } from './journal.js';
+import { FLOOR_TWO_ITEMS, FLOOR_TWO_POOLS } from './items2.js';
+import { newlyEarned } from './achievements.js';
+import { fameOf, fameRank, hasFame, hypeOf, styleOfFamily, STYLES, watchingNow } from './fame.js';
+import { bossesIn, closeFloors, goDown } from './descent.js';
+import { SHOP_ROOM, shopStock } from './shop.js';
+import { onAir, reduceShowbiz, walkOut } from './showbiz.js';
 import { degreeWord } from './feed-format.js';
 import { weaponSkillOf, effectiveCrawler, applyEquipSlotRules, repairLoadout, sanitizeCustomItem, settleCustomItem, itemStatLine, getItemDef } from '../gear.js';
 import { STUNT_DAMAGE,
@@ -20,6 +27,15 @@ import {
   WORLD_ROOMS,
   ROOM_BY_ID,
   FLOOR_ONE_COLLAPSE_DAYS,
+  FLOOR_TWO_DAYS,
+  FLOORS,
+  LAST_FLOOR,
+  ROAMERS,
+  floorClosesAt,
+  floorOf,
+  roamerRoom,
+  roamerStop,
+  findRoute,
   DAY_MS,
   SAFEROOM_HP_INTERVAL_MS,
   SAFEROOM_MANA_INTERVAL_MS,
@@ -46,7 +62,7 @@ import {
   remainingCooldownMs,
   formatCooldown,
 } from './cooldowns.js';
-import { attach, baseOf, buildOf, canEquip, imbue, modLines, partsThatFit, strap } from '../kit/kit.js';
+import { attach, baseOf, buildOf, canEquip, imbue, modLines, partsThatFit, slotFor, strap } from '../kit/kit.js';
 import { ELEMENTS, GEAR_BASES, MATERIALS, PARTS, PROPS, STATUSES } from '../kit/parts.js';
 import { afflict, beginFoeTurn, endFoeTurn, foeEvade, statusFromHit, statusTags } from './foes.js';
 
@@ -66,6 +82,7 @@ export const PLAYER_ACTIONS = new Set([
   'register', 'heartbeat', 'set-pin', 'party-create', 'party-invite', 'party-accept', 'party-decline', 'party-leave', 'party-chat',
   'move', 'search', 'roll-resolve', 'attack', 'guard', 'end-round', 'spend-favor', 'flee', 'equip', 'use-item', 'use-skill',
   'unlock-hud', 'open-loot', 'bopca-heal', 'look', 'prompt', 'prompt-withdraw',
+  'descend', 'pin', 'unpin', 'hide-mark', 'fan-pick', 'fan-open', 'show-start', 'show-answer', 'buy',
 ].map((t) => `world/${t}`));
 
 /** Built-in Floor One starter items so Demo & Sealed worlds always have complete gear definitions. */
@@ -93,6 +110,7 @@ export const WORLD_BASE_ITEMS = [
   { id: 'ironing-shield', name: 'Ironing Board Shield', kind: 'armor', slot: 'hands', rarity: 'uncommon', icon: '🛡️', equippable: true, dr: 1, text: 'DR 1 · Folds away, eventually.' },
   { id: 'velvet-cape', name: 'Velvet Curtain Cape', kind: 'armor', slot: 'accessories', rarity: 'rare', icon: '🧣', equippable: true, evade: 1, text: '+1 Evade · Makes every exit dramatic.' },
   { id: 'landlord-ring', name: 'The Landlord’s Key Ring', kind: 'armor', slot: 'accessories', rarity: 'rare', icon: '🔑', equippable: true, dr: 1, evade: 1, text: 'DR 1 · +1 Evade · Every door on the floor knows whose it was.' },
+  ...FLOOR_TWO_ITEMS,
 ];
 
 /** What each kind of loot box can hold. Bosses drop silver; the one in the penthouse drops gold. */
@@ -468,9 +486,10 @@ export function buildWorldCatalog(pack = null) {
 
 function initialRoomRuntime() {
   const rooms = {};
+  const walkers = new Map(ROAMERS.map((r) => [r.route[0], r.mob]));
   for (const r of WORLD_ROOMS) {
     rooms[r.id] = {
-      mobs: (r.mobs || []).map((m) => ({ ...m, down: false, respawnAt: 0 })),
+      mobs: [...(r.mobs || []), ...(walkers.has(r.id) ? [walkers.get(r.id)] : [])].map((m) => ({ ...m, down: false, respawnAt: 0 })),
       storyNotes: [],
       lastActivityAt: 0,
     };
@@ -494,6 +513,11 @@ export function fillRooms(world) {
     if (!rooms[id] || !Array.isArray(rooms[id].mobs)) rooms[id] = JSON.parse(text);
     else if (!Array.isArray(rooms[id].storyNotes)) rooms[id] = { ...rooms[id], storyNotes: [] };
   }
+  // A boss who walks about is in one place only: not back at his first stop because that room looked untouched.
+  for (const { mob, route } of ROAMERS) {
+    const seen = route.filter((id) => rooms[id]?.mobs.some((m) => m.id === mob.id));
+    for (const id of seen.length > 1 ? seen.filter((x) => x === route[0]) : []) rooms[id] = { ...rooms[id], mobs: rooms[id].mobs.filter((m) => m.id !== mob.id) };
+  }
   return { ...world, rooms };
 }
 
@@ -507,6 +531,7 @@ export function createWorld({ name = 'Floor One Persistent World', now = Date.no
     floor: 1,
     startedAt: now,
     collapseAt: now + days * DAY_MS,
+    floorTwoClosesAt: now + (days + FLOOR_TWO_DAYS) * DAY_MS,
     seq: 1,
     ackedReqs: {},
     blueprints: [],
@@ -544,6 +569,10 @@ export function migrateWorld(raw, { now = Date.now() } = {}) {
   w.floor = Number(w.floor) || 1;
   w.startedAt = startedAt;
   w.collapseAt = collapseAt;
+  // A world from before there was a Floor Two gets its full time there, even if Floor One is already gone.
+  // And if Floor One went before there was anywhere to go, nobody is punished for not being at the stairs.
+  if (!Number(w.floorTwoClosesAt) && now >= collapseAt) w.freeStairs = true;
+  w.floorTwoClosesAt = Number(w.floorTwoClosesAt) || Math.max(collapseAt, now) + FLOOR_TWO_DAYS * DAY_MS;
   w.seq = Math.max(1, Number(w.seq) || 1);
   w.ackedReqs = w.ackedReqs && typeof w.ackedReqs === 'object' ? w.ackedReqs : {};
   w.blueprints = Array.isArray(w.blueprints) ? w.blueprints : [];
@@ -593,6 +622,8 @@ export function migrateWorld(raw, { now = Date.now() } = {}) {
     if (typeof c.pin !== 'string') c.pin = '';
     // XP from before levels existed counts, and nobody drops below the level they were made at.
     c.xp = Math.max(Number(c.xp) || 0, xpForLevel(Math.max(1, Number(c.level) || 1)));
+    if (!Array.isArray(c.bossLog)) c.bossLog = bossesIn(c.killLog);
+    if (c.fame) c.fame = fameOf(c);
     syncLevel(w, c, now);
   }
   return w;
@@ -604,7 +635,12 @@ function syncLevel(world, c, now) {
   const before = Number(c.level) || 1;
   c.level = level;
   if (level <= before) return;
-  pushFeed(c, { id: nextId(world, 'f'), at: now, kind: 'level', text: `⬆️ Level ${level}! ${xpProgress(c.xp).left} XP to Level ${level + 1}.` });
+  const points = (level - before) * POINTS_PER_LEVEL;
+  if (c.growth) c.growth = { ...c.growth, levels: (Number(c.growth.levels) || 0) + level - before };
+  const meaning = c.growth
+    ? `The biscuit is still working: +${level - before} to ${GROWTH_STATS.map((s) => s.toUpperCase()).join(', ')} right away.`
+    : `${points} stat points saved, ${savedPoints(c)} in all. They unlock on the Third Floor, with your race and class.`;
+  pushFeed(c, { id: nextId(world, 'f'), at: now, kind: 'level', text: `⬆️ Level ${level}! ${meaning} ${xpProgress(c.xp).left} XP to Level ${level + 1}.` });
   pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'system', text: `⬆️ ${c.name} reached Level ${level}!` });
 }
 
@@ -625,18 +661,6 @@ export function enforceLoadouts(world, catalog, now = Date.now(), onlyId = null)
     pushFeed(c, { id: nextId(world, 'f'), at: now, kind: 'gear', text: `🎒 Put away ${away.map(name).join(', ')}: you only have two hands and one of everything else. It's still in your inventory.` });
   }
   return changed;
-}
-
-function nextId(world, prefix) {
-  world.seq = (Number(world.seq) || 0) + 1;
-  return uid(prefix, world.seq);
-}
-
-function pushFeed(crawler, entry) {
-  if (!crawler) return;
-  crawler.feed = Array.isArray(crawler.feed) ? crawler.feed : [];
-  crawler.feed.push(entry);
-  if (crawler.feed.length > 45) crawler.feed = crawler.feed.slice(-45);
 }
 
 /** Take Health off a crawler and record who did it and how much, so their screen can show the hit. */
@@ -667,7 +691,7 @@ export function lockedInBy(world, c) {
 
 /** Rolls the crawler can't leave hanging: the GM's, and the System's own spot checks. */
 export const mustSettle = (c) => (c.pendingRoll?.kind === 'ai' || c.pendingRoll?.kind === 'spot' ? c.pendingRoll : null);
-const WAITS_FOR_ROLL = new Set(['world/move', 'world/flee', 'world/attack', 'world/search', 'world/use-skill', 'world/open-loot']);
+const WAITS_FOR_ROLL = new Set(['world/move', 'world/flee', 'world/attack', 'world/search', 'world/use-skill', 'world/open-loot', 'world/descend']);
 
 /** Remember why the host turned a player's request down, so their screen can say so. Pure. */
 export function recordRefusal(world, action, error, now = Date.now()) {
@@ -681,22 +705,15 @@ export function recordRefusal(world, action, error, now = Date.now()) {
   };
 }
 
-function pushTicker(world, entry) {
-  world.ticker = Array.isArray(world.ticker) ? world.ticker : [];
-  world.ticker.push(entry);
-  if (world.ticker.length > 40) world.ticker = world.ticker.slice(-40);
-}
-
-function pushPartyChat(party, entry) {
-  if (!party) return;
-  party.chat = Array.isArray(party.chat) ? party.chat : [];
-  party.chat.push(entry);
-  if (party.chat.length > 80) party.chat = party.chat.slice(-80);
-}
-
 /** Build a crawler's definition object for `effectiveCrawler(def, live, world, catalog)`. */
 export function crawlerDefOf(crawler) {
   if (!crawler) return null;
+  const grown = Number(crawler.growth?.levels) || 0;
+  const stats = { ...(crawler.stats || {}) };
+  if (grown) for (const k of GROWTH_STATS) {
+    const st = stats[k] || {}; const was = st.enhanced ?? 4;
+    stats[k] = { ...st, enhanced: was + grown, unenhanced: (st.unenhanced ?? was) + grown, mod: (st.mod ?? 2) + (statModFor(was + grown) ?? 0) - (statModFor(was) ?? 0) };
+  }
   return {
     id: crawler.id,
     name: crawler.name,
@@ -705,12 +722,12 @@ export function crawlerDefOf(crawler) {
     level: crawler.level || 1,
     crawlerNumber: crawler.crawlerNumber || '4,102,999',
     class: crawler.class || 'Not yet assigned',
-    floor: crawler.floor || 1,
+    floor: floorOf(crawler.roomId),
     portrait: crawler.portrait || '',
     art: crawler.art || '',
     poses: crawler.poses || null,
     blurb: crawler.blurb || '',
-    stats: crawler.stats || {},
+    stats,
     health: { max: crawler.maxHp || 20, boxes: crawler.boxes || 10 },
     mana: { max: crawler.maxMana || 3 },
     evade: crawler.evade ?? 2,
@@ -760,10 +777,11 @@ export function computeItemEffect(it, crawler) {
     : Math.max(0, Math.round(Number(u.restoreMana ?? it.restoreMana) || 0));
   const manaCost = Math.max(0, Math.round(Number(u.manaCost) || 0));
   const isSpell = it.kind === 'spell' || it.id === 'spell-heal';
+  const growth = !!u.growth;
   const usable = !!(it.usable || healHp > 0 || manaFull || manaGain > 0);
   const isQuickInterrupt = usable && (isSpell || healHp > 0 || manaFull || manaGain > 0);
 
-  return { usable, healHp, healPct, manaGain, manaFull, manaCost, isSpell, isQuickInterrupt };
+  return { usable, healHp, healPct, manaGain, manaFull, manaCost, isSpell, isQuickInterrupt, growth };
 }
 
 /** Human-friendly digital description translating paper "health slots" into exact % + HP for this crawler. */
@@ -893,6 +911,7 @@ export function sheetCrawlerFromWorld(world, playerId, catalog) {
     killLog: Array.isArray(c.killLog) ? c.killLog : [],
     xp: c.xp || 0,
     xpProgress: xpProgress(c.xp),
+    savedPoints: savedPoints(c),
     roomId: c.roomId,
     hudUnlocked: !!c.hudUnlocked,
     actions: Number.isFinite(c.combatActions) ? c.combatActions : 2,
@@ -966,13 +985,17 @@ export function applyWorldTimeTick(world, now = Date.now()) {
     }
   }
 
-  // 2. Respawn cleared room mobs after MOB_RESPAWN_MS real time
+  // 2. Close floors whose time is up, and move the bosses who walk about
+  if (closeFloors(world, now)) changed = true;
+  if (moveRoamers(world, now)) changed = true;
+
+  // 3. Respawn cleared room mobs after MOB_RESPAWN_MS real time
   for (const room of WORLD_ROOMS) {
     const rt = world.rooms?.[room.id];
     if (!rt) continue;
     if (room.kind === 'street' && rt.mobs?.length) { // what steps out at you in a street doesn't live there
       const watched = Object.values(world.crawlers || {}).some((c) => c.roomId === room.id);
-      const stay = rt.mobs.filter((m) => (m.down ? now < m.respawnAt : watched || now < m.leavesAt));
+      const stay = rt.mobs.filter((m) => (m.roams ? true : m.down ? now < m.respawnAt : watched || now < m.leavesAt));
       if (stay.length !== rt.mobs.length) { rt.mobs = stay; changed = true; }
       continue;
     }
@@ -984,6 +1007,28 @@ export function applyWorldTimeTick(world, now = Date.now()) {
         changed = true;
       }
     }
+  }
+  return changed;
+}
+
+/** Send every walking boss to the stop he's due at, unless he's down or somebody's in a fight with him. */
+function moveRoamers(world, now) {
+  const watched = Object.values(world.crawlers || {}).filter((c) => floorOf(c?.roomId) >= 2);
+  if (!watched.length) return false; // nobody to see him: don't wake the relay for it
+  let changed = false;
+  for (const roamer of ROAMERS) {
+    const at = roamerRoom(roamer, world);
+    const boss = at && world.rooms[at].mobs.find((m) => m.id === roamer.mob.id);
+    if (!boss) { if (world.rooms?.[roamer.route[0]]) { world.rooms[roamer.route[0]].mobs.push({ ...roamer.mob, down: false, respawnAt: 0 }); changed = true; } continue; }
+    if (boss.down) {
+      if (now < boss.respawnAt) continue;
+      Object.assign(boss, { down: false, hp: boss.maxHp, respawnAt: 0 }); changed = true;
+    }
+    const due = roamerStop(roamer, world, now);
+    if (due === at || watched.some((c) => c.roomId === at && isEngaged(world, c))) continue;
+    world.rooms[at].mobs = world.rooms[at].mobs.filter((m) => m !== boss);
+    world.rooms[due].mobs.push({ ...boss, hp: boss.maxHp });
+    changed = true;
   }
   return changed;
 }
@@ -1359,6 +1404,7 @@ export function reduceWorld(prev, action, opts = {}) {
   const reqId = typeof act.reqId === 'string' ? act.reqId.trim().slice(0, 48) : '';
   const prevSeq = Number(prev?.seq) || 0;
   const res = reduceWorldCore(prev, act, opts);
+  if (res.ok && res.world) award(res, act, opts);
   if (res.ok && !res.silent && res.world && pid && reqId) {
     res.world.ackedReqs = res.world.ackedReqs && typeof res.world.ackedReqs === 'object' ? res.world.ackedReqs : {};
     const ring = Array.isArray(res.world.ackedReqs[pid]) ? res.world.ackedReqs[pid].slice(-11) : [];
@@ -1367,6 +1413,26 @@ export function reduceWorld(prev, action, opts = {}) {
     if ((Number(res.world.seq) || 0) <= prevSeq) res.world.seq = prevSeq + 1;
   }
   return res;
+}
+
+/** Whoever just did something may have earned achievements by it. */
+function award(res, act, { catalog, now = Date.now() } = {}) {
+  const { world } = res; const type = String(act.type || '');
+  const c = world.crawlers?.[String(act.playerId || '').trim() || (world.aiQueue || []).find((q) => q.id === act.queueId)?.crawlerId];
+  if (!c || !c.joinedAt || type === 'world/register') return;
+  const worn = new Set(); const items = [];
+  for (const s of c.inventory || []) { const it = getItemDef(world, catalog, s.itemId); items.push(it); if (s.equipped && it) worn.add(slotFor(it)); }
+  const been = new Set(c.discovered || []);
+  const got = newlyEarned(c, { items, worn, cleared: type === 'world/attack' && !!c.lastRollEvent?.killed && c.lastRollEvent.at === now && !(world.rooms[c.roomId]?.mobs || []).some((m) => !m.down), found: (floor) => FLOORS[floor].rooms.every((r) => been.has(r.id)) });
+  if (!got.length) return;
+  const caughtUp = !Array.isArray(c.achievements) && got.length > 2; // a crawler from before there were any
+  c.achievements = [...(c.achievements || []), ...got.map((a) => ({ id: a.id, at: now }))];
+  const boxes = got.filter((a) => a.box).map((a) => ({ id: nextId(world, 'box'), tier: a.box, label: `${a.box[0].toUpperCase()}${a.box.slice(1)} Box: ${a.name}`, floor: floorOf(c.roomId) }));
+  if (boxes.length) c.loot = [...(c.loot || []), ...boxes];
+  if (caughtUp) {
+    pushFeed(c, { id: nextId(world, 'f'), at: now, kind: 'achievement', text: `🏆 The System has caught up on its paperwork. You’d already earned ${got.length} achievements: ${listOf(got.map((a) => a.name))}.`, ...(boxes.length ? { gains: [{ k: 'loot', text: `${boxes.length} loot ${boxes.length === 1 ? 'box' : 'boxes'}` }] } : {}) });
+  } else for (const a of got) pushFeed(c, { id: nextId(world, 'f'), at: now, kind: 'achievement', text: `🏆 New achievement! ${a.name}. ${a.text}`, ...(a.box ? { gains: [{ k: 'loot', text: `${a.box[0].toUpperCase()}${a.box.slice(1)} box` }] } : {}) });
+  res.silent = false;
 }
 
 function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.now(), rng } = {}) {
@@ -1407,7 +1473,6 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     return { ok: true, world, silent: !added };
   }
 
-  const collapsed = now >= world.collapseAt;
   const pid = String(act.playerId || '').trim();
 
   if (type === 'world/register') {
@@ -1452,6 +1517,8 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
   const wasOnline = isCrawlerOnline(me, now);
   me.lastSeen = now;
 
+  const floor = FLOORS[floorOf(me.roomId)];
+  const collapsed = now >= floorClosesAt(world, floor.n);
   if (type === 'world/heartbeat') {
     const newlySurvived = collapsed && isStairwell(me.roomId) && !me.survived;
     if (newlySurvived) me.survived = true;
@@ -1576,7 +1643,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
   }
 
   if (collapsed) {
-    return { ok: false, world, error: 'Floor One has collapsed! The 6-day countdown reached zero.' };
+    return { ok: false, world, error: `${floor.name} has collapsed${me.survived ? ', and you made it to the stairs in time' : ''}. ${floor.n < LAST_FLOOR ? 'You’re on your way down.' : 'There’s nowhere further down to go yet.'}` };
   }
 
   if (type === 'world/set-pin') {
@@ -1594,10 +1661,47 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     return { ok: true, world, note: raw ? 'Updated PIN.' : 'Cleared PIN.' };
   }
 
+  if (type === 'world/pin') {
+    const text = String(act.text || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+    if (!text) return { ok: false, world, error: 'There’s nothing to write down.' };
+    me.pins = Array.isArray(me.pins) ? me.pins : [];
+    if (me.pins.some((p) => p.text === text)) return { ok: false, world, error: 'That’s already in your notes.' };
+    if (me.pins.length >= 30) return { ok: false, world, error: 'Your notebook is full. Take something out first.' };
+    me.pins.push({ id: nextId(world, 'pin'), text, roomId: ROOM_BY_ID.has(act.roomId) ? act.roomId : me.roomId, at: now });
+    return { ok: true, world, note: 'Pinned.' };
+  }
+  if (type === 'world/unpin') {
+    if (!(me.pins || []).some((p) => p.id === act.pinId)) return { ok: false, world, error: 'That note is already gone.' };
+    me.pins = me.pins.filter((p) => p.id !== act.pinId);
+    return { ok: true, world, note: 'Unpinned.' };
+  }
+  if (type === 'world/hide-mark') { // only for them: the mark is still in the room for everybody else
+    const key = markKey(String(act.roomId || me.roomId), act.text);
+    const gone = new Set(me.hiddenMarks || []);
+    if (gone.has(key)) gone.delete(key); else gone.add(key);
+    me.hiddenMarks = [...gone].slice(-60);
+    return { ok: true, world };
+  }
+
   const owed = WAITS_FOR_ROLL.has(type) ? mustSettle(me) : null;
   if (owed) return { ok: false, world, error: `🎲 Settle your roll first: ${owed.label}.` };
 
+  const showMod = (stat) => sheetCrawlerFromWorld(world, pid, catalog).stats.find((s) => s.key === stat)?.mod || 0;
+  const showbiz = /^world\/(fan|show)-/.test(type) && reduceShowbiz(world, me, act, {
+    now, chaMod: showMod('cha'), statMod: showMod, itemName: (id) => getItemDef(world, catalog, id)?.name || id, addItem: (id) => addItemToInventory(me, id, 1),
+    roll: (mod) => { const r = rollDice(parseDice(withMod('1d20', mod)), rng); return { total: r.total, natural: r.natural, face: r.faces?.[0]?.value ?? r.total - mod }; },
+  });
+  if (showbiz) return showbiz.ok ? { ok: true, world } : { ok: false, world, error: showbiz.error };
+
+  if (type === 'world/descend') {
+    if (!isStairwell(me.roomId)) return { ok: false, world, error: 'Stand at a way down first.' };
+    if (floor.n >= LAST_FLOOR) return { ok: false, world, error: 'This gate stays shut until the floor closes. You’re safe here.' };
+    goDown(world, me, now);
+    return { ok: true, world, note: `${me.name} took the stairs down.` };
+  }
+
   if (type === 'world/move') {
+    walkOut(world, me, now);
     const toRoomId = String(act.roomId || '').trim();
     const curRoom = getRoom(me.roomId);
     const dest = getRoom(toRoomId);
@@ -1643,7 +1747,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
         world.rooms[id].quietUntil = now + STREET_QUIET_MS;
         if (met.kind === 'find') {
           me.gold = (Number.isFinite(me.gold) ? me.gold : STARTING_GOLD) + met.gold;
-          pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'loot', text: `🪙 Something glints between the stones in ${at.title}.`, gains: [{ k: 'gold', text: `+${met.gold} Gold` }] });
+          pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'loot', text: `💰 Something glints on the ground in ${at.title}.`, gains: [{ k: 'gold', text: `+${met.gold} Gold` }] });
         } else {
           world.rooms[id].mobs.push({ ...met.mob, id: nextId(world, 'mob'), down: false, respawnAt: 0, leavesAt: now + STREET_QUIET_MS });
           stop = 'ambush';
@@ -1679,6 +1783,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
       const boxNote = (me.loot || []).length ? ` Your ${me.loot.length} pending Loot Box${me.loot.length > 1 ? 'es' : ''} can now be opened right here!` : '';
       pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'system', text: `🎓 MORDECAI INITIALIZED YOUR CRAWLER HUD! Exact HP & Mana readouts, Heal (Rank 1), and Safe Room services are now online.${boxNote}` });
     }
+    listenFor(me);
     for (const r of found) if (isStairwell(r.id)) pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'milestone', text: `🏆 ${me.name} reached a way down: ${r.title}!` });
 
     // Share new room discovery automatically with party teammates!
@@ -1880,6 +1985,18 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     return hood;
   }
 
+  /** Can they hear a boss who's walking about? Within three places, and which way. */
+  function listenFor(c) {
+    for (const r of ROAMERS) {
+      const at = roamerRoom(r, world); const boss = at && world.rooms[at].mobs.find((m) => m.id === r.mob.id);
+      if (!boss || boss.down || floorOf(at) !== floorOf(c.roomId)) continue;
+      const far = at === c.roomId ? 0 : findRoute(c.roomId, at)?.length ?? 99;
+      if (far > 3) continue;
+      const dir = directionLabel(getRoom(c.roomId), getRoom(at)).toLowerCase();
+      pushFeed(c, { id: nextId(world, 'f'), at: now, kind: 'info', text: far ? r.sound.replace('{dir}', dir ? `to the ${dir}` : 'close by') : r.soundHere });
+    }
+  }
+
   function spotCheckOnEntry(c, room) {
     const foes = room?.kind === 'danger' || room?.kind === 'street' ? (world.rooms[room.id]?.mobs || []).filter((m) => !m.down) : [];
     const sheet = sheetCrawlerFromWorld(world, pid, catalog);
@@ -1925,8 +2042,11 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     say('combat', `${pr.foe} was waiting for you! ${ret.notes.join('; ')}.`);
   }
 
-  /** A monster goes down: the kill, its XP, its loot, the ticker. Returns whether it dropped a box. */
-  function fellMob(c, mob) {
+  /**
+   * A monster goes down: the kill, its XP, its loot, the ticker, and on Floor Two its gold and the audience.
+   * `how`: { style, crit, stunt }. Returns the loot box it dropped, if any, and chips for the feed.
+   */
+  function fellMob(c, mob, how = {}) {
     mob.hp = 0;
     mob.down = true;
     mob.respawnAt = now + (mob.boss ? BOSS_RESPAWN_MS : MOB_RESPAWN_MS);
@@ -1937,15 +2057,33 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     c.xp = (c.xp || 0) + (mob.xp || 15);
     const dropLoot = (mob.xp || 0) >= 25;
     const room = getRoom(c.roomId);
-    const tier = !mob.boss ? 'bronze' : room?.boss === 'floor' ? 'gold' : 'silver';
-    if (dropLoot) c.loot = [...(Array.isArray(c.loot) ? c.loot : []), { id: nextId(world, 'box'), tier, label: `${mob.name} ${mob.boss ? `${tier[0].toUpperCase()}${tier.slice(1)} ` : ''}Loot Box` }];
-    if (mob.boss) {
+    const onFloor = floorOf(c.roomId);
+    const tier = !mob.boss ? 'bronze' : room?.boss === 'floor' || mob.roams ? 'gold' : 'silver';
+    if (dropLoot) c.loot = [...(Array.isArray(c.loot) ? c.loot : []), { id: nextId(world, 'box'), tier, label: `${mob.name} ${mob.boss ? `${tier[0].toUpperCase()}${tier.slice(1)} ` : ''}Loot Box`, ...(onFloor > 1 ? { floor: onFloor } : {}) }];
+    const gains = [{ k: 'xp', text: `+${mob.xp || 15} XP` }, ...(dropLoot ? [{ k: 'loot', text: `${tier[0].toUpperCase()}${tier.slice(1)} Loot Box` }] : [])];
+    const style = STYLES[how.style] ? how.style : '';
+    if (style) c.deeds = { ...(c.deeds || {}), [style]: (Number(c.deeds?.[style]) || 0) + 1 };
+    if (onFloor > 1) { // monsters carry gold from the second floor on, and people are watching
+      const danger = hoodOf(room)?.tier || room?.tier || 1;
+      const gold = danger + (Number(mob.xp) || 0) % 4 + (mob.boss ? danger * 10 : 0);
+      c.gold = (Number.isFinite(c.gold) ? c.gold : STARTING_GOLD) + gold;
+      gains.push({ k: 'gold', text: `+${gold} Gold` });
+      if (hasFame(c)) {
+        const cha = sheetCrawlerFromWorld(world, c.id, catalog).stats.find((s) => s.key === 'cha')?.mod || 0;
+        const foe = String(mob.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+        const h = hypeOf(c, { style, foe, boss: mob.boss ? (room?.boss === 'floor' ? 'floor' : true) : false, roams: !!mob.roams, crit: how.crit, stunt: how.stunt, hpLeft: c.hp / Math.max(1, c.maxHp), tier: danger, cha });
+        gains.push(...onAir(world, c, { ...h, style, foe, label: `${how.stunt ? 'A wild idea beat' : 'Beat'} ${mob.name}` }, cha, now));
+      }
+    }
+    if (mob.boss && !(c.bossLog || []).includes(mob.id)) c.bossLog = [...(c.bossLog || []), mob.id];
+    if (mob.roams) pushFeed(c, { id: nextId(world, 'f'), at: now, kind: 'loot', text: `👑 ${mob.name} goes down, and for the first time in years the tune stops.` });
+    else if (mob.boss) {
       const hood = hoodOf(room);
       const map = chart(c, room);
       pushFeed(c, { id: nextId(world, 'f'), at: now, kind: 'loot', text: `👑 ${mob.name} is down, and ${hood?.name || 'the neighborhood'} goes very quiet.${map ? ' You take the neighborhood map off the body.' : ''}`, ...(map ? { gains: [{ k: 'map', text: `Map of ${map.name}` }] } : {}) });
     }
     pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'kill', text: `💀 ${c.name} obliterated a ${mob.name} in ${getRoom(c.roomId)?.title}!` });
-    return dropLoot;
+    return { box: dropLoot ? `${tier[0].toUpperCase()}${tier.slice(1)}` : '', gains };
   }
 
   /** The fight is over for this crawler: a fresh round for the next one. */
@@ -1972,7 +2110,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
         const from = turn.on.filter((s) => STATUSES[s].dot).map((s) => STATUSES[s].label.toLowerCase()).join(' and ');
         notes.push(`${m.name} takes ${turn.dot} damage (${from})`);
         if (m.hp <= 0) {
-          fellMob(meObj, m);
+          fellMob(meObj, m, { style: 'element' });
           notes.push(`💀 ${m.name} goes down (+${m.xp || 15} XP)`);
           details.push({ mobId: m.id, mobName: m.name, attackName: '', hitVal: 0, targetEvade: 0, hit: false, dealt: 0, dr: 0, extracted: false, felled: true, dot: turn.dot });
           continue;
@@ -1997,7 +2135,8 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
         let extracted = false;
         if (meObj.hp <= 0) {
           meObj.hp = 1;
-          meObj.roomId = nearestWhere(meObj.roomId, (id) => getRoom(id).saferoom && !isStairwell(id) && meObj.discovered.includes(id)) || 'tutorial-guild';
+          meObj.roomId = nearestWhere(meObj.roomId, (id) => getRoom(id).saferoom && !isStairwell(id) && meObj.discovered.includes(id)) || FLOORS[floorOf(meObj.roomId)].rest;
+          meObj.rescues = (Number(meObj.rescues) || 0) + 1;
           if (!meObj.discovered.includes(meObj.roomId)) meObj.discovered.push(meObj.roomId);
           meObj.lastHealAt = nowTs;
           meObj.lastHurt.extracted = true;
@@ -2121,6 +2260,19 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     return { ok: true, world, note: summary };
   }
 
+  if (type === 'world/buy') {
+    if (me.roomId !== SHOP_ROOM) return { ok: false, world, error: `${getRoom(SHOP_ROOM).title} is the only shop there is.` };
+    if ((world.rooms[SHOP_ROOM]?.mobs || []).some((m) => !m.down)) return { ok: false, world, error: 'Nobody’s at the till while there’s something alive in the shop.' };
+    const line = shopStock(world, now).items.find((x) => x.itemId === act.itemId);
+    if (!line) return { ok: false, world, error: 'That’s not on the shelves any more.' };
+    if ((Number(me.gold) || 0) < line.price) return { ok: false, world, error: `That costs ${line.price} Gold, and you have ${Number(me.gold) || 0}.` };
+    me.gold -= line.price;
+    addItemToInventory(me, line.itemId, 1);
+    const name = getItemDef(world, catalog, line.itemId)?.name || line.itemId;
+    pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'loot', text: `🛍️ You buy the ${name}. The till says THANK YOU in eleven languages.`, gains: [{ k: 'item', itemId: line.itemId, text: name }, { k: 'gold', text: `−${line.price} Gold`, bad: true }] });
+    return { ok: true, world, note: `Bought ${name}.` };
+  }
+
   if (type === 'world/bopca-heal') {
     const room = getRoom(me.roomId);
     if (!room?.saferoom) return { ok: false, world, error: 'Bopca bartenders only serve inside Safe Rooms.' };
@@ -2181,6 +2333,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     let dmgTotal = 0;
     let dealt = 0;
     let killed = false;
+    let won = null;
     const mobDr = Math.max(0, Number(mob.dr) || 0);
 
     if (hit) {
@@ -2195,8 +2348,9 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
       mob.hp = Math.max(0, mob.hp - dealt);
       if (mob.hp <= 0) {
         killed = true;
-        const dropLoot = fellMob(me, mob);
-        summary = `💥 ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''}${openingShot ? ` [Opening Shot +${openingBonus}]` : ''} hits ${mob.name} (${hitTotal} vs ${evade}) for ${dealt} dmg${drNote} — SPLAT! ${mob.name} defeated (+${mob.xp || 15} XP${dropLoot ? ', +1 Bronze Loot Box' : ''})!`;
+        won = fellMob(me, mob, { crit, style: winStyle(atk, manaCost) });
+        const dropLoot = won.box;
+        summary = `💥 ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''}${openingShot ? ` [Opening Shot +${openingBonus}]` : ''} hits ${mob.name} (${hitTotal} vs ${evade}) for ${dealt} dmg${drNote} — SPLAT! ${mob.name} defeated (+${mob.xp || 15} XP${dropLoot ? `, +1 ${dropLoot} Loot Box` : ''})!`;
       } else {
         summary = `⚔️ ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''}${openingShot ? ` [Opening Shot +${openingBonus}]` : ''} hits ${mob.name} (${hitTotal} vs ${evade}) for ${dealt} dmg${drNote} (${mob.hp}/${mob.maxHp} HP left).`;
         const left = statusFromHit(atk.type, { margin: hitTotal - evade, crit });
@@ -2259,7 +2413,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
       at: now,
       kind: 'combat',
       text: summary,
-      ...(killed ? { gains: [{ k: 'xp', text: `+${mob.xp || 15} XP` }, ...((mob.xp || 0) >= 25 ? [{ k: 'loot', text: 'Bronze Loot Box' }] : [])] } : {}),
+      ...(won ? { gains: won.gains } : {}),
     });
     const swung = atk.fromItem ? getItemDef(world, catalog, atk.fromItem) : null;
     const line = swung ? null : (me.attacks || []).find((a) => a.name === atk.name);
@@ -2267,6 +2421,15 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     else train(world, me, atk.name, { stat: 'str', attack: line, crit, now, rng });
     syncLevel(world, me, now);
     return { ok: true, world, note: summary };
+  }
+
+  /** Which of the audience's kinds of win this was: what it was done with, or what it was set alight with. */
+  function winStyle(atk, manaCost) {
+    const it = atk.fromItem ? getItemDef(world, catalog, atk.fromItem) : null;
+    if (it?.modded) return 'gadget';
+    if (manaCost > 0) return 'magic';
+    if (ELEMENTS[String(atk.type || '').toLowerCase()]) return 'element';
+    return it ? styleOfFamily(baseOf(it).family) : Number(atk.range) >= 10 ? 'shot' : 'fists';
   }
 
   if (type === 'world/look') {
@@ -2318,6 +2481,15 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     }
     if (ef.manaCost > 0 && me.mana < ef.manaCost) {
       return { ok: false, world, error: `Not enough Mana for ${it.name} (needs ${ef.manaCost}, you have ${me.mana}).` };
+    }
+    if (ef.growth) {
+      if (me.growth) return { ok: false, world, error: 'You’ve already had one of those, and it’s still working.' };
+      me.growth = { since: Number(me.level) || 1, levels: 0 };
+      slot.qty -= 1;
+      if (slot.qty <= 0) me.inventory = me.inventory.filter((x) => x !== slot);
+      const text = `🍪 You eat the ${it.name}. Something in your bones sits up and pays attention. From now on every level adds +1 to ${GROWTH_STATS.map((s) => s.toUpperCase()).join(', ')} at once. The ${savedPoints(me)} points you’ve already saved are still yours.`;
+      pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'level', text });
+      return { ok: true, world, note: text };
     }
     if (ef.manaCost > 0) me.mana = Math.max(0, me.mana - ef.manaCost);
     let hpRestored = 0;
@@ -2389,7 +2561,8 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     const idxBox = (me.loot || []).findIndex((b) => b.id === act.boxId);
     if (idxBox < 0) return { ok: false, world, error: 'Loot box not found.' };
     const [box] = me.loot.splice(idxBox, 1);
-    const pool = LOOT_POOLS[box.weaponBox ? 'weapon' : box.tier] || LOOT_POOLS.bronze;
+    const pools = box.floor > 1 && !box.weaponBox ? FLOOR_TWO_POOLS : LOOT_POOLS;
+    const pool = pools[box.weaponBox ? 'weapon' : box.tier] || pools.bronze;
     const pick = pool[(world.seq + me.kills) % pool.length];
     addItemToInventory(me, pick, 1);
     const goldFound = rollDice(parseDice(LOOT_GOLD[box.tier] || LOOT_GOLD.bronze), rng).total;
@@ -2601,6 +2774,9 @@ function replaceItem(world, c, slot, made) {
   if ((slot.qty ?? 1) > 1) { slot.qty -= 1; slot.equipped = false; } else dropSlot(world, c, slot);
   return id;
 }
+/** How a mark in a room is remembered as hidden: where it is and how it starts. */
+export const markKey = (roomId, text) => `${roomId}::${String(text || '').slice(0, 60)}`;
+
 /** Take one of something out of a bag, and forget homemade items nobody has any more. */
 function dropSlot(world, c, slot) {
   if ((slot.qty ?? 1) > 1) { slot.qty -= 1; return; }
@@ -2677,14 +2853,14 @@ function applyWorldAiRuling(world, act, { catalog, now, fellMob, resetFight, foe
     if (wait > 0) {
       effectsSummary.push('🚫 Long shot refused');
       gains.push({ k: 'blocked', text: `Next long shot in ${formatCooldown(wait)}`, bad: true });
-      return finish('resolve', `Nice try. The System takes one long shot from you every half hour, and you’ve had yours. Ask for something a Floor One crawler could really pull off.`);
+      return finish('resolve', `Nice try. The System takes one long shot from you every half hour, and you’ve had yours. Ask for something a crawler on this floor could really pull off.`);
     }
     if (longShot) me.longShotAt = now;
     const sheet = sheetCrawlerFromWorld(world, pid, catalog);
     const statKey = STAT_KEYS.includes(r.stat) ? r.stat : guessStat(qItem.text);
     const skillObj = r.skill ? sheet.skills.find((s) => s.name.toLowerCase() === String(r.skill).toLowerCase()) : null;
     const mod = (sheet.stats.find((s) => s.key === statKey)?.mod || 0) + skillBonus(skillObj?.rank);
-    const asked = Number.isFinite(Number(r.difficulty)) ? Math.round(Number(r.difficulty)) : difficultyFor(r.skill ? 'unopposed' : 'stat', world.floor || 1);
+    const asked = Number.isFinite(Number(r.difficulty)) ? Math.round(Number(r.difficulty)) : difficultyFor(r.skill ? 'unopposed' : 'stat', floorOf(me.roomId));
     const floorDc = human ? 5 : minDifficulty(tier, heatOf(me, now));
     const diff = longShot ? 20 : Math.max(floorDc, Math.min(MAX_DC, asked));
     const label = String(r.label || `${overruled ? (longShot ? 'Long shot' : 'Earn it') : 'Check'} (${skillObj?.name || statKey.toUpperCase()})`).slice(0, 80);
@@ -2708,7 +2884,7 @@ function applyWorldAiRuling(world, act, { catalog, now, fellMob, resetFight, foe
     effectsSummary.push(longShot ? `🎲 ${label} (natural 20 only)` : `🎲 ${label} (DC ${diff})`);
     // The GM's own words are only right if it asked for this roll and didn't undersell it.
     const text = overruled || longShot
-      ? `Not so fast. ${longShot ? 'That’s a wild ask for Floor One, and the System doesn’t do favors that size.' : 'Nothing down here is free: you’ll have to earn that.'} Roll for it. ${need}`
+      ? `Not so fast. ${longShot ? 'That’s a wild ask, and the System doesn’t do favors that size.' : 'Nothing down here is free: you’ll have to earn that.'} Roll for it. ${need}`
       : (narration || `Roll ${label}. ${need}`);
     return finish('ask-roll', text);
   }
@@ -2749,7 +2925,7 @@ function applyWorldAiRuling(world, act, { catalog, now, fellMob, resetFight, foe
         if (!made) continue;
         if (!human && (!rarityWithin(made.rarity, budget) || (isOutsized(made) && !budget.outsized))) { refuse(`${made.name} was more than that roll could win`); continue; }
       } else if (kind === 'create-item') {
-        made = sanitizeCustomItem(ef.item, { floor: world.floor || 1, idPrefix: `ai-${world.seq}` });
+        made = sanitizeCustomItem(ef.item, { floor: floorOf(me.roomId), idPrefix: `ai-${world.seq}` });
         if (!made) continue;
         if (!human && isOutsized(made) && !budget.outsized) { refuse(`${made.name} takes a natural 20`); continue; }
         if (!human) made = fitItem(made, budget);
@@ -2807,8 +2983,7 @@ function applyWorldAiRuling(world, act, { catalog, now, fellMob, resetFight, foe
       const killed = mob.hp <= 0;
       let took = false;
       if (killed) {
-        const box = fellMob(me, mob);
-        gains.push({ k: 'xp', text: `+${mob.xp || 15} XP` }, ...(box ? [{ k: 'loot', text: 'Bronze Loot Box' }] : []));
+        gains.push(...fellMob(me, mob, { style: 'stunt', stunt: true, crit: qItem.degree === 'crit' }).gains);
         syncLevel(world, me, now);
       } else if (status) took = afflict(mob, status);
       me.firstStrikeUsed = true;
@@ -2873,8 +3048,8 @@ function applyWorldAiRuling(world, act, { catalog, now, fellMob, resetFight, foe
       rt.storyNotes = Array.isArray(rt.storyNotes) ? rt.storyNotes : [];
       const noteText = String(ef.text).trim().slice(0, 180);
       if (noteText && !rt.storyNotes.includes(noteText)) {
-        rt.storyNotes.push(noteText);
-        if (rt.storyNotes.length > 6) rt.storyNotes = rt.storyNotes.slice(-6);
+        rt.storyNotes = [...rt.storyNotes, noteText].slice(-6);
+        rt.storyInfo = [...(rt.storyInfo || []), { text: noteText, by: me.name, at: now }].slice(-6); // who left it and when
         effectsSummary.push('📌 Room Note');
       }
     }
@@ -2898,6 +3073,14 @@ function applyWorldAiRuling(world, act, { catalog, now, fellMob, resetFight, foe
     if (after) pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'combat', text: after.trim() });
   }
 
+  // The audience enjoys a wild idea that works, and a natural 1. A kill has already had its applause.
+  if (isOutcome && !human && !stunt?.killed && hasFame(me) && rewardRoom(me, 'crowd', now).left > 0 && (won ? (qItem.tier || 'routine') !== 'routine' : qItem.natural === 'min')) {
+    recordReward(me, 'crowd', now);
+    const cha = sheetCrawlerFromWorld(world, me.id, catalog).stats.find((s) => s.key === 'cha')?.mod || 0;
+    const hype = (won ? { risky: 3, bold: 5, longshot: 12 }[qItem.tier] || 3 : 2) * (1 + 0.1 * cha);
+    gains.push(...onAir(world, me, { hype, label: won ? `A wild idea: ${qItem.label || title}` : 'A spectacular mess', style: won ? 'stunt' : '', why: [won ? 'nobody saw that coming' : 'it went wrong beautifully'] }, cha, now));
+  }
+
   const hint = gains.find((g) => g.k === 'hint');
   const chips = gains.filter((g) => g.k !== 'hint');
   gains.splice(0, gains.length, ...chips);
@@ -2917,6 +3100,13 @@ export function fallbackOutcomeRuling(qItem) {
     effects: [],
   };
 }
+
+/** What the GM needs to know about the floor a crawler is on. */
+const FLOOR_BRIEF = {
+  1: ['This crawler is on FLOOR ONE. Nobody is watching yet: the cameras for viewers come on at Floor Two. Never mention view counts, followers, fans or sponsors as if they had any.'],
+  2: ['This crawler is on FLOOR TWO, and it is LIVE: aliens are watching. crawler.audience says how many. Now and then (not every time) react as the show would: a comment from a viewer, a replay, a groan because they have won the same way three times. New and daring ideas thrill the audience; repeats bore it. The engine works out views and followers itself, so never state a number of views gained. There are no sponsors yet: those come much later.',
+    'Bosses on this floor can leave their rooms. The Ice Cream Man wanders, and his tune can be heard nearby.'],
+};
 
 /** Build the Gemini Interactions request for a pending persistent-world AI GM queue entry. */
 export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } = {}) {
@@ -2941,15 +3131,18 @@ export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } 
   const recentHistory = (me?.feed || []).slice(-8).map((f) => f.text);
   const recentPartyChat = (party?.chat || []).slice(-6).map((m) => (m.fromName ? `${m.fromName}: ${m.text}` : m.text));
   const recentTicker = (world?.ticker || []).slice(-4).map((t) => t.text);
-  const collapse = formatCollapseCountdown(world?.collapseAt, now);
+  const floor = FLOORS[room?.floor || 1];
+  const collapse = formatCollapseCountdown(floorClosesAt(world, floor.n), now);
+  const fame = me?.fame ? fameOf(me) : null;
 
   const systemInstruction = [
-    'You are the sharp, sardonic, fair Dungeon Crawler Carl Floor One Persistent World AI Game Master.',
+    'You are the sharp, sardonic, fair Dungeon Crawler Carl AI Game Master, running a persistent world.',
     'You are the REFEREE first and the entertainer second. You are not an assistant: do not try to please the player or give them what they ask for. A dungeon where every wish comes true is boring. Your job is a fun, tense, balanced game.',
-    'This is an asynchronous persistent MMORPG server on a real-world 6-day Floor Collapse timer.',
+    'This is an asynchronous persistent MMORPG server. Each floor closes on a real-world timer.',
+    ...FLOOR_BRIEF[floor.n],
     'TONE & LORE:',
     '- Dungeon AI: witty, darkly funny reality-TV showrunner voice; enjoys bold creativity, and enjoys watching it go wrong. Teasing, never cruel.',
-    '- Mordecai (Tutorial Guild Game Guide): jaded, practical veteran alien guide who wants crawlers to survive Floor One.',
+    '- Mordecai (Tutorial Guild Game Guide): jaded, practical veteran alien guide who wants crawlers to survive.',
     '- Keep continuity with recentHistory, recentPartyChat, alreadySearched, and roomStoryNotes so follow-up questions and past room events stay coherent!',
     'CRITICAL RULES:',
     '1. NEVER invent or emit any time/clock/hours effect — real-world time governs the collapse.',
@@ -2963,12 +3156,13 @@ export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } 
     '- Set allowed:false when the attempt is refused or fails, and allowed:true when it works. On a failed roll (input.success false) it does not work and nothing is gained: something should go wrong.',
     '- Now and then make a player who is coasting prove themselves: when referee.heat is 3 or more, ask for a roll on things you would normally wave through.',
     '- When something the crawler learns points one way (a sound, tracks, a smell, a map, a tip), emit a "point-way" effect with the roomId from room.exits and a short reason, and name the direction in the narration. Only point somewhere room.exits really supports.',
-    '3. Keep Floor 1 loot balanced (common/uncommon/rare only, max +1 bonus, max 1d8 weapon dice, no firearms or powered weapons short of a natural 20). Use create-item when a successful roll turns up a custom Floor 1 item. Describe how it looks in item.text, without numbers: the engine works out what it can do.',
+    `3. Keep loot balanced for Floor ${floor.n} (common/uncommon/rare only, max +${Math.min(2, floor.n)} bonus, max 1d${floor.n > 1 ? 10 : 8} weapon dice, no firearms or powered weapons short of a natural 20). Use create-item when a successful roll turns up a custom item. Describe how it looks in item.text, without numbers: the engine works out what it can do.`,
     '   For create-item, item.base says what the thing IS, from the list. Pick the closest one: a dustbin lid held up is a "shield". The engine works out from it where it is worn or held, so never describe it as going anywhere else.',
     '   MODIFYING GEAR: when a crawler wins a roll to change something they carry, use modify-item with its itemId from crawler.gear. "part" must be one of that item’s partsThatFit; "element" changes what kind of damage a weapon does; "withItemId" straps a second thing they carry to the first and uses it up. A normal modification is a DC 13 roll, not a long shot, even on a gun they already own. They need something to make it from. If nothing on the list is close, allow it as decoration in the narration only.',
     '   FIGHTS: when an attempt that hits, trips, burns, traps or blinds a monster wins its roll, use hit-foe with its mobId, and "amount" for damage (1-3 a scrape, 4-8 a real hit) and/or a "status". Use it for anything they come up with: a chandelier dropped is damage and prone, soap on the floor is prone, a fire extinguisher is blinded, a tablecloth is stuck. Without hit-foe nothing happens to the monster, so never say it was hurt and leave it out.',
     '   SCENERY: use scene with a "prop" when something visible is left in the room (a fire, rubble, spilled goo).',
-    '4. When a player leaves a lasting physical mark or change in a room (opened secret panel, broke a sign, left a message, struck a deal with an NPC), emit a short "room-note" effect so other crawlers who visit this room see it!',
+    '4. When a player leaves a lasting physical mark or change in a room (opened secret panel, broke a sign, left a message, struck a deal with an NPC), emit a short "room-note" effect so other crawlers who visit this room see it! Players see these as “marks left in this room”.',
+    '   crawler.notebook is what the player has pinned to remember. Treat it as what the crawler has in mind: refer to it when it fits, and never as proof that something is true.',
     '5. For a prompt with risk/uncertainty, return decision:"ask-roll" with a sensible stat/skill check (DC 10-20) and say what success and failure would mean. For a settled roll outcome or simple RP/inspection, return decision:"resolve" with punchy 1-3 sentence narration.',
     '6. After a roll (mode "outcome") always return decision:"resolve". Never ask for a second roll.',
     '7. Return ONLY valid JSON matching the schema.',
@@ -2976,7 +3170,7 @@ export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } 
 
   const context = {
     mode: qItem.kind,
-    worldClock: { floor: world?.floor || 1, collapseTimeLeft: collapse.text, recentTicker },
+    worldClock: { floor: floor.n, collapseTimeLeft: collapse.text, recentTicker },
     crawler: sheet ? {
       name: sheet.name,
       race: sheet.race,
@@ -2989,6 +3183,8 @@ export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } 
       skills: sheet.skills.map((s) => `${s.name} (rank ${s.rank})`),
       inventory: sheet.inventory.map((i) => `${i.name}${i.equipped ? ' [equipped]' : ''}`),
       gear,
+      notebook: (me?.pins || []).slice(-10).map((p) => `${p.text} (${getRoom(p.roomId)?.title || 'somewhere'})`),
+      ...(fame ? { audience: { followers: fame.followers, watchingNow: watchingNow(fame, now), knownAs: fameRank(fame.followers).name, lastWins: fame.acts.map((a) => STYLES[a]?.[1] || a) } } : {}),
       backstory: (me?.notes || []).slice(0, 6).map((n) => `${n.title}: ${n.text}`),
     } : null,
     room: room ? {
@@ -3128,7 +3324,8 @@ export function worldRosterSummary(world, viewerId, now = Date.now()) {
       roomId: canSeeLocation ? c.roomId : null,
       roomTitle: canSeeLocation ? (getRoom(c.roomId)?.title || '') : 'Unknown location',
       survived: !!c.survived,
-      discoveredCount: (c.discovered || []).length,
+      floor: floorOf(c.roomId),
+      discoveredCount: (c.discovered || []).filter((id) => floorOf(id) === floorOf(c.roomId)).length,
     };
   });
 }

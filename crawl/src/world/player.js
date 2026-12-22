@@ -1,5 +1,5 @@
-// Invite-Only Persistent Floor One World Player Client (crawl/world.html).
-// Independent exploration, real-world 6-day Floor Collapse countdown, interactive Fog-of-War
+// Invite-Only Persistent World Player Client (crawl/world.html).
+// Independent exploration, real-world Floor Collapse countdowns, interactive Fog-of-War
 // World Map with automatic Party Map Sharing, live online teammate presence & Party Chat,
 // embedded 6-page official Paper Character Sheet, typed + voice 24/7 AI GM prompts,
 // zero-poll version update banner, and encrypted player debug logging (`🐞 Bug`).
@@ -13,9 +13,11 @@ import { unpackWavFromRelayChunks, base64ToBytes } from '../aigm.js';
 import { renderPaperSheet } from '../sheet.js';
 import { createVoiceListener, voiceSupported } from '../voice-input.js';
 import {
+  FLOORS,
   WORLD_ROOMS,
+  floorClosesAt,
+  floorOf,
   getRoom,
-  adjacentRooms,
   directionLabel,
   shortestNextStep,
   planRoute,
@@ -60,6 +62,10 @@ import {
   forgetWorldSecret,
 } from './net.js';
 import { createWorldMap } from './map-view.js';
+import { createNotes, pinFor, pinText } from './notes-ui.js';
+import { createShow } from './show-ui.js';
+import { crowd, hasFame, watchingNow } from './fame.js';
+import { savedPoints } from './levels.js';
 import { createWorldBuilder } from './builder-ui.js';
 import { createOptimisticTracker, PENDING_TIMEOUT_MS } from './optimistic.js';
 import { createWorldFightStage } from './fight-ui.js';
@@ -307,7 +313,7 @@ let localSandboxMode = false;
 let connState = 'connecting';
 let remoteVersion = REPO_VERSION;
 let hostVersion = '';
-let activeTab = 'dungeon'; // 'dungeon' | 'sheet' | 'party'
+let activeTab = 'dungeon'; // 'dungeon' | 'sheet' | 'show' | 'party'
 let sheetPage = 'combat';
 let selectedAttackIdx = 0;
 
@@ -337,6 +343,7 @@ const fightStage = createWorldFightStage({
 let joinErr = '';
 let promptDraft = '';
 let chatDraft = '';
+let feedOnly = 'all'; // or 'gm': only what was said between the player and the GM
 let voiceActive = false;
 let voiceStop = null;
 let toastMsg = '';
@@ -512,12 +519,13 @@ function send(action, { attackName = '' } = {}) {
  */
 function updateClockOnly() {
   if (!world) {
-    clockEl.textContent = '⏳ Floor 1 · 6-Day World';
+    clockEl.textContent = '⏳ Crawl World';
     return false;
   }
   const now = worldNow();
-  const cd = formatCollapseCountdown(world.collapseAt, now);
-  clockEl.textContent = cd.collapsed ? '💥 FLOOR COLLAPSED' : `⏳ Collapse: ${cd.text}`;
+  const mine = world.crawlers?.[playerId]; const onFloor = mine ? floorOf(mine.roomId) : now >= floorClosesAt(world, 1) ? 2 : 1;
+  const cd = formatCollapseCountdown(floorClosesAt(world, onFloor), now);
+  clockEl.textContent = cd.collapsed ? `💥 FLOOR ${onFloor} COLLAPSED` : `⏳ Floor ${onFloor} closes: ${cd.text}`;
   clockEl.className = `world-clock-pill${cd.collapsed ? ' collapsed' : ''}`;
   let anyExpired = false;
 
@@ -576,7 +584,7 @@ function computeRenderSignature(w) {
   if (!me) return `picker:${creatingCustom}:${w.id}:${remoteVersion}:${toastMsg}`;
   const rt = w.rooms?.[me.roomId];
   const mobs = (rt?.mobs || []).map((m) => `${m.id}:${m.hp}:${m.down ? 1 : 0}`).join(',');
-  const notes = (rt?.storyNotes || []).length;
+  const notes = notesCard.signature(me, rt);
   const party = me.partyId ? w.parties?.[me.partyId] : null;
   const partySig = party ? `${party.id}:${(party.members || []).length}:${party.chat?.at(-1)?.id || ''}` : '';
   const others = Object.values(w.crawlers).filter((c) => c.id !== playerId).map((c) => `${c.id}:${c.roomId}:${c.level || 1}:${c.partyId || ''}:${(c.discovered || []).length}`).join(',');
@@ -625,6 +633,8 @@ function computeRenderSignature(w) {
     Object.keys(me.hints || {}).join(','),
     others,
     hasQueuedPrompt,
+    show.signature(me),
+    feedOnly,
     me.lastPromptAt || 0,
     cdSig,
     feedTail ? `${feedTail.kind}:${String(feedTail.text || '').slice(0, 48)}` : '',
@@ -769,7 +779,7 @@ function renderCloudJoinGate() {
     h('button', { type: 'submit', class: 'primary' }, 'Enter World'));
 
   return h('section', { class: 'card', style: { maxWidth: '560px', margin: '24px auto' } },
-    h('h1', { style: { marginTop: 0 } }, '🌍 Enter Floor One Persistent World'),
+    h('h1', { style: { marginTop: 0 } }, '🌍 Enter Crawl World'),
     h('p', { class: 'muted' }, 'This is an invite-only multi-player dungeon running on a shared 6-day real-world collapse timer. Open your invite link or enter the 4-character World Code from the GM Host screen.'),
     form,
     joinErr ? h('p', { class: 'small', style: { color: 'var(--accent)', marginTop: '8px' }, role: 'alert' }, joinErr) : null);
@@ -817,7 +827,7 @@ function renderCharacterPicker() {
                   h('span', { class: `wdot${online ? ' on' : ''}`, title: online ? 'Recently active' : 'Offline' }),
                   h('b', null, c.name),
                   c.pin ? h('span', { class: 'pill small', title: 'Protected by 4-digit PIN' }, '🔐 PIN') : null),
-                h('div', { class: 'muted small' }, `${c.race || 'Human'} · ${getRoom(c.roomId)?.title || 'Floor One'}`),
+                h('div', { class: 'muted small' }, `${c.race || 'Human'} · ${getRoom(c.roomId)?.title || 'Floor One'}, Floor ${floorOf(c.roomId)}`),
                 h('div', { class: 'muted small' }, `HP ${c.hp}/${c.maxHp} · Mana ${c.mana}/${c.maxMana} · ${c.kills || 0} kills`))),
             askingPin
               ? h('form', {
@@ -1041,7 +1051,7 @@ function describeItem(id) {
   return { item, use, own: mine ? (mine.equipped ? '✓ You have this equipped' : `🎒 In your bag${mine.qty > 1 ? ` (×${mine.qty})` : ''}`) : 'You don’t have this' };
 }
 
-const CHIP_ICON = { map: '🗺️', item: '🎒', loot: '🎁', gold: '💰', xp: '✨', favor: '⭐', hp: '❤️', mana: '🔷', edge: '⚡', skill: '📈', blocked: '🚫' };
+const CHIP_ICON = { fame: '👁️', map: '🗺️', item: '🎒', loot: '🎁', gold: '💰', xp: '✨', favor: '⭐', hp: '❤️', mana: '🔷', edge: '⚡', skill: '📈', blocked: '🚫' };
 
 /** Which way to walk for a hint: all the way there if they know how, or else to the first door they haven't opened on the way. */
 function hintRoute(roomId) {
@@ -1061,7 +1071,7 @@ function syncMap() {
   const me = world?.crawlers?.[playerId];
   if (!me) return;
   const owed = mustSettle(me);
-  worldMap ??= createWorldMap({ onGo: walkTo, onLook: () => document.querySelector('.world-room-hero')?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) });
+  worldMap ??= createWorldMap({ onGo: walkTo, onLook: () => (document.querySelector('.wfight') || document.querySelector('.world-room-hero'))?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) });
   worldMap.update({
     world,
     viewerId: playerId,
@@ -1077,8 +1087,8 @@ function walkTo(roomId) {
   send({ type: 'world/move', roomId });
 }
 
-function renderFeedEntry(f, { fresh = false } = {}) {
-  const body = segmentFeedText(f.text, feedNames()).map((s, i) => {
+function renderFeedEntry(f, { fresh = false, pin = false } = {}) {
+  const body = segmentFeedText(f.kind === 'prompt' ? f.text.replace(/\s*\(sent to 24\/7 AI GM…\)$/, '') : f.text, feedNames()).map((s, i) => {
     if (s.t === 'text') return s.text;
     if (s.t === 'item') return itemCard.link(s.id, s.text, `${f.id}:${i}`, getItemDef(world, catalog, s.id)?.rarity);
     return h('span', { class: `wf-${s.t}` }, s.text);
@@ -1097,7 +1107,9 @@ function renderFeedEntry(f, { fresh = false } = {}) {
           f.hint.text ? `. ${f.hint.text}` : ''),
         btn(`Go ${route.dir || 'there'}`, () => walkTo(route.next.id), { class: 'primary small' }))
     : null;
-  return h('div', { class: `world-feed-item kind-${f.kind || 'info'}${fresh ? ' fresh' : ''}` },
+  const kept = pin ? pinFor(me, f.text) : null;
+  return h('div', { class: `world-feed-item kind-${f.kind || 'info'}${fresh ? ' fresh' : ''}${pin ? ' can-pin' : ''}` },
+    pin ? btn('📌', () => send(kept ? { type: 'world/unpin', pinId: kept.id } : { type: 'world/pin', text: pinText(f.text) }), { class: 'wf-pin', 'aria-pressed': String(!!kept), 'aria-label': kept ? 'Unpin this from your notes' : 'Pin this to your notes', title: kept ? 'In your notes. Press to unpin.' : 'Keep this in your notes' }) : null,
     h('div', null, body),
     chips.length ? h('div', { class: 'wf-chips' }, chips) : null,
     hint);
@@ -1163,12 +1175,36 @@ function promptLock(me, now) {
   return rem > 0 ? `⏳ ${formatCooldown(rem)}` : '';
 }
 
+/** How many places on a floor are known. */
+const placesFound = (fog, floor) => floor.rooms.filter((r) => fog.discovered.has(r.id)).length;
+
+/** Put words in the GM's box for the player to finish and send. */
+function askGm(text) {
+  promptDraft = text;
+  activeTab = 'dungeon';
+  render();
+  const box = document.getElementById('worldPrompt');
+  if (!box) return;
+  box.value = text;
+  box.scrollIntoView({ block: 'center', behavior: calmMotion() ? 'auto' : 'smooth' });
+  box.focus({ preventScroll: true });
+  box.setSelectionRange(text.length, text.length);
+}
+const calmMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** A few things to try here, for when the box is empty and so is your head. */
+function promptIdeas(room, mobs) {
+  if (mobs.length) return [`I throw something heavy at ${mobs[0].name}`, 'I use the room against them: ', `I try to talk ${mobs[0].name} out of this`];
+  const who = (room?.npcs || []).find((n) => !/^Bopca/.test(n)) || room?.npcs?.[0];
+  const name = who?.replace(/,.*$/, '').replace(/^[A-Z](?=\w+ [a-z])/, (x) => x.toLowerCase()); // “crawlers asleep on their bags”, but “Ines”
+  return [name ? `I talk to ${name}` : 'I stop and listen', 'I look for anything hidden', 'I try to build something from what I have: '];
+}
+
 function renderDungeonTab(me, sheet) {
   const now = worldNow();
   const room = getRoom(me.roomId);
-  const exits = adjacentRooms(me.roomId);
   const rtMobs = (world.rooms?.[me.roomId]?.mobs || []).filter((m) => !m.down);
-  const storyNotes = world.rooms?.[me.roomId]?.storyNotes || [];
+  const floor = FLOORS[room?.floor || 1];
   const fog = effectiveFog(world, playerId);
   const party = me.partyId ? world.parties?.[me.partyId] : null;
   const matesHere = (party?.members || [])
@@ -1184,8 +1220,8 @@ function renderDungeonTab(me, sheet) {
   syncMap();
   const mapCard = h('section', { class: 'card' },
     h('h2', { class: 'world-section-title' },
-      '🗺️ Floor One',
-      h('span', { class: 'muted small' }, `${fog.discovered.size} of ${WORLD_ROOMS.length} places found${party ? ' by your party' : ''}`)),
+      `🗺️ ${floor.name}`,
+      h('span', { class: 'muted small' }, `${placesFound(fog, floor)} of ${floor.rooms.length} places found${party ? ' by your party' : ''}`)),
     worldMap.el,
     h('p', { class: 'muted small wmap-help' }, 'Tap any place you know and you’ll walk there. Drag to look around.'),
     h('a', { class: 'world-lab-link small', href: 'lab/?from=world' }, h('b', null, '🧪 Goblin Tunnel'), ' Try one room in 3D. Your crawler waits here.'));
@@ -1199,7 +1235,7 @@ function renderDungeonTab(me, sheet) {
     enterkeyhint: 'send',
     dataset: { draft: '1' },
     value: promptDraft,
-    placeholder: 'Ask or try anything in this room (AI GM)…',
+    placeholder: 'What do you do?',
     'aria-label': 'Action prompt for AI Game Master',
     oninput: (e) => { promptDraft = e.target.value; },
   });
@@ -1246,7 +1282,7 @@ function renderDungeonTab(me, sheet) {
     h('div', { class: 'world-room-hero-top' },
       room?.saferoom
         ? h('span', { class: 'pill ok small' }, '🛡️ Safe Room · Healing')
-        : h('span', { class: 'pill small' }, room?.subtitle || 'Floor 1'),
+        : h('span', { class: 'pill small' }, room?.subtitle || floor.name),
       h('div', { class: 'world-hero-avas' }, heroAvatars)),
     h('div', { class: 'world-room-hero-title' }, room?.title || me.roomId,
       h('small', null, hood ? hood.name : 'Between neighborhoods')));
@@ -1254,25 +1290,14 @@ function renderDungeonTab(me, sheet) {
   const safeHeal = safeRoomHealStatus(me, now);
   const canBopca = safeHeal.inSafeRoom && (safeHeal.hpNeed > 0 || safeHeal.manaNeed > 0) && (sheet.gold || 0) >= BOPCA_MEAL_COST;
   const safeRoomCard = safeHeal.inSafeRoom
-    ? h('div', { class: 'wb-saferoom-card' },
-        h('div', { class: 'row wrap', style: { alignItems: 'center', justifyContent: 'space-between', gap: '6px' } },
-          h('b', { class: 'small' }, '🛡️ Safe Room Passive Recovery'),
-          h('span', { class: 'muted small' }, `+10% HP (+${safeHeal.hpPerTick} HP) / ${safeHeal.hpIntervalMin} min · +1 Mana / ${safeHeal.manaIntervalMin} min`)),
-        h('div', { class: 'row wrap', style: { gap: '8px', marginTop: '6px', alignItems: 'center' } },
-          h('span', { id: 'worldSafeHpTick', class: `pill small${safeHeal.hpNeed === 0 ? ' ok' : ''}` },
-            safeHeal.hpNeed > 0 ? `💚 Next +${safeHeal.hpPerTick} HP in ${safeHeal.hpCountdown}` : `✓ Health Full (${me.hp}/${me.maxHp})`),
-          h('span', { id: 'worldSafeManaTick', class: `pill small${safeHeal.manaNeed === 0 ? ' ok' : ''}` },
-            safeHeal.manaNeed > 0 ? `🔷 Next +${safeHeal.manaPerTick} Mana in ${safeHeal.manaCountdown}` : `✓ Mana Full (${me.mana}/${me.maxMana})`),
-          h('span', { class: 'pill small' }, `💰 ${sheet.gold} Gold`)),
-        h('div', { class: 'row wrap', style: { gap: '8px', marginTop: '8px', alignItems: 'center' } },
-          btn(
-            optimistic.isPending('world/bopca-heal')
-              ? '🍲 Serving…'
-              : `🍲 Bopca Hot Meal & Mana Toast (${BOPCA_MEAL_COST}g → +50% HP & Mana)`,
-            () => send({ type: 'world/bopca-heal' }),
-            { class: canBopca ? 'primary small' : 'ghost small', disabled: !canBopca || optimistic.isPending('world/bopca-heal') },
-          ),
-          h('span', { class: 'muted small' }, 'Or use Potions / Heal (2 Mana) from your Sheet.')))
+    ? h('div', { class: 'wb-saferoom-card wrest', title: `Resting here: +${safeHeal.hpPerTick} HP every ${safeHeal.hpIntervalMin} min, +1 Mana every ${safeHeal.manaIntervalMin} min` },
+        h('span', { id: 'worldSafeHpTick', class: `pill small${safeHeal.hpNeed === 0 ? ' ok' : ''}` },
+          safeHeal.hpNeed > 0 ? `💚 Next +${safeHeal.hpPerTick} HP in ${safeHeal.hpCountdown}` : `✓ Health Full (${me.hp}/${me.maxHp})`),
+        h('span', { id: 'worldSafeManaTick', class: `pill small${safeHeal.manaNeed === 0 ? ' ok' : ''}` },
+          safeHeal.manaNeed > 0 ? `🔷 Next +${safeHeal.manaPerTick} Mana in ${safeHeal.manaCountdown}` : `✓ Mana Full (${me.mana}/${me.maxMana})`),
+        safeHeal.hpNeed > 0 || safeHeal.manaNeed > 0
+          ? btn(optimistic.isPending('world/bopca-heal') ? '🍲 Serving…' : `🍲 Hot meal, ${BOPCA_MEAL_COST} Gold: +50% HP & Mana`, () => send({ type: 'world/bopca-heal' }), { class: canBopca ? 'primary small' : 'ghost small', disabled: !canBopca || optimistic.isPending('world/bopca-heal') })
+          : null)
     : null;
 
   const combatBusy = optimistic.isPending('world/attack') || optimistic.isPending('world/guard') || optimistic.isPending('world/end-round') || optimistic.isPending('world/flee');
@@ -1321,22 +1346,40 @@ function renderDungeonTab(me, sheet) {
           }, `⏳ ${cd.text}`))))
     : null;
 
-  const engagedInCombat = isEngaged(world, me);
   const shutIn = lockedInBy(world, me);
   const lock = promptLock(me, now);
 
-  const stageCard = h('section', { class: 'card' },
+  const marks = notesCard.shown(me, roomState);
+  const looks = (room?.pois || []).map((poi) => {
+    const done = (me.searchedPois || []).includes(poi.id);
+    const busyHere = optimistic.isPending('world/search', poi.id);
+    const wait = done ? 0 : remainingCooldownMs(me.poiCooldowns, poi.id, now);
+    const what = h('b', null, `${poi.icon} ${poi.label}`);
+    if (wait > 0) {
+      return h('span', { class: 'wroom-act is-waiting' }, what,
+        h('small', { 'data-cd-until': String(Number(me.poiCooldowns[poi.id])), 'data-cd-prefix': 'Try again in ' }, `Try again in ${formatCooldown(wait)}`),
+        (me.favor || 0) >= 1 ? btn('⭐ Now, for 1 Favor', () => send({ type: 'world/search', poiId: poi.id, spendFavor: true }), { class: 'small', disabled: busyHere, title: 'Spend 1 AI Favor to look again right away' }) : null);
+    }
+    return btn(h('span', null, what, h('small', null, done ? '✓ Looked' : busyHere ? 'Looking…' : poi.check ? 'Look closer · 🎲 roll' : 'Look closer')), () => send({ type: 'world/search', poiId: poi.id }), { class: `wroom-act${done ? ' is-done' : ''}`, disabled: done || busyHere });
+  });
+  // One button for all the loot boxes: it opens the next one, and says how many are left.
+  const loot = room?.saferoom ? me.loot || [] : [];
+  const nextBox = loot.find((box) => !optimistic.isPending('world/open-loot', box.id));
+  const boxes = loot.length ? [btn(h('span', null, h('b', null, `🎁 ${loot.length > 1 ? `${loot.length} loot boxes` : loot[0].label}`), h('small', null, !nextBox ? 'Opening…' : loot.length > 1 ? `Open ${nextBox.label}` : 'Open it')), () => send({ type: 'world/open-loot', boxId: nextBox.id }), { class: 'wroom-act is-box', disabled: !nextBox })] : [];
+  const markChip = marks ? [btn(h('span', null, h('b', null, `✍️ ${marks} ${marks === 1 ? 'mark' : 'marks'} left here`), h('small', null, 'See what changed')), () => { const el = document.querySelector('.wmarks'); el?.scrollIntoView({ block: 'center', behavior: calmMotion() ? 'auto' : 'smooth' }); el?.querySelector('button')?.focus({ preventScroll: true }); }, { class: 'wroom-act' })] : [];
+  const here = show.here(world, me, now);
+  const showChips = here.chips.map((c) => btn(h('span', null, h('b', null, c.label), h('small', null, c.small)), c.tab ? openShow : c.go, { class: `wroom-act is-show${c.stairs ? ' is-stairs' : ''}`, 'aria-expanded': c.stairs ? String(!!c.open) : null }));
+  const acts = [...showChips, ...looks, ...boxes, ...markChip];
+
+  const stageCard = h('section', { class: 'card wroom', 'aria-label': 'Where you are' },
     roomHero,
-    h('p', { class: 'small', style: { marginTop: '10px' } }, room?.description || ''),
+    h('p', { class: 'small wroom-text' }, room?.description || ''),
     room?.npcs?.length ? h('p', { class: 'small world-npcs' }, h('b', null, '💬 Here: '), room.npcs.join(' · ')) : null,
     cooldownStrip,
     safeRoomCard,
-    fightStageEl || fightStage.renderOutOfCombatRoll(),
-
-    storyNotes.length
-      ? h('div', { class: 'world-action-list', style: { marginBottom: '10px' } },
-          storyNotes.map((n) => h('div', { class: 'world-feed-item kind-ai' }, `📌 ${n}`)))
-      : null,
+    here.cards,
+    fightStageEl ? null : fightStage.renderOutOfCombatRoll(),
+    shutIn ? h('p', { class: 'small world-shut' }, shutIn) : null,
 
     matesHere.length
       ? h('div', { class: 'row wrap', style: { gap: '6px', marginBottom: '10px' } },
@@ -1344,69 +1387,17 @@ function renderDungeonTab(me, sheet) {
           matesHere.map((m) => h('span', { class: 'pill small' }, h('span', { class: `wdot${m.online ? ' on' : ''}`, style: { marginRight: '5px' } }), m.name)))
       : null,
 
-    h('div', { class: 'row wrap', style: { gap: '6px', marginBottom: '12px' } },
-      shutIn ? h('p', { class: 'small world-shut' }, shutIn) : exits.map((ex) => {
-        const known = fog.discovered.has(ex.id) || fog.charted.has(ex.id);
-        const dir = directionLabel(room, ex);
-        const hint = me.hints?.[ex.id];
-        const targetText = known ? ex.title : `❓ Unexplored${dir ? ` (${dir})` : ''}`;
-        const lbl = engagedInCombat
-          ? `🏃 Disengage → ${targetText}`
-          : `${hint ? '🧭 ' : ''}Walk → ${targetText}`;
-        return btn(lbl, () => walkTo(ex.id), {
-          class: hint ? 'small hinted' : 'ghost small',
-          title: engagedInCombat
-            ? (me.combatGuard ? 'Guarded — safe disengage!' : 'In active combat — walking out triggers a parting strike unless you Guard first!')
-            : hint?.text ? `${hint.text}` : `Walk to ${targetText}`,
-        });
-      })),
+    acts.length ? h('div', { class: 'wroom-acts' }, acts) : null);
 
-    (room?.pois || []).length
-      ? h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
-          room.pois.map((poi) => {
-            const done = (me.searchedPois || []).includes(poi.id);
-            const searchingThis = optimistic.isPending('world/search', poi.id);
-            const poiRem = remainingCooldownMs(me.poiCooldowns, poi.id, now);
-            const poiReadyAt = poiRem > 0 ? Number(me.poiCooldowns[poi.id]) : 0;
-            return h('div', { class: 'world-poi-row' },
-              h('span', { class: 'small' }, `${poi.icon} `, h('b', null, poi.label)),
-              h('div', { class: 'row wrap', style: { gap: '6px', alignItems: 'center' } },
-                poiRem > 0 && !done
-                  ? [
-                      h('button', {
-                        type: 'button',
-                        class: 'ghost small',
-                        disabled: true,
-                        'data-cd-until': String(poiReadyAt),
-                        'data-cd-prefix': '⏳ Retry in ',
-                        title: `Failed check cooldown — ready again in ${formatCooldown(poiRem)}`,
-                      }, `⏳ Retry in ${formatCooldown(poiRem)}`),
-                      (me.favor || 0) >= 1
-                        ? btn('⭐ Retry Now (1 Favor)', () => send({ type: 'world/search', poiId: poi.id, spendFavor: true }), {
-                            class: 'primary small',
-                            disabled: searchingThis,
-                            title: 'Spend 1 AI Favor to bypass the 30-min re-search cooldown',
-                          })
-                        : null,
-                    ]
-                  : btn(
-                      done ? '✓ Checked' : (searchingThis ? '🔍 Inspecting…' : (poi.check ? '🔍 Inspect / Roll' : '🔍 Inspect')),
-                      () => send({ type: 'world/search', poiId: poi.id }),
-                      { class: 'ghost small', disabled: done || searchingThis },
-                    )));
-          }))
-      : null,
+  // On a wide screen a fight takes the big side of the page and the map waits under it, so the GM stays where it was.
+  const fightCard = fightStageEl ? h('section', { class: 'card wfight', 'aria-label': 'The fight' }, fightStageEl) : null;
 
-    room?.saferoom && (me.loot || []).length
-      ? h('div', { class: 'world-action-list', style: { marginBottom: '12px' } },
-          me.loot.map((box) => {
-            const openingThis = optimistic.isPending('world/open-loot', box.id);
-            return h('div', { class: 'world-poi-row' },
-              h('span', { class: 'small' }, `🎁 ${box.label}`),
-              btn(openingThis ? '🎁 Opening…' : 'Open Box', () => send({ type: 'world/open-loot', boxId: box.id }), { class: 'primary small', disabled: openingThis }));
-          }))
-      : null,
-
+  const lines = (me.feed || []).filter((f) => !fightStage.spoils(f) && (feedOnly !== 'gm' || f.kind === 'prompt' || f.kind === 'ai')).reverse().slice(0, 25);
+  const only = (id, label) => btn(label, () => { feedOnly = id; render(); }, { class: feedOnly === id ? 'on' : '', 'aria-pressed': String(feedOnly === id) });
+  const talkCard = h('section', { class: 'card wtalk', 'aria-label': 'The AI Game Master and your feed' },
+    h('div', { class: 'wtalk-head' },
+      h('h2', { class: 'world-section-title' }, '💬 AI Game Master'),
+      h('div', { class: 'wtalk-only', role: 'group', 'aria-label': 'What to show' }, only('all', 'Everything'), only('gm', 'Just the GM'))),
     h('form', {
       class: 'world-prompt-bar',
       onsubmit: (e) => {
@@ -1422,10 +1413,9 @@ function renderDungeonTab(me, sheet) {
         disabled: !!lock,
         ...(lock.startsWith('⏳') ? { 'data-cd-until': String(Number(me.lastPromptAt) + AI_PROMPT_COOLDOWN_MS), 'data-cd-prefix': '⏳ ' } : {}),
       }, lock || 'Send')),
-
-    h('h3', { class: 'world-section-title', style: { marginTop: '14px', fontSize: '0.95rem' } }, '📜 Your Dungeon Feed'),
-    h('div', { class: 'world-feed' },
-      (me.feed || []).filter((f) => !fightStage.spoils(f)).reverse().slice(0, 15).map((f, i) => renderFeedEntry(f, { fresh: i === 0 }))));
+    h('div', { class: 'wtalk-ideas', 'aria-label': 'Ideas' }, promptIdeas(room, rtMobs).map((t) => btn(t.trim().replace(/:$/, '…'), () => askGm(t), { class: 'ghost small', title: 'Put this in the box' }))),
+    h('div', { class: 'world-feed', tabindex: '0', 'aria-label': 'What has happened, newest first' },
+      lines.length ? lines.map((f, i) => renderFeedEntry(f, { fresh: i === 0, pin: true })) : h('p', { class: 'muted small' }, 'You haven’t asked the GM anything yet. Try whatever you like: it decides if it works, and what it’ll take.')));
 
   const hudBanner = !me.hudUnlocked
     ? h('div', { class: 'wb-hud-banner', role: 'status' },
@@ -1449,8 +1439,20 @@ function renderDungeonTab(me, sheet) {
     voiceReplayBanner,
     hudBanner,
     ...inviteBanners,
-    h('div', { class: 'world-grid' }, mapCard, stageCard));
+    h('div', { class: 'world-grid world-play' },
+      h('div', { class: 'world-col' }, fightCard, mapCard, notesCard.render(me, roomState, now)),
+      h('div', { class: 'world-col' }, stageCard, talkCard)));
 }
+
+const notesCard = createNotes({ send, ask: askGm, walkTo: (id) => { walkTo(id); }, redraw: () => render() });
+const show = createShow({
+  send,
+  busy: (type) => optimistic.isPending(type),
+  item: (id, key) => itemCard.link(id, getItemDef(world, catalog, id)?.name || id, key, getItemDef(world, catalog, id)?.rarity),
+  name: (id) => getItemDef(world, catalog, id)?.name || id,
+  stat: (key) => sheetCrawlerFromWorld(world, playerId, catalog).stats.find((s) => s.key === key)?.mod || 0,
+  redraw: () => render(),
+});
 
 let lookPanel = null;
 
@@ -1460,7 +1462,7 @@ function renderSheetTab(me, sheet) {
     assetBase,
     packTitle: catalog.packTitle,
     packLogo: catalog.packLogo,
-    scene: { title: getRoom(me.roomId)?.title || 'Floor One', saferoom: !!getRoom(me.roomId)?.saferoom },
+    scene: { title: getRoom(me.roomId)?.title || FLOORS[floorOf(me.roomId)].name, saferoom: !!getRoom(me.roomId)?.saferoom },
     lootOpens: !!getRoom(me.roomId)?.saferoom && !!me.hudUnlocked,
     campaign: { hudLocked: !me.hudUnlocked },
     encounter: rtMobs.length ? { phase: 'act', monsters: rtMobs } : null,
@@ -1495,15 +1497,20 @@ function renderSheetTab(me, sheet) {
   return h('div', null, lookPanel.render({ me, room: getRoom(me.roomId), resolve: (id) => getItemDef(world, catalog, id) }), paper);
 }
 
+const openShow = () => { activeTab = 'show'; render(); };
+
 /** Level and progress to the next one, in the header so it stays in view while you fight. */
-function renderXpBar({ level, into, need, left, pct }) {
+function renderXpBar(me, { level, into, need, left, pct }) {
+  const saved = savedPoints(me);
   xpEl.hidden = false;
   xpEl.title = `${left} XP to Level ${level + 1}. Defeat monsters to earn XP.`;
   fill(xpEl,
     h('b', { class: 'world-xp-level' }, `Level ${level}`),
     h('div', { class: 'world-xp-track', role: 'progressbar', 'aria-label': `XP to Level ${level + 1}`, 'aria-valuemin': '0', 'aria-valuemax': String(need), 'aria-valuenow': String(into) },
       h('div', { class: 'world-xp-fill', style: { width: `${pct}%` } })),
-    h('span', { class: 'world-xp-text' }, `${into} / ${need} XP to Level ${level + 1}`));
+    h('span', { class: 'world-xp-text' }, `${into} / ${need} XP to Level ${level + 1}`),
+    saved ? btn(`🔒 ${saved} points saved`, openShow, { class: 'world-xp-chip', title: 'Stat points from your levels. They unlock on the Third Floor. Press to read more.' }) : null,
+    hasFame(me) ? btn(`👁 ${crowd(watchingNow(me.fame, worldNow()))} watching`, openShow, { class: 'world-xp-chip is-live', title: `${crowd(me.fame.followers)} followers. Press to see The Show.` }) : null);
 }
 
 function renderPartyTab(me) {
@@ -1531,7 +1538,7 @@ function renderPartyTab(me) {
         : btn('✨ Form Party', () => send({ type: 'world/party-create' }), { class: 'primary small' })),
     h('p', { class: 'muted small' },
       party
-        ? `Party Map Sync Active: ${fog.discovered.size} of ${WORLD_ROOMS.length} places found (${sharedRooms.length} revealed by teammates). Online teammates appear live on your Dungeon Map.`
+        ? `Party Map Sync Active: ${placesFound(fog, FLOORS[floorOf(me.roomId)])} of ${FLOORS[floorOf(me.roomId)].rooms.length} places found on ${FLOORS[floorOf(me.roomId)].name} (${sharedRooms.length} revealed by teammates). Online teammates appear live on your Dungeon Map.`
         : 'Form or join a party to automatically share newly discovered rooms on each other’s World Map, see teammates’ live room pins, and use Party Chat!'),
     party
       ? h('div', { style: { marginTop: '10px' } },
@@ -1554,14 +1561,14 @@ function renderPartyTab(me) {
       : null);
 
   const rosterCard = h('section', { class: 'card' },
-    h('h2', { class: 'world-section-title' }, `🧭 Floor One Crawlers (${roster.length})`),
+    h('h2', { class: 'world-section-title' }, `🧭 Crawlers (${roster.length})`),
     h('div', { class: 'world-action-list', style: { marginBottom: '14px' } },
       roster.map((c) => h('div', { class: 'world-roster-row' },
         h('div', null,
           h('span', { class: `wdot${c.online ? ' on' : ''}`, style: { marginRight: '6px' } }),
           h('b', null, c.name),
           c.id === playerId ? h('span', { class: 'pill small', style: { marginLeft: '6px' } }, 'You') : null,
-          h('div', { class: 'muted small' }, `Level ${c.level} · ${c.online ? 'Online' : 'Offline'} · ${c.roomTitle} · ${c.kills} kills`)),
+          h('div', { class: 'muted small' }, `Level ${c.level} · ${c.online ? 'Online' : 'Offline'} · ${c.roomTitle}, Floor ${c.floor} · ${c.kills} kills`)),
         c.id !== playerId && !c.sameParty
           ? btn('Invite to Party', () => send({ type: 'world/party-invite', targetId: c.id }), { class: 'ghost small' })
           : (c.sameParty && c.id !== playerId ? h('span', { class: 'pill ok small' }, 'In Your Party') : null)))),
@@ -1602,7 +1609,7 @@ function draw() {
     hud.hide();
     if (switchBtn) switchBtn.hidden = true;
     fill(appEl, updateBanner, toastEl, h('section', { class: 'card' },
-      h('h2', null, connState === 'closed' ? 'World is Currently Closed' : 'Connecting to Floor One Persistent World…'),
+      h('h2', null, connState === 'closed' ? 'World is Currently Closed' : 'Connecting to Crawl World…'),
       h('p', { class: 'muted' }, connState === 'closed'
         ? 'The GM closed this world temporarily. Your progress is safe—refresh once the GM reopens it.'
         : 'Waiting for the 24/7 World Host snapshot.'),
@@ -1621,7 +1628,7 @@ function draw() {
   }
 
   const sheet = sheetCrawlerFromWorld(world, playerId, catalog);
-  renderXpBar(sheet.xpProgress);
+  renderXpBar(me, sheet.xpProgress);
   if (switchBtn) {
     switchBtn.hidden = false;
     switchBtn.className = showSwitchDrawer ? 'primary small' : 'ghost small';
@@ -1630,13 +1637,16 @@ function draw() {
 
   const switchPanel = renderSwitchDevicePanel(me);
   const inviteCount = (me.pendingInvites || []).length;
+  const calls = show.calls(me, worldNow());
   const tabs = h('nav', { class: 'world-tabs', 'aria-label': 'Persistent World views' },
     btn('🗺️ Dungeon & Map', () => { activeTab = 'dungeon'; render(); }, { class: `world-tab${activeTab === 'dungeon' ? ' on' : ''}` }),
     btn('📄 Character Sheet', () => { activeTab = 'sheet'; render(); }, { class: `world-tab${activeTab === 'sheet' ? ' on' : ''}` }),
+    btn(`📺 The Show${calls ? ` (${calls})` : ''}`, openShow, { class: `world-tab${activeTab === 'show' ? ' on' : ''}` }),
     btn(`👥 Party & Chat${inviteCount ? ` (${inviteCount})` : ''}`, () => { activeTab = 'party'; render(); }, { class: `world-tab${activeTab === 'party' ? ' on' : ''}` }));
 
   let body;
   if (activeTab === 'sheet') body = renderSheetTab(me, sheet);
+  else if (activeTab === 'show') body = show.tab(me, worldNow());
   else if (activeTab === 'party') body = renderPartyTab(me);
   else body = renderDungeonTab(me, sheet);
 

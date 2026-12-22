@@ -1,0 +1,65 @@
+// Going down: taking the stairs, falling when a floor closes, and the highlight reel that decides who's
+// watching when you land. Pure: changes the world it's given.
+import { FLOORS, LAST_FLOOR, ROOM_BY_ID, floorClosesAt, floorOf, isStairwell } from './map.js';
+import { nextId, pushFeed, pushPartyChat, pushTicker } from './journal.js';
+import { STYLES, crowd, newFame, FAME_FROM_FLOOR } from './fame.js';
+
+const n = (v) => Math.max(0, Number(v) || 0);
+const BOSS_NAMES = new Map(Object.values(FLOORS).flatMap((f) => f.rooms).flatMap((r) => r.mobs.filter((m) => m.boss).map((m) => [m.id, m.name])));
+export const bossName = (id) => BOSS_NAMES.get(id) || (id === 'ice-cream-man' ? 'The Ice Cream Man' : id);
+/** Bosses in a list of things somebody has beaten, by id, once each. For saves from before bosses were counted. */
+export const bossesIn = (killLog) => [...new Set((killLog || []).map((k) => [...BOSS_NAMES].find(([, name]) => name === k?.name)?.[0]).filter(Boolean))];
+
+/** What of Floor One was worth filming, and the crowd it draws. Under a thousand followers: the first fan box has to be earned downstairs. */
+export function highlightReel(c) {
+  const bosses = c.bossLog || []; const places = (c.discovered || []).length; const deeds = Object.entries(c.deeds || {}).sort((a, b) => b[1] - a[1]);
+  const clips = [
+    ...bosses.slice(-3).map((id) => ({ icon: '👑', text: `Beating ${bossName(id)}` })),
+    n(c.kills) >= 5 && { icon: '💥', text: `${c.kills} monsters, set to music` },
+    deeds[0]?.[1] >= 5 && { icon: STYLES[deeds[0][0]]?.[0] || '🎬', text: `A montage called “${STYLES[deeds[0][0]]?.[1] || 'Doing Things'}”` },
+    places >= 15 && { icon: '🗺️', text: `${places} places, sped up` },
+    n(c.rescues) > 0 && { icon: '🚑', text: `Being carried out by the collar${c.rescues > 1 ? `, ${c.rescues} times` : ''}` },
+  ].filter(Boolean).slice(0, 5);
+  if (!clips.length) clips.push({ icon: '🥾', text: 'Eleven seconds of you looking for the stairs' });
+  const views = Math.min(16000, 1500 + n(c.kills) * 90 + bosses.length * 1400 + places * 40 + n(c.level) * 300 + (c.achievements || []).length * 120);
+  return { clips, views, followers: Math.min(950, Math.round(views * 0.06)) };
+}
+
+/** Take a crawler to the next floor. `fell`: the floor closed under them, which costs health, gold and the reel. */
+export function goDown(world, c, now, { fell = false } = {}) {
+  const to = FLOORS[Math.min(LAST_FLOOR, floorOf(c.roomId) + 1)];
+  c.descents = [...(c.descents || []), { floor: to.n, at: now, ...(fell ? { fell: true } : {}) }].slice(-6);
+  Object.assign(c, { roomId: to.start, survived: false, hudUnlocked: true, pendingRoll: null, nextRolls: [], hints: {}, combatActions: 2, combatRound: 1, combatGuard: false, firstStrikeUsed: false, quickItemUsedThisRound: false, favorUsedThisRound: false, lastHealAt: now, lastManaAt: now });
+  delete c.trip; delete c.lastHurt;
+  if (!(c.discovered || []).includes(to.start)) c.discovered = [...(c.discovered || []), to.start];
+  const lost = fell ? Math.floor(n(c.gold) / 2) : 0;
+  if (fell) { c.gold = n(c.gold) - lost; c.hp = Math.max(1, Math.min(n(c.hp) || 1, Math.ceil(c.maxHp / 2))); } else { c.hp = c.maxHp; c.mana = c.maxMana; }
+  if (to.n >= FAME_FROM_FLOOR && !c.fame) {
+    c.fame = newFame();
+    const reel = fell ? { clips: [], views: 0, followers: 0 } : highlightReel(c);
+    Object.assign(c.fame, { views: reel.views, followers: reel.followers, hot: Math.round(reel.views * 0.2), hotAt: now });
+    c.arrival = { at: now, floor: to.n, ...reel, ...(fell ? { fell: true, lost } : {}) };
+  }
+  pushFeed(c, {
+    id: nextId(world, 'f'), at: now, kind: 'milestone',
+    text: fell ? `🕳️ ${FLOORS[to.n - 1].name} collapsed under you. You land in ${to.name}, winded and lighter in the pocket.`
+      : `⬇️ You take the stairs down to ${to.name}. Your health and Mana are full again.${c.arrival?.at === now ? ` Your highlight reel is already playing: ${crowd(c.fame.views)} views.` : ''}`,
+    ...(lost ? { gains: [{ k: 'gold', text: `−${lost} Gold`, bad: true }] } : {}),
+  });
+  pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'milestone', text: fell ? `🕳️ ${c.name} fell through to ${to.name}.` : `⬇️ ${c.name} has gone down to ${to.name}!` });
+  const party = c.partyId ? world.parties?.[c.partyId] : null;
+  if (party) pushPartyChat(party, { id: nextId(world, 'c'), at: now, kind: 'system', fromId: null, fromName: 'System', text: `${c.name} is on ${to.name} now.` });
+}
+
+/**
+ * Floor One has closed: everybody still on it goes down, by the stairs if they were at them, or the hard way.
+ * Nobody is moved once the last floor has closed too. Returns true if anything changed.
+ */
+export function closeFloors(world, now) {
+  if (now < floorClosesAt(world, 1) || now >= floorClosesAt(world, LAST_FLOOR)) return false;
+  const late = Object.values(world.crawlers || {}).filter((c) => c && ROOM_BY_ID.has(c.roomId) && floorOf(c.roomId) < LAST_FLOOR);
+  if (!world.floorOneShut) { world.floorOneShut = true; pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'system', text: '💥 FLOOR ONE HAS COLLAPSED. Floor Two is open to viewers.' }); } else if (!late.length) return false;
+  // Somebody who only joined after it had closed walks down like anyone else: it wasn't there to fall from.
+  for (const c of late) goDown(world, c, now, { fell: !world.freeStairs && !isStairwell(c.roomId) && (Number(c.joinedAt) || 0) < floorClosesAt(world, 1) });
+  return true;
+}

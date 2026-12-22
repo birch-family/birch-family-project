@@ -226,15 +226,19 @@ test('AI GM create-item and dynamic equip update live paper-sheet attacks & DR',
   assert.equal(afterSheet.attacks.some((a) => a.name === 'Bookcase Dagger'), true, 'Equipped custom weapon appears on Paper Sheet Page 1');
 });
 
-test('Floor collapse blocks new exploration once 6 real days elapse', () => {
+test('Floor One is gone once 6 real days elapse, and exploring stops for good when Floor Two closes', () => {
   const catalog = buildWorldCatalog();
   let world = createWorld({ now: T0 });
   world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'carl' }, { catalog, now: T0 }).world;
 
   const afterCollapse = T0 + 6 * DAY_MS + 1000;
   const res = reduceWorld(world, { type: 'world/move', playerId: 'p1', roomId: 'hallway' }, { catalog, now: afterCollapse });
-  assert.equal(res.ok, false);
-  assert.match(res.error, /collapsed/i);
+  assert.equal(res.ok, false, 'there is no way back up');
+  const beat = reduceWorld(world, { type: 'world/heartbeat', playerId: 'p1' }, { catalog, now: afterCollapse });
+  assert.equal(beat.world.crawlers.p1.roomId, 'arrivals-hall', 'they fell');
+  const end = reduceWorld(beat.world, { type: 'world/move', playerId: 'p1', roomId: 'information-desk' }, { catalog, now: T0 + 12 * DAY_MS + 1000 });
+  assert.equal(end.ok, false);
+  assert.match(end.error, /collapsed/i);
 });
 
 test('MMO room combat gives 2 actions per round before mobs retaliate, and deducts spell attack mana', () => {

@@ -20,7 +20,7 @@ export const MAX_DC = 25;
 export const LONG_SHOT_COOLDOWN_MS = 30 * MIN;
 
 /** Most the AI GM can hand one crawler in any hour. "gear" counts items and loot boxes together. */
-export const HOURLY_CAPS = { gear: 2, mod: 4, favor: 3, heal: 2, mana: 2 };
+export const HOURLY_CAPS = { gear: 2, mod: 4, favor: 3, heal: 2, mana: 2, crowd: 5 };
 /** Most damage a stunt can do to a monster, by the size of the roll that won it. A critical adds half again. */
 export const STUNT_DAMAGE = { routine: 3, risky: 5, bold: 8, longshot: 14 };
 export const REWARD_WINDOW_MS = HOUR;
@@ -35,7 +35,7 @@ const atLeast = (tier, floor) => TIERS.indexOf(tier) >= TIERS.indexOf(floor);
 
 const GAIN = /\b(?:build|built|craft|make(?!\s+(?:my|our|sure|for|a run)\b)|made|making|create|forge|assemble|invent|fabricate|weld|engineer|find|found|get(?!\s+(?:up|out|down|in|on|off|away|ready|back|closer|past|to)\b)|grab|loot|take(?!\s+(?:a\s+(?:look|breath|step|peek|seat|nap|rest|break)|cover|off|aim)\b)|steal|summon|conjure|wish|(?:want|need)\s+(?:a|an|the|some|my|more)|give me|gimme|hand me|award|grant|receive|acquire|obtain|upgrade|enchant|modify|convert|turn .{1,40} into|pull out|buy|unlock)\b/i;
 const GEAR = /\b(?:weapon|armou?r|sword|blade|dagger|knife|axe|bow|crossbow|mace|hammer|spear|staff|wand|shield|buckler|helmet|gauntlets?|boots|ring|amulet|cloak|potion|elixir|scroll|spell|artifact|relic|gear|loot|box|treasure|gold|coins?|item|gadget|bomb|grenade|explosives?|dynamite|trap|turret|drone|robot|pet|companion|ammo|bullets?)\b/i;
-/** Things that would run away with Floor One if they came easily. */
+/** Things that would run away with the game if they came easily. */
 const OUTSIZED = /\b(?:guns?|firearms?|carbine|rifle|shotgun|pistol|handgun|revolver|musket|smg|minigun|railgun|cannon|bazooka|(?:rocket|grenade|missile) launcher|flamethrower|lightsaber|laser|chainsaw|plasma|tank|mech|nuke|nuclear|legendary|mythic|celestial|epic|divine|god[- ]?(?:mode|like|tier|slayer)|unbreakable|indestructible|invincib\w*|invulnerab\w*|immortal\w*|infinite|unlimited|vorpal)\b/i;
 /** Numbers a player writes into their own reward: "1d8+2", "+10 STR", "DR 5", "50 damage", "level 9". */
 const DEMANDED_NUMBERS = /\b\d*d(?!20\b|100\b)\d+\b|[+]\s?\d+|\b(?:DR|AC|evade|armou?r)\s*(?:of\s*)?\d+|\b\d+\s*(?:damage|dmg|gold|hp|health|mana|xp|favou?r|levels?|stat points?)\b|\blevel\s*\d+|\b\d+\s*(?:ft|feet|foot|yards?|meters?)\s+range\b|\brange\s*(?:of\s*)?\d+/i;
@@ -61,7 +61,7 @@ export function assessAsk(text, { owned = [] } = {}) {
 
   if (RISKY.test(t)) raise('risky', 'something could go wrong');
   if (gains && GEAR.test(t)) raise('bold', 'asks for gear or loot');
-  if (gains && OUTSIZED.test(t)) raise('longshot', 'far beyond Floor One gear');
+  if (gains && OUTSIZED.test(t)) raise('longshot', 'far beyond anything on this floor');
   if (DEMANDED_NUMBERS.test(t) && (gains || GEAR.test(t) || OUTSIZED.test(t))) raise('longshot', 'names its own stats');
   if (CLAIMED_RESULT.test(t)) raise('longshot', 'decides its own result');
   const pushing = PUSHING.test(t);

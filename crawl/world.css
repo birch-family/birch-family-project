@@ -1994,3 +1994,121 @@ button.world-wep-pill[aria-pressed="true"] {
 .wlook-pick { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 0.9rem; }
 .wlook-pick select { min-height: 40px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
 @media (max-width: 640px) { .wlook-body { grid-template-columns: minmax(0, 1fr); } .wlook-stage { height: 260px; } .sk-prog { grid-template-columns: minmax(0, 1fr); gap: 3px; } }
+
+/* ---------------------------------------------------------------- the play page: map and notes on one side, the room and the GM on the other */
+.world-play { grid-template-columns: minmax(0, 1.2fr) minmax(360px, 1fr); }
+.world-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+@media (max-width: 920px) {
+  .world-play { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+  .world-play .world-col { display: contents; }
+  .world-play .wroom { order: 2; }
+  .world-play .wfight { order: 1; scroll-margin-top: 112px; }
+  .world-play .wtalk { order: 3; }
+  .world-play .wnotes { order: 4; }
+}
+
+.wroom { display: flex; flex-direction: column; gap: 10px; }
+.wroom > * { margin: 0; }
+.wroom .world-room-hero { min-height: 84px; padding: 10px 14px; }
+.wroom-text { line-height: 1.45; }
+.wroom-acts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 8px; }
+.wroom-act,
+.page-world button.wroom-act {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px;
+  min-height: 48px; padding: 7px 11px; border-radius: 10px; text-align: left; line-height: 1.25; font-size: 0.88rem;
+  border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 75%, var(--bg)); color: var(--text);
+}
+.wroom-act > span { display: flex; flex-direction: column; gap: 2px; }
+.wroom-act small { font-weight: 500; opacity: 0.85; }
+.page-world button.wroom-act:hover:not(:disabled) { border-color: var(--accent); }
+.page-world button.wroom-act.is-box { border-color: #f59e0b; }
+.page-world button.wroom-act.is-done { opacity: 0.7; }
+
+/* Talking to the GM. It's the heart of the game, so it looks like a conversation. */
+.wtalk { border-color: color-mix(in srgb, #a855f7 55%, var(--border)); }
+.wtalk-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.wtalk-head .world-section-title { margin: 0; }
+.wtalk-only { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.page-world .wtalk-only button { min-height: 36px; padding: 5px 11px; border: 0; border-radius: 0; font-size: 0.82rem; background: transparent; color: var(--text); }
+.page-world .wtalk-only button.on { background: var(--accent); color: var(--accent-ink); }
+.wtalk .world-prompt-bar input { min-height: 46px; font-size: 1rem; border: 1.5px solid color-mix(in srgb, #a855f7 60%, var(--border)); }
+.wtalk .world-prompt-bar button { min-height: 46px; }
+.wtalk-ideas { display: flex; gap: 6px; margin: 8px 0 10px; overflow-x: auto; scrollbar-width: none; }
+.wtalk-ideas::-webkit-scrollbar { display: none; }
+.page-world .wtalk-ideas button { flex: 0 0 auto; max-width: 270px; min-height: 36px; padding: 5px 11px; border-radius: 999px; font-size: 0.82rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wtalk .world-feed { max-height: min(560px, 66vh); }
+.wtalk .kind-prompt { margin-left: 13%; border-left: 0; border-right: 3px solid var(--accent); border-radius: 12px 12px 3px 12px; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.wtalk .kind-ai { margin-right: 7%; border-radius: 3px 12px 12px 12px; background: color-mix(in srgb, #a855f7 11%, var(--surface)); }
+.world-feed-item.kind-fame, .world-feed-item.kind-achievement { border-left-color: #ec4899; }
+.world-feed-item.kind-level, .world-feed-item.kind-milestone { border-left-color: var(--accent); }
+.world-feed-item.can-pin { position: relative; padding-right: 44px; }
+.page-world button.wf-pin { position: absolute; top: 2px; right: 2px; min-width: 38px; min-height: 36px; padding: 0; border: 0; background: transparent; opacity: 0.42; filter: grayscale(1); font-size: 0.88rem; }
+.page-world button.wf-pin:hover, .page-world button.wf-pin:focus-visible { opacity: 1; }
+.page-world button.wf-pin[aria-pressed='true'] { opacity: 1; filter: none; }
+
+/* Notes */
+.wnotes .world-section-title { flex-wrap: wrap; }
+.wnotes-add { display: flex; gap: 8px; margin-bottom: 10px; }
+.wnotes-add input { flex: 1 1 auto; min-width: 0; min-height: 42px; padding: 8px 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 0.94rem; }
+.wnotes-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.wnote { padding: 9px 11px; border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, #facc15 9%, var(--surface)); }
+.wnote p { margin: 0 0 6px; font-size: 0.92rem; line-height: 1.4; overflow-wrap: anywhere; }
+.wnote-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.page-world .wnote-acts button { min-height: 36px; padding: 5px 10px; font-size: 0.82rem; }
+.wmarks { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.wmarks h3, .wshow-col h3 { margin: 12px 0 4px; font-size: 0.95rem; }
+.wmarks h3 { margin-top: 0; }
+.wmarks > p { margin: 0 0 8px; }
+.wmark { padding: 0; background: color-mix(in srgb, #a855f7 9%, var(--surface)); }
+.wmark.is-gone { opacity: 0.6; }
+.page-world button.wmark-head { width: 100%; min-height: 44px; padding: 9px 11px; border: 0; background: transparent; color: var(--text); text-align: left; font-weight: 500; font-size: 0.92rem; line-height: 1.4; }
+.wmark-head > span { display: block; overflow-wrap: anywhere; }
+.wnote-more { padding: 0 11px 10px; display: grid; gap: 8px; }
+
+/* Being watched */
+.page-world button.world-xp-chip { flex: 0 0 auto; min-height: 32px; padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; border: 1px solid var(--border); background: var(--surface); color: var(--text); white-space: nowrap; }
+.page-world button.world-xp-chip.is-live { border-color: #ec4899; }
+@media (max-width: 640px) { .world-xp { flex-wrap: wrap; } }
+.wshow-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.wshow-col .card p { line-height: 1.45; }
+.wshow-card { display: grid; gap: 8px; justify-items: start; padding: 11px 12px; border-radius: 12px; border: 1.5px solid #ec4899; background: color-mix(in srgb, #ec4899 9%, var(--surface)); }
+.wshow-card > * { margin: 0; max-width: 100%; }
+.wshow-card ul { margin: 0; }
+.wshow-card ul.small { padding-left: 18px; display: grid; gap: 3px; }
+.wshow-card.is-stairs { border-color: #a855f7; background: color-mix(in srgb, #a855f7 9%, var(--surface)); }
+.wreel, .wmoments, .wvote, .wshop, .wtrophies { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; width: 100%; font-size: 0.9rem; }
+.wshow-live { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wshow-onair { padding: 2px 8px; border-radius: 6px; background: #b91c1c; color: #fff; font-weight: 800; font-size: 0.78rem; letter-spacing: 0.05em; }
+.wshow-q { font-weight: 700; font-size: 1.02rem; }
+.wshow-card .good { color: var(--ok); } .wshow-card .bad, .wshow-col .bad { color: var(--bad, #dc2626); }
+.wshow-answers { display: grid; gap: 8px; width: 100%; }
+.page-world .wshow-answers button { text-align: left; min-height: 52px; padding: 8px 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.page-world .wshow-answers button:hover:not(:disabled) { border-color: #ec4899; }
+.wshow-answers button > span { display: grid; gap: 2px; }
+.wshow-answers small { font-weight: 500; opacity: 0.85; }
+.wshow-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+.wshow-tile { display: grid; align-content: start; gap: 1px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 75%, var(--bg)); }
+.wshow-tile b { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.wshow-next { display: grid; gap: 5px; margin-top: 10px; }
+.wacts { display: flex; gap: 6px; font-size: 1.35rem; margin: 4px 0; }
+.wmoments li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.wmoments b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wshow-soon { margin: 10px 0; padding-left: 18px; display: grid; gap: 4px; }
+.wvote li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(50px, 1fr) 42px auto; align-items: center; gap: 4px 10px; padding: 5px 0; }
+.wvote li > button { min-height: 36px; }
+@media (max-width: 640px) { .wvote li { grid-template-columns: minmax(0, 1.4fr) minmax(50px, 1fr) 42px; } .wvote li > button { grid-column: 1 / -1; justify-self: start; } }
+.wvote-bar { height: 10px; border-radius: 99px; background: color-mix(in srgb, var(--text) 14%, transparent); overflow: hidden; }
+.wvote-bar i { display: block; height: 100%; border-radius: 99px; background: #ec4899; }
+.wvote-pct { text-align: right; font-variant-numeric: tabular-nums; }
+.wvote .is-won .wvote-name { font-weight: 800; }
+.wshop li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.page-world .wshop button:not(.witem-link) { min-height: 38px; white-space: nowrap; }
+.wtrophies li { display: flex; gap: 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); }
+.wtrophies .ico { font-size: 1.5rem; line-height: 1.2; }
+.wtrophies p { margin: 2px 0 0; }
+.wtrophies { max-height: 520px; overflow-y: auto; }
+.wshow-cards { display: grid; gap: 10px; margin-bottom: 10px; }
+.wrest { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.page-world .wrest button { min-height: 38px; }
+.page-world button.wroom-act.is-show { border-color: #ec4899; background: color-mix(in srgb, #ec4899 9%, var(--surface)); }
+.page-world button.wroom-act.is-stairs { border-color: #a855f7; background: color-mix(in srgb, #a855f7 14%, var(--surface)); }

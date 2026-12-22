@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { WORLD_ROOMS, STREET_QUIET_MS, effectiveFog, findRoute, getRoom, planRoute, roadEvent } from '../src/world/map.js';
+import { FLOORS, WORLD_ROOMS, STREET_QUIET_MS, effectiveFog, findRoute, getRoom, planRoute, roadEvent } from '../src/world/map.js';
 import { BOSS_RESPAWN_MS, applyWorldTimeTick, buildWorldCatalog, createWorld, fillRooms, lockedInBy, migrateWorld, reduceWorld, slimWorld } from '../src/world/state.js';
 import { createOptimisticTracker } from '../src/world/optimistic.js';
 
@@ -62,7 +62,8 @@ test('something alive in the way stops you there, and routes go round it when th
 
 test('a route never goes through a sealed room or picks a boss when there is another way', () => {
   const w = setup();
-  for (const r of WORLD_ROOMS) {
+  assert.equal(planRoute(w, 'p', 'arrivals-hall'), null, 'the stairs aren’t a hallway');
+  for (const r of FLOORS[1].rooms) {
     if (r.id === 'hallway') continue;
     const path = planRoute(w, 'p', r.id);
     assert.ok(path, r.id);

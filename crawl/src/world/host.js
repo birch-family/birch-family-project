@@ -1,4 +1,4 @@
-// 24/7 GM Laptop Host Dashboard for Floor One Persistent World (crawl/world-host.html).
+// 24/7 GM Laptop Host Dashboard for Crawl World (crawl/world-host.html).
 // Keeps the world alive, auto-renews the Firebase relay every 45 min (0 download bytes),
 // persists to localStorage (+ JSON backup/restore & schema migration), collects Host + Player
 // debug logs (downloadable & shipped via nightlog.js for `node crawl/logs.mjs fetch`),
@@ -9,7 +9,8 @@ import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
 import { h, btn, fill, keepAwake } from '../ui.js';
 import { AI_GM_MODELS, callGeminiAiGm, callGeminiLiveTts, packWavForRelayChunks, testGeminiKey } from '../aigm.js';
 import { createNightLog } from '../nightlog.js';
-import { formatCollapseCountdown, getRoom, WORLD_ROOMS } from './map.js';
+import { FLOORS, LAST_FLOOR, floorClosesAt, formatCollapseCountdown, getRoom } from './map.js';
+import { crowd } from './fame.js';
 import {
   createWorld,
   migrateWorld,
@@ -78,6 +79,7 @@ let netStatus = { state: 'starting', closed: false, mode: worldIsCloud() ? 'clou
 let latestVersion = REPO_VERSION;
 let selectedRoomId = 'hallway';
 const worldMap = createWorldMap({ onPick: (id) => { selectedRoomId = id; render(); } });
+let mapFloor = 1; // the floor the host's map is showing
 let aiBusy = false;
 let aiTestBusy = false;
 let aiTestMsg = '';
@@ -244,7 +246,7 @@ async function streamGeminiVoice({ apiKey, queueId, crawlerId, title = '', text 
   const isMordecai = /mordecai|guide/i.test(title);
   const voice = isMordecai ? 'charon' : 'laomedeia';
   const style = isMordecai
-    ? 'Weathered, gruff, practical alien Game Guide speaking warmly to a Floor One crawler.'
+    ? 'Weathered, gruff, practical alien Game Guide speaking warmly to a crawler.'
     : 'Sardonic, gleeful, darkly funny sci-fi Dungeon AI reality-TV showrunner voice.';
   const t0 = Date.now();
   try {
@@ -388,8 +390,9 @@ function formatShortTime(ts) {
 
 function updateClockOnly() {
   const now = Date.now();
-  const cd = formatCollapseCountdown(world.collapseAt, now);
-  clockEl.textContent = cd.collapsed ? '💥 FLOOR COLLAPSED' : `⏳ Floor 1 Collapse: ${cd.text}`;
+  const open = now < floorClosesAt(world, 1) ? 1 : LAST_FLOOR; // the next one to go
+  const cd = formatCollapseCountdown(floorClosesAt(world, open), now);
+  clockEl.textContent = cd.collapsed ? '💥 EVERY FLOOR HAS CLOSED' : `⏳ Floor ${open} closes: ${cd.text}`;
   clockEl.className = `world-clock-pill${cd.collapsed ? ' collapsed' : ''}`;
 
   const roster = worldRosterSummary(world, null, now);
@@ -529,15 +532,15 @@ function draw() {
             flash(r?.message || 'Logs shipped.');
           }, { class: 'ghost small' })
         : null,
-      btn('🔁 Reset 6-Day World', () => {
-        if (confirm('Start a brand-new 6-day Floor One world? Active crawlers & parties reset, while your saved Custom Crawler Blueprints are preserved!')) {
+      btn('🔁 Reset World', () => {
+        if (confirm('Start a brand-new world from Floor One? Active crawlers & parties reset, while your saved Custom Crawler Blueprints are preserved!')) {
           clearTimeout(aiRetryTimer);
           aiRetryCount = 0;
           lastAiError = '';
           gmReplyForId = null;
           gmReplyDraft = '';
           dispatchHost({ type: 'world/reset', keepBlueprints: world.blueprints || loadSavedBlueprints() });
-          flash('Fresh 6-day Floor One world created (blueprints preserved)!');
+          flash('Fresh world created (blueprints preserved)!');
         }
       }, { class: 'ghost small' })),
     statusFlash ? h('p', { class: 'small', style: { color: '#22c55e', margin: '8px 0 0', fontWeight: '700' } }, statusFlash) : null);
@@ -723,11 +726,12 @@ function draw() {
       : null);
 
   // Map + Live Roster/Parties/Ticker
-  worldMap.update({ world, selectedId: selectedRoomId, now });
+  worldMap.update({ world, selectedId: selectedRoomId, floor: mapFloor, now });
   const mapCard = h('section', { class: 'card' },
     h('h2', { class: 'world-section-title' },
-      '🗺️ Floor One Live World Map (Host View)',
+      `🗺️ ${FLOORS[mapFloor].name}, Live (Host View)`,
       selRoom ? h('span', { class: 'muted small' }, `Selected: ${selRoom.title}`) : null),
+    h('div', { class: 'row wrap', style: { gap: '6px', marginBottom: '8px' } }, Object.values(FLOORS).map((f) => btn(`${f.name} · ${roster.filter((c) => c.floor === f.n).length} here`, () => { mapFloor = f.n; selectedRoomId = f.start; render(); }, { class: f.n === mapFloor ? 'primary small' : 'ghost small', 'aria-pressed': String(f.n === mapFloor) }))),
     worldMap.el,
     selRoom ? h('div', { class: 'world-poi-row', style: { marginTop: '10px' } },
       h('div', null,
@@ -746,11 +750,11 @@ function draw() {
             h('b', null, c.name),
             ' ',
             h('span', { class: 'muted small' }, `· ${c.roomTitle}`),
-            h('div', { class: 'muted small' }, `Level ${c.level} · HP ${c.hp}/${c.maxHp} · ${c.kills} kills · ${c.discoveredCount} of ${WORLD_ROOMS.length} places found`)),
+            h('div', { class: 'muted small' }, `Level ${c.level} · HP ${c.hp}/${c.maxHp} · ${c.kills} kills · Floor ${c.floor}: ${c.discoveredCount} of ${FLOORS[c.floor].rooms.length} places found${world.crawlers[c.id]?.fame ? ` · 👁 ${crowd(world.crawlers[c.id].fame.followers)} followers` : ''}`)),
           c.partyId && world.parties[c.partyId]
             ? h('span', { class: 'pill small' }, `🤝 ${world.parties[c.partyId].name}`)
             : h('span', { class: 'muted small' }, 'Solo'))))
-      : h('p', { class: 'muted small' }, 'Waiting for invited crawlers to enter Floor One…'),
+      : h('p', { class: 'muted small' }, 'Waiting for invited crawlers to enter…'),
     (world.blueprints || []).length
       ? h('div', { style: { marginBottom: '12px' } },
           h('h3', { class: 'world-section-title', style: { fontSize: '0.95rem' } }, `🧬 Saved Custom Blueprints (${world.blueprints.length})`),
@@ -798,7 +802,7 @@ async function boot() {
     transport = await startWorldHostTransport({
       firebaseApiKey: loaded.firebaseApiKey,
       playersKey: loaded.playersKey,
-      getCollapseAt: () => world.collapseAt,
+      getCollapseAt: () => floorClosesAt(world, Date.now() < floorClosesAt(world, 1) ? 1 : LAST_FLOOR),
       onAction: onPlayerAction,
       onLogs(entries) {
         recordLogs(entries, { fromScreen: true });
