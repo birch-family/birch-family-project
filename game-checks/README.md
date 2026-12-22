@@ -351,9 +351,14 @@ the Warlock.
     the middle of the screen, above your character, with its name and no beam ("Loot: Kolkar Drudge",
     "Serpentbloom 7"). With a gamepad it's always mid-screen: Blizzard's gamepad code keeps
     `SoftTargetNameplateInteract` at 0. Not mid-screen while you're fighting.
-  - **The other bodies around you** are counted in the Nearby list ("Kolkar Drudge x2 · loot"). They're mobs you
-    targeted, or whose nameplate went during a fight, asked about once a second for three minutes. WoW
-    doesn't tell an addon where a body lies, so there's no marker over those.
+  - **Bodies you aren't facing** share one bag mid-screen, out of combat ("Loot: Kolkar Drudge +2"), and are
+    counted in the Nearby list ("Kolkar Drudge x2 · loot"). The game's `UNIT_LOOT` event says which bodies
+    have loot for you, wherever you look or stand. As a fallback, mobs you targeted, or whose nameplate went
+    during a fight, are asked about once a second. Each is kept for three minutes.
+  - **The way back:** WoW doesn't tell an addon where a body lies, only where you are. So once you're over 8
+    yards from where you stood when it died, an arrow points back there with the distance ("30 yd back").
+    That's near the body, not on it (a mob shot from range lies further out). Over 150 yards it's dropped.
+    In dungeons WoW doesn't say where you are, so there's a bag but no arrow.
   - **Chests and other objects:** WoW doesn't tell an addon a chest from a mailbox, so it goes by the game's
     loot check, a loot, herb or ore cursor, and names like chest, footlocker, crate, barrel or clam. It
     learns the name of anything else you loot for every character (`lootPlaces`). Fishing doesn't count.
@@ -374,13 +379,15 @@ the Warlock.
   another player's pet or a unit you can't attack (a tamed pet keeps its creature's name, "Sunscale
   Scytheclaw", until you rename it).
 
-  **Nameplate range:** since mobs are noticed by their nameplates, at each Hunter login (with
-  the sound or icons on, out of combat) the addon raises WoW's `nameplateMaxDistance` to the most the game
+  **Nameplate range:** since mobs are noticed by their nameplates, when the Hunter logs out or
+  reloads (with the sound or icons on) the addon raises WoW's `nameplateMaxDistance` to the most the game
   takes: it asks for 80 yards, then 60, then 41, keeps what the game reports, and never lowers it (Classic
   Era caps it at 20, TBC/Wrath Classic at 41, retail at 60; Forever's cap shows once it's tried). A
   character with a hunt list gets this too. If enemy nameplates are off, the addon switches them on once;
   turn them off again (V) and they stay off, and the header status says so.
-  The game saves the setting. Chat says when it's raised, and the header status tooltip and
+  It's done at logout so that no game setting is written while you play: a setting an addon writes runs
+  Blizzard's own code on the addon's account, which can cause errors until `/reload`. The game saves the
+  setting, so it counts from the next login. The header status tooltip and
   Diagnostics show it ("Nameplate range: 41 yd (raised from 20)").
 
   Next to the on/off, the header says what's being watched ("Watching 5 objectives · 9 mobs
@@ -388,6 +395,28 @@ the Warlock.
   mobs drop its item, and a hint when no mob has come near yet (enemy nameplates off).
   Diagnostics shows the same counts ("Nearby quest mobs: 9 mobs came near, 7
   quest mobs, 5 sounds; last: …"); it's saved when you log out, too.
+
+### Craft and disenchant (Hunter)
+
+The Hunter's version of AH Craft Profits, at the top of its checklist: leather crafts that are worth more as
+shards than their materials cost, for **10 of each** (`Disenchant.lua`).
+
+1. Open **Leatherworking** once, and again after learning a recipe. The addon reads your armour and weapon
+   recipes and their materials from the game (soulbound ones too).
+2. Run an Auctionator **Full Scan**. That's the only time prices are worked out (`/w60 profit` does it by hand).
+
+- **Each row:** what 10 cost (each material from the AH or a vendor, whichever is cheaper), what the shards
+  sell for after the 5% cut, the profit, and how the shard sells. **AH list** makes the shopping list for 10.
+- **Best mix** names the best craft for each different shard (up to three), so one shard isn't flooded.
+- **What an item gives:** the 24 crafts from the Reddit guide JB picked use the shard its author got (Small
+  Radiant, Large Radiant or Large Glimmering). Anything else goes by item level: blues always one shard, greens by the
+  Warcraft Wiki's chances for dust, essence and shard. For greens the row's notes say what an unlucky batch makes.
+  Those tables were written for Classic; nobody has published measured ones for Forever.
+- **Not learned yet:** a craft from the guide that would pay is listed too, marked as such.
+- **Sells whole for...** shows when the item itself would bring more than its shards.
+- **Prices** are the lowest listing in the last scan (a price that spiked counts for at most 115% of its
+  recent average), so buying 200 leather can cost more, and selling 10 shards can bring less.
+- The **Profit tracker** books a sold shard at what its cheapest craft cost.
 
 ### The menu (right-click)
 
@@ -485,6 +514,7 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
    - `Checklist.lua` is the in-game checklist window;
    - `RaidBuffs.lua` is the vertical Affliction Warlock raid buffs bar (`/w60 buffs`);
    - `JB.lua` is the minimap button, menu and revive helper;
+   - `Disenchant.lua` works out which leather crafts to disenchant;
    - `Hunt.lua` draws the icons over quest mobs and runs the hunt list;
    - `Shopping.lua` makes the Auctionator lists for items with `ah`;
    - `Data.lua` is **generated**: don't edit it. Change `src/items.js` and run
@@ -567,7 +597,7 @@ To fix it:
 1. Open **Diagnostics** on the page and press **Copy diagnostics**. Paste the text to Claude (or
    whoever is fixing it). It holds the game build, interface number, addon and sync versions, the
    last upload, the recorded errors (the addon's own, plus every Lua error and red message seen on
-   screen, whoever caused it), recent quest turn-ins and every recorded event key. Nothing in
+   screen, whoever caused it, and those of the version before the last update), recent quest turn-ins and every recorded event key. Nothing in
    it is secret.
 2. Fix it and test locally with the fake WoW API harness (step 4 above). Add whatever API the patch
    changed to the harness.
@@ -592,7 +622,7 @@ Other places to look:
 | `src/model.js` | Reset times, game vs manual ticks, newest tick wins, SavedVariables (Lua) parser, diagnostics |
 | `src/sync.js` | Passcode → key, Firebase REST + live stream, "Update the Deck now", demo store |
 | `src/demo.js` | Made-up sample data for `?demo` and tests |
-| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `Checklist.lua` window, `Rules.lua`, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator list, `Hunter.lua` Hunter route progress and quest mob matching, `Hunt.lua` icons over quest mobs and the hunt list, generated `Data.lua`, key bindings), `sync.sh` (upload, page ticks into the game, updates, the update-now listener), `install-steamdeck.sh`, `version.json` |
+| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `Checklist.lua` window, `Rules.lua`, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator list, `Hunter.lua` Hunter route progress and quest mob matching, `Hunt.lua` icons over quest mobs and the hunt list, `Disenchant.lua` crafts worth disenchanting, generated `Data.lua`, key bindings), `sync.sh` (upload, page ticks into the game, updates, the update-now listener), `install-steamdeck.sh`, `version.json` |
 | `tools/addon-manifest.mjs` | Rebuilds `addon/version.json` |
 | `tools/addon-data.mjs` | Rebuilds `addon/WarlockSixty/Data.lua` from `src/items.js` |
 | `tools/addon-sim.lua` | Plays the addon through a session against a fake WoW API, with checks |

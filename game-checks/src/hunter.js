@@ -15,6 +15,7 @@
 //   prof: a profession's 1-300 route in src/professions.js (ticks itself at 300)
 
 export const HUNTER_SECS = [
+  { id: 'daily', name: 'Craft and disenchant', sub: 'Leather crafts worth more as shards than they cost, for 10 of each. Filled by an Auctionator Full Scan.' },
   { id: 'once', name: 'Leveling 10-20', sub: 'Quest hubs in route order. Click a hub for the quests to take and skip.' },
 ];
 

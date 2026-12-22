@@ -149,6 +149,11 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   assert.doesNotMatch(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Lua errors seen|Red messages/, 'no lists without any');
   g.diag = { ...g.diag, luaErrs: [{ msg: 'Blizzard_X.lua:1: oops', n: 40 }], redErrs: { 1: { msg: 'Too far away.', n: 3 } } };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Lua errors seen in game.*\n  - 40x Blizzard_X\.lua:1: oops\nRed messages seen in game:\n  - 3x Too far away\./);
+  g.diag = { ...g.diag, luaErrs: [{ msg: 'new', n: 1, s: 'X.lua:5: in f' }], before: { v: '1.18.1', errs: { a: { n: 2, msg: 'old one' } }, luaErrs: { 1: { msg: 'old lua', n: 7 } } } };
+  const kept = diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 });
+  assert.match(kept, /- 1x new\n {6}at X\.lua:5: in f/, 'where an error came from');
+  assert.match(kept, /Addon errors in 1\.18\.1, before this update:\n  - 2x old one\nLua errors in 1\.18\.1:\n  - 7x old lua/, 'an update keeps the last version\'s errors');
+  g.diag = { ...g.diag, before: undefined };
   g.diag = { ...g.diag, interact: '4 changes; last object: Serpentbloom, cursor pickup' };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Interact target: 4 changes; last object: Serpentbloom, cursor pickup/);
   g.diag = { ...g.diag, disenchant: '7 bag slots looked at, 4 faded (Enchanting 75)', petProbe: 'GetPetHappiness=nil; family Cat' };
