@@ -421,16 +421,22 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
   another player's pet or a unit you can't attack (a tamed pet keeps its creature's name, "Sunscale
   Scytheclaw", until you rename it).
 
-  **Nameplate range:** mobs are noticed by their nameplates, so (with the sound or icons on, or a hunt list)
-  the first time you open the in-game checklist after logging in, out of combat, the addon raises WoW's
-  `nameplateMaxDistance` to the most the game takes and says so in chat. It asks for 80 yards, then 60, then
-  41, keeps what the game reports, and never lowers it (Classic Era caps it at 20, TBC/Wrath Classic at 41,
-  retail at 60; Forever's cap shows once it's tried). It's one change per login, and none if the range is
-  already there. Diagnostics shows the range you logged in with. If enemy nameplates are off, the addon
-  switches them on once, at logout; turn them off again (V) and they stay off, and the header status says so.
-  It isn't done by itself at login because a setting an addon writes runs Blizzard's own code on the addon's
-  account, which can cause errors until `/reload`. 1.19.0 and 1.19.1 only did it at logout, and WoW seems to
-  put the range back at login.
+  **Nameplate range:** mobs are noticed by their nameplates, so the first time you open the in-game
+  checklist after logging in (or `/reload`), out of combat, the addon raises WoW's `nameplateMaxDistance` to
+  the most the game takes. It asks for 80 yards, then 60, then 41, keeps what the game reports, and never
+  lowers it (Classic Era caps it at 20, TBC/Wrath Classic at 41, retail at 60; Forever's cap shows once it's
+  tried). It's one change per login, and none if the range is already there.
+  - **Chat always says what came of it**, once per login: set to the max (and what it was), already at the
+    max, refused by WoW, or not possible in combat (then open the checklist again after the fight).
+  - **The readout** at the right of the checklist header shows the range as the game has it now, and follows
+    changes while the window is open: "Nameplates: 41 yd (max)" in green, or orange when it's below the most
+    this client is known to take. Hover it for what last came of raising it. Diagnostics also shows the
+    range you logged in with.
+  - **Enemy nameplates off:** the readout says "Nameplates off (V)" in red. The addon switches them on once,
+    ever, at logout; turn them off again (V) and they stay off.
+  - It isn't done by itself at login because a setting an addon writes runs Blizzard's own code on the
+    addon's account, which can cause errors until `/reload`. 1.19.0 and 1.19.1 only did it at logout, and WoW
+    seems to put the range back at login.
 
   Next to the on/off, the header says what's being watched ("Watching 5 objectives · 9 mobs
   near, 7 wanted"), or in red that the quest log read nothing. Hover it for each objective and which

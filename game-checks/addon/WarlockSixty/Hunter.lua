@@ -761,7 +761,6 @@ function M.status()
   end
   if platesNote then lines[#lines + 1] = "Nameplate range: " .. platesNote end
   if M.platesOff() then
-    text = text .. " · |cffff6060nameplates are off (V)|r"
     lines[#lines + 1] = "|cffff6060Enemy nameplates are off,|r so quest mobs can't be spotted or get an icon. Press V to show them."
   end
   if stats.seen == 0 then
@@ -772,18 +771,18 @@ function M.status()
 end
 
 -- ---------- Nameplate range ----------
--- Quest mobs are noticed when their nameplate shows, so with the sound or icons on, or with a hunt list,
+-- Quest mobs are noticed when their nameplate shows, so
 -- the nameplate range is raised to the most the game allows: once per login, the first time you open the
 -- checklist out of combat, and only if it's lower. Not by itself while you play: every setting an addon
 -- writes runs Blizzard's own code on the addon's account, and WoW can then block that code with errors
 -- until /reload. 1.19.0 to 1.19.1 only did it at logout, but WoW seems to put the range back at login. It's
--- still done at logout too, for a client that keeps it.
+-- still done at logout too (with the sound or icons on, or a hunt list), for a client that keeps it.
 -- It's WoW's nameplateMaxDistance setting. Each client caps
 -- it (Classic Era 20 yards, TBC/Wrath Classic 41, retail 60; Forever's cap isn't published, and
 -- RareScanner tells its Forever players to ask for 80), refusing or lowering a bigger number, so it asks
 -- for 80, then 60, then 41, and keeps what the game reports. It never lowers it.
 -- With enemy nameplates off nothing can be noticed or drawn, so they're switched on (at logout), once ever:
--- turn them off again (V) and they stay off, and the header status says so.
+-- turn them off again (V) and they stay off, and the header readout says so.
 local PLATE_CVAR = "nameplateMaxDistance"
 
 local function getCvar(name)
@@ -801,25 +800,48 @@ M.getCvar, M.setCvar = getCvar, setCvar
 --- True when the game's enemy nameplates are switched off.
 function M.platesOff() return getCvar("nameplateShowEnemies") == 0 end
 
-local atLogin, triedNow -- the range when you logged in; the checklist has been opened since
+local atLogin, triedNow, saidCombat -- the range when you logged in; tried since; said why not since
 
---- Raises the nameplate range. playing: you opened the checklist (else you're logging out). Returns the note
---- it saved ("41 yd (raised from 20)").
+--- The nameplate range now, in yards (nil if this client has no such setting), and whether it's the most
+--- this client takes (nil when that isn't known yet).
+function M.plateRange()
+  local d = getCvar(PLATE_CVAR)
+  local top = type(WarlockSixtyDB) == "table" and tonumber(WarlockSixtyDB.platesTop) or nil
+  if not d then return nil end
+  return d, top and d >= top
+end
+
+--- What last came of raising it, for the readout's tooltip.
+function M.plateNote() return platesNote and ("Last: " .. platesNote) or nil end
+
+--- Raises the nameplate range. playing: you opened the checklist (else you're logging out); then it always
+--- says in chat what came of it, once per login. Returns the note it saved ("41 yd (raised from 20)").
 function M.widenPlates(playing)
-  local quest = M.soundOn() or (hunt() and hunt().iconsOn())
-  if not (quest or hasPins()) then return platesNote end
   if playing then
-    if triedNow or (InCombatLockdown and InCombatLockdown()) then return platesNote end
+    if triedNow then return platesNote end
+    if InCombatLockdown and InCombatLockdown() then
+      local d, max = M.plateRange()
+      if d and not max and not saidCombat then
+        saidCombat = true
+        if ns.say then ns.say(("Nameplate range is %d yards. It can't be changed in combat: open the checklist again after the fight."):format(d)) end
+      end
+      return platesNote
+    end
     triedNow = true
-  elseif getCvar("nameplateShowEnemies") == 0 and not off("platesAsked") then
-    WarlockSixtyDB.opt = WarlockSixtyDB.opt or {}
-    WarlockSixtyDB.opt.platesAsked = true
-    setCvar("nameplateShowEnemies", 1)
+  else
+    local quest = M.soundOn() or (hunt() and hunt().iconsOn())
+    if not (quest or hasPins()) then return platesNote end
+    if getCvar("nameplateShowEnemies") == 0 and not off("platesAsked") then
+      WarlockSixtyDB.opt = WarlockSixtyDB.opt or {}
+      WarlockSixtyDB.opt.platesAsked = true
+      setCvar("nameplateShowEnemies", 1)
+    end
   end
   WarlockSixtyDB.platesMax = nil -- (up to 1.19.1: learned at logout, where the game may refuse any change)
-  local was = getCvar(PLATE_CVAR)
+  local was, told = getCvar(PLATE_CVAR), nil
   if not was then
     platesNote = "no " .. PLATE_CVAR .. " setting on this client"
+    told = "This client has no nameplate range setting, so it can't be raised."
   else
     local now, top = was, tonumber(WarlockSixtyDB.platesTop) -- the most this client took while you played
     for _, want in ipairs(top and { top } or { 80, 60, 41 }) do
@@ -828,17 +850,21 @@ function M.widenPlates(playing)
       now = getCvar(PLATE_CVAR) or now
       if now > was then break end
     end
-    if playing then WarlockSixtyDB.platesTop = math.max(now, top or 0) end
+    -- 20 is WoW's own default, so a refusal there isn't taken as the most it can do: it's tried again next login
+    if playing and (now > was or now > 20) then WarlockSixtyDB.platesTop = math.max(now, top or 0) end
     if now > was then
       platesNote = ("%d yd (raised from %d)"):format(now, was)
-      if playing and ns.say then ns.say(("Nameplate range set to %d yards (it was %d)."):format(now, was)) end
-    elseif top and now < top then
-      platesNote = ("%d yd (WoW refused %d)"):format(now, top)
+      told = ("Nameplate range set to the max: %d yards (it was %d)."):format(now, was)
+    elseif now < (top or 21) then
+      platesNote = ("%d yd (WoW refused %d)"):format(now, top or 41)
+      told = ("WoW refused to raise the nameplate range: it's still %d yards."):format(now)
     else
       platesNote = ("%d yd (the most this client allows)"):format(now)
+      told = ("Nameplate range is already at the max: %d yards."):format(now)
     end
     if atLogin then platesNote = platesNote .. (", %d at login"):format(atLogin) end
   end
+  if playing and ns.say then ns.say(told .. (M.platesOff() and " Enemy nameplates are switched off, though: press V to show them." or "")) end
   local diag = WarlockSixtyDB and WarlockSixtyDB.diag
   if diag then diag.plates = platesNote end
   if M.onStatus then pcall(M.onStatus) end
