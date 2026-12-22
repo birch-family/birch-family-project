@@ -1565,6 +1565,7 @@ local function toggle()
   end
   win:Show()
   refresh()
+  if ns.hunter and ns.hunter.map then pcall(ns.hunter.map.widenPlates, true) end -- once per login
 end
 
 -- A game record (a writ, a kill, an AH sale/spend) redraws any open window. Many events can arrive

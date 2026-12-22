@@ -528,8 +528,10 @@ WarlockSixtyDB = {
 		},
 		["mainhand"] = "enchant 2628: Wizard Oil box (remembered)",
 		["owned"] = "C_AuctionHouse: 5 active, 0 sold",
+		["plates"] = "no nameplateMaxDistance setting on this client",
 		["profUI"] = "ProfessionsFrame: Thorium Grenade (2 mats, anchor=region)",
 		["profit"] = "T=1 E=2 sell=3 excl=0 stale=0 matMiss=0 prof=3 top=3 checked=0",
+		["questRead"] = "0 open objectives via none: 0 kill, 0 collect, 0 tame, 0 other",
 		["rankcap"] = "Rank Points (id 1901): 3000/5000 this week, 12000 total",
 		["redErrs"] = {
 			[1] = {
@@ -560,7 +562,7 @@ WarlockSixtyDB = {
 		["raidBuffs"] = true,
 		["revive"] = true,
 	},
-	["platesMax"] = 41,
+	["platesTop"] = 41,
 	["questDrops"] = {
 		["kodo horn"] = {
 			["Barrens Kodo"] = true,

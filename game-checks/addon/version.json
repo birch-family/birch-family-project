@@ -29,7 +29,7 @@
     {
       "path": "addon/WarlockSixty/Hunter.lua",
       "to": "addon",
-      "sha256": "537ef7a620d74027c0ba2e7278a982872e8e2a23f8bcdd29cee04305d236f24a"
+      "sha256": "9417540c42775eda2e98b3176c17061fbd6bfdd86e70ad4f6dd1bbfaaa7e8bd5"
     },
     {
       "path": "addon/WarlockSixty/Hunt.lua",
@@ -49,7 +49,7 @@
     {
       "path": "addon/WarlockSixty/Checklist.lua",
       "to": "addon",
-      "sha256": "acfa71e6bdc82abef9fe540f09fa1a80906f609dec99efd8bfee9664caa606e3"
+      "sha256": "a4dcf39c7fa97737933dc039038f8455e83e43ec0cec55b47a365d94c15d99b4"
     },
     {
       "path": "addon/WarlockSixty/RaidBuffs.lua",

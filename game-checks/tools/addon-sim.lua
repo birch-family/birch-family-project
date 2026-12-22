@@ -2173,12 +2173,21 @@ do
     d.luaErrs = nil
   end
   check(cvars.nameplateMaxDistance == "20" and writes == 0, "the addon changes no game settings while you play")
+  WarlockSixtyDB.platesMax = 20 -- (1.19.1 could save this at a logout where the game refused the change)
+  state.combat = true; hns.checklist.toggle(); hns.checklist.toggle(); state.combat = false
+  check(cvars.nameplateMaxDistance == "20" and writes == 0, "opening the checklist in combat doesn't either")
+  hns.checklist.toggle()
+  check(cvars.nameplateMaxDistance == "41" and WarlockSixtyDB.diag.plates:find("^41 yd %(raised from 20%)") and WarlockSixtyDB.platesTop == 41
+    and WarlockSixtyDB.platesMax == nil and chat[#chat]:find("Nameplate range set to 41 yards (it was 20)", 1, true),
+    "opening the checklist raises the nameplate range to the most the game takes (60 refused, 41 kept), and says so")
+  cvars.nameplateMaxDistance, writes = "20", 0
+  hns.checklist.toggle(); hns.checklist.toggle(); hns.checklist.toggle()
+  check(writes == 0, "...only the first time you open it, so it's one change per login")
   hns.hunter.map.widenPlates() -- (what PLAYER_LOGOUT runs; the event itself is fired at the end)
-  check(cvars.nameplateMaxDistance == "41" and WarlockSixtyDB.diag.plates == "41 yd (raised from 20)",
-    "logging out, the Hunter's nameplate range is raised to the most the game takes (60 refused, 41 kept)")
+  check(cvars.nameplateMaxDistance == "41" and writes == 1, "logging out raises it too, straight to the number the game took")
   writes = 0
   hns.hunter.map.widenPlates()
-  check(writes == 0, "...and the refused numbers aren't tried again")
+  check(writes == 0, "...and not when it's already there")
   GetCVar, SetCVar = gcv, nil
   local hunt = WarlockSixtyDB.chars["Testhunt - Forever"]
   check(hunt and hunt.class == "HUNTER" and hunt.ev["spell:tamebeast"] and not hunt.ev["spell:dreadsteed"],
@@ -3286,16 +3295,16 @@ do
       ns.checklist.reload(); ns.checklist.toggle()
     end
     hide("nameplate3")
-    do -- the Warlock's nameplate range goes to the most the game takes too (what logging out runs)
-      local get, set, range, was, max = GetCVar, SetCVar, "20", me.hunt, WarlockSixtyDB.platesMax
-      me.hunt, WarlockSixtyDB.platesMax = nil, nil
+    do -- the Warlock's nameplate range goes to the most the game takes too (at logout, and the first time its checklist opens)
+      local get, set, range, was, max = GetCVar, SetCVar, "20", me.hunt, WarlockSixtyDB.platesTop
+      me.hunt, WarlockSixtyDB.platesTop = nil, nil
       GetCVar = function(k) if k == "nameplateMaxDistance" then return range end return get(k) end
       SetCVar = function(k, v) if k ~= "nameplateMaxDistance" then set(k, v) elseif tonumber(v) <= 41 then range = v end end
       wm.widenPlates()
       check(range == "41", "logging out on the Warlock raises the nameplate range to the most the game takes, with no hunt list")
       range = "20"; wm.widenPlates()
       check(range == "41", "...and again if something lowered it")
-      GetCVar, SetCVar, me.hunt, WarlockSixtyDB.platesMax = get, set, was, max
+      GetCVar, SetCVar, me.hunt, WarlockSixtyDB.platesTop = get, set, was, max
     end
     hide("nameplate1"); hide("nameplate2"); settle()
     ns.hunt.slash("clear")

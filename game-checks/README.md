@@ -421,15 +421,16 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
   another player's pet or a unit you can't attack (a tamed pet keeps its creature's name, "Sunscale
   Scytheclaw", until you rename it).
 
-  **Nameplate range:** since mobs are noticed by their nameplates, when you log out or
-  reload (with the sound or icons on, or a hunt list) the addon raises WoW's `nameplateMaxDistance` to the most the game
-  takes: it asks for 80 yards, then 60, then 41, keeps what the game reports, and never lowers it (Classic
-  Era caps it at 20, TBC/Wrath Classic at 41, retail at 60; Forever's cap shows once it's tried). If enemy nameplates are off, the addon switches them on once;
-  turn them off again (V) and they stay off, and the header status says so.
-  It's done at logout so that no game setting is written while you play: a setting an addon writes runs
-  Blizzard's own code on the addon's account, which can cause errors until `/reload`. The game saves the
-  setting, so it counts from the next login. The header status tooltip and
-  Diagnostics show it ("Nameplate range: 41 yd (raised from 20)").
+  **Nameplate range:** mobs are noticed by their nameplates, so (with the sound or icons on, or a hunt list)
+  the first time you open the in-game checklist after logging in, out of combat, the addon raises WoW's
+  `nameplateMaxDistance` to the most the game takes and says so in chat. It asks for 80 yards, then 60, then
+  41, keeps what the game reports, and never lowers it (Classic Era caps it at 20, TBC/Wrath Classic at 41,
+  retail at 60; Forever's cap shows once it's tried). It's one change per login, and none if the range is
+  already there. Diagnostics shows the range you logged in with. If enemy nameplates are off, the addon
+  switches them on once, at logout; turn them off again (V) and they stay off, and the header status says so.
+  It isn't done by itself at login because a setting an addon writes runs Blizzard's own code on the addon's
+  account, which can cause errors until `/reload`. 1.19.0 and 1.19.1 only did it at logout, and WoW seems to
+  put the range back at login.
 
   Next to the on/off, the header says what's being watched ("Watching 5 objectives · 9 mobs
   near, 7 wanted"), or in red that the quest log read nothing. Hover it for each objective and which
