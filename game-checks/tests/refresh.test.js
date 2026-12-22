@@ -4,7 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPO_VERSION, REPO_VERSION_BARE } from '../../shared/version.js';
-import { APP_FILES, parseRepoVersion, compareVersions, checkLiveVersion, hardRefresh, cacheBustUrl, stripRefreshParam } from '../src/refresh.js';
+import { APP_FILES, parseRepoVersion, compareVersions, checkLiveVersion, hardRefresh, refreshInPlace, cacheBustUrl, stripRefreshParam } from '../src/refresh.js';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -30,6 +30,29 @@ test('checkLiveVersion reports only a strictly newer live version and swallows e
   assert.equal(await checkLiveVersion({ current: 'v0.6.2', fetchFn: fetchNewer }), '');
   assert.equal(await checkLiveVersion({ current: 'v0.7.0', fetchFn: fetchNewer }), '');
   assert.equal(await checkLiveVersion({ current: 'v0.6.1', fetchFn: async () => { throw new Error('offline'); } }), '');
+});
+
+test('refreshInPlace gets fresh data without leaving the page, and asks for a reload only for a newer version', async () => {
+  const serve = (v) => async (url, opt) => {
+    assert.equal(opt.cache, 'no-store');
+    return { ok: true, status: 200, text: async () => `export const REPO_VERSION = '${v}';` };
+  };
+  let loads = 0;
+  const loadData = async () => { loads += 1; };
+  assert.equal(await refreshInPlace({ current: 'v0.6.1', fetchFn: serve('v0.6.1'), loadData }), 'current');
+  assert.equal(await refreshInPlace({ current: 'v0.6.2', fetchFn: serve('v0.6.1'), loadData }), 'current', 'an older cached copy is no update');
+  assert.equal(loads, 2);
+  assert.equal(await refreshInPlace({ current: 'v0.6.1', fetchFn: serve('v0.6.2'), loadData }), 'update');
+  assert.equal(loads, 2, 'the reload brings the data');
+  assert.equal(await refreshInPlace({ current: 'v0.6.1', fetchFn: serve('v0.6.1') }), 'current', 'fine before a passcode is entered');
+
+  await assert.rejects(refreshInPlace({ current: 'v0.6.1', fetchFn: async () => ({ ok: false, status: 503 }), loadData }), /503/);
+  await assert.rejects(refreshInPlace({ current: 'v0.6.1', fetchFn: serve('v0.6.1'), loadData: async () => { throw new Error('offline'); } }), /offline/);
+  await assert.rejects(refreshInPlace({ current: 'v0.6.1', fetchFn: () => new Promise(() => {}), timeoutMs: 10 }), /timed out/);
+
+  const appSrc = readFileSync(join(app, 'src', 'app.js'), 'utf8');
+  const body = appSrc.slice(appSrc.indexOf('async function doHardRefresh'), appSrc.indexOf("refreshBtn.addEventListener('click', doHardRefresh)"));
+  assert.ok(body.indexOf("how === 'current'") > 0 && body.indexOf("how === 'current'") < body.indexOf('hardRefresh({'), 'Refresh leaves the page only after refreshInPlace asked for it');
 });
 
 test('hardRefresh fetches every file with cache: reload before reloading, and stays put if offline', async () => {

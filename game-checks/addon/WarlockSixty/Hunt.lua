@@ -3,16 +3,17 @@
 -- WoW's raid markers are the wrong tool for this on Forever: an addon can't place one, and there are
 -- only eight. What an addon may do freely is draw its own art on a nameplate, for any number of mobs,
 -- in combat too. So this file draws:
---   * over every mob an open quest wants (Hunter): an icon for why (sword: kill, bag: drops, paw: tame),
+-- (all of it on every character, whatever its class or level)
+--   * over every mob an open quest wants: an icon for why (sword: kill, bag: drops, paw: tame),
 --     how many are left, and a beam of light standing on it;
 --   * the same over an object on the ground an open quest wants (a herb like Serpentbloom, a crate):
 --     WoW shows an addon an object only while it's your "soft interact" target, so that's one at a
 --     time, close by and in front of you, mid-screen if it has no nameplate;
---   * for the body or chest in front of you, or your dead target, with loot for you (everyone): a pale bag;
---   * over every mob on your hunt list (any character): a big skull, a pulsing glow, a taller beam and a
+--   * for the body or chest in front of you, or your dead target, with loot for you: a pale bag;
+--   * over every mob on your hunt list: a big skull, a pulsing glow, a taller beam and a
 --     line from the middle of the screen to it, with an alarm, a banner and a flash the first time;
---   * over rare mobs (Hunter, outdoors): their own colour and sound.
--- The border turns green while a mob is in your shooting range; mobs another player tapped go grey.
+--   * over rare mobs (outdoors): their own colour and sound.
+-- The border turns green while a mob is in range of your attacks; mobs another player tapped go grey.
 -- "Nearby" is a small list on screen of what's around, for mobs behind you, and of who's still missing.
 --
 -- Mobs are spotted when their nameplate shows (Hunter.lua raises that range), or when you target, soft
@@ -53,8 +54,13 @@ local SIZES = { { "small", 0.75 }, { "medium", 1 }, { "large", 1.35 }, { "huge",
 -- The alarm for the hunt list; a rare mob plays the ready check, a quest mob a map ping (Hunter.lua).
 local ALARMS = { { "Alarm clock", "ALARM_CLOCK_WARNING_3", 12889 }, { "Raid warning", "RAID_WARNING", 8959 }, { "Loud bell", "ALARM_CLOCK_WARNING_2", 12867 } }
 local RARE_SOUND = { "Ready check", "READY_CHECK", 8960 }
--- Spells whose range says "you can shoot it now" (the second covers a Hunter's melee dead zone).
-local SHOT = { HUNTER = { "Auto Shot", "Raptor Strike" }, WARLOCK = { "Shadow Bolt" } }
+-- Spells whose range says "you can hit it now": any one in range is enough (Raptor Strike covers the
+-- Hunter's melee dead zone). One the character hasn't learned gives no answer; with none, no green border.
+local SHOT = {
+  HUNTER = { "Auto Shot", "Raptor Strike" }, WARLOCK = { "Shadow Bolt" }, MAGE = { "Fireball", "Frostbolt" },
+  PRIEST = { "Smite" }, DRUID = { "Wrath" }, SHAMAN = { "Lightning Bolt" }, PALADIN = { "Judgement" },
+  WARRIOR = { "Charge", "Heroic Strike" }, ROGUE = { "Throw", "Sinister Strike" },
+}
 
 local plates = {}  -- nameplate unit -> true while it shows
 local near = {}    -- nameplate unit -> { unit, guid, name, kind, m, art, inRange, tapped }
@@ -75,7 +81,6 @@ local function opt()
 end
 local function say(m) if ns.say then ns.say(m) end end
 local function now() return (GetTime and GetTime()) or 0 end
-local function hunter() return ns.hunter.active() end
 local function later(s, fn)
   local function run()
     local ok, err = pcall(fn)
@@ -93,8 +98,8 @@ function N.lootOn() return opt().huntLootOff ~= true end
 --- How solid the quest and loot markers are: 0.1 to 1. Hunted and rare mobs are always fully solid.
 function N.opacity() return math.max(0.1, math.min(1, tonumber(opt().huntAlpha) or 1)) end
 
---- Anything to watch for on this character: loot bags are for everyone, the quest markers for the Hunter.
-function N.on() return hunter() or N.hasPins() or N.lootOn() end
+--- Anything to watch for: false only with every marker switched off and nobody hunted.
+function N.on() return N.iconsOn() or N.raresOn() or N.lootOn() or N.hasPins() end
 
 local function note()
   local diag = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.diag
@@ -284,12 +289,12 @@ function N.classify(unit)
   if N.pinOn(unit) then return "pin", nil, nameOf(unit) end
   if not there(unit) then return nil end
   local object = isObject(unit)
-  if hunter() and ((object and N.itemsOn()) or (not object and N.iconsOn())) then
+  if (object and N.itemsOn()) or (not object and N.iconsOn()) then
     local m, name = M.wanted(unit)
     if m then return m.kind, m, name end
   end
   if N.lootOn() and hasLoot(unit) then return "take", nil, nameOf(unit) end
-  if hunter() and not object and N.raresOn() and outdoors() and UnitClassification then
+  if not object and N.raresOn() and outdoors() and UnitClassification then
     local ok, c = pcall(UnitClassification, unit)
     c = ok and plain(c)
     if (c == "rare" or c == "rareelite") and not is(UnitIsDead, unit) and not is(UnitIsPlayer, unit) and not M.notAMob(unit) then
@@ -298,7 +303,7 @@ function N.classify(unit)
   end
 end
 
---- True in your shooting range (a thing to pick up: in reach), false out of it, nil when this character has no spell to tell.
+--- True in range of your attacks (a thing to pick up: in reach), false out of it, nil when this character has no spell to tell.
 local function inShot(unit)
   if pickable(unit) then return is(UnitIsInInteractRange, unit) or nil end -- in reach of your Interact button
   local _, class = UnitClass("player")
@@ -513,7 +518,7 @@ local function alarm(kind, guid, name, inRange)
   if at and now() - at < AGAIN_AFTER then return end
   stats.alarms, stats.last = stats.alarms + 1, tostring(name)
   local c = LOOK[kind][2]
-  local where = inRange and "in shooting range" or "near you"
+  local where = inRange and "in range" or "near you"
   if kind == "pin" then
     local s = N.alarmSound()
     play(s)
@@ -574,12 +579,22 @@ local function noteItem()
     not t and "no marker wanted" or not t.art and "no marker drawn" or t.art.spot and "marker mid-screen (no nameplate)" or "marker on its nameplate")
 end
 
-local guided -- is the arrow leading you to this body? (below)
+-- The bag matters most: the arrow and the distance are extras. So each runs on its own, and one that fails is
+-- switched off for the session (and noted for Diagnostics) while the bag still shows, as it did before them.
+local broken = {}
+local function extra(what, fn, ...)
+  if broken[what] then return nil end
+  local ok, a, b = pcall(fn, ...)
+  if ok then return a, b end
+  broken[what] = true
+  problem = what .. ": " .. tostring(a)
+  if ns.noteError then ns.noteError("Hunt " .. what, a) end
+end
 --- What you could pick up: the interact target (an object or a body), else your target once it's dead.
 function N.lookItem()
   local u = pickable(ITEM) and plateOf(ITEM)
   if u then drop(ITEM); lookAt(u) elseif not pickable(ITEM) then drop(ITEM) else lookAt(ITEM) end
-  if near[u or ITEM] or not N.lootOn() or not body("target") or guided(guidOf("target")) then drop("target")
+  if near[u or ITEM] or not N.lootOn() or not body("target") then drop("target")
   else
     u = plateOf("target")
     if u then drop("target"); lookAt(u) else lookAt("target") end
@@ -590,10 +605,11 @@ end
 -- Bodies around you with loot, faced or not. The game's UNIT_LOOT event says which body (by GUID) has loot
 -- for you, and when it's gone. In case it doesn't come, mobs you targeted, or whose nameplate went during a
 -- fight, are also asked about once a second, for three minutes. The Nearby list names them, and the ones you
--- aren't facing get one bag mid-screen between them, with an arrow to the nearest.
-local bodies = {} -- guid -> { name, at, loot, told (by the event), asked (the game said yes when asked), x, y, map (about where it is) }
+-- aren't facing get one bag mid-screen between them. An arrow and a distance go with it when they can.
+local bodies = {} -- guid -> { name, at, loot, told (by the event), asked (the game said yes when asked),
+--   sx, sy, smap (where you stood when it got loot), x, y, map, seen, rough (about where it is, below) }
 local BODY_TIME, MAX_BODIES = 180, 30
-local BACK_FROM, BACK_TO = 8, 150 -- yards: nearer you're there (and the guess is no better than that), further you've left it
+local BACK_FROM, BACK_TO = 8, 150 -- yards: nearer it's in view anyway, further you've left it
 local watcher = CreateFrame("Frame")
 watcher:Hide()
 
@@ -608,7 +624,7 @@ local function here()
 end
 
 -- Where a mob is: WoW tells an addon only where you are and which way you face. So while you fight your
--- target its spot is worked out: that way, as far off as range checks say (does this item reach it?).
+-- target it's worked out: that way, as far off as range checks say (does this item reach it?).
 -- Items every client knows, by their range in yards; you needn't own them. A second in case one is gone.
 local REACH = { { 5, 8149, 17117 }, { 10, 9606, 17626 }, { 15, 4559 }, { 20, 10645, 4388 }, { 25, 13289 }, { 30, 835, 7734 }, { 35, 18904 }, { 40, 4945 } }
 if C_Item and C_Item.RequestLoadItemDataByID then -- (the game answers only for items it has loaded)
@@ -641,55 +657,32 @@ local function howFar(unit)
   if not lo and not hi then return nil end
   return lo or 0, hi or lo + 5
 end
--- Moves a spot to between lo and hi yards from you, the same way it was (or the way you face).
-local function fit(b, x, y, lo, hi, facing)
-  local dx, dy = b.x and b.x - x or 0, b.y and b.y - y or 0
-  local d = math.sqrt(dx * dx + dy * dy)
-  local want = math.max(lo, math.min(hi, d))
-  if want == d then return end
-  if d < 0.5 then
-    if not facing then return end
-    dx, dy, d = math.cos(facing), math.sin(facing), 1
-  end
-  b.x, b.y = x + dx / d * want, y + dy / d * want
-end
 local function faces()
   local ok, f = pcall(GetPlayerFacing or function() end)
   f = ok and plain(f)
   return type(f) == "number" and f or nil
 end
 
--- Notes where your target is. shot: you just hit it with something, so you face it.
+-- Where a mob is: worked out while it's alive, from how far off it is and the way you face, and then left
+-- alone. shot: you just hit it with something, so you do face it. Running without shooting you may well
+-- face away, so that says nothing, unless it's right on you.
+local OLD, ROUGH = 5, 12 -- seconds a reading is good for; yards between least and most that are too vague for a number
 local function sight(shot)
   local guid = guidOf("target")
   local b = guid and bodies[guid]
-  if not b then return end
-  local x, y, map = here()
-  if not x then return end
-  if is(UnitIsDead, "target") then
-    -- it lies still now: what's known gets closer as you walk up
-    if not b.x or b.map ~= map then return end
-    if is(UnitIsInInteractRange, "target") then fit(b, x, y, 0, 5) return end
-    local lo, hi = howFar("target")
-    if lo then fit(b, x, y, lo, hi) end
-    if not (InCombatLockdown and InCombatLockdown()) and CheckInteractDistance then -- (duel and follow distance; a little differs by race)
-      local close, near28 = reaches(CheckInteractDistance, "target", 3), reaches(CheckInteractDistance, "target", 4)
-      if close then fit(b, x, y, 0, 9) elseif near28 then fit(b, x, y, close == false and 6 or 0, 28) elseif near28 == false then fit(b, x, y, 25, BACK_TO) end
-    end
-    return
-  end
+  if not b or is(UnitIsDead, "target") then return end
   local lo, hi = howFar("target")
   stats.range = lo and ("%d to %d yd"):format(lo, hi) or "WoW doesn't say"
-  if not lo then return end
+  local x, y, map = here()
+  if not lo or not x then return end
   local okS, speed = pcall(GetUnitSpeed or function() end, "player")
   speed = okS and plain(speed)
-  local f = faces()
-  if not shot and lo >= 5 and b.x and b.map == map and type(speed) == "number" and speed > 0 then
-    fit(b, x, y, lo, hi, f) -- running, perhaps away from it: the way it was, as far as it is
-  elseif f then
-    local d = (lo + hi) / 2
-    b.x, b.y, b.map = x + math.cos(f) * d, y + math.sin(f) * d, map
+  local f, d = faces(), (lo + hi) / 2
+  if not f or (not shot and type(speed) == "number" and speed > 0) then
+    if hi > 10 then return end
+    f, d = 0, 0
   end
+  b.x, b.y, b.map, b.seen, b.rough = x + math.cos(f) * d, y + math.sin(f) * d, map, now(), hi - lo > ROUGH
 end
 -- Mobs on you that aren't your target: where you stand is near enough. Others can't be told.
 local function sightOthers()
@@ -702,24 +695,25 @@ local function sightOthers()
     end
   end
 end
+-- It just got loot, so it lies still from here on: keep a fresh reading, else forget it.
 local function placeOf(b, guid)
-  b.sx, b.sy, b.smap = here() -- where you stood: only to tell when you've left it behind
-  if b.x then return end
+  if b.x and now() - (b.seen or 0) <= OLD then return end
+  b.x, b.y, b.map, b.rough = nil, nil, nil, nil
   for _, p in pairs(plates) do
     if type(p) == "table" and p[1] == guid and p.x then b.x, b.y, b.map = p.x, p.y, p.map end
   end
 end
--- How far you are from a body, about, and the way there (yards north and west). nil when not known.
-local function wayBack(b, x, y, map)
-  if not (x and b.x and map == b.map) then return nil end
-  local dx, dy = b.x - x, b.y - y
-  return math.sqrt(dx * dx + dy * dy), dx, dy
-end
-function guided(guid)
-  local b = guid and bodies[guid]
-  if not (b and b.loot) or (InCombatLockdown and InCombatLockdown()) then return false end
-  local d = wayBack(b, here())
-  return d ~= nil and d > BACK_FROM and d <= BACK_TO and faces() ~= nil
+-- How far you are now from a body that's your target (or what you'd interact with), as WoW says: at least
+-- and at most, the last nil for "further". nil when it doesn't say, or in combat (it may not be asked then).
+local function liveFar(guid)
+  if InCombatLockdown and InCombatLockdown() then return nil end
+  for _, unit in ipairs({ ITEM, "target" }) do
+    if guidOf(unit) == guid then
+      if is(UnitIsInInteractRange, unit) then return 0, 5 end
+      local close, near28 = reaches(CheckInteractDistance, unit, 3), reaches(CheckInteractDistance, unit, 4) -- duel, follow
+      if close then return 0, 10 elseif near28 then return close == false and 7 or 0, 28 elseif near28 == false then return 28, nil end
+    end
+  end
 end
 
 local function keep(guid, name)
@@ -790,7 +784,8 @@ do
     f:SetSize(60, 48)
     f.quads = {}
     for i = 1, QUADS do
-      local t = f:CreateTexture(nil, "OVERLAY", nil, i - 1)
+      -- WoW has 16 sublevels, -8 to 7. (1.19.1 counted from 0 to 10, and then neither arrow nor bag showed.)
+      local t = f:CreateTexture(nil, "OVERLAY", nil, i - 9)
       if not t.SetVertexOffset then f.flat = t; break end
       t:SetTexture("Interface\\Buttons\\WHITE8X8")
       t:SetSize(1, 1)
@@ -841,50 +836,101 @@ do
 end
 
 -- The bag for the bodies you aren't facing. Same place as the one for what you face, which goes first.
-local pile, pileSpot, way, pileAs, wayTo
+-- Nothing about the arrow or the distance may decide whether it shows: it goes by where you stood.
+local pile, pileSpot, pileAs
+local guide, wayTo -- the arrow and distance above the bag mid-screen, in a frame of their own
 -- Turns the arrow with you. false when WoW doesn't say which way you face.
 local function aimWay()
   local facing = faces()
   if not facing then return false end
-  turnWay(way, wayTo - facing) -- both count from north, towards west
+  turnWay(guide.arrow, wayTo - facing) -- both count from north, towards west
   return true
 end
+-- Shows the way to body b above the bag f. True when there's something to show.
+local function lead(f, b, guid)
+  wayTo = nil
+  local x, y, map = here()
+  if not (f and b and x) then return false end
+  local bx, by, bmap, rough = b.x, b.y, b.map, b.rough
+  if not bx then bx, by, bmap, rough = b.sx, b.sy, b.smap, true end -- not known: back to where you stood when it died, no number
+  if not bx or bmap ~= map then return false end
+  local dx, dy = bx - x, by - y
+  local d = math.sqrt(dx * dx + dy * dy)
+  local lo, hi = liveFar(guid)
+  if hi and hi <= 10 then return false end -- you're there
+  if lo then
+    -- WoW measures from you to the body itself. If the spot can't be right, it's dropped for good.
+    if d < lo - 4 or d > (hi or 1000) + 4 then b.off = true end
+    d = math.max(lo, math.min(hi or 1000, d))
+  end
+  if not b.off and d <= BACK_FROM or b.off and not lo then return false end
+  if not guide then
+    guide = CreateFrame("Frame", nil, UIParent)
+    guide:SetSize(60, 48)
+    if guide.SetIgnoreParentScale then guide:SetIgnoreParentScale(true) end -- it takes the bag's scale, which does the same
+    guide:SetFrameStrata("LOW")
+    guide.text = guide:CreateFontString(nil, "OVERLAY")
+    guide.text:SetFont("Fonts\\FRIZQT__.TTF", 14, "OUTLINE")
+    guide.text:SetPoint("LEFT", guide, "RIGHT", 4, 0)
+    guide.arrow = extra("arrow", buildWay, guide) or false
+    if guide.arrow then guide.arrow:SetPoint("CENTER") end
+  end
+  if guide.on ~= f then
+    guide.on = f
+    guide:ClearAllPoints()
+    guide:SetPoint("BOTTOM", f.icon, "TOP", 0, 8)
+  end
+  guide:SetScale((f.GetScale and tonumber(f:GetScale())) or 1)
+  guide:SetAlpha(N.opacity())
+  local text = b.off and (hi and ("within %d yd"):format(hi) or ("over %d yd"):format(lo)) or (not rough and ("~%d yd"):format(d + 0.5)) or ""
+  if text ~= guide.said then guide.said = text; guide.text:SetText(text) end
+  if not b.off then wayTo = math.atan2(dy, dx) end
+  if guide.arrow then guide.arrow:SetShown(wayTo ~= nil and extra("arrow", aimWay) == true) end
+  guide:Show()
+  return true
+end
+local function drawGuide(f, b, guid)
+  if extra("distance", lead, f, b, guid) ~= true then wayTo = nil; if guide then guide:Hide() end end
+end
+
 local function drawPile()
-  local n, first, nearest, dx, dy = 0, nil, nil, nil, nil
-  local taken = InCombatLockdown and InCombatLockdown()
-  for _, t in pairs(near) do if t.art and t.art.spot then taken = true end end
-  if not taken and N.lootOn() then
+  local n, first, firstGuid, nearest = 0, nil, nil, nil
+  local fighting = InCombatLockdown and InCombatLockdown()
+  local own, ownGuid -- the bag already mid-screen, for what you face or your dead target
+  for _, t in pairs(near) do if t.art and t.art.spot then own, ownGuid = t.art, t.guid end end
+  if not fighting and not own and N.lootOn() then
     local x, y, map = here()
     for guid, b in pairs(bodies) do
       if b.loot then
-        local d, bx, by = wayBack(b, x, y, map)
-        local off = d or (x and b.sx and b.smap == map and math.sqrt((b.sx - x) ^ 2 + (b.sy - y) ^ 2)) or 0
+        local d = x and b.sx and map == b.smap and math.sqrt((b.sx - x) ^ 2 + (b.sy - y) ^ 2) or nil
         local faced = false
         for _, t in pairs(near) do if t.guid == guid then faced = true end end
-        if not faced and off <= BACK_TO then
+        if not faced and not (d and d > BACK_TO) then
           n = n + 1
-          if not first or (d and (not nearest or d < nearest)) then first, nearest, dx, dy = b, d, bx, by end
+          if d and b.x and b.map == map then d = math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2) end
+          if not first or (d and (not nearest or d < nearest)) then first, firstGuid, nearest = b, guid, d end
         end
       end
     end
   end
-  if n == 0 then if pile then hideArt(pile); pileAs, wayTo = nil, nil end return end
+  if n == 0 then
+    if pile then hideArt(pile); pileAs = nil end
+    local b = not fighting and ownGuid and bodies[ownGuid]
+    if b and b.loot then drawGuide(own, b, ownGuid) else drawGuide() end
+    return
+  end
   if not pile then
     pileSpot = CreateFrame("Frame", nil, UIParent)
     pileSpot:SetSize(1, 1)
     pileSpot:SetPoint("CENTER", 0, 110)
     local f = buildArt(pileSpot)
     f.plate, f.mid = pileSpot, true
-    way = buildWay(f)
-    way:SetPoint("BOTTOM", f.icon, "TOP", 0, 8)
     pile = { kind = "take", art = f }
   end
-  local back = nearest and nearest > BACK_FROM
-  pile.name = (first.name or "a body") .. (n > 1 and (" +%d"):format(n - 1) or "") .. (back and (" · ~%d yd"):format(nearest + 0.5) or "")
+  pile.name = (first.name or "a body") .. (n > 1 and (" +%d"):format(n - 1) or "")
   local as = pile.name .. N.opacity() .. (opt().huntSize or 2)
   if as ~= pileAs then pileAs = as; style(pile) end -- redrawn only when it changes
-  wayTo = back and math.atan2(dy, dx) or nil
-  way:SetShown(wayTo ~= nil and aimWay())
+  drawGuide(pile.art, first, firstGuid)
 end
 
 --- UNIT_LOOT: this body has loot for you, or none (any more).
@@ -897,7 +943,7 @@ local function onUnitLoot(guid, has)
     stats.lootYes = stats.lootYes + 1
     local b = keep(guid, M.seenName(guid) or (guidOf("target") == guid and nameOf("target")) or nil)
     if not b then return end
-    if not b.loot then placeOf(b, guid) end
+    if not b.loot then b.sx, b.sy, b.smap = here(); extra("distance", placeOf, b, guid) end
     b.loot, b.told = true, true
   end
   if body(ITEM) or body("target") then N.lookItem() end
@@ -906,11 +952,12 @@ local function onUnitLoot(guid, has)
 end
 
 local function checkBodies()
-  sightOthers()
+  extra("distance", sight)
+  extra("distance", sightOthers)
   for guid, b in pairs(bodies) do
     local has = N.lootOn() and ask(CanLootUnit, guid)
     if has then
-      if not b.loot then stats.far = stats.far + 1; placeOf(b, guid) end
+      if not b.loot then stats.far = stats.far + 1; b.sx, b.sy, b.smap = here(); extra("distance", placeOf, b, guid) end
       b.loot, b.asked = true, true
     elseif not N.lootOn() or now() - b.at > BODY_TIME or b.asked then bodies[guid] = nil -- the last: looted
     end
@@ -926,16 +973,15 @@ watcher:SetScript("OnUpdate", function(_, dt)
   waited, turned = waited + dt, turned + dt
   if turned < TICK then -- in between, only the arrow, so it turns smoothly (at most 30 times a second)
     aimed = aimed + dt
-    if wayTo and aimed >= 0.033 then aimed = 0; aimWay() end
+    if wayTo and guide and guide.arrow and aimed >= 0.033 then aimed = 0; if extra("arrow", aimWay) ~= true then guide.arrow:Hide() end end
     return
   end
   turned = 0
   local ok, err = pcall(function() -- five times a second: which bodies, and where from here
-    sight()
     if waited >= 1 then waited = 0; checkBodies() end
     drawPile()
   end)
-  if not ok then watcher:Hide(); if ns.noteError then ns.noteError("Hunt bodies", err) end end
+  if not ok then watcher:Hide(); if guide then guide:Hide() end; if ns.noteError then ns.noteError("Hunt bodies", err) end end
 end)
 
 function lookAt(unit)
@@ -1019,10 +1065,10 @@ local function tick()
     elseif unit ~= ITEM then
       local r, tap = inShot(unit), is(UnitIsTapDenied, unit)
       if r ~= t.inRange or tap ~= t.tapped then
-        -- a hunted mob walking into shooting range gets a second, shorter cue
+        -- a hunted mob walking into range gets a second, shorter cue
         if r and not t.inRange and t.kind == "pin" and not tap then
           play(RARE_SOUND)
-          showBanner(tostring(t.name):upper(), "In shooting range", GREEN)
+          showBanner(tostring(t.name):upper(), "In range", GREEN)
         end
         t.inRange, t.tapped = r, tap
         pcall(style, t)
@@ -1212,18 +1258,16 @@ function N.suggest()
       out[#out + 1] = { name = name, why = why, rank = rank, i = #out }
     end
   end
-  if hunter() then
-    local open, drops = M.open()
-    for _, o in ipairs(open) do
-      if o.kind == "kill" then add(o.name, o.quest or "quest", o.need == 1 and 1 or 2) end
-    end
-    for _, o in ipairs(open) do
-      if o.kind == "loot" and type(drops[o.lower]) == "table" then
-        local mobs = {}
-        for mob in pairs(drops[o.lower]) do mobs[#mobs + 1] = mob end
-        table.sort(mobs)
-        for _, mob in ipairs(mobs) do if mob:lower() ~= o.lower then add(mob, "drops " .. o.name, 3) end end
-      end
+  local open, drops = M.open()
+  for _, o in ipairs(open) do
+    if o.kind == "kill" then add(o.name, o.quest or "quest", o.need == 1 and 1 or 2) end
+  end
+  for _, o in ipairs(open) do
+    if o.kind == "loot" and type(drops[o.lower]) == "table" then
+      local mobs = {}
+      for mob in pairs(drops[o.lower]) do mobs[#mobs + 1] = mob end
+      table.sort(mobs)
+      for _, mob in ipairs(mobs) do if mob:lower() ~= o.lower then add(mob, "drops " .. o.name, 3) end end
     end
   end
   for _, n in ipairs(M.recent()) do add(n, "seen near you", 4) end
@@ -1331,12 +1375,12 @@ local function buildWindow()
     return cb
   end
   win.checks = {
-    check(10, -346, "Icons over quest mobs", "huntIconOff", "Hunter: a sword (kill), bag (drops) or paw (tame) over every mob your open quests want, with how many are left. Green border: in shooting range. Grey: another player has it."),
+    check(10, -346, "Icons over quest mobs", "huntIconOff", "A sword (kill), bag (drops) or paw (tame) over every mob your open quests want, with how many are left. Green border: in range of your attacks. Grey: another player has it."),
     check(204, -346, "Light beams and lines", "huntBeamOff", "A beam standing on each of them, and a line from the middle of the screen to a hunted or rare mob."),
     check(10, -372, "Nearby list on screen", "huntListOff", "What's around you, also behind you, and which hunted mobs haven't been seen."),
-    check(204, -372, "Alarm for rare mobs", "huntRareOff", "Hunter, outdoors: a sound, a banner and a blue beam when a rare mob comes near."),
-    check(10, -398, "Quest items on the ground", "huntItemOff", "Hunter: the same icon over a herb, crate or other object your quests need. WoW only shows an addon the one its Interact feature would pick, so it's one at a time, close by and in front of you. Over it if WoW gives it a nameplate, else in the middle of the screen with its name."),
-    check(204, -398, "Loot bags on bodies, chests", "huntLootOff", "Every character: a pale loot bag for the body or chest in front of you, or your dead target, while it has loot for you. Green: in reach. Over it if WoW gives it a nameplate, else in the middle of the screen with its name (always so with a gamepad). Bodies you aren't facing share one bag, with an arrow to the nearest and about how far it is."),
+    check(204, -372, "Alarm for rare mobs", "huntRareOff", "Outdoors: a sound, a banner and a blue beam when a rare mob comes near."),
+    check(10, -398, "Quest items on the ground", "huntItemOff", "The same icon over a herb, crate or other object your quests need. WoW only shows an addon the one its Interact feature would pick, so it's one at a time, close by and in front of you. Over it if WoW gives it a nameplate, else in the middle of the screen with its name."),
+    check(204, -398, "Loot bags on bodies, chests", "huntLootOff", "A pale loot bag for the body or chest in front of you, or your dead target, while it has loot for you. Green: in reach. Over it if WoW gives it a nameplate, else in the middle of the screen with its name (always so with a gamepad). Bodies you aren't facing share one bag, with an arrow to the nearest and about how far it is."),
   }
   win.size = button("", 180, function()
     opt().huntSize = (opt().huntSize or 2) % #SIZES + 1
@@ -1371,7 +1415,7 @@ function drawWin()
   win.size:SetText("Icon size: " .. SIZES[opt().huntSize or 2][1])
   win.sound:SetText("Alarm: " .. N.alarmSound()[1])
   win.foot:SetText((M.platesOff() and "|cffff6060Enemy nameplates are off, so nothing can be spotted: press V.|r " or "")
-    .. (((hunter() or N.lootOn()) and not N.interactOn()) and "|cffff6060WoW's Interact Key is off, so quest items and loot can't be noticed: turn it on in WoW's Options.|r" or ""))
+    .. (((N.itemsOn() or N.lootOn()) and not N.interactOn()) and "|cffff6060WoW's Interact Key is off, so quest items and loot can't be noticed: turn it on in WoW's Options.|r" or ""))
 end
 
 function N.toggleWindow()
@@ -1444,11 +1488,11 @@ ev:SetScript("OnEvent", function(_, e, unit, arg2)
       end
     elseif e == "PLAYER_SOFT_INTERACT_CHANGED" then
       softN = softN + 1
-      if hunter() and isObject(ITEM) then M.remember(ITEM) end -- so what you loot from it can be learned
+      if isObject(ITEM) then M.remember(ITEM) end -- so what you loot from it can be learned
       N.look(ITEM)
       if body(ITEM) and not near[ITEM] then later(0.4, function() N.look(ITEM) end) end -- its loot can take a moment
     elseif e == "LOOT_OPENED" then N.learnPlace()
-    elseif e == "UNIT_SPELLCAST_SUCCEEDED" then if unit == "player" and next(bodies) then sight(true) end
+    elseif e == "UNIT_SPELLCAST_SUCCEEDED" then if unit == "player" and next(bodies) then extra("distance", sight, true) end
     elseif e == "UNIT_LOOT" then if N.lootOn() then onUnitLoot(unit, arg2) end
     elseif UNIT[e] then N.glance(UNIT[e])
     elseif e == "PLAYER_LOGOUT" then note(); putBack()
@@ -1467,4 +1511,4 @@ ev:SetScript("OnEvent", function(_, e, unit, arg2)
 end)
 
 -- For tools/addon-sim.lua only.
-N.ui = function() return { near = near, list = list, win = win, banner = banner, ticker = ticker, watcher = watcher, stats = stats, pile = pile, way = way, bodies = bodies } end
+N.ui = function() return { near = near, list = list, win = win, banner = banner, ticker = ticker, watcher = watcher, stats = stats, pile = pile, guide = guide, way = guide and guide.arrow, bodies = bodies } end

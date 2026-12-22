@@ -8,6 +8,7 @@ import {
   SHORTCUT_FILENAME,
   resolvePageUrl,
   buildDesktopEntry,
+  buildLaunchOptions,
   buildDesktopInstallCommand,
 } from '../src/shortcut.js';
 
@@ -40,8 +41,16 @@ test('buildDesktopEntry writes a Steam-friendly Type=Application .desktop file f
   assert.ok(!/["']/.test(exec), 'Exec= has no quotes that Steam can mangle on import');
   assert.equal(
     exec,
-    `/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/flatpak run --socket=wayland --env=MOZ_ENABLE_WAYLAND=1 --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk ${SITE_URL}`,
+    `/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH -u WAYLAND_DISPLAY /usr/bin/flatpak run --nosocket=wayland --socket=x11 --env=MOZ_ENABLE_WAYLAND=0 --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk ${SITE_URL}`,
   );
+});
+
+test('buildLaunchOptions is the same command without its program, for a shortcut already in Steam', () => {
+  const exec = /^Exec=(.+)$/m.exec(buildDesktopEntry())[1];
+  assert.equal(`/usr/bin/env ${buildLaunchOptions()}`, exec);
+  assert.doesNotMatch(exec, /--socket=wayland|MOZ_ENABLE_WAYLAND=1/, 'Gaming Mode does not fully support Wayland apps');
+  const html = readFileSync(join(app, 'index.html'), 'utf8');
+  assert.ok(html.includes('id="copyLaunchOptions"') && html.includes('id="launchOptions"'), 'the page offers it to copy');
 });
 
 test('buildDesktopEntry strips newlines and control characters from fields', () => {

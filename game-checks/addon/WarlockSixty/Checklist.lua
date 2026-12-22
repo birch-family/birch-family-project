@@ -8,6 +8,10 @@
 -- with "done/total" counts from the game's quest log. A Hunter's ticks stay on that character
 -- (they never reach the Warlock's checklist or the page). Click a hub for its quests.
 --
+-- Any other class gets what isn't about one character: the crafts worth making for the professions it
+-- has, and the routes of the ones ns.PROFS covers. Its ticks stay on it too. The header (quest mob
+-- sound, what's watched, marker opacity, Hunt list) is the same on every class.
+--
 -- Cheap by design: nothing is built until the window first opens, nothing runs while it's closed,
 -- and while it's open it only redraws on a tick, a game record, or once a minute for the reset
 -- countdowns.
@@ -34,8 +38,9 @@ local STANDINGS = {
 local RAID_IDS = { barrow = true, hyjal = true, onyraid = true }
 local MOONCLOTH_HEADSUP = 4 * 3600 -- pop up with a heads-up badge within 4 hours of ready
 
+local titleText
 local win, scroll, content, summary, foot, hideDone
-local qSound, qStatus, opacity, huntBtn -- Hunter: nearby quest mob sound on/off, what it watches, the quest markers' opacity, the hunt list
+local qSound, qStatus, opacity, huntBtn -- nearby quest mob sound on/off, what it watches, the quest markers' opacity, the hunt list
 local profitBar, profitBarTitle, profitTrackerBtn, profitEmpty, profitMore, undercutStrip, undercutText
 -- AH craft rows shown under Daily (left column); the rest (6-10) go in the right column under Weekly.
 local PROFIT_LEFT = 5
@@ -50,8 +55,18 @@ local questWin, questTitle, questBody
 -- the class can't change without a new login, which reloads everything).
 local function hunterMode() return ns.hunter ~= nil and ns.hunter.active() end
 local hunter = false
-local function secsList() return hunter and ns.HUNTER.SECS or ns.SECS or {} end
-local function groupsList() return hunter and ns.HUNTER.GROUPS or ns.GROUPS or {} end
+local alt = false -- any class but the Warlock: its own ticks, none of the Warlock's items
+local ALT_SECS = {
+  { id = "daily", name = "Crafts worth making", sub = "From this character's Tailoring, Engineering or Leatherworking. Filled by an Auctionator Full Scan." },
+  { id = "once", name = "Professions", sub = "Leatherworking and Enchanting 1-300, once learned. Click one for its next crafts." },
+}
+local function setMode()
+  hunter = hunterMode()
+  alt = ns.hunter ~= nil and ns.hunter.own()
+end
+local function secsList() return hunter and ns.HUNTER.SECS or alt and ALT_SECS or ns.SECS or {} end
+local function groupsList() return hunter and ns.HUNTER.GROUPS or alt and {} or ns.GROUPS or {} end
+local function leather() return ns.hunter ~= nil and ns.hunter.prof.leather() end
 local function hasSec(id)
   for _, sec in ipairs(secsList()) do if sec.id == id then return true end end
   return false
@@ -81,8 +96,12 @@ local function boardCustom()
   return nil
 end
 
+-- Profession routes belong to one character, so their ticks do too, also on the Warlock.
+local ownId = {}
+for _, i in ipairs(ns.HUNTER and ns.HUNTER.ITEMS or {}) do if i.prof then ownId[i.id] = true end end
+
 local function recFor(id)
-  if hunter then return ns.hunter.checks()[id] end
+  if alt or ownId[id] then return ns.hunter.checks()[id] end
   local mine = WarlockSixtyDB and WarlockSixtyDB.checks and WarlockSixtyDB.checks[id]
   local phone = boardCheck(id)
   local r = R.newest(mine, phone)
@@ -107,7 +126,7 @@ local function isDone(item, t)
     local done, total = ns.hunter.progress(item)
     if total > 0 and done >= total then return true end
   end
-  -- A Hunter profession is done at 300.
+  -- A profession route is done at 300.
   if item.prof and ns.hunter and ns.hunter.prof.skill(item.prof) >= 300 then return true end
   if item.id == "mooncloth" then
     local mc = moonclothInfo(t)
@@ -138,34 +157,49 @@ local function ahListName(title)
   return "JB: " .. tostring(title):gsub("%s*%(%d+%)$", "")
 end
 
--- The checklist's items plus the tasks added on the page ("My tasks"), as the Deck last saw them.
+-- Leather crafts to disenchant (Disenchant.lua), from the last Full Scan.
+local function addDisenchants()
+  local c = ns.live and ns.live()
+  local fmt = ns.fmtCopper or function(v) return tostring(v) .. "c" end
+  for _, p in ipairs(ns.de and leather() and c and type(c.dePicks) == "table" and c.dePicks or {}) do
+    local n = ns.de.BATCH
+    local ah, ahq = listOf(p.ah), nil
+    if ah and ns.shopping then ah, ahq = ns.shopping.splitCounts(ah, p.ahq) end
+    items[#items + 1] = {
+      id = p.id, itemId = p.itemId, s = "daily", profitItem = true, de = true,
+      t = ("%dx %s (+%s)"):format(n, p.name, fmt(p.profit)),
+      n = ("%s%d crafts, disenchanted: %s. Materials %s (%s). The shards sell for %s after the 5%% AH cut.%s%s Prices are the lowest listing in the last Full Scan, so buying a lot costs more."):format(
+        p.learn and "You don't know this recipe yet. " or "", n, p.out, fmt(p.cost), table.concat(listOf(p.mats) or {}, ", "), fmt(p.rev),
+        p.low and (" An unlucky batch (1 in 10) makes %s or less."):format(fmt(p.low)) or "",
+        p.whole and (" Selling one as it is would bring %s, more than its shards, if it sells."):format(fmt(p.whole)) or ""),
+      profitDetail = ("|cffe69d5cCost %s|r · |cff9dd9ffSell %s|r · %s%s%s"):format(fmt(p.cost), fmt(p.rev), p.out,
+        p.demand and ("  |cffaaaaaa" .. p.demand .. "|r") or "",
+        (p.learn and "\n|cffff9933Not learned yet: worth buying the pattern|r" or "") .. (p.whole and ("\n|cffe6c34dSells whole for %s each|r"):format(fmt(p.whole)) or "")),
+      ah = ah, ahq = ahq, ahn = ah and ("JB: %dx %s"):format(n, p.name) or nil,
+    }
+  end
+end
+
+local addPageItems, addProfits
+
+-- What this character's checklist lists. The Warlock: the page's items and the tasks added on it ("My
+-- tasks"). A Hunter: its route. Then for every class: the professions it has learned, and its crafts.
 local function loadItems()
   items = {}
+  setMode()
   if hunter then
-    -- Only the route: the page's tasks and the AH crafts belong to the Warlock.
     for _, i in ipairs(ns.HUNTER.ITEMS or {}) do items[#items + 1] = i end
-    -- ...and its own AH crafts: leather to disenchant (Disenchant.lua), from the last Full Scan
-    local c = ns.live and ns.live()
-    local fmt = ns.fmtCopper or function(v) return tostring(v) .. "c" end
-    for _, p in ipairs(ns.de and c and type(c.dePicks) == "table" and c.dePicks or {}) do
-      local n = ns.de.BATCH
-      local ah, ahq = listOf(p.ah), nil
-      if ah and ns.shopping then ah, ahq = ns.shopping.splitCounts(ah, p.ahq) end
-      items[#items + 1] = {
-        id = p.id, itemId = p.itemId, s = "daily", profitItem = true, de = true,
-        t = ("%dx %s (+%s)"):format(n, p.name, fmt(p.profit)),
-        n = ("%s%d crafts, disenchanted: %s. Materials %s (%s). The shards sell for %s after the 5%% AH cut.%s%s Prices are the lowest listing in the last Full Scan, so buying a lot costs more."):format(
-          p.learn and "You don't know this recipe yet. " or "", n, p.out, fmt(p.cost), table.concat(listOf(p.mats) or {}, ", "), fmt(p.rev),
-          p.low and (" An unlucky batch (1 in 10) makes %s or less."):format(fmt(p.low)) or "",
-          p.whole and (" Selling one as it is would bring %s, more than its shards, if it sells."):format(fmt(p.whole)) or ""),
-        profitDetail = ("|cffe69d5cCost %s|r · |cff9dd9ffSell %s|r · %s%s%s"):format(fmt(p.cost), fmt(p.rev), p.out,
-          p.demand and ("  |cffaaaaaa" .. p.demand .. "|r") or "",
-          (p.learn and "\n|cffff9933Not learned yet: worth buying the pattern|r" or "") .. (p.whole and ("\n|cffe6c34dSells whole for %s each|r"):format(fmt(p.whole)) or "")),
-        ah = ah, ahq = ahq, ahn = ah and ("JB: %dx %s"):format(n, p.name) or nil,
-      }
+  else
+    if not alt then addPageItems() end
+    for _, i in ipairs(ns.HUNTER and ns.HUNTER.ITEMS or {}) do
+      if i.prof and select(3, ns.hunter.prof.skill(i.prof)) then items[#items + 1] = i end
     end
-    return
   end
+  addDisenchants()
+  addProfits()
+end
+
+function addPageItems()
   for _, i in ipairs(ns.ITEMS or {}) do items[#items + 1] = i end
   local mine = {}
   local custom = boardCustom()
@@ -186,6 +220,9 @@ local function loadItems()
   end
   table.sort(mine, function(a, b) return a.a < b.a end)
   for _, i in ipairs(mine) do items[#items + 1] = i end
+end
+
+function addProfits()
   -- Dynamic profitable Tailoring / Engineering crafts (from Auctionator full scan) on Daily tab:
   -- up to 5 unchecked crafts plus any manually checked crafts from today.
   local live = ns.live and ns.live() or nil
@@ -311,7 +348,7 @@ local function makeRow(item)
   r.cb:SetScript("OnClick", function(self)
     local it = r.item or item
     local rec = { d = self:GetChecked() and true or false, a = nowS() * 1000 }
-    if hunter then
+    if alt or ownId[it.id] then
       ns.hunter.checks()[it.id] = rec
       foot:SetText("Saved on this character.")
     else
@@ -512,7 +549,7 @@ local function profAhTip(owner, item)
 end
 
 local function build()
-  hunter = hunterMode()
+  setMode()
   win = CreateFrame("Frame", "JBChecklist", UIParent)
   win:SetSize(W, H)
   win:SetFrameStrata("DIALOG")
@@ -548,7 +585,9 @@ local function build()
 
   local title = fs(win, "GameFontNormalLarge")
   title:SetPoint("TOPLEFT", 12, -12)
-  title:SetText(hunter and "|cff8788eeJB|r Hunter leveling" or "|cff8788eeJB|r Level 60 checklist")
+  titleText = title
+  local class = UnitClass and UnitClass("player")
+  title:SetText("|cff8788eeJB|r " .. (hunter and "Hunter leveling" or alt and tostring(class or "Alt") .. " checklist" or "Level 60 checklist"))
   summary = fs(win, "GameFontHighlightSmall", W - 24)
   summary:SetPoint("TOPLEFT", 12, -34)
 
@@ -560,8 +599,8 @@ local function build()
   hdText:SetText("Hide done")
   hideDone:SetScript("OnClick", function(self) opt().clHide = self:GetChecked() and true or nil; refresh() end)
 
-  -- Hunter: on/off for the nearby quest mob sound (Hunter.lua)
-  if hunter and ns.hunter.map then
+  -- Every class: on/off for the nearby quest mob sound (Hunter.lua)
+  if ns.hunter and ns.hunter.map then
     local M = ns.hunter.map
     local function toggle(key, label, tip, x)
       local cb = CreateFrame("CheckButton", nil, win, "UICheckButtonTemplate")
@@ -676,6 +715,9 @@ local function build()
   groups.mine = fs(content, "GameFontNormalSmall", COL_W)
   groups.mine:SetText("My tasks")
   groups.mine:SetTextColor(unpack(COLORS.group))
+  groups.prof = fs(content, "GameFontNormalSmall", COL_W)
+  groups.prof:SetText("Professions")
+  groups.prof:SetTextColor(unpack(COLORS.group))
 
   profitBar = CreateFrame("Frame", nil, content)
   profitBar:SetSize(COL_W, 24)
@@ -946,6 +988,7 @@ function refresh()
     return y + height + 2
   end
 
+  local leatherOnly = false -- the crafts listed are all leather to disenchant
   local function renderSimpleSec(secId, col)
     local x, y = COL_X[col], 0
     local list, regular, profitOpen, profitDone, done = {}, {}, {}, {}, 0
@@ -978,7 +1021,10 @@ function refresh()
       if secId == "daily" and profitBar then
         y = y + 6
         local pTotal = #profitOpen + #profitDone
-        if hunter then profitBarTitle:SetText("Craft 10, disenchant, sell")
+        local sells = false -- any crafts to sell as they are (Tailoring, Engineering)
+        for _, l in ipairs({ profitOpen, profitDone }) do for _, e in ipairs(l) do sells = sells or not e.i.de end end
+        leatherOnly = leather() and not sells
+        if leatherOnly then profitBarTitle:SetText("Craft 10, disenchant, sell")
         else profitBarTitle:SetText(pTotal > 0 and ("AH Craft Profits (%d open · %d done)"):format(#profitOpen, #profitDone) or "AH Craft Profits") end
         placeAt(profitBar, x, y)
         y = y + 26
@@ -1007,14 +1053,20 @@ function refresh()
         elseif undercutStrip then
           undercutStrip.list = nil
         end
-        if hunter then
+        if leather() then
           local c = ns.live and ns.live()
           profitEmpty:SetText(c and type(c.deNote) == "string" and c.deNote or "Open Leatherworking once, then run an Auctionator Full Scan: the crafts worth disenchanting show here.")
           placeAt(profitEmpty, x, y)
           y = y + profitEmpty:GetStringHeight() + 6
         elseif pTotal == 0 then
+          local P = ns.hunter and ns.hunter.prof
+          if alt and not select(3, P.rank("Tailoring")) and not select(3, P.rank("Engineering")) then
+            profitEmpty:SetText("With Tailoring, Engineering or Leatherworking, crafts that sell for more than they cost show here after an Auctionator Full Scan.")
+          else
+            profitEmpty:SetText("Run an Auctionator Full Scan to populate the top 10 crafts.")
+          end
           placeAt(profitEmpty, x, y)
-          y = y + 18
+          y = y + math.max(18, profitEmpty:GetStringHeight() + 6)
         end
         if pTotal > 0 then
           local shown = {}
@@ -1032,13 +1084,13 @@ function refresh()
     return y
   end
 
-  -- Top row: Daily (left column) and Weekly (right column) side by side (not on a Hunter).
+  -- Top row: Daily (left column) and Weekly (right column) side by side (no Weekly on an alt).
   local yDaily = hasSec("daily") and renderSimpleSec("daily", 1) or 0
   local yWeekly = hasSec("weekly") and renderSimpleSec("weekly", 2) or 0
   if #profitRight > 0 and profitMore then
     local x = COL_X[2]
     yWeekly = yWeekly + 6
-    profitMore:SetText((hunter and "Craft and disenchant %d-%d" or "AH Craft Profits %d-%d"):format(PROFIT_LEFT + 1, PROFIT_LEFT + #profitRight))
+    profitMore:SetText((leatherOnly and "Craft and disenchant %d-%d" or "AH Craft Profits %d-%d"):format(PROFIT_LEFT + 1, PROFIT_LEFT + #profitRight))
     placeAt(profitMore, x, yWeekly)
     yWeekly = yWeekly + 18
     for _, e in ipairs(profitRight) do yWeekly = renderRow(e, x, yWeekly) end
@@ -1050,20 +1102,23 @@ function refresh()
   local grouped = {}
   local groupOrder = {}
   for g = 1, #groupsList() do groupOrder[#groupOrder + 1] = g end
-  if not hunter then groupOrder[#groupOrder + 1] = "mine" end
+  if not hunter then groupOrder[#groupOrder + 1] = "prof" end
+  if not alt then groupOrder[#groupOrder + 1] = "mine" end
   for _, g in ipairs(groupOrder) do grouped[g] = {} end
   for _, i in ipairs(items) do
     if i.s == "once" then
       local d = isDone(i, t)
-      onceTotal = onceTotal + 1
-      if d then onceDone = onceDone + 1 end
-      local g = i.mine and "mine" or i.g
+      if alt or not i.prof then -- (the Warlock's count matches the page, which has no profession routes)
+        onceTotal = onceTotal + 1
+        if d then onceDone = onceDone + 1 end
+      end
+      local g = i.mine and "mine" or (i.prof and not hunter) and "prof" or i.g
       if grouped[g] then grouped[g][#grouped[g] + 1] = { i = i, d = d } end
     end
   end
   counts.once = onceDone .. "/" .. onceTotal
   local hOnce = heads.once
-  if hOnce then
+  if hOnce and (onceTotal > 0 or not alt) then
     hOnce.count:SetText(counts.once)
     hOnce.icon:SetTexture(closed.once and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
     placeAt(hOnce, 0, yOnce)
@@ -1079,7 +1134,7 @@ function refresh()
       if #visible > 0 then
         local col = colY[1] <= colY[2] and 1 or 2
         local x, y = COL_X[col], colY[col]
-        if groups[g] then
+        if groups[g] and not (alt and g == "prof") then -- (there the heading says it)
           placeAt(groups[g], x, y)
           y = y + 16
         end
@@ -1096,17 +1151,17 @@ function refresh()
     end
   end
   content:SetHeight(math.max(1, colY[1], colY[2]))
-  if hunter then
+  if alt then
     local lvl = UnitLevel and UnitLevel("player") or nil
     local skills = ""
-    for _, it in ipairs(ns.HUNTER.ITEMS or {}) do
+    for _, it in ipairs(ns.HUNTER and ns.HUNTER.ITEMS or {}) do
       if it.prof then
         local rank, _, learned = ns.hunter.prof.skill(it.prof)
         if learned then skills = skills .. ("  ·  %s %d"):format(ns.PROFS[it.prof].name, rank) end
       end
     end
-    summary:SetText(("%s  |  Level %s  ·  Done %s%s  ·  Click a row for its list"):format(
-      (UnitName and UnitName("player")) or "?", tostring(lvl or "?"), counts.once or "-", skills))
+    summary:SetText(("%s  |  Level %s%s%s%s"):format((UnitName and UnitName("player")) or "?", tostring(lvl or "?"),
+      onceTotal > 0 and "  ·  Done " .. counts.once or "", skills, onceTotal > 0 and "  ·  Click a row for its list" or ""))
   else
     summary:SetText(("%s  |  Today %s  ·  Week %s  ·  One-time %s"):format(
       (UnitName and UnitName("player")) or "?", counts.daily or "-", counts.weekly or "-", counts.once or "-"))
@@ -1499,7 +1554,9 @@ local function toggle()
   if not win then build() end
   if win:IsShown() then win:Hide(); return end
   if ns.refreshLive then ns.refreshLive() end
-  if not ns.boardLoaded then
+  if alt then
+    foot:SetText("Ticks here stay on this character.")
+  elseif not ns.boardLoaded then
     foot:SetText("Restart WoW once to load synced web tasks (Board.lua).")
   elseif (fileBoard() and fileBoard().checks) or (svBoard() and svBoard().checks) then
     foot:SetText("Ticks from the phone are in. Yours reach it when you log out or /reload.")
@@ -1557,5 +1614,5 @@ ns.checklist = { toggle = toggle, refresh = refresh, reload = reloadItems, isDon
   toggleProfitChart = toggleProfitChart, showQuests = showQuests, profAhTip = profAhTip, profLines = profLines,
   allItems = function() loadItems(); return items end,
   -- for tools/addon-sim.lua
-  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, qSound = qSound, qStatus = qStatus, opacity = opacity } end,
+  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, alt = alt, title = titleText, profitEmpty = profitEmpty, huntBtn = huntBtn, qSound = qSound, qStatus = qStatus, opacity = opacity } end,
   chartUi = function() return { win = chartWin, summary = chartSummary, totals = chartTotals, cols = chartCols, empty = chartEmpty } end }

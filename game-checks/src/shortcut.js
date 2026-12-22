@@ -30,6 +30,9 @@ export function resolvePageUrl(href) {
  * Build a freedesktop.org Type=Application .desktop file for SteamOS.
  * - Uses /usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH so Steam's runtime variables don't clash
  *   with Flatpak Firefox when launched from Gaming Mode.
+ * - Runs Firefox through X11, not Wayland. Gaming Mode's gamescope doesn't fully support Wayland apps
+ *   (Mozilla bug 1867714), which is the best lead for Firefox freezing there when a page changes. Not
+ *   proven: up to v0.24.1 the shortcut asked for Wayland, and that froze.
  * - Passes --device=all --filesystem=/run/udev:ro so Flatpak Firefox can see the Steam Deck
  *   controller (and Xbox/PS5 pads) through the Web Gamepad API without a separate flatpak override.
  * - Keeps Exec= free of quotes and embedded spaces so Steam's "Add to Steam" parses it cleanly.
@@ -50,12 +53,17 @@ export function buildDesktopEntry({
     'Type=Application',
     `Name=${cleanName}`,
     `Comment=${cleanComment}`,
-    `Exec=/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/bin/flatpak run --socket=wayland --env=MOZ_ENABLE_WAYLAND=1 --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk ${cleanUrl}`,
+    `Exec=/usr/bin/env -u LD_PRELOAD -u LD_LIBRARY_PATH -u WAYLAND_DISPLAY /usr/bin/flatpak run --nosocket=wayland --socket=x11 --env=MOZ_ENABLE_WAYLAND=0 --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk ${cleanUrl}`,
     `Icon=${cleanIcon}`,
     'Terminal=false',
     'Categories=Game;Utility;',
     '',
   ].join('\n');
+}
+
+/** What goes in Steam's Launch Options for a shortcut added before: Steam keeps its own copy (Target: /usr/bin/env). */
+export function buildLaunchOptions({ url = SITE_URL } = {}) {
+  return /^Exec=\/usr\/bin\/env (.+)$/m.exec(buildDesktopEntry({ url }))[1];
 }
 
 /**

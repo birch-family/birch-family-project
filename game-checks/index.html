@@ -15,21 +15,21 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css?v=0.24.1">
+  <link rel="stylesheet" href="style.css?v=0.25.0">
   <script type="importmap">
     {
       "imports": {
-        "../shared/version.js": "../shared/version.js?v=0.24.1",
-        "../shared/gamepad-nav.js": "../shared/gamepad-nav.js?v=0.24.1",
-        "../shared/gamepad-nav-core.js": "../shared/gamepad-nav-core.js?v=0.24.1",
-        "../shared/pull-refresh-core.js": "../shared/pull-refresh-core.js?v=0.24.1",
-        "./src/config.js": "./src/config.js?v=0.24.1",
-        "./src/demo.js": "./src/demo.js?v=0.24.1",
-        "./src/items.js": "./src/items.js?v=0.24.1",
-        "./src/model.js": "./src/model.js?v=0.24.1",
-        "./src/refresh.js": "./src/refresh.js?v=0.24.1",
-        "./src/shortcut.js": "./src/shortcut.js?v=0.24.1",
-        "./src/sync.js": "./src/sync.js?v=0.24.1"
+        "../shared/version.js": "../shared/version.js?v=0.25.0",
+        "../shared/gamepad-nav.js": "../shared/gamepad-nav.js?v=0.25.0",
+        "../shared/gamepad-nav-core.js": "../shared/gamepad-nav-core.js?v=0.25.0",
+        "../shared/pull-refresh-core.js": "../shared/pull-refresh-core.js?v=0.25.0",
+        "./src/config.js": "./src/config.js?v=0.25.0",
+        "./src/demo.js": "./src/demo.js?v=0.25.0",
+        "./src/items.js": "./src/items.js?v=0.25.0",
+        "./src/model.js": "./src/model.js?v=0.25.0",
+        "./src/refresh.js": "./src/refresh.js?v=0.25.0",
+        "./src/shortcut.js": "./src/shortcut.js?v=0.25.0",
+        "./src/sync.js": "./src/sync.js?v=0.25.0"
       }
     }
   </script>
@@ -41,8 +41,8 @@
     <div class="bar-row">
       <a class="back" href="../index.html">&larr; Family Hub</a>
       <span class="pills">
-        <span class="version-pill" title="Birch Family Hub version, shared by every app in the hub"><span class="vp-l">Hub</span> <span data-repo-version>v0.24.1</span></span>
-        <span class="version-pill" id="addonPill" title="Latest Steam Deck addon published here. The JB minimap button in game should show the same number."><span class="vp-l">Deck addon</span> <span id="addonVer" data-addon-version>v1.19.1</span></span>
+        <span class="version-pill" title="Birch Family Hub version, shared by every app in the hub"><span class="vp-l">Hub</span> <span data-repo-version>v0.25.0</span></span>
+        <span class="version-pill" id="addonPill" title="Latest Steam Deck addon published here. The JB minimap button in game should show the same number."><span class="vp-l">Deck addon</span> <span id="addonVer" data-addon-version>v1.20.0</span></span>
       </span>
     </div>
     <h1>Level 60 Warlock checklist</h1>
@@ -70,7 +70,7 @@
       <div class="tools">
         <button type="button" id="hide" aria-pressed="false">Hide done</button>
         <button type="button" id="undo" disabled>Undo</button>
-        <button type="button" id="refreshBtn" title="Reload the latest build past the browser cache">↻ Refresh</button>
+        <button type="button" id="refreshBtn" title="Get the latest progress, and the newest version of this page if there is one">↻ Refresh</button>
         <span class="status" id="status" role="status"></span>
       </div>
       <p class="status" id="gstat" role="status"></p>
@@ -139,6 +139,12 @@
         <li>Right-click <code>Game Checks.desktop</code> and pick <b>Add to Steam</b> (or in Steam: <b>Games → Add a Non-Steam Game → Browse</b>).</li>
         <li>In <b>Gaming Mode</b>, open <b>Game Checks → Controller icon</b> and make sure the layout is <b>Gamepad with Mouse Trackpad</b> (not Web Browser), then launch it. Press the <b>STEAM</b> button → <b>Exit Game</b> to close (in Desktop Mode, press <code>Alt+F4</code>).</li>
       </ol>
+      <details class="setup" id="fixFreeze">
+        <summary>Page freezes in Gaming Mode? Update your shortcut</summary>
+        <p>Shortcuts saved before v0.25.0 start Firefox in a mode Gaming Mode doesn't fully support. Steam keeps its own copy, so change it there. In Desktop Mode Steam, right-click <b>Game Checks</b> → <b>Properties</b> → <b>Shortcut</b>, check that <b>Target</b> is <code>/usr/bin/env</code>, and replace everything in <b>Launch Options</b> with this. Your artwork and controller layout stay.</p>
+        <pre id="launchOptions"></pre>
+        <button type="button" id="copyLaunchOptions">Copy launch options</button>
+      </details>
       <details class="setup" id="steamArt">
         <summary>Steam launcher artwork (Tall, Wide, Hero &amp; Logo)</summary>
         <p class="hint">Birch gold <b>B</b> crest + Warlock Sixty art sized for Steam Big Picture and Gaming Mode. In Desktop Mode Steam: right-click <b>Game Checks</b> → <b>Manage → Set custom artwork</b> (Tall in Library grid, Wide in Recent Games), or open its page and right-click the top banner for <b>Set Custom Background</b> (Hero) and <b>Set Custom Logo</b>.</p>
@@ -210,6 +216,6 @@
   </div>
 </main>
 
-<script type="module" src="src/app.js?v=0.24.1"></script>
+<script type="module" src="src/app.js?v=0.25.0"></script>
 </body>
 </html>

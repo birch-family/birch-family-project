@@ -45,6 +45,24 @@ JOURNEYS = {
         "arrived": HUB_READY,
         "settle": 8,
     },
+    # Refresh on a page that's already the live version must not leave it (window.__stayed survives).
+    "checks-refresh": {
+        "start": "game-checks/?demo",
+        "ready": "window.__stayed = true; return !!document.querySelector('#refreshBtn') && document.readyState === 'complete'",
+        "target": "#refreshBtn",
+        "arrived": "return window.__stayed === true && document.querySelector('#refreshBtn').textContent.includes('Up to date')",
+        "settle": 4,
+    },
+    # There and back again, many times: to the hub by the link, back with the browser's Back, and a
+    # reload. With "pad" the controller is awake throughout, so each page is left while it's in use.
+    "checks-there-and-back": {
+        "start": "game-checks/?demo",
+        "ready": "return !!document.querySelector('a.back') && document.readyState === 'complete'",
+        "loops": 10,
+        "target": "a.back",
+        "arrived": HUB_READY,
+        "settle": 4,
+    },
     # Launching Open Roadster from the hub (3D; software rendering here, so give it time).
     "hub-to-roadster": {
         "start": "",
@@ -280,6 +298,32 @@ def main():
         time.sleep(1.5)
         drv.save_screenshot(f"{OUT}/{tag}-1-start.png")
 
+        if j.get("loops"):
+            if a.how == "pad":
+                for _ in range(3):
+                    send("A 0.4")
+                    time.sleep(0.6)
+                result["pad_awake"] = bool(js(drv, "return !!document.querySelector(arguments[0])", FOCUS))
+                if not result["pad_awake"]:
+                    result["error"] = "the page never saw the controller"
+                    return result
+            for n in range(j["loops"]):
+                result["loop"] = n + 1
+                steps = [
+                    ("link", lambda: js(drv, "document.querySelector(arguments[0]).click()", j["target"]), HUB_READY),
+                    ("back", drv.back, j["ready"]),
+                    ("reload", drv.refresh, j["ready"]),
+                ]
+                for what, go, there in steps:
+                    go()
+                    if a.how == "pad":
+                        send("DOWN 0.2")  # in use while the page changes
+                    if ff.poll() is not None or not wait_for(drv, there, 30):
+                        result["error"] = f"stuck or closed after {what}, round {n + 1}"
+                        return result
+            drv.refresh()  # a fresh page, where the pad run's first press only wakes the highlight
+            wait_for(drv, j["ready"], 30)
+            time.sleep(1.5)
         if a.how == "click":
             try:
                 drv.find_element(By.CSS_SELECTOR, j["target"]).click()

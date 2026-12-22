@@ -20,6 +20,8 @@ caught on the PR instead of by the family.
 | Journey | From | Press |
 | --- | --- | --- |
 | `checks-to-hub` | `game-checks/?demo` | "← Family Hub" |
+| `checks-refresh` | `game-checks/?demo` | "↻ Refresh" (must stay on the page) |
+| `checks-there-and-back` | `game-checks/?demo` | hub link, browser Back and reload, 10 rounds, with the controller awake in the pad run |
 | `hub-to-roadster` | the hub | the Open Roadster card |
 | `roadster-to-hub` | Open Roadster's title screen | "‹ Hub" |
 | `hub-to-pinball` | the hub | the Pinball card |
