@@ -166,6 +166,29 @@ directions stand out; when something points one way, that exit is marked until y
 on the sheet uses it, and shows its countdown. AI voice lines queue up instead of cutting each other off.
 If the GM doesn't answer within 30 seconds the player can take the prompt back.
 
+## Goblin Tunnel (`lab/`): Floor One if it were built from scratch
+
+One playable 3D room, linked from the Crawl menu. It shares no saves, network or AI with Crawl World.
+Three ideas, each held up by `tests/lab-rules.test.js`:
+
+1. **Weapons gamble, the room is certain.** The wrench needs a d20. A shove into the pit, a kicked barrel,
+   steam, the shelf and live water always do what the button says, because the button's text comes from
+   running the same rules.
+2. **Monsters show their next move.** Red tiles are hit next, whoever stands there. The hatched hearts are
+   what ending the turn costs. The monsters' turn has no dice, so that forecast is exact.
+3. **The crowd pays for variety.** A repeated trick earns half, so there is nothing to farm.
+
+The text box only picks from the moves the room allows (`interpret`, a word matcher standing where an AI
+would), so it can't be talked into a rifle.
+
+| File | What |
+| --- | --- |
+| `lab/rules.js` | The whole game. Pure, tested, and played by bots in the tests. |
+| `lab/main.js` | Taps, labels, choices and commentary. |
+| `lab/stage.js` | Camera, floor markers, graphics levels, and acting out what the rules decided. |
+| `lab/room.js`, `figures.js`, `clay.js`, `fx.js` | The set, the cast, the sculpting material and the particles. No image or model files. |
+| `lab/sfx.js`, `post.js` | Sounds made in code; the glow, copied from `pinball/src/render/post.js`. |
+
 ## The phone
 
 Each player's phone is their crawler, built around their own spot on the map (`src/play.js`).

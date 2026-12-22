@@ -39,6 +39,7 @@ const PAGES = [
   { name: 'crawl-world', path: '/crawl/world.html' },
   { name: 'crawl-world-playing', path: '/crawl/world.html', storage: crawlWorldMidGame, done: crawlWorldStillAlive },
   { name: 'crawl-world-host', path: '/crawl/world-host.html' },
+  { name: 'crawl-lab', path: '/crawl/lab/', heavy: true, done: labPlaysATurn },
   { name: 'game-checks', path: '/game-checks/' },
   { name: 'game-checks-demo', path: '/game-checks/?demo' },
 ];
@@ -63,6 +64,25 @@ async function crawlWorldStillAlive(p, vp) {
     const wide = await p.evaluate(() => document.documentElement.scrollWidth);
     if (wide > vp.width) errs.push(`the ${tab} page is ${wide}px wide on a ${vp.width}px screen`);
   }
+  return errs;
+}
+
+// The 3D room: start it, use the best thing on offer against a goblin, then let the goblins answer.
+async function labPlaysATurn(p, vp) {
+  const errs = [];
+  const mine = () => p.waitForFunction(() => !document.getElementById('end').disabled, null, { timeout: 60000 });
+  await p.click('#start', { timeout: 30000 });
+  await mine();
+  await p.evaluate(() => document.querySelector('#tags .foe').click());
+  if (!await p.locator('.chip').count()) errs.push('tapping a goblin offers nothing to do');
+  await p.evaluate(() => document.querySelector('.chip').click());
+  await mine();
+  await p.evaluate(() => document.getElementById('end').click());
+  await mine();
+  const round = await p.locator('#round').textContent();
+  if (!round.startsWith('Round 2')) errs.push(`after ending the turn it says "${round}"`);
+  const wide = await p.evaluate(() => document.documentElement.scrollWidth);
+  if (wide > vp.width) errs.push(`the page is ${wide}px wide on a ${vp.width}px screen`);
   return errs;
 }
 
