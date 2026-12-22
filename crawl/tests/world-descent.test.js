@@ -85,6 +85,16 @@ test('an old world gets its full six days of Floor Two, and keeps them', () => {
   assert.equal(floorClosesAt(early, 2), old.collapseAt + 6 * DAY_MS);
 });
 
+test('if Floor One closed before there was a Floor Two, nobody is punished for it', () => {
+  const old = start({ at: 'hallway', gold: 101 }); delete old.floorTwoClosesAt;
+  const late = old.collapseAt + 3 * DAY_MS; const m = migrateWorld(throughFirebase(old), { now: late });
+  applyWorldTimeTick(m, late + 1000); const c = m.crawlers.p;
+  assert.equal(c.roomId, 'arrivals-hall'); assert.equal(c.gold, 101); assert.equal(c.hp, c.maxHp); assert.ok(c.fame.followers > 0 && !c.arrival.fell);
+  const w = start({ at: 'hallway', gold: 101 }); const now = w.collapseAt + 1000;
+  const fair = migrateWorld(throughFirebase(w), { now }); applyWorldTimeTick(fair, now);
+  assert.ok(fair.crawlers.p.arrival.fell, 'a world that had a Floor Two to walk down to still drops them');
+});
+
 test('levels save three stat points each, and say so; nothing gets stronger before the Third Floor', () => {
   const w = strong(start({ at: 'hallway', xp: xpForLevel(2) - 1 }));
   w.rooms.hallway.mobs.forEach((m, i) => { m.down = i > 0; });

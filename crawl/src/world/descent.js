@@ -60,6 +60,6 @@ export function closeFloors(world, now) {
   const late = Object.values(world.crawlers || {}).filter((c) => c && ROOM_BY_ID.has(c.roomId) && floorOf(c.roomId) < LAST_FLOOR);
   if (!world.floorOneShut) { world.floorOneShut = true; pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'system', text: '💥 FLOOR ONE HAS COLLAPSED. Floor Two is open to viewers.' }); } else if (!late.length) return false;
   // Somebody who only joined after it had closed walks down like anyone else: it wasn't there to fall from.
-  for (const c of late) goDown(world, c, now, { fell: !isStairwell(c.roomId) && (Number(c.joinedAt) || 0) < floorClosesAt(world, 1) });
+  for (const c of late) goDown(world, c, now, { fell: !world.freeStairs && !isStairwell(c.roomId) && (Number(c.joinedAt) || 0) < floorClosesAt(world, 1) });
   return true;
 }

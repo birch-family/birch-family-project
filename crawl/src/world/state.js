@@ -570,6 +570,8 @@ export function migrateWorld(raw, { now = Date.now() } = {}) {
   w.startedAt = startedAt;
   w.collapseAt = collapseAt;
   // A world from before there was a Floor Two gets its full time there, even if Floor One is already gone.
+  // And if Floor One went before there was anywhere to go, nobody is punished for not being at the stairs.
+  if (!Number(w.floorTwoClosesAt) && now >= collapseAt) w.freeStairs = true;
   w.floorTwoClosesAt = Number(w.floorTwoClosesAt) || Math.max(collapseAt, now) + FLOOR_TWO_DAYS * DAY_MS;
   w.seq = Math.max(1, Number(w.seq) || 1);
   w.ackedReqs = w.ackedReqs && typeof w.ackedReqs === 'object' ? w.ackedReqs : {};
