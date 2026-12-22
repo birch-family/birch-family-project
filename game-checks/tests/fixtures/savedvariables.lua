@@ -497,7 +497,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.19.0",
+		["addon"] = "1.19.1",
 		["build"] = "1.60.1.71346",
 		["camp"] = "Loom [1229741] covers spirit: Spirit increased by 32.; Camp Chair [1229741] extra: Critical strike chance increased by 1%.; Sharpening Wheel [0] extra: Strength increased by 34.; First Aid Kit [0] covers fort: Stamina increased by 56.",
 		["errs"] = {
@@ -512,14 +512,14 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.19.0",
+		["errsFor"] = "1.19.1",
 		["features"] = "checklist on, revive on (2 picks)",
 		["food"] = "no caster Well Fed food in bags",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",
 		["hunt"] = "0 icons drawn, 0 alarms (last: none yet); hunting 0; quest items and loot: 0, interact settings none/none/none/none/none (gamepad on); mob tooltips list kills: not seen, drops: not seen",
 		["iface"] = 16001,
-		["interact"] = "0 changes; last object: none yet; last body: none yet; bodies with loot found without facing them: 0 by asking; the game's loot event: 0 with loot, 0 emptied, 0 hidden",
+		["interact"] = "0 changes; last object: none yet; last body: none yet; bodies with loot found without facing them: 0 by asking; the game's loot event: 0 with loot, 0 emptied, 0 hidden; how far your last target was: not checked yet",
 		["luaErrs"] = {
 			[1] = {
 				["msg"] = "Blizzard_X.lua:1: oops",
