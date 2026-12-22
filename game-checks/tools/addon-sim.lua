@@ -64,6 +64,11 @@ function W:Clear() self.cdStart, self.cdDur = 0, 0 end
 function W:SetTexture(t) self.texture = t end
 function W:SetTexCoord(...) self.coords = { ... } end
 function W:SetRotation(r) self.rotation = r end
+-- Drawing layers have 16 sublevels, -8 to 7 (warcraft.wiki.gg, Frame:CreateTexture). What the game does with
+-- another number isn't documented, so here it's an error: nothing may count on it.
+local function sublevel(n) if n ~= nil and (type(n) ~= "number" or n < -8 or n > 7) then error("sublevel " .. tostring(n) .. " is not between -8 and 7", 3) end end
+function W:CreateTexture(_, _, _, n) sublevel(n); return widget() end
+function W:SetDrawLayer(_, n) sublevel(n) end
 function W:SetVertexOffset(i, x, y) self.corner = self.corner or {}; self.corner[i] = { x + (i <= 2 and -0.5 or 0.5), y + ((i == 1 or i == 3) and 0.5 or -0.5) } end
 function W:GetWidth() return 140 end
 function W:GetHeight() return 100 end
@@ -2168,12 +2173,21 @@ do
     d.luaErrs = nil
   end
   check(cvars.nameplateMaxDistance == "20" and writes == 0, "the addon changes no game settings while you play")
+  WarlockSixtyDB.platesMax = 20 -- (1.19.1 could save this at a logout where the game refused the change)
+  state.combat = true; hns.checklist.toggle(); hns.checklist.toggle(); state.combat = false
+  check(cvars.nameplateMaxDistance == "20" and writes == 0, "opening the checklist in combat doesn't either")
+  hns.checklist.toggle()
+  check(cvars.nameplateMaxDistance == "41" and WarlockSixtyDB.diag.plates:find("^41 yd %(raised from 20%)") and WarlockSixtyDB.platesTop == 41
+    and WarlockSixtyDB.platesMax == nil and chat[#chat]:find("Nameplate range set to 41 yards (it was 20)", 1, true),
+    "opening the checklist raises the nameplate range to the most the game takes (60 refused, 41 kept), and says so")
+  cvars.nameplateMaxDistance, writes = "20", 0
+  hns.checklist.toggle(); hns.checklist.toggle(); hns.checklist.toggle()
+  check(writes == 0, "...only the first time you open it, so it's one change per login")
   hns.hunter.map.widenPlates() -- (what PLAYER_LOGOUT runs; the event itself is fired at the end)
-  check(cvars.nameplateMaxDistance == "41" and WarlockSixtyDB.diag.plates == "41 yd (raised from 20)",
-    "logging out, the Hunter's nameplate range is raised to the most the game takes (60 refused, 41 kept)")
+  check(cvars.nameplateMaxDistance == "41" and writes == 1, "logging out raises it too, straight to the number the game took")
   writes = 0
   hns.hunter.map.widenPlates()
-  check(writes == 0, "...and the refused numbers aren't tried again")
+  check(writes == 0, "...and not when it's already there")
   GetCVar, SetCVar = gcv, nil
   local hunt = WarlockSixtyDB.chars["Testhunt - Forever"]
   check(hunt and hunt.class == "HUNTER" and hunt.ev["spell:tamebeast"] and not hunt.ev["spell:dreadsteed"],
@@ -2736,8 +2750,8 @@ do
     check(#played == n + 2, "the alarm sounds twice, once per mob, not again when its nameplate flickers")
     range["H-40"] = true
     ticks()
-    check(played[n + 3] == 8960 and not near.nameplate1.art.line.shown and hh.ui().banner.sub.text == "In shooting range",
-      "walking into shooting range gives a second, different cue, and the line goes")
+    check(played[n + 3] == 8960 and not near.nameplate1.art.line.shown and hh.ui().banner.sub.text == "In range",
+      "walking into range gives a second, different cue, and the line goes")
     settle()
 
     -- targeted beyond nameplate range
@@ -3039,7 +3053,8 @@ do
         local at = u[x] and not dead[u[x][2]] and world[u[x][2]]
         if at and reach[id] then return math.sqrt((at[1] - north) ^ 2 + (at[2] - west) ^ 2) <= reach[id] end
       end
-      local function yards(p) return tonumber(p.art.count.text:match("~(%d+) yd")) end
+      local function guide() return hh.ui().guide end
+      local function yards() local g = guide(); return g and g.shown and tonumber(tostring(g.text.text):match("~(%d+) yd")) or nil end
       -- shot from 28 yards north of you; it dies there
       world["Creature-0-40"] = { 128, 50 }
       u.target = { "Kolkar Drudge", "Creature-0-40" }; fire("PLAYER_TARGET_CHANGED")
@@ -3049,17 +3064,19 @@ do
       local p, way = hh.ui().pile, hh.ui().way
       check(p and p.art.shown and p.art.count.text:find("Loot: Kolkar Drudge", 1, true) and not p.art.beam[1].shown and count() == 0
         and rowText() == "Kolkar Drudge · loot", "the game says a body has loot: a bag mid-screen, without facing it")
-      check(way.shown and math.abs(way.angle) < 0.02 and math.abs(yards(p) - 28) <= 2, "the arrow points to where the body is, with about how far")
+      check(guide().shown and way.shown and math.abs(way.angle) < 0.02 and math.abs(yards() - 28) <= 2, "the arrow points to where the body is, with about how far")
       take["Creature-0-40"] = true; second()
-      check(near.target == nil and p.art.shown and way.shown, "still your target, the arrow leads to it instead of a bag that says nothing")
-      local last, fell = yards(p), true
-      for _ = 1, 4 do north = north + 4; second(); fell = fell and yards(p) < last; last = yards(p) end
+      check(near.target and near.target.art.shown and not p.art.shown and guide().shown and way.shown and guide().on == near.target.art,
+        "still your target it keeps a bag of its own, as in 1.19.0, and the arrow goes with that one")
+      local last, fell = yards(), true
+      for _ = 1, 4 do north = north + 4; second(); fell = fell and yards() < last; last = yards() end
       check(fell and math.abs(last - 12) <= 3, "walking up to it, the distance only goes down")
       north = 125; second(); second()
-      check(not p.art.shown and near.target and near.target.art.shown, "a few yards off there's no arrow, just your target's bag")
+      check(near.target and near.target.art.shown and not guide().shown, "a few yards off there's just its bag")
       take["Creature-0-40"] = nil
+      u.target = nil; fire("PLAYER_TARGET_CHANGED")
       north = 158; second()
-      check(way.shown and math.abs(math.abs(way.angle) - math.pi) < 0.05 and math.abs(yards(p) - 30) <= 3, "walked past, it points behind you")
+      check(p.art.shown and way.shown and math.abs(math.abs(way.angle) - math.pi) < 0.05 and math.abs(yards() - 30) <= 3, "walked past, it points behind you")
       facing = math.pi / 2; second()
       check(math.abs(way.angle - math.pi / 2) < 0.05, "...and turns as you do")
       facing = facing + 0.4; hh.ui().watcher.scripts.OnUpdate(hh.ui().watcher, 0.05)
@@ -3076,7 +3093,7 @@ do
         for i = 3, 9 do if q[i].shown then sides = sides + 1 end end
         check(sides >= 2 and sides <= 5, "only the sides turned towards you are drawn")
       end
-      -- running away while it follows: still that way, not where you're facing
+      -- running away from it: that says nothing about where it is, so the last good reading stays
       north, facing = 100, 0
       world["Creature-0-41"] = { 118, 50 }
       u.target = { "Kolkar Drudge", "Creature-0-41" }; fire("PLAYER_TARGET_CHANGED"); state.combat = true; second()
@@ -3089,10 +3106,29 @@ do
       check(not p.art.shown, "not while you fight")
       state.combat = false; u.target = nil; fire("PLAYER_TARGET_CHANGED"); second()
       check(p.art.shown and p.art.count.text:find("+1", 1, true), "but after, and a second body is counted on the same bag")
-      -- one whose place isn't known (your pet's, say): a bag, no arrow and no made-up distance
+      -- one whose place isn't known (your pet's, say): the arrow back to where you stood, as in 1.19.0, but no made-up number
       fire("UNIT_LOOT", "Creature-0-41", false); fire("UNIT_LOOT", "Creature-0-40", false)
       fire("UNIT_LOOT", "Creature-0-43", true); second()
-      check(p.art.shown and not way.shown and not yards(p), "a body it couldn't place has a bag, but no arrow or distance")
+      check(p.art.shown and not guide().shown, "a body it couldn't place has a bag, and nothing more while you stand there")
+      north = north + 20; second()
+      check(p.art.shown and way.shown and math.abs(math.abs(way.angle) - math.pi) < 0.05 and not yards() and guide().text.text == "", "walk off, and the arrow leads back, with no number")
+      north = north - 20
+      -- WoW can say how far your target is now, and it can't be where it was thought to be
+      do
+        local rec = hh.ui().bodies["Creature-0-43"]
+        rec.x, rec.y, rec.map = north + 60, 50, 1
+        dead["Creature-0-43"], take["Creature-0-43"] = true, true
+        u.target = { "Kolkar Drudge", "Creature-0-43" }; fire("PLAYER_TARGET_CHANGED"); second()
+        check(yards() == 60 and way.shown, "with nothing to say otherwise, the spot counts")
+        CheckInteractDistance = function(_, i) return i == 4 end
+        second()
+        check(near.target.art.shown and guide().shown and not way.shown and guide().text.text == "within 28 yd", "when WoW's own check disagrees, the arrow goes and only what WoW says is shown")
+        CheckInteractDistance = function() return true end
+        second()
+        check(near.target.art.shown and not guide().shown, "...and nothing once you're there")
+        CheckInteractDistance = nil
+        take["Creature-0-43"] = nil; u.target = nil; fire("PLAYER_TARGET_CHANGED")
+      end
       fire("UNIT_LOOT", "Creature-0-43", false)
       -- the range checks don't answer: the Hunter's own shot still tells roughly
       IsItemInRange = function() end
@@ -3120,7 +3156,7 @@ do
       north = 400; second()
       check(not p.art.shown, "far away, it's left behind")
       UnitPosition = function() return nil end; second()
-      check(p.art.shown and not way.shown, "in a dungeon, where WoW doesn't say where you are, there's a bag but no arrow")
+      check(p.art.shown and not guide().shown, "in a dungeon, where WoW doesn't say where you are, there's a bag but no arrow")
       fire("UNIT_LOOT", "GameObject-0-1", true)
       check(not p.art.count.text:find("+1", 1, true), "a chest isn't a body")
       WarlockSixtyDB.opt.huntLootOff = true; second()
@@ -3132,6 +3168,28 @@ do
       check(not p.art.shown and not w.shown, "after three minutes it's dropped")
       local st = hh.ui().stats
       check(st.lootYes == 6 and st.lootNo == 5, "Diagnostics count the game's loot events")
+      -- the game refuses the arrow's drawing: the bag must still show, and it isn't tried again
+      do
+        local errs, had = WarlockSixtyDB.diag.errs, {}
+        for k in pairs(errs) do had[k] = true end
+        north, facing = 100, 0
+        UnitPosition = function() return north, west, 0, 1 end
+        fire("UNIT_LOOT", "Creature-0-45", true)
+        local rec = hh.ui().bodies["Creature-0-45"]
+        rec.name, rec.x, rec.y, rec.map = "Kolkar Drudge", 130, 50, 1
+        second()
+        check(p.art.shown and way.shown, "a body 30 yards off: bag and arrow")
+        local tries = 0
+        for _, q in ipairs(way.quads) do q.SetVertexOffset = function() tries = tries + 1; error("refused") end end
+        facing = 1; second(); second()
+        check(p.art.shown and p.art.count.text:find("Kolkar Drudge", 1, true) and yards() == 30 and not way.shown and hh.ui().watcher.shown and tries == 1,
+          "if the game refuses the arrow, the bag and the distance stay, and it isn't tried again")
+        guide().SetAlpha = function() error("refused") end
+        second(); second()
+        check(p.art.shown and not guide().shown and hh.ui().watcher.shown, "if it refuses the distance too, there's still the bag")
+        for k in pairs(errs) do if not had[k] then errs[k] = nil end end
+        fire("UNIT_LOOT", "Creature-0-45", false)
+      end
       UnitPosition, GetPlayerFacing, GetUnitSpeed, IsItemInRange, UnitCanAttack = nil, nil, nil, nil, canAttack
     end
     CanLootUnit, UnitHasLootInteraction, UnitIsInInteractRange = nil, nil, nil
@@ -3178,14 +3236,76 @@ do
     UnitIsUnit = function(a, b) return a == b end
     end)()
 
-    -- the Warlock has a hunt list of its own (no quest icons there)
+    -- The checks from here on run in the Hunter's fake world, so what they save isn't true of the Warlock:
+    -- it's put back at the end, for the fixture the page's tests read.
+    local function copyOf(v)
+      if type(v) ~= "table" then return v end
+      local c = {}
+      for k, x in pairs(v) do c[k] = copyOf(x) end
+      return c
+    end
+    local saved = copyOf(WarlockSixtyDB)
+    saved.tipQuests = nil -- (cleared below, with the rest of the Hunter session)
+    function putBackSaved()
+      local function into(t, from)
+        for k in pairs(t) do if from[k] == nil then t[k] = nil end end
+        for k, v in pairs(from) do if type(v) == "table" and type(t[k]) == "table" then into(t[k], v) else t[k] = v end end
+      end
+      into(WarlockSixtyDB, saved)
+    end
+
+    -- everything works on the Warlock too (the simulator sends events to the Hunter's addon only here)
+    local wm = ns.hunter.map
+    check(not ns.hunter.active() and not ns.hunter.own(), "the Warlock isn't a Hunter, and its ticks are the page's")
+    wm.questsChanged()
     ns.hunt.add("Mazzranache")
     show("nameplate1", "Mazzranache", "H-80")
     show("nameplate2", "Kolkar Stormer", "H-81")
-    ns.hunt.look("nameplate1"); ns.hunt.look("nameplate2") -- (the simulator sends events to the Hunter's addon only here)
+    show("nameplate3", "Sister Rathtalon", "H-83", { class = "rare" })
+    for i = 1, 3 do ns.hunt.look("nameplate" .. i) end
     local wn = ns.hunt.ui().near
-    check(wn.nameplate1 and wn.nameplate1.kind == "pin" and wn.nameplate2 == nil and not hh.hasPins() and me.hunt[1] == "Mazzranache",
-      "a hunt list works on the Warlock too, is kept per character, and quest icons stay on the Hunter")
+    check(wn.nameplate1 and wn.nameplate1.kind == "pin" and not hh.hasPins() and me.hunt[1] == "Mazzranache",
+      "a hunt list works on the Warlock too, and is kept per character")
+    check(wn.nameplate2 and wn.nameplate2.kind == "kill" and wn.nameplate2.art.shown and wn.nameplate3 and wn.nameplate3.kind == "rare",
+      "quest mobs and rare mobs get their icons on the Warlock")
+    do
+      local before = #played
+      T = T + 10; wm.nearby("nameplate2")
+      check(#played == before + 1, "...and a quest mob its sound")
+      ns.checklist.toggle()
+      wm.onStatus()
+      local cu = ns.checklist.ui()
+      check(cu.win.shown and not cu.hunter and not cu.alt and cu.title.text:find("Level 60 checklist", 1, true) and cu.qSound and cu.opacity and cu.huntBtn
+        and cu.qStatus.text.text:find("Watching", 1, true), "the Warlock's checklist header has the sound switch, what's watched, the opacity slider and the Hunt list")
+      ns.checklist.toggle()
+      local names = {}
+      for _, e in ipairs(ns.hunt.suggest()) do names[e.name] = e.why end
+      check(names["Barak Kodobane"] or names["Kolkar Stormer"], "the hunt window suggests the Warlock's quest mobs")
+    end
+    do -- a Warlock that learns Leatherworking gets its route too, with its own ticks and outside the page's counts
+      local profs, dep = me.profs, me.deNote
+      ns.checklist.toggle(); local was = ns.checklist.ui().heads.once.count.text
+      me.profs = { { name = "Leatherworking", rank = 40, max = 75 } }
+      ns.checklist.reload()
+      local cu = ns.checklist.ui()
+      check(cu.rows["h-leatherworking"].shown and cu.rows.bg and cu.heads.once.count.text == was, "the Warlock gets the route of a profession it learns, and its counts stay the page's")
+      cu.rows["h-leatherworking"].cb.checked = true; cu.rows["h-leatherworking"].cb.scripts.OnClick(cu.rows["h-leatherworking"].cb)
+      check(WarlockSixtyDB.checks["h-leatherworking"] == nil and me.checks["h-leatherworking"].d, "...and its tick isn't sent to the page")
+      me.profs, me.deNote, me.checks = profs, dep, nil
+      ns.checklist.reload(); ns.checklist.toggle()
+    end
+    hide("nameplate3")
+    do -- the Warlock's nameplate range goes to the most the game takes too (at logout, and the first time its checklist opens)
+      local get, set, range, was, max = GetCVar, SetCVar, "20", me.hunt, WarlockSixtyDB.platesTop
+      me.hunt, WarlockSixtyDB.platesTop = nil, nil
+      GetCVar = function(k) if k == "nameplateMaxDistance" then return range end return get(k) end
+      SetCVar = function(k, v) if k ~= "nameplateMaxDistance" then set(k, v) elseif tonumber(v) <= 41 then range = v end end
+      wm.widenPlates()
+      check(range == "41", "logging out on the Warlock raises the nameplate range to the most the game takes, with no hunt list")
+      range = "20"; wm.widenPlates()
+      check(range == "41", "...and again if something lowered it")
+      GetCVar, SetCVar, me.hunt, WarlockSixtyDB.platesTop = get, set, was, max
+    end
     hide("nameplate1"); hide("nameplate2"); settle()
     ns.hunt.slash("clear")
     dead["H-82"] = true
@@ -3344,6 +3464,64 @@ do
     "Diagnostics say what the Hunter boxes found")
   check(n == 0, "the Hunter session runs without errors")
   auras = {}
+
+  -- any other class: a Rogue with Leatherworking, then a Priest with nothing, on the same account
+  local function alt(name, class, token, profs, level)
+    for k in pairs(frames) do frames[k] = nil end
+    UnitName = function() return name end
+    UnitClass = function() return class, token end
+    UnitLevel = function() return level end
+    GetProfessionInfo = function(i) local p = profs[i]; if p then return p[1], p[2], p[3], p[4] end end
+    local a = {}
+    for line in io.lines(dir .. "/WarlockSixty.toc") do
+      line = line:gsub("\r$", "")
+      if line:match("%.lua$") then assert(loadfile(dir .. "/" .. line))("WarlockSixty", a) end
+    end
+    fire("ADDON_LOADED", "WarlockSixty"); fire("PLAYER_LOGIN"); fire("PLAYER_ENTERING_WORLD"); settle()
+    return a, WarlockSixtyDB.chars[name .. " - Forever"]
+  end
+  local function count(t) local c = 0; for _ in pairs(t) do c = c + 1 end return c end
+  local accountTicks = count(WarlockSixtyDB.checks)
+  local as, rec = alt("Testrogue", "Rogue", "ROGUE", { { "Leatherworking", 133611, 60, 75 }, { "Skinning", 134366, 60, 75 } }, 14)
+  as.checklist.toggle()
+  local au = as.checklist.ui()
+  check(au.alt and not au.hunter and au.title.text:find("Rogue checklist", 1, true) and au.rows["h-leatherworking"] and not au.rows["h-enchanting"]
+    and not au.rows["h-tame"] and not au.rows.dreadsteed and not au.rows.bg and not au.rows.m0sim00001 and au.heads.daily and not au.heads.weekly,
+    "another class gets its own checklist: its crafts and its Leatherworking route, nothing of the Warlock's or the Hunter's")
+  check(au.qSound and au.opacity and au.huntBtn and au.summary.text:find("Level 14", 1, true) and au.summary.text:find("Leatherworking 60", 1, true)
+    and au.profitEmpty.text:find("Open Leatherworking once", 1, true), "...with the same header, its level and skill, and what to do to see its crafts")
+  local row = au.rows["h-leatherworking"]
+  row.cb.checked = true; row.cb.scripts.OnClick(row.cb)
+  check(rec.checks["h-leatherworking"].d and count(WarlockSixtyDB.checks) == accountTicks and au.foot.text:find("this character", 1, true),
+    "a tick there stays on that character, never on the Warlock's list or the page")
+  as.checklist.toggle()
+  local rb = as.raidBuffs.ui()
+  check(#rb.buttons == 1 and rb.buttons[1].slot.id == "food" and rb.buttons[1].slot.stats[1] == "agility" and rb.raidState.total == 4,
+    "its buffs bar has the Food box for its stats, and only the raid buffs it can use")
+  bags[900002] = 2; bagSlots[#bagSlots + 1] = 900002; fire("BAG_UPDATE_DELAYED"); settle()
+  check(rb.buttons[1].attrs.macrotext == "/use item:900002", "the Food box picks its Agility food")
+  bagSlots[#bagSlots] = nil; bags[900002] = nil
+  -- a profession learned while playing brings its row without a /reload
+  GetProfessionInfo = function(i) if i == 1 then return "Enchanting", 136244, 5, 75 end end
+  fire("SKILL_LINES_CHANGED"); settle(); as.checklist.toggle()
+  check(as.checklist.ui().rows["h-enchanting"] and as.checklist.ui().rows["h-enchanting"].shown and not as.checklist.ui().rows["h-leatherworking"].shown,
+    "learning another profession swaps the routes shown")
+  as.checklist.toggle()
+
+  local ps = alt("Testpriest", "Priest", "PRIEST", {}, 60)
+  ps.checklist.toggle()
+  local pu = ps.checklist.ui()
+  check(pu.alt and next(pu.rows) == nil and pu.profitEmpty.text:find("With Tailoring, Engineering or Leatherworking", 1, true),
+    "with no profession it says what would show there")
+  check(ps.raidBuffs.ui().raidState.total == 6 and ps.raidBuffs.ui().buttons[1].slot.stats[1] == "spell damage", "a Priest gets caster food and buffs")
+  ps.checklist.toggle()
+  local before = #chat
+  SlashCmdList.WARLOCKSIXTY("profit"); SlashCmdList.WARLOCKSIXTY("ah")
+  check(#chat > before, "the slash commands answer there too")
+  n = 0
+  for k in pairs(WarlockSixtyDB.diag.errs) do if not errsBefore[k] then n = n + 1; print("     unexpected error: " .. k) end end
+  check(n == 0, "neither session has an error")
+  putBackSaved()
   WarlockSixtyDB.diag = warlockDiag
 end
 

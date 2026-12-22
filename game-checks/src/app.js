@@ -11,8 +11,8 @@ import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSav
 import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, cleanCustom, parseAhList, SECTIONS } from './sync.js';
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
-import { downloadDesktopShortcut, buildDesktopInstallCommand } from './shortcut.js';
-import { hardRefresh, checkLiveVersion, cacheBustUrl, stripRefreshParam } from './refresh.js';
+import { downloadDesktopShortcut, buildDesktopInstallCommand, buildLaunchOptions } from './shortcut.js';
+import { hardRefresh, refreshInPlace, checkLiveVersion, cacheBustUrl, stripRefreshParam } from './refresh.js';
 
 // Clean any temporary cache-buster param left by a one-tap hard refresh.
 const cleanUrl = stripRefreshParam(location.href);
@@ -659,6 +659,9 @@ $('copyInstall').addEventListener('click', (e) => copy(INSTALL, e.currentTarget)
 const SHORTCUT_CMD = buildDesktopInstallCommand({ url: location.href });
 $('shortcutCmd').textContent = SHORTCUT_CMD;
 $('copyShortcutCmd').addEventListener('click', (e) => copy(SHORTCUT_CMD, e.currentTarget));
+const LAUNCH_OPTIONS = buildLaunchOptions({ url: location.href });
+$('launchOptions').textContent = LAUNCH_OPTIONS;
+$('copyLaunchOptions').addEventListener('click', (e) => copy(LAUNCH_OPTIONS, e.currentTarget));
 $('saveShortcut').addEventListener('click', () => {
   const { filename } = downloadDesktopShortcut({ url: location.href });
   const msg = $('shortcutMsg');
@@ -689,7 +692,26 @@ async function doHardRefresh() {
   refreshBtn.disabled = true;
   refreshBtn.textContent = '↻ Refreshing…';
   showPull('refreshing', 'Getting the latest…');
+  const idle = (text) => {
+    showPull('idle', 'Pull to refresh');
+    refreshBtn.disabled = false;
+    refreshBtn.textContent = text;
+    refreshing = false;
+  };
   try {
+    // Already the live version: fetch the latest data and stay on the page. Steam Deck Firefox can freeze in
+    // Gaming Mode whenever a page is left, so it's only left for a new version.
+    const how = await refreshInPlace({
+      current: REPO_VERSION,
+      loadData: async () => { if (store) applyTree((await store.load()) || {}); },
+    });
+    if (how === 'current') {
+      fetchLatestAddon(true);
+      refreshBtn.textContent = '✓ Up to date';
+      showPull('refreshing', 'Up to date');
+      setTimeout(() => idle(label), 1500);
+      return;
+    }
     // Only pre-check the HTML page (JS/CSS are already version-stamped via ?v=), tear down
     // EventSource + gamepad-nav before navigating so Steam Deck Flatpak Firefox never freezes,
     // and navigate with a fresh URL instead of location.reload().
@@ -705,12 +727,7 @@ async function doHardRefresh() {
   } catch {
     showPull('refreshing', 'No connection. Try again in a moment');
     setStatus("Couldn't reach the hub to refresh. Check your connection.");
-    setTimeout(() => {
-      showPull('idle', 'Pull to refresh');
-      refreshBtn.disabled = false;
-      refreshBtn.textContent = label;
-      refreshing = false;
-    }, 2500);
+    setTimeout(() => idle(label), 2500);
   }
 }
 

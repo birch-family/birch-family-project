@@ -17,6 +17,9 @@
 -- (count, click to equip the best), Agility (elixir or scroll) and Food (the bag food
 -- with the most Agility, else Attack Power, else Stamina, read from its tooltip).
 --
+-- Any other class gets what suits everyone: the Food box, for the stats that class wants (OTHER_FOOD),
+-- and the raid buffs summary with the buffs it can use.
+--
 -- Clickable boxes use Blizzard's SecureActionButtonTemplate so clicking never taints the UI.
 -- Secure macro attributes only update out of combat; timers, counts and glows update anytime.
 -- Shift-drag a box, or drag the bar's edge or header, to move it; toggle with /w60 buffs or the JB right-click menu.
@@ -160,6 +163,27 @@ local HUNTER_SLOTS = {
     icon = "Interface\\Icons\\Spell_Misc_Food",
   },
 }
+
+-- Every other class: food only, with the stats it wants, best first.
+local OTHER_FOOD = {
+  MAGE = { "spell damage", "intellect", "stamina", "spirit" },
+  PRIEST = { "spell damage", "intellect", "spirit", "stamina" },
+  WARRIOR = { "strength", "attack power", "agility", "stamina" },
+  ROGUE = { "agility", "attack power", "strength", "stamina" },
+}
+-- Paladin, Shaman and Druid can be anything, so whichever stat food is carried counts.
+local ANY_FOOD = { "strength", "agility", "attack power", "spell damage", "intellect", "stamina", "spirit" }
+local function otherSlots(class)
+  return { {
+    id = "food", label = "Food (Well Fed)", kind = "food",
+    stats = OTHER_FOOD[class] or ANY_FOOD,
+    restWhenNone = true, -- no glow with no stat food in the bags
+    auras = { "well fed" },
+    fixedIcon = true,
+    icon = "Interface\\Icons\\Spell_Misc_Food",
+  } }
+end
+
 local PET_SPELLS = {
   call = { 883 }, revive = { 982 }, feed = { 6991 },
   mend = { 136, 3111, 3661, 3662, 13542, 13543, 13544 },
@@ -236,6 +260,15 @@ local HUNTER_RAID_BUFFS = { RAID_BUFFS[1], RAID_BUFFS[2], RAID_BUFFS[3], RAID_BU
   },
   RAID_BUFFS[6],
 }
+
+-- The raid buffs another class can use: no mana buffs for Warriors and Rogues, no Might for casters.
+local function otherRaidBuffs(class)
+  if class == "MAGE" or class == "PRIEST" then return RAID_BUFFS end
+  if class == "WARRIOR" or class == "ROGUE" then
+    return { RAID_BUFFS[2], RAID_BUFFS[3], RAID_BUFFS[5], HUNTER_RAID_BUFFS[5] }
+  end
+  return HUNTER_RAID_BUFFS
+end
 
 -- Camp buffs (WoW: Forever camping): an hour-long buff from a profession's camp object next to a
 -- campfire. Each one doesn't stack with a class buff, so it fills that buff's place in the raid list
@@ -868,6 +901,8 @@ local function scanItems(list, includeCharges, bagMatch)
   return hit[1], hit[2], hit[3], hit[4]
 end
 
+local lockBar = true -- the Warlock's boxes (build() picks by class)
+
 -- ---------- Hunter boxes ----------
 local function knownSpell(ids)
   for _, id in ipairs(ids or {}) do
@@ -968,7 +1003,7 @@ end
 -- The second result is true when the tooltip has no "Use:" line, which for a food means the game is
 -- still loading it: that answer isn't kept.
 local foodStats = {}
-local FOOD_STATS = { "agility", "attack power", "spell damage", "intellect", "stamina", "spirit" }
+local FOOD_STATS = { "strength", "agility", "attack power", "spell damage", "intellect", "stamina", "spirit" }
 local function readFoodStats(id)
   if foodStats[id] then return foodStats[id] end
   local text = ""
@@ -1402,7 +1437,7 @@ local function refresh()
       if SLOTS ~= HUNTER_SLOTS then -- (a Hunter's food is in diag.hunterBar)
         -- What the box found, for the page's Diagnostics (written only when it changes).
         local seen = f.id and ("%s (item %d) +%d %s x%d"):format(f.name, f.id, f.amount, f.stat, f.count)
-          or "no caster Well Fed food in bags"
+          or (lockBar and "no caster Well Fed food in bags" or "no Well Fed food in bags")
         if #f.other > 0 then seen = seen .. "; other food: " .. table.concat(f.other, ", ") end
         local diag = WarlockSixtyDB and WarlockSixtyDB.diag
         if diag and diag.food ~= seen then diag.food = seen end
@@ -1856,9 +1891,12 @@ local function build()
   local _, class = UnitClass("player")
   if class == "HUNTER" then
     SLOTS, RAID_BUFFS = HUNTER_SLOTS, HUNTER_RAID_BUFFS
-    raidState.total = #RAID_BUFFS
-    ns.raidBuffs.SLOTS, ns.raidBuffs.RAID_BUFFS = SLOTS, RAID_BUFFS
+  elseif class and class ~= "WARLOCK" then
+    lockBar = false
+    SLOTS, RAID_BUFFS = otherSlots(class), otherRaidBuffs(class)
   end
+  raidState.total = #RAID_BUFFS
+  ns.raidBuffs.SLOTS, ns.raidBuffs.RAID_BUFFS = SLOTS, RAID_BUFFS
   local totalSlots = #SLOTS + 1
   local w = SIZE + PAD * 2
   local h = PAD + HEAD + totalSlots * (SIZE + GAP) - GAP + PAD

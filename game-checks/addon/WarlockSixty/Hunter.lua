@@ -1,4 +1,5 @@
--- Hunter characters (part of JB Warlock Sixty). On a Hunter the in-game checklist shows the leveling
+-- Hunter characters, and what every character shares: professions and quest mobs (part of JB Warlock
+-- Sixty). On a Hunter the in-game checklist shows the leveling
 -- route in Data.lua (ns.HUNTER, from src/hunter.js) instead of the level 60 Warlock list, and the
 -- buffs bar shows Hunter boxes (RaidBuffs.lua). This file keeps the route's quest progress.
 --
@@ -7,6 +8,9 @@
 --
 -- Cheap by design: the game's completed-quest flags are read for the route's quests only (about a
 -- hundred IDs, never the whole history) at login, and one quest at a time as you turn them in.
+--
+-- The profession routes (H.prof) and everything about quest mobs (H.map: minimap lines, learned drops,
+-- the nearby sound, what Hunt.lua marks) work on every class.
 
 local _, ns = ...
 ns = ns or {}
@@ -20,6 +24,12 @@ local function me() return ns.live and ns.live() or nil end
 function H.active()
   local c = me()
   return type(c) == "table" and c.class == "HUNTER"
+end
+
+--- True on any character but a Warlock: its checklist ticks are its own, not the Warlock's and the page's.
+function H.own()
+  local c = me()
+  return type(c) == "table" and type(c.class) == "string" and c.class ~= "WARLOCK"
 end
 
 --- The checklist the in-game window shows on this character.
@@ -88,7 +98,7 @@ function H.progress(item)
   return done, total, nextQ
 end
 
---- The character's own checklist ticks (a Hunter's never mix with the Warlock's).
+--- The character's own checklist ticks (an alt's never mix with the Warlock's).
 function H.checks()
   local c = me()
   if not c then return {} end
@@ -109,9 +119,15 @@ H.prof = P
 --- rank, cap and whether it's learned.
 function P.skill(key)
   local d = ns.PROFS and ns.PROFS[key]
+  if not d then return 0, 0, false end
+  return P.rank(d.name)
+end
+
+--- The same for any profession, by its name.
+function P.rank(name)
   local c = me()
-  if not d or type(c) ~= "table" or type(c.profs) ~= "table" then return 0, 0, false end
-  local want = d.name:lower()
+  if type(c) ~= "table" or type(c.profs) ~= "table" then return 0, 0, false end
+  local want = name:lower()
   for _, p in ipairs(c.profs) do
     if type(p.name) == "string" and p.name:lower() == want then
       return tonumber(p.rank) or 0, tonumber(p.max) or 0, true
@@ -119,6 +135,9 @@ function P.skill(key)
   end
   return 0, 0, false
 end
+
+--- True when this character's leather crafts are worth pricing as shards (Disenchant.lua).
+function P.leather() return H.active() or select(3, P.skill("leatherworking")) end
 
 --- The index of the step for this skill (the first that still raises it); past the end at 300.
 function P.stepAt(key, skill)
@@ -225,9 +244,9 @@ end
 --   sword: kill it ("Kobold Vermin slain: 3/10");
 --   bag: it drops (or is) a quest item: learned the first time you loot one from it, or a node
 --     with the item's own name (herbs, ore); a shared word ("Plainstrider Beak") says "probably";
---   paw: "Tame a ..." (the Hunter pet quests);
+--   paw: "Tame a ..." (the Hunter's pet quests);
 --   quest mark: any other objective that names it.
--- Hunter only. The quest log is read again only after it changes, and only when a tooltip needs it.
+-- Every class. The quest log is read again only after it changes, and only when a tooltip needs it.
 
 local M = {}
 H.map = M
@@ -519,7 +538,6 @@ function M.annotate(tip)
     local oname = owner and owner.GetName and owner:GetName()
     if not (type(oname) == "string" and oname:find("^Minimap")) then return 0 end
   end
-  if not H.active() then return 0 end
   -- once per text the game sets: SetText can show the tooltip (OnShow) before its hook runs
   local base = tip.GetName and tip:GetName() or "GameTooltip"
   local first = _G[base .. "TextLeft1"]
@@ -582,7 +600,7 @@ end
 
 --- A quest item was looted: remember which mob it came from.
 function M.onLoot()
-  if not H.active() or not GetNumLootItems or not GetLootSlotInfo then return end
+  if not GetNumLootItems or not GetLootSlotInfo then return end
   local want = {}
   for _, o in ipairs(current()) do
     if o.kind == "loot" then want[o.lower] = true end
@@ -642,12 +660,11 @@ local function hunt() return ns.hunt end
 -- On the hunt list (Hunt.lua): a living unit whose name you pinned.
 local function pinned(unit) return hunt() and hunt().pinOn(unit) or nil end
 local function hasPins() return hunt() ~= nil and hunt().hasPins() end
-local function watching() return H.active() or hasPins() end
 
 -- What an open quest wants with this unit, or nil: a living mob you can attack (not a player or a
 -- pet), or an object on the ground.
 function M.wanted(unit)
-  if not H.active() or not there(unit) then return nil end
+  if not there(unit) then return nil end
   local object = isObject(unit)
   if not object and (is(UnitIsPlayer, unit) or is(UnitIsDead, unit) or notAMob(unit)) then return nil end
   local name = nameOf(unit)
@@ -669,7 +686,7 @@ end
 
 --- A unit came near (a nameplate, the mouseover or the target).
 function M.nearby(unit)
-  if not unit or not watching() then return end
+  if not unit then return end
   remember(unit)
   local guid = guidOf(unit)
   if not guid then return end
@@ -755,16 +772,18 @@ function M.status()
 end
 
 -- ---------- Nameplate range ----------
--- Quest mobs are noticed when their nameplate shows, so on the Hunter (with the sound or icons on)
--- and on any character with a hunt list the nameplate range is raised to the most the game allows, as you
--- log out or /reload, so it counts from the next login. Not while you play: every setting an addon writes
--- runs Blizzard's own code (nameplates, gamepad) on the addon's account, and WoW can then block that code
--- with errors until /reload. It's WoW's nameplateMaxDistance setting (saved by the game). Each client caps
+-- Quest mobs are noticed when their nameplate shows, so with the sound or icons on, or with a hunt list,
+-- the nameplate range is raised to the most the game allows: once per login, the first time you open the
+-- checklist out of combat, and only if it's lower. Not by itself while you play: every setting an addon
+-- writes runs Blizzard's own code on the addon's account, and WoW can then block that code with errors
+-- until /reload. 1.19.0 to 1.19.1 only did it at logout, but WoW seems to put the range back at login. It's
+-- still done at logout too, for a client that keeps it.
+-- It's WoW's nameplateMaxDistance setting. Each client caps
 -- it (Classic Era 20 yards, TBC/Wrath Classic 41, retail 60; Forever's cap isn't published, and
 -- RareScanner tells its Forever players to ask for 80), refusing or lowering a bigger number, so it asks
 -- for 80, then 60, then 41, and keeps what the game reports. It never lowers it.
--- With enemy nameplates off nothing can be noticed or drawn, so they're switched on, once ever: turn
--- them off again (V) and they stay off, and the header status says so.
+-- With enemy nameplates off nothing can be noticed or drawn, so they're switched on (at logout), once ever:
+-- turn them off again (V) and they stay off, and the header status says so.
 local PLATE_CVAR = "nameplateMaxDistance"
 
 local function getCvar(name)
@@ -782,32 +801,43 @@ M.getCvar, M.setCvar = getCvar, setCvar
 --- True when the game's enemy nameplates are switched off.
 function M.platesOff() return getCvar("nameplateShowEnemies") == 0 end
 
---- Raises the nameplate range (only call it as you log out). Returns the note it saved ("41 yd (raised from 20)").
-function M.widenPlates()
-  local quest = H.active() and (M.soundOn() or (hunt() and hunt().iconsOn()))
+local atLogin, triedNow -- the range when you logged in; the checklist has been opened since
+
+--- Raises the nameplate range. playing: you opened the checklist (else you're logging out). Returns the note
+--- it saved ("41 yd (raised from 20)").
+function M.widenPlates(playing)
+  local quest = M.soundOn() or (hunt() and hunt().iconsOn())
   if not (quest or hasPins()) then return platesNote end
-  if getCvar("nameplateShowEnemies") == 0 and not off("platesAsked") then
+  if playing then
+    if triedNow or (InCombatLockdown and InCombatLockdown()) then return platesNote end
+    triedNow = true
+  elseif getCvar("nameplateShowEnemies") == 0 and not off("platesAsked") then
     WarlockSixtyDB.opt = WarlockSixtyDB.opt or {}
     WarlockSixtyDB.opt.platesAsked = true
     setCvar("nameplateShowEnemies", 1)
   end
+  WarlockSixtyDB.platesMax = nil -- (up to 1.19.1: learned at logout, where the game may refuse any change)
   local was = getCvar(PLATE_CVAR)
   if not was then
     platesNote = "no " .. PLATE_CVAR .. " setting on this client"
   else
-    local now = was
-    for _, want in ipairs({ 80, 60, 41 }) do
-      if want <= now or WarlockSixtyDB.platesMax == now then break end
+    local now, top = was, tonumber(WarlockSixtyDB.platesTop) -- the most this client took while you played
+    for _, want in ipairs(top and { top } or { 80, 60, 41 }) do
+      if want <= now then break end
       setCvar(PLATE_CVAR, want)
       now = getCvar(PLATE_CVAR) or now
       if now > was then break end
     end
-    WarlockSixtyDB.platesMax = now -- what this client takes: not asked again until it's lower
+    if playing then WarlockSixtyDB.platesTop = math.max(now, top or 0) end
     if now > was then
       platesNote = ("%d yd (raised from %d)"):format(now, was)
+      if playing and ns.say then ns.say(("Nameplate range set to %d yards (it was %d)."):format(now, was)) end
+    elseif top and now < top then
+      platesNote = ("%d yd (WoW refused %d)"):format(now, top)
     else
       platesNote = ("%d yd (the most this client allows)"):format(now)
     end
+    if atLogin then platesNote = platesNote .. (", %d at login"):format(atLogin) end
   end
   local diag = WarlockSixtyDB and WarlockSixtyDB.diag
   if diag then diag.plates = platesNote end
@@ -849,11 +879,12 @@ if CreateFrame then
     elseif e == "PLAYER_ENTERING_WORLD" then
       forgetMarkerKey()
       local d = getCvar(PLATE_CVAR)
-      platesNote = d and ("%d yd"):format(d) or nil
+      atLogin = atLogin or d
+      platesNote = platesNote or d and ("%d yd"):format(d) or nil
     elseif e == "NAME_PLATE_UNIT_REMOVED" then
       if a1 then plateUnits[a1] = nil end
     elseif e == "PLAYER_LOGOUT" then
-      if H.active() then noteNearby() end
+      noteNearby()
       pcall(M.widenPlates)
     elseif e == "UPDATE_MOUSEOVER_UNIT" then M.nearby("mouseover")
     elseif e == "PLAYER_TARGET_CHANGED" then M.nearby("target")

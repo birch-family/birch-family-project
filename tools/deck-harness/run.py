@@ -45,6 +45,33 @@ JOURNEYS = {
         "arrived": HUB_READY,
         "settle": 8,
     },
+    # Refresh on a page that's already the live version must not leave it (window.__stayed survives).
+    "checks-refresh": {
+        "start": "game-checks/?demo",
+        "ready": """
+            const b = document.querySelector('#refreshBtn');
+            if (!b || document.readyState !== 'complete') return false;
+            if (!window.__stayed) { // "Up to date" only shows for a moment, so it's noted when it does
+                window.__stayed = true;
+                new MutationObserver(() => { if (b.textContent.includes('Up to date')) window.__upToDate = true; })
+                    .observe(b, { childList: true, characterData: true, subtree: true });
+            }
+            return true;""",
+        "via": "a.stat[href='#daily']",  # the first card ("Today"): from the others the D-pad skips the button's row
+        "target": "#refreshBtn",
+        "arrived": "return window.__stayed === true && window.__upToDate === true",
+        "settle": 4,
+    },
+    # There and back again, many times: to the hub by the link, back with the browser's Back, and a
+    # reload. With "pad" the controller is awake throughout, so each page is left while it's in use.
+    "checks-there-and-back": {
+        "start": "game-checks/?demo",
+        "ready": "return !!document.querySelector('a.back') && document.readyState === 'complete'",
+        "loops": 10,
+        "target": "a.back",
+        "arrived": HUB_READY,
+        "settle": 4,
+    },
     # Launching Open Roadster from the hub (3D; software rendering here, so give it time).
     "hub-to-roadster": {
         "start": "",
@@ -139,7 +166,7 @@ def js(drv, script, *args):
         return None
 
 
-def steer_pad(drv, send, target, result):
+def steer_pad(drv, send, target, result, arrived, via=None):
     """Press the D-pad toward the target like a person would, then A. Returns True once pressed.
 
     Pages read the pad once per drawn frame, and software rendering here can be far slower than
@@ -165,10 +192,13 @@ def steer_pad(drv, send, target, result):
             if (f === t || f.matches(arguments[1])) return {on: true};
             const a = f.getBoundingClientRect(), b = t.getBoundingClientRect();
             return {dx: (b.left + b.width / 2) - (a.left + a.width / 2), dy: (b.top + b.height / 2) - (a.top + a.height / 2)};
-        """, FOCUS, target) or {}
+        """, FOCUS, via or target) or {}
         if state.get("missing"):
             result["error"] = f"target {target} not on the page"
             return False
+        if state.get("on") and via:
+            via = None  # at the waypoint: from here to the target
+            continue
         if state.get("on"):
             result["pad_presses"] = presses
             drv.save_screenshot(f"{OUT}/{result['tag']}-2-highlighted.png")
@@ -180,7 +210,7 @@ def steer_pad(drv, send, target, result):
                 result["a_presses"] = n
                 end = time.time() + 6
                 while time.time() < end:
-                    if js(drv, "return location.href") not in (here, None):
+                    if js(drv, "return location.href") not in (here, None) or js(drv, arrived):
                         return True
                     time.sleep(0.3)
             return True
@@ -280,13 +310,39 @@ def main():
         time.sleep(1.5)
         drv.save_screenshot(f"{OUT}/{tag}-1-start.png")
 
+        if j.get("loops"):
+            if a.how == "pad":
+                for _ in range(3):
+                    send("A 0.4")
+                    time.sleep(0.6)
+                result["pad_awake"] = bool(js(drv, "return !!document.querySelector(arguments[0])", FOCUS))
+                if not result["pad_awake"]:
+                    result["error"] = "the page never saw the controller"
+                    return result
+            for n in range(j["loops"]):
+                result["loop"] = n + 1
+                steps = [
+                    ("link", lambda: js(drv, "document.querySelector(arguments[0]).click()", j["target"]), HUB_READY),
+                    ("back", drv.back, j["ready"]),
+                    ("reload", drv.refresh, j["ready"]),
+                ]
+                for what, go, there in steps:
+                    go()
+                    if a.how == "pad":
+                        send("DOWN 0.2")  # in use while the page changes
+                    if ff.poll() is not None or not wait_for(drv, there, 30):
+                        result["error"] = f"stuck or closed after {what}, round {n + 1}"
+                        return result
+            drv.refresh()  # a fresh page, where the pad run's first press only wakes the highlight
+            wait_for(drv, j["ready"], 30)
+            time.sleep(1.5)
         if a.how == "click":
             try:
                 drv.find_element(By.CSS_SELECTOR, j["target"]).click()
             except Exception as ex:  # e.g. another element covers the link, so a tap would miss it
                 result["error"] = "click/tap could not reach the link: " + str(ex).splitlines()[0][:200]
                 return result
-        elif not steer_pad(drv, send, j["target"], result):
+        elif not steer_pad(drv, send, j["target"], result, j["arrived"], j.get("via")):
             return result
 
         arrived = False

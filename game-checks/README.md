@@ -104,14 +104,19 @@ to launch when added as a Non-Steam Game because Steam needs a `Type=Application
 Open **Steam Deck: Gaming Mode shortcut** on the checklist page and tap **Save SteamOS shortcut** to
 download `Game Checks.desktop` (built by `src/shortcut.js`), or copy the optional Konsole one-liner
 to write it straight to `~/Desktop` with the checklist's own icon. It runs SteamOS's Flatpak Firefox
-in `--kiosk` mode with Wayland and gamepad access enabled (`/usr/bin/env -u LD_PRELOAD -u
-LD_LIBRARY_PATH /usr/bin/flatpak run --socket=wayland --env=MOZ_ENABLE_WAYLAND=1 --device=all
---filesystem=/run/udev:ro org.mozilla.firefox --kiosk …`), keeping
+in `--kiosk` mode through X11 with gamepad access enabled (`/usr/bin/env -u LD_PRELOAD -u
+LD_LIBRARY_PATH -u WAYLAND_DISPLAY /usr/bin/flatpak run --nosocket=wayland --socket=x11
+--env=MOZ_ENABLE_WAYLAND=0 --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk …`), keeping
 your saved passcode. Right-click `Game Checks.desktop` → **Add to Steam**, ensure its Steam
 controller layout is **Gamepad with Mouse Trackpad** (not Web Browser), and launch it from Gaming
 Mode (use the **STEAM** button → **Exit Game** to close; `Alt+F4` in Desktop Mode). The same panel
 also offers Birch-styled **Steam launcher artwork** (`game-checks/art/`: Tall `600×900`, Wide
 `920×430`, Hero `1920×620`, and transparent Logo `1280×340`) for Big Picture / Gaming Mode.
+
+**If the page freezes in Gaming Mode when it changes** (a link, Back, a reload): shortcuts saved before
+v0.25.0 asked Firefox to use Wayland, which Gaming Mode's gamescope doesn't fully support. That's the best
+lead, not a proven cause. **Page freezes in Gaming Mode?** in the same panel has the new launch options to
+paste into Steam, which keeps its own copy.
 
 ## What runs on the Deck (and what doesn't)
 
@@ -137,8 +142,9 @@ The page header shows two pills:
 - **Hub vX.Y.Z** is the Birch hub's shared version (`shared/version.js`), the same on every app.
   It bumps on every user-facing merge via `node scripts/bump-version.mjs` (defaulting to patch
   `+0.0.1`, reserving minor `+0.1.0` for significant new features) so you can tell from the pill
-  when the browser has the latest build. Tap **↻ Refresh** (or pull to refresh on touch screens) to
-  force-reload past the browser cache in Steam Deck Gaming Mode or Home Screen mode.
+  when the browser has the latest build. Tap **↻ Refresh** (or pull to refresh on touch screens)
+  to get the latest progress. It stays on the page, and reloads past the browser cache only when a newer
+  version is live (the button then says **Update to vX.Y.Z**).
 - **Deck addon vX.Y.Z** is the newest addon published here (`addon/version.json`). The page checks
   both the Deck's on-disk version (reported by `sync.sh` when installing or checking updates) and the
   last WoW save (`WarlockSixtyDB.diag.addon`):
@@ -205,10 +211,31 @@ Diagnostics shows the currency it found, or lists every currency the game has if
 - Open it from the JB button, the menu's **Checklist** button, `/w60 list`, or a key (or Deck
   button) bound under **Key Bindings → AddOns → Open or close the checklist**.
 
+### On any other character
+
+Most of the addon works on every character you log in with, whatever its class, level or professions:
+- **Quest and loot markers:** icons over quest mobs, quest items on the ground, loot bags and their arrow,
+  rare mob alerts, the hunt list, the quest mob sound and the minimap quest lines (all described under "On a
+  Hunter alt", where they started). Their controls are in every character's checklist header: the sound
+  switch, what's being watched, the opacity slider and **Hunt list**. The settings are shared by all your characters.
+- **Crafts worth making:** AH Craft Profits for Tailoring and Engineering, and craft-and-disenchant for
+  Leatherworking, for whichever of them the character has.
+- **Profession routes** (Leatherworking and Enchanting 1-300) show once the character has learned one,
+  also on the Warlock (under **Professions**, and not counted in its totals).
+- The JB menu, revive picks, AH list buttons, disenchant bag fade and profit tracker.
+
+What a class gets that's its own:
+- **Warlock:** the level 60 checklist and page tasks, and the Affliction buff boxes.
+- **Hunter:** the 10-20 route and the Hunter buff boxes (next section).
+- **Any other class:** a checklist with just its crafts and profession routes, and a buffs bar with a Food
+  box for the stats that class wants (Strength and Agility for a Warrior or Rogue, spell damage for a Mage
+  or Priest, any stat food for a Paladin, Shaman or Druid) and the raid buffs it can use.
+
+Only the Warlock's ticks reach the page; every other character keeps its own.
+
 ### On a Hunter alt
 
-Log into a Hunter and the addon adapts. Nothing changes on the Warlock, and the page keeps showing
-the Warlock.
+Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
 
 - **The checklist is a 10-20 leveling route** (`src/hunter.js`, generated into `Data.lua`): the pet
   taming quests, then quest hubs in route order: Mulgore, the Crossroads (two rounds), Ratchet and
@@ -267,7 +294,7 @@ the Warlock.
     doesn't glow when you have no stat food.
   - **Raid buffs:** the summary counts Blessing of Might instead of Divine Spirit.
 - Diagnostics gets a "Hunter buffs bar" line saying what those boxes found.
-- **Minimap quest lines** (Hunter only). WoW draws the tracking dots (Track Beasts and the like)
+- **Minimap quest lines** (any character). WoW draws the tracking dots (Track Beasts and the like)
   itself, so an addon can't put an icon on one dot or know where an untargeted mob is. Instead,
   when you hover dots, under the names the game lists it adds what your open quests want with them:
   - a sword for a kill objective (`Kill Ornery Plainstrider 3/10 · Plainstrider Menace`);
@@ -297,14 +324,15 @@ the Warlock.
   re-checked four times a second, so bags you open then fade too. This works on Blizzard's own bags
   (separate or combined); a bag addon's own frames aren't touched. Diagnostics shows the last
   check ("Disenchant bag fade: 30 bag slots looked at, 22 faded (Enchanting 75)").
-- **Icons over quest mobs** (Hunter only, `Hunt.lua`). WoW: Forever won't let an addon place raid
+- **Icons over quest mobs** (any character, `Hunt.lua`). WoW: Forever won't let an addon place raid
   markers, and there are only eight. An addon may draw its own art on a nameplate, though, so every mob
   your open quests want gets one by itself: no key, no targeting, any number of mobs, in combat too.
   (Up to 1.17.0 a "Marker key" also placed WoW's raid markers; 1.18.0 removed it.)
   - **What it shows:** a sword (kill it), a bag (it drops your item), a paw (tame it) or a quest mark,
     with how many are left (`4`, or `4?` for a guess), and a beam of light standing on it so it can be
     picked out of a crowd. It keeps its size and brightness however far or hidden the nameplate is.
-  - **Green** border and glow: in your shooting range (Auto Shot, or Raptor Strike up close).
+  - **Green** border and glow: in range of your attacks (a Hunter's Auto Shot, or Raptor Strike up close; a
+    Warlock's Shadow Bolt; one or two basic attacks for each other class, once learned).
     **Grey**, no beam: another player tapped it.
   - **Which mobs:** names in kill objectives and learned drops first, then what the mob's own tooltip
     lists (`C_TooltipInfo.GetUnit`: this covers "Centaur slain" and drops nobody has looted yet), then the
@@ -314,7 +342,7 @@ the Warlock.
     recognised before that keeps its icon and its count; one that appears after waits until combat ends.
   - **Nearby list:** a small list on screen of what's around you, also behind you: `Kolkar Stormer x3
     4 left · in range`. Click a name to hunt it, the title for the hunt list; drag the title to move it.
-  - **Marker opacity:** a slider at the top right of the Hunter checklist, 10% to 100% in steps of 5 (drag
+  - **Marker opacity:** a slider at the top right of the checklist, 10% to 100% in steps of 5 (drag
     it, or use the mouse wheel), with a sample icon beside it. It changes the icons and beams over quest
     mobs, quest items and loot as you drag; hunted and rare mobs stay fully solid.
   - **Rare mobs** outdoors get a blue "RARE" beam, a sound and a banner.
@@ -323,15 +351,15 @@ the Warlock.
     JB Warlock Sixty in Key Bindings; it takes your target, soft target or mouseover); a click in the
     Nearby list; or a click on a suggestion in the window (quest kills, a single named mob first, then
     known droppers, then mobs seen lately). `/w60 hunt`, **Hunt list...** in the JB menu and **Hunt list**
-    in the Hunter checklist open the window; `/w60 hunt clear` empties the list. A friendly NPC works too.
+    in the checklist open the window; `/w60 hunt clear` empties the list. A friendly NPC works too.
   - **When it's near:** an alarm of its own (twice; choose from three), a purple flash and banner, a big
     pulsing skull with "WANTED", a taller beam, and a line from the middle of your screen to it. In
-    combat too. When it comes into shooting range: a second sound, the banner again, and it turns green.
+    combat too. When it comes into range: a second sound, the banner again, and it turns green.
     Once per mob, again only after five minutes away.
   - **Past nameplate range** a hunted mob is only noticed if you target it or point at it.
   - The window has the settings: icons, beams and lines, Nearby list, rare alarm, quest items on the ground, loot bags, icon size, alarm sound.
 
-- **Quest items on the ground** (Hunter only): the same bag icon, count and beam over a herb, crate or
+- **Quest items on the ground** (any character): the same bag icon, count and beam over a herb, crate or
   other object an open quest wants, such as Serpentbloom.
   - **One at a time, close by, in front of you.** WoW gives an addon no list of objects around you. It
     names only the one its Interact feature would pick (the "soft interact" target), and shows a nameplate
@@ -359,14 +387,20 @@ the Warlock.
     screen (small tip) is ahead of you, pointing down (big tip) is behind you. It turns as you do, up to 30
     times a second (0.03 ms each in the simulator), and is drawn from plain quads (`SetVertexOffset`), no image.
   - **Where the body is, about:** WoW doesn't tell an addon where a mob or body lies, only where you are and
-    which way you face. So while you fight your target, its spot is worked out from the way you face when you hit
-    it and how far range checks say it is (in steps of 5 yards, up to 40). When you walk up with the body still
-    targeted, what WoW says about its distance corrects it. The distance ("~25 yd") is to that spot, so expect it
-    to be some yards off. Under 8 yards there's no arrow; over 150 the body is dropped.
-  - **No arrow, just the bag:** in dungeons (WoW doesn't say where you are), and for a body that was neither
-    your target nor within 10 yards of you when it died. (1.19.0 measured to where you stood at the kill, so for a mob
-    shot from range the distance went up as you walked to it.) Diagnostics' "Interact target" line ends with
-    the last target's distance, or that WoW doesn't say.
+    which way you face. So once a second while you fight your target, and at each spell, the addon notes the way
+    you face and how far range checks say it is (in steps of 5 yards, up to 40). The last good note before it
+    dies is the spot, and it isn't moved after that. The arrow points there, with "~25 yd" beside it. Expect it to
+    be some yards off. Under 8 yards there's no arrow; 150 yards from where you stood, the body is dropped.
+  - **If WoW can say how far the body is now** (it's still your target), that wins. When the two can't both be
+    right the arrow goes, and only what WoW says stays: "within 28 yd" or "over 28 yd".
+  - **Not known where it lies** (your pet killed it, say): once you've walked off, the arrow leads back to where
+    you stood when it died, as in 1.19.0, with no number.
+  - **No arrow, just the bag:** in dungeons (WoW doesn't say where you are). Diagnostics' "Interact target" line
+    ends with the last target's distance, or that WoW doesn't say.
+  - **The bag comes first.** The arrow and the distance are extras: if WoW refuses either, that one is switched
+    off until `/reload`, the reason goes to Diagnostics, and the bag still shows. (In 1.19.1 the arrow used
+    drawing sublevels WoW doesn't have, and a failure there took the bag with it.) Which bags show never
+    depends on them.
   - **Chests and other objects:** WoW doesn't tell an addon a chest from a mailbox, so it goes by the game's
     loot check, a loot, herb or ore cursor, and names like chest, footlocker, crate, barrel or clam. It
     learns the name of anything else you loot for every character (`lootPlaces`). Fishing doesn't count.
@@ -379,7 +413,7 @@ the Warlock.
   and drops on this client, and anything WoW refused. The "Interact target" line says what WoW reported
   about the last object and the last body, and where its marker went. Nothing runs until a wanted mob is near; then one
   check five times a second (0.06 ms with 40 of them in the simulator).
-- **Quest mob sound** (Hunter only, on/off in the checklist header): a short ping when a mob your open
+- **Quest mob sound** (any character, on/off in the checklist header): a short ping when a mob your open
   quests want comes near: its nameplate appears (turn on enemy nameplates), or you mouse over, target or
   soft-target it (the Steam Deck's gamepad targeting). Kill, tame and other objectives count, and so do
   quest drops, learned or "probably" (most Barrens quests are collect quests, and a drop is only learned
@@ -387,16 +421,16 @@ the Warlock.
   another player's pet or a unit you can't attack (a tamed pet keeps its creature's name, "Sunscale
   Scytheclaw", until you rename it).
 
-  **Nameplate range:** since mobs are noticed by their nameplates, when the Hunter logs out or
-  reloads (with the sound or icons on) the addon raises WoW's `nameplateMaxDistance` to the most the game
-  takes: it asks for 80 yards, then 60, then 41, keeps what the game reports, and never lowers it (Classic
-  Era caps it at 20, TBC/Wrath Classic at 41, retail at 60; Forever's cap shows once it's tried). A
-  character with a hunt list gets this too. If enemy nameplates are off, the addon switches them on once;
-  turn them off again (V) and they stay off, and the header status says so.
-  It's done at logout so that no game setting is written while you play: a setting an addon writes runs
-  Blizzard's own code on the addon's account, which can cause errors until `/reload`. The game saves the
-  setting, so it counts from the next login. The header status tooltip and
-  Diagnostics show it ("Nameplate range: 41 yd (raised from 20)").
+  **Nameplate range:** mobs are noticed by their nameplates, so (with the sound or icons on, or a hunt list)
+  the first time you open the in-game checklist after logging in, out of combat, the addon raises WoW's
+  `nameplateMaxDistance` to the most the game takes and says so in chat. It asks for 80 yards, then 60, then
+  41, keeps what the game reports, and never lowers it (Classic Era caps it at 20, TBC/Wrath Classic at 41,
+  retail at 60; Forever's cap shows once it's tried). It's one change per login, and none if the range is
+  already there. Diagnostics shows the range you logged in with. If enemy nameplates are off, the addon
+  switches them on once, at logout; turn them off again (V) and they stay off, and the header status says so.
+  It isn't done by itself at login because a setting an addon writes runs Blizzard's own code on the addon's
+  account, which can cause errors until `/reload`. 1.19.0 and 1.19.1 only did it at logout, and WoW seems to
+  put the range back at login.
 
   Next to the on/off, the header says what's being watched ("Watching 5 objectives · 9 mobs
   near, 7 wanted"), or in red that the quest log read nothing. Hover it for each objective and which
@@ -404,9 +438,9 @@ the Warlock.
   Diagnostics shows the same counts ("Nearby quest mobs: 9 mobs came near, 7
   quest mobs, 5 sounds; last: …"); it's saved when you log out, too.
 
-### Craft and disenchant (Hunter)
+### Craft and disenchant (Leatherworking)
 
-The Hunter's version of AH Craft Profits, at the top of its checklist: leather crafts that are worth more as
+A leatherworker's version of AH Craft Profits, at the top of its checklist, on any class: leather crafts that are worth more as
 shards than their materials cost, for **10 of each** (`Disenchant.lua`).
 
 1. Open **Leatherworking** once, and again after learning a recipe. The addon reads your armour and weapon

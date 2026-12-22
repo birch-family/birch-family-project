@@ -2,6 +2,10 @@
 // In Steam Deck Gaming Mode (--kiosk) and iPhone Home Screen mode, there is no browser reload bar
 // or Ctrl+Shift+R, and GitHub Pages caches HTML/JS for 10 minutes (max-age=600). Fetching the page
 // and its modules with { cache: 'reload' } before reloading gives a true one-tap hard refresh.
+//
+// Leaving a page is when Firefox freezes in the Steam Deck's Gaming Mode (cause not known yet: it happens on
+// links, Back and reload alike). So Refresh leaves the page only when a newer version is live; otherwise it
+// gets the latest data and stays (refreshInPlace).
 
 export const APP_FILES = [
   './index.html',
@@ -47,6 +51,32 @@ export async function checkLiveVersion({ current, url = '../shared/version.js', 
     return live && compareVersions(live, current) > 0 ? live : '';
   } catch {
     return '';
+  }
+}
+
+/**
+ * What the Refresh button does when it can: checks which version is live and, if this page already is that
+ * version, loads the latest data without leaving the page.
+ * Resolves to 'update' (a newer version is live: the caller has to reload) or 'current' (data is fresh).
+ * Throws when the hub or the database can't be reached in time.
+ */
+export async function refreshInPlace({
+  current, loadData = null, url = '../shared/version.js', fetchFn = fetch, timeoutMs = 6000,
+} = {}) {
+  let timer = null;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), timeoutMs); });
+  const work = async () => {
+    const res = await fetchFn(url, { cache: 'no-store' });
+    if (!res || !res.ok) throw new Error(`version check returned ${res ? res.status : 'no response'}`);
+    const live = parseRepoVersion(await res.text());
+    if (live && compareVersions(live, current) > 0) return 'update';
+    if (typeof loadData === 'function') await loadData();
+    return 'current';
+  };
+  try {
+    return await Promise.race([work(), late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

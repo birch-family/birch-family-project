@@ -20,6 +20,8 @@ caught on the PR instead of by the family.
 | Journey | From | Press |
 | --- | --- | --- |
 | `checks-to-hub` | `game-checks/?demo` | "← Family Hub" |
+| `checks-refresh` | `game-checks/?demo` | "↻ Refresh" (must stay on the page) |
+| `checks-there-and-back` | `game-checks/?demo` | hub link, browser Back and reload, 10 rounds, with the controller awake in the pad run |
 | `hub-to-roadster` | the hub | the Open Roadster card |
 | `roadster-to-hub` | Open Roadster's title screen | "‹ Hub" |
 | `hub-to-pinball` | the hub | the Pinball card |
@@ -62,6 +64,8 @@ Screenshots and logs go to `tools/deck-harness/.out/`.
 Add an entry to `JOURNEYS` in `run.py`:
 - `start` is a page path;
 - `ready` and `arrived` are JavaScript checks that return true when the page is ready;
-- `target` is the CSS selector of the link to press.
+- `target` is the CSS selector of the link to press;
+- `via` (optional) is a selector the controller steers to first, when the D-pad can't reach the target
+  by simply heading toward it.
 
 Then add the journey's name to the default list in `run-all.sh`.

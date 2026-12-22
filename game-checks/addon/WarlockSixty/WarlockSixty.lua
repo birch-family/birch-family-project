@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.19.1"
+local VERSION = "1.20.0"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -315,7 +315,17 @@ local function checkProfs()
       end
     end
   end
-  if #profs > 0 then me.profs = profs end
+  if #profs > 0 then
+    local function names(l)
+      local n = {}
+      for i, p in ipairs(type(l) == "table" and l or {}) do n[i] = tostring(p.name) end
+      return table.concat(n, "|")
+    end
+    local other = names(me.profs) ~= names(profs)
+    me.profs = profs
+    -- a profession learned (or dropped) can bring its own rows
+    if other and ns.checklist and ns.checklist.reload then ns.checklist.reload() end
+  end
   if ns.changed then ns.changed() end
 end
 
@@ -717,7 +727,8 @@ local function mergedCheckRec(id)
 end
 
 local function isProfitCheckedToday(id, t)
-  local rec = mergedCheckRec(id)
+  local rec
+  if ns.hunter and ns.hunter.own() then rec = ns.hunter.checks()[id] else rec = mergedCheckRec(id) end
   if not rec or rec.d ~= true then return false end
   local R = ns.rules
   local dayStartMs = (R and R.lastDaily(t) or (t - 86400)) * 1000
@@ -1011,7 +1022,7 @@ local function finalizeUndercuts(aucPriceFn, fromFullScan)
   noteUndercutDiag(("checked=%d undercut=%d src=%s"):format(checked, flagged, exact and "scan" or "db"))
 end
 
--- The Hunter's version: leatherworking crafts to disenchant (Disenchant.lua has the maths). Saves
+-- A leatherworker's version: leather crafts to disenchant (Disenchant.lua has the maths). Saves
 -- me.dePicks (what the checklist shows) and me.deNote (the line above them).
 function ns.recalcDisenchants(api, aucPrice, vendPrice, announce, tries)
   local cache = type(me.recipes) == "table" and me.recipes or {}
@@ -1092,7 +1103,7 @@ local function recalcProfits(announce, fromFullScan)
   local api = aucApi()
   if not api then
     noteProfitDiag(("T=%d E=%d auc=missing"):format(tN, eN))
-    if announce and ns.hunter and ns.hunter.active() then say("Craft prices come from Auctionator, which isn't loaded.") end
+    if announce and ns.hunter and ns.hunter.prof.leather() then say("Craft prices come from Auctionator, which isn't loaded.") end
     return false
   end
   local function aucPrice(id)
@@ -1104,13 +1115,15 @@ local function recalcProfits(announce, fromFullScan)
     local ok, p = pcall(api.GetVendorPriceByItemID, "WarlockSixty", id)
     return (ok and type(p) == "number" and p > 0) and p or nil
   end
-  if tN + eN == 0 and ns.hunter and ns.hunter.active() then
-    local found = false
+  local leather, found = ns.hunter ~= nil and ns.hunter.prof.leather(), false
+  if leather then
     if ns.de then found = ns.recalcDisenchants(api, aucPrice, vendPrice, announce, 0)
     else -- WoW only notices a new addon file when it starts, not on /reload
       me.deNote = "Quit WoW and start it again once: this update added a file that /reload doesn't load."
       if announce then say(me.deNote) end
     end
+  end
+  if leather and tN + eN == 0 then
     finalizeUndercuts(aucPrice, fromFullScan)
     if announce then announceUndercuts() end
     if ns.checklist and ns.checklist.reload then ns.checklist.reload() end
@@ -1121,7 +1134,11 @@ local function recalcProfits(announce, fromFullScan)
     noteProfitDiag("T=0 E=0 (open Tailoring & Engineering once)")
     finalizeUndercuts(aucPrice, fromFullScan)
     if announce then
-      say("Full scan complete, but no Tailoring/Engineering recipes are cached yet — open Tailoring and Engineering once, then run /w60 profit.")
+      -- (an alt with neither profession has nothing to open)
+      local own = ns.hunter and ns.hunter.own()
+      if not own or select(3, ns.hunter.prof.rank("Tailoring")) or select(3, ns.hunter.prof.rank("Engineering")) then
+        say("Full scan complete, but no Tailoring/Engineering recipes are cached yet — open Tailoring and Engineering once, then run /w60 profit.")
+      end
       announceUndercuts()
     end
     if ns.changed then ns.changed() end
@@ -1295,7 +1312,7 @@ local function recalcProfits(announce, fromFullScan)
   end
   if ns.checklist and ns.checklist.reload then ns.checklist.reload() end
   if ns.changed then ns.changed() end
-  return #out > 0
+  return found or #out > 0
 end
 
 local function isBasicReagentSlot(slot)
@@ -3438,7 +3455,7 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
     scanTradeSkillRecipes()
     if not recalcProfits(true, true) then
       local diag = WarlockSixtyDB and WarlockSixtyDB.diag and WarlockSixtyDB.diag.profit or "no data"
-      if ns.hunter and ns.hunter.active() then return end -- it has said why
+      if ns.hunter and ns.hunter.prof.leather() then return end -- it has said why
       say("No profitable Tailoring/Engineering crafts found yet (" .. diag .. "). Open Tailoring & Engineering once, then run an Auctionator full scan.")
     end
     return
