@@ -424,7 +424,11 @@ function renderGame(now) {
     ? `Installed on Deck: v${dv.installed}${dv.reloadPending ? ` (last WoW save: v${dv.savedAddon} — /reload or restart WoW if still running the older copy)` : ''}.`
     : 'Your Deck hasn\'t reported a version yet.';
   pill.title = `Latest Steam Deck addon published here: v${dv.latest || '?'}. ${deckNote} The JB minimap button in game shows the version loaded.`;
-  if (gameErr) warn.push(`Couldn't read the game data the Deck uploaded (${gameErr}).`);
+  if (gameErr) {
+    warn.push(Number(upload && upload.dv) < 8
+      ? "The game's save file is too big for the Deck's old sync script, so only part of it arrived. Press \"Update the Deck now\" below: the Deck gets the new script and sends it again."
+      : `Couldn't read the game data the Deck uploaded (${gameErr}).`);
+  }
   if (diag.iface && diag.toc && Number(diag.iface) !== Number(diag.toc)) warn.push(`WoW is now on interface ${diag.iface}, but the addon was built for ${diag.toc}. Tick "Load out of date AddOns" in game, and ask Claude to update it.`);
   if (/^checklist off/.test(diag.features || '')) warn.push('Checklist recording is switched off in the JB minimap menu in game, so nothing new will tick from the game.');
   const errs = Object.keys(diag.errs || {}).length;

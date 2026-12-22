@@ -12,7 +12,7 @@
 # Manual use:  ~/.config/warlocksixty/sync.sh [upload|update|status|board]
 # Log: ~/.config/warlocksixty/sync.log
 set -u
-SYNC_VERSION="7"
+SYNC_VERSION="8"
 CONF="$HOME/.config/warlocksixty"
 SITE="$(cat "$CONF/site" 2>/dev/null || echo https://birch-family.github.io/birch-family-project/game-checks)"
 DB="$(cat "$CONF/db" 2>/dev/null)"
@@ -42,17 +42,78 @@ installed_addon() {
   sed -n 's/^##[[:space:]]*Version:[[:space:]]*//p' "$GAME/Interface/AddOns/WarlockSixty/WarlockSixty.toc" 2>/dev/null | tr -d '\r' | head -n1
 }
 
+# The database takes 60,000 characters at most, and WoW's file outgrows that, so this sends only what
+# the checklist page reads (readGame in src/model.js), without the indentation. "uploaded" has the
+# time of the file sent last, and the version of this script that sent it: a new one sends it again.
 upload() {
   local f
   f="$(newest_saved)"
   [ -n "$f" ] || { log "upload: no saved file yet"; return 0; }
-  if [ -f "$CONF/uploaded" ] && [ ! "$f" -nt "$CONF/uploaded" ]; then return 0; fi
-  if python3 - "$f" "$SYNC_VERSION" <<'PY' | curl -fsS -m 30 -X PUT --data-binary @- "$ROOT/game.json" >/dev/null
-import json, sys
+  if [ "$(cat "$CONF/uploaded" 2>/dev/null)" = "$SYNC_VERSION" ] && [ ! "$f" -nt "$CONF/uploaded" ]; then return 0; fi
+  if python3 - "$f" "$SYNC_VERSION" 2>>"$CONF/sync.log" <<'PY' | curl -fsS -m 30 -X PUT --data-binary @- "$ROOT/game.json" >/dev/null
+import json, re, sys
+LIMIT = 60000
+DB_KEYS = ("v", "checks", "diag")
+CHAR_KEYS = ("class", "updated", "ev", "log", "mooncloth", "profits", "ahItems", "ahDays")
+TOKEN = re.compile(r'\s+|--[^\n]*|("(?:\\.|[^"\\])*"|[{}\[\]=,;]|[^\s{}\[\]=,;"]+)', re.S)
+
+def tokens(s, at):
+    while at < len(s):
+        m = TOKEN.match(s, at)
+        if not m: raise ValueError("unreadable at %d" % at)
+        at = m.end()
+        if m.group(1): yield m.group(1)
+
+def read(tok, t):
+    # Tables become dicts; keys and plain values stay as WoW wrote them.
+    if t != "{": return t
+    out, n, t = {}, 1, next(tok)
+    while t != "}":
+        if t == "[":
+            k = next(tok)
+            if next(tok) != "]" or next(tok) != "=": raise ValueError("bad key")
+            out[k] = read(tok, next(tok))
+        else:
+            out[str(n)] = read(tok, t)
+            n += 1
+        t = next(tok)
+        if t in ",;": t = next(tok)
+    return out
+
+def lua(v):
+    if not isinstance(v, dict): return v
+    return "{" + ",".join("[%s]=%s" % (k, lua(x)) for k, x in v.items()) + "}"
+
+pick = lambda t, keys: {'"%s"' % k: t['"%s"' % k] for k in keys if '"%s"' % k in t}
+size = lambda s: len(s.encode("utf-16-le")) // 2  # how the database counts
+
+def compact(text):
+    start = re.search(r"^WarlockSixtyDB\s*=", text, re.M)
+    tok = tokens(text, start.end())
+    db = read(tok, next(tok))
+    out = pick(db, DB_KEYS)
+    chars = [(k, pick(c, CHAR_KEYS)) for k, c in db.get('"chars"', {}).items() if isinstance(c, dict)]
+    # The one the page follows first: a Warlock, else any, the last one played.
+    chars.sort(key=lambda kc: (kc[1].get('"class"') == '"WARLOCK"', float(kc[1].get('"updated"', 0))), reverse=True)
+    def text_now():
+        out['"chars"'] = dict(chars)
+        return "WarlockSixtyDB = " + lua(out) + "\n"
+    # Still too long: leave out whole parts, the least needed first, never half of one.
+    while size(text_now()) > LIMIT and len(chars) > 1: chars.pop()
+    for part in ("log", "ahItems", "ahDays", "profits"):
+        if size(text_now()) > LIMIT and chars and chars[0][1].pop('"%s"' % part, None) is not None:
+            print("upload: too long, left out " + part, file=sys.stderr)
+    return text_now()
+
 text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
-print(json.dumps({"sv": text[:60000], "up": {".sv": "timestamp"}, "dv": sys.argv[2]}))
+try:
+    text = compact(text)
+except Exception as e:
+    print("upload: couldn't shorten the file (%r), sending it as it is" % e, file=sys.stderr)
+print(json.dumps({"sv": text[:LIMIT], "up": {".sv": "timestamp"}, "dv": sys.argv[2]}))
 PY
   then
+    printf '%s\n' "$SYNC_VERSION" > "$CONF/uploaded"
     touch -r "$f" "$CONF/uploaded"
     log "upload: ok ($(wc -c < "$f") bytes from $f)"
   else
@@ -337,6 +398,8 @@ listen() {
   [ -n "$KEY" ] && [ -n "$DB" ] || { log "listen: not set up"; sleep 600; return 1; }
   # Populate Board.lua right away on listener start (e.g. immediately after upgrading from sync v5).
   [ -n "$GAME" ] && [ -d "$GAME/Interface/AddOns/WarlockSixty" ] && board >/dev/null 2>&1 || true
+  # Send WoW's file again if a new version of this script would send it differently.
+  [ -n "$GAME" ] && upload >/dev/null 2>&1 || true
   python3 - "$ROOT/cmd.json" "$CONF/cmd-seen" "$CONF/sync.sh" <<'PY'
 import http.client, json, socket, subprocess, sys, threading, time
 from urllib.parse import urljoin, urlsplit
