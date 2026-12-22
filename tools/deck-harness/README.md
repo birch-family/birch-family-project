@@ -64,6 +64,8 @@ Screenshots and logs go to `tools/deck-harness/.out/`.
 Add an entry to `JOURNEYS` in `run.py`:
 - `start` is a page path;
 - `ready` and `arrived` are JavaScript checks that return true when the page is ready;
-- `target` is the CSS selector of the link to press.
+- `target` is the CSS selector of the link to press;
+- `via` (optional) is a selector the controller steers to first, when the D-pad can't reach the target
+  by simply heading toward it.
 
 Then add the journey's name to the default list in `run-all.sh`.
