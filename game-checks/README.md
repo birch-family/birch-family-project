@@ -355,10 +355,18 @@ the Warlock.
     counted in the Nearby list ("Kolkar Drudge x2 · loot"). The game's `UNIT_LOOT` event says which bodies
     have loot for you, wherever you look or stand. As a fallback, mobs you targeted, or whose nameplate went
     during a fight, are asked about once a second. Each is kept for three minutes.
-  - **The way back:** WoW doesn't tell an addon where a body lies, only where you are. So once you're over 8
-    yards from where you stood when it died, an arrow points back there with the distance ("30 yd back").
-    That's near the body, not on it (a mob shot from range lies further out). Over 150 yards it's dropped.
-    In dungeons WoW doesn't say where you are, so there's a bag but no arrow.
+  - **The arrow** is a solid one lying flat, seen from behind and above like your character: pointing up the
+    screen (small tip) is ahead of you, pointing down (big tip) is behind you. It turns as you do, up to 30
+    times a second (0.03 ms each in the simulator), and is drawn from plain quads (`SetVertexOffset`), no image.
+  - **Where the body is, about:** WoW doesn't tell an addon where a mob or body lies, only where you are and
+    which way you face. So while you fight your target, its spot is worked out from the way you face when you hit
+    it and how far range checks say it is (in steps of 5 yards, up to 40). When you walk up with the body still
+    targeted, what WoW says about its distance corrects it. The distance ("~25 yd") is to that spot, so expect it
+    to be some yards off. Under 8 yards there's no arrow; over 150 the body is dropped.
+  - **No arrow, just the bag:** in dungeons (WoW doesn't say where you are), and for a body that was neither
+    your target nor within 10 yards of you when it died. (1.19.0 measured to where you stood at the kill, so for a mob
+    shot from range the distance went up as you walked to it.) Diagnostics' "Interact target" line ends with
+    the last target's distance, or that WoW doesn't say.
   - **Chests and other objects:** WoW doesn't tell an addon a chest from a mailbox, so it goes by the game's
     loot check, a loot, herb or ore cursor, and names like chest, footlocker, crate, barrel or clam. It
     learns the name of anything else you loot for every character (`lootPlaces`). Fishing doesn't count.

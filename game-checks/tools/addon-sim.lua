@@ -64,6 +64,7 @@ function W:Clear() self.cdStart, self.cdDur = 0, 0 end
 function W:SetTexture(t) self.texture = t end
 function W:SetTexCoord(...) self.coords = { ... } end
 function W:SetRotation(r) self.rotation = r end
+function W:SetVertexOffset(i, x, y) self.corner = self.corner or {}; self.corner[i] = { x + (i <= 2 and -0.5 or 0.5), y + ((i == 1 or i == 3) and 0.5 or -0.5) } end
 function W:GetWidth() return 140 end
 function W:GetHeight() return 100 end
 function W:GetStringHeight() return 14 end
@@ -3025,25 +3026,90 @@ do
     -- the game's own loot event: bodies behind you, no target, no nameplate, nothing asked
     do
       CanLootUnit = nil
-      local north, west, facing = 100, 50, 0
+      local north, west, facing, speed = 100, 50, 0, 0
+      local world = {} -- [guid] = where the mob is: only the range checks below know, the addon can't ask
       UnitPosition = function() return north, west, 0, 1 end
       GetPlayerFacing = function() return facing end
-      show("nameplate8", "Kolkar Drudge", "Creature-0-40"); hide("nameplate8"); settle()
-      fire("UNIT_LOOT", "Creature-0-40", true)
-      local p, way = hh.ui().pile, hh.ui().way
-      check(p and p.art.shown and p.art.count.text == "Loot: Kolkar Drudge" and not p.art.beam[1].shown and not way.shown and count() == 0
-        and rowText() == "Kolkar Drudge · loot", "the game says a body has loot: a bag mid-screen, without facing it or a target")
-      fire("UNIT_LOOT", "Creature-0-41", true)
-      check(p.art.count.text:find("+1", 1, true), "a second body is counted on the same bag")
-      -- 30 yards south of where they died, facing north: they're ahead; facing west: to the right
-      north = 70; second()
-      check(way.shown and math.abs(way.rotation) < 0.01 and p.art.count.text:find("30 yd back", 1, true), "walked off, an arrow points back, with how far")
-      facing = math.pi / 2; second()
-      check(math.abs(way.rotation + math.pi / 2) < 0.01, "...and turns as you do")
+      GetUnitSpeed = function() return speed end
+      local reach = { [8149] = 5, [9606] = 10, [4559] = 15, [10645] = 20, [13289] = 25, [835] = 30, [18904] = 35, [4945] = 40 }
+      local canAttack, asked = UnitCanAttack, 0
+      UnitCanAttack = function() return true end
+      IsItemInRange = function(id, x)
+        asked = asked + 1
+        local at = u[x] and not dead[u[x][2]] and world[u[x][2]]
+        if at and reach[id] then return math.sqrt((at[1] - north) ^ 2 + (at[2] - west) ^ 2) <= reach[id] end
+      end
+      local function yards(p) return tonumber(p.art.count.text:match("~(%d+) yd")) end
+      -- shot from 28 yards north of you; it dies there
+      world["Creature-0-40"] = { 128, 50 }
+      u.target = { "Kolkar Drudge", "Creature-0-40" }; fire("PLAYER_TARGET_CHANGED")
       state.combat = true; second()
-      check(not p.art.shown, "not while you fight")
+      dead["Creature-0-40"] = true; fire("UNIT_LOOT", "Creature-0-40", true)
       state.combat = false; second()
-      check(p.art.shown, "...but after")
+      local p, way = hh.ui().pile, hh.ui().way
+      check(p and p.art.shown and p.art.count.text:find("Loot: Kolkar Drudge", 1, true) and not p.art.beam[1].shown and count() == 0
+        and rowText() == "Kolkar Drudge · loot", "the game says a body has loot: a bag mid-screen, without facing it")
+      check(way.shown and math.abs(way.angle) < 0.02 and math.abs(yards(p) - 28) <= 2, "the arrow points to where the body is, with about how far")
+      take["Creature-0-40"] = true; second()
+      check(near.target == nil and p.art.shown and way.shown, "still your target, the arrow leads to it instead of a bag that says nothing")
+      local last, fell = yards(p), true
+      for _ = 1, 4 do north = north + 4; second(); fell = fell and yards(p) < last; last = yards(p) end
+      check(fell and math.abs(last - 12) <= 3, "walking up to it, the distance only goes down")
+      north = 125; second(); second()
+      check(not p.art.shown and near.target and near.target.art.shown, "a few yards off there's no arrow, just your target's bag")
+      take["Creature-0-40"] = nil
+      north = 158; second()
+      check(way.shown and math.abs(math.abs(way.angle) - math.pi) < 0.05 and math.abs(yards(p) - 30) <= 3, "walked past, it points behind you")
+      facing = math.pi / 2; second()
+      check(math.abs(way.angle - math.pi / 2) < 0.05, "...and turns as you do")
+      facing = facing + 0.4; hh.ui().watcher.scripts.OnUpdate(hh.ui().watcher, 0.05)
+      check(math.abs(way.angle - math.pi / 2 + 0.4) < 0.05, "...smoothly, between the checks")
+      -- the drawing: solid, and near things are bigger
+      do
+        local function span(a, b, i) return math.abs(a.corner[i][1] - b.corner[i][1]) end
+        local q = way.quads
+        local function head() local t = q[10].corner; return t[1][2], math.abs(t[2][1] - t[3][1]) end
+        facing = math.pi; second(); local aheadY, aheadW = head()
+        facing = 0; second(); local behindY, behindW = head()
+        check(aheadY > 15 and behindY < -15 and behindW > aheadW * 1.05, "pointing ahead the tip is up and small, pointing behind it's down and big")
+        local sides = 0
+        for i = 3, 9 do if q[i].shown then sides = sides + 1 end end
+        check(sides >= 2 and sides <= 5, "only the sides turned towards you are drawn")
+      end
+      -- running away while it follows: still that way, not where you're facing
+      north, facing = 100, 0
+      world["Creature-0-41"] = { 118, 50 }
+      u.target = { "Kolkar Drudge", "Creature-0-41" }; fire("PLAYER_TARGET_CHANGED"); state.combat = true; second()
+      speed, facing, north = 7, math.pi, 95; second()
+      local b41 = hh.ui().bodies["Creature-0-41"]
+      check(math.abs(b41.x - 117.5) < 3 and math.abs(b41.y - 50) < 0.1, "running from it doesn't turn it round")
+      speed, facing = 0, 0
+      fire("UNIT_SPELLCAST_SUCCEEDED", "player"); fire("UNIT_SPELLCAST_SUCCEEDED", "party1")
+      dead["Creature-0-41"] = true; fire("UNIT_LOOT", "Creature-0-41", true)
+      check(not p.art.shown, "not while you fight")
+      state.combat = false; u.target = nil; fire("PLAYER_TARGET_CHANGED"); second()
+      check(p.art.shown and p.art.count.text:find("+1", 1, true), "but after, and a second body is counted on the same bag")
+      -- one whose place isn't known (your pet's, say): a bag, no arrow and no made-up distance
+      fire("UNIT_LOOT", "Creature-0-41", false); fire("UNIT_LOOT", "Creature-0-40", false)
+      fire("UNIT_LOOT", "Creature-0-43", true); second()
+      check(p.art.shown and not way.shown and not yards(p), "a body it couldn't place has a bag, but no arrow or distance")
+      fire("UNIT_LOOT", "Creature-0-43", false)
+      -- the range checks don't answer: the Hunter's own shot still tells roughly
+      IsItemInRange = function() end
+      local shot = IsSpellInRange
+      IsSpellInRange = function(sp) return sp == "Auto Shot" and 1 or 0 end
+      u.target = { "Kolkar Drudge", "Creature-0-44" }; fire("PLAYER_TARGET_CHANGED"); second()
+      check(hh.ui().stats.range == "8 to 35 yd", "without item checks, Auto Shot says 8 to 35 yards")
+      IsSpellInRange = shot
+      u.target = nil; fire("PLAYER_TARGET_CHANGED")
+      fire("UNIT_LOOT", "Creature-0-44", false)
+      -- two known bodies for what follows
+      for _, g in ipairs({ "Creature-0-40", "Creature-0-41" }) do
+        fire("UNIT_LOOT", g, true)
+        local rec = hh.ui().bodies[g]
+        rec.name, rec.x, rec.y, rec.map = "Kolkar Drudge", 130, 50, 1
+      end
+      second()
       -- facing one of them: its own bag goes first
       take["Creature-0-40"], dead["Creature-0-40"] = true, true
       u.softinteract = { "Kolkar Drudge", "Creature-0-40" }; fire("PLAYER_SOFT_INTERACT_CHANGED"); second()
@@ -3065,8 +3131,8 @@ do
       T = T + 181; second()
       check(not p.art.shown and not w.shown, "after three minutes it's dropped")
       local st = hh.ui().stats
-      check(st.lootYes == 3 and st.lootNo == 1, "Diagnostics count the game's loot events")
-      UnitPosition, GetPlayerFacing = nil, nil
+      check(st.lootYes == 6 and st.lootNo == 5, "Diagnostics count the game's loot events")
+      UnitPosition, GetPlayerFacing, GetUnitSpeed, IsItemInRange, UnitCanAttack = nil, nil, nil, nil, canAttack
     end
     CanLootUnit, UnitHasLootInteraction, UnitIsInInteractRange = nil, nil, nil
     -- places

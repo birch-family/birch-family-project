@@ -1,10 +1,10 @@
 {
-  "addon": "1.19.0",
+  "addon": "1.19.1",
   "files": [
     {
       "path": "addon/WarlockSixty/WarlockSixty.toc",
       "to": "addon",
-      "sha256": "779f1402c8ba34804a7cbf7df81cd6cdb0f0751ad028390df1d0d74f155f2625"
+      "sha256": "a2c6ad32461525f2516fd17db184704d02a96a49736c867e5a7735d3db3cb7b5"
     },
     {
       "path": "addon/WarlockSixty/Data.lua",
@@ -24,7 +24,7 @@
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "2086943b14853f302b3e59361721d356daa6c504a841dbb68d1d5f3a85b7c081"
+      "sha256": "df74f8e4edf72e851aedf60b4fe796a73f788804ad5fb3607439ab53d9f26399"
     },
     {
       "path": "addon/WarlockSixty/Hunter.lua",
@@ -34,7 +34,7 @@
     {
       "path": "addon/WarlockSixty/Hunt.lua",
       "to": "addon",
-      "sha256": "680386aee116bebb71c2eb2416aa1299a6cacad7fe69c0a06bb347a17a008b50"
+      "sha256": "fb96be75af722fdc9b1e2e415f3ca83d847380fadf617f4f540af6fe435805a4"
     },
     {
       "path": "addon/WarlockSixty/Disenchant.lua",
