@@ -63,6 +63,7 @@ ns.DEFAULT_DONE = { ["dreadsteed"] = true, ["ony"] = true, ["legacy"] = true, ["
 -- qs: the quests of a hub item (q: quest ID, take: counts toward it, else listed to say skip it).
 ns.HUNTER = {
   SECS = {
+    { id = "daily", name = "Craft and disenchant", sub = "Leather crafts worth more as shards than they cost, for 10 of each. Filled by an Auctionator Full Scan." },
     { id = "once", name = "Leveling 10-20", sub = "Quest hubs in route order. Click a hub for the quests to take and skip." },
   },
   GROUPS = { "Hunter", "Mulgore (10-12)", "The Barrens: Crossroads (12-16)", "The Barrens: Ratchet (14-18)", "The Barrens: Camp Taurajo (17-20)", "Next (20+)", "Professions" },

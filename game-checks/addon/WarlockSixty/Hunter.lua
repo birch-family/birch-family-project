@@ -699,8 +699,6 @@ function M.nearby(unit)
   end
 end
 
-local function locked() return InCombatLockdown and InCombatLockdown() end
-
 -- Every nameplate unit showing now.
 local function plateTokens()
   local out, have = {}, {}
@@ -758,15 +756,16 @@ end
 
 -- ---------- Nameplate range ----------
 -- Quest mobs are noticed when their nameplate shows, so on the Hunter (with the sound or icons on)
--- and on any character with a hunt list the nameplate range is raised to the most the game allows, once per
--- login, out of combat. It's WoW's nameplateMaxDistance setting (saved by the game). Each client caps
+-- and on any character with a hunt list the nameplate range is raised to the most the game allows, as you
+-- log out or /reload, so it counts from the next login. Not while you play: every setting an addon writes
+-- runs Blizzard's own code (nameplates, gamepad) on the addon's account, and WoW can then block that code
+-- with errors until /reload. It's WoW's nameplateMaxDistance setting (saved by the game). Each client caps
 -- it (Classic Era 20 yards, TBC/Wrath Classic 41, retail 60; Forever's cap isn't published, and
 -- RareScanner tells its Forever players to ask for 80), refusing or lowering a bigger number, so it asks
 -- for 80, then 60, then 41, and keeps what the game reports. It never lowers it.
 -- With enemy nameplates off nothing can be noticed or drawn, so they're switched on, once ever: turn
 -- them off again (V) and they stay off, and the header status says so.
 local PLATE_CVAR = "nameplateMaxDistance"
-local platesDone, platesWanted = false, false
 
 local function getCvar(name)
   local get = (C_CVar and C_CVar.GetCVar) or GetCVar
@@ -783,17 +782,14 @@ M.getCvar, M.setCvar = getCvar, setCvar
 --- True when the game's enemy nameplates are switched off.
 function M.platesOff() return getCvar("nameplateShowEnemies") == 0 end
 
---- Raises the nameplate range. Returns the note it saved ("41 yd (raised from 20 …)").
+--- Raises the nameplate range (only call it as you log out). Returns the note it saved ("41 yd (raised from 20)").
 function M.widenPlates()
   local quest = H.active() and (M.soundOn() or (hunt() and hunt().iconsOn()))
-  if platesDone or not (quest or hasPins()) then return platesNote end
-  if locked() then platesWanted = true; return platesNote end
-  platesDone, platesWanted = true, false
+  if not (quest or hasPins()) then return platesNote end
   if getCvar("nameplateShowEnemies") == 0 and not off("platesAsked") then
     WarlockSixtyDB.opt = WarlockSixtyDB.opt or {}
     WarlockSixtyDB.opt.platesAsked = true
     setCvar("nameplateShowEnemies", 1)
-    if ns.say then ns.say("Switched enemy nameplates on: quest mobs are spotted by them. V turns them off again.") end
   end
   local was = getCvar(PLATE_CVAR)
   if not was then
@@ -801,14 +797,14 @@ function M.widenPlates()
   else
     local now = was
     for _, want in ipairs({ 80, 60, 41 }) do
-      if want <= now then break end
+      if want <= now or WarlockSixtyDB.platesMax == now then break end
       setCvar(PLATE_CVAR, want)
       now = getCvar(PLATE_CVAR) or now
       if now > was then break end
     end
+    WarlockSixtyDB.platesMax = now -- what this client takes: not asked again until it's lower
     if now > was then
       platesNote = ("%d yd (raised from %d)"):format(now, was)
-      if ns.say then ns.say(("Nameplates now show up to %d yards (were %d), so quest mobs are noticed sooner."):format(now, was)) end
     else
       platesNote = ("%d yd (the most this client allows)"):format(now)
     end
@@ -841,7 +837,6 @@ if CreateFrame then
   ev:RegisterEvent("PLAYER_TARGET_CHANGED")
   ev:RegisterEvent("PLAYER_LOGOUT")
   ev:RegisterEvent("PLAYER_ENTERING_WORLD")
-  ev:RegisterEvent("PLAYER_REGEN_ENABLED")
   ev:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
   -- gamepad soft targeting (Steam Deck): newer clients only, so a client without it isn't an error
   pcall(ev.RegisterEvent, ev, "PLAYER_SOFT_ENEMY_CHANGED")
@@ -853,13 +848,13 @@ if CreateFrame then
     elseif e == "PLAYER_SOFT_ENEMY_CHANGED" then M.nearby("softenemy")
     elseif e == "PLAYER_ENTERING_WORLD" then
       forgetMarkerKey()
-      -- a moment later: which character this is is known once the main file has logged in
-      if C_Timer and C_Timer.After then C_Timer.After(1, function() pcall(M.widenPlates) end) else pcall(M.widenPlates) end
-    elseif e == "PLAYER_REGEN_ENABLED" then
-      if platesWanted then pcall(M.widenPlates) end
+      local d = getCvar(PLATE_CVAR)
+      platesNote = d and ("%d yd"):format(d) or nil
     elseif e == "NAME_PLATE_UNIT_REMOVED" then
       if a1 then plateUnits[a1] = nil end
-    elseif e == "PLAYER_LOGOUT" then if H.active() then noteNearby() end
+    elseif e == "PLAYER_LOGOUT" then
+      if H.active() then noteNearby() end
+      pcall(M.widenPlates)
     elseif e == "UPDATE_MOUSEOVER_UNIT" then M.nearby("mouseover")
     elseif e == "PLAYER_TARGET_CHANGED" then M.nearby("target")
     else M.questsChanged() end

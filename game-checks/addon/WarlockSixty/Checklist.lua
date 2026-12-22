@@ -144,6 +144,26 @@ local function loadItems()
   if hunter then
     -- Only the route: the page's tasks and the AH crafts belong to the Warlock.
     for _, i in ipairs(ns.HUNTER.ITEMS or {}) do items[#items + 1] = i end
+    -- ...and its own AH crafts: leather to disenchant (Disenchant.lua), from the last Full Scan
+    local c = ns.live and ns.live()
+    local fmt = ns.fmtCopper or function(v) return tostring(v) .. "c" end
+    for _, p in ipairs(ns.de and c and type(c.dePicks) == "table" and c.dePicks or {}) do
+      local n = ns.de.BATCH
+      local ah, ahq = listOf(p.ah), nil
+      if ah and ns.shopping then ah, ahq = ns.shopping.splitCounts(ah, p.ahq) end
+      items[#items + 1] = {
+        id = p.id, itemId = p.itemId, s = "daily", profitItem = true, de = true,
+        t = ("%dx %s (+%s)"):format(n, p.name, fmt(p.profit)),
+        n = ("%s%d crafts, disenchanted: %s. Materials %s (%s). The shards sell for %s after the 5%% AH cut.%s%s Prices are the lowest listing in the last Full Scan, so buying a lot costs more."):format(
+          p.learn and "You don't know this recipe yet. " or "", n, p.out, fmt(p.cost), table.concat(listOf(p.mats) or {}, ", "), fmt(p.rev),
+          p.low and (" An unlucky batch (1 in 10) makes %s or less."):format(fmt(p.low)) or "",
+          p.whole and (" Selling one as it is would bring %s, more than its shards, if it sells."):format(fmt(p.whole)) or ""),
+        profitDetail = ("|cffe69d5cCost %s|r · |cff9dd9ffSell %s|r · %s%s%s"):format(fmt(p.cost), fmt(p.rev), p.out,
+          p.demand and ("  |cffaaaaaa" .. p.demand .. "|r") or "",
+          (p.learn and "\n|cffff9933Not learned yet: worth buying the pattern|r" or "") .. (p.whole and ("\n|cffe6c34dSells whole for %s each|r"):format(fmt(p.whole)) or "")),
+        ah = ah, ahq = ahq, ahn = ah and ("JB: %dx %s"):format(n, p.name) or nil,
+      }
+    end
     return
   end
   for _, i in ipairs(ns.ITEMS or {}) do items[#items + 1] = i end
@@ -743,6 +763,7 @@ end
 
 local function liveDetail(item, done, t)
   local live = ns.live and ns.live() or nil
+  if item.de then return item.profitDetail end
   if item.profitDetail then
     local m = (item.itemId and ns.itemAhMetrics) and ns.itemAhMetrics(item.itemId, t) or { active = 0, sold = 0, rev = 0, cost = 0, profit = 0 }
     return item.profitDetail .. "\n" .. formatProfitMetric(m)
@@ -957,7 +978,8 @@ function refresh()
       if secId == "daily" and profitBar then
         y = y + 6
         local pTotal = #profitOpen + #profitDone
-        profitBarTitle:SetText(pTotal > 0 and ("AH Craft Profits (%d open · %d done)"):format(#profitOpen, #profitDone) or "AH Craft Profits")
+        if hunter then profitBarTitle:SetText("Craft 10, disenchant, sell")
+        else profitBarTitle:SetText(pTotal > 0 and ("AH Craft Profits (%d open · %d done)"):format(#profitOpen, #profitDone) or "AH Craft Profits") end
         placeAt(profitBar, x, y)
         y = y + 26
         local profitIds = {}
@@ -985,10 +1007,16 @@ function refresh()
         elseif undercutStrip then
           undercutStrip.list = nil
         end
-        if pTotal == 0 then
+        if hunter then
+          local c = ns.live and ns.live()
+          profitEmpty:SetText(c and type(c.deNote) == "string" and c.deNote or "Open Leatherworking once, then run an Auctionator Full Scan: the crafts worth disenchanting show here.")
+          placeAt(profitEmpty, x, y)
+          y = y + profitEmpty:GetStringHeight() + 6
+        elseif pTotal == 0 then
           placeAt(profitEmpty, x, y)
           y = y + 18
-        else
+        end
+        if pTotal > 0 then
           local shown = {}
           for _, e in ipairs(profitOpen) do shown[#shown + 1] = e end
           if not hide then
@@ -1010,7 +1038,7 @@ function refresh()
   if #profitRight > 0 and profitMore then
     local x = COL_X[2]
     yWeekly = yWeekly + 6
-    profitMore:SetText(("AH Craft Profits %d-%d"):format(PROFIT_LEFT + 1, PROFIT_LEFT + #profitRight))
+    profitMore:SetText((hunter and "Craft and disenchant %d-%d" or "AH Craft Profits %d-%d"):format(PROFIT_LEFT + 1, PROFIT_LEFT + #profitRight))
     placeAt(profitMore, x, yWeekly)
     yWeekly = yWeekly + 18
     for _, e in ipairs(profitRight) do yWeekly = renderRow(e, x, yWeekly) end

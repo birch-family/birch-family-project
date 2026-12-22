@@ -471,10 +471,14 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
   for (const e of errs.slice(0, 10)) lines.push(`  - ${e.n || 1}x ${e.msg || e}`);
   const seen = (title, list) => {
     const l = Object.values(list || {});
-    if (l.length) lines.push(title, ...l.map((e) => `  - ${e.n || 1}x ${e.msg}`));
+    if (l.length) lines.push(title, ...l.map((e) => `  - ${e.n || 1}x ${e.msg || e}${e.s ? `\n      at ${e.s}` : ''}`));
   };
   seen('Lua errors seen in game (any addon, or WoW itself):', d.luaErrs);
   seen('Red messages seen in game:', d.redErrs);
+  const old = d.before || {};
+  seen(`Addon errors in ${old.v}, before this update:`, old.errs);
+  seen(`Lua errors in ${old.v}:`, old.luaErrs);
+  seen(`Red messages in ${old.v}:`, old.redErrs);
   const log = (game && game.log) || [];
   lines.push(log.length ? 'Recent quest turn-ins:' : 'Recent quest turn-ins: none');
   for (const e of log.slice(0, 10)) lines.push(`  - ${e.q} ${e.title || ''}`);
