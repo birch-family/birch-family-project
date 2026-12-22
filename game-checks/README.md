@@ -297,65 +297,97 @@ the Warlock.
   re-checked four times a second, so bags you open then fade too. This works on Blizzard's own bags
   (separate or combined); a bag addon's own frames aren't touched. Diagnostics shows the last
   check ("Disenchant bag fade: 30 bag slots looked at, 22 faded (Enchanting 75)").
-- **Nearby quest mobs** (Hunter only, each with an on/off in the checklist header). Both act
-  when a mob your open quests want comes near: its nameplate appears (turn on enemy nameplates), or you mouse over, target or soft-target it (the Steam Deck's gamepad
-  targeting). Kill, tame and other objectives count, and so do quest drops, learned or "probably"
-  (most Barrens quests are collect quests, and a drop is only learned once you loot one).
-  - **Quest mob sound:** a short ping, once per mob. None in combat, at most one every 3 seconds.
-  - **Mark quest mobs:** readies a raid marker for each one: the first marker that no living mob
-    in view wears, in the order star, diamond, circle, triangle, moon, square, cross, skull. So the
-    first quest mob always gets the star, a second one alive at the same time the purple diamond,
-    and so on; once the star's mob dies or leaves view, the star is free and goes on the next one.
-    (With all eight taken, the star moves.) Ground (world) markers can't be put under a mob: WoW
-    places those only at your feet or your cursor, and only in a group. WoW (Forever) doesn't let an addon place a marker by itself, only from a key you press, so
-    a **Marker key** places it:
-    - Click **Set marker key** at the top right of the Hunter checklist, then press a key you don't
-      use (F12, say). It's bound to the secure button `JBQuestMark` and saved; it's also in WoW's
-      Key Bindings under JB Warlock Sixty. Click again and press another key to move it; Esc cancels.
-    - On the Steam Deck, have a button you press often (A) also send that key in Steam Input. Each
-      press then marks the newest quest mob still near and unmarked; with nothing to mark it does
-      nothing.
-    - Each press is checked: if no marker appears on the mob within half a second, the key switches
-      between WoW's two secure ways of placing one (the button's own `raidtarget` action, then
-      `/tm [@unit] k`) and says so in chat. Diagnostics shows the presses ("Marker key: key F12 via
-      raidtarget: 5 presses, 3 placed, 1 placed nothing, 1 with nothing readied; readied: …; last
-      press: …"), and so does the header status's tooltip.
-    - Each press picks its mob right then (out of combat WoW lets the button change just before its
-      action runs): your target if a quest wants it, then your soft target, then the quest mobs
-      noticed most recently, then any quest mob's nameplate, then the mouseover; never one already
-      marked or dead, and never your pet, another player's pet or a unit you can't attack (a tamed
-      pet keeps its creature's name, "Sunscale Scytheclaw", until you rename it). A marker sitting
-      on your pet doesn't count as taken, so the next press moves it onto the quest mob. Nameplates are tracked as they appear and disappear (and through the game's
-      nameplate list too), so every quest mob with a nameplate is in the running. WoW freezes the key in combat, so it's emptied when combat starts and
-      readied again when it ends. Diagnostics also says how mobs were noticed ("mobs noticed by:
-      plate 30, softenemy 8, target 2").
-    - A marker that shows a moment after the press still counts as placed, even if a mouseover
-      readied the key for another mob meanwhile.
-    - **Marker above the head:** WoW draws raid markers only on nameplates, never on the mob
-      itself, and Blizzard's nameplate puts it beside the name. On the Hunter the addon moves it to
-      just above the nameplate and makes it half as big again, so it reads as over the mob's head.
-      That works on Blizzard's own nameplates only: a nameplate addon (Plater, say) draws its own
-      markers where it chooses. Diagnostics shows it ("Raid marker placement: 12 nameplates lifted
-      (marker above the nameplate)", or the problem with the latest nameplate).
+- **Icons over quest mobs** (Hunter only, `Hunt.lua`). WoW: Forever won't let an addon place raid
+  markers, and there are only eight. An addon may draw its own art on a nameplate, though, so every mob
+  your open quests want gets one by itself: no key, no targeting, any number of mobs, in combat too.
+  (Up to 1.17.0 a "Marker key" also placed WoW's raid markers; 1.18.0 removed it.)
+  - **What it shows:** a sword (kill it), a bag (it drops your item), a paw (tame it) or a quest mark,
+    with how many are left (`4`, or `4?` for a guess), and a beam of light standing on it so it can be
+    picked out of a crowd. It keeps its size and brightness however far or hidden the nameplate is.
+  - **Green** border and glow: in your shooting range (Auto Shot, or Raptor Strike up close).
+    **Grey**, no beam: another player tapped it.
+  - **Which mobs:** names in kill objectives and learned drops first, then what the mob's own tooltip
+    lists (`C_TooltipInfo.GetUnit`: this covers "Centaur slain" and drops nobody has looted yet), then the
+    game's yes/no (`C_QuestLog.UnitIsRelatedToActiveQuest`), then a guess from a shared word. Once
+    tooltips have been seen to list drops (`tipQuests`), a guess the tooltip doesn't back is dropped.
+  - **Hidden names:** Forever can hide who a mob is from addons in combat and in dungeons. A mob
+    recognised before that keeps its icon and its count; one that appears after waits until combat ends.
+  - **Nearby list:** a small list on screen of what's around you, also behind you: `Kolkar Stormer x3
+    4 left · in range`. Click a name to hunt it, the title for the hunt list; drag the title to move it.
+  - **Marker opacity:** a slider at the top right of the Hunter checklist, 10% to 100% in steps of 5 (drag
+    it, or use the mouse wheel), with a sample icon beside it. It changes the icons and beams over quest
+    mobs, quest items and loot as you drag; hunted and rare mobs stay fully solid.
+  - **Rare mobs** outdoors get a blue "RARE" beam, a sound and a banner.
+- **Hunt list** (any character, kept per character; up to eight names). For a named mob you're after:
+  - **Add one:** `/w60 hunt <name>`; "Hunt my target" (in the window, `/w60 hunt target`, or a key under
+    JB Warlock Sixty in Key Bindings; it takes your target, soft target or mouseover); a click in the
+    Nearby list; or a click on a suggestion in the window (quest kills, a single named mob first, then
+    known droppers, then mobs seen lately). `/w60 hunt`, **Hunt list...** in the JB menu and **Hunt list**
+    in the Hunter checklist open the window; `/w60 hunt clear` empties the list. A friendly NPC works too.
+  - **When it's near:** an alarm of its own (twice; choose from three), a purple flash and banner, a big
+    pulsing skull with "WANTED", a taller beam, and a line from the middle of your screen to it. In
+    combat too. When it comes into shooting range: a second sound, the banner again, and it turns green.
+    Once per mob, again only after five minutes away.
+  - **Past nameplate range** a hunted mob is only noticed if you target it or point at it.
+  - The window has the settings: icons, beams and lines, Nearby list, rare alarm, quest items on the ground, loot bags, icon size, alarm sound.
 
-    Solo the markers are yours alone, in a party everyone sees them, and in a raid it marks only if
-    you're leader or assist. If WoW refuses a marker (Forever reports that as `UNKNOWN()`), marking
-    stops for that game build (`markBlockedBuild`), the header status says "no markers", and
-    Diagnostics names it as the quest mob marker. The sound carries on.
+- **Quest items on the ground** (Hunter only): the same bag icon, count and beam over a herb, crate or
+  other object an open quest wants, such as Serpentbloom.
+  - **One at a time, close by, in front of you.** WoW gives an addon no list of objects around you. It
+    names only the one its Interact feature would pick (the "soft interact" target), and shows a nameplate
+    to draw on only for that one. So the marker sits on the nearest one you're facing, and moves on to the
+    next as you do.
+  - **Which objects:** one with the quest item's own name; one you've looted the item from before (learned
+    like mob drops); one whose tooltip lists the objective or that the game says counts for a quest; or a
+    shared word (`7?`). In a dungeon, where WoW can hide its name, the game's yes is enough: with one
+    collect objective open it's taken for that one.
+  - **It never shows an exclamation mark:** a quest object it can't match to an item still gets the bag.
+- **Loot bags on bodies and chests** (every character): a pale bag for whatever you could loot.
+  - **Which body:** the one your Interact button would pick, else your target once it's dead (so also one
+    you shot from a distance). The game says whether it has loot for you, with the same check Blizzard's
+    own gamepad Interact button uses (`UnitHasLootInteraction`, else `CanLootUnit`). The bag turns green once the body is
+    in reach, and goes when it's empty.
+  - **Where the marker goes** (quest items and loot): on the thing's nameplate if WoW gives it one, else in
+    the middle of the screen, above your character, with its name and no beam ("Loot: Kolkar Drudge",
+    "Serpentbloom 7"). With a gamepad it's always mid-screen: Blizzard's gamepad code keeps
+    `SoftTargetNameplateInteract` at 0. Not mid-screen while you're fighting.
+  - **The other bodies around you** are counted in the Nearby list ("Kolkar Drudge x2 · loot"). They're mobs you
+    targeted, or whose nameplate went during a fight, asked about once a second for three minutes. WoW
+    doesn't tell an addon where a body lies, so there's no marker over those.
+  - **Chests and other objects:** WoW doesn't tell an addon a chest from a mailbox, so it goes by the game's
+    loot check, a loot, herb or ore cursor, and names like chest, footlocker, crate, barrel or clam. It
+    learns the name of anything else you loot for every character (`lootPlaces`). Fishing doesn't count.
+  - **It only watches.** 1.18.0 also raised WoW's `SoftTarget*` settings. Each such write runs Blizzard's own code on the
+    addon's account, and WoW can then block that code, with errors until `/reload` (other addons' authors
+    report the same). So 1.18.1 writes none of them, doesn't touch Blizzard's nameplate frames, and puts
+    back what 1.18.0 raised (`itemCvars`) at the first logout or `/reload`.
+
+  Diagnostics' "Hunt" line says how many icons were drawn, how many were on ground items and loot, WoW's five interact settings, the last alarm, whether tooltips list kills
+  and drops on this client, and anything WoW refused. The "Interact target" line says what WoW reported
+  about the last object and the last body, and where its marker went. Nothing runs until a wanted mob is near; then one
+  check five times a second (0.06 ms with 40 of them in the simulator).
+- **Quest mob sound** (Hunter only, on/off in the checklist header): a short ping when a mob your open
+  quests want comes near: its nameplate appears (turn on enemy nameplates), or you mouse over, target or
+  soft-target it (the Steam Deck's gamepad targeting). Kill, tame and other objectives count, and so do
+  quest drops, learned or "probably" (most Barrens quests are collect quests, and a drop is only learned
+  once you loot one). Once per mob, none in combat, at most one every 3 seconds. Never for your pet,
+  another player's pet or a unit you can't attack (a tamed pet keeps its creature's name, "Sunscale
+  Scytheclaw", until you rename it).
 
   **Nameplate range:** since mobs are noticed by their nameplates, at each Hunter login (with
-  either on, out of combat) the addon raises WoW's `nameplateMaxDistance` to the most the game
-  takes: it asks for 60 yards, then 41, keeps what the game reports, and never lowers it (Classic
-  Era caps it at 20, TBC/Wrath Classic at 41, retail at 60; Forever's cap shows once it's tried).
+  the sound or icons on, out of combat) the addon raises WoW's `nameplateMaxDistance` to the most the game
+  takes: it asks for 80 yards, then 60, then 41, keeps what the game reports, and never lowers it (Classic
+  Era caps it at 20, TBC/Wrath Classic at 41, retail at 60; Forever's cap shows once it's tried). A
+  character with a hunt list gets this too. If enemy nameplates are off, the addon switches them on once;
+  turn them off again (V) and they stay off, and the header status says so.
   The game saves the setting. Chat says when it's raised, and the header status tooltip and
   Diagnostics show it ("Nameplate range: 41 yd (raised from 20)").
 
-  Next to the two on/offs, the header says what they're watching ("Watching 5 objectives · 9 mobs
-  near, 7 wanted", plus "set a marker key" until there is one), or in red that the quest log read
-  nothing. Hover it for each objective and which mobs drop its item, what the next key press will
-  mark, and a hint when no mob has come near yet (enemy nameplates off).
-  Diagnostics shows the same counts and what they did ("Nearby quest mobs: 9 mobs came near, 7
-  quest mobs, 5 sounds, 7 marks; last: …"); it's saved when you log out, too.
+  Next to the on/off, the header says what's being watched ("Watching 5 objectives · 9 mobs
+  near, 7 wanted"), or in red that the quest log read nothing. Hover it for each objective and which
+  mobs drop its item, and a hint when no mob has come near yet (enemy nameplates off).
+  Diagnostics shows the same counts ("Nearby quest mobs: 9 mobs came near, 7
+  quest mobs, 5 sounds; last: …"); it's saved when you log out, too.
 
 ### The menu (right-click)
 
@@ -407,7 +439,7 @@ the Warlock.
   radial cooldown sweeps + remaining duration, and missing or <5m buffs pulse gold (Flask & Elixir
   glow only while in a raid group). Left and right click do the same thing on every box, both on the press with WoW's "cast on key down" setting (else both on release; the game's secure buttons only act on that half of a click). Shift-drag a box, or drag the bar's edge or header, to reposition it (Shift+click does nothing on a box); `/w60 buffs debug` lists active buff
   names and spell IDs.
-- Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 revive` (a test run), `/w60 ah`
+- Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 hunt` (hunt list), `/w60 revive` (a test run), `/w60 ah`
   (the Auctionator lists of every unfinished item that has one), `/w60 buffs` (toggle the raid buffs
   bar).
 - Pressing **B** on the Steam Deck (`PAD2`) or **Esc** closes the checklist, JB menu, and picker
@@ -453,6 +485,7 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
    - `Checklist.lua` is the in-game checklist window;
    - `RaidBuffs.lua` is the vertical Affliction Warlock raid buffs bar (`/w60 buffs`);
    - `JB.lua` is the minimap button, menu and revive helper;
+   - `Hunt.lua` draws the icons over quest mobs and runs the hunt list;
    - `Shopping.lua` makes the Auctionator lists for items with `ah`;
    - `Data.lua` is **generated**: don't edit it. Change `src/items.js` and run
      `node game-checks/tools/addon-data.mjs`;
@@ -533,7 +566,8 @@ The page warns you on its own:
 To fix it:
 1. Open **Diagnostics** on the page and press **Copy diagnostics**. Paste the text to Claude (or
    whoever is fixing it). It holds the game build, interface number, addon and sync versions, the
-   last upload, the recorded errors, recent quest turn-ins and every recorded event key. Nothing in
+   last upload, the recorded errors (the addon's own, plus every Lua error and red message seen on
+   screen, whoever caused it), recent quest turn-ins and every recorded event key. Nothing in
    it is secret.
 2. Fix it and test locally with the fake WoW API harness (step 4 above). Add whatever API the patch
    changed to the harness.
@@ -558,7 +592,7 @@ Other places to look:
 | `src/model.js` | Reset times, game vs manual ticks, newest tick wins, SavedVariables (Lua) parser, diagnostics |
 | `src/sync.js` | Passcode → key, Firebase REST + live stream, "Update the Deck now", demo store |
 | `src/demo.js` | Made-up sample data for `?demo` and tests |
-| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `Checklist.lua` window, `Rules.lua`, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator list, `Hunter.lua` Hunter route progress, generated `Data.lua`, key bindings), `sync.sh` (upload, page ticks into the game, updates, the update-now listener), `install-steamdeck.sh`, `version.json` |
+| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `Checklist.lua` window, `Rules.lua`, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator list, `Hunter.lua` Hunter route progress and quest mob matching, `Hunt.lua` icons over quest mobs and the hunt list, generated `Data.lua`, key bindings), `sync.sh` (upload, page ticks into the game, updates, the update-now listener), `install-steamdeck.sh`, `version.json` |
 | `tools/addon-manifest.mjs` | Rebuilds `addon/version.json` |
 | `tools/addon-data.mjs` | Rebuilds `addon/WarlockSixty/Data.lua` from `src/items.js` |
 | `tools/addon-sim.lua` | Plays the addon through a session against a fake WoW API, with checks |

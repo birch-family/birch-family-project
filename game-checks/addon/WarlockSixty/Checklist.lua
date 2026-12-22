@@ -35,7 +35,7 @@ local RAID_IDS = { barrow = true, hyjal = true, onyraid = true }
 local MOONCLOTH_HEADSUP = 4 * 3600 -- pop up with a heads-up badge within 4 hours of ready
 
 local win, scroll, content, summary, foot, hideDone
-local qSound, qMark, qStatus, markKey -- Hunter: nearby quest mob sound and markers on/off, what they watch, the marker key
+local qSound, qStatus, opacity, huntBtn -- Hunter: nearby quest mob sound on/off, what it watches, the quest markers' opacity, the hunt list
 local profitBar, profitBarTitle, profitTrackerBtn, profitEmpty, profitMore, undercutStrip, undercutText
 -- AH craft rows shown under Daily (left column); the rest (6-10) go in the right column under Weekly.
 local PROFIT_LEFT = 5
@@ -540,7 +540,7 @@ local function build()
   hdText:SetText("Hide done")
   hideDone:SetScript("OnClick", function(self) opt().clHide = self:GetChecked() and true or nil; refresh() end)
 
-  -- Hunter: on/off for the nearby quest mob sound and raid markers (Hunter.lua)
+  -- Hunter: on/off for the nearby quest mob sound (Hunter.lua)
   if hunter and ns.hunter.map then
     local M = ns.hunter.map
     local function toggle(key, label, tip, x)
@@ -557,12 +557,11 @@ local function build()
       return cb
     end
     qSound = toggle("qSoundOff", "Quest mob sound", "A short sound when a mob your open quests want comes near (its nameplate shows, or you mouse over or target it). Once per mob, not in combat.", 110)
-    qMark = toggle("qMarkOff", "Mark quest mobs", "Readies a raid marker for each quest mob that comes near: the first free of star, diamond, circle, triangle, moon, square, cross, skull; your Marker key (top right) places it. Solo they're yours alone; in a party everyone sees them; in a raid only as leader or assist.", 250)
     -- what they're watching, so a quiet session says why (hover for each objective)
     qStatus = CreateFrame("Button", nil, win)
-    qStatus:SetPoint("TOPLEFT", 390, -50)
-    qStatus:SetSize(W - 430, 22)
-    local st = fs(qStatus, "GameFontHighlightSmall", W - 430)
+    qStatus:SetPoint("TOPLEFT", 250, -50)
+    qStatus:SetSize(W - 290, 22)
+    local st = fs(qStatus, "GameFontHighlightSmall", W - 290)
     st:SetPoint("LEFT")
     st:SetJustifyH("LEFT")
     qStatus.text = st
@@ -579,51 +578,52 @@ local function build()
     M.onStatus = update
     win:HookScript("OnShow", update)
 
-    -- the marker key: click, then press the key (Steam Deck: have A also send it)
-    local MODS = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true, LMETA = true, RMETA = true }
-    local okK, kb = pcall(CreateFrame, "Button", nil, win, "UIPanelButtonTemplate")
-    markKey = okK and kb or CreateFrame("Button", nil, win)
-    markKey:SetSize(150, 20)
-    markKey:SetPoint("TOPRIGHT", -36, -12)
-    local function keyText()
-      local key = M.key()
-      markKey:SetText(key and ("Marker key: " .. key) or "Set marker key")
-    end
-    local function stop()
-      markKey.capturing = nil
-      if markKey.EnableKeyboard then markKey:EnableKeyboard(false) end
-      keyText()
-    end
-    markKey:SetScript("OnClick", function(self)
-      if self.capturing then stop(); return end
-      if InCombatLockdown and InCombatLockdown() then say("Set the marker key out of combat."); return end
-      self.capturing = true
-      self:SetText("Press a key (Esc cancels)")
-      if self.EnableKeyboard then self:EnableKeyboard(true) end
-      if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(false) end
-    end)
-    markKey:SetScript("OnKeyDown", function(self, key)
-      if not self.capturing or MODS[key] then return end
-      if key == "ESCAPE" then stop(); return end
-      local combo = ((IsAltKeyDown and IsAltKeyDown()) and "ALT-" or "") .. ((IsControlKeyDown and IsControlKeyDown()) and "CTRL-" or "")
-        .. ((IsShiftKeyDown and IsShiftKeyDown()) and "SHIFT-" or "") .. key
-      local ok, was = M.bindKey(combo)
-      if ok then
-        say(("Marker key set to %s.%s"):format(combo, was and (" It was bound to " .. tostring(_G["BINDING_NAME_" .. was] or was) .. ", which lost it.") or ""))
-      else
-        say("Couldn't set the marker key: " .. tostring(was))
+    -- how see-through the quest markers are (Hunt.lua). A plain slider: no template to be missing.
+    if ns.hunt then
+      opacity = CreateFrame("Slider", nil, win)
+      opacity:SetSize(130, 16)
+      opacity:SetPoint("TOPRIGHT", -36, -13)
+      opacity:SetOrientation("HORIZONTAL")
+      local groove = opacity:CreateTexture(nil, "BACKGROUND")
+      groove:SetPoint("LEFT"); groove:SetPoint("RIGHT"); groove:SetHeight(4)
+      groove:SetColorTexture(1, 1, 1, 0.25)
+      opacity:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+      opacity:SetMinMaxValues(10, 100)
+      opacity:SetValueStep(5)
+      if opacity.SetObeyStepOnDrag then opacity:SetObeyStepOnDrag(true) end
+      opacity.label = fs(win, "GameFontHighlightSmall")
+      opacity.label:SetPoint("RIGHT", opacity, "LEFT", -8, 0)
+      opacity.icon = win:CreateTexture(nil, "ARTWORK") -- a sample, for when no quest mob is near
+      opacity.icon:SetSize(18, 18)
+      opacity.icon:SetPoint("RIGHT", opacity.label, "LEFT", -5, 0)
+      opacity.icon:SetTexture("Interface\\Icons\\INV_Sword_04")
+      local function show()
+        local a = ns.hunt.opacity()
+        opacity.label:SetText(("Marker opacity %d%%"):format(a * 100 + 0.5))
+        opacity.icon:SetAlpha(a)
       end
-      stop()
-      update()
-    end)
-    markKey:SetScript("OnEnter", function(self)
-      tooltip(self, "Marker key", { "Click, then press a key you don't use (F12, say). That key puts the next raid marker on the quest mob that last came near.",
-        "WoW only lets a marker be placed from a key you press. On the Steam Deck, set A (or another button you press often) to also send this key in Steam Input; each press then marks the next quest mob near you with the first marker no living mob in view has: star, then diamond, then the rest.",
-        "Out of combat only: WoW freezes the key in combat." })
-    end)
-    markKey:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-    win:HookScript("OnShow", keyText)
-    keyText()
+      opacity:SetValue(ns.hunt.opacity() * 100)
+      show()
+      opacity:SetScript("OnValueChanged", function(_, v) ns.hunt.setOpacity(v / 100); show() end)
+      opacity:EnableMouseWheel(true)
+      opacity:SetScript("OnMouseWheel", function(self, d) self:SetValue(math.max(10, math.min(100, self:GetValue() + d * 5))) end)
+      opacity:SetScript("OnEnter", function(self)
+        tooltip(self, "Marker opacity", { "How solid the icons and beams over quest mobs, quest items and loot are. They change as you drag. Mobs on your hunt list and rare mobs stay fully solid. To turn the icons off, open the Hunt list." })
+      end)
+      opacity:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    end
+    if ns.hunt then
+      local okH, hb = pcall(CreateFrame, "Button", nil, win, "UIPanelButtonTemplate")
+      huntBtn = okH and hb or CreateFrame("Button", nil, win)
+      huntBtn:SetSize(86, 20)
+      huntBtn:SetPoint("RIGHT", opacity.icon, "LEFT", -12, 0)
+      huntBtn:SetText("Hunt list")
+      huntBtn:SetScript("OnClick", function() ns.hunt.toggleWindow() end)
+      huntBtn:SetScript("OnEnter", function(self)
+        tooltip(self, "Hunt list", { "Pick named mobs to watch for: an alarm, a big skull over them and a line to them when they come near. Also the settings for the icons over quest mobs and quest items." })
+      end)
+      huntBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    end
   end
 
   -- The scroll frame template draws a scroll bar with arrows the gamepad cursor can click. If a
@@ -1529,5 +1529,5 @@ ns.checklist = { toggle = toggle, refresh = refresh, reload = reloadItems, isDon
   toggleProfitChart = toggleProfitChart, showQuests = showQuests, profAhTip = profAhTip, profLines = profLines,
   allItems = function() loadItems(); return items end,
   -- for tools/addon-sim.lua
-  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, qSound = qSound, qMark = qMark, qStatus = qStatus, markKey = markKey } end,
+  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, qSound = qSound, qStatus = qStatus, opacity = opacity } end,
   chartUi = function() return { win = chartWin, summary = chartSummary, totals = chartTotals, cols = chartCols, empty = chartEmpty } end }

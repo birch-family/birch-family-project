@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.16.4"
+local VERSION = "1.18.1"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -2965,7 +2965,7 @@ function handlers.ADDON_LOADED(name)
   local okPad, pad = pcall(GetCVar, "GamePadEnable")
   diag.gamepad = okPad and pad or nil
   -- Errors are kept per addon version, so an update starts with a clean list.
-  if diag.errsFor ~= VERSION then diag.errs = {}; diag.errsFor = VERSION end
+  if diag.errsFor ~= VERSION then diag.errs, diag.luaErrs, diag.redErrs = {}, nil, nil; diag.errsFor = VERSION end
   diag.errs = diag.errs or {}
   local key = UnitName("player") .. " - " .. (GetRealmName() or "?")
   local c = WarlockSixtyDB.chars[key] or {}
@@ -3197,11 +3197,14 @@ end
 
 -- Remember the last few distinct errors (shown on the checklist's Diagnostics panel) instead of
 -- letting one broken handler stop everything else from recording.
-local function noteError(event, err)
+-- key: what makes it the same error again (without it, its text), so one that repeats with changing
+-- details counts up instead of filling the ten places.
+local function noteError(event, err, key)
   local diag = WarlockSixtyDB and WarlockSixtyDB.diag
   if not diag or not diag.errs then return end
   local msg = (event .. ": " .. tostring(err)):sub(1, 300)
-  local e = diag.errs[msg]
+  key = key or msg
+  local e = diag.errs[key]
   if e then
     e.n = (e.n or 1) + 1
     e.t = now()
@@ -3210,7 +3213,7 @@ local function noteError(event, err)
   local count = 0
   for _ in pairs(diag.errs) do count = count + 1 end
   if count >= 10 then return end
-  diag.errs[msg] = { msg = msg, n = 1, t = now() }
+  diag.errs[key] = { msg = msg, n = 1, t = now() }
 end
 ns.say, ns.noteError = say, noteError
 -- Let Escape or Steam Deck "B" (PAD2) close an addon window without touching UISpecialFrames
@@ -3262,23 +3265,40 @@ ns.isFullScanArmed = function() return fullScanArmed end
 -- Blizzard UI" popup. Record which function, and what JB did just before, for the checklist's
 -- Diagnostics, so it can be fixed for certain.
 local function blocked(kind)
+  local toldBlocked = {}
   return function(addon, func)
     if addon ~= "WarlockSixty" then return end
-    -- a Hunter quest mob raid marker (Forever names it UNKNOWN()): say so, and it stops trying
-    local map = ns.hunter and ns.hunter.map
-    local okM, marker = pcall(function() return map and map.blocked(addon, func) end)
-    if okM and marker then
-      noteError(kind, "SetRaidTarget() (Hunter quest mob marker: WoW doesn't allow it from addons, so marking is off)")
-      say("WoW doesn't let addons place raid markers here, so Mark quest mobs is off. The quest mob sound still works.")
-      return
-    end
     local ctx = ns.lastAction and ns.lastAction() or ""
-    noteError(kind, tostring(func) .. (ctx ~= "" and (" (" .. ctx .. ")") or ""))
+    noteError(kind, tostring(func) .. (ctx ~= "" and (" (" .. ctx .. ")") or ""), kind .. ": " .. tostring(func))
+    -- once per function: a repeating one would flood the chat
+    if toldBlocked[func] then return end
+    toldBlocked[func] = true
     say("WoW blocked " .. tostring(func) .. ". Saved: it reaches the checklist page's Diagnostics (on your phone) when you log out or /reload.")
   end
 end
 handlers.ADDON_ACTION_FORBIDDEN = blocked("blocked by WoW")
 handlers.ADDON_ACTION_BLOCKED = blocked("blocked in combat")
+
+-- Every error on screen while you play, whoever's it is: this addon can upset WoW's own code, and those
+-- errors never pass through here otherwise. Lua errors and red
+-- messages, the first few of each with how often. Kept until the addon updates; Diagnostics lists them.
+do
+local function noteSeen(list, max, text)
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if type(diag) ~= "table" then return end
+  if ns.isSecret and ns.isSecret(text) then text = "(text hidden by WoW)" end
+  text = tostring(text):sub(1, 260)
+  if type(diag[list]) ~= "table" then diag[list] = {} end
+  for _, e in ipairs(diag[list]) do if e.msg == text then e.n = e.n + 1; return end end
+  if #diag[list] < max then table.insert(diag[list], { msg = text, n = 1 }) end
+end
+-- Blizzard's error window hears of every Lua error, shown or not. It's only listened to: replacing the
+-- game's error handler would make its window open on this addon's account, which the gamepad code forbids.
+if hooksecurefunc and type(ScriptErrorsFrame) == "table" and ScriptErrorsFrame.DisplayMessageInternal then
+  pcall(hooksecurefunc, ScriptErrorsFrame, "DisplayMessageInternal", function(_, msg) pcall(noteSeen, "luaErrs", 8, msg) end)
+end
+handlers.UI_ERROR_MESSAGE = function(_, msg) noteSeen("redErrs", 6, msg) end
+end
 
 f:SetScript("OnEvent", function(_, event, ...)
   if event ~= "ADDON_LOADED" and not me then return end
@@ -3321,5 +3341,5 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
   end
   local n = 0
   for _ in pairs(ev) do n = n + 1 end
-  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 profit refreshes the top 10 craft profits, /w60 chart opens the daily profit tracker.")
+  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 hunt the hunt list, /w60 profit refreshes the top 10 craft profits, /w60 chart opens the daily profit tracker.")
 end

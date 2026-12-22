@@ -1,0 +1,1154 @@
+-- Hunt: see what to kill without selecting it (part of JB Warlock Sixty).
+--
+-- WoW's raid markers are the wrong tool for this on Forever: an addon can't place one, and there are
+-- only eight. What an addon may do freely is draw its own art on a nameplate, for any number of mobs,
+-- in combat too. So this file draws:
+--   * over every mob an open quest wants (Hunter): an icon for why (sword: kill, bag: drops, paw: tame),
+--     how many are left, and a beam of light standing on it;
+--   * the same over an object on the ground an open quest wants (a herb like Serpentbloom, a crate):
+--     WoW shows an addon an object only while it's your "soft interact" target, so that's one at a
+--     time, close by and in front of you, mid-screen if it has no nameplate;
+--   * for the body or chest in front of you, or your dead target, with loot for you (everyone): a pale bag;
+--   * over every mob on your hunt list (any character): a big skull, a pulsing glow, a taller beam and a
+--     line from the middle of the screen to it, with an alarm, a banner and a flash the first time;
+--   * over rare mobs (Hunter, outdoors): their own colour and sound.
+-- The border turns green while a mob is in your shooting range; mobs another player tapped go grey.
+-- "Nearby" is a small list on screen of what's around, for mobs behind you, and of who's still missing.
+--
+-- Mobs are spotted when their nameplate shows (Hunter.lua raises that range), or when you target, soft
+-- target or mouse over them. What a quest wants comes from ns.hunter.map (Hunter.lua).
+--
+-- Cheap: nothing runs until a wanted mob is near, then one check five times a second, which only
+-- touches what changed. Art is built once per nameplate frame and reused, as WoW reuses those frames.
+--
+-- Saved: the hunt list on the character (chars[name].hunt), settings in WarlockSixtyDB.opt (hunt*).
+
+local _, ns = ...
+ns = ns or {}
+
+local M = ns.hunter and ns.hunter.map
+if not M or not M.there then return end -- half an update loaded: JB.lua tells you to restart WoW
+local N = {}
+ns.hunt = N
+
+local plain, guidOf, nameOf, is = M.plain, M.guidOf, M.nameOf, M.is
+local isObject, there = M.isObject, M.there
+local MAX_PINS = 8
+local AGAIN_AFTER = 300 -- seconds before the same mob can alarm again
+local TICK = 0.2
+
+-- kind -> icon, colour, icon size, beam height
+local LOOK = {
+  pin = { "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8", { 1, 0.25, 1 }, 46, 150 },
+  rare = { "Interface\\Icons\\INV_Misc_Head_Dragon_01", { 0.3, 0.9, 1 }, 36, 110 },
+  kill = { "Interface\\Icons\\INV_Sword_04", { 1, 0.35, 0.2 }, 28, 70 },
+  loot = { "Interface\\Icons\\INV_Misc_Bag_08", { 1, 0.82, 0.1 }, 28, 70 },
+  tame = { "Interface\\Icons\\Ability_Hunter_BeastTaming", { 0.4, 1, 0.5 }, 28, 70 },
+  take = { "Interface\\Icons\\INV_Misc_Bag_10", { 0.75, 0.85, 1 }, 28, 70 }, -- a body or chest to loot
+  other = { "Interface\\GossipFrame\\AvailableQuestIcon", { 1, 1, 0.5 }, 28, 70 },
+}
+local RANK = { pin = 1, rare = 2, tame = 3, kill = 4, loot = 5, other = 6, take = 7 }
+local GREEN = { 0.2, 1, 0.3 }
+local SIZES = { { "small", 0.75 }, { "medium", 1 }, { "large", 1.35 }, { "huge", 1.8 } }
+-- The alarm for the hunt list; a rare mob plays the ready check, a quest mob a map ping (Hunter.lua).
+local ALARMS = { { "Alarm clock", "ALARM_CLOCK_WARNING_3", 12889 }, { "Raid warning", "RAID_WARNING", 8959 }, { "Loud bell", "ALARM_CLOCK_WARNING_2", 12867 } }
+local RARE_SOUND = { "Ready check", "READY_CHECK", 8960 }
+-- Spells whose range says "you can shoot it now" (the second covers a Hunter's melee dead zone).
+local SHOT = { HUNTER = { "Auto Shot", "Raptor Strike" }, WARLOCK = { "Shadow Bolt" } }
+
+local plates = {}  -- nameplate unit -> true while it shows
+local near = {}    -- nameplate unit -> { unit, guid, name, kind, m, art, inRange, tapped }
+local arts = {}    -- nameplate frame -> its art (never stored on Blizzard's frame)
+local alerted = {} -- guid -> when it last alarmed or was last near
+local stats = { drawn = 0, alarms = 0, items = 0, far = 0, last = "none yet" }
+local itemNote
+local softs, softN = {}, 0 -- what WoW said about the last object and the last body, for Diagnostics
+local problem      -- the last thing WoW refused, for Diagnostics
+local ticker, list, win, banner, flash
+local drawList, drawWin, plateOf, lookAt
+local ITEM = "softinteract" -- the object (or NPC, or corpse) WoW's Interact would act on
+
+local function opt()
+  if type(WarlockSixtyDB) ~= "table" then return {} end
+  if type(WarlockSixtyDB.opt) ~= "table" then WarlockSixtyDB.opt = {} end
+  return WarlockSixtyDB.opt
+end
+local function say(m) if ns.say then ns.say(m) end end
+local function now() return (GetTime and GetTime()) or 0 end
+local function hunter() return ns.hunter.active() end
+local function later(s, fn)
+  local function run()
+    local ok, err = pcall(fn)
+    if not ok and ns.noteError then ns.noteError("Hunt", err) end
+  end
+  if C_Timer and C_Timer.After then C_Timer.After(s, run) else run() end
+end
+
+function N.iconsOn() return opt().huntIconOff ~= true end
+function N.beamsOn() return opt().huntBeamOff ~= true end
+function N.listOn() return opt().huntListOff ~= true end
+function N.raresOn() return opt().huntRareOff ~= true end
+function N.itemsOn() return opt().huntItemOff ~= true and N.iconsOn() end
+function N.lootOn() return opt().huntLootOff ~= true end
+--- How solid the quest and loot markers are: 0.1 to 1. Hunted and rare mobs are always fully solid.
+function N.opacity() return math.max(0.1, math.min(1, tonumber(opt().huntAlpha) or 1)) end
+
+--- Anything to watch for on this character: loot bags are for everyone, the quest markers for the Hunter.
+function N.on() return hunter() or N.hasPins() or N.lootOn() end
+
+local function note()
+  local diag = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.diag
+  if not diag or not N.on() then return end
+  local t = type(WarlockSixtyDB.tipQuests) == "table" and WarlockSixtyDB.tipQuests or {}
+  diag.hunt = ("%d icons drawn, %d alarms (last: %s); hunting %d; quest items and loot: %d, interact settings %s; mob tooltips list kills: %s, drops: %s%s"):format(
+    stats.drawn, stats.alarms, stats.last, #N.pins(), stats.items, itemNote(), t.kill and "yes" or "not seen", t.loot and "yes" or "not seen",
+    problem and ("; problem: " .. problem) or "")
+  diag.interact = ("%d changes; last object: %s; last body: %s; bodies with loot found without facing them: %d"):format(
+    softN, softs.object or "none yet", softs.body or "none yet", stats.far)
+end
+
+-- ---------- the hunt list ----------
+local pinSet, pinSetFor -- lower-case name -> true, for the list it was made from
+
+--- The names this character is hunting.
+function N.pins()
+  local c = ns.live and ns.live()
+  if type(c) ~= "table" then return {} end
+  if type(c.hunt) ~= "table" then return {} end
+  return c.hunt
+end
+local function set()
+  local l = N.pins()
+  if pinSetFor ~= l or not pinSet then
+    pinSet, pinSetFor = {}, l
+    for _, n in ipairs(l) do pinSet[n:lower()] = true end
+  end
+  return pinSet
+end
+function N.hasPins() return #N.pins() > 0 end
+function N.isPinned(name) return type(name) == "string" and set()[name:lower()] == true end
+
+--- The name if this unit is a living one on the hunt list. A friendly one counts too (an NPC you're
+--- looking for); players and pets never do.
+function N.pinOn(unit)
+  if not next(set()) or not there(unit) or is(UnitIsPlayer, unit) or is(UnitIsDead, unit) then return nil end
+  if is(UnitIsUnit, unit, "pet") or is(UnitPlayerControlled, unit) then return nil end
+  local name = nameOf(unit)
+  return name and N.isPinned(name) and name or nil
+end
+
+local refreshAll
+local function changed()
+  pinSet = nil
+  if M.widenPlates then pcall(M.widenPlates) end
+  refreshAll()
+  if drawWin then drawWin() end
+end
+
+--- Adds a name to the hunt list. Returns ok, or nil and why not.
+function N.add(name)
+  -- it goes into a macro line, so nothing that means something there
+  name = tostring(name or ""):gsub("[%c%[%];|/]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+  if #name < 2 or #name > 60 then return nil, "type the mob's full name" end
+  if N.isPinned(name) then return nil, name .. " is already on the hunt list" end
+  local c = ns.live and ns.live()
+  if type(c) ~= "table" then return nil, "not logged in yet" end
+  if #N.pins() >= MAX_PINS then return nil, ("the hunt list is full (%d): remove one first"):format(MAX_PINS) end
+  if type(c.hunt) ~= "table" then c.hunt = {} end
+  c.hunt[#c.hunt + 1] = name
+  changed()
+  return true
+end
+
+function N.remove(name)
+  local l = N.pins()
+  for i, n in ipairs(l) do
+    if n:lower() == tostring(name):lower() then table.remove(l, i); changed(); return true end
+  end
+end
+
+--- Adds or removes a name, and says so.
+function N.toggle(name)
+  if N.isPinned(name) then N.remove(name); say("No longer hunting " .. name .. "."); return end
+  local ok, why = N.add(name)
+  if ok then say(("Hunting |cffff66ff%s|r: you'll get an alarm, a skull and a line to it when it's near."):format(N.pins()[#N.pins()]))
+  else say("Can't hunt that: " .. why .. ".") end
+end
+
+--- Your target (else the soft target, else the mouseover) goes on or off the hunt list.
+function N.toggleTarget()
+  for _, u in ipairs({ "target", "softenemy", "mouseover" }) do
+    if is(UnitExists, u) and not is(UnitIsPlayer, u) and not is(UnitPlayerControlled, u) then
+      local name = nameOf(u)
+      if name then N.toggle(name); return end
+    end
+  end
+  say("Target or point at a mob first, or type its name: /w60 hunt <name>.")
+end
+
+-- Hunted names in view: on a nameplate, or your target (it can be past nameplate range).
+local function inView()
+  local here = {}
+  for _, t in pairs(near) do if t.kind == "pin" and t.name then here[t.name:lower()] = true end end
+  local mine = N.pinOn("target")
+  if mine then here[mine:lower()] = true end
+  return here
+end
+
+-- ---------- what a unit is ----------
+local function outdoors()
+  local inside = IsInInstance and is(IsInInstance)
+  return not inside
+end
+
+-- WoW's cursor for a unit, as a plain word ("gatherherbs", "mine", "pickup", ...), or nil. Forever answers
+-- with an atlas like "Cursor Crosshair_Mine_64"; "unable" in front means too far away or no skill.
+local probe
+local function cursorOf(unit)
+  if not SetUnitCursorTexture then return nil end
+  if not probe then
+    probe = UIParent:CreateTexture(nil, "BACKGROUND")
+    probe:SetSize(1, 1)
+    probe:SetAlpha(0)
+  end
+  local ok, has = pcall(SetUnitCursorTexture, probe, unit, nil, true)
+  if not ok or not plain(has) then return nil end
+  for _, get in ipairs({ "GetAtlas", "GetTexture" }) do
+    local okG, v = pcall(function() return probe[get](probe) end)
+    v = okG and plain(v)
+    if type(v) == "string" and v ~= "" then
+      v = v:lower():gsub("\\", "/"):match("([^/]+)$") or ""
+      return (v:gsub("%.blp$", ""):gsub("^cursor[ _]", ""):gsub("^crosshair[ _]", ""):gsub("_%d+$", ""))
+    elseif type(v) == "number" then return "file " .. v end
+  end
+end
+local LOOT_CURSOR = { pickup = true, lootall = true, loot = true, gatherherbs = true, mine = true }
+
+-- Loot for you. A body: the game knows. An object: WoW doesn't tell a chest from a mailbox, so it's one
+-- with a gathering or loot cursor, one you've looted something from before (learned, all characters), or
+-- one named like a container.
+local CONTAINER = { "chest", "footlocker", "strongbox", "lockbox", "coffer", "cache", "crate", "barrel", "clam", "^box of", "^sack of" }
+local function body(unit) return not isObject(unit) and is(UnitExists, unit) and is(UnitIsDead, unit) and not is(UnitIsPlayer, unit) end
+local function pickable(unit) return isObject(unit) or body(unit) end
+-- A yes/no question to the game: its (up to two) answers, or nil when it doesn't say.
+local function ask(fn, arg)
+  if not fn or arg == nil then return nil end
+  local ok, a, b = pcall(fn, arg)
+  if not ok then return nil end
+  a, b = plain(a), plain(b)
+  if type(a) ~= "boolean" then a = nil end
+  if type(b) ~= "boolean" then b = nil end
+  return a, b
+end
+-- UnitHasLootInteraction is what Blizzard's own gamepad Interact button goes by, for your interact target
+-- and your target; CanLootUnit takes a GUID, so it can be asked about a body you're not facing.
+local function hasLoot(unit)
+  if isObject(unit) then
+    if ask(UnitHasLootInteraction, unit) then return true end
+    local name = nameOf(unit)
+    if LOOT_CURSOR[cursorOf(unit) or ""] then return true end
+    if not name then return false end
+    local known = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.lootPlaces
+    if type(known) == "table" and known[name] then return true end
+    for _, w in ipairs(CONTAINER) do if name:lower():find(w) then return true end end
+    return false
+  end
+  if not body(unit) then return false end
+  local says = ask(UnitHasLootInteraction, unit)
+  if says then return true end
+  local has, can = ask(CanLootUnit, guidOf(unit))
+  if has ~= nil then return has and (says == nil or can ~= false) end
+  if says ~= nil then return says end
+  -- the game doesn't say: WoW's Interact only picks bodies there's something to do with
+  return unit == ITEM or is(UnitIsUnit, unit, ITEM)
+end
+
+--- You opened loot: an object it came from is a place with loot from now on (not your fishing bobber).
+function N.learnPlace()
+  if not N.lootOn() or type(WarlockSixtyDB) ~= "table" or is(IsFishingLoot) then return end
+  local ok, n = pcall(GetNumLootItems or function() end)
+  for slot = 1, (ok and tonumber(n)) or 0 do
+    local okS, guid = pcall(GetLootSourceInfo or function() end, slot)
+    guid = okS and plain(guid)
+    if type(guid) == "string" and guid:find("^GameObject%-") then
+      local name = M.seenName(guid) or (guidOf(ITEM) == guid and nameOf(ITEM))
+      if name then
+        if type(WarlockSixtyDB.lootPlaces) ~= "table" then WarlockSixtyDB.lootPlaces = {} end
+        WarlockSixtyDB.lootPlaces[name] = true
+      end
+    end
+  end
+end
+
+--- Why this unit matters: "pin", a quest kind, "rare" or "take" (loot), with the quest match; or nil.
+function N.classify(unit)
+  if N.pinOn(unit) then return "pin", nil, nameOf(unit) end
+  if not there(unit) then return nil end
+  local object = isObject(unit)
+  if hunter() and ((object and N.itemsOn()) or (not object and N.iconsOn())) then
+    local m, name = M.wanted(unit)
+    if m then return m.kind, m, name end
+  end
+  if N.lootOn() and hasLoot(unit) then return "take", nil, nameOf(unit) end
+  if hunter() and not object and N.raresOn() and outdoors() and UnitClassification then
+    local ok, c = pcall(UnitClassification, unit)
+    c = ok and plain(c)
+    if (c == "rare" or c == "rareelite") and not is(UnitIsDead, unit) and not is(UnitIsPlayer, unit) and not M.notAMob(unit) then
+      return "rare", nil, nameOf(unit)
+    end
+  end
+end
+
+--- True in your shooting range (a thing to pick up: in reach), false out of it, nil when this character has no spell to tell.
+local function inShot(unit)
+  if pickable(unit) then return is(UnitIsInInteractRange, unit) or nil end -- in reach of your Interact button
+  local _, class = UnitClass("player")
+  local known
+  for _, spell in ipairs(SHOT[class] or {}) do
+    local fn = (C_Spell and C_Spell.IsSpellInRange) or IsSpellInRange
+    local ok, v = pcall(fn or function() end, spell, unit)
+    v = ok and plain(v)
+    if v == true or v == 1 then return true end
+    if v == false or v == 0 then known = false end
+  end
+  return known
+end
+
+-- ---------- art on a nameplate ----------
+local BEAM_PARTS = 8
+
+local function buildArt(plate)
+  local f = CreateFrame("Frame", nil, plate)
+  f:SetSize(10, 10)
+  -- keep full size and brightness on far, hidden-behind-something or untargeted nameplates
+  if f.SetIgnoreParentAlpha then f:SetIgnoreParentAlpha(true) end
+  if f.SetIgnoreParentScale then f:SetIgnoreParentScale(true) end
+  f:SetFrameStrata("LOW")
+
+  f.beam = {}
+  for i = 1, BEAM_PARTS do
+    local t = f:CreateTexture(nil, "BACKGROUND")
+    f.beam[i] = t
+  end
+  f.glow = f:CreateTexture(nil, "BORDER")
+  f.glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+  f.glow:SetBlendMode("ADD")
+  f.back = f:CreateTexture(nil, "ARTWORK") -- the coloured border, behind the icon
+  f.icon = f:CreateTexture(nil, "OVERLAY")
+  f.icon:SetPoint("BOTTOM", f, "BOTTOM", 0, 2)
+  f.back:SetPoint("TOPLEFT", f.icon, "TOPLEFT", -2, 2)
+  f.back:SetPoint("BOTTOMRIGHT", f.icon, "BOTTOMRIGHT", 2, -2)
+  f.glow:SetPoint("CENTER", f.icon, "CENTER")
+  f.count = f:CreateFontString(nil, "OVERLAY")
+  f.count:SetPoint("LEFT", f.icon, "RIGHT", 5, 0)
+  f.label = f:CreateFontString(nil, "OVERLAY")
+  f.label:SetPoint("RIGHT", f.icon, "LEFT", -5, 0)
+
+  if f.glow.CreateAnimationGroup then
+    local g = f.glow:CreateAnimationGroup()
+    g:SetLooping("BOUNCE")
+    local a = g:CreateAnimation("Alpha")
+    a:SetFromAlpha(0.25); a:SetToAlpha(1); a:SetDuration(0.5)
+    f.pulse = g
+  end
+  return f
+end
+
+-- The line from the middle of the screen (about where you stand) to a hunted mob.
+local function tether(f, on, c)
+  if not on then if f.line then f.line:Hide() end return end
+  if f.line == nil then
+    f.line = false
+    local ok, err = pcall(function()
+      local l = f:CreateLine(nil, "BACKGROUND")
+      l:SetThickness(3)
+      l:SetStartPoint("CENTER", UIParent, 0, -60)
+      l:SetEndPoint("BOTTOM", f, 0, 0)
+      f.line = l
+    end)
+    if not ok then problem = "no line to a hunted mob (" .. tostring(err):sub(1, 80) .. ")"; f.line = false end
+  end
+  if f.line then f.line:SetColorTexture(c[1], c[2], c[3], 0.55); f.line:Show() end
+end
+
+local spot -- where the marker goes when WoW gives the interact target no nameplate: mid-screen, above you
+local function left(m)
+  local o = m and m.o
+  return o and o.need and math.max(0, o.need - (o.have or 0)) or nil
+end
+
+local function style(t)
+  local f = t.art
+  if not f then return end
+  local look = LOOK[t.kind] or LOOK.other
+  local c, size, tall = look[2], look[3], look[4]
+  local hunted = t.kind == "pin" or t.kind == "rare"
+  local ui = (UIParent.GetEffectiveScale and tonumber(UIParent:GetEffectiveScale())) or 1
+  f:SetScale(ui * SIZES[opt().huntSize or 2][2])
+  f:ClearAllPoints()
+  f:SetPoint("BOTTOM", f.plate, "TOP", 0, 6)
+  f.spot = f.plate == spot
+  f:SetAlpha((hunted and 1 or N.opacity()) * (t.tapped and 0.35 or 1))
+
+  f.icon:SetSize(size, size)
+  f.icon:SetTexture(look[1])
+  if look[1]:find("\\Icons\\", 1, true) then f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) else f.icon:SetTexCoord(0, 1, 0, 1) end
+  if f.icon.SetDesaturated then f.icon:SetDesaturated(t.tapped and true or false) end
+  local edge = t.tapped and { 0.5, 0.5, 0.5 } or (t.inRange and GREEN) or c
+  f.back:SetColorTexture(edge[1], edge[2], edge[3], t.kind == "pin" and 0.35 or 1)
+
+  f.glow:SetSize(size * 2.1, size * 2.1)
+  f.glow:SetVertexColor(edge[1], edge[2], edge[3])
+  local glow = not t.tapped and (hunted or t.inRange) and true or false
+  f.glow:SetShown(glow)
+  if f.pulse then if glow and hunted then f.pulse:Play() else f.pulse:Stop() end end
+
+  for i, b in ipairs(f.beam) do
+    local h = tall / BEAM_PARTS
+    b:ClearAllPoints()
+    b:SetSize(hunted and 7 or 4, h)
+    b:SetPoint("BOTTOM", f.icon, "TOP", 0, 3 + (i - 1) * h)
+    b:SetColorTexture(edge[1], edge[2], edge[3], 0.8 * (1 - (i - 1) / BEAM_PARTS))
+    b:SetShown(N.beamsOn() and not t.tapped and not f.spot)
+  end
+
+  f.count:SetFont("Fonts\\FRIZQT__.TTF", hunted and 18 or 16, "OUTLINE")
+  f.count:SetTextColor(1, 1, 1)
+  local n = left(t.m)
+  local text = (n and tostring(n) or "") .. ((t.m and t.m.maybe) and "?" or "")
+  if f.spot then text = (t.kind == "take" and t.name and "Loot: " or "") .. (t.name or "Loot") .. (text ~= "" and (" " .. text) or "") end -- it isn't over the thing, so say what it is
+  f.count:SetText(text)
+  f.label:SetFont("Fonts\\FRIZQT__.TTF", 14, "OUTLINE")
+  f.label:SetTextColor(c[1], c[2], c[3])
+  f.label:SetText(t.kind == "pin" and "WANTED" or (t.kind == "rare" and "RARE" or ""))
+  tether(f, hunted and not t.tapped and not t.inRange and N.beamsOn(), c)
+  f:Show()
+end
+
+local function plateFor(unit)
+  if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then problem = "no C_NamePlate"; return nil end
+  local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+  if not ok or type(plate) ~= "table" then return nil end
+  if plate.IsForbidden and plate:IsForbidden() == true then problem = "nameplates are locked by WoW here"; return nil end
+  if (unit == ITEM or unit == "target") and plate.IsVisible and plate:IsVisible() == false then return nil end -- it's there, but not shown
+  return plate
+end
+-- Where a marker is drawn: the nameplate, else (what you'd interact with, or your dead target; not while
+-- fighting) mid-screen. With a gamepad on that's the normal case: Blizzard's Core.lua keeps
+-- SoftTargetNameplateInteract at 0, so bodies and objects get no nameplate.
+local function anchorFor(unit)
+  local plate = plateFor(unit)
+  if plate or (unit ~= ITEM and unit ~= "target") or (InCombatLockdown and InCombatLockdown()) then return plate end
+  if not spot then
+    spot = CreateFrame("Frame", nil, UIParent)
+    spot:SetSize(1, 1)
+    spot:SetPoint("CENTER", 0, 110)
+  end
+  return spot
+end
+
+local function hideArt(t)
+  local f = t.art
+  if not f then return end
+  if f.pulse then f.pulse:Stop() end
+  f:Hide()
+end
+
+local function drop(unit)
+  local t = near[unit]
+  if not t then return end
+  near[unit] = nil
+  if t.guid and alerted[t.guid] then alerted[t.guid] = now() end
+  local other
+  for _, o in pairs(near) do if o.art and o.art == t.art then other = true end end -- mid-screen is shared
+  if not other then hideArt(t) end
+  if drawList then drawList() end
+end
+
+-- ---------- the alarm ----------
+local function play(s)
+  if PlaySound then pcall(PlaySound, (SOUNDKIT and SOUNDKIT[s[2]]) or s[3], "Master") end
+end
+function N.alarmSound() return ALARMS[opt().huntSound or 1] or ALARMS[1] end
+
+local bannerFor = 0
+local function showBanner(text, sub, c)
+  if not banner then
+    banner = CreateFrame("Frame", nil, UIParent)
+    banner:SetSize(700, 70)
+    banner:SetPoint("TOP", 0, -150)
+    banner:SetFrameStrata("HIGH")
+    banner.text = banner:CreateFontString(nil, "OVERLAY")
+    banner.text:SetPoint("TOP")
+    banner.text:SetFont("Fonts\\FRIZQT__.TTF", 30, "THICKOUTLINE")
+    banner.sub = banner:CreateFontString(nil, "OVERLAY")
+    banner.sub:SetPoint("TOP", banner.text, "BOTTOM", 0, -4)
+    banner.sub:SetFont("Fonts\\FRIZQT__.TTF", 16, "OUTLINE")
+    flash = CreateFrame("Frame", nil, UIParent)
+    flash:SetAllPoints(UIParent)
+    flash:SetFrameStrata("BACKGROUND")
+    flash.tex = flash:CreateTexture(nil, "BACKGROUND")
+    flash.tex:SetAllPoints()
+    flash.tex:SetTexture("Interface\\FullScreenTextures\\LowHealth")
+    flash.tex:SetBlendMode("ADD")
+    flash:Hide()
+  end
+  banner.text:SetText(text); banner.text:SetTextColor(c[1], c[2], c[3])
+  banner.sub:SetText(sub); banner.sub:SetTextColor(1, 1, 1)
+  banner:Show()
+  flash.tex:SetVertexColor(c[1], c[2], c[3])
+  flash:Show()
+  later(0.4, function() flash:Hide() end)
+  bannerFor = bannerFor + 1
+  local mine = bannerFor
+  later(5, function() if mine == bannerFor then banner:Hide() end end)
+end
+
+--- The alarm for a hunted or rare mob: once per mob, again only after five minutes away.
+local function alarm(kind, guid, name, inRange)
+  if kind ~= "pin" and kind ~= "rare" then return end
+  local key = guid or name
+  if not key then return end
+  local at = alerted[key]
+  alerted[key] = now()
+  if at and now() - at < AGAIN_AFTER then return end
+  stats.alarms, stats.last = stats.alarms + 1, tostring(name)
+  local c = LOOK[kind][2]
+  local where = inRange and "in shooting range" or "near you"
+  if kind == "pin" then
+    local s = N.alarmSound()
+    play(s)
+    later(1.2, function() play(s) end)
+    showBanner(tostring(name):upper(), "On your hunt list: " .. where, c)
+  else
+    play(RARE_SOUND)
+    showBanner(tostring(name), "Rare mob " .. where, c)
+  end
+  say(("|cff%02x%02x%02x%s|r is %s."):format(c[1] * 255, c[2] * 255, c[3] * 255, tostring(name), where))
+  note()
+end
+
+-- ---------- spotting ----------
+-- WoW can hide who a mob is once you're fighting. A mob recognised before that keeps its art while its
+-- nameplate stays up; only its count moves on, and it goes when its objective is finished.
+local function keepHidden(t)
+  if not t.m or not t.m.o.need then return true end
+  for _, o in ipairs((M.open())) do
+    if o.kind == t.m.o.kind and o.lower == t.m.o.lower then t.m = { kind = t.m.kind, maybe = t.m.maybe, o = o }; return true end
+  end
+  return false
+end
+
+-- The nameplate unit of an object or body (your interact target or target), if it has one.
+function plateOf(unit)
+  local g = guidOf(unit)
+  for u in pairs(plates) do
+    if pickable(u) and (is(UnitIsUnit, u, unit) or (g and guidOf(u) == g)) then return u end
+  end
+end
+
+--- Looks at a nameplate's unit: draws, updates or removes its art.
+function N.look(unit)
+  if unit == ITEM then
+    N.lookItem()
+    return
+  end
+  lookAt(unit)
+end
+
+-- What WoW says about the interact target (or your dead target), for Diagnostics. A body you've just
+-- emptied doesn't take the place of what was said while it had loot.
+local function noteItem()
+  local unit = pickable(ITEM) and ITEM or (body("target") and "target")
+  if not unit then return end
+  local object, guid, loot = isObject(unit), guidOf(unit), hasLoot(unit)
+  if not object then
+    if not loot and softs.guid == guid then return end
+    softs.guid = guid
+  end
+  local u = near[unit] and unit or plateOf(unit)
+  local t = u and near[u]
+  local has, can = ask(CanLootUnit, guid)
+  softs[object and "object" or "body"] = ("%s (%s), cursor %s, %s, game says %s/%s/%s, %s"):format(nameOf(unit) or "name hidden", unit == ITEM and "interact" or "target",
+    tostring(cursorOf(unit) or "none"), object and (M.related(unit) and "quest says yes" or "quest says no") or (loot and "has loot" or "no loot"),
+    tostring(ask(UnitHasLootInteraction, unit)), tostring(has), tostring(can),
+    not t and "no marker wanted" or not t.art and "no marker drawn" or t.art.spot and "marker mid-screen (no nameplate)" or "marker on its nameplate")
+end
+
+--- What you could pick up: the interact target (an object or a body), else your target once it's dead.
+function N.lookItem()
+  local u = pickable(ITEM) and plateOf(ITEM)
+  if u then drop(ITEM); lookAt(u) elseif not pickable(ITEM) then drop(ITEM) else lookAt(ITEM) end
+  if near[u or ITEM] or not N.lootOn() or not body("target") then drop("target")
+  else
+    u = plateOf("target")
+    if u then drop("target"); lookAt(u) else lookAt("target") end
+  end
+  noteItem()
+end
+
+-- Bodies around you with loot, faced or not: mobs you targeted, or whose nameplate went during a fight, are
+-- asked about by GUID once a second, for three minutes. Only the Nearby list shows them: WoW doesn't
+-- tell an addon where a body lies.
+local bodies = {} -- guid -> { name, at, loot }
+local BODY_TIME, MAX_BODIES = 180, 30
+local watcher = CreateFrame("Frame")
+watcher:Hide()
+local function keep(guid, name)
+  if not guid or not N.lootOn() or not CanLootUnit then return end
+  if not bodies[guid] then
+    local n, old = 0, nil
+    for g, b in pairs(bodies) do n = n + 1; if not old or b.at < bodies[old].at then old = g end end
+    if n >= MAX_BODIES then bodies[old] = nil end
+    bodies[guid] = {}
+  end
+  bodies[guid].name, bodies[guid].at = name or bodies[guid].name, now()
+  watcher:Show()
+end
+local function watch(unit)
+  if isObject(unit) or not is(UnitExists, unit) or is(UnitIsPlayer, unit) or M.notAMob(unit) or is(UnitIsTapDenied, unit) then return end
+  keep(guidOf(unit), nameOf(unit))
+end
+local function checkBodies()
+  for guid, b in pairs(bodies) do
+    local has = N.lootOn() and ask(CanLootUnit, guid) or false
+    if has and not b.loot then stats.far = stats.far + 1 end
+    if (b.loot and not has) or now() - b.at > BODY_TIME then bodies[guid] = nil else b.loot = has end
+  end
+  if pickable(ITEM) or body("target") or near.target then N.lookItem() end
+  drawList()
+  if not next(bodies) then watcher:Hide() end
+end
+local waited = 0
+watcher:SetScript("OnUpdate", function(_, dt)
+  waited = waited + (tonumber(dt) or 0)
+  if waited < 1 then return end
+  waited = 0
+  local ok, err = pcall(checkBodies)
+  if not ok then watcher:Hide(); if ns.noteError then ns.noteError("Hunt bodies", err) end end
+end)
+
+function lookAt(unit)
+  local t = near[unit]
+  if t and t.name and not t.object and is(UnitExists, unit) and not is(UnitIsDead, unit) and not nameOf(unit) then
+    if keepHidden(t) then pcall(style, t); drawList() else drop(unit) end
+    return
+  end
+  local kind, m, name = N.classify(unit)
+  if not kind then drop(unit); return end
+  local guid = guidOf(unit)
+  if t and t.guid ~= guid then drop(unit); t = nil end
+  if not t then
+    t = { unit = unit, guid = guid }
+    near[unit] = t
+  end
+  t.kind, t.m, t.name = kind, m, name
+  t.inRange, t.tapped, t.object = inShot(unit), is(UnitIsTapDenied, unit), pickable(unit)
+  local plate = anchorFor(unit)
+  if t.object and t.art and t.art.plate ~= plate then hideArt(t); t.art = nil end
+  if plate then
+    if not arts[plate] then
+      local ok, f = pcall(buildArt, plate)
+      if ok then arts[plate] = f; f.plate = plate else problem = "couldn't draw on a nameplate (" .. tostring(f):sub(1, 80) .. ")" end
+    end
+    if t.art ~= arts[plate] then t.art = arts[plate]; stats.drawn = stats.drawn + (t.art and 1 or 0); if t.object and t.art then stats.items = stats.items + 1 end end
+    local ok, err = pcall(style, t)
+    if not ok then problem = "couldn't draw on a nameplate (" .. tostring(err):sub(1, 80) .. ")" end
+  end
+  alarm(kind, guid, name, t.inRange)
+  if ticker then ticker:Show() end
+  drawList()
+end
+
+-- Every nameplate again: the quest log, the hunt list or a setting changed, or combat (which can hide names) ended.
+function refreshAll()
+  local all = {}
+  for u in pairs(plates) do all[u] = true end
+  for _, u in ipairs(M.plateTokens()) do all[u] = true end
+  for u in pairs(all) do N.look(u) end
+  N.look(ITEM)
+  drawList()
+  note()
+end
+N.refresh = refreshAll
+
+--- Sets the quest markers' opacity (0.1 to 1); the ones showing change at once.
+function N.setOpacity(v)
+  opt().huntAlpha = math.floor(math.max(0.1, math.min(1, tonumber(v) or 1)) * 20 + 0.5) / 20
+  for _, t in pairs(near) do pcall(style, t) end
+end
+
+local queued = false
+local function refreshSoon()
+  if queued or not (next(plates) or next(near) or next(bodies) or pickable(ITEM) or body("target")) then return end
+  queued = true
+  later(0.2, function() queued = false; refreshAll() end)
+end
+
+--- A target, soft target or mouseover: it may have no nameplate, but it can still alarm.
+function N.glance(unit)
+  local kind, _, name = N.classify(unit)
+  if kind == "pin" or kind == "rare" then alarm(kind, guidOf(unit), name, inShot(unit)) end
+  if unit ~= "target" then return end
+  watch(unit)
+  if body(unit) or near.target then N.lookItem() end
+  if N.hasPins() then drawList() end
+end
+
+local function tick()
+  local dirty, died
+  for unit, t in pairs(near) do
+    if not there(unit) then drop(unit)
+    elseif t.kind == "take" then
+      if not hasLoot(unit) then drop(unit) -- looted
+      else
+        local r = inShot(unit)
+        if r ~= t.inRange then t.inRange = r; pcall(style, t); dirty = true end
+      end
+    elseif is(UnitIsDead, unit) then drop(unit); died = true
+    elseif unit ~= ITEM then
+      local r, tap = inShot(unit), is(UnitIsTapDenied, unit)
+      if r ~= t.inRange or tap ~= t.tapped then
+        -- a hunted mob walking into shooting range gets a second, shorter cue
+        if r and not t.inRange and t.kind == "pin" and not tap then
+          play(RARE_SOUND)
+          showBanner(tostring(t.name):upper(), "In shooting range", GREEN)
+        end
+        t.inRange, t.tapped = r, tap
+        pcall(style, t)
+        dirty = true
+      end
+    end
+  end
+  -- the interact target moves from object to object, and its nameplate can come or go after it
+  local t = near[ITEM]
+  if died or t and (guidOf(ITEM) ~= t.guid or (t.art and t.art.plate) ~= anchorFor(ITEM))
+    or near.target and (near.target.art and near.target.art.plate) ~= anchorFor("target") then N.look(ITEM) end
+  if died then later(0.5, function() N.look(ITEM) end) end -- its loot can take a moment
+  if dirty then drawList() end
+  if not next(near) then ticker:Hide() end
+end
+
+-- ---------- quest items on the ground ----------
+-- WoW shows an addon an object only while it's the soft interact target (what its Interact button would
+-- act on). If WoW gives that a nameplate the marker goes on it, else it shows mid-screen with its name.
+-- The addon only watches: 1.18.0 also raised WoW's own SoftTarget* settings, and on Forever's Gamepad
+-- interface Blizzard's code runs on each such write and can then be blocked (errors at every turn, until
+-- /reload). Don't write them, and don't touch Blizzard's nameplate frames.
+
+-- Puts back what 1.18.0 raised, as you log out or /reload: no Blizzard code is left running after it.
+local function putBack()
+  local c = ns.live and ns.live()
+  if type(c) ~= "table" or type(c.itemCvars) ~= "table" then return end
+  for name, w in pairs(c.itemCvars) do
+    -- not one you've changed since (with a gamepad on, what's read can be Blizzard's own passing value)
+    if type(w) == "table" and w[1] and (M.getCvar(name) == w[2] or w[1] == w[2]) then M.setCvar(name, w[1]) end
+  end
+  c.itemCvars = nil
+end
+
+--- False when WoW's Interact targeting is off, so nothing on the ground can be noticed.
+function N.interactOn()
+  if M.getCvar("GamePadEnable") == 1 then return true end -- Blizzard turns it on itself (and off while you fight)
+  local v = M.getCvar("SoftTargetInteract") -- 0 off, 1 gamepad only, 2 mouse and keyboard only, 3 always
+  return not (v == 0 or v == 1)
+end
+
+function itemNote()
+  local out = {}
+  for _, k in ipairs({ "SoftTargetInteract", "SoftTargetNameplateInteract", "SoftTargetIconGameObject", "SoftTargetInteractArc", "SoftTargetInteractRange" }) do
+    out[#out + 1] = tostring(M.getCvar(k) or "none")
+  end
+  return table.concat(out, "/") .. (M.getCvar("GamePadEnable") == 1 and " (gamepad on)" or "")
+end
+
+-- ---------- the Nearby list ----------
+local ROWS = 9
+local function buildList()
+  list = CreateFrame("Frame", "JBHuntList", UIParent)
+  list:SetSize(210, 24)
+  list:SetFrameStrata("LOW")
+  list:SetClampedToScreen(true)
+  list:SetMovable(true)
+  local p = opt().huntPos
+  if type(p) == "table" then list:SetPoint("CENTER", UIParent, "CENTER", p[1], p[2])
+  else list:SetPoint("LEFT", UIParent, "LEFT", 70, 160) end
+  local bg = list:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetColorTexture(0.06, 0.04, 0.10, 0.6)
+  local head = CreateFrame("Button", nil, list)
+  head:SetPoint("TOPLEFT"); head:SetPoint("TOPRIGHT"); head:SetHeight(20)
+  head.text = head:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+  head.text:SetPoint("LEFT", 6, 0)
+  head.text:SetText("|cff8788eeJB|r Nearby")
+  head:RegisterForDrag("LeftButton")
+  head:SetScript("OnDragStart", function() list:StartMoving() end)
+  head:SetScript("OnDragStop", function()
+    list:StopMovingOrSizing()
+    local x, y = list:GetCenter()
+    local ux, uy = UIParent:GetCenter()
+    opt().huntPos = { math.floor(x - ux), math.floor(y - uy) }
+  end)
+  head:SetScript("OnClick", function() N.toggleWindow() end)
+  head:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Nearby")
+    GameTooltip:AddLine("Mobs around you that count, also the ones behind you, the quest item in front of you, and bodies with loot. Click a name to hunt it (alarm, skull, line), or to stop. Click here for the hunt list; drag to move.", 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  head:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  list.head, list.rows = head, {}
+  for i = 1, ROWS do
+    local r = CreateFrame("Button", nil, list)
+    r:SetSize(206, 18)
+    r:SetPoint("TOPLEFT", 2, -20 - (i - 1) * 18)
+    r.icon = r:CreateTexture(nil, "ARTWORK")
+    r.icon:SetSize(15, 15)
+    r.icon:SetPoint("LEFT", 3, 0)
+    r.text = r:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    r.text:SetPoint("LEFT", 22, 0)
+    r.text:SetWidth(182)
+    r.text:SetJustifyH("LEFT")
+    if r.text.SetWordWrap then r.text:SetWordWrap(false) end
+    r:SetScript("OnClick", function(self) if self.name then N.toggle(self.name) end end)
+    r:Hide()
+    list.rows[i] = r
+  end
+end
+
+--- What the list shows: one entry per name near you, most important first, then who's still missing.
+function N.rows()
+  local by, out, here = {}, {}, inView()
+  for _, t in pairs(near) do
+    local key = t.kind .. ":" .. (t.name or "?")
+    local e = by[key]
+    if not e then
+      e = { name = t.name, kind = t.kind, n = 0, object = t.object, left = left(t.m), maybe = t.m and t.m.maybe, tapped = true }
+      by[key] = e
+      out[#out + 1] = e
+    end
+    e.n = e.n + 1
+    if t.inRange and not t.tapped then e.inRange = true end
+    if not t.tapped then e.tapped = false end
+  end
+  local seen = {}
+  for _, t in pairs(near) do if t.guid then seen[t.guid] = true end end
+  for guid, b in pairs(bodies) do
+    if b.loot and not seen[guid] and N.lootOn() then
+      local key = "take:" .. (b.name or "?")
+      if not by[key] then
+        by[key] = { name = b.name, kind = "take", n = 0 }
+        out[#out + 1] = by[key]
+      end
+      by[key].n = by[key].n + 1
+    end
+  end
+  table.sort(out, function(a, b)
+    if RANK[a.kind] ~= RANK[b.kind] then return RANK[a.kind] < RANK[b.kind] end
+    return tostring(a.name) < tostring(b.name)
+  end)
+  for _, n in ipairs(N.pins()) do
+    if not here[n:lower()] then out[#out + 1] = { name = n, kind = "pin", missing = true } end
+  end
+  return out
+end
+
+local drawn
+function drawList()
+  local rows = N.listOn() and N.rows() or {}
+  if #rows == 0 then
+    if list then list:Hide() end
+    drawn = nil
+    return
+  end
+  local lines = {}
+  for i = 1, math.min(#rows, ROWS) do
+    local e = rows[i]
+    local c = e.missing and "888888" or (e.tapped and "777777") or (e.inRange and "33ff4d") or "ffffff"
+    lines[i] = ("|cff%s%s%s|r%s%s"):format(c, e.name or (e.kind == "take" and "Loot" or e.object and "Quest item" or "Quest mob"), (e.n or 0) > 1 and (" x" .. e.n) or "",
+      e.left and (" |cffffd100%d left|r"):format(e.left) or "",
+      (e.missing and " |cff888888· not seen|r") or (e.tapped and " |cff777777· tapped|r") or (e.kind == "take" and e.inRange and " |cff33ff4d· loot, in reach|r") or (e.inRange and " |cff33ff4d· in range|r")
+        or (e.kind == "take" and " |cffbfd9ff· loot|r") or (e.maybe and " |cffaaaaaa· maybe|r") or "")
+  end
+  local sig = table.concat(lines, "\n")
+  if sig == drawn then return end
+  drawn = sig
+  if not list then buildList() end
+  for i, r in ipairs(list.rows) do
+    local e = lines[i] and rows[i]
+    if e then
+      r.name = e.name
+      r.icon:SetTexture(LOOK[e.kind][1])
+      if r.icon.SetDesaturated then r.icon:SetDesaturated(e.missing and true or false) end
+      r.text:SetText(lines[i])
+      r:Show()
+    else
+      r.name = nil
+      r:Hide()
+    end
+  end
+  list:SetHeight(24 + #lines * 18)
+  list:Show()
+end
+
+-- ---------- the hunt list window ----------
+--- Names worth hunting that aren't on the list: open "kill" quests (a single named mob first), mobs
+--- known to drop an open quest's item, then the mobs that last came near.
+function N.suggest()
+  local out, had = {}, {}
+  local function add(name, why, rank)
+    if type(name) == "string" and name ~= "" and not had[name:lower()] and not N.isPinned(name) then
+      had[name:lower()] = true
+      out[#out + 1] = { name = name, why = why, rank = rank, i = #out }
+    end
+  end
+  if hunter() then
+    local open, drops = M.open()
+    for _, o in ipairs(open) do
+      if o.kind == "kill" then add(o.name, o.quest or "quest", o.need == 1 and 1 or 2) end
+    end
+    for _, o in ipairs(open) do
+      if o.kind == "loot" and type(drops[o.lower]) == "table" then
+        local mobs = {}
+        for mob in pairs(drops[o.lower]) do mobs[#mobs + 1] = mob end
+        table.sort(mobs)
+        for _, mob in ipairs(mobs) do if mob:lower() ~= o.lower then add(mob, "drops " .. o.name, 3) end end
+      end
+    end
+  end
+  for _, n in ipairs(M.recent()) do add(n, "seen near you", 4) end
+  table.sort(out, function(a, b) if a.rank ~= b.rank then return a.rank < b.rank end return a.i < b.i end)
+  return out
+end
+
+local function buildWindow()
+  win = CreateFrame("Frame", "JBHunt", UIParent)
+  win:SetSize(400, 526)
+  win:SetPoint("CENTER")
+  win:SetFrameStrata("FULLSCREEN_DIALOG")
+  win:SetClampedToScreen(true)
+  win:EnableMouse(true)
+  win:SetMovable(true)
+  win:RegisterForDrag("LeftButton")
+  win:SetScript("OnDragStart", function(self) self:StartMoving() end)
+  win:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+  if ns.makeClosable then ns.makeClosable(win) end
+  local bg = win:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetColorTexture(0.06, 0.04, 0.10, 0.96)
+  local edge = win:CreateTexture(nil, "BORDER")
+  edge:SetPoint("TOPLEFT"); edge:SetPoint("TOPRIGHT"); edge:SetHeight(3)
+  edge:SetColorTexture(1, 0.25, 1, 1)
+  local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
+  close:SetPoint("TOPRIGHT", 2, 2)
+  local function label(template, x, y, text, width)
+    local l = win:CreateFontString(nil, "ARTWORK", template)
+    l:SetPoint("TOPLEFT", x, y)
+    l:SetJustifyH("LEFT")
+    if width then l:SetWidth(width) end
+    if text then l:SetText(text) end
+    return l
+  end
+  local function button(text, w, fn)
+    local b = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+    b:SetSize(w, 22)
+    b:SetText(text)
+    b:SetScript("OnClick", fn)
+    return b
+  end
+  label("GameFontNormalLarge", 12, -12, "|cff8788eeJB|r Hunt list")
+  win.help = label("GameFontHighlightSmall", 12, -36, nil, 376)
+
+  local box = CreateFrame("EditBox", nil, win, "InputBoxTemplate")
+  box:SetSize(190, 20)
+  box:SetPoint("TOPLEFT", 18, -72)
+  box:SetAutoFocus(false)
+  local function addTyped()
+    local ok, why = N.add(box:GetText())
+    if ok then box:SetText("") else say("Can't hunt that: " .. why .. ".") end
+    if box.ClearFocus then box:ClearFocus() end
+  end
+  box:SetScript("OnEnterPressed", addTyped)
+  box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  win.box = box
+  win.add = button("Add", 50, addTyped)
+  win.add:SetPoint("LEFT", box, "RIGHT", 6, 0)
+  win.mine = button("Hunt my target", 116, function() N.toggleTarget() end)
+  win.mine:SetPoint("LEFT", win.add, "RIGHT", 4, 0)
+
+  local function rows(x, n, w)
+    local out = {}
+    for i = 1, n do
+      local r = CreateFrame("Button", nil, win)
+      r:SetSize(w, 26)
+      r:SetPoint("TOPLEFT", x, -122 - (i - 1) * 27)
+      r.back = r:CreateTexture(nil, "BACKGROUND")
+      r.back:SetAllPoints()
+      r.back:SetColorTexture(1, 1, 1, 0.06)
+      r.text = r:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+      r.text:SetPoint("LEFT", 6, 0)
+      r.text:SetWidth(w - 10)
+      r.text:SetJustifyH("LEFT")
+      if r.text.SetWordWrap then r.text:SetWordWrap(false) end
+      r:SetScript("OnClick", function(self) if self.name then N.toggle(self.name) end end)
+      out[i] = r
+    end
+    return out
+  end
+  label("GameFontNormal", 12, -102, "Hunting (click to remove)")
+  label("GameFontNormal", 206, -102, "Click to hunt")
+  win.pins, win.ideas = rows(12, MAX_PINS, 184), rows(206, MAX_PINS, 184)
+
+  local function check(x, y, text, key, tip)
+    local cb = CreateFrame("CheckButton", nil, win, "UICheckButtonTemplate")
+    cb:SetSize(24, 24)
+    cb:SetPoint("TOPLEFT", x, y)
+    local l = win:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    l:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+    l:SetText(text)
+    cb:SetScript("OnClick", function(self)
+      opt()[key] = (not self:GetChecked()) and true or nil
+      refreshAll()
+    end)
+    cb:SetScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetText(text)
+      GameTooltip:AddLine(tip, 1, 1, 1, true)
+      GameTooltip:Show()
+    end)
+    cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    cb.key = key
+    return cb
+  end
+  win.checks = {
+    check(10, -346, "Icons over quest mobs", "huntIconOff", "Hunter: a sword (kill), bag (drops) or paw (tame) over every mob your open quests want, with how many are left. Green border: in shooting range. Grey: another player has it."),
+    check(204, -346, "Light beams and lines", "huntBeamOff", "A beam standing on each of them, and a line from the middle of the screen to a hunted or rare mob."),
+    check(10, -372, "Nearby list on screen", "huntListOff", "What's around you, also behind you, and which hunted mobs haven't been seen."),
+    check(204, -372, "Alarm for rare mobs", "huntRareOff", "Hunter, outdoors: a sound, a banner and a blue beam when a rare mob comes near."),
+    check(10, -398, "Quest items on the ground", "huntItemOff", "Hunter: the same icon over a herb, crate or other object your quests need. WoW only shows an addon the one its Interact feature would pick, so it's one at a time, close by and in front of you. Over it if WoW gives it a nameplate, else in the middle of the screen with its name."),
+    check(204, -398, "Loot bags on bodies, chests", "huntLootOff", "Every character: a pale loot bag for the body or chest in front of you, or your dead target, while it has loot for you. Green: in reach. Over it if WoW gives it a nameplate, else in the middle of the screen with its name (always so with a gamepad). Other bodies with loot are in the Nearby list."),
+  }
+  win.size = button("", 180, function()
+    opt().huntSize = (opt().huntSize or 2) % #SIZES + 1
+    refreshAll(); drawWin()
+  end)
+  win.size:SetPoint("TOPLEFT", 12, -432)
+  win.sound = button("", 180, function()
+    opt().huntSound = (opt().huntSound or 1) % #ALARMS + 1
+    play(N.alarmSound()); drawWin()
+  end)
+  win.sound:SetPoint("TOPLEFT", 206, -432)
+  win.foot = label("GameFontDisableSmall", 12, -464, nil, 376)
+  win:Hide()
+end
+
+function drawWin()
+  if not win or not win:IsShown() then return end
+  local pins, ideas = N.pins(), N.suggest()
+  win.help:SetText("Named mobs to watch for on this character. When one comes near: an alarm, a banner, a big skull over it and a line to it.")
+  for i, r in ipairs(win.pins) do
+    r.name = pins[i]
+    r.text:SetText(pins[i] and ("|cffff66ff" .. pins[i] .. "|r") or "")
+    r:SetShown(pins[i] ~= nil)
+  end
+  for i, r in ipairs(win.ideas) do
+    local e = ideas[i]
+    r.name = e and e.name or nil
+    r.text:SetText(e and ("%s |cff999999%s|r"):format(e.name, e.why) or "")
+    r:SetShown(e ~= nil)
+  end
+  for _, cb in ipairs(win.checks) do cb:SetChecked(opt()[cb.key] ~= true) end
+  win.size:SetText("Icon size: " .. SIZES[opt().huntSize or 2][1])
+  win.sound:SetText("Alarm: " .. N.alarmSound()[1])
+  win.foot:SetText((M.platesOff() and "|cffff6060Enemy nameplates are off, so nothing can be spotted: press V.|r " or "")
+    .. (((hunter() or N.lootOn()) and not N.interactOn()) and "|cffff6060WoW's Interact Key is off, so quest items and loot can't be noticed: turn it on in WoW's Options.|r" or ""))
+end
+
+function N.toggleWindow()
+  if not win then buildWindow() end
+  if win:IsShown() then win:Hide() else win:Show(); drawWin() end
+end
+
+--- /w60 hunt [name | target | clear]
+function N.slash(rest)
+  rest = tostring(rest or ""):gsub("^%s+", ""):gsub("%s+$", "")
+  local l = rest:lower()
+  if rest == "" then N.toggleWindow()
+  elseif l == "target" then N.toggleTarget()
+  elseif l == "clear" then
+    local c = ns.live and ns.live()
+    if type(c) == "table" then c.hunt = nil end
+    changed()
+    say("Hunt list cleared.")
+  else N.toggle(rest) end
+end
+
+BINDING_NAME_JBHUNTTARGET = "Hunt my target (or stop)"
+function JBHunt_Target() N.toggleTarget() end
+
+-- ---------- events ----------
+ticker = CreateFrame("Frame")
+ticker:Hide()
+local since = 0
+ticker:SetScript("OnUpdate", function(_, dt)
+  since = since + (tonumber(dt) or 0)
+  if since < TICK then return end
+  since = 0
+  local ok, err = pcall(tick)
+  if not ok then ticker:Hide(); if ns.noteError then ns.noteError("Hunt tick", err) end end
+end)
+
+local ev = CreateFrame("Frame")
+for _, e in ipairs({ "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT",
+  "PLAYER_SOFT_ENEMY_CHANGED", "PLAYER_SOFT_INTERACT_CHANGED", "LOOT_OPENED", "QUEST_LOG_UPDATE", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT" }) do
+  pcall(ev.RegisterEvent, ev, e)
+end
+local UNIT = { PLAYER_TARGET_CHANGED = "target", UPDATE_MOUSEOVER_UNIT = "mouseover", PLAYER_SOFT_ENEMY_CHANGED = "softenemy" }
+ev:SetScript("OnEvent", function(_, e, unit)
+  local ok, err = pcall(function()
+    if e == "NAME_PLATE_UNIT_REMOVED" then
+      if unit then
+        local object = near[unit] and near[unit].object
+        local was = plates[unit]
+        plates[unit] = nil
+        -- gone while you fight: it probably died (WoW may already have forgotten the unit, hence `was`)
+        if type(was) == "table" and InCombatLockdown and InCombatLockdown() and not is(UnitIsTapDenied, unit) then keep(was[1], was[2]) end
+        drop(unit)
+        if object then later(0.1, function() N.look(ITEM) end) end -- once WoW has let go of the nameplate
+      end
+      return
+    end
+    if e == "NAME_PLATE_UNIT_ADDED" and unit then
+      local mob = not isObject(unit) and not is(UnitIsPlayer, unit) and not M.notAMob(unit)
+      plates[unit] = mob and { guidOf(unit), nameOf(unit) } or true
+    end
+    if not N.on() then return end
+    if e == "NAME_PLATE_UNIT_ADDED" then
+      if unit then
+        N.look(unit)
+        if near[ITEM] then N.look(ITEM) end -- it may be this one: don't show it twice
+      end
+    elseif e == "PLAYER_SOFT_INTERACT_CHANGED" then
+      softN = softN + 1
+      if hunter() and isObject(ITEM) then M.remember(ITEM) end -- so what you loot from it can be learned
+      N.look(ITEM)
+      if body(ITEM) and not near[ITEM] then later(0.4, function() N.look(ITEM) end) end -- its loot can take a moment
+    elseif e == "LOOT_OPENED" then N.learnPlace()
+    elseif UNIT[e] then N.glance(UNIT[e])
+    elseif e == "PLAYER_LOGOUT" then note(); putBack()
+    elseif e == "PLAYER_ENTERING_WORLD" then later(1.5, function()
+        local c = ns.live and ns.live()
+        if type(c) == "table" and type(c.itemCvars) == "table" then
+          say("The last version changed WoW's Interact settings, which can cause errors. Type /reload once more and they're put back.")
+        end
+        refreshAll()
+      end)
+    else
+      refreshSoon()
+    end
+  end)
+  if not ok and ns.noteError then ns.noteError("Hunt " .. tostring(e), err) end
+end)
+
+-- For tools/addon-sim.lua only.
+N.ui = function() return { near = near, list = list, win = win, banner = banner, ticker = ticker, watcher = watcher, stats = stats } end

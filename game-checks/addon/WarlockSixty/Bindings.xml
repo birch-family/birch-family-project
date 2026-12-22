@@ -1,5 +1,5 @@
 <Bindings>
   <Binding name="CLICK JBReviveButton:LeftButton" header="JBWARLOCKSIXTY"/>
   <Binding name="JBCHECKLIST">JBChecklist_Toggle()</Binding>
-  <Binding name="CLICK JBQuestMark:LeftButton" header="JBWARLOCKSIXTY"/>
+  <Binding name="JBHUNTTARGET">JBHunt_Target()</Binding>
 </Bindings>
