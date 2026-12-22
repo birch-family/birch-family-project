@@ -1,5 +1,5 @@
 // The cast, sculpted from simple shapes and posed by hand. Every figure faces +z with its feet at y 0.
-import * as THREE from '../vendor/three.module.min.js';
+import * as THREE from '../../vendor/three.module.min.js';
 import { Sculpt, clay, ball, block, pill, tube, cone, ringG, turned, SKIN, CLOTH, METAL, RUST, GLOW } from './clay.js';
 
 const LEATHER = { rough: 0.7, grain: 0.7 };

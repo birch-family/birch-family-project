@@ -5,6 +5,7 @@ import { STAT_KEYS } from './pack.js';
 import { DEFAULT_STAT_MODS, statModFor } from './rules.js';
 import { withMod } from './dice.js';
 import { baseOf, canEquip, isRanged, modLines, partBonuses, slotFor } from './kit/kit.js';
+import { skillForBase } from './world/ranks.js';
 import { BASES, ELEMENTS, MATERIALS } from './kit/parts.js';
 
 const SINGLE_SLOTS = new Set(['head', 'torso', 'arms', 'legs', 'feet']);
@@ -219,8 +220,8 @@ function matchesAttackName(attackName, itemName) {
   return parts.some((w) => a.split(' ').includes(w));
 }
 
-/** Match a weapon item to the crawler's best weapon skill rank (0 if untrained). */
-function weaponSkillRank(skills, item) {
+/** The crawler's best skill for a weapon, or null if nothing they know covers it. */
+export function weaponSkillOf(skills, item) {
   const hay = `${item.name || ''} ${item.text || ''} ${item.attack?.skill || ''}`.toLowerCase();
   const explicit = String(item.attack?.skill || '').toLowerCase();
   const families = [
@@ -233,15 +234,17 @@ function weaponSkillRank(skills, item) {
     ['handgun', 'pistol', 'shotgun', 'rifle', 'firearm', 'gun'],
     ['shuriken', 'thrown', 'throwing'],
   ];
-  let best = 0;
+  const covers = skillForBase(baseOf(item).id).toLowerCase();
+  let best = null;
+  const better = (sk) => { if (!best || (Number(sk.rank) || 0) > (Number(best.rank) || 0)) best = sk; };
   for (const sk of skills || []) {
     const sn = String(sk.name || '').toLowerCase();
     if (!sn) continue;
-    if (explicit && sn === explicit) return Number(sk.rank) || 0;
-    if (hay.includes(sn)) best = Math.max(best, Number(sk.rank) || 0);
+    if (explicit && sn === explicit) return sk;
+    if (hay.includes(sn) || sn === covers) better(sk);
     for (const fam of families) {
       if (fam.some((w) => hay.includes(w)) && fam.some((w) => sn.includes(w))) {
-        best = Math.max(best, Number(sk.rank) || 0);
+        better(sk);
       }
     }
   }
@@ -269,7 +272,7 @@ export function attackFromWeapon(item, statsMap, skills) {
     else hitStat = 'str';
   }
   const hitMod = statsMap?.[hitStat]?.mod ?? 0;
-  const rank = Number.isFinite(spec.rank) ? Number(spec.rank) : weaponSkillRank(skills, item);
+  const rank = Number.isFinite(spec.rank) ? Number(spec.rank) : Number(weaponSkillOf(skills, item)?.rank) || 0;
 
   // Damage expression: explicit `spec.damage` or parse "1d4 + STR" / "1d8" from text
   let damage = spec.damage || '';

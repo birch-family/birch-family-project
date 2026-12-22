@@ -38,6 +38,7 @@ import {
   safeRoomHealStatus,
   computeItemEffect,
   fallbackOutcomeRuling,
+  sceneryIn,
   isEngaged,
   PROMPT_WITHDRAW_MS,
 } from './state.js';
@@ -57,6 +58,7 @@ import { renderWorldMap } from './map-ui.js';
 import { createWorldBuilder } from './builder-ui.js';
 import { createOptimisticTracker, PENDING_TIMEOUT_MS } from './optimistic.js';
 import { createWorldFightStage } from './fight-ui.js';
+import { createLookPanel } from './look-ui.js';
 import { createVoiceQueue, VOICE_MAX_AGE_MS } from './voice-queue.js';
 import { buildNameIndex, segmentFeedText } from './feed-format.js';
 import { createHud } from './hud.js';
@@ -1246,7 +1248,13 @@ function renderDungeonTab(me, sheet) {
     : null;
 
   const combatBusy = optimistic.isPending('world/attack') || optimistic.isPending('world/guard') || optimistic.isPending('world/end-round') || optimistic.isPending('world/flee');
+  const roomState = world.rooms?.[me.roomId];
   const fightStageEl = fightStage.renderFightStage({
+    fight: {
+      me, mobs: rtMobs, room, props: sceneryIn(roomState, now),
+      crawlers: Object.values(world.crawlers || {}).filter((c) => c.id !== me.id && c.roomId === me.roomId && isCrawlerOnline(c, now)),
+      resolve: (id) => getItemDef(world, catalog, id),
+    },
     me,
     sheet,
     rtMobs,
@@ -1414,6 +1422,8 @@ function renderDungeonTab(me, sheet) {
     h('div', { class: 'world-grid' }, mapCard, stageCard));
 }
 
+let lookPanel = null;
+
 function renderSheetTab(me, sheet) {
   const rtMobs = (world.rooms?.[me.roomId]?.mobs || []).filter((m) => !m.down);
   const paperView = {
@@ -1426,7 +1436,7 @@ function renderSheetTab(me, sheet) {
     encounter: rtMobs.length ? { phase: 'act', monsters: rtMobs } : null,
   };
   const busySkill = optimistic.list().find((p) => p.type === 'world/use-skill')?.action.skillName || '';
-  return renderPaperSheet({
+  const paper = renderPaperSheet({
     view: paperView,
     crawler: sheet,
     page: sheetPage,
@@ -1451,6 +1461,8 @@ function renderSheetTab(me, sheet) {
       onSkillRoll: (sk) => send({ type: 'world/use-skill', skillName: sk.name }),
     },
   });
+  lookPanel = lookPanel || createLookPanel({ onChange: (look) => send({ type: 'world/look', look }) });
+  return h('div', null, lookPanel.render({ me, room: getRoom(me.roomId), resolve: (id) => getItemDef(world, catalog, id) }), paper);
 }
 
 /** Level and progress to the next one, in the header so it stays in view while you fight. */

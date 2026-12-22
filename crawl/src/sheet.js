@@ -388,6 +388,13 @@ function storyBox(label, text, onEdit = null, editable = false) {
 }
 
 // ------------------------------------------------------------------ Page 3: Skills Ledger
+/** How close a skill is to its next rank. Crawl World only: the campaign advances skills between sessions. */
+function skillBar(name, p) {
+  if (!p) return null;
+  return h('span', { class: `sk-prog${p.rank >= 10 ? ' master' : p.rank >= 5 ? ' expert' : ''}` },
+    h('span', { class: 'sk-prog-track', role: 'progressbar', 'aria-label': `${name}: ${p.text}`, 'aria-valuemin': '0', 'aria-valuemax': String(p.need || 1), 'aria-valuenow': String(p.need ? p.pts : 1) }, h('i', { style: { width: `${p.pct}%` } })),
+    h('span', { class: 'sk-prog-text' }, p.text, p.next ? h('em', null, ` · ${p.next}`) : null));
+}
 function pageSkills({ c, checkedSkills, toggleSkillCheck, cdMap = {}, now = Date.now(), skillStatus = null, callbacks }) {
   const skills = c.skills || [];
   // Crawl World passes skillStatus: there a tap on a skill uses it, so each row says whether it can be.
@@ -405,12 +412,13 @@ function pageSkills({ c, checkedSkills, toggleSkillCheck, cdMap = {}, now = Date
     const cdRem = remainingCooldownMs(cdMap, cdKey, now);
     const readyAt = cdRem > 0 ? Number(cdMap[cdKey]) : 0;
     const isPassive = k.check === null || String(k.type || '').toLowerCase() === 'passive';
+    const fromFights = !!skillStatus && k.type === 'Attack'; // goes up by hitting things, not by pressing it
     const cdRule = !isPassive ? cooldownRuleForSkill(k.name, k.rank || 1) : null;
     return h('div', { class: `dcc-skill-row${cdRem > 0 ? ' on-cooldown' : ''}` },
       btn([
         h('span', { class: 'sk-name ink-val' },
           k.fromItem ? `${k.name} 🎒` : k.name,
-          useTag(k, isPassive, cdRem, readyAt),
+          useTag(k, isPassive || fromFights, cdRem, readyAt),
           cdRem > 0 && !skillStatus
             ? h('span', {
                 class: 'dcc-cd-pill',
@@ -422,11 +430,12 @@ function pageSkills({ c, checkedSkills, toggleSkillCheck, cdMap = {}, now = Date
         h('span', { class: 'sk-rank ink-val' }, String(k.rank ?? 1)),
         h('span', { class: 'sk-stat ink-val' }, statText),
         h('span', { class: 'sk-type ink-val' }, k.type || 'Unopposed'),
+        skillBar(k.name, k.progress),
         h('span', { class: 'sk-notes ink-val small' }, k.fromItem && !String(k.notes || '').includes(k.fromItem) ? `${k.notes ? `${k.notes} · ` : ''}From ${k.fromItem}` : (k.notes || '')),
       ], () => callbacks.onSkillRoll?.(k), {
         class: `dcc-skill-btn${cdRem > 0 ? ' on-cooldown' : ''}`,
-        disabled: isPassive || cdRem > 0 || !!skillStatus?.using || !!skillStatus?.wait,
-        title: isPassive
+        disabled: isPassive || fromFights || cdRem > 0 || !!skillStatus?.using || !!skillStatus?.wait,
+        title: fromFights ? `${k.name} goes up when you attack with it` : isPassive
           ? `${k.name} (Passive)`
           : cdRem > 0
             ? `${k.name} already used — cooldown ${formatCooldown(cdRem)} remaining`
@@ -439,6 +448,11 @@ function pageSkills({ c, checkedSkills, toggleSkillCheck, cdMap = {}, now = Date
         title: 'Tick when used this session (for skill advancement)',
       }));
   });
+  for (const t of c.training || []) {
+    rows.push(h('div', { class: 'dcc-skill-row training' }, h('div', { class: 'dcc-skill-btn' },
+      h('span', { class: 'sk-name ink-val' }, t.name), h('span', { class: 'sk-rank ink-val' }, t.rank ? String(t.rank) : '—'), h('span', { class: 'sk-stat ink-val' }, ''), h('span', { class: 'sk-type ink-val' }, t.rank ? 'Attack' : 'Learning'),
+      skillBar(t.name, t.progress), h('span', { class: 'sk-notes ink-val small' }, t.rank ? 'Goes up when you attack with it' : 'Keep trying it and you’ll learn it')), h('span')));
+  }
   while (rows.length < 15) {
     rows.push(h('div', { class: 'dcc-skill-row blank', 'aria-hidden': 'true' },
       h('span', { class: 'dcc-skill-btn' },

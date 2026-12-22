@@ -6,9 +6,11 @@
 import { STAT_KEYS } from '../pack.js';
 import { slotSize, difficultyFor, degreeOf } from '../rules.js';
 import { parseDice, rollDice, scoreFaces, withMod, doubleDice } from '../dice.js';
+import { boostDice, extraDice, nextUpgrade, pointsNeeded, rankProgress, skillBonus, skillForBase, useOnce, LEARN_AT } from './ranks.js';
+import { cleanLook } from '../arena/plan.js';
 import { levelForXp, xpForLevel, xpProgress } from './levels.js';
 import { degreeWord } from './feed-format.js';
-import { effectiveCrawler, applyEquipSlotRules, repairLoadout, sanitizeCustomItem, settleCustomItem, itemStatLine, getItemDef } from '../gear.js';
+import { weaponSkillOf, effectiveCrawler, applyEquipSlotRules, repairLoadout, sanitizeCustomItem, settleCustomItem, itemStatLine, getItemDef } from '../gear.js';
 import { STUNT_DAMAGE,
   LONG_SHOT_COOLDOWN_MS, HEAT_SPOT_CHECK, MAX_DC, maxTier, assessAsk, guessStat, rewardKind, tierOfEffects, isOutsized,
   itemBudget, rarityWithin, fitItem, rewardRoom, recordReward, heatOf, addHeat, heatForAsk, minDifficulty, systemRolls,
@@ -38,7 +40,7 @@ import {
   remainingCooldownMs,
   formatCooldown,
 } from './cooldowns.js';
-import { attach, buildOf, canEquip, imbue, modLines, partsThatFit, strap } from '../kit/kit.js';
+import { attach, baseOf, buildOf, canEquip, imbue, modLines, partsThatFit, strap } from '../kit/kit.js';
 import { ELEMENTS, GEAR_BASES, MATERIALS, PARTS, PROPS, STATUSES } from '../kit/parts.js';
 import { afflict, beginFoeTurn, endFoeTurn, foeEvade, statusFromHit, statusTags } from './foes.js';
 
@@ -56,7 +58,7 @@ export const PROMPT_WITHDRAW_MS = 30 * 1000;
 export const PLAYER_ACTIONS = new Set([
   'register', 'heartbeat', 'set-pin', 'party-create', 'party-invite', 'party-accept', 'party-decline', 'party-leave', 'party-chat',
   'move', 'search', 'roll-resolve', 'attack', 'guard', 'end-round', 'spend-favor', 'flee', 'equip', 'use-item', 'use-skill',
-  'unlock-hud', 'open-loot', 'bopca-heal', 'prompt', 'prompt-withdraw',
+  'unlock-hud', 'open-loot', 'bopca-heal', 'look', 'prompt', 'prompt-withdraw',
 ].map((t) => `world/${t}`));
 
 /** Built-in Floor One starter items so Demo & Sealed worlds always have complete gear definitions. */
@@ -735,6 +737,38 @@ export function formatDigitalItemText(it, crawler) {
   });
 }
 
+/** The skill behind one of a crawler's own attack lines, when they have one by that name. */
+const linkedSkill = (c, a) => (c.skills || []).find((s) => [a.name, a.skill].some((n) => n && s.name.toLowerCase() === String(n).toLowerCase())) || null;
+
+/**
+ * A skill has just been used: see if it taught anything (ranks.js has the odds). Something they've never been
+ * taught is picked up after a few goes. Adds a chip to the line the use made in the feed.
+ */
+function train(world, c, name, { stat = '', attack = null, crit = false, now, rng }) {
+  const clean = String(name || '').replace(/\s+/g, ' ').trim();
+  if (!/^[a-z][a-z0-9 '’&()/-]{1,31}$/i.test(clean)) return;
+  c.skills = Array.isArray(c.skills) ? c.skills : [];
+  const line = c.feed?.at(-1);
+  const key = clean.toLowerCase();
+  let known = attack && Number.isFinite(attack.rank) ? attack : c.skills.find((s) => s.name.toLowerCase() === key);
+  const linked = attack ? linkedSkill(c, attack) : null;
+  if (linked) known = linked;
+  if (known && String(known.type || '').toLowerCase() === 'passive') return;
+  if (!known) c.learning = c.learning && typeof c.learning === 'object' ? c.learning : {};
+  if (!known && !c.learning[key] && (Object.keys(c.learning).length >= 12 || c.skills.length >= 40)) return;
+  const was = known || c.learning[key] || { rank: 0, pts: 0 };
+  const got = useOnce(was, { die: rollDice(parseDice('1d100'), rng).total, crit });
+  if (!got.gained) return;
+  if (known) Object.assign(known, { rank: got.rank, pts: got.pts });
+  else if (got.up) { delete c.learning[key]; c.skills.push({ name: clean, rank: 1, pts: 0, stat, type: attack === false ? 'Attack' : 'Unopposed', notes: 'Picked up on the job.' }); } else c.learning[key] = { name: clean, stat, pts: got.pts };
+  if (linked && attack) attack.rank = Math.max(attack.rank || 0, linked.rank);
+  if (line && line.at === now) line.gains = [...(line.gains || []), { k: 'skill', text: got.up ? `${clean} Rank ${got.rank}` : `+1 ${clean} (${got.pts}/${pointsNeeded(got.rank)})` }];
+  if (!got.up) return;
+  const next = nextUpgrade(got.rank, !!attack || attack === false);
+  pushFeed(c, { id: nextId(world, 'f'), at: now, kind: 'level', text: known ? `📈 ${clean} is now Rank ${got.rank}!${got.rank === 5 || got.rank >= 10 ? ' An upgrade comes with it.' : next ? ` Next: ${next}.` : ''}` : `📈 You’ve learned ${clean}! Rank 1.` });
+  if (got.rank === 5 || got.rank >= 10) pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'system', text: `📈 ${c.name} reached Rank ${got.rank} in ${clean}!` });
+}
+
 /** Convert a world crawler into the full rich crawler object expected by `renderPaperSheet()`. */
 export function sheetCrawlerFromWorld(world, playerId, catalog) {
   const c = world?.crawlers?.[playerId];
@@ -755,6 +789,7 @@ export function sheetCrawlerFromWorld(world, playerId, catalog) {
   const attacks = (eff.attacks || []).map((a, index) => ({
     ...a,
     index,
+    damage: boostDice(a.damage, extraDice(a.rank)),
     toHit: withMod('1d20', (Number(a.rank) || 0) + (Number(a.statMod) || 0)),
   }));
   const inventory = (c.inventory || []).map((sl) => {
@@ -774,8 +809,15 @@ export function sheetCrawlerFromWorld(world, playerId, catalog) {
   const skills = (eff.skills || []).map((k) => {
     const mod = stats.find((s) => s.key === k.stat)?.mod ?? 0;
     const passive = String(k.type || '').toLowerCase() === 'passive';
-    return { ...k, mod, check: passive ? null : (Number(k.rank) || 0) + mod };
+    const own = (c.skills || []).some((s) => s.name.toLowerCase() === k.name.toLowerCase());
+    const attack = k.type === 'Attack';
+    return { ...k, mod, check: passive ? null : skillBonus(k.rank) + mod, ...(own && !passive ? { progress: { ...rankProgress(k), next: nextUpgrade(k.rank, attack) } } : {}) };
   });
+  // Attacks with a rank of their own (claws, stomps, spells), and anything picked up but not yet known.
+  const training = [
+    ...(c.attacks || []).filter((a) => Number.isFinite(a.rank) && !linkedSkill(c, a)).map((a) => ({ name: a.name, rank: a.rank, progress: { ...rankProgress(a), next: nextUpgrade(a.rank, true) } })),
+    ...Object.values(c.learning || {}).map((l) => ({ name: l.name, rank: 0, progress: { rank: 0, pts: l.pts, need: LEARN_AT, pct: Math.floor((l.pts / LEARN_AT) * 100), text: `${l.pts} / ${LEARN_AT} to learn it`, next: '' } })),
+  ];
   const pendingLoot = (c.loot || []).map((b) => ({ id: b.id, name: b.label || 'Bronze Loot Box', tier: b.tier || 'bronze' }));
   return {
     ...def,
@@ -793,6 +835,7 @@ export function sheetCrawlerFromWorld(world, playerId, catalog) {
     stats,
     attacks,
     skills,
+    training,
     inventory,
     loot: c.loot || [],
     pendingLoot,
@@ -1623,8 +1666,9 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     const sheet = sheetCrawlerFromWorld(world, pid, catalog);
     const statObj = sheet.stats.find((s) => s.key === poi.check.stat);
     const skillObj = poi.check.skill ? sheet.skills.find((s) => s.name.toLowerCase() === poi.check.skill.toLowerCase()) : null;
-    const mod = (statObj?.mod || 0) + (skillObj?.rank || 0);
+    const mod = (statObj?.mod || 0) + skillBonus(skillObj?.rank);
     me.pendingRoll = {
+      ...(poi.check.skill ? { skill: poi.check.skill, stat: poi.check.stat } : {}),
       id: nextId(world, 'roll'),
       kind: 'poi',
       poiId: poi.id,
@@ -1652,6 +1696,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     const diff = pr.difficulty ?? 12;
     // A natural 1 never succeeds, and a long shot takes a natural 20 whatever the total says.
     const success = rolled.natural === 'max' || (!pr.needNat20 && rolled.natural !== 'min' && rolled.total >= diff);
+    const teach = () => { if (pr.skill) train(world, me, pr.skill, { stat: pr.stat, crit: rolled.natural === 'max', now, rng }); };
     const deg = pr.needNat20 && !success && rolled.natural !== 'min' ? 'fail' : degreeOf(rolled.total, diff, rolled.natural, catalog.rules || {});
     me.pendingRoll = null;
     if (me.nextRolls?.length) [me.pendingRoll] = me.nextRolls.splice(0, 1);
@@ -1675,6 +1720,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
 
     if (pr.kind === 'spot') {
       settleSpotCheck(me, pr, { success, total: rolled.total, diff });
+      teach();
       return { ok: true, world, note: `Rolled ${rolled.total} on ${pr.label}.` };
     }
 
@@ -1700,6 +1746,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
           text: `🎲 ${pr.label}: rolled ${rolled.total} vs DC ${diff} (${degreeWord(deg)}). ${pr.failText} (⏳ Retry available in ${formatCooldown(POI_RETRY_COOLDOWN_MS)}, or spend 1 AI Favor to retry now.)`,
         });
       }
+      teach();
       return { ok: true, world, note: `Rolled ${rolled.total}.` };
     }
 
@@ -1727,6 +1774,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
         status: 'pending',
         createdAt: now,
       });
+      teach();
       return { ok: true, world, note: `Submitted roll (${rolled.total}) to AI GM.` };
     }
 
@@ -1741,7 +1789,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     const modOf = (k) => sheet.stats.find((s) => s.key === k)?.mod || 0;
     if (foes.length) {
       const eyes = modOf('int') + (sheet.skills.find((s) => s.name.toLowerCase() === 'perception')?.rank || 0);
-      askRoll(world, c, { kind: 'spot', check: 'ambush', roomId: room.id, foe: foes[0].name, label: `Spot the ambush (${foes[0].name})`, expr: withMod('1d20', Math.max(eyes, modOf('dex'))), difficulty: 12, tier: 'risky' });
+      askRoll(world, c, { kind: 'spot', check: 'ambush', skill: 'Perception', stat: 'int', roomId: room.id, foe: foes[0].name, label: `Spot the ambush (${foes[0].name})`, expr: withMod('1d20', Math.max(eyes, modOf('dex'))), difficulty: 12, tier: 'risky' });
     } else audit(c, sheet);
   }
 
@@ -2086,6 +2134,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
       crit,
       fumble,
       openingShot,
+      openingBonus,
       dmgDice,
       dmgMod,
       dmgTotal,
@@ -2105,8 +2154,18 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
       text: summary,
       ...(killed ? { gains: [{ k: 'xp', text: `+${mob.xp || 15} XP` }, ...((mob.xp || 0) >= 25 ? [{ k: 'loot', text: 'Bronze Loot Box' }] : [])] } : {}),
     });
+    const swung = atk.fromItem ? getItemDef(world, catalog, atk.fromItem) : null;
+    const line = swung ? null : (me.attacks || []).find((a) => a.name === atk.name);
+    if (swung) train(world, me, weaponSkillOf(me.skills, swung)?.name || skillForBase(baseOf(swung).id), { stat: swung.attack?.hitStat || 'str', attack: false, crit, now, rng });
+    else train(world, me, atk.name, { stat: 'str', attack: line, crit, now, rng });
     syncLevel(world, me, now);
     return { ok: true, world, note: summary };
+  }
+
+  if (type === 'world/look') {
+    const look = cleanLook(act.look);
+    if (look) me.look = look; else delete me.look;
+    return { ok: true, world, note: 'Your look is saved.' };
   }
 
   if (type === 'world/equip') {
@@ -2271,7 +2330,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
           return { ok: false, world, error: `You are already at full Health (${me.hp}/${me.maxHp})!` };
         }
         const intMod = sheet.stats.find((s) => s.key === 'int')?.mod ?? 0;
-        const mod = (Number(sk.rank) || 1) + intMod;
+        const mod = skillBonus(Number(sk.rank) || 1) + intMod;
         const spec = parseDice(withMod('1d20', mod));
         const rolled = rollDice(spec, rng);
         const diff = 11;
@@ -2305,6 +2364,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
           ? `🩹 First Aid (rolled ${rolled.total} vs DC ${diff}, ${deg}): patched yourself up for +${healed} HP (${me.hp}/${me.maxHp})! ⏳ CD ${rule.label}.`
           : `🩹 First Aid (rolled ${rolled.total} vs DC ${diff}, ${deg}): bandages slipped — no HP restored. ⏳ CD ${rule.label}.`;
         pushFeed(me, { id: nextId(world, 'f'), at: now, kind: success ? 'heal' : 'roll', text: msg });
+        train(world, me, sk.name, { stat: 'int', crit: rolled.natural === 'max', now, rng });
         return { ok: true, world, note: msg };
       }
 
@@ -2332,6 +2392,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
       if (world.aiQueue.length > 60) world.aiQueue = world.aiQueue.slice(-60);
       me.lastPromptAt = now;
       pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'prompt', text: `🎯 Used ${sk.name} (Rank ${sk.rank || 1}) in ${room?.title || 'this room'} — sent to AI GM… (⏳ CD ${rule.label})` });
+      train(world, me, sk.name, { stat: sk.stat, now, rng });
       return { ok: true, world, note: `Used ${sk.name} (CD ${rule.label}).` };
     }
 
@@ -2517,7 +2578,7 @@ function applyWorldAiRuling(world, act, { catalog, now, fellMob, resetFight, foe
     const sheet = sheetCrawlerFromWorld(world, pid, catalog);
     const statKey = STAT_KEYS.includes(r.stat) ? r.stat : guessStat(qItem.text);
     const skillObj = r.skill ? sheet.skills.find((s) => s.name.toLowerCase() === String(r.skill).toLowerCase()) : null;
-    const mod = (sheet.stats.find((s) => s.key === statKey)?.mod || 0) + (skillObj?.rank || 0);
+    const mod = (sheet.stats.find((s) => s.key === statKey)?.mod || 0) + skillBonus(skillObj?.rank);
     const asked = Number.isFinite(Number(r.difficulty)) ? Math.round(Number(r.difficulty)) : difficultyFor(r.skill ? 'unopposed' : 'stat', world.floor || 1);
     const floorDc = human ? 5 : minDifficulty(tier, heatOf(me, now));
     const diff = longShot ? 20 : Math.max(floorDc, Math.min(MAX_DC, asked));
@@ -2526,6 +2587,7 @@ function applyWorldAiRuling(world, act, { catalog, now, fellMob, resetFight, foe
       kind: 'ai',
       roomId: me.roomId,
       label,
+      ...(r.skill && !qItem.skillUsed ? { skill: skillObj?.name || String(r.skill), stat: statKey } : {}), // using it already counted
       expr: withMod('1d20', mod),
       difficulty: diff,
       tier,

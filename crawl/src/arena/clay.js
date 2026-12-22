@@ -3,12 +3,12 @@
 // A Sculpt gathers simple shapes, each with its own colour, roughness, metal, glow and grain, into ONE
 // geometry, so a goblin's arm is one draw call and so is the whole brick room. The grain (chips, pores,
 // rust, dirt) is worked out in the shader from the shape's own coordinates: no image files.
-import * as THREE from '../vendor/three.module.min.js';
+import * as THREE from '../../vendor/three.module.min.js';
 
 export const GRAIN = { value: 1 };
 
 /** @param rim colour of the back light that makes a figure stand out from the dark */
-export function clay({ rim = 0x000000, side = THREE.FrontSide } = {}) {
+export function clay({ rim = 0x000000, side = THREE.FrontSide, paint = false } = {}) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, side });
   const u = { uRim: { value: new THREE.Color(rim) }, uFlash: { value: 0 }, uFlashCol: { value: new THREE.Color(1, 0.25, 0.15) }, uGone: { value: 0 }, uGrain: GRAIN };
   m.userData.u = u;
@@ -34,7 +34,7 @@ export function clay({ rim = 0x000000, side = THREE.FrontSide } = {}) {
         if (uGone > 0.0 && vn(vObj * 14.0) < uGone) discard;
         diffuseColor.rgb *= mix(1.0, 0.55 + 0.9 * gN, vPbr.w);`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vPbr.x + (gN - 0.5) * 0.5 * vPbr.w, 0.05, 1.0);')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.y * mix(1.0, smoothstep(0.25, 0.55, gN), vPbr.w);')
+      .replace('#include <metalnessmap_fragment>', `float metalnessFactor = vPbr.y * mix(1.0, smoothstep(0.25, 0.55, gN), vPbr.w)${paint ? ' * 0.4' : ''};`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         if (uGrain > 0.5 && vPbr.w > 0.02) {
           float e = 0.012; float g0 = grain(vObj);
@@ -44,12 +44,18 @@ export function clay({ rim = 0x000000, side = THREE.FrontSide } = {}) {
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor * vPbr.z;')
       .replace('#include <opaque_fragment>', `
         float rimK = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 2.6);
-        outgoingLight += uRim * rimK * (0.35 + 0.65 * saturate(normal.y * 0.6 + 0.5));
+        ${paint ? `float lum = dot(outgoingLight, vec3(0.3, 0.59, 0.11)) + 1e-4;
+        float brush = (vn(vObj * vec3(16.0, 34.0, 16.0)) - 0.5) * 0.55;
+        float band = (floor(log2(lum * 9.0 + 1.0) * 1.7 + 0.5 + brush) + 0.35) / 1.7;
+        float lit = (exp2(band) - 1.0) / 9.0;
+        outgoingLight *= mix(1.0, max(lit, 0.0) / lum, 0.62);
+        outgoingLight += vec3(0.10, 0.035, 0.17) * diffuseColor.rgb * (1.0 - smoothstep(0.0, 0.16, lum)) * 1.6;` : ''}
+        outgoingLight += uRim * rimK * (0.35 + 0.65 * saturate(normal.y * 0.6 + 0.5))${paint ? ' * (0.75 - 0.45 * vPbr.y)' : ''};
         outgoingLight = mix(outgoingLight, uFlashCol * 1.6, uFlash);
         if (uGone > 0.0) outgoingLight += vec3(1.0, 0.45, 0.12) * 3.0 * smoothstep(uGone + 0.09, uGone, vn(vObj * 14.0));
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'clay';
+  m.customProgramCacheKey = () => (paint ? 'clay-paint' : 'clay');
   return m;
 }
 
@@ -76,7 +82,11 @@ export const pill = (r, l, seg = 12) => keep(`p${r},${l},${seg}`, () => new THRE
 export const tube = (a, b, h, seg = 18, open = false) => keep(`c${a},${b},${h},${seg},${open}`, () => new THREE.CylinderGeometry(a, b, h, seg, 1, open));
 export const cone = (r, h, seg = 12) => keep(`k${r},${h},${seg}`, () => new THREE.ConeGeometry(r, h, seg));
 export const ringG = (R, r, arc = Math.PI * 2, seg = 28) => keep(`t${R},${r},${arc},${seg}`, () => new THREE.TorusGeometry(R, r, 9, seg, arc));
-export const turned = (pts, seg = 24) => keep(`l${pts.flat().join()},${seg}`, () => new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), seg));
+/** Spin an outline round the y axis. The outline may run either way: a surface is never left inside out. */
+export const turned = (pts, seg = 24) => keep(`l${pts.flat().join()},${seg}`, () => {
+  const area = pts.reduce((n, [x, y], i) => { const [x2, y2] = pts[(i + 1) % pts.length]; return n + x * y2 - x2 * y; }, 0);
+  return new THREE.LatheGeometry((area < 0 ? [...pts].reverse() : pts).map(([x, y]) => new THREE.Vector2(x, y)), seg);
+});
 
 export const STONE = { rough: 0.92, grain: 0.75 };
 export const METAL = { rough: 0.42, metal: 0.9, grain: 0.45 };
@@ -93,6 +103,13 @@ export class Sculpt {
   /** Add a shape at p (position), r (turn, radians), s (size), coloured and with a surface. */
   add(geo, color, surf = STONE, p = [0, 0, 0], r = [0, 0, 0], s = 1) {
     this.parts.push({ geo, color, surf, m: new THREE.Matrix4().compose(P.set(...p), Q.setFromEuler(E.set(...r)), Array.isArray(s) ? S.set(...s) : S.set(s, s, s)) });
+    return this;
+  }
+
+  /** Take in everything another sculpt holds, moved to p, turned by r and scaled by k. */
+  graft(other, p = [0, 0, 0], r = [0, 0, 0], k = 1) {
+    const m = new THREE.Matrix4().compose(P.set(...p), Q.setFromEuler(E.set(...r)), Array.isArray(k) ? S.set(...k) : S.set(k, k, k));
+    for (const q of other.parts) this.parts.push({ ...q, m: m.clone().multiply(q.m) });
     return this;
   }
 
@@ -115,8 +132,8 @@ export class Sculpt {
         C.toArray(col, (v + i) * 3);
         pbr.set([surf.rough ?? 0.8, surf.metal ?? 0, surf.glow ?? 0, surf.grain ?? 0], (v + i) * 4);
       }
-      if (geo.index) for (let i = 0; i < geo.index.count; i += 1) idx[k++] = geo.index.getX(i) + v;
-      else for (let i = 0; i < a.count; i += 1) idx[k++] = i + v;
+      const n = geo.index ? geo.index.count : a.count; const mirrored = m.determinant() < 0; // a mirrored shape has to be wound the other way
+      for (let i = 0; i < n; i += 1) { const q = mirrored ? i - (i % 3) + (2 - (i % 3)) : i; idx[k++] = (geo.index ? geo.index.getX(q) : q) + v; }
       v += a.count;
     }
     const g = new THREE.BufferGeometry();
@@ -133,4 +150,18 @@ export class Sculpt {
     m.castShadow = cast; m.receiveShadow = receive;
     return m;
   }
+}
+
+/** A dark line round a shape: the same geometry, inside out and a little fatter. It sits a touch further back,
+ *  so lines show round a whole body and not at every elbow. */
+const INK = new THREE.ShaderMaterial({
+  side: THREE.BackSide, uniforms: { uW: { value: 0.011 } },
+  vertexShader: 'uniform float uW; void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); vec3 n = normalize(normalMatrix * normal); p.xyz += n * uW * clamp(-p.z * 0.13, 0.5, 1.6); gl_Position = projectionMatrix * p; vec4 q = projectionMatrix * (p - vec4(0.0, 0.0, 0.055, 0.0)); gl_Position.z = q.z / q.w * gl_Position.w; }',
+  fragmentShader: 'void main() { gl_FragColor = vec4(0.018, 0.010, 0.030, 1.0); }',
+});
+export function inked(mesh) {
+  const o = new THREE.Mesh(mesh.geometry, INK);
+  o.userData.ink = true;
+  mesh.add(o);
+  return mesh;
 }

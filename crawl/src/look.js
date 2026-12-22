@@ -14,7 +14,7 @@ export const BODIES = ['humanoid', 'goblin', 'ape', 'beast', 'blob', 'flyer'];
 export const EXTRAS = ['hat', 'visor', 'horns', 'club', 'sword', 'staff', 'bow', 'tail', 'crown', 'shirt', 'medals'];
 
 const BODY_WORDS = [
-  ['ape', /\b(ape|apes|gorillas?|monkeys?|primates?|chimp\w*|orangutans?|yeti)\b/i],
+  ['ape', /\b(ape|apes|gorillas?|baboons?|mandrills?|monkeys?|primates?|chimp\w*|orangutans?|yeti)\b/i],
   ['goblin', /\b(goblins?|imps?|gremlins?|kobolds?|gnomes?|hobgoblins?)\b/i],
   ['blob', /\b(slimes?|oozes?|blobs?|jell(y|ies)|puddings?|goo)\b/i],
   ['flyer', /\b(bats?|birds?|wings?|winged|flying|moths?|drones?|wasps?|bees?|crows?|harp(y|ies))\b/i],
