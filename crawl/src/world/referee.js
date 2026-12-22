@@ -20,7 +20,9 @@ export const MAX_DC = 25;
 export const LONG_SHOT_COOLDOWN_MS = 30 * MIN;
 
 /** Most the AI GM can hand one crawler in any hour. "gear" counts items and loot boxes together. */
-export const HOURLY_CAPS = { gear: 2, favor: 3, heal: 2, mana: 2 };
+export const HOURLY_CAPS = { gear: 2, mod: 4, favor: 3, heal: 2, mana: 2 };
+/** Most damage a stunt can do to a monster, by the size of the roll that won it. A critical adds half again. */
+export const STUNT_DAMAGE = { routine: 3, risky: 5, bold: 8, longshot: 14 };
 export const REWARD_WINDOW_MS = HOUR;
 
 /** Heat goes up with big asks and GM loot, and cools by 1 every 10 minutes. */
@@ -47,8 +49,11 @@ const RISKY = /\b(?:climb|jump|leap|swing|vault|balance|sprint|chase|sneak|hide|
  * How big is what the player typed? Judges only their words; what the GM then tries to hand over is
  * judged again by tierOfEffects, so an innocent-sounding ask can't end in a rifle.
  */
-export function assessAsk(text) {
-  const t = String(text || '');
+export function assessAsk(text, { owned = [] } = {}) {
+  const said = String(text || '');
+  // Working on a gun you already carry isn't asking for a gun.
+  const mine = owned.flatMap((n) => String(n).toLowerCase().split(/[^a-z]+/)).filter((w) => w.length > 2);
+  const t = mine.length ? said.replace(/[a-z]+/gi, (w) => (mine.includes(w.toLowerCase()) || mine.includes(w.toLowerCase().replace(/s$/, '')) ? 'it' : w)) : said;
   const gains = GAIN.test(t);
   const reasons = [];
   let tier = 'routine';
@@ -85,6 +90,8 @@ export const isOutsized = (it) => OUTSIZED.test(itemWords(it));
 export function rewardKind(ef) {
   const t = String(ef?.type || '').toLowerCase();
   if (t === 'give-item' || t === 'create-item' || t === 'award-loot') return 'gear';
+  if (t === 'modify-item') return 'mod';
+  if (t === 'hit-foe') return 'foe';
   if (t === 'heal') return 'heal';
   if (t === 'mana') return num(ef.delta ?? 1) > 0 ? 'mana' : null;
   if (t === 'favor') return num(ef.delta ?? 1) > 0 ? 'favor' : null;

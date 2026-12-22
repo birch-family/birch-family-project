@@ -9,7 +9,7 @@ import { parseDice, rollDice, scoreFaces, withMod, doubleDice } from '../dice.js
 import { levelForXp, xpForLevel, xpProgress } from './levels.js';
 import { degreeWord } from './feed-format.js';
 import { effectiveCrawler, applyEquipSlotRules, repairLoadout, sanitizeCustomItem, settleCustomItem, itemStatLine, getItemDef } from '../gear.js';
-import {
+import { STUNT_DAMAGE,
   LONG_SHOT_COOLDOWN_MS, HEAT_SPOT_CHECK, MAX_DC, maxTier, assessAsk, guessStat, rewardKind, tierOfEffects, isOutsized,
   itemBudget, rarityWithin, fitItem, rewardRoom, recordReward, heatOf, addHeat, heatForAsk, minDifficulty, systemRolls,
 } from './referee.js';
@@ -38,6 +38,9 @@ import {
   remainingCooldownMs,
   formatCooldown,
 } from './cooldowns.js';
+import { attach, buildOf, canEquip, imbue, modLines, partsThatFit, strap } from '../kit/kit.js';
+import { ELEMENTS, GEAR_BASES, MATERIALS, PARTS, PROPS, STATUSES } from '../kit/parts.js';
+import { afflict, beginFoeTurn, endFoeTurn, foeEvade, statusFromHit, statusTags } from './foes.js';
 
 export const MOB_RESPAWN_MS = 30 * 60 * 1000; // cleared room mobs respawn after 30 real minutes
 export const WORLD_SCHEMA_VERSION = 1;
@@ -765,7 +768,7 @@ export function sheetCrawlerFromWorld(world, playerId, catalog) {
       usable: ef.usable,
       heal: ef.healHp > 0 ? { hp: ef.healHp, pct: ef.healPct, manaCost: ef.manaCost } : it.heal,
       // An AI-made item's description carries no numbers, so say what it really does.
-      text: it.custom ? [itemStatLine({ ...it, equippable: false, kind: 'misc' }), formatDigitalItemText(it, c)].filter(Boolean).join(' · ') : formatDigitalItemText(it, c),
+      text: it.custom ? [itemStatLine({ ...it, equippable: false, kind: 'misc' }), formatDigitalItemText(it, c)].filter(Boolean).join(' · ') : [...modLines(it), formatDigitalItemText(it, c)].filter(Boolean).join(' · '),
     };
   });
   const skills = (eff.skills || []).map((k) => {
@@ -1332,7 +1335,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
   }
 
   if (type === 'world/ai-apply') {
-    return applyWorldAiRuling(world, act, { catalog, now });
+    return applyWorldAiRuling(world, act, { catalog, now, fellMob, resetFight, foesAct: (c) => runRoomMobRetaliation(c, sheetCrawlerFromWorld(world, c.id, catalog), now) });
   }
 
   if (type === 'world/ai-dismiss') {
@@ -1777,6 +1780,32 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     say('combat', `${pr.foe} was waiting for you! ${ret.notes.join('; ')}.`);
   }
 
+  /** A monster goes down: the kill, its XP, its loot, the ticker. Returns whether it dropped a box. */
+  function fellMob(c, mob) {
+    mob.hp = 0;
+    mob.down = true;
+    mob.respawnAt = now + MOB_RESPAWN_MS;
+    delete mob.status;
+    delete mob.shookOff;
+    c.kills = (c.kills || 0) + 1;
+    c.killLog = [...(c.killLog || []), { name: mob.name, scene: getRoom(c.roomId)?.title || '', at: now }].slice(-40);
+    c.xp = (c.xp || 0) + (mob.xp || 15);
+    const dropLoot = (mob.xp || 0) >= 25;
+    if (dropLoot) c.loot = [...(Array.isArray(c.loot) ? c.loot : []), { id: nextId(world, 'box'), tier: 'bronze', label: `${mob.name} Loot Box` }];
+    pushTicker(world, { id: nextId(world, 't'), at: now, kind: 'kill', text: `💀 ${c.name} obliterated a ${mob.name} in ${getRoom(c.roomId)?.title}!` });
+    return dropLoot;
+  }
+
+  /** The fight is over for this crawler: a fresh round for the next one. */
+  function resetFight(c) {
+    c.combatActions = 2;
+    c.combatRound = 1;
+    c.combatGuard = false;
+    c.firstStrikeUsed = false;
+    c.quickItemUsedThisRound = false;
+    c.favorUsedThisRound = false;
+  }
+
   function runRoomMobRetaliation(meObj, sheetObj, nowTs) {
     const rtNow = world.rooms[meObj.roomId];
     const living = (rtNow?.mobs || []).filter((m) => !m.down);
@@ -1785,8 +1814,25 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     const guardBonus = meObj.combatGuard ? 4 : 0;
     const hits = [];
     for (const m of living) {
-      if (meObj.hp <= 0) break;
-      const mobHit = rollDice(parseDice('1d20+2'), rng);
+      const turn = beginFoeTurn(m);
+      if (turn.dot) {
+        m.hp = Math.max(0, m.hp - turn.dot);
+        const from = turn.on.filter((s) => STATUSES[s].dot).map((s) => STATUSES[s].label.toLowerCase()).join(' and ');
+        notes.push(`${m.name} takes ${turn.dot} damage (${from})`);
+        if (m.hp <= 0) {
+          fellMob(meObj, m);
+          notes.push(`💀 ${m.name} goes down (+${m.xp || 15} XP)`);
+          details.push({ mobId: m.id, mobName: m.name, attackName: '', hitVal: 0, targetEvade: 0, hit: false, dealt: 0, dr: 0, extracted: false, felled: true, dot: turn.dot });
+          continue;
+        }
+      }
+      endFoeTurn(m);
+      if (turn.skip) {
+        notes.push(`💫 ${m.name} is stunned and loses its turn`);
+        details.push({ mobId: m.id, mobName: m.name, attackName: '', hitVal: 0, targetEvade: 0, hit: false, dealt: 0, dr: 0, extracted: false, skipped: true, dot: turn.dot });
+        continue;
+      }
+      const mobHit = rollDice(parseDice(withMod('1d20', 2 + turn.hit)), rng);
       const targetEvade = 10 + (sheetObj.evade || 0) + guardBonus;
       if (mobHit.total >= targetEvade) {
         const rawDmg = rollDice(parseDice(m.damage || '1d4'), rng).total;
@@ -1807,11 +1853,11 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
           notes.push(`🚨 EMERGENCY EXTRACTION to ${getRoom(meObj.roomId)?.title} (1 HP)`);
           pushTicker(world, { id: nextId(world, 't'), at: nowTs, kind: 'system', text: `🚨 ${meObj.name} barely survived a ${m.name} and was extracted to a Safe Room!` });
         }
-        details.push({ mobName: m.name, attackName: m.attackName, hitVal: mobHit.total, targetEvade, hit: true, dealt: net, dr, extracted });
+        details.push({ mobId: m.id, mobName: m.name, attackName: m.attackName, hitVal: mobHit.total, targetEvade, hit: true, dealt: net, dr, extracted });
         if (extracted) break;
       } else {
         notes.push(`🛡️ Evaded ${m.name}’s ${m.attackName} (${mobHit.total} vs ${targetEvade}${guardBonus ? ' guarded' : ''})`);
-        details.push({ mobName: m.name, attackName: m.attackName, hitVal: mobHit.total, targetEvade, hit: false, dealt: 0, dr: 0, extracted: false });
+        details.push({ mobId: m.id, mobName: m.name, attackName: m.attackName, hitVal: mobHit.total, targetEvade, hit: false, dealt: 0, dr: 0, extracted: false });
       }
     }
     meObj.combatActions = 2;
@@ -1819,6 +1865,8 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     meObj.combatGuard = false;
     meObj.quickItemUsedThisRound = false;
     meObj.favorUsedThisRound = false;
+    syncLevel(world, meObj, nowTs);
+    if (!living.some((m) => !m.down)) resetFight(meObj);
     return { notes, details };
   }
 
@@ -1955,6 +2003,8 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
 
     // Opening Shot (+2 to hit on first attack in a room with a Ranged or Reach weapon!)
     const openingShot = !me.firstStrikeUsed && Number(atk.range) >= 10;
+    const openingBonus = openingShot ? 2 + (Number(atk.open) || 0) : 0;
+    const evade = foeEvade(mob);
     me.firstStrikeUsed = true;
 
     const hitSpec = parseDice(atk.toHit);
@@ -1962,14 +2012,15 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     const hitRollRaw = Number.isInteger(Number(act.hitFace)) && Number(act.hitFace) >= 1 && Number(act.hitFace) <= hitSides
       ? scoreFaces(hitSpec, [Number(act.hitFace)])
       : rollDice(hitSpec, rng);
-    const hitTotal = hitRollRaw.total + (openingShot ? 2 : 0);
-    const hitMod = (hitSpec.mod || 0) + (openingShot ? 2 : 0);
+    const hitTotal = hitRollRaw.total + openingBonus;
+    const hitMod = (hitSpec.mod || 0) + openingBonus;
     const hitFaceObj = hitRollRaw.faces?.[0] || { sides: hitSides, value: Math.max(1, hitRollRaw.total - (hitSpec.mod || 0)) };
     const hitFaceVal = hitFaceObj.value;
     const crit = hitRollRaw.natural === 'max';
     const fumble = hitRollRaw.natural === 'min';
-    const hit = crit || (!fumble && hitTotal >= mob.evade);
+    const hit = crit || (!fumble && hitTotal >= evade);
     let summary = '';
+    let status = null;
     let dmgDice = [];
     let dmgMod = 0;
     let dmgTotal = 0;
@@ -1989,28 +2040,15 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
       mob.hp = Math.max(0, mob.hp - dealt);
       if (mob.hp <= 0) {
         killed = true;
-        mob.down = true;
-        mob.respawnAt = now + MOB_RESPAWN_MS;
-        me.kills = (me.kills || 0) + 1;
-        me.killLog = [...(me.killLog || []), { name: mob.name, scene: getRoom(me.roomId)?.title || '', at: now }].slice(-40);
-        me.xp = (me.xp || 0) + (mob.xp || 15);
-        const dropLoot = (mob.xp || 0) >= 25;
-        if (dropLoot) {
-          me.loot = Array.isArray(me.loot) ? me.loot : [];
-          me.loot.push({ id: nextId(world, 'box'), tier: 'bronze', label: `${mob.name} Loot Box` });
-        }
-        summary = `💥 ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''}${openingShot ? ' [Opening Shot +2]' : ''} hits ${mob.name} (${hitTotal} vs ${mob.evade}) for ${dealt} dmg${drNote} — SPLAT! ${mob.name} defeated (+${mob.xp || 15} XP${dropLoot ? ', +1 Bronze Loot Box' : ''})!`;
-        pushTicker(world, {
-          id: nextId(world, 't'),
-          at: now,
-          kind: 'kill',
-          text: `💀 ${me.name} obliterated a ${mob.name} in ${getRoom(me.roomId)?.title}!`,
-        });
+        const dropLoot = fellMob(me, mob);
+        summary = `💥 ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''}${openingShot ? ` [Opening Shot +${openingBonus}]` : ''} hits ${mob.name} (${hitTotal} vs ${evade}) for ${dealt} dmg${drNote} — SPLAT! ${mob.name} defeated (+${mob.xp || 15} XP${dropLoot ? ', +1 Bronze Loot Box' : ''})!`;
       } else {
-        summary = `⚔️ ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''}${openingShot ? ' [Opening Shot +2]' : ''} hits ${mob.name} (${hitTotal} vs ${mob.evade}) for ${dealt} dmg${drNote} (${mob.hp}/${mob.maxHp} HP left).`;
+        summary = `⚔️ ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''}${openingShot ? ` [Opening Shot +${openingBonus}]` : ''} hits ${mob.name} (${hitTotal} vs ${evade}) for ${dealt} dmg${drNote} (${mob.hp}/${mob.maxHp} HP left).`;
+        const left = statusFromHit(atk.type, { margin: hitTotal - evade, crit });
+        if (left && afflict(mob, left)) { status = left; summary += ` ${STATUSES[left].icon} ${STATUSES[left].label}!`; }
       }
     } else {
-      summary = `💨 ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''}${openingShot ? ' [Opening Shot +2]' : ''} misses ${mob.name} (${hitTotal} vs Evade ${mob.evade}).`;
+      summary = `💨 ${atk.name}${manaCost ? ` (−${manaCost} Mana)` : ''}${openingShot ? ` [Opening Shot +${openingBonus}]` : ''} misses ${mob.name} (${hitTotal} vs Evade ${evade}).`;
     }
 
     const stillLiving = (rt.mobs || []).some((m) => !m.down);
@@ -2035,12 +2073,15 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
       at: now,
       kind: 'attack',
       weaponName: atk.name,
+      ...(atk.fromItem ? { itemId: atk.fromItem } : {}),
+      damageType: String(atk.type || '').toLowerCase(),
+      ...(status ? { status } : {}),
       mobId: mob.id,
       mobName: mob.name,
       hitDie: { sides: hitFaceObj.sides || 20, value: hitFaceVal },
       hitMod,
       hitTotal,
-      targetEvade: mob.evade,
+      targetEvade: evade,
       hit,
       crit,
       fumble,
@@ -2341,7 +2382,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
       return { ok: false, world, error: `⏳ Take a breath — you can prompt the AI GM again in ${formatCooldown(promptRem)}.` };
     }
     me.lastPromptAt = now;
-    const check = assessAsk(text);
+    const check = assessAsk(text, { owned: (me.inventory || []).map((s) => getItemDef(world, catalog, s.itemId)?.name || '') });
     addHeat(me, heatForAsk(check), now);
     const qId = nextId(world, 'ai');
     world.aiQueue.push({
@@ -2385,7 +2426,35 @@ const longShotWait = (me, now) => Math.max(0, (Number(me.longShotAt) || 0) + LON
  * nothing whatever the GM says, and what is won is cut to size by referee.js. The human GM's own
  * replies (`meta.source: 'gm'`) skip the referee. Nothing here can touch `world.collapseAt`.
  */
-function applyWorldAiRuling(world, act, { catalog, now }) {
+/** Swap one of an item for its modified version, in the same hand or on the same body part. Returns the new id. */
+function replaceItem(world, c, slot, made) {
+  const id = nextId(world, 'mod');
+  world.customItems[id] = { ...made, id };
+  const at = c.inventory.indexOf(slot);
+  c.inventory.splice(at + 1, 0, { itemId: id, qty: 1, equipped: !!slot.equipped });
+  if ((slot.qty ?? 1) > 1) { slot.qty -= 1; slot.equipped = false; } else dropSlot(world, c, slot);
+  return id;
+}
+/** Take one of something out of a bag, and forget homemade items nobody has any more. */
+function dropSlot(world, c, slot) {
+  if ((slot.qty ?? 1) > 1) { slot.qty -= 1; return; }
+  c.inventory.splice(c.inventory.indexOf(slot), 1);
+  const id = slot.itemId;
+  if (world.customItems[id]?.modded && !Object.values(world.crawlers).some((x) => (x.inventory || []).some((s) => s.itemId === id))) delete world.customItems[id];
+}
+/** The thing in this crawler's bag the GM means, by id or by name. */
+function ownedSlot(c, ref, lookup, not = null) {
+  const want = String(ref || '').trim().toLowerCase();
+  if (!want) return null;
+  const mine = (c.inventory || []).filter((s) => s !== not && (s.qty ?? 1) > 0);
+  return mine.find((s) => s.itemId.toLowerCase() === want) || mine.find((s) => String(lookup(s.itemId)?.name || '').toLowerCase() === want) || null;
+}
+
+const SCENE_MS = 20 * 60 * 1000;
+/** Scenery still standing in a room. */
+export const sceneryIn = (rt, now) => (rt?.props || []).filter((p) => now - p.at < SCENE_MS);
+
+function applyWorldAiRuling(world, act, { catalog, now, fellMob, resetFight, foesAct }) {
   const qItem = (world.aiQueue || []).find((q) => q.id === act.queueId);
   if (!qItem || qItem.status !== 'pending') return { ok: false, world, error: 'That prompt has already been answered.' };
   const pid = qItem.crawlerId;
@@ -2485,13 +2554,17 @@ function applyWorldAiRuling(world, act, { catalog, now }) {
   }
   const budget = itemBudget(qItem.tier || 'routine', qItem.degree);
   let gearGiven = false;
+  const hereNow = world.rooms?.[me.roomId];
+  const living = () => (hereNow?.mobs || []).filter((m) => !m.down);
+  const wasFight = isOutcome && qItem.roomId === me.roomId && living().length > 0;
+  let stunt = null;
   const refuse = (text) => { gains.push({ k: 'blocked', text, bad: true }); effectsSummary.push(`🚫 ${text}`); };
   /** Room left in the hourly allowance? Says so when there isn't. */
   const mayGive = (kind) => {
     if (human) return true;
     const room = rewardRoom(me, kind, now);
     if (room.left > 0) return true;
-    refuse(`The System is done giving you ${{ gear: 'loot', favor: 'Favor', heal: 'healing', mana: 'Mana' }[kind]} for now (${formatCooldown(room.readyInMs)})`);
+    refuse(`The System is done giving you ${{ gear: 'loot', favor: 'Favor', heal: 'healing', mana: 'Mana', mod: 'workshop time' }[kind]} for now (${formatCooldown(room.readyInMs)})`);
     return false;
   };
 
@@ -2532,6 +2605,55 @@ function applyWorldAiRuling(world, act, { catalog, now }) {
         effectsSummary.push(`🎒 +${made.name}`);
         gains.push({ k: 'item', itemId: id, text: made.name });
       }
+    } else if (kind === 'modify-item') {
+      const slot = ownedSlot(me, ef.itemId, lookup);
+      if (!slot) { refuse('You don’t have that to work on'); continue; }
+      if (!mayGive('mod')) continue;
+      let made = lookup(slot.itemId);
+      const did = [];
+      const why = [];
+      const step = (res, what) => { if (res.ok) { made = res.item; did.push(what); } else why.push(res.error); return res.ok; };
+      const otherSlot = ef.withItemId ? ownedSlot(me, ef.withItemId, lookup, (slot.qty ?? 1) > 1 ? null : slot) : null;
+      if (ef.withItemId && !otherSlot) why.push('You don’t have the other half of that');
+      const used = otherSlot && !ef.part ? step(strap(made, lookup(otherSlot.itemId)), 'strapped') : false;
+      if (ef.part) step(attach(made, String(ef.part)), 'part');
+      if (ef.element) step(imbue(made, String(ef.element)), 'element');
+      for (const text of why) refuse(text);
+      if (!did.length) continue;
+      // Materials named for a part are used up too.
+      if (used || (did.includes('part') && otherSlot)) dropSlot(world, me, otherSlot);
+      const id = replaceItem(world, me, slot, made);
+      recordReward(me, 'mod', now);
+      effectsSummary.push(`🔧 ${made.name}`);
+      gains.push({ k: 'item', itemId: id, text: made.name });
+    } else if (kind === 'hit-foe') {
+      if (qItem.roomId && qItem.roomId !== me.roomId) continue; // they walked away from it
+      const ref = String(ef.mobId || '').toLowerCase();
+      const mob = living().find((m) => m.id.toLowerCase() === ref) || living().find((m) => m.name.toLowerCase() === ref) || living()[0];
+      if (!mob) continue;
+      const big = qItem.degree === 'crit' || qItem.degree === 'amazing';
+      const cap = Math.round((STUNT_DAMAGE[qItem.tier] || STUNT_DAMAGE.routine) * (big ? 1.5 : 1));
+      const asked = Math.max(0, Math.round(Number(ef.amount) || 0));
+      const status = STATUSES[ef.status] ? ef.status : statusFromHit(ef.damageType, { crit: big });
+      const dealt = asked || !status ? Math.max(1, Math.min(cap, asked || Math.ceil(cap / 2)) - Math.max(0, Number(mob.dr) || 0)) : 0;
+      mob.hp = Math.max(0, mob.hp - dealt);
+      const killed = mob.hp <= 0;
+      let took = false;
+      if (killed) {
+        const box = fellMob(me, mob);
+        gains.push({ k: 'xp', text: `+${mob.xp || 15} XP` }, ...(box ? [{ k: 'loot', text: 'Bronze Loot Box' }] : []));
+        syncLevel(world, me, now);
+      } else if (status) took = afflict(mob, status);
+      me.firstStrikeUsed = true;
+      const text = `${mob.name}${dealt ? ` −${dealt} HP` : ''}${killed ? ', down for good' : took ? `, ${STATUSES[status].label.toLowerCase()}` : ''}`;
+      effectsSummary.push(`💥 ${text}`);
+      gains.push({ k: 'edge', text });
+      stunt ||= { mobId: mob.id, mobName: mob.name, dealt, killed, status: took ? status : null, damageType: String(ef.damageType || '').toLowerCase(), mobHpAfter: mob.hp, mobMaxHp: mob.maxHp };
+    } else if (kind === 'scene') {
+      const rt = world.rooms?.[qItem.roomId] || hereNow;
+      if (!rt || !PROPS.includes(ef.prop)) continue;
+      rt.props = [...sceneryIn(rt, now).filter((p) => p.prop !== ef.prop), { prop: ef.prop, at: now }].slice(-5);
+      effectsSummary.push(`🎬 ${ef.prop}`);
     } else if (kind === 'damage') {
       const amt = Math.min(Math.max(0, me.hp - 1), Math.max(1, Math.min(8, Math.round(Number(ef.amount) || 2))));
       if (!amt) continue;
@@ -2591,6 +2713,24 @@ function applyWorldAiRuling(world, act, { catalog, now }) {
     }
   }
 
+  // Trying something in a fight takes an action, the same as swinging does.
+  let after = '';
+  if (wasFight && me.roomId === qItem.roomId) {
+    let retaliation = [];
+    if (!living().length) resetFight(me);
+    else {
+      me.firstStrikeUsed = true;
+      me.combatActions = Math.max(0, (Number.isFinite(me.combatActions) ? me.combatActions : 2) - 1);
+      if (me.combatActions < 1) {
+        const ret = foesAct(me);
+        retaliation = ret.details;
+        after = ` End of round: ${ret.notes.join('; ')}. (2 actions refreshed!)`;
+      }
+    }
+    me.lastRollEvent = { id: nextId(world, 're'), at: now, kind: 'stunt', label: title, hit: won, ...(stunt || {}), retaliation };
+    if (after) pushFeed(me, { id: nextId(world, 'f'), at: now, kind: 'combat', text: after.trim() });
+  }
+
   const hint = gains.find((g) => g.k === 'hint');
   const chips = gains.filter((g) => g.k !== 'hint');
   gains.splice(0, gains.length, ...chips);
@@ -2618,7 +2758,13 @@ export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } 
   const rtRoom = me ? world.rooms?.[me.roomId] : null;
   const sheet = me ? sheetCrawlerFromWorld(world, me.id, catalog) : null;
   const party = me?.partyId ? world.parties?.[me.partyId] : null;
-  const roomMobs = (rtRoom?.mobs || []).filter((m) => !m.down).map((m) => `${m.name} (${m.hp}/${m.maxHp} HP)`);
+  const roomMobs = (rtRoom?.mobs || []).filter((m) => !m.down).map((m) => `${m.name} [mobId ${m.id}] (${[`${m.hp}/${m.maxHp} HP`, ...statusTags(m)].join(', ')})`);
+  // What they carry, by id, with what could be done to it: the GM can only offer what would fit.
+  const gear = (sheet?.inventory || []).map((i) => {
+    const def = getItemDef(world, catalog, i.itemId);
+    const b = def && canEquip(def) ? buildOf(def) : null;
+    return { itemId: i.itemId, name: i.name, ...(i.equipped ? { equipped: true } : {}), ...(b ? { is: b.base, ...(b.parts.length ? { parts: b.parts } : {}), partsThatFit: partsThatFit(def) } : {}) };
+  }).slice(0, 24);
   const teammatesHere = (party?.members || [])
     .filter((id) => id !== me?.id && world.crawlers?.[id]?.roomId === me?.roomId)
     .map((id) => world.crawlers[id].name);
@@ -2651,6 +2797,10 @@ export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } 
     '- Now and then make a player who is coasting prove themselves: when referee.heat is 3 or more, ask for a roll on things you would normally wave through.',
     '- When something the crawler learns points one way (a sound, tracks, a smell, a map, a tip), emit a "point-way" effect with the roomId from room.exits and a short reason, and name the direction in the narration. Only point somewhere room.exits really supports.',
     '3. Keep Floor 1 loot balanced (common/uncommon/rare only, max +1 bonus, max 1d8 weapon dice, no firearms or powered weapons short of a natural 20). Use create-item when a successful roll turns up a custom Floor 1 item. Describe how it looks in item.text, without numbers: the engine works out what it can do.',
+    '   For create-item, item.base says what the thing IS, from the list. Pick the closest one: a dustbin lid held up is a "shield". The engine works out from it where it is worn or held, so never describe it as going anywhere else.',
+    '   MODIFYING GEAR: when a crawler wins a roll to change something they carry, use modify-item with its itemId from crawler.gear. "part" must be one of that item’s partsThatFit; "element" changes what kind of damage a weapon does; "withItemId" straps a second thing they carry to the first and uses it up. A normal modification is a DC 13 roll, not a long shot, even on a gun they already own. They need something to make it from. If nothing on the list is close, allow it as decoration in the narration only.',
+    '   FIGHTS: when an attempt that hits, trips, burns, traps or blinds a monster wins its roll, use hit-foe with its mobId, and "amount" for damage (1-3 a scrape, 4-8 a real hit) and/or a "status". Use it for anything they come up with: a chandelier dropped is damage and prone, soap on the floor is prone, a fire extinguisher is blinded, a tablecloth is stuck. Without hit-foe nothing happens to the monster, so never say it was hurt and leave it out.',
+    '   SCENERY: use scene with a "prop" when something visible is left in the room (a fire, rubble, spilled goo).',
     '4. When a player leaves a lasting physical mark or change in a room (opened secret panel, broke a sign, left a message, struck a deal with an NPC), emit a short "room-note" effect so other crawlers who visit this room see it!',
     '5. For a prompt with risk/uncertainty, return decision:"ask-roll" with a sensible stat/skill check (DC 10-20) and say what success and failure would mean. For a settled roll outcome or simple RP/inspection, return decision:"resolve" with punchy 1-3 sentence narration.',
     '6. After a roll (mode "outcome") always return decision:"resolve". Never ask for a second roll.',
@@ -2671,6 +2821,7 @@ export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } 
       stats: Object.fromEntries(sheet.stats.map((s) => [s.key, s.mod])),
       skills: sheet.skills.map((s) => `${s.name} (rank ${s.rank})`),
       inventory: sheet.inventory.map((i) => `${i.name}${i.equipped ? ' [equipped]' : ''}`),
+      gear,
       backstory: (me?.notes || []).slice(0, 6).map((n) => `${n.title}: ${n.text}`),
     } : null,
     room: room ? {
@@ -2733,7 +2884,14 @@ export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } 
         items: {
           type: 'object',
           properties: {
-            type: { type: 'string', enum: ['damage', 'heal', 'mana', 'favor', 'give-item', 'create-item', 'award-loot', 'ticker', 'room-note', 'point-way'] },
+            type: { type: 'string', enum: ['damage', 'heal', 'mana', 'favor', 'give-item', 'create-item', 'award-loot', 'modify-item', 'hit-foe', 'scene', 'ticker', 'room-note', 'point-way'] },
+            mobId: { type: 'string' },
+            status: { type: 'string', enum: Object.keys(STATUSES) },
+            damageType: { type: 'string', enum: ['bludgeoning', 'piercing', 'slashing', ...Object.keys(ELEMENTS)] },
+            prop: { type: 'string', enum: PROPS },
+            part: { type: 'string', enum: Object.keys(PARTS) },
+            element: { type: 'string', enum: Object.keys(ELEMENTS) },
+            withItemId: { type: 'string' },
             amount: { type: 'integer' },
             delta: { type: 'integer' },
             itemId: { type: 'string' },
@@ -2745,7 +2903,9 @@ export function buildWorldAiRequest(world, qItem, catalog, { now = Date.now() } 
               properties: {
                 name: { type: 'string' },
                 kind: { type: 'string', enum: ['weapon', 'armor', 'consumable', 'misc'] },
-                slot: { type: 'string', enum: ['head', 'torso', 'arms', 'hands', 'legs', 'feet', 'accessories'] },
+                base: { type: 'string', enum: GEAR_BASES },
+                element: { type: 'string', enum: Object.keys(ELEMENTS) },
+                material: { type: 'string', enum: MATERIALS },
                 twoHanded: { type: 'boolean' },
                 rarity: { type: 'string', enum: ['common', 'uncommon', 'rare'] },
                 icon: { type: 'string' },
