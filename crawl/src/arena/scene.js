@@ -4,6 +4,7 @@ import * as THREE from '../../vendor/three.module.min.js';
 import { Sculpt, clay, inked, ball, block, pill, tube, cone, ringG, turned, STONE, METAL, RUST, CLOTH, GLOW } from './clay.js';
 import { WOOD } from './models.js';
 import { DRESS_TWO, LOOK_TWO } from './scene-two.js';
+import { DRESS_THREE, LOOK_THREE } from './scene-three.js';
 
 const Q = Math.PI / 2; const SLAB = { rough: 0.9, grain: 0.3 };
 const rnd = (seed) => { let s = seed; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; };
@@ -24,6 +25,7 @@ export const LOOK = {
   garden: ['#5a6a4a', '#33422e', '#5c4a34', '#a6ff5a', '#ffe2a0', '#3ce0a0', '#10200f'],
   stage: ['#6e3a3a', '#40202a', '#7a5236', '#ffb14a', '#ffe0a8', '#ff4a6a', '#1c0b10'],
   ...LOOK_TWO,
+  ...LOOK_THREE,
 };
 
 function wall(s, L, R) { // three arches of rough blocks, lichen in the joints
@@ -48,6 +50,7 @@ function floor(s, L, R) {
 }
 const DRESS = {
   ...DRESS_TWO,
+  ...DRESS_THREE,
   hall(s, L, R) { for (const x of [-1.8, 1.8, 5.4, -5.4]) { s.add(block(0.09, 0.5, 0.09, 0.02), '#3a3f4a', METAL, [x, 2.25, -2.66]).add(turned([[0, 0], [0.09, 0.02], [0.15, 0.16], [0.13, 0.16], [0, 0.05]], 14), '#6b5a3a', METAL, [x, 2.45, -2.55]).add(cone(0.1, 0.34, 8), '#ffb030', GLOW(3.2), [x, 2.75, -2.55]); } for (let i = 0; i < 9; i += 1) s.add(block(0.22 + R() * 0.2, 0.16, 0.24, 0.05), L[1], STONE, [(R() - 0.5) * 11, 0.07, -2.3 - R() * 0.2], [0, R() * 3, R() * 0.4]); },
   books(s, L, R) { const C = ['#b03a2e', '#2e6aa8', '#e0a83a', '#4a8a4a', '#7a3f9c', '#d9cdb4', '#2f8f8a']; for (const x of [-5.1, -1.8, 1.8, 5.1]) { s.add(block(1.5, 2.9, 0.34, 0.03), '#5a3620', WOOD, [x, 1.45, -2.6]); for (let r = 0; r < 5; r += 1) { s.add(block(1.36, 0.45, 0.1, 0.01), '#1d1218', CLOTH, [x, 0.42 + r * 0.55, -2.46]); let at = x - 0.62; while (at < x + 0.58) { const w = 0.06 + R() * 0.07; const h = 0.28 + R() * 0.13; s.add(block(w, h, 0.16, 0.012), C[Math.floor(R() * 7)], CLOTH, [at + w / 2, 0.22 + r * 0.55 + h / 2, -2.4], [0, 0, R() < 0.12 ? 0.22 : 0]); at += w + 0.006; } } } for (let i = 0; i < 12; i += 1) s.add(block(0.26, 0.06, 0.2, 0.012), C[i % 7], CLOTH, [(R() - 0.5) * 10, 0.03 + (i % 3) * 0.055, -1.9 - R() * 0.4], [0, R() * 3, 0]); },
   kitchen(s, L, R) { s.add(block(4.4, 0.95, 0.7, 0.05), '#8a5230', WOOD, [0, 0.47, -2.35]).add(block(4.7, 0.09, 0.9, 0.03), '#d9a45a', WOOD, [0, 0.98, -2.35]); for (let i = 0; i < 9; i += 1) s.add(block(0.52, 0.06, 1.0, 0.02), i % 2 ? '#f4efe6' : '#d8362c', CLOTH, [-2.08 + i * 0.52, 2.55, -2.3], [0.5, 0, 0]); for (const x of [-2.3, 2.3]) s.add(tube(0.05, 0.05, 2.6, 10), '#6d7886', METAL, [x, 1.3, -2.05]); for (let i = 0; i < 4; i += 1) s.add(tube(0.2, 0.17, 0.26, 16), '#9aa4ae', METAL, [-1.5 + i, 1.15, -2.35]).add(ball(1, 10), ['#ff7a3c', '#ffd23c', '#7dff6a', '#ff5a9a'][i], GLOW(0.8), [-1.5 + i, 1.27, -2.35], [0, 0, 0], [0.17, 0.05, 0.17]); void L; void R; },

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DAY_MS, FLOORS, ROAMERS, ROAM_MS, WORLD_ROOMS, floorClosesAt, getRoom, roamerRoom, roamerStop } from '../src/world/map.js';
+import { DAY_MS, FLOORS, LAST_FLOOR, ROAMERS, ROAM_MS, WORLD_ROOMS, floorClosesAt, getRoom, roamerRoom, roamerStop } from '../src/world/map.js';
 import { WORLD_BASE_ITEMS, applyWorldTimeTick, buildWorldAiRequest, buildWorldCatalog, createWorld, fillRooms, markKey, migrateWorld, reduceWorld, sheetCrawlerFromWorld, slimWorld } from '../src/world/state.js';
 import { FAN_MILESTONES, FAN_VOTE_MS, crowd, fameOf, fameRank, fanChoices, fanVote, hypeOf, newFame, perform, watchingNow } from '../src/world/fame.js';
 import { FLOOR_TWO_POOLS } from '../src/world/items2.js';
@@ -24,14 +24,14 @@ function start({ at = 'staircase', ids = ['p'], ...more } = {}) {
   Object.assign(w.crawlers.p, { roomId: at, discovered: ['staircase', 'hallway', at], hudUnlocked: true, ...more });
   return w;
 }
-const downstairs = (more = {}) => { const w = good(start({ at: 'floor1-stairs' }), { type: 'descend' }); Object.assign(w.crawlers.p, more); return w; };
+const downstairs = (more = {}) => { const w = good(start({ at: 'fire-stairs' }), { type: 'descend' }); Object.assign(w.crawlers.p, more); return w; };
 const strong = (w) => { w.crawlers.p.attacks = [{ name: 'Big Hit', rank: 3, statMod: 40, damage: '1d4+400' }]; return w; };
 const texts = (w) => w.crawlers.p.feed.map((f) => f.text).join('\n');
 
 test('any stairwell on Floor One leads down: full health, a new start, and an audience', () => {
-  for (const stairs of WORLD_ROOMS.filter((r) => r.stairs)) {
+  for (const stairs of WORLD_ROOMS.filter((r) => r.stairs && r.floor !== 2)) {
     const r = act(start({ at: stairs.id, hp: 3, mana: 0, kills: 12, bossLog: ['the-landlord'] }), { type: 'descend' });
-    if (stairs.floor === 2) { assert.equal(r.ok, false, `${stairs.id} is shut`); continue; }
+    if (stairs.floor === LAST_FLOOR) { assert.equal(r.ok, false, `${stairs.id} is shut`); continue; }
     const c = r.world.crawlers.p;
     assert.equal(c.roomId, 'arrivals-hall');
     assert.equal(c.hp, c.maxHp); assert.equal(c.mana, c.maxMana);
@@ -44,7 +44,7 @@ test('any stairwell on Floor One leads down: full health, a new start, and an au
 });
 
 test('a party stays a party across floors', () => {
-  let w = start({ at: 'floor1-stairs', ids: ['p', 'q'] });
+  let w = start({ at: 'fire-stairs', ids: ['p', 'q'] });
   w = good(w, { type: 'party-create' });
   const pid = w.crawlers.p.partyId; w.parties[pid].members.push('q'); w.crawlers.q.partyId = pid;
   w = good(w, { type: 'descend' });
@@ -53,7 +53,7 @@ test('a party stays a party across floors', () => {
 });
 
 test('when Floor One closes, the stairs let you down gently and the floor doesn’t', () => {
-  const w = start({ at: 'hallway', ids: ['p', 'q'], gold: 101 }); Object.assign(w.crawlers.q, { roomId: 'floor1-stairs', gold: 101 });
+  const w = start({ at: 'hallway', ids: ['p', 'q'], gold: 101 }); Object.assign(w.crawlers.q, { roomId: 'fire-stairs', gold: 101 });
   const shut = w.collapseAt;
   assert.equal(applyWorldTimeTick(w, shut - 1000), false, 'not a second early');
   assert.equal(w.crawlers.p.roomId, 'hallway');

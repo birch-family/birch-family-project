@@ -162,7 +162,7 @@ const LOW_TIDE = [
     pois: [poi('captains-log', 'The Captain’s Log', '📓', '“Day 1: Sea has gone. Pretended not to notice.” It’s Day 1 all the way through. Twenty years of it. A Mana Potion marks the page.', { check: { stat: 'int', difficulty: 13, label: 'Read the captain’s handwriting' }, rewardItem: 'mana-potion' })],
   }),
   place('the-lighthouse', [0, 0], 'The Lighthouse', 'Stairwell · Follow the light', 'stairwell', {
-    saferoom: true, stairs: true, theme: 'pier',
+    saferoom: true, stairs: true, toll: 2, theme: 'pier',
     description: 'The stairs in this lighthouse go down. The beam turns under your feet, sweeping across something huge and dark that must be Floor Three.',
     pois: [poi('lighthouse-gate', 'The Lamp Room Hatch', '⬇️', 'SEALED UNTIL THE FLOOR CLOSES. Your crawler is logged as safe here. Below, the light passes over rooftops. A lot of them.')],
   }),
@@ -323,7 +323,7 @@ const WAITING_ROOM = [
     pois: [poi('diploma', 'The Framed Diploma', '📜', 'It’s a menu. A very good one. There’s a Healing Potion behind the frame.', { check: { stat: 'int', difficulty: 14, label: 'Read the small print' }, rewardItem: 'healing-potion' })],
   }),
   place('discharge-stairs', [5, 3], 'The Discharge Stairs', 'Stairwell · Mind how you go', 'stairwell', {
-    saferoom: true, stairs: true, theme: 'ward',
+    saferoom: true, stairs: true, toll: 2, theme: 'ward',
     description: 'A door marked YOU’RE FINE, and behind it a long, clean staircase going down. A wheelchair waits at the top with a balloon tied to it.',
     pois: [poi('discharge-gate', 'The Discharge Desk', '⬇️', 'SEALED UNTIL THE FLOOR CLOSES. Your crawler is logged as safe here. Please keep your wristband on.')],
   }),
@@ -472,7 +472,7 @@ const PRIME_TIME = [
     pois: [poi('cue-cards', 'The Cue Cards', '🃏', 'Every line you’ve said since you got here. The last card is blank. There’s a Healing Potion holding the stack down.', { check: { stat: 'cha', difficulty: 14, label: 'Read them out loud' }, rewardItem: 'healing-potion' })],
   }),
   place('fire-exit', [5, 0], 'The Fire Exit', 'Stairwell · Alarm will sound', 'stairwell', {
-    saferoom: true, stairs: true, theme: 'studio',
+    saferoom: true, stairs: true, toll: 2, theme: 'studio',
     description: 'A push-bar door behind the set. The stairs go down and down past old posters for shows that got canceled. Nobody claps. It’s the nicest room on the floor.',
     pois: [poi('fire-exit-gate', 'The Push Bar', '⬇️', 'SEALED UNTIL THE FLOOR CLOSES. Your crawler is logged as safe here. The alarm says “thank you for being with us tonight”.')],
   }),

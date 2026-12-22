@@ -109,3 +109,6 @@ export const modText = (n) => (n > 0 ? `+${n}` : n < 0 ? `${n}` : '+0');
 
 /** Keep the screen on while the page is open (awake.js). */
 export { stayAwake as keepAwake } from './awake.js';
+
+/** Text with *a stressed word* in it, as the page should show it: the stars become italics. */
+export const stressed = (text) => String(text ?? '').split(/(\*(?=\S)[^*\n]{1,60}?\S?\*(?!\w))/).filter(Boolean).map((s) => (/^\*[^*]+\*$/.test(s) ? h('em', null, s.slice(1, -1)) : s));

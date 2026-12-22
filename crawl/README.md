@@ -124,14 +124,15 @@ against the emulators.
 ## Crawl World (the persistent dungeon)
 
 `world.html` is the player page and `world-host.html` the always-on host for a shared dungeon. Floor One runs
-for six real days, and Floor Two closes six days after that. What each floor is for, and what is planned for
-Three to Five, is in [FLOORS.md](FLOORS.md). It has its own rules module, `src/world/state.js`; players only send
+for six real days, and each floor after it closes six days after the one above. What each floor is for, and what
+is planned for Four and Five, is in [FLOORS.md](FLOORS.md). It has its own rules module, `src/world/state.js`; players only send
 requests, and the host's copy of that module decides what happens.
 
-**The floors** (`src/world/floor1.js` and `floor2.js`, data only). Floor One has 86 places and Floor Two has 81. Each
+**The floors** (`src/world/floor1.js`, `floor2.js` and `floor3.js`, data only). They have 88, 81 and 82 places. Each
 is nine neighborhoods joined by twelve streets. Each
 neighborhood has its own monsters, scenery and danger from 1 to 5, a safe room, a boss, and (past the first)
-something to search that maps the whole neighborhood for you and your party. Floor One has three ways down. Its
+something to search that maps the whole neighborhood for you and your party. Each floor has a few ways
+down, and every one is behind a boss and at least two neighborhoods from where you start. Floor One's
 original ten rooms are the first neighborhood and keep their ids, so old saves open where they left off.
 `src/world/map.js` turns the data into rooms, hallways and routes; `tests/world-floor.test.js` fails if a new
 room overlaps another, can't be reached, or gives an item that doesn't exist.
@@ -167,18 +168,37 @@ are saved. One rare item on Floor Two, the Glow-Up Biscuit, makes later levels c
 
 **Going down** (`src/world/descent.js`). Any stairwell on Floor One takes you to Floor Two, after asking. You arrive
 with full Health and Mana and can't go back. When a floor closes, anyone standing at a way down goes down safely,
-and anyone else falls: half their Health and gold, and no followers. Floor Three isn't built, so Floor Two's ways
-down stay shut until it closes.
+and anyone else falls: half their Health and gold, and no followers. Floor Four isn't built, so Floor Three's ways
+down stay shut until it closes. When every crawler in the world is at a stairwell, any stairwell, the floor closes
+a minute later and the next one starts for all of them, with its full time. Stepping away stops that, and the
+host page can stop waiting for somebody who has left.
 
 **Being watched** (`src/world/fame.js`, `showbiz.js`, `shows.js`). It starts on Floor Two, as in the books. The
 books leave the numbers open, so these are ours. Wins and wild ideas earn views, and views leave followers behind.
 A new way of winning, a boss or a close call earns more, and the same trick again earns less. Follower milestones
 bring Fan Boxes, whose contents the fans vote on over three hours, and invitations to interviews, which are three
 rolls with answers you choose. None of it makes a crawler hit harder. The Show tab has all of it, with the
-achievements (`achievements.js`), which count on both floors.
+achievements (`achievements.js`), which count on every floor.
 
 **Also on Floor Two.** Monsters carry gold, a shop changes its stock every eight hours, and one boss walks a route
 and moves every 25 minutes.
+
+**Floor Three: becoming somebody** (`src/world/becoming.js`). A ruined city under a sky, with day and night
+(`skyAt` in `map.js`): worse things walk the streets after dark, and the pawnshop is cheaper. In the Hall of Identities you choose one
+race and one class, once. What's offered depends on what you've done, and each is a real difference in play, not
+only a bonus. Then you can spend your saved stat points in any safe room. All of the races and classes are ours.
+
+**Jobs** (`src/world/jobs.js`). Locals on Floors One and Three want things done, marked ❗ on the map. Every job has
+two or more ways through it (fight, talk, search, bring something), and each pays differently and leaves its own
+mark on the place. Talking a boss down counts as beating it.
+
+**Duels** (`src/world/duel.js`). Two crawlers in the same quiet room can fight if both say yes, for a stake or for
+fun. They take turns with a full bar of borrowed Health and Mana, so nobody is hurt and the stake is all that can
+be lost. Somebody who stops answering can be called on it after 75 seconds.
+
+**Skills in prompts** (`src/world/skill-use.js`). The engine reads each prompt for a skill the crawler has, named or
+described, instead of leaving it to the AI to notice. Using one always gets a roll with its rank added, then the
+skill rests. The page says so while you type.
 
 **Skill ranks** (`src/world/ranks.js`). Every use of a skill, whether it works or not, has a chance to teach a
 point, and a natural 20 always does. The Skills page has a bar for each skill. Attacking trains the skill

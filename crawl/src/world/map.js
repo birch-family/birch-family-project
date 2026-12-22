@@ -1,13 +1,14 @@
-// The maps: turns the places in floor1.js and floor2.js into floor plans, and works out fog of war, routes,
+// The maps: turns the places in floor1.js, floor2.js and floor3.js into floor plans, and works out fog of war, routes,
 // what may be waiting in a street, where a boss who walks about has got to, and the real-world clocks.
 // Pure: no DOM. Shared by the 24/7 World Host and every player's Dungeon Map view.
 
 import * as floorOne from './floor1.js';
 import * as floorTwo from './floor2.js';
+import * as floorThree from './floor3.js';
 
 export const FLOOR_ONE_COLLAPSE_DAYS = 6;
-export const FLOOR_TWO_DAYS = 6; // Floor Two closes this long after Floor One does
-export const LAST_FLOOR = 2; // the deepest floor there is to play so far (see FLOORS.md)
+export const FLOOR_DAYS = 6; // each floor after the first closes this long after the one above it
+export const LAST_FLOOR = 3; // the deepest floor there is to play so far (see FLOORS.md)
 export const DAY_MS = 24 * 3600 * 1000;
 export const ONLINE_WINDOW_MS = 150 * 1000; // considered online if heartbeated within 2.5 min (pairs with 60s visible-tab heartbeat)
 export const SAFEROOM_HP_INTERVAL_MS = 15 * 60 * 1000; // +1 health slot every 15 real min in a saferoom
@@ -28,7 +29,7 @@ function boxOf(room, [col, row, wide = 1, tall = 1]) {
 }
 
 const exitsOf = new Map();
-for (const [a, b] of [...floorOne.LINKS, ...floorTwo.LINKS]) for (const [from, to] of [[a, b], [b, a]]) exitsOf.set(from, [...(exitsOf.get(from) || []), to]);
+for (const [a, b] of [...floorOne.LINKS, ...floorTwo.LINKS, ...floorThree.LINKS]) for (const [from, to] of [[a, b], [b, a]]) exitsOf.set(from, [...(exitsOf.get(from) || []), to]);
 
 /** How well things in dangerous places hit: +1 for each step up in danger, each floor down, and for a boss. */
 const withAim = (m, tier, floor = 1) => { const aim = tier - 1 + (floor - 1) + (m.boss ? 1 : 0); return aim > 0 ? { ...m, aim } : m; };
@@ -44,6 +45,7 @@ const roomsOf = (data, floor) => [...data.HOODS.flatMap((h) => h.places.map((p) 
 export const FLOORS = {
   1: { n: 1, name: 'Floor One', start: 'staircase', rest: 'tutorial-guild', hoods: floorOne.HOODS, wanderers: floorOne.WANDERERS, rooms: roomsOf(floorOne, 1) },
   2: { n: 2, name: 'Floor Two', start: 'arrivals-hall', rest: 'information-desk', hoods: floorTwo.HOODS, wanderers: floorTwo.WANDERERS, rooms: roomsOf(floorTwo, 2) },
+  3: { n: 3, name: 'Floor Three', start: 'sky-door', rest: 'registry-hall', hoods: floorThree.HOODS, wanderers: floorThree.WANDERERS, night: floorThree.NIGHT_WANDERERS, rooms: roomsOf(floorThree, 3) },
 };
 /** Every place on every floor. x and y are its middle, in map units, on its own floor's plan. */
 export const WORLD_ROOMS = Object.values(FLOORS).flatMap((f) => f.rooms);
@@ -74,7 +76,8 @@ function corridor(a, b, first = 'h') {
 const corridorsOf = (data) => data.LINKS.map(([a, b, first]) => ({ a, b, points: corridor(ROOM_BY_ID.get(a), ROOM_BY_ID.get(b), first) }));
 FLOORS[1].corridors = corridorsOf(floorOne);
 FLOORS[2].corridors = corridorsOf(floorTwo);
-export const CORRIDORS = [...FLOORS[1].corridors, ...FLOORS[2].corridors];
+FLOORS[3].corridors = corridorsOf(floorThree);
+export const CORRIDORS = Object.values(FLOORS).flatMap((f) => f.corridors);
 const corridorKey = (a, b) => (a < b ? `${a} ${b}` : `${b} ${a}`);
 const CORRIDOR_BY_ENDS = new Map(CORRIDORS.map((c) => [corridorKey(c.a, c.b), c]));
 
@@ -181,11 +184,18 @@ export function nearestWhere(fromId, test, through = () => true) {
   return null;
 }
 
+/** The bosses of one floor that a crawler has beaten. Ones who walk about count for the floor they walk on. */
+const bossFloor = (id) => WORLD_ROOMS.find((r) => r.mobs.some((m) => m.boss && m.id === id))?.floor || ROAMERS.find((r) => r.mob.id === id)?.floor || 0;
+export const bossesBeaten = (crawler, floor) => (crawler?.bossLog || []).filter((id) => bossFloor(id) === floor).length;
+/** How many more of this floor's bosses a crawler has to beat before the way into here opens for them. */
+export const tollDue = (crawler, roomId) => { const r = ROOM_BY_ID.get(roomId); return r?.toll ? Math.max(0, r.toll - bossesBeaten(crawler, r.floor)) : 0; };
+
 const alive = (world, id) => (world?.rooms?.[id]?.mobs || []).filter((m) => !m.down);
 
 /**
  * How a crawler would walk to a place they know about: along ways they (or their party, or a map they've
- * found) know, around anything alive where there's a choice, and never through a boss's room.
+ * found) know, around anything alive where there's a choice, and never through a boss's locked room or
+ * a barrier that won't lift for them.
  * Returns the ids after where they stand, or null if they don't know a way.
  */
 export function planRoute(world, playerId, toId, fog = effectiveFog(world, playerId)) {
@@ -193,7 +203,8 @@ export function planRoute(world, playerId, toId, fog = effectiveFog(world, playe
   if (!me) return null;
   const known = (id) => fog.discovered.has(id) || fog.charted.has(id);
   if (!known(toId) && !fog.peekable.has(toId)) return null;
-  return findRoute(me.roomId, toId, { through: (id) => known(id) && !ROOM_BY_ID.get(id).sealed, cost: (id) => (ROOM_BY_ID.get(id).boss ? 100 : 1) + (alive(world, id).length ? 8 : 0) });
+  if (tollDue(me, toId)) return null;
+  return findRoute(me.roomId, toId, { through: (id) => known(id) && !ROOM_BY_ID.get(id).sealed && !tollDue(me, id), cost: (id) => (ROOM_BY_ID.get(id).boss ? 100 : 1) + (alive(world, id).length ? 8 : 0) });
 }
 
 // ---------------------------------------------------------------- what's waiting in the street
@@ -211,16 +222,29 @@ export function roadEvent(world, crawler, roomId, now = Date.now()) {
   const rt = world?.rooms?.[roomId];
   if (street?.kind !== 'street' || (Number(rt?.quietUntil) || 0) > now || alive(world, roomId).length) return null;
   const seed = `${world.id}|${crawler.id}|${roomId}|${crawler.trips || 0}`;
-  const roll = 1 + (hashOf(seed) % 20);
-  if (roll <= 4) { const pool = FLOORS[street.floor].wanderers[street.tier]; return { kind: 'ambush', mob: withAim(pool[hashOf(`${seed}|who`) % pool.length], street.tier, street.floor) }; }
-  if (roll >= 19) return { kind: 'find', gold: street.tier * street.floor + (hashOf(`${seed}|gold`) % 4) };
+  const roll = 1 + (hashOf(seed) % 20); const dark = !!FLOORS[street.floor].night && skyAt(now).night; const late = lastDay(world, street.floor, now);
+  if (roll <= (dark ? 9 : 4) + (late ? 3 : 0)) { const pool = dark ? FLOORS[street.floor].night : FLOORS[street.floor].wanderers[street.tier]; return { kind: 'ambush', mob: withAim(pool[hashOf(`${seed}|who`) % pool.length], street.tier, street.floor) }; }
+  if (roll >= 19) return { kind: 'find', gold: (street.tier * street.floor + (hashOf(`${seed}|gold`) % 4)) * (dark ? 3 : 1) * (late ? 2 : 1) };
   return null;
+}
+
+/** The last real day before a floor closes: everything's on the move, and people drop things. */
+export const lastDay = (world, floor, now = Date.now()) => { const left = floorClosesAt(world, floor) - now; return left > 0 && left < DAY_MS; };
+
+// ---------------------------------------------------------------- day and night, on a floor with a sky
+
+const DAY_LIGHT_MS = 80 * 60 * 1000; const DARK_MS = 40 * 60 * 1000;
+export const hasSky = (floor) => !!FLOORS[floor]?.night;
+/** Is it day or night, and when does that change? In real time, and the same on every device. */
+export function skyAt(now = Date.now()) {
+  const into = now % (DAY_LIGHT_MS + DARK_MS); const night = into >= DAY_LIGHT_MS;
+  return { night, changesAt: now - into + (night ? DAY_LIGHT_MS + DARK_MS : DAY_LIGHT_MS) };
 }
 
 // ---------------------------------------------------------------- bosses who walk about
 
 export const ROAM_MS = floorTwo.ROAM_MS;
-export const ROAMERS = floorTwo.ROAMERS.map((r) => ({ ...r, mob: withAim(r.mob, 3, 2) }));
+export const ROAMERS = [[2, floorTwo], [3, floorThree]].flatMap(([floor, data]) => data.ROAMERS.map((r) => ({ ...r, floor, mob: withAim(r.mob, 3, floor) })));
 /** The stop a walking boss is due at. Worked out from the clock, so every device agrees without being told. */
 export const roamerStop = (roamer, world, now = Date.now()) => roamer.route[(Math.floor(now / ROAM_MS) + hashOf(world?.id || '')) % roamer.route.length];
 /** Where a walking boss really is, which is behind time if somebody's fighting him. */
@@ -228,10 +252,20 @@ export const roamerRoom = (roamer, world) => roamer.route.find((id) => (world?.r
 
 // ---------------------------------------------------------------- the clocks
 
-/** When a floor closes. Floor One's time is set when the world is made and never moves; the next one follows it. */
+/** Where each floor's closing time is kept in the save. */
+export const CLOCKS = { 1: 'collapseAt', 2: 'floorTwoClosesAt', 3: 'floorThreeClosesAt' };
+/**
+ * When a floor closes. Set when the world is made, and each floor follows the one above it. Only one thing
+ * ever moves it: every crawler in the world being at the stairs (see gather in descent.js).
+ */
 export function floorClosesAt(world, floor = 1) {
-  const first = Number(world?.collapseAt) || 0;
-  return floor <= 1 ? first : Number(world?.floorTwoClosesAt) || first + FLOOR_TWO_DAYS * DAY_MS;
+  if (floor <= 1) return Number(world?.collapseAt) || 0;
+  return Number(world?.[CLOCKS[floor]]) || floorClosesAt(world, floor - 1) + FLOOR_DAYS * DAY_MS;
+}
+/** The highest floor that hasn't closed yet. */
+export function openFloor(world, now = Date.now()) {
+  let f = 1; while (f < LAST_FLOOR && now >= floorClosesAt(world, f)) f += 1;
+  return f;
 }
 
 /** True when a crawler's last heartbeat is within ONLINE_WINDOW_MS. */

@@ -55,6 +55,10 @@ export function describePendingAction(action, { attackName = '' } = {}) {
   if (t === 'world/show-start') return 'Finding your seat…';
   if (t === 'world/show-answer') return 'Answering…';
   if (t === 'world/buy') return 'Paying at the till…';
+  if (t === 'world/job') return { take: 'Shaking on it…', talk: 'Talking them round…', bring: 'Handing it over…', report: 'Telling them the news…' }[action.do] || 'Seeing to it…';
+  if (t === 'world/duel') return { ask: 'Throwing down the glove…', attack: 'Lunging…', guard: 'Going on guard…', yield: 'Yielding…' }[action.do] || 'Saluting…';
+  if (t === 'world/become') return 'Stamping the form…';
+  if (t === 'world/spend-point') return 'Growing…';
   return 'Syncing with server…';
 }
 

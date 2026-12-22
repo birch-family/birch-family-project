@@ -1,8 +1,8 @@
 // What there is to find on Floor Two, and which boxes it comes in. Same form as the items in state.js.
 // `base` says what each thing is (kit/parts.js), which settles where it's worn and how it's drawn.
 
-const gear = (id, name, base, slot, rarity, icon, text, more = {}) => ({ id, name, base, kind: 'armor', slot, rarity, icon, equippable: true, text, ...more });
-const arms = (id, name, base, rarity, icon, text, damage, hitStat, type, more = {}) => ({ id, name, base, kind: 'weapon', slot: 'hands', rarity, icon, equippable: true, text: `${damage} ${type}${more.twoHanded ? ' · Two-handed' : ''}${more.range ? ` · Range ${more.range} ft` : ''} · ${text}`, ...(more.twoHanded ? { twoHanded: true } : {}), attack: { hitStat, damage, type, ...(more.range ? { range: more.range } : {}) } });
+export const gear = (id, name, base, slot, rarity, icon, text, more = {}) => ({ id, name, base, kind: 'armor', slot, rarity, icon, equippable: true, text, ...more });
+export const arms = (id, name, base, rarity, icon, text, damage, hitStat, type, more = {}) => ({ id, name, base, kind: 'weapon', slot: 'hands', rarity, icon, equippable: true, text: `${damage} ${type}${more.twoHanded ? ' · Two-handed' : ''}${more.range ? ` · Range ${more.range} ft` : ''} · ${text}`, ...(more.twoHanded ? { twoHanded: true } : {}), attack: { hitStat, damage, type, ...(more.range ? { range: more.range } : {}) } });
 
 export const FLOOR_TWO_ITEMS = [
   arms('sprinkler-mace', 'Brass Sprinkler Mace', 'hammer', 'uncommon', '🔩', 'Still ticks.', '1d8 + STR', 'str', 'bludgeoning'),

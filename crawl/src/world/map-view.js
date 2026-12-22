@@ -8,6 +8,7 @@
 // world/move; this file only draws and asks.
 
 import { isRestoring } from './keep-place.js';
+import { jobMark } from './city-ui.js';
 import { h, btn } from '../ui.js';
 import {
   FLOORS, FLOOR_SIZE, ROOM_BY_ID, floorOf, hoodBox, hoodOf, effectiveFog, planRoute, nearestWhere, walkLine, mapLabel, placeAt, isStairwell, isCrawlerOnline,
@@ -282,13 +283,14 @@ export function createWorldMap({ onGo = () => {}, onPick = null, onLook = null }
       const here = r.id === mine?.roomId || (god && r.id === state.selectedId);
       const hinted = !!mine?.hints?.[r.id] && how !== '';
       const walker = foes.find((m) => m.roams); // a boss who has wandered in
-      const sig = [how, foes.length, here ? 1 : 0, hinted ? 1 : 0, walker ? 1 : 0].join();
+      const mark = mine && !god && how === 'known' ? jobMark(mine, r.id) : '';
+      const sig = [how, foes.length, here ? 1 : 0, hinted ? 1 : 0, walker ? 1 : 0, mark].join();
       const was = roomEls.get(r.id);
       if (!how) { if (was) { was.el.remove(); roomEls.delete(r.id); } continue; }
       if (was?.sig === sig) continue;
-      const b = r.box; const lines = how === 'door' ? [] : mapLabel(r); const icon = walker ? walker.icon || '☠️' : iconOf(r);
+      const b = r.box; const lines = how === 'door' ? [] : mapLabel(r); const icon = walker ? walker.icon || '☠️' : mark || iconOf(r);
       const top = r.y - ((icon ? 17 : 0) + lines.length * 13) / 2 + (icon ? 15 : 10);
-      const label = how === 'door' ? `Unexplored${hoodOf(r) ? '' : ' street'}` : [r.title, kindWord(r), walker ? `${walker.name} is here` : '', foes.length ? `${foes.length} ${foes.length === 1 ? 'enemy' : 'enemies'}` : '', here && !god ? 'you are here' : ''].filter(Boolean).join(', ');
+      const label = how === 'door' ? `Unexplored${hoodOf(r) ? '' : ' street'}` : [r.title, kindWord(r), walker ? `${walker.name} is here` : '', mark ? 'a job is waiting' : '', foes.length ? `${foes.length} ${foes.length === 1 ? 'enemy' : 'enemies'}` : '', here && !god ? 'you are here' : ''].filter(Boolean).join(', ');
       const kids = [
         svg('rect', { class: 'box', x: b.x, y: b.y, width: b.w, height: b.h, rx: r.kind === 'street' ? 20 : r.boss ? 4 : 11 }),
         ...(how === 'door' ? [svg('text', { class: 'ask', x: r.x, y: r.y + 8 }, hinted ? '🧭' : '?')]

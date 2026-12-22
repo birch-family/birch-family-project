@@ -8,6 +8,7 @@ import { play as playSfx } from '../sound.js';
 import { computeItemEffect } from './state.js';
 import { degreeWord } from './feed-format.js';
 import { foeEvade, statusTags } from './foes.js';
+import { formatCooldown } from './cooldowns.js';
 import { ELEMENTS, STATUSES } from '../kit/parts.js';
 import { createArenaView } from './arena-view.js';
 
@@ -104,7 +105,11 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
       cls += ' rolling';
     } else if (ev.kind === 'attack') {
       const dieText = ev.hitDie ? `d${ev.hitDie.sides}(${ev.hitDie.value})${ev.hitMod >= 0 ? `+${ev.hitMod}` : ev.hitMod} = ${ev.hitTotal}` : String(ev.hitTotal);
-      if (ev.killed) {
+      if (ev.killed && ev.duel) {
+        headline = `🏆 That’s the match! You beat ${ev.mobName}`;
+        subline = `${ev.weaponName}: ${dieText} vs Evade ${ev.targetEvade} · ${ev.dealt} damage${ev.crit ? ', a critical hit' : ''}. Nobody’s hurt. Mostly.`;
+        cls += ' kill';
+      } else if (ev.killed) {
         headline = `💀 SPLAT! ${ev.mobName} Obliterated! (+${ev.xpGain || 15} XP)`;
         subline = `${ev.weaponName}: ${dieText} vs Evade ${ev.targetEvade} · Dealt ${ev.dealt} damage${ev.crit ? ' (CRITICAL HIT!)' : ''}!`;
         cls += ' kill';
@@ -196,7 +201,8 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
         phase = 'verdict';
         beep('land');
         if (ev.kind === 'attack') {
-          if (ev.killed) beep(/baboon/i.test(ev.mobName || '') ? 'baboon-kill' : 'monster-kill');
+          if (ev.killed && ev.duel) beep('nat20');
+          else if (ev.killed) beep(/baboon/i.test(ev.mobName || '') ? 'baboon-kill' : 'monster-kill');
           else if (ev.crit) beep('nat20');
           else if (ev.fumble) beep('nat1');
           else if (ev.hit) beep('hit');
@@ -282,7 +288,7 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
 
     const retBeat = phase === 'retaliation' && Array.isArray(ev.retaliation) && ev.retaliation.length
       ? h('div', { class: 'wfight-retaliation' },
-          h('div', { class: 'wfight-ret-head' }, ev.kind === 'retaliation' ? `👹 ${ev.label}` : '👹 Enemy Counter-Strike (End of Round)'),
+          h('div', { class: 'wfight-ret-head' }, ev.kind === 'retaliation' ? `${ev.duel ? '🤺' : '👹'} ${ev.label}` : '👹 Enemy Counter-Strike (End of Round)'),
           ev.retaliation.map((r) => h('div', { class: `wfight-ret-line${r.hit ? ' dmg' : ' evade'}` },
             r.hit
               ? `💢 ${r.mobName} hits with ${r.attackName} (${r.hitVal} vs ${r.targetEvade}) for −${r.dealt} HP${r.dr ? ` (${r.dr} DR blocked)` : ''}${r.extracted ? ' — 🚨 Extracted to Safe Room!' : ''}`
@@ -327,6 +333,7 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
     onUseItem,
     onSpendFavor,
     onFlee,
+    duel = null, // { acts, my, hp, maxHp, mana, callAt, stake, them, onYield, onClaim, claimText }: another crawler, not a monster
   }) {
     // A foe's health drops when the blow lands, not while the dice that decide it are still rolling.
     const shownHp = (mob) => ((phase === 'rolling' || reading) && activeEvent?.mobId === mob.id && activeEvent.dealt > 0 ? Math.min(mob.maxHp, activeEvent.mobHpAfter + activeEvent.dealt) : mob.hp);
@@ -355,6 +362,9 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
       actionPips.push(h('span', { class: `wfight-pip${i < sheet.actions ? ' on' : ''}`, 'aria-hidden': 'true' }));
     }
 
+    const duelBar = duel ? h('div', { class: 'wduel-me' },
+      h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'baseline' } }, h('b', null, 'You'), h('span', { class: 'muted small' }, `${duel.hp}/${duel.maxHp} borrowed Health · ${duel.mana} Mana${duel.stake ? ` · winner takes ${duel.stake * 2} Gold` : ''}`)),
+      healthBar({ hp: duel.hp, max: duel.maxHp, label: 'Your health in this duel' })) : null;
     const atkPicker = sheet.attacks.length > 1
       ? (sheet.attacks.length <= 4
           ? h('div', { class: 'world-weapon-bar', role: 'group', 'aria-label': 'Choose attack weapon' },
@@ -413,8 +423,9 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
     return h('section', { class: `wfight-card${celebratingKill ? ' victory' : ''}${arena.shown() ? ' has-arena' : ''}` },
       h('div', { class: 'wfight-head' },
         h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center' } },
-          h('span', { class: 'wfight-badge' }, celebratingKill ? '🏆 ROOM CLEARED!' : `⚔️ COMBAT · Round ${sheet.combatRound || 1}`),
-          !finishing
+          h('span', { class: 'wfight-badge' }, celebratingKill ? (activeEvent.duel ? '🏆 DUEL WON!' : '🏆 ROOM CLEARED!') : `${duel ? '🤺 DUEL' : '⚔️ COMBAT'} · Round ${sheet.combatRound || 1}`),
+          duel ? h('span', { class: `pill small${duel.my ? ' ok' : ''}` }, duel.my ? 'Your turn' : `${duel.them.name}’s turn`) : null,
+          !finishing && !(duel && !duel.my)
             ? h('span', { class: 'wfight-pips', title: `${sheet.actions} actions remaining this round` },
                 ...actionPips,
                 h('span', { class: 'small', style: { marginLeft: '4px', fontWeight: '700' } }, `${sheet.actions} act`))
@@ -427,12 +438,13 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
       renderVerdictBanner(),
 
       !finishing ? [
+        duelBar,
         atkPicker,
         h('div', { class: 'world-action-list', style: { margin: '8px 0' } },
           rtMobs.map((mob) => {
             const attackingThis = optimistic.isPending('world/attack', mob.id);
             return h('div', { class: 'wfight-mob-card' },
-              h('div', { class: 'wfight-mob-ava', 'aria-hidden': 'true' }, MOB_ICON(mob.name)),
+              h('div', { class: 'wfight-mob-ava', 'aria-hidden': 'true' }, mob.crawler ? '🤺' : MOB_ICON(mob.name)),
               h('div', { style: { flex: '1 1 160px', minWidth: 0 } },
                 h('div', { class: 'row wrap', style: { gap: '6px', alignItems: 'baseline' } },
                   h('b', null, mob.name),
@@ -450,7 +462,7 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
           })),
         physicalPad,
         h('div', { class: 'wfight-tactics' },
-          btn(optimistic.isPending('world/guard') ? '🛡️ Guarding…' : '🛡️ Guard (+4 Evade)', onGuard, { class: 'ghost small', disabled: sheet.actions < 1 || combatBusy }),
+          btn(optimistic.isPending('world/guard') ? '🛡️ Guarding…' : '🛡️ Guard (+4 Evade)', onGuard, { class: 'ghost small', disabled: sheet.actions < 1 || combatBusy || (!!duel && sheet.guarded) }),
           ...quickItems.map((it) => {
             const ef = computeItemEffect(it, me);
             const freeTag = !sheet.quickItemUsedThisRound ? 'Free' : '1 act';
@@ -465,8 +477,9 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
           sheet.favor > 0 && !sheet.favorUsedThisRound
             ? btn(`⭐ Spend AI Favor (+1 Action · ${sheet.favor} left)`, onSpendFavor, { class: 'ghost small', disabled: combatBusy })
             : null,
-          btn(optimistic.isPending('world/end-round') ? '⏭️ Ending…' : '⏭️ End Round', onEndRound, { class: 'ghost small', disabled: combatBusy }),
-          btn('🏃 Flee', onFlee, { class: 'ghost small', disabled: combatBusy })),
+          ...(duel ? [duel.my ? null : duel.callAt > duel.now ? h('span', { class: 'pill small', 'data-cd-until': String(duel.callAt), 'data-cd-prefix': 'If they go quiet you can call it in ' }, `If they go quiet you can call it in ${formatCooldown(duel.callAt - duel.now)}`) : btn('⏰ They’ve gone quiet: claim the win', duel.onClaim, { class: 'primary small', disabled: combatBusy }),
+            btn('🏳️ Yield', duel.onYield, { class: 'ghost small', disabled: combatBusy })] : [btn(optimistic.isPending('world/end-round') ? '⏭️ Ending…' : '⏭️ End Round', onEndRound, { class: 'ghost small', disabled: combatBusy }),
+          btn('🏃 Flee', onFlee, { class: 'ghost small', disabled: combatBusy })])),
       ] : null);
   }
 
