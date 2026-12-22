@@ -62,11 +62,13 @@ import { buildNameIndex, segmentFeedText } from './feed-format.js';
 import { createHud } from './hud.js';
 import { createItemCard } from './item-card.js';
 import { keepPlace } from './keep-place.js';
+import { guardPresses } from './press-guard.js';
 
 window.__crawlWorldBooted = true;
 applyVersionPills();
 
 const appEl = document.getElementById('worldApp');
+const drawSoon = guardPresses(() => redraw());
 const clockEl = document.getElementById('worldClock');
 const connPill = document.getElementById('worldConnPill');
 const xpEl = document.getElementById('worldXp');
@@ -1145,9 +1147,10 @@ function renderDungeonTab(me, sheet) {
       world,
       viewerId: playerId,
       now,
+      goingTo: optimistic.list().find((p) => p.type === 'world/move')?.key || null,
       onRoomClick: (rid, info) => {
         if (info.canMove) {
-          walkTo(rid);
+          if (!optimistic.isPending('world/move', rid)) walkTo(rid);
         } else if (info.isHere) {
           flashToast(`You are already in ${room?.title || 'this room'}.`);
         } else {
@@ -1157,7 +1160,8 @@ function renderDungeonTab(me, sheet) {
             : 'Tap an adjacent gold-bordered room to walk there.');
         }
       },
-    }));
+    }),
+    h('a', { class: 'world-lab-link small', href: 'lab/?from=world' }, h('b', null, '🧪 Goblin Tunnel'), ' Try one room in 3D. Your crawler waits here.'));
 
   selectedAttackIdx = resolvePreferredAttackIndex(sheet.attacks);
 
@@ -1527,6 +1531,9 @@ function renderPartyTab(me) {
 }
 
 function render() {
+  drawSoon(); // now, or right after the button being pressed gets its click
+}
+function redraw() {
   keepPlace(appEl, draw);
   itemCard.sync(appEl);
   centerMap();
@@ -1552,7 +1559,7 @@ function draw() {
     : (connState === 'online' ? '● Live World' : connState);
 
   const updateBanner = renderUpdateBanner();
-  const toastEl = toastMsg ? h('div', { class: 'world-invite-banner', role: 'status' }, toastMsg) : null;
+  const toastEl = toastMsg ? h('div', { class: 'world-toast', role: 'status' }, toastMsg) : null;
 
   if (worldIsCloud() && !world && !client) {
     hud.hide();

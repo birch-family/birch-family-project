@@ -166,6 +166,10 @@ directions stand out; when something points one way, that exit is marked until y
 on the sheet uses it, and shows its countdown. AI voice lines queue up instead of cutting each other off.
 If the GM doesn't answer within 30 seconds the player can take the prompt back.
 
+**Redraws and presses** (`src/world/press-guard.js`). Both World pages redraw when the world changes. A redraw
+waits while a button is held down, or the click would be lost with the old button. Messages float over
+the page so they never move what's being pressed.
+
 ## Goblin Tunnel (`lab/`): Floor One if it were built from scratch
 
 One playable 3D room, linked from the Crawl menu. It shares no saves, network or AI with Crawl World.
