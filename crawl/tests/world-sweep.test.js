@@ -32,7 +32,7 @@ for (const seed of [1, 2, 3, 4]) test(`random play stays legal (${seed})`, () =>
   let now = T0;
   let w = reduceWorld(createWorld({ now }), { type: 'world/register', playerId: 'p', name: 'Sweep' }, { catalog, now }).world;
   let done = 0;
-  const grants = [];
+  const grants = []; const lucky = [];
   const asks = ['I build a rifle', 'I look around', 'give me a potion', 'I search the rubble', 'I sneak ahead', 'I craft a shield', 'I rolled a natural 20'];
   for (let i = 0; i < 1500; i += 1) {
     now += Math.floor(rnd() * 30_000);
@@ -63,7 +63,7 @@ for (const seed of [1, 2, 3, 4]) test(`random play stays legal (${seed})`, () =>
       assert.ok(out.ok, out.error);
       w = out.world;
       if (Object.keys(w.customItems).length > before) {
-        grants.push(now);
+        if (q.natural !== 'max') grants.push(now); else lucky.push(now);
         assert.equal(q.kind, 'outcome', 'nothing is handed over without a roll');
         assert.equal(q.success, true, 'or after losing one');
       }
@@ -73,4 +73,5 @@ for (const seed of [1, 2, 3, 4]) test(`random play stays legal (${seed})`, () =>
   }
   assert.ok(done > 300, `only ${done} actions went through, so this didn't test much`);
   for (const t of grants) assert.ok(grants.filter((g) => g > t - 3600_000 && g <= t).length <= HOURLY_CAPS.gear, 'more gear in an hour than allowed');
+  for (const t of lucky) assert.ok([...grants, ...lucky].filter((g) => g > t - 3600_000 && g <= t).length <= HOURLY_CAPS.gear + HOURLY_CAPS.lucky, 'more than luck can explain');
 });

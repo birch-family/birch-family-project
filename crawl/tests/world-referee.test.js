@@ -117,7 +117,10 @@ test('farming: twenty prompts in seven minutes cannot flood a crawler with loot,
     w.crawlers.p.hp = 5;
     w = play(w, `I try trick ${i}`, T0 + 20_000 * (i + 1), { die: 20, grant }).w; // and every die is a 20
   }
-  assert.ok(w.crawlers.p.loot.length <= HOURLY_CAPS.gear, `${w.crawlers.p.loot.length} boxes`);
+  // Twenty natural 20s in a row: two boxes, and the three that luck alone can add in an hour.
+  assert.equal(w.crawlers.p.loot.length, HOURLY_CAPS.gear + HOURLY_CAPS.lucky, `${w.crawlers.p.loot.length} boxes`);
+  const unlucky = Array.from({ length: 20 }).reduce((x, _, i) => play(x, `I try trick ${i}`, T0 + 20_000 * (i + 1), { die: 19, grant }).w, fresh());
+  assert.ok(unlucky.crawlers.p.loot.length <= HOURLY_CAPS.gear, 'and never more than two without a 20');
   assert.ok(w.crawlers.p.favor - favor <= HOURLY_CAPS.favor, `${w.crawlers.p.favor - favor} Favor`);
   assert.ok(w.crawlers.p.gmRewards.filter((r) => r.k === 'heal').length <= HOURLY_CAPS.heal);
   // The allowance comes back.

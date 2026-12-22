@@ -265,6 +265,10 @@ export async function startWorldHostTransport({
         if (closed || !clip) return;
         bc?.postMessage({ kind: 'world/tts', clip });
       },
+      async publishStory(page) {
+        if (closed || !page) return;
+        bc?.postMessage({ kind: 'world/story', page });
+      },
       async publish(snapshot) {
         if (closed) return;
         latestSnapshot = snapshot;
@@ -445,6 +449,17 @@ export async function startWorldHostTransport({
       if (sealed.length >= 195000) return; // keep safely below Firebase 200 KB pub/ev/$id rule
       await relay.put(`rooms/${keys.room}/pub/ev/tts`, { c: sealed }).catch(() => {});
     },
+    /** A page of someone's story, which they asked for. Kept under the relay's 200 KB limit by sending fewer entries. */
+    async publishStory(page) {
+      if (stopped || manuallyClosed || !/^[\w-]{1,48}$/.test(String(page?.crawlerId || ''))) return;
+      let part = page;
+      let sealed = await sealMessage(keys.msgKey, part);
+      while (sealed.length >= 195000 && part.entries.length > 1) {
+        part = { ...part, entries: part.entries.slice(Math.ceil(part.entries.length / 2)), more: true };
+        sealed = await sealMessage(keys.msgKey, part);
+      }
+      if (sealed.length < 195000) await relay.put(`rooms/${keys.room}/pub/ev/story-${page.crawlerId}`, { c: sealed }).catch(() => {});
+    },
     async publish(snapshot) {
       lastSnapshot = snapshot;
       if (manuallyClosed) return;
@@ -511,7 +526,7 @@ export async function redeemWorldCode(code) {
  * Connect a Player client (`world.html`) to the 24/7 World Host.
  * Returns `{ sendAction(action), sendLogs(entries), close() }`.
  */
-export async function connectWorldPlayer({ secret = '', onSnapshot, onCatalog = () => {}, onTts = () => {}, onAssetsReady = () => {}, onStatus = () => {} }) {
+export async function connectWorldPlayer({ secret = '', onSnapshot, onCatalog = () => {}, onTts = () => {}, onStory = () => {}, onAssetsReady = () => {}, onStatus = () => {} }) {
   if (!worldIsCloud()) {
     const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(DEMO_CHANNEL) : null;
     if (bc) {
@@ -520,6 +535,8 @@ export async function connectWorldPlayer({ secret = '', onSnapshot, onCatalog = 
           onCatalog(e.data.catalog);
         } else if (e.data?.kind === 'world/tts' && e.data.clip) {
           onTts(e.data.clip);
+        } else if (e.data?.kind === 'world/story' && e.data.page) {
+          onStory(e.data.page);
         } else if (e.data?.kind === 'world/snapshot' && e.data.snapshot) {
           onStatus({ state: 'online', mode: 'demo' });
           onSnapshot?.(e.data.snapshot);
@@ -613,6 +630,8 @@ export async function connectWorldPlayer({ secret = '', onSnapshot, onCatalog = 
               onTts(clip);
             }
           } catch { /* ignore */ }
+        } else if (ch.key?.startsWith('ev/story-') && ch.c && !ch.initial) {
+          try { onStory(await openMessage(keys.msgKey, ch.c)); } catch { /* ignore */ }
         } else if (ch.key === 'view' && ch.c) {
           try {
             const snap = await openMessage(keys.msgKey, ch.c);

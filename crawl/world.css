@@ -2112,3 +2112,28 @@ button.world-wep-pill[aria-pressed="true"] {
 .page-world .wrest button { min-height: 38px; }
 .page-world button.wroom-act.is-show { border-color: #ec4899; background: color-mix(in srgb, #ec4899 9%, var(--surface)); }
 .page-world button.wroom-act.is-stairs { border-color: #a855f7; background: color-mix(in srgb, #a855f7 14%, var(--surface)); }
+
+/* Story so far: a crawler's whole conversation with the GM, to read back */
+.wf-rule { margin: 8px 0 0; padding: 7px 10px; border-left: 3px solid #1c7ed6; background: color-mix(in srgb, #1c7ed6 10%, var(--surface)); font-size: 0.88rem; line-height: 1.4; }
+.wroll-using { margin: 4px 0; font-weight: 700; }
+.wf-chip.k-used { border-color: #b45309; background: color-mix(in srgb, #f59e0b 16%, var(--surface)); }
+.wstory-host { display: grid; gap: 14px; margin-top: 14px; }
+.wstory { max-width: 820px; margin: 0 auto; width: 100%; box-sizing: border-box; }
+.wstory-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.wstory-head .world-section-title { margin: 0; }
+.wstory-quiet { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 11px; border: 1px solid var(--gold); border-radius: 10px; margin-bottom: 10px; }
+.wstory-book { display: grid; gap: 14px; }
+.wstory-day { margin: 14px 0 0; font-size: 1.05rem; border-bottom: 2px solid var(--border); padding-bottom: 4px; }
+.wstory-room { margin: 4px 0 -6px; font-size: 0.88rem; font-weight: 700; color: var(--muted); }
+.wstory-x { padding-left: 14px; border-left: 3px solid var(--border); }
+.wstory-x.nat20 { border-left-color: var(--gold); }
+.wstory-x.nat1 { border-left-color: var(--accent); }
+.wstory-x p { margin: 4px 0; line-height: 1.55; overflow-wrap: anywhere; }
+.wstory-when { display: flex; gap: 10px; }
+.wstory-nat { color: var(--text); }
+.wstory-said { font-style: italic; }
+.wstory-said::before { content: '“'; }
+.wstory-said::after { content: '”'; }
+.wstory-roll { font-size: 0.88rem; font-weight: 700; }
+.wstory-big { margin: 0; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--gold) 14%, var(--surface)); font-weight: 700; line-height: 1.45; }
+.wstory-older { justify-self: start; margin: 12px 0; min-height: 40px; }

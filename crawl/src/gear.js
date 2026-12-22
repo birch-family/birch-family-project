@@ -9,8 +9,8 @@ import { skillForBase } from './world/ranks.js';
 import { BASES, ELEMENTS, MATERIALS } from './kit/parts.js';
 
 const SINGLE_SLOTS = new Set(['head', 'torso', 'arms', 'legs', 'feet']);
-const MAX_ACCESSORIES = 10;
-const HANDS = 2;
+export const MAX_ACCESSORIES = 10;
+export const HANDS = 2;
 const ALLOWED_AI_DICE = new Set(['1d4', '1d6', '1d8']);
 const ALLOWED_AI_RARITIES = new Set(['common', 'uncommon', 'rare']);
 const DAMAGE_TYPES = ['bludgeoning', 'piercing', 'slashing', 'fire', 'cold', 'lightning', 'acid', 'poison', 'psychic', 'force'];

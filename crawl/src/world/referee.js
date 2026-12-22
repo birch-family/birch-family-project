@@ -20,9 +20,24 @@ export const MAX_DC = 25;
 export const LONG_SHOT_COOLDOWN_MS = 30 * MIN;
 
 /** Most the AI GM can hand one crawler in any hour. "gear" counts items and loot boxes together. */
-export const HOURLY_CAPS = { gear: 2, mod: 4, favor: 3, heal: 2, mana: 2, crowd: 5 };
+export const HOURLY_CAPS = { gear: 2, mod: 4, favor: 3, heal: 2, mana: 2, crowd: 5, lucky: 3, typed20: 1 };
+// "lucky" is what natural 20s can win once the hour's loot is gone. Nobody playing normally throws that many;
+// somebody sending a prompt every fifteen seconds to fish for them does. Only one an hour can be a 20 they typed in.
 /** Most damage a stunt can do to a monster, by the size of the roll that won it. A critical adds half again. */
 export const STUNT_DAMAGE = { routine: 3, risky: 5, bold: 8, longshot: 14 };
+/**
+ * Most damage when the stunt uses up something homemade: a bomb, a rigged charge, a jar of something bad.
+ * It took a won roll to make and there's only one of it, so it has to beat shooting twice. At least three
+ * quarters of it always lands, and it grows with the floor, because the monsters do.
+ */
+export const CHARGE_DAMAGE = { routine: 10, risky: 16, bold: 22, longshot: 32 };
+/** How big a stunt was, by its words or by how hard the roll turned out to be, whichever is more. */
+export const stuntTier = (tier, difficulty) => maxTier(tier || 'routine', num(difficulty) >= TIER_DC.bold ? 'bold' : num(difficulty) >= TIER_DC.risky ? 'risky' : 'routine');
+export function stuntRange(tier, { great = false, charge = false, floor = 1 } = {}) {
+  const table = charge ? CHARGE_DAMAGE : STUNT_DAMAGE;
+  const max = Math.round((table[tier] || table.routine) * (great ? 1.5 : 1) * (charge ? 1 + 0.5 * (Math.max(1, floor) - 1) : 1));
+  return { min: charge ? Math.ceil((max * 3) / 4) : 1, max };
+}
 export const REWARD_WINDOW_MS = HOUR;
 
 /** Heat goes up with big asks and GM loot, and cools by 1 every 10 minutes. */
@@ -48,8 +63,9 @@ const RISKY = /\b(?:climb|jump|leap|swing|vault|balance|sprint|chase|sneak|hide|
 /**
  * How big is what the player typed? Judges only their words; what the GM then tries to hand over is
  * judged again by tierOfEffects, so an innocent-sounding ask can't end in a rifle.
+ * `aboutRules`: they're asking how the game works. That isn't arguing, and quoting a number isn't demanding it.
  */
-export function assessAsk(text, { owned = [] } = {}) {
+export function assessAsk(text, { owned = [], aboutRules = false } = {}) {
   const said = String(text || '');
   // Working on a gun you already carry isn't asking for a gun.
   const mine = owned.flatMap((n) => String(n).toLowerCase().split(/[^a-z]+/)).filter((w) => w.length > 2);
@@ -62,9 +78,10 @@ export function assessAsk(text, { owned = [] } = {}) {
   if (RISKY.test(t)) raise('risky', 'something could go wrong');
   if (gains && GEAR.test(t)) raise('bold', 'asks for gear or loot');
   if (gains && OUTSIZED.test(t)) raise('longshot', 'far beyond anything on this floor');
-  if (DEMANDED_NUMBERS.test(t) && (gains || GEAR.test(t) || OUTSIZED.test(t))) raise('longshot', 'names its own stats');
+  const justAsking = aboutRules && !gains;
+  if (!justAsking && DEMANDED_NUMBERS.test(t) && (gains || GEAR.test(t) || OUTSIZED.test(t))) raise('longshot', 'names its own stats');
   if (CLAIMED_RESULT.test(t)) raise('longshot', 'decides its own result');
-  const pushing = PUSHING.test(t);
+  const pushing = !justAsking && PUSHING.test(t);
   if (pushing) raise(gains ? 'longshot' : 'bold', 'argues with the referee');
   return { tier, reasons, pushing };
 }

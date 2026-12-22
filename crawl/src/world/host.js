@@ -39,6 +39,9 @@ import {
 } from './net.js';
 import { createWorldMap } from './map-view.js';
 import { guardPresses } from './press-guard.js';
+import { createStoryStore } from './story-store.js';
+import { createStory } from './story-ui.js';
+import { storyPage } from './story.js';
 
 window.__crawlWorldBooted = true;
 applyVersionPills();
@@ -73,6 +76,15 @@ let world = (() => {
   }
   return w;
 })();
+// Everyone's story, whole, kept on this computer. The world only remembers the newest lines.
+const stories = createStoryStore();
+const keepStories = () => stories.sync(world).catch(() => {});
+const storyView = createStory({
+  fetchPage: async ({ who, before }) => { await stories.ready(); return storyPage(stories.entries(who), { before }); },
+  recent: (who) => (who ? stories.entries(who).slice(-30) : []),
+  roomName: (id) => getRoom(id)?.title || 'Somewhere',
+  redraw: () => render(),
+});
 let transport = null;
 let nightLog = null;
 let netStatus = { state: 'starting', closed: false, mode: worldIsCloud() ? 'cloud' : 'demo', code: '…', inviteUrl: '', expires: 0, nextRenewAt: 0 };
@@ -213,6 +225,7 @@ function dispatchHost(action) {
       // Quiet heartbeat (player already online, nothing healed): save locally without Firebase egress!
       saveHostWorld(world);
     } else {
+      keepStories();
       broadcastSnapshot();
       render();
       pumpAiQueue();
@@ -223,9 +236,17 @@ function dispatchHost(action) {
   return res;
 }
 
+/** Send a crawler a page of their own story. */
+async function sendStory({ playerId, before, reqId }) {
+  if (!world.crawlers?.[playerId]) return;
+  await stories.ready();
+  transport?.publishStory?.({ crawlerId: playerId, reqId: String(reqId || '').slice(0, 40), ...storyPage(stories.entries(playerId), { before: String(before || '') }) });
+}
+
 /** A request from a player's device: only the things players may do, and a refusal goes back to them. */
 function onPlayerAction(action) {
   const type = String(action?.type || '');
+  if (type === 'world/story') { sendStory(action); return; }
   if (!PLAYER_ACTIONS.has(type)) {
     hostLog('action', { type: type.slice(0, 40), playerId: action?.playerId || null, refused: 'not a player action' }, 'warn');
     return;
@@ -401,7 +422,7 @@ function updateClockOnly() {
 }
 
 function downloadBackup() {
-  const blob = new Blob([JSON.stringify(world, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ ...world, stories: stories.dump() }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `crawl-world-${world.id}.json`;
@@ -432,8 +453,10 @@ function triggerRestoreBackup() {
         flash('Invalid backup file (missing crawlers).');
         return;
       }
-      world = migrateWorld(parsed, { now: Date.now() });
+      const { stories: savedStories, ...savedWorld } = parsed;
+      world = migrateWorld(savedWorld, { now: Date.now() });
       enforceLoadouts(world, catalog);
+      await stories.restore(world, savedStories);
       hostLog('restore-backup', { worldId: world.id, crawlers: Object.keys(world.crawlers).length });
       broadcastSnapshot();
       render();
@@ -772,10 +795,21 @@ function draw() {
     h('h3', { class: 'world-section-title', style: { marginTop: '10px', fontSize: '0.95rem' } }, '📢 Server-Wide Dungeon AI Ticker'),
     h('div', { class: 'world-ticker-log' }, [...(world.ticker || [])].reverse().slice(0, 12).map((t) => h('div', { class: `world-feed-item kind-${t.kind || 'system'}` }, t.text))));
 
+  const reader = roster.some((c) => c.id === storyView.who);
+  const storyCard = h('div', { class: 'wstory-host' },
+    h('section', { class: 'card' },
+      h('h2', { class: 'world-section-title' }, '📖 Stories'),
+      h('p', { class: 'muted small' }, 'Every exchange with the AI GM, kept whole on this computer and included in Download Backup.'),
+      stories.ok ? null : h('p', { class: 'small', role: 'status' }, '⚠️ This browser wouldn’t save the stories, so they will be lost when this page closes. Download a backup to keep them.'),
+      h('div', { class: 'row wrap', style: { gap: '6px' } },
+        roster.map((c) => btn(`${c.name} (${stories.count(c.id)})`, () => { storyView.open(reader && storyView.who === c.id ? '' : c.id); render(); }, { class: storyView.who === c.id ? 'primary small' : 'ghost small', 'aria-pressed': String(storyView.who === c.id) })))),
+    reader ? storyView.render(world.crawlers[storyView.who].name) : null);
+
   fill(appEl,
     updateBanner,
     h('div', { class: 'world-grid-equal' }, serverCard, aiCard),
-    h('div', { class: 'world-grid' }, mapCard, rosterCard));
+    h('div', { class: 'world-grid' }, mapCard, rosterCard),
+    roster.length ? storyCard : null);
 }
 
 bugBtn?.addEventListener('click', () => {
@@ -793,6 +827,7 @@ window.addEventListener('unhandledrejection', (e) => {
 });
 
 async function boot() {
+  keepStories().then(render);
   render();
   const loaded = await loadWorldPack();
   catalog = buildWorldCatalog(loaded.pack);
@@ -832,6 +867,7 @@ async function boot() {
   setInterval(() => {
     const changed = applyWorldTimeTick(world, Date.now());
     if (changed) {
+      keepStories();
       broadcastSnapshot();
       render();
     }
