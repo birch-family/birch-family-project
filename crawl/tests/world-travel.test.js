@@ -61,7 +61,7 @@ test('something alive in the way stops you there, and routes go round it when th
 });
 
 test('a route never goes through a sealed room or picks a boss when there is another way', () => {
-  const w = setup();
+  const w = setup(); w.crawlers.p.bossLog = ['night-butcher', 'the-shusher'];
   assert.equal(planRoute(w, 'p', 'arrivals-hall'), null, 'the stairs aren’t a hallway');
   for (const r of FLOORS[1].rooms) {
     if (r.id === 'hallway') continue;
@@ -162,8 +162,9 @@ test('a boss drops better loot and the neighborhood map, and stays down for hour
 });
 
 test('any stairwell gets you off the floor', () => {
-  for (const id of ['floor1-stairs', 'fire-stairs', 'trapdoor-stairs']) {
+  for (const id of ['fire-stairs', 'performers-ramp', 'trapdoor-stairs']) {
     const w = setup({ at: getRoom(id).exits[0] });
+    w.crawlers.p.bossLog = ['night-butcher', 'the-shusher'];
     assert.equal(act(w, { type: 'world/move', roomId: id }).world.crawlers.p.survived, true, id);
   }
 });

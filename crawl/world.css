@@ -2137,3 +2137,52 @@ button.world-wep-pill[aria-pressed="true"] {
 .wstory-roll { font-size: 0.88rem; font-weight: 700; }
 .wstory-big { margin: 0; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--gold) 14%, var(--surface)); font-weight: 700; line-height: 1.45; }
 .wstory-older { justify-self: start; margin: 12px 0; min-height: 40px; }
+
+/* The people side: skill hints, jobs, duels, becoming somebody, leaving together */
+.wskill-hint { margin: 6px 0 0; font-weight: 600; color: #1c7ed6; }
+.wskill-hint.is-resting { color: var(--warn); }
+@media (prefers-color-scheme: dark) { .wskill-hint { color: #74b8f5; } }
+.wf-chip.k-rest { border-style: dashed; }
+.wsigns { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 0; min-width: 0; }
+.wsky, .wlast { background: rgba(10, 14, 22, 0.72); color: #fff; border-color: rgba(255, 255, 255, 0.28); }
+.wjob { display: grid; gap: 8px; justify-items: start; margin: 10px 0; padding: 11px 12px; border-radius: 12px; border: 1.5px solid #d97706; background: color-mix(in srgb, #f59e0b 8%, var(--surface)); }
+.wjob > * { margin: 0; max-width: 100%; }
+.wjob p { line-height: 1.45; }
+.wjob.is-ready { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 9%, var(--surface)); }
+.wjob.is-talk { border-color: #0891b2; background: color-mix(in srgb, #06b6d4 8%, var(--surface)); }
+.wjob-title { font-size: 1.02rem; }
+.wjob-done { margin: 8px 0; }
+.wjob-ways { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; width: 100%; font-size: 0.9rem; }
+.wjob-ways li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 6px; align-items: start; }
+.wjob-ways li > div { display: grid; gap: 1px; }
+.wjob-ways .is-met { font-weight: 700; }
+.wjobs-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.wjobs-list > li { display: grid; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.wjobs-list > li:last-child { border-bottom: 0; padding-bottom: 0; }
+.wjobs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.page-world button.wjobs-drop { justify-self: start; min-height: 32px; padding: 2px 10px; font-size: 0.8rem; }
+.wcompany { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.wcompany-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.wduel-ask { flex: 1 1 100%; display: grid; gap: 8px; justify-items: start; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); }
+.wduel-ask p { margin: 0; line-height: 1.45; }
+.wduel-me { margin: 8px 0; display: grid; gap: 5px; }
+.wmuster { border-color: #a855f7; background: color-mix(in srgb, #a855f7 14%, var(--surface)); }
+.wbecome { margin-bottom: 2px; }
+.wbecome h3 { margin: 14px 0 8px; }
+.wbecome-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 10px; }
+.page-world button.wbecome-pick { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 6px; text-align: left; padding: 12px; border-radius: 12px; border: 1.5px solid var(--border); background: var(--surface); color: var(--text); font-weight: 500; white-space: normal; }
+.page-world button.wbecome-pick:hover { border-color: var(--accent); }
+.page-world button.wbecome-pick.on { border-color: #a855f7; background: color-mix(in srgb, #a855f7 12%, var(--surface)); box-shadow: 0 0 0 1px #a855f7; }
+.wbecome-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 1.02rem; }
+.wbecome-name .ico { font-size: 1.4rem; }
+.wbecome-pick ul { margin: 0; padding-left: 18px; display: grid; gap: 2px; font-size: 0.88rem; }
+.wbecome-pick em { font-size: 0.9rem; }
+.wbecome-pick small { opacity: 0.82; margin-top: auto; }
+.wbecome-sign { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); display: grid; gap: 10px; justify-items: start; }
+.wbecome-sign p { margin: 0; line-height: 1.5; max-width: 75ch; }
+.wgrow { margin-bottom: 12px; }
+.wgrow-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.wgrow-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.wgrow-list li:last-child { border-bottom: 0; }
+.wgrow-list p { margin: 3px 0 0; }
+.page-world .wgrow-list button { min-width: 46px; min-height: 40px; }

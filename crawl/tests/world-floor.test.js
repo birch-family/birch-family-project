@@ -4,12 +4,13 @@ import assert from 'node:assert/strict';
 
 import * as one from '../src/world/floor1.js';
 import * as two from '../src/world/floor2.js';
+import * as three from '../src/world/floor3.js';
 import { FLOORS, LAST_FLOOR, ROAMERS, WORLD_ROOMS, ROOM_BY_ID, FLOOR_SIZE, hoodBox, hoodOf, getRoom, findRoute, mapLabel, placeAt, isStairwell, walkLine, directionLabel } from '../src/world/map.js';
 import { WORLD_BASE_ITEMS } from '../src/world/state.js';
 import { slotFor } from '../src/kit/kit.js';
 import { themeOf } from '../src/arena/plan.js';
 
-const DATA = { 1: one, 2: two };
+const DATA = { 1: one, 2: two, 3: three };
 const floors = Object.values(FLOORS);
 const segments = (pts) => pts.slice(1).map((q, i) => [pts[i], q]);
 const span = ([a, b]) => ({ x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) });
@@ -40,6 +41,26 @@ for (const F of floors) test(`${F.name}: every place can be walked to from the e
   }
   // A sealed boss room must not be the only way on.
   for (const r of F.rooms) if (!r.sealed && r.id !== F.start) assert.ok(findRoute(F.start, r.id, { through: (id) => !getRoom(id).sealed }), `${r.id} without passing a sealed room`);
+});
+
+for (const F of floors) test(`${F.name}: every way down is behind a neighborhood’s boss, and at least two whole neighborhoods from the start`, () => {
+  const stairs = F.rooms.filter((r) => isStairwell(r.id)); const home = getRoom(F.start).hood;
+  for (const s of stairs) {
+    assert.notEqual(s.hood, home, `${s.id} isn’t where everybody starts`);
+    if (s.toll >= 2) continue; // its own door counts bosses, which comes to the same thing
+    assert.equal(findRoute(F.start, s.id, { through: (id) => !getRoom(id).boss }), null, `${s.id} is behind a boss`);
+    // The fewest neighborhoods anybody can set foot in on the way there: the one they start in, one more, and the one with the stairs.
+    let best = Infinity; const seen = new Map(); const queue = [[F.start, new Set([home])]];
+    while (queue.length) {
+      const [id, been] = queue.shift(); const key = `${id}|${[...been].sort()}`; if (seen.has(key)) continue; seen.set(key, 1);
+      if (id === s.id) { best = Math.min(best, been.size); continue; }
+      if (been.size >= 3) continue;
+      for (const ex of getRoom(id).exits) { const h = getRoom(ex).hood; queue.push([ex, h ? new Set([...been, h]) : been]); }
+    }
+    const toll = Math.max(0, ...F.rooms.map((r) => r.toll || 0));
+    // Streets skirt around neighborhoods, so a street may ask for bosses instead: two bosses is two neighborhoods.
+    if (best < 3) assert.equal(findRoute(F.start, s.id, { through: (id) => !getRoom(id).toll }) === null && toll >= 2, true, `${s.id} is only ${best} neighborhoods in and nothing stops you`);
+  }
 });
 
 test('ids are unique and safe to use as Firebase keys, and names are not shared', () => {

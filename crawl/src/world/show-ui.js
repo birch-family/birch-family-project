@@ -2,14 +2,15 @@
 // reel you arrive to, letters, interviews, fan boxes, Duty Free). It only draws and asks; the rules are in
 // fame.js, showbiz.js, descent.js and shop.js.
 
-import { h, btn } from '../ui.js';
+import { h, btn, stressed } from '../ui.js';
 import { FLOORS, LAST_FLOOR, floorClosesAt, floorOf, formatCollapseCountdown, getRoom, isStairwell } from './map.js';
 import { formatCooldown } from './cooldowns.js';
 import { FAN_MILESTONES, STYLES, crowd, fameOf, fameRank, fanVote, hasFame, watchingNow } from './fame.js';
 import { ACHIEVEMENTS, ACHIEVEMENT_BY_ID } from './achievements.js';
 import { SHOW_BY_ID, SHOWS } from './shows.js';
 import { highlightReel } from './descent.js';
-import { SHOP_ROOM, shopStock } from './shop.js';
+import { isShop, shopStock } from './shop.js';
+import { becomingOf, hasBecome } from './becoming.js';
 import { GROWTH_STATS, POINTS_PER_LEVEL, savedPoints } from './levels.js';
 
 const STAT = { str: 'Strength', int: 'Intelligence', con: 'Constitution', dex: 'Dexterity', cha: 'Charisma' };
@@ -18,6 +19,12 @@ const tile = (label, value, more = '') => h('div', { class: 'wshow-tile' }, h('s
 const styleName = (k) => STYLES[k]?.[1] || k;
 const styleIcon = (k) => STYLES[k]?.[0] || '🎬';
 
+/** What's different about a floor, for somebody about to step onto it. */
+const ARRIVE = {
+  2: 'The cameras come on. From there, people are watching.',
+  3: 'It’s a whole city, under a sky. You choose a race and a class there, and spend every stat point you’ve saved.',
+};
+
 /** send(action), busy(type), item(id) → an item's link, name(id), stat(key) → its modifier, redraw(). */
 export function createShow({ send, busy, item, name, stat, redraw }) {
   let sure = false; let sureAt = ''; // whether the stairs have been asked about, and which
@@ -25,14 +32,14 @@ export function createShow({ send, busy, item, name, stat, redraw }) {
   // ------------------------------------------------------------------ the way down
   function wayDown(world, me, now) {
     const floor = FLOORS[floorOf(me.roomId)]; const closes = formatCollapseCountdown(floorClosesAt(world, floor.n), now);
-    if (floor.n >= LAST_FLOOR) return h('div', { class: 'wshow-card is-stairs' }, h('b', null, '⬇️ This is a way down, and it’s shut'), h('p', { class: 'small' }, `It opens when ${floor.name} closes${closes.collapsed ? '' : `, in ${closes.text}`}. Until then it’s a safe place to rest. Floor Three is still being built.`));
+    if (floor.n >= LAST_FLOOR) return h('div', { class: 'wshow-card is-stairs' }, h('b', null, '⬇️ This is a way down, and it’s shut'), h('p', { class: 'small' }, `It opens when ${floor.name} closes${closes.collapsed ? '' : `, in ${closes.text}`}. Until then it’s a safe place to rest. The floor below is still being built.`));
     const mates = Object.values(world.crawlers || {}).filter((c) => c.id !== me.id && me.partyId && c.partyId === me.partyId && floorOf(c.roomId) === floor.n).map((c) => c.name);
     const next = FLOORS[floor.n + 1];
     return h('div', { class: 'wshow-card is-stairs' },
       h('b', null, `⬇️ The stairs to ${next.name}`),
       h('ul', { class: 'small' },
         h('li', null, 'You arrive with full health and Mana, and keep everything you carry.'),
-        h('li', null, 'The cameras come on. From there, people are watching.'),
+        h('li', null, ARRIVE[next.n]),
         h('li', null, `You can’t come back up.${mates.length ? ` ${mates.join(' and ')} ${mates.length === 1 ? 'is' : 'are'} still on this floor, but you’ll stay in the same party.` : ''}`),
         closes.collapsed ? null : h('li', null, `${floor.name} closes in ${closes.text}. Anyone who isn’t at the stairs by then falls, and loses half their gold and health.`)),
       h('div', { class: 'row wrap', style: { gap: '8px' } }, 
@@ -83,24 +90,24 @@ export function createShow({ send, busy, item, name, stat, redraw }) {
   }
 
   function shop(world, me, now) {
-    if (me.roomId !== SHOP_ROOM || (world.rooms?.[SHOP_ROOM]?.mobs || []).some((m) => !m.down)) return null;
-    const { items, changesAt } = shopStock(world, now); const gold = Number(me.gold) || 0;
+    if (!isShop(me.roomId) || (world.rooms?.[me.roomId]?.mobs || []).some((m) => !m.down)) return null;
+    const { items, changesAt, dark, nightly } = shopStock(world, now, me.roomId, becomingOf(me).cut); const gold = Number(me.gold) || 0;
     return h('div', { class: 'wshow-card' }, h('b', null, '🛍️ On the shelves'), h('ul', { class: 'wshop' }, items.map((x, i) => h('li', null, item(x.itemId, `shop${i}`), btn(`${x.price} Gold`, () => send({ type: 'world/buy', itemId: x.itemId }), { class: gold >= x.price ? 'primary small' : 'ghost small', disabled: gold < x.price || busy('world/buy'), 'aria-label': `Buy the ${name(x.itemId)} for ${x.price} Gold` })))),
-      h('p', { class: 'muted small' }, `You have ${gold} Gold. New stock in ${formatCooldown(changesAt - now)}.`));
+      h('p', { class: 'muted small' }, `You have ${gold} Gold. New stock in ${formatCooldown(changesAt - now)}.${dark ? ' 🌙 Night prices: a quarter off.' : nightly ? ' Everything’s a quarter off after dark.' : ''}`));
   }
 
   // ------------------------------------------------------------------ the tab
   function points(me) {
     const n = savedPoints(me); const level = Number(me.level) || 1;
     return h('section', { class: 'card' }, h('h2', { class: 'world-section-title' }, '🔒 What your levels are worth', h('span', { class: 'pill small' }, `${n} points saved`)),
-      h('p', { class: 'small' }, `Every level gives you ${POINTS_PER_LEVEL} stat points. As in the books, they stay locked until the Third Floor, when you choose a race and class and spend them all. You’re Level ${level}, so you have ${n} waiting.`),
+      h('p', { class: 'small' }, `Every level gives you ${POINTS_PER_LEVEL} stat points. As in the books, they stay locked until the Third Floor, when you choose a race and class and spend them all. You’re Level ${level}, so you have ${n} waiting.${floorOf(me.roomId) >= 3 ? ' That’s here: see Registrar Quill, in the Hall of Identities.' : ''}`),
       h('p', { class: 'small' }, me.growth ? `🍪 You’ve eaten a Glow-Up Biscuit, so each new level adds +1 to ${GROWTH_STATS.map((k) => STAT[k]).join(', ')} right away instead. So far: +${Number(me.growth.levels) || 0}.` : 'Until then you get stronger from gear, from using your skills, and from what you find. There’s a rumor of a biscuit on Floor Two that makes levels count straight away.'));
   }
 
   function trophies(me) {
     const have = [...(me.achievements || [])].reverse().map((a) => ({ ...a, ...ACHIEVEMENT_BY_ID.get(a.id) })).filter((a) => a.name);
     return h('section', { class: 'card' }, h('h2', { class: 'world-section-title' }, '🏆 Achievements', h('span', { class: 'muted small' }, `${have.length} of ${ACHIEVEMENTS.length}`)),
-      have.length ? h('ul', { class: 'wtrophies' }, have.map((a) => h('li', null, h('span', { class: 'ico' }, a.icon), h('div', null, h('b', null, a.name), h('p', { class: 'small' }, a.text))))) : h('p', { class: 'muted small' }, 'None yet. The System hands them out for things you didn’t know it was counting.'));
+      have.length ? h('ul', { class: 'wtrophies' }, have.map((a) => h('li', null, h('span', { class: 'ico' }, a.icon), h('div', null, h('b', null, a.name), h('p', { class: 'small' }, stressed(a.text)))))) : h('p', { class: 'muted small' }, 'None yet. The System hands them out for things you didn’t know it was counting.'));
   }
 
   function offAir(me) {
@@ -146,7 +153,7 @@ export function createShow({ send, busy, item, name, stat, redraw }) {
       if (safe && box) { const done = fanVote(box, now).done; if (done || box.pick < 0) chips.push({ tab: true, label: `🎁 ${box.name}`, small: done ? 'The votes are in. Open it' : 'Your fans are voting. Have a say' }); }
       return { chips, cards: [arrival(me, now), me.show ? interview(me) : null, shop(world, me, now), stairs && sure ? wayDown(world, me, now) : null].filter(Boolean) };
     },
-    tab: (me, now) => h('div', { class: 'world-grid-equal' }, h('div', { class: 'wshow-col' }, hasFame(me) ? onAirCard(me, now) : offAir(me), hasFame(me) ? offers(me, now) : null), h('div', { class: 'wshow-col' }, points(me), trophies(me))),
+    tab: (me, now) => h('div', { class: 'world-grid-equal' }, h('div', { class: 'wshow-col' }, hasFame(me) ? onAirCard(me, now) : offAir(me), hasFame(me) ? offers(me, now) : null), h('div', { class: 'wshow-col' }, hasBecome(me) ? null : points(me), trophies(me))),
     /** Something on the tab wants the player: a letter, a vote to sway, a box to open. */
     calls: (me, now) => (me.invite ? 1 : 0) + (me.fanBox && (me.fanBox.pick < 0 || fanVote(me.fanBox, now).done) ? 1 : 0),
     signature: (me) => [me.fame?.views, me.fame?.followers, me.fanBox?.id, me.fanBox?.pick, me.invite?.id, me.show?.id, me.show?.q, (me.achievements || []).length, me.arrival?.at, me.growth?.levels ?? '', (me.descents || []).length].join('~'),

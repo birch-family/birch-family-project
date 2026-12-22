@@ -3,7 +3,7 @@
 What each floor is for, how one leads into the next, and what is built. Read this before adding a system
 to Crawl World: if it belongs to a later floor, build it there.
 
-**Built: Floors One and Two. Planned: Three, Four and Five.**
+**Built: Floors One, Two and Three. Planned: Four and Five.**
 
 ## The idea
 
@@ -27,10 +27,12 @@ before then. Skills rise with use on every floor, and that is what makes a crawl
 tricks, talking. On Floor Two the audience gets bored of a repeat. On Floor Three the counts decide which
 classes are offered. On Floor Four they decide which sponsors bid.
 
-**The clock.** Floor One collapses at a time that never moves. Each later floor closes a set time after
-that. Going down early is allowed and means more time on the next floor. Nobody can go back up.
+**The clock.** Each floor closes a set time after the one above it. Going down early is allowed and means more
+time on the next floor. When every crawler is at a stairwell the floor closes a minute later, and everyone
+starts the next one together with its full time. Nobody can go back up.
 
-**The way down.** Taking a staircase heals you completely. Anybody still on a floor when it collapses
+**The way down.** Every stairwell is past at least two neighborhoods and at least one boss, so nobody stumbles
+on one. Taking a staircase heals you completely. Anybody still on a floor when it collapses
 falls to the next one, hurt and poorer, and arrives without a highlight reel. (In the books they'd be dead.
 This is a family game that goes on while people are asleep.)
 
@@ -38,7 +40,8 @@ This is a family game that goes on while people are asleep.)
 
 ## Floor One: learn
 
-Nine neighborhoods, 86 places. Closed to viewers, as in the books.
+Nine neighborhoods, 88 places. Closed to viewers, as in the books. Each neighborhood has somebody with a job for
+you, and on the last day the streets get rougher and richer.
 
 ## Floor Two: be seen
 
@@ -59,12 +62,19 @@ cul-de-sac, a school, a studio. Danger starts about where the middle of Floor On
 
 Popularity gives you prizes on this floor, never fighting strength directly.
 
-## Floor Three: become (planned)
+## Floor Three: become
 
-- Choose a **race and a class**. The offers come from your deeds, so two crawlers get different lists.
+A ruined city under an open sky: nine new neighborhoods, 82 places.
+
+- **A race and a class.** The offers come from your deeds, so two crawlers get different lists. Staying as you
+  are is always on it, and is a good choice.
 - **Spend the points** you've saved, in a safe room.
-- Towns with people who want things: the first real **quests**, with more than one way to finish them.
-- Early **sponsor interest**: hints about who's watching, and what they like.
+- **Jobs** with more than one way to finish them. Each way pays differently and changes the place.
+- **Day and night.** An hour or so of each. After dark the streets are worse and the pawnshop is cheaper.
+- **Something that moves**, in a new disguise every time.
+
+Still wanted here: early **sponsor interest** (hints about who's watching, and what they like), and jobs that lead
+into one another.
 
 ## Floor Four: be owned (planned)
 
@@ -83,8 +93,9 @@ Popularity gives you prizes on this floor, never fighting strength directly.
 ## What this is based on
 
 Floors One and Two follow the published tabletop material we own for those floors, and what's widely known
-of the books. **We don't have the core rulebook that covers Floors Three to Five.** Those sections are our own
-design around the broad shape of the story, and should be checked against it before they're built.
+of the books. **We don't have the core rulebook that covers Floors Three to Five.** Floor Three as built, and the
+plans for Four and Five, are our own design around the broad shape of the story. Check them against the book when
+we have it: the numbers for races, classes and stat points are the likeliest to change.
 
 Every neighborhood, monster, show and line of text here is invented for this game. This repository is
 public: don't copy names or text from the books or the adventure packs into it.
@@ -94,5 +105,5 @@ public: don't copy names or text from the books or the adventure packs into it.
 1. Write `src/world/floorN.js` in the same form as `floor2.js`: neighborhoods, streets, links, wanderers.
 2. Add it to `FLOORS` in `src/world/map.js`. `tests/world-floor.test.js` then checks that everything can be
    reached, nothing overlaps and every reward is real.
-3. Give it a closing time in `floorClosesAt`, its own scenery (see `src/arena/scene-two.js`), its own
-   items and box pools (see `src/world/items2.js`), and a line for the AI GM in `FLOOR_BRIEF` (`state.js`).
+3. Raise `LAST_FLOOR` and give it a closing time in `CLOCKS`, its own scenery (see `src/arena/scene-three.js`), its own
+   items and box pools (see `src/world/items3.js`), and a line for the AI GM in `FLOOR_BRIEF` (`state.js`).

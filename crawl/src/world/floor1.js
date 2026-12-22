@@ -8,12 +8,16 @@
 //
 // The first ten rooms are the original floor. Saved crawlers know them by these ids, so the ids, the
 // things to search and the monsters in them must stay as they are.
+//
+// Every way down is behind a neighborhood's boss, and at least two whole neighborhoods from the start.
+// tests/world-floor.test.js holds every floor to that.
 
 /** One of anything to search. Leave `check` out if it needs no roll. `charts` fills in the neighborhood's map. */
 const poi = (id, label, icon, text, more = {}) => ({ id, label, icon, check: null, text, ...more });
 const mob = (id, name, hp, evade, damage, attackName, xp, more = {}) => ({ id, name, hp, maxHp: hp, evade, damage, attackName, xp, ...more });
 const place = (id, at, title, subtitle, kind, more = {}) => ({ id, at, title, subtitle, kind, saferoom: false, pois: [], mobs: [], ...more });
-const street = (id, at, title, tier, run, description) => ({ id, at, title, subtitle: 'Lichen-lit street', kind: 'street', tier, run, saferoom: false, description, pois: [], mobs: [] });
+// `toll`: its barrier only lifts for a crawler who has beaten that many bosses (barred in map.js).
+const street = (id, at, title, tier, run, description, more = {}) => ({ id, at, title, subtitle: 'Lichen-lit street', kind: 'street', tier, run, saferoom: false, description, pois: [], mobs: [], ...more });
 
 // ==================================================================== The Arrivals Quarter
 const ARRIVALS = [
@@ -97,7 +101,7 @@ const ARRIVALS = [
     saferoom: true,
     description: 'Holographic viewer-ratings boards flicker above a bronze trading kiosk. Crawlers leave chalk notes here for whoever comes next.',
     pois: [
-      { id: 'bounty-board', label: 'Glowing Bounty Board', icon: '📋', check: null, text: 'BOUNTY ACTIVE: Clear the Screaming Baboons in the Commons or locate the Floor 1 Collapse Stairwell before Day 6!', leadsTo: 'baboon-den', leadText: 'The bounty is on the baboons in the Commons.' },
+      { id: 'bounty-board', label: 'Glowing Bounty Board', icon: '📋', check: null, text: 'BOUNTY ACTIVE: Clear the Screaming Baboons in the Commons! And find a way down before Day 6. There are three, and none of them are near here.', leadsTo: 'baboon-den', leadText: 'The bounty is on the baboons in the Commons.' },
     ],
     mobs: [],
   },
@@ -144,19 +148,11 @@ const ARRIVALS = [
       { id: 'dungeon-baboon', name: 'Dungeon Baboon', hp: 14, maxHp: 14, evade: 12, damage: '1d6+2', attackName: 'Frenzied Mauling', xp: 35 },
     ],
   },
-  {
-    id: 'floor1-stairs',
-    at: [5, 1],
-    title: 'Floor 1 Collapse Stairwell',
-    subtitle: 'Objective · Descend before Day 6 Collapse',
-    kind: 'stairwell',
-    saferoom: true,
-    description: 'A towering obsidian archway ringed with countdown runes. Crawlers who reach this stairwell before the 6-day Floor Collapse timer hits zero survive to Floor Two!',
-    pois: [
-      { id: 'stairwell-gate', label: 'Floor Two Descent Gate', icon: '⬇️', check: null, text: 'STAIRWELL LOCKED UNTIL FLOOR COLLAPSE CHECK-IN — your crawler is logged as safe at the Floor 1 Stairwell!' },
-    ],
-    mobs: [],
-  },
+  // This was a way down until v0.24. Saved crawlers know the id, so the place stays and the stairs don't.
+  place('floor1-stairs', [5, 1], 'The Sealed Stairwell', 'Closed for being too convenient', 'corridor', {
+    description: 'An obsidian archway ringed with countdown runes, bricked up from side to side. The mortar is still wet. A brass plaque says THIS STAIRWELL HAS BEEN RELOCATED FOR YOUR ENTERTAINMENT. The Toll Road leads on to the east.',
+    pois: [poi('stairwell-gate', 'The Relocation Notice', '🧱', '“Every way down is now at the far side of somebody else’s neighborhood, with that somebody standing in front of it. Try the offices, the funfair or the theater. We regret nothing. — The System”')],
+  }),
   // ---------------------------------------------------------------- behind the pretzel counter
   place('grease-trap', [0, 3], 'The Grease Trap', 'Something is bubbling', 'danger', {
     boss: 'hood', theme: 'kitchen',
@@ -244,10 +240,14 @@ const OVERTIME = [
     description: 'A beanbag, a dim lamp, and a speaker playing waves. The door locks from the inside. It is the kindest room in the building and nobody was ever given time to use it.',
     pois: [poi('mindful-basket', 'Mindfulness Basket', '🧘', 'Under the stress balls is a Healing Potion with a sticky note: YOU MATTER (LIMIT ONE).', { rewardItem: 'healing-potion' })],
   }),
-  place('fire-stairs', [2, 3], 'The Fire Stairs', 'Stairwell · Do not prop open', 'stairwell', {
+  place('visitors-desk', [2, 3], 'The Visitors’ Desk', 'Badges must be worn', 'corridor', {
+    description: 'A curved desk, a dead fern and a tray of sticky badges that all say HELLO MY NAME IS TEMP. Broad marble steps lead down to the south. There’s a fire exit sign, and it points straight at the corner office.',
+    pois: [poi('exit-sign', 'The Fire Exit Sign', '🚸', 'You follow the arrow with your finger. The stairs are through the corner office. Of course they are. Somebody measured this building for spite.', { leadsTo: 'fire-stairs', leadText: 'The fire stairs are behind the corner office' })],
+  }),
+  place('fire-stairs', [3, 3], 'The Fire Stairs', 'Stairwell · Do not prop open', 'stairwell', {
     saferoom: true, stairs: true,
-    description: 'A push-bar door opens on concrete steps going down much further than the building did. Countdown runes glow on every landing. This counts: reach any stairwell before the collapse and you live.',
-    pois: [poi('fire-door', 'Descent Gate', '⬇️', 'SEALED UNTIL COLLAPSE. Your crawler is logged as safe here. An alarm will sound if you smile.')],
+    description: 'Behind the big desk, a push-bar door opens on concrete steps going down much further than the building did. Countdown runes glow on every landing. This counts: reach any stairwell before the collapse and you live.',
+    pois: [poi('fire-door', 'Descent Gate', '⬇️', 'Your crawler is logged as safe here. An alarm will sound if you smile.')],
   }),
   place('smoking-balcony', [5, 2], 'The Smoking Balcony', 'A view of the abyss', 'loot', {
     description: 'Plastic chairs, a full ashtray, and a railing over nothing. Far below, green lichen marks out streets you haven’t walked yet. A walkway leads east.',
@@ -357,6 +357,11 @@ const MIDWAY = [
     description: 'Sawdust, a single spotlight, and a crowd you can hear but not see. A drumroll starts. Something enormous and white waddles into the light and lowers its neck.',
     pois: [poi('ringmasters-trunk', 'The Ringmaster’s Trunk', '🎪', 'Whips, whistles, and one Healing Potion marked FOR THE ANIMALS.', { rewardItem: 'healing-potion' })],
     mobs: [mob('honkus-maximus', 'Honkus Maximus', 56, 13, '1d8+4', 'Colosseum Honk', 150, { boss: true, size: 'large', look: { body: 'flyer', fur: '#f4efe6', extras: ['crown'] }, description: 'A goose the size of a van.' })],
+  }),
+  place('performers-ramp', [5, 2], 'The Performers’ Ramp', 'Stairwell · Exit through the goose', 'stairwell', {
+    saferoom: true, stairs: true,
+    description: 'Behind the ring a sawdust ramp winds down past posters of acts that never came back up. The last one is blank, and roughly your height. This counts: reach any stairwell before the collapse and you live.',
+    pois: [poi('ramp-gate', 'Descent Gate', '⬇️', 'Your crawler is logged as safe here. Thank you for visiting the Midway. Please take your feathers with you.')],
   }),
 ];
 
@@ -500,7 +505,7 @@ const CURTAIN_CALL = [
   place('trapdoor-stairs', [3, 3], 'The Trapdoor Stairs', 'Stairwell · Exit, pursued', 'stairwell', {
     saferoom: true, stairs: true,
     description: 'Under the stage a trapdoor opens on a spiral stair, lit from below by countdown runes. This counts: reach any stairwell before the collapse and you live.',
-    pois: [poi('trapdoor-gate', 'Descent Gate', '⬇️', 'SEALED UNTIL COLLAPSE. Your crawler is logged as safe here. Take a bow.')],
+    pois: [poi('trapdoor-gate', 'Descent Gate', '⬇️', 'Your crawler is logged as safe here. Take a bow.')],
   }),
 ];
 
@@ -537,7 +542,7 @@ const MANAGEMENT = [
 const STREETS = [
   street('drip-alley', [3, 4], 'Drip Alley', 1, 'v', 'Green lichen and a slow leak. Half the drips land on stone. The other half land on something softer.'),
   street('lint-lane', [1, 9], 'Lint Lane', 1, 'v', 'The brick gives way to yellow tile and the air turns warm and soapy. Grey fluff drifts along at ankle height.'),
-  street('toll-road', [6, 6], 'The Toll Road', 2, 'h', 'A wide indoor street under strings of lichen lamps. There’s a toll booth. Nobody is in it. The barrier is chewed.'),
+  street('toll-road', [6, 6], 'The Toll Road', 2, 'h', 'A wide indoor street under strings of lichen lamps. There’s a toll booth. Nobody is in it. The barrier is chewed, but it knows who’s who.', { toll: 2 }),
   street('escalator-row', [6, 1], 'Escalator Row', 2, 'h', 'Six escalators side by side, all going down, wherever you’re trying to get to.'),
   street('skybridge', [13, 2], 'The Skybridge', 3, 'h', 'Glass on both sides and nothing underneath. Someone has breathed on the outside and drawn a smile.'),
   street('service-ramp', [17, 4], 'The Service Ramp', 3, 'v', 'Oil stains, a flickering arrow, and organ music coming up the ramp at slightly the wrong speed.'),
@@ -576,14 +581,14 @@ export const LINKS = [
   ['cart-corral', 'express-lane'], ['cart-corral', 'pharmacy-counter'], ['express-lane', 'staff-break-room'], ['express-lane', 'free-samples', 'h'],
   ['express-lane', 'aisle-nine'], ['aisle-nine', 'free-samples', 'h'], ['aisle-nine', 'dairy-wall'], ['dairy-wall', 'staff-break-room'], ['dairy-wall', 'night-freezer', 'h'],
   // Overtime
-  ['revolving-lobby', 'cubicle-farm'], ['revolving-lobby', 'wellness-room'], ['cubicle-farm', 'copy-room'], ['cubicle-farm', 'fire-stairs'], ['cubicle-farm', 'smoking-balcony', 'h'],
-  ['copy-room', 'endless-meeting'], ['endless-meeting', 'supply-closet'], ['smoking-balcony', 'corner-office', 'v'],
+  ['revolving-lobby', 'cubicle-farm'], ['revolving-lobby', 'wellness-room'], ['cubicle-farm', 'copy-room'], ['cubicle-farm', 'visitors-desk'], ['cubicle-farm', 'smoking-balcony', 'h'],
+  ['copy-room', 'endless-meeting'], ['endless-meeting', 'supply-closet'], ['smoking-balcony', 'corner-office', 'v'], ['corner-office', 'fire-stairs'],
   // The Last Stop
   ['turnstiles', 'platform-zero'], ['turnstiles', 'newsstand'], ['newsstand', 'ticket-office'], ['ticket-office', 'platform-zero'], ['platform-zero', 'lost-property'],
   ['platform-zero', 'tunnel-mouth'], ['platform-zero', 'signal-box', 'h'], ['tunnel-mouth', 'quiet-car'],
   // The Midway
   ['midway-gate', 'rigged-row'], ['midway-gate', 'first-aid-tent'], ['rigged-row', 'mirror-house'], ['rigged-row', 'carousel'], ['rigged-row', 'fried-everything'],
-  ['carousel', 'love-tunnel'], ['first-aid-tent', 'prize-depot'], ['prize-depot', 'fried-everything'], ['fried-everything', 'big-top'],
+  ['carousel', 'love-tunnel'], ['first-aid-tent', 'prize-depot'], ['prize-depot', 'fried-everything'], ['fried-everything', 'big-top'], ['big-top', 'performers-ramp'],
   // The Spin Cycle
   ['coin-laundry', 'washer-wall'], ['coin-laundry', 'folding-tables'], ['folding-tables', 'sock-museum'], ['sock-museum', 'dryer-row'], ['washer-wall', 'dryer-row'],
   ['washer-wall', 'dry-cleaner'], ['dryer-row', 'floor-drain', 'v'], ['floor-drain', 'boiler-room'],
@@ -599,7 +604,7 @@ export const LINKS = [
   ['maintenance', 'drip-alley'], ['drip-alley', 'cart-corral'], ['food-stall', 'lint-lane'], ['lint-lane', 'coin-laundry'], ['floor1-stairs', 'toll-road'], ['toll-road', 'rent-day-plaza'],
   ['free-samples', 'escalator-row'], ['escalator-row', 'revolving-lobby'], ['smoking-balcony', 'skybridge'], ['skybridge', 'turnstiles'], ['tunnel-mouth', 'service-ramp'], ['service-ramp', 'mirror-house'],
   ['prize-depot', 'popcorn-path'], ['popcorn-path', 'grand-foyer'], ['hedge-maze', 'gravel-walk'], ['gravel-walk', 'stage-door'], ['dryer-row', 'gutter-street'], ['gutter-street', 'potting-shed'],
-  ['fire-stairs', 'atrium-steps'], ['atrium-steps', 'rent-day-plaza'], ['garden-cafe', 'dead-letter-street'], ['dead-letter-street', 'rent-day-plaza'], ['rent-day-plaza', 'boardwalk'], ['boardwalk', 'midway-gate'],
+  ['visitors-desk', 'atrium-steps'], ['atrium-steps', 'rent-day-plaza'], ['garden-cafe', 'dead-letter-street'], ['dead-letter-street', 'rent-day-plaza'], ['rent-day-plaza', 'boardwalk'], ['boardwalk', 'midway-gate'],
 ];
 
 /** What can step out at you in a street, by the street's tier. */

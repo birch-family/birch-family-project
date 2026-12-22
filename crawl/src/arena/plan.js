@@ -61,9 +61,12 @@ export function cleanLook(raw) {
   return Object.keys(out).length ? out : null;
 }
 const pick = (k, saved, seed) => LOOKS[k][saved?.[k]] ?? Object.values(LOOKS[k])[seed % Object.keys(LOOKS[k]).length];
+/** Races that change what somebody is made of. */
+const HIDES = [[/^gravelback/i, '#8d8a86'], [/clockwork/i, '#b98f45'], [/^not quite dead/i, '#c3ccd6'], [/^lamplit/i, '#f0c27a']];
 export function crawlerLook(c) {
   const s = hash(c.id || c.name); const l = c.look || {}; const animal = crawlerBody(c.race) !== 'human';
   const out = { skin: pick('skin', l, s), hair: pick('hair', l, (s >>> 4) % 6), style: pick('style', l, (s >>> 8) % 4), broad: LOOKS.build[l.build] ?? 1, beard: LOOKS.beard[l.beard] ?? '', shirt: /^#[0-9a-f]{6}$/i.test(c.avatarColor || '') ? c.avatarColor : null };
+  const hide = HIDES.find(([re]) => re.test(c.race || ''))?.[1]; if (hide) out.skin = hide;
   if (animal) for (const k of ['fur', 'light']) { const v = LOOKS[k][l[k]]; if (v) out[k] = v; }
   return out;
 }
@@ -121,7 +124,7 @@ export function beatsFor(ev, meId, { phase = 'verdict', item = null } = {}) {
       if (r.skipped) return { act: 'dazed', from: r.mobId, to: meId, dot: r.dot || 0 };
       if (r.felled) return { act: 'dot', to: r.mobId, dealt: r.dot || 0, kill: true };
       const w = foeWeapon(r.attackName);
-      return { act: w ? actFor(w) : 'lunge', from: r.mobId, to: meId, hit: !!r.hit, dealt: r.dealt || 0, blocked: r.dr || 0, dot: r.dot || 0, down: !!r.extracted, element: null };
+      return { act: ev.duel ? actFor(item, r.attackName, r.mana) : w ? actFor(w) : 'lunge', from: r.mobId, to: meId, hit: !!r.hit, dealt: r.dealt || 0, blocked: r.dr || 0, dot: r.dot || 0, down: !!r.extracted, element: ev.duel ? elementOf(r.damageType) : null };
     });
   }
   if (ev.kind === 'attack') return [{ act: actFor(item, ev.weaponName, ev.mana), from: meId, to: ev.mobId, hit: !!ev.hit, crit: !!ev.crit, fumble: !!ev.fumble, dealt: ev.dealt || 0, kill: !!ev.killed, after: ev.mobHpAfter, element: elementOf(ev.damageType), status: ev.status || null }];
@@ -144,12 +147,14 @@ const FOE_SPOTS = [[1.0, 0.2], [1.75, -0.65], [1.95, 0.9], [2.65, 0]];
 
 /** Everyone and everything in the fight in this room, from the point of view of `me`. */
 export function planFight({ me, crawlers = [], mobs = [], room = null, props = [], resolve }) {
-  const heroes = [me, ...crawlers.filter((c) => c && c.id !== me.id)].slice(0, HERO_SPOTS.length).map((c, i) => ({
-    id: c.id, side: 'hero', name: c.name, me: c.id === me.id, body: crawlerBody(c.race), look: crawlerLook(c), seed: hash(c.id),
+  const person = (c, i, spots) => ({
+    id: c.id, side: spots === FOE_SPOTS ? 'foe' : 'hero', name: c.name, me: c.id === me.id, body: crawlerBody(c.race), look: crawlerLook(c), seed: hash(c.id),
     gear: gearOf((c.inventory || []).filter((s) => s.equipped && (s.qty ?? 1) > 0).map((s) => resolve(s.itemId))),
-    hp: c.hp, maxHp: c.maxHp, status: [], scale: 1, spot: HERO_SPOTS[i], guard: !!c.combatGuard,
-  }));
+    hp: c.hp, maxHp: c.maxHp, status: [], scale: 1, spot: spots[i], guard: !!c.combatGuard,
+  });
+  const heroes = [me, ...crawlers.filter((c) => c && c.id !== me.id)].slice(0, HERO_SPOTS.length).map((c, i) => person(c, i, HERO_SPOTS));
   const foes = mobs.filter((m) => !m.down && m.hp > 0).slice(0, FOE_SPOTS.length).map((m, i) => {
+    if (m.crawler) return { ...person({ ...m.crawler, combatGuard: m.onGuard }, i, FOE_SPOTS), hp: m.hp, maxHp: m.maxHp }; // a duel: they look like themselves
     const look = monsterLook(m); const w = foeWeapon(m.attackName); const body = foeBody(m);
     return { id: m.id, side: 'foe', name: m.name, body, seed: hash(m.id || m.name),
       look: { ...look, foe: true, dyed: !!m.look?.fur, big: /\b(chopper|brute|boss|chief|captain|hulking|elite|giant|big)\b/i.test(m.name || ''), hair: '#2a1a14', style: 'short', bones: /\b(skeletons?|bones?|undead|zombies?|ghouls?)\b/i.test(m.name || '') },

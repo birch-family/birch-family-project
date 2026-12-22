@@ -9,7 +9,8 @@ import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
 import { h, btn, fill, keepAwake } from '../ui.js';
 import { AI_GM_MODELS, callGeminiAiGm, callGeminiLiveTts, packWavForRelayChunks, testGeminiKey } from '../aigm.js';
 import { createNightLog } from '../nightlog.js';
-import { FLOORS, LAST_FLOOR, floorClosesAt, formatCollapseCountdown, getRoom } from './map.js';
+import { FLOORS, floorClosesAt, formatCollapseCountdown, getRoom, openFloor } from './map.js';
+import { musterFor } from './descent.js';
 import { crowd } from './fame.js';
 import {
   createWorld,
@@ -409,9 +410,19 @@ function formatShortTime(ts) {
   }
 }
 
+/** Whatever time has done: heals, respawns, floors closing. Sent out only when something really changed. */
+function tickWorld() {
+  const changed = applyWorldTimeTick(world, Date.now());
+  if (changed) {
+    keepStories();
+    broadcastSnapshot();
+    render();
+  }
+}
+
 function updateClockOnly() {
   const now = Date.now();
-  const open = now < floorClosesAt(world, 1) ? 1 : LAST_FLOOR; // the next one to go
+  const open = openFloor(world, now); // the next one to go
   const cd = formatCollapseCountdown(floorClosesAt(world, open), now);
   clockEl.textContent = cd.collapsed ? '💥 EVERY FLOOR HAS CLOSED' : `⏳ Floor ${open} closes: ${cd.text}`;
   clockEl.className = `world-clock-pill${cd.collapsed ? ' collapsed' : ''}`;
@@ -764,8 +775,11 @@ function draw() {
       h('span', { class: 'pill small' },
         selRoom.saferoom ? '🛡️ Safe Room' : (selMobs.some((m) => !m.down) ? `⚔️ ${selMobs.filter((m) => !m.down).map((m) => `${m.name} (${m.hp}/${m.maxHp})`).join(', ')}` : 'Cleared'))) : null);
 
+  // Only worth asking about when somebody else is already at the stairs, waiting.
+  const muster = musterFor(world); const waitingFor = new Set(muster?.ready.length ? muster.missing.map((c) => c.id) : []);
   const rosterCard = h('section', { class: 'card' },
     h('h2', { class: 'world-section-title' }, `👥 Crawlers (${roster.length}) & Parties (${parties.length})`),
+    muster && (muster.ready.length || world.muster) ? h('p', { class: 'small', role: 'status' }, world.muster ? `🚨 Everyone is at the stairs. ${FLOORS[muster.floor].name} is about to close.` : `🚪 ${muster.ready.length} of ${muster.total} are at the stairs. ${FLOORS[muster.floor].name} closes early when everybody is.`) : null,
     roster.length
       ? h('div', { class: 'world-action-list', style: { marginBottom: '12px' } }, roster.map((c) => h('div', { class: 'world-roster-row' },
           h('div', null,
@@ -774,6 +788,9 @@ function draw() {
             ' ',
             h('span', { class: 'muted small' }, `· ${c.roomTitle}`),
             h('div', { class: 'muted small' }, `Level ${c.level} · HP ${c.hp}/${c.maxHp} · ${c.kills} kills · Floor ${c.floor}: ${c.discoveredCount} of ${FLOORS[c.floor].rooms.length} places found${world.crawlers[c.id]?.fame ? ` · 👁 ${crowd(world.crawlers[c.id].fame.followers)} followers` : ''}`)),
+          waitingFor.has(c.id) || world.crawlers[c.id]?.excused
+            ? btn(world.crawlers[c.id].excused ? 'Wait for them again' : 'Don’t wait for them', () => dispatchHost({ type: 'world/excuse', playerId: c.id, on: !world.crawlers[c.id].excused }), { class: 'ghost small', title: 'When every crawler is at a stairwell, the floor closes early. Somebody who has stopped playing doesn’t have to hold the rest up.' })
+            : null,
           c.partyId && world.parties[c.partyId]
             ? h('span', { class: 'pill small' }, `🤝 ${world.parties[c.partyId].name}`)
             : h('span', { class: 'muted small' }, 'Solo'))))
@@ -837,7 +854,7 @@ async function boot() {
     transport = await startWorldHostTransport({
       firebaseApiKey: loaded.firebaseApiKey,
       playersKey: loaded.playersKey,
-      getCollapseAt: () => floorClosesAt(world, Date.now() < floorClosesAt(world, 1) ? 1 : LAST_FLOOR),
+      getCollapseAt: () => floorClosesAt(world, openFloor(world, Date.now())),
       onAction: onPlayerAction,
       onLogs(entries) {
         recordLogs(entries, { fromScreen: true });
@@ -862,16 +879,12 @@ async function boot() {
   render();
 
   // Lightweight 1s real-world countdown tick (textContent only, zero layout reads!)
-  setInterval(updateClockOnly, 1000);
-  // Every 15s apply passive Safe Room heals & mob respawns — broadcast ONLY when state actually changed (0 idle traffic!)
   setInterval(() => {
-    const changed = applyWorldTimeTick(world, Date.now());
-    if (changed) {
-      keepStories();
-      broadcastSnapshot();
-      render();
-    }
-  }, 15 * 1000);
+    if (Number(world.muster?.at) && Date.now() >= world.muster.at) tickWorld(); // everyone's at the stairs: don't keep them waiting
+    updateClockOnly();
+  }, 1000);
+  // Every 15s apply passive Safe Room heals & mob respawns — broadcast ONLY when state actually changed (0 idle traffic!)
+  setInterval(tickWorld, 15 * 1000);
 
   // Host-only 10-min GitHub Pages version check (~500B static file, 0 Firebase usage)
   if (worldIsCloud()) {

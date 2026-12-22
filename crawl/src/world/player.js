@@ -6,7 +6,7 @@
 
 import { createGamepadMenuNav } from '../../../shared/gamepad-nav.js';
 import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
-import { h, btn, fill, asset, portrait } from '../ui.js';
+import { h, btn, fill, asset, portrait, stressed } from '../ui.js';
 import { qrSvg } from '../qr.js';
 import { unlock as unlockSound, play as playSfx, setSound } from '../sound.js';
 import { unpackWavFromRelayChunks, base64ToBytes } from '../aigm.js';
@@ -25,6 +25,7 @@ import {
   effectiveFog,
   formatCollapseCountdown,
   isCrawlerOnline,
+  openFloor,
 } from './map.js';
 import {
   AI_PROMPT_COOLDOWN_MS,
@@ -68,6 +69,8 @@ import { createNotes, pinFor, pinText } from './notes-ui.js';
 import { createShow } from './show-ui.js';
 import { crowd, hasFame, watchingNow } from './fame.js';
 import { savedPoints } from './levels.js';
+import { createCity } from './city-ui.js';
+import { hasBecome, pointsLeft } from './becoming.js';
 import { createWorldBuilder } from './builder-ui.js';
 import { createOptimisticTracker, PENDING_TIMEOUT_MS } from './optimistic.js';
 import { createWorldFightStage } from './fight-ui.js';
@@ -527,7 +530,7 @@ function updateClockOnly() {
     return false;
   }
   const now = worldNow();
-  const mine = world.crawlers?.[playerId]; const onFloor = mine ? floorOf(mine.roomId) : now >= floorClosesAt(world, 1) ? 2 : 1;
+  const mine = world.crawlers?.[playerId]; const onFloor = mine ? floorOf(mine.roomId) : openFloor(world, now);
   const cd = formatCollapseCountdown(floorClosesAt(world, onFloor), now);
   clockEl.textContent = cd.collapsed ? `💥 FLOOR ${onFloor} COLLAPSED` : `⏳ Floor ${onFloor} closes: ${cd.text}`;
   clockEl.className = `world-clock-pill${cd.collapsed ? ' collapsed' : ''}`;
@@ -639,6 +642,7 @@ function computeRenderSignature(w) {
     others,
     hasQueuedPrompt,
     show.signature(me),
+    city.signature(w, me, worldNow()),
     feedOnly,
     me.lastPromptAt || 0,
     cdSig,
@@ -692,9 +696,8 @@ function applySnapshot(raw) {
     flashToast(refusal.error);
   }
   const meLive = snap.world.crawlers?.[playerId];
-  if (meLive?.lastRollEvent) {
-    fightStage.observeRollEvent(meLive.lastRollEvent, { initial: wasFirst });
-  }
+  const rolled = newestRoll(snap.world, meLive);
+  if (rolled) fightStage.observeRollEvent(rolled, { initial: wasFirst });
   // True Auto-Roll: when Auto-Roll is ON, any newly requested POI or AI GM check auto-rolls & throws 3D dice immediately!
   if (!wasFirst) autoRoll(meLive);
   playNewWorldAudio(snap.world);
@@ -707,6 +710,13 @@ function applySnapshot(raw) {
   }
 }
 
+/** The last thing to act out: this crawler's own roll, or what a rival in a duel just did to them. */
+function newestRoll(w, me) {
+  if (!me) return null;
+  const blow = city.blowFrom(w, me); const mine = me.lastRollEvent;
+  return blow && (!mine || Number(blow.at) > Number(mine.at)) ? blow : mine || null;
+}
+
 const ROOM_ART_FALLBACK = {
   staircase: ['staircase', 'announcement', 'cover'],
   hallway: ['hallway', 'staircase', 'cover'],
@@ -717,7 +727,6 @@ const ROOM_ART_FALLBACK = {
   maintenance: ['staircase', 'hallway', 'cover'],
   'saferoom-14': ['tutorial-guild', 'cover'],
   'baboon-den': ['hallway', 'announcement', 'cover'],
-  'floor1-stairs': ['staircase', 'announcement', 'cover'],
 };
 
 /** The picture for a place, if it has one of its own. The rest are drawn from their neighborhood's colour. */
@@ -1057,7 +1066,7 @@ function describeItem(id) {
   return { item, use, own: mine ? (mine.equipped ? '✓ You have this equipped' : `🎒 In your bag${mine.qty > 1 ? ` (×${mine.qty})` : ''}`) : 'You don’t have this' };
 }
 
-const CHIP_ICON = { fame: '👁️', map: '🗺️', item: '🎒', loot: '🎁', gold: '💰', xp: '✨', favor: '⭐', hp: '❤️', mana: '🔷', edge: '⚡', skill: '📈', blocked: '🚫', used: '💣' };
+const CHIP_ICON = { fame: '👁️', map: '🗺️', item: '🎒', loot: '🎁', gold: '💰', xp: '✨', favor: '⭐', hp: '❤️', mana: '🔷', edge: '⚡', skill: '📈', rest: '😮‍💨', blocked: '🚫', used: '💣' };
 
 /** Which way to walk for a hint: all the way there if they know how, or else to the first door they haven't opened on the way. */
 function hintRoute(roomId) {
@@ -1095,7 +1104,7 @@ function walkTo(roomId) {
 
 function renderFeedEntry(f, { fresh = false, pin = false } = {}) {
   const body = segmentFeedText(f.kind === 'prompt' ? f.text.replace(/\s*\(sent to 24\/7 AI GM…\)$/, '') : f.text, feedNames()).map((s, i) => {
-    if (s.t === 'text') return s.text;
+    if (s.t === 'text') return stressed(s.text);
     if (s.t === 'item') return itemCard.link(s.id, s.text, `${f.id}:${i}`, getItemDef(world, catalog, s.id)?.rarity);
     return h('span', { class: `wf-${s.t}` }, s.text);
   });
@@ -1183,6 +1192,16 @@ function promptLock(me, now) {
   return rem > 0 ? `⏳ ${formatCooldown(rem)}` : '';
 }
 
+/** Say which skill the words in the box would use, without redrawing the page under the player's fingers. */
+function showSkillHint(el, me) {
+  const hint = city.skillHint(promptDraft, me, worldNow());
+  el.textContent = hint?.text || ''; el.hidden = !hint; el.classList.toggle('is-resting', !!hint?.rest);
+}
+function hintSkill() {
+  const el = document.getElementById('worldSkillHint'); const me = world?.crawlers?.[playerId];
+  if (el && me) showSkillHint(el, me);
+}
+
 /** How many places on a floor are known. */
 const placesFound = (fog, floor) => floor.rooms.filter((r) => fog.discovered.has(r.id)).length;
 
@@ -1245,8 +1264,10 @@ function renderDungeonTab(me, sheet) {
     value: promptDraft,
     placeholder: 'What do you do?',
     'aria-label': 'Action prompt for AI Game Master',
-    oninput: (e) => { promptDraft = e.target.value; },
+    oninput: (e) => { promptDraft = e.target.value; hintSkill(); },
   });
+  const skillLine = h('p', { id: 'worldSkillHint', class: 'wskill-hint small', 'aria-live': 'polite' });
+  showSkillHint(skillLine, me);
 
   const micBtn = voiceSupported()
     ? btn(voiceActive ? '⏹️' : '🎙️', () => {
@@ -1263,6 +1284,7 @@ function renderDungeonTab(me, sheet) {
             promptDraft = t;
             const box = document.getElementById('worldPrompt'); // the page may have been redrawn since the mic opened
             if (box) box.value = t;
+            hintSkill();
           },
           onFinal: (t) => {
             voiceActive = false;
@@ -1291,6 +1313,7 @@ function renderDungeonTab(me, sheet) {
       room?.saferoom
         ? h('span', { class: 'pill ok small' }, '🛡️ Safe Room · Healing')
         : h('span', { class: 'pill small' }, room?.subtitle || floor.name),
+      city.signs(world, me, now),
       h('div', { class: 'world-hero-avas' }, heroAvatars)),
     h('div', { class: 'world-room-hero-title' }, room?.title || me.roomId,
       h('small', null, hood ? hood.name : 'Between neighborhoods')));
@@ -1308,17 +1331,20 @@ function renderDungeonTab(me, sheet) {
           : null)
     : null;
 
-  const combatBusy = optimistic.isPending('world/attack') || optimistic.isPending('world/guard') || optimistic.isPending('world/end-round') || optimistic.isPending('world/flee');
+  const combatBusy = optimistic.isPending('world/attack') || optimistic.isPending('world/guard') || optimistic.isPending('world/end-round') || optimistic.isPending('world/flee') || optimistic.isPending('world/duel');
   const roomState = world.rooms?.[me.roomId];
+  const duel = city.duelStage(world, me, (id) => sheetCrawlerFromWorld(world, id, catalog));
+  const inDuel = (more) => send({ type: 'world/duel', ...more });
   const fightStageEl = fightStage.renderFightStage({
+    duel: duel && { ...duel, now, onYield: () => inDuel({ do: 'yield' }), onClaim: () => inDuel({ do: 'claim' }) },
     fight: {
-      me, mobs: rtMobs, room, props: sceneryIn(roomState, now),
-      crawlers: Object.values(world.crawlers || {}).filter((c) => c.id !== me.id && c.roomId === me.roomId && isCrawlerOnline(c, now)),
+      me: duel ? { ...me, hp: duel.hp, maxHp: duel.maxHp, combatGuard: duel.guard } : me, mobs: duel ? [duel.mob] : rtMobs, room, props: sceneryIn(roomState, now),
+      crawlers: Object.values(world.crawlers || {}).filter((c) => c.id !== me.id && c.id !== duel?.them.id && c.roomId === me.roomId && isCrawlerOnline(c, now)),
       resolve: (id) => getItemDef(world, catalog, id),
     },
     me,
-    sheet,
-    rtMobs,
+    sheet: duel ? { ...sheet, actions: duel.acts, combatRound: duel.d.round, guarded: duel.guard, firstStrikeUsed: true, favor: 0, inventory: [] } : sheet,
+    rtMobs: duel ? [duel.mob] : rtMobs,
     selectedAttackIdx,
     autoRoll: autoRollEnabled,
     physicalTargetMobId,
@@ -1327,11 +1353,12 @@ function renderDungeonTab(me, sheet) {
     onSelectAttack: (idx, name) => { savePreferredWeapon(idx, name); render(); },
     onAttack: (mobId, atkIdx, atkName, hitFace) => {
       physicalTargetMobId = null;
-      send({ type: 'world/attack', mobId, attackIndex: atkIdx, ...(hitFace ? { hitFace } : {}) }, { attackName: atkName });
+      const how = { attackIndex: atkIdx, ...(hitFace ? { hitFace } : {}) };
+      if (duel) inDuel({ do: 'attack', ...how }); else send({ type: 'world/attack', mobId, ...how }, { attackName: atkName });
     },
     onOpenPhysicalPad: (mobId) => { physicalTargetMobId = mobId; render(); },
     onCancelPhysicalPad: () => { physicalTargetMobId = null; render(); },
-    onGuard: () => send({ type: 'world/guard' }),
+    onGuard: () => (duel ? inDuel({ do: 'guard' }) : send({ type: 'world/guard' })),
     onEndRound: () => send({ type: 'world/end-round' }),
     onUseItem: (itemId) => send({ type: 'world/use-item', itemId }),
     onSpendFavor: () => send({ type: 'world/spend-favor' }),
@@ -1381,19 +1408,18 @@ function renderDungeonTab(me, sheet) {
 
   const stageCard = h('section', { class: 'card wroom', 'aria-label': 'Where you are' },
     roomHero,
-    h('p', { class: 'small wroom-text' }, room?.description || ''),
+    h('p', { class: 'small wroom-text' }, stressed(room?.description)),
     room?.npcs?.length ? h('p', { class: 'small world-npcs' }, h('b', null, '💬 Here: '), room.npcs.join(' · ')) : null,
     cooldownStrip,
     safeRoomCard,
     here.cards,
+    city.waiting(world, me),
+    city.here(world, me, now),
+    city.doors(me),
     fightStageEl ? null : fightStage.renderOutOfCombatRoll(),
     shutIn ? h('p', { class: 'small world-shut' }, shutIn) : null,
 
-    matesHere.length
-      ? h('div', { class: 'row wrap', style: { gap: '6px', marginBottom: '10px' } },
-          h('span', { class: 'small muted' }, 'Teammates here:'),
-          matesHere.map((m) => h('span', { class: 'pill small' }, h('span', { class: `wdot${m.online ? ' on' : ''}`, style: { marginRight: '5px' } }), m.name)))
-      : null,
+    city.company(world, me, now),
 
     acts.length ? h('div', { class: 'wroom-acts' }, acts) : null);
 
@@ -1422,6 +1448,7 @@ function renderDungeonTab(me, sheet) {
         disabled: !!lock,
         ...(lock.startsWith('⏳') ? { 'data-cd-until': String(Number(me.lastPromptAt) + AI_PROMPT_COOLDOWN_MS), 'data-cd-prefix': '⏳ ' } : {}),
       }, lock || 'Send')),
+    skillLine,
     h('div', { class: 'wtalk-ideas', 'aria-label': 'Ideas' }, promptIdeas(room, rtMobs).map((t) => btn(t.trim().replace(/:$/, '…'), () => askGm(t), { class: 'ghost small', title: 'Put this in the box' }))),
     h('div', { class: 'world-feed', tabindex: '0', 'aria-label': 'What has happened, newest first' },
       lines.length ? lines.map((f, i) => renderFeedEntry(f, { fresh: i === 0, pin: true })) : h('p', { class: 'muted small' }, 'You haven’t asked the GM anything yet. Try whatever you like: it decides if it works, and what it’ll take.')));
@@ -1448,8 +1475,9 @@ function renderDungeonTab(me, sheet) {
     voiceReplayBanner,
     hudBanner,
     ...inviteBanners,
+    city.becoming(me),
     h('div', { class: 'world-grid world-play' },
-      h('div', { class: 'world-col' }, fightCard, mapCard, notesCard.render(me, roomState, now)),
+      h('div', { class: 'world-col' }, fightCard, mapCard, city.jobList(me), notesCard.render(me, roomState, now)),
       h('div', { class: 'world-col' }, stageCard, talkCard)));
 }
 
@@ -1460,6 +1488,16 @@ const show = createShow({
   item: (id, key) => itemCard.link(id, getItemDef(world, catalog, id)?.name || id, key, getItemDef(world, catalog, id)?.rarity),
   name: (id) => getItemDef(world, catalog, id)?.name || id,
   stat: (key) => sheetCrawlerFromWorld(world, playerId, catalog).stats.find((s) => s.key === key)?.mod || 0,
+  redraw: () => render(),
+});
+
+const city = createCity({
+  send,
+  busy: (type) => optimistic.isPending(type),
+  item: (id, key) => itemCard.link(id, getItemDef(world, catalog, id)?.name || id, key, getItemDef(world, catalog, id)?.rarity),
+  name: (id) => getItemDef(world, catalog, id)?.name || id,
+  walkTo: (id) => { walkTo(id); },
+  sheet: () => sheetCrawlerFromWorld(world, playerId, catalog),
   redraw: () => render(),
 });
 
@@ -1503,7 +1541,7 @@ function renderSheetTab(me, sheet) {
     },
   });
   lookPanel = lookPanel || createLookPanel({ onChange: (look) => send({ type: 'world/look', look }) });
-  return h('div', null, lookPanel.render({ me, room: getRoom(me.roomId), resolve: (id) => getItemDef(world, catalog, id) }), paper);
+  return h('div', null, city.growth(me), lookPanel.render({ me, room: getRoom(me.roomId), resolve: (id) => getItemDef(world, catalog, id) }), paper);
 }
 
 // The world only carries the newest exchanges. Older pages are asked for one at a time, from the host's own store.
@@ -1531,7 +1569,7 @@ const openShow = () => { activeTab = 'show'; render(); };
 
 /** Level and progress to the next one, in the header so it stays in view while you fight. */
 function renderXpBar(me, { level, into, need, left, pct }) {
-  const saved = savedPoints(me);
+  const became = hasBecome(me); const saved = became ? pointsLeft(me) : savedPoints(me);
   xpEl.hidden = false;
   xpEl.title = `${left} XP to Level ${level + 1}. Defeat monsters to earn XP.`;
   fill(xpEl,
@@ -1539,7 +1577,7 @@ function renderXpBar(me, { level, into, need, left, pct }) {
     h('div', { class: 'world-xp-track', role: 'progressbar', 'aria-label': `XP to Level ${level + 1}`, 'aria-valuemin': '0', 'aria-valuemax': String(need), 'aria-valuenow': String(into) },
       h('div', { class: 'world-xp-fill', style: { width: `${pct}%` } })),
     h('span', { class: 'world-xp-text' }, `${into} / ${need} XP to Level ${level + 1}`),
-    saved ? btn(`🔒 ${saved} points saved`, openShow, { class: 'world-xp-chip', title: 'Stat points from your levels. They unlock on the Third Floor. Press to read more.' }) : null,
+    saved ? btn(became ? `💪 ${saved} points to spend` : `🔒 ${saved} points saved`, became ? () => { activeTab = 'sheet'; render(); } : openShow, { class: 'world-xp-chip', title: became ? 'Press to choose which stats to raise.' : 'Stat points from your levels. They unlock on the Third Floor. Press to read more.' }) : null,
     hasFame(me) ? btn(`👁 ${crowd(watchingNow(me.fame, worldNow()))} watching`, openShow, { class: 'world-xp-chip is-live', title: `${crowd(me.fame.followers)} followers. Press to see The Show.` }) : null);
 }
 
@@ -1685,7 +1723,7 @@ function draw() {
   else if (activeTab === 'party') body = renderPartyTab(me);
   else body = renderDungeonTab(me, sheet);
 
-  fill(appEl, updateBanner, toastEl, switchPanel, tabs, renderStatus(me), activeTab === 'dungeon' || activeTab === 'story' ? null : renderLatest(me), body);
+  fill(appEl, updateBanner, toastEl, switchPanel, tabs, city.leaving(world, worldNow()), city.challenge(world, me, activeTab === 'dungeon' ? null : () => { activeTab = 'dungeon'; render(); }), renderStatus(me), activeTab === 'dungeon' || activeTab === 'story' ? null : renderLatest(me), body);
 }
 
 bugBtn?.addEventListener('click', () => {

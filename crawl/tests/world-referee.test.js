@@ -268,7 +268,7 @@ test('a silent GM does not lock a player out', () => {
 
 test('the GM is told the exits and can point down one; it cannot point through a wall', () => {
   let w = act(fresh(), { type: 'world/move', roomId: 'hallway' }, T0 + 1000).world;
-  w = act(w, { type: 'world/prompt', text: 'I listen for movement' }, T0 + 20_000).world;
+  w = act(w, { type: 'world/prompt', text: 'I wait a moment. Which way is the noise?' }, T0 + 20_000).world;
   const req = buildWorldAiRequest(w, w.aiQueue.at(-1), catalog, { now: T0 + 20_000 });
   const ctx = JSON.parse(req.userPrompt);
   assert.deepEqual(ctx.room.exits.find((e) => e.roomId === 'bookstore').direction, 'East');
