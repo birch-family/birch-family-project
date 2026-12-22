@@ -2174,20 +2174,52 @@ do
   end
   check(cvars.nameplateMaxDistance == "20" and writes == 0, "the addon changes no game settings while you play")
   WarlockSixtyDB.platesMax = 20 -- (1.19.1 could save this at a logout where the game refused the change)
-  state.combat = true; hns.checklist.toggle(); hns.checklist.toggle(); state.combat = false
-  check(cvars.nameplateMaxDistance == "20" and writes == 0, "opening the checklist in combat doesn't either")
+  local function saidPlates() local n, last = 0, nil; for _, m in ipairs(chat) do if m:lower():find("nameplate range", 1, true) then n = n + 1; last = m end end return n, last end
+  local function readout() return hns.checklist.ui().plateText.text.text end
+  local base = saidPlates()
+  state.combat = true; for _ = 1, 4 do hns.checklist.toggle() end; state.combat = false
+  local said, last = saidPlates()
+  check(cvars.nameplateMaxDistance == "20" and writes == 0 and said == base + 1 and last:find("20 yards. It can't be changed in combat", 1, true),
+    "opening the checklist in combat doesn't either, and says once why")
   hns.checklist.toggle()
+  check(readout() == "Nameplates: |cff7ee35f41 yd (max)|r", "the checklist header shows the nameplate range")
   check(cvars.nameplateMaxDistance == "41" and WarlockSixtyDB.diag.plates:find("^41 yd %(raised from 20%)") and WarlockSixtyDB.platesTop == 41
-    and WarlockSixtyDB.platesMax == nil and chat[#chat]:find("Nameplate range set to 41 yards (it was 20)", 1, true),
+    and WarlockSixtyDB.platesMax == nil and chat[#chat]:find("Nameplate range set to the max: 41 yards (it was 20)", 1, true),
     "opening the checklist raises the nameplate range to the most the game takes (60 refused, 41 kept), and says so")
   cvars.nameplateMaxDistance, writes = "20", 0
+  fire("CVAR_UPDATE", "nameplateMaxDistance", "20")
+  check(readout() == "Nameplates: |cffff993320 yd|r", "...as it is now, also when something lowers it while it's open")
+  said = saidPlates()
   hns.checklist.toggle(); hns.checklist.toggle(); hns.checklist.toggle()
-  check(writes == 0, "...only the first time you open it, so it's one change per login")
+  check(writes == 0 and saidPlates() == said, "...only the first time you open it, so it's one change and one message per login")
   hns.hunter.map.widenPlates() -- (what PLAYER_LOGOUT runs; the event itself is fired at the end)
   check(cvars.nameplateMaxDistance == "41" and writes == 1, "logging out raises it too, straight to the number the game took")
   writes = 0
   hns.hunter.map.widenPlates()
   check(writes == 0, "...and not when it's already there")
+  -- the next logins: each loads the addon's file afresh
+  do
+    local db, orig = WarlockSixtyDB, SetCVar
+    local function login(range, top)
+      cvars.nameplateMaxDistance, db.platesTop, writes = range, top, 0
+      local t = setmetatable({ hunt = false, hunter = false }, { __index = hns })
+      local before = {}
+      for k in pairs(frames) do before[k] = true end
+      assert(loadfile(dir .. "/Hunter.lua"))("WarlockSixty", t)
+      for k in pairs(frames) do if not before[k] then frames[k] = nil end end -- (its events aren't wanted here)
+      t.hunter.map.widenPlates(true)
+      return select(2, saidPlates())
+    end
+    check(login("41", 41):find("already at the max: 41 yards", 1, true) and writes == 0, "already at the max, it says so and changes nothing")
+    check(login("20", 41):find("set to the max: 41 yards (it was 20)", 1, true) and writes == 1, "put back by WoW, one change sets it again")
+    SetCVar = function() writes = writes + 1 end
+    check(login("20", 41):find("WoW refused", 1, true), "refused, it says that")
+    check(login("20", nil):find("still 20 yards", 1, true) and db.platesTop == nil, "...and a refusal isn't remembered as the most WoW can do")
+    cvars.nameplateShowEnemies = "0"
+    check(login("41", 41):find("press V", 1, true), "with enemy nameplates off it adds that")
+    cvars.nameplateShowEnemies = nil
+    SetCVar, db.platesTop, cvars.nameplateMaxDistance = orig, 41, "41"
+  end
   GetCVar, SetCVar = gcv, nil
   local hunt = WarlockSixtyDB.chars["Testhunt - Forever"]
   check(hunt and hunt.class == "HUNTER" and hunt.ev["spell:tamebeast"] and not hunt.ev["spell:dreadsteed"],
@@ -3320,7 +3352,9 @@ do
     -- nameplates switched off: the header says so
     check(hns.hunter.map.platesOff() == false, "no nameplate warning when the game doesn't say they're off")
     GetCVar = function(k) if k == "nameplateShowEnemies" then return "0" end return keep.GetCVar(k) end
-    check(select(1, hns.hunter.map.status()):find("nameplates are off", 1, true), "the header says when enemy nameplates are off")
+    hns.hunter.map.onStatus()
+    check(table.concat(select(2, hns.hunter.map.status()), "\n"):find("Enemy nameplates are off", 1, true)
+      and (not hns.checklist.ui().win.shown or hns.checklist.ui().plateText.text.text:find("Nameplates off (V)", 1, true)), "the header says when enemy nameplates are off")
 
     settle()
     for k in pairs(keepLog) do C_QuestLog[k] = nil end

@@ -40,7 +40,7 @@ local MOONCLOTH_HEADSUP = 4 * 3600 -- pop up with a heads-up badge within 4 hour
 
 local titleText
 local win, scroll, content, summary, foot, hideDone
-local qSound, qStatus, opacity, huntBtn -- nearby quest mob sound on/off, what it watches, the quest markers' opacity, the hunt list
+local qSound, qStatus, plateText, opacity, huntBtn -- nearby quest mob sound on/off, what it watches, the nameplate range now, the quest markers' opacity, the hunt list
 local profitBar, profitBarTitle, profitTrackerBtn, profitEmpty, profitMore, undercutStrip, undercutText
 -- AH craft rows shown under Daily (left column); the rest (6-10) go in the right column under Weekly.
 local PROFIT_LEFT = 5
@@ -619,13 +619,36 @@ local function build()
     -- what they're watching, so a quiet session says why (hover for each objective)
     qStatus = CreateFrame("Button", nil, win)
     qStatus:SetPoint("TOPLEFT", 250, -50)
-    qStatus:SetSize(W - 290, 22)
-    local st = fs(qStatus, "GameFontHighlightSmall", W - 290)
+    qStatus:SetSize(W - 430, 22)
+    local st = fs(qStatus, "GameFontHighlightSmall", W - 430)
     st:SetPoint("LEFT")
     st:SetJustifyH("LEFT")
     qStatus.text = st
+    -- the nameplate range as the game has it now
+    plateText = CreateFrame("Button", nil, win)
+    plateText:SetPoint("TOPRIGHT", -12, -50)
+    plateText:SetSize(160, 22)
+    local pt = fs(plateText, "GameFontHighlightSmall", 160)
+    pt:SetPoint("RIGHT")
+    pt:SetJustifyH("RIGHT")
+    plateText.text = pt
+    local function plates()
+      local d, max = M.plateRange()
+      if M.platesOff() then return "|cffff6060Nameplates off (V)|r" .. (d and (" · %d yd"):format(d) or "") end
+      if not d then return "|cffaaaaaaNameplates: no range setting|r" end
+      return ("Nameplates: %s%d yd%s|r"):format(max == true and "|cff7ee35f" or max == false and "|cffff9933" or "|cffffffff", d, max == true and " (max)" or "")
+    end
+    plateText:SetScript("OnEnter", function(self)
+      tooltip(self, "Nameplate range", { "How far away nameplates show, so how far off quest mobs are marked. The addon raises it to the most WoW takes the first time you open this window after logging in (not in combat), and says so in chat.", ns.hunter.map.plateNote() })
+    end)
+    plateText:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    -- it can change while this is open (another addon, a console command)
+    pcall(plateText.RegisterEvent, plateText, "CVAR_UPDATE")
+    plateText:SetScript("OnEvent", function() if win:IsShown() then local okP, t = pcall(plates); if okP then pt:SetText(t) end end end)
     local function update()
       if not win:IsShown() then return end
+      local okP, range = pcall(plates)
+      pt:SetText(okP and range or "")
       local ok, text = pcall(M.status)
       st:SetText(ok and text or "|cffff6060Quest mob status failed|r")
     end
@@ -1615,5 +1638,5 @@ ns.checklist = { toggle = toggle, refresh = refresh, reload = reloadItems, isDon
   toggleProfitChart = toggleProfitChart, showQuests = showQuests, profAhTip = profAhTip, profLines = profLines,
   allItems = function() loadItems(); return items end,
   -- for tools/addon-sim.lua
-  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, alt = alt, title = titleText, profitEmpty = profitEmpty, huntBtn = huntBtn, qSound = qSound, qStatus = qStatus, opacity = opacity } end,
+  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, alt = alt, title = titleText, profitEmpty = profitEmpty, huntBtn = huntBtn, qSound = qSound, qStatus = qStatus, plateText = plateText, opacity = opacity } end,
   chartUi = function() return { win = chartWin, summary = chartSummary, totals = chartTotals, cols = chartCols, empty = chartEmpty } end }
