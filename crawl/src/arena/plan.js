@@ -43,7 +43,7 @@ export function foeBody(mob) {
 
 /** Choices a player makes about how their crawler looks. Everything else comes from what they wear. */
 export const LOOKS = {
-  skin: { Porcelain: '#efcbb0', Peach: '#dcae8c', Tan: '#bd9070', Brown: '#8d6a52', Dark: '#654b3d', Deep: '#46362f' },
+  skin: { Porcelain: '#efcbb0', Peach: '#dcae8c', Tan: '#bd9070', Brown: '#8d6a52', Dark: '#6e5344', Deep: '#574439' },
   hair: { Black: '#17131c', 'Dark brown': '#3a2216', Brown: '#7d4a24', Blonde: '#d9a344', Red: '#9c3318', Grey: '#a9a4a0', White: '#ece6da', Purple: '#7a3fb8', Teal: '#1f9a94', Pink: '#e4609f' },
   style: { Short: 'short', Long: 'long', Curly: 'curly', Bun: 'bun', Mohawk: 'mohawk', Bald: 'bald' },
   build: { Slim: 0.92, Average: 1, Broad: 1.12 },

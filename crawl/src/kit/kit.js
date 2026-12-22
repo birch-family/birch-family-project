@@ -159,7 +159,7 @@ export function strap(it, other) {
   if (it.strapped) return { ok: false, error: `${it.name} already has something strapped to it` };
   if (!other || other.kind === 'spell') return { ok: false, error: 'There’s nothing there to strap on' };
   const b = baseOf(other);
-  if (b.hands === 2) return { ok: false, error: `${other.name} is too big to strap on` };
+  if (b.hands === 2 && baseOf(it).hands !== 2) return { ok: false, error: `${other.name} is too big to strap to something held in one hand` };
   if (other.strapped) return { ok: false, error: `${other.name} is too unwieldy to strap on` };
   const out = { ...start(it), strapped: { base: b.id, name: String(other.plainName || other.name).slice(0, 28), dmg: isWeaponBase(b) } };
   out.name = rename(out);

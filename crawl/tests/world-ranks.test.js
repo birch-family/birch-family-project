@@ -104,10 +104,22 @@ test('every kind of weapon trains a skill, and the skill it trains is the one th
 
 test('passive skills and nonsense names never train', () => {
   let w = inHallway({ skills: [{ name: 'Night Vision', rank: 1, type: 'Passive' }] });
-  w.crawlers.p.pendingRoll = { id: 'r1', kind: 'other', label: 'x', expr: '1d20', difficulty: 5, skill: 'Night Vision' };
+  w.crawlers.p.pendingRoll = { id: 'r1', kind: 'ai', label: 'x', expr: '1d20', difficulty: 5, skill: 'Night Vision' };
   w = reduceWorld(w, { type: 'world/roll-resolve', playerId: 'p' }, { catalog, now: NOW, rng: () => 1 }).world;
   assert.equal(w.crawlers.p.skills[0].pts, undefined);
-  w.crawlers.p.pendingRoll = { id: 'r2', kind: 'other', label: 'x', expr: '1d20', difficulty: 5, skill: '<b>9</b>' };
+  w.crawlers.p.pendingRoll = { id: 'r2', kind: 'ai', label: 'x', expr: '1d20', difficulty: 5, skill: '<b>9</b>' };
   w = reduceWorld(w, { type: 'world/roll-resolve', playerId: 'p' }, { catalog, now: NOW, rng: () => 1 }).world;
   assert.deepEqual(Object.keys(w.crawlers.p.learning || {}), []);
+});
+
+test('nothing training writes can be refused by Firebase', () => {
+  let w = inHallway();
+  for (const skill of ['Lock/Picking', 'A.B', 'Tinkering', 'First [Aid]']) {
+    w.crawlers.p.pendingRoll = { id: skill, kind: 'ai', label: 'x', expr: '1d20', difficulty: 5, skill, stat: 'dex' };
+    w = reduceWorld(w, { type: 'world/roll-resolve', playerId: 'p' }, { catalog, now: NOW, rng: () => 1 }).world;
+  }
+  w = swing(w, 10, seeded(4));
+  const walk = (o, at) => { for (const [k, v] of Object.entries(o)) { assert.ok(!/[.#$/[\]]/.test(k), at + k); assert.notEqual(v, undefined, at + k); assert.ok(typeof v !== 'number' || Number.isFinite(v), at + k); if (v && typeof v === 'object') walk(v, at + k + ' > '); } };
+  walk(w.crawlers.p, '');
+  assert.ok(w.crawlers.p.learning.tinkering);
 });

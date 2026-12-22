@@ -229,3 +229,11 @@ test('the GM is told what each item is and what would fit it, and can only pick 
   const p = req.schema.properties.effects.items.properties; assert.deepEqual(p.part.enum, Object.keys(PARTS)); assert.equal(p.item.properties.slot, undefined, 'the GM never says where something is worn');
   assert.equal(buildOf(g.catalog.items.get('shortbow')).base, 'bow');
 });
+
+test('a two-hander can be strapped to another two-hander, not to something held in one hand', () => {
+  const mk = (base) => ({ id: base, custom: true, name: base, kind: 'weapon', base, equippable: true, attack: { hitStat: 'str', damage: '1d8' } });
+  const both = strap(mk('shotgun'), mk('chainsaw'));
+  assert.ok(both.ok, both.error); assert.equal(both.item.strapped.base, 'chainsaw');
+  assert.equal(strap(mk('handgun'), mk('chainsaw')).ok, false);
+  assert.equal(strap(mk('shield'), mk('greatsword')).ok, false);
+});

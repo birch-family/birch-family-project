@@ -746,7 +746,7 @@ const linkedSkill = (c, a) => (c.skills || []).find((s) => [a.name, a.skill].som
  */
 function train(world, c, name, { stat = '', attack = null, crit = false, now, rng }) {
   const clean = String(name || '').replace(/\s+/g, ' ').trim();
-  if (!/^[a-z][a-z0-9 '’&()/-]{1,31}$/i.test(clean)) return;
+  if (!/^[a-z][a-z0-9 '’&()-]{1,31}$/i.test(clean)) return; // it becomes a key in the save, and Firebase refuses . # $ [ ] and /
   c.skills = Array.isArray(c.skills) ? c.skills : [];
   const line = c.feed?.at(-1);
   const key = clean.toLowerCase();
@@ -1668,7 +1668,7 @@ function reduceWorldCore(prev, act, { catalog = buildWorldCatalog(), now = Date.
     const skillObj = poi.check.skill ? sheet.skills.find((s) => s.name.toLowerCase() === poi.check.skill.toLowerCase()) : null;
     const mod = (statObj?.mod || 0) + skillBonus(skillObj?.rank);
     me.pendingRoll = {
-      ...(poi.check.skill ? { skill: poi.check.skill, stat: poi.check.stat } : {}),
+      ...(poi.check.skill ? { skill: poi.check.skill, stat: poi.check.stat || '' } : {}),
       id: nextId(world, 'roll'),
       kind: 'poi',
       poiId: poi.id,
