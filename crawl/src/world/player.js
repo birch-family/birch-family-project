@@ -47,8 +47,10 @@ import {
   lockedInBy,
   mustSettle,
   fillRooms,
+  isCharge,
   PROMPT_WITHDRAW_MS,
 } from './state.js';
+import { stuntRange } from './referee.js';
 import { getItemDef } from '../gear.js';
 import {
   worldIsCloud,
@@ -72,6 +74,8 @@ import { createWorldFightStage } from './fight-ui.js';
 import { createLookPanel } from './look-ui.js';
 import { createVoiceQueue, VOICE_MAX_AGE_MS } from './voice-queue.js';
 import { buildNameIndex, segmentFeedText } from './feed-format.js';
+import { createStory } from './story-ui.js';
+import { collectStory } from './story.js';
 import { createHud } from './hud.js';
 import { createItemCard } from './item-card.js';
 import { keepPlace } from './keep-place.js';
@@ -313,7 +317,7 @@ let localSandboxMode = false;
 let connState = 'connecting';
 let remoteVersion = REPO_VERSION;
 let hostVersion = '';
-let activeTab = 'dungeon'; // 'dungeon' | 'sheet' | 'show' | 'party'
+let activeTab = 'dungeon'; // 'dungeon' | 'sheet' | 'story' | 'show' | 'party'
 let sheetPage = 'combat';
 let selectedAttackIdx = 0;
 
@@ -599,6 +603,7 @@ function computeRenderSignature(w) {
   return [
     w.id,
     activeTab,
+    activeTab === 'story' ? story.signature() : '',
     sheetPage,
     remoteVersion,
     toastMsg,
@@ -1045,13 +1050,14 @@ function describeItem(id) {
   const me = world.crawlers?.[playerId];
   const mine = (me?.inventory || []).find((x) => x.itemId === id);
   const ef = computeItemEffect(item, me);
-  const use = !ef.usable ? '' : [
+  const use = !ef.usable && !isCharge(item) ? '' : [
     ef.healHp > 0 && `Restores ${ef.healHp} HP`, ef.manaFull ? 'Refills your Mana' : (ef.manaGain > 0 && `Restores ${ef.manaGain} Mana`), ef.manaCost > 0 && `costs ${ef.manaCost} Mana`,
+    isCharge(item) && `Used once. In a fight, tell the GM how you use it: up to ${stuntRange('risky', { charge: true, floor: floorOf(me?.roomId) }).max} damage or more`,
   ].filter(Boolean).join(', ');
   return { item, use, own: mine ? (mine.equipped ? '✓ You have this equipped' : `🎒 In your bag${mine.qty > 1 ? ` (×${mine.qty})` : ''}`) : 'You don’t have this' };
 }
 
-const CHIP_ICON = { fame: '👁️', map: '🗺️', item: '🎒', loot: '🎁', gold: '💰', xp: '✨', favor: '⭐', hp: '❤️', mana: '🔷', edge: '⚡', skill: '📈', blocked: '🚫' };
+const CHIP_ICON = { fame: '👁️', map: '🗺️', item: '🎒', loot: '🎁', gold: '💰', xp: '✨', favor: '⭐', hp: '❤️', mana: '🔷', edge: '⚡', skill: '📈', blocked: '🚫', used: '💣' };
 
 /** Which way to walk for a hint: all the way there if they know how, or else to the first door they haven't opened on the way. */
 function hintRoute(roomId) {
@@ -1112,6 +1118,7 @@ function renderFeedEntry(f, { fresh = false, pin = false } = {}) {
     pin ? btn('📌', () => send(kept ? { type: 'world/unpin', pinId: kept.id } : { type: 'world/pin', text: pinText(f.text) }), { class: 'wf-pin', 'aria-pressed': String(!!kept), 'aria-label': kept ? 'Unpin this from your notes' : 'Pin this to your notes', title: kept ? 'In your notes. Press to unpin.' : 'Keep this in your notes' }) : null,
     h('div', null, body),
     chips.length ? h('div', { class: 'wf-chips' }, chips) : null,
+    (f.rules || []).map((r) => h('p', { class: 'wf-rule' }, h('b', null, '📖 The rule: '), r)),
     hint);
 }
 
@@ -1131,6 +1138,7 @@ function renderStatus(me) {
         h('b', null, `🎲 Roll: ${pr.label}`),
         ' ',
         h('span', { class: 'pill small' }, pr.needNat20 ? `${pr.expr} · natural 20 only` : `${pr.expr} vs DC ${pr.difficulty}`)),
+      pr.using ? h('div', { class: 'small wroll-using' }, `💣 This uses up your ${pr.using.name}. It hits for up to ${pr.using.upTo}, and more on a great roll. If you miss you keep it, unless you roll a natural 1.`) : null,
       pr.aiPlan?.onSuccess || pr.aiPlan?.onFail
         ? h('div', { class: 'small' }, pr.aiPlan.onSuccess && !pr.needNat20 ? `Win: ${pr.aiPlan.onSuccess} ` : '', pr.aiPlan.onFail ? `Lose: ${pr.aiPlan.onFail}` : '')
         : null,
@@ -1397,6 +1405,7 @@ function renderDungeonTab(me, sheet) {
   const talkCard = h('section', { class: 'card wtalk', 'aria-label': 'The AI Game Master and your feed' },
     h('div', { class: 'wtalk-head' },
       h('h2', { class: 'world-section-title' }, '💬 AI Game Master'),
+      btn('📖 Story so far', openStory, { class: 'ghost small' }),
       h('div', { class: 'wtalk-only', role: 'group', 'aria-label': 'What to show' }, only('all', 'Everything'), only('gm', 'Just the GM'))),
     h('form', {
       class: 'world-prompt-bar',
@@ -1497,6 +1506,27 @@ function renderSheetTab(me, sheet) {
   return h('div', null, lookPanel.render({ me, room: getRoom(me.roomId), resolve: (id) => getItemDef(world, catalog, id) }), paper);
 }
 
+// The world only carries the newest exchanges. Older pages are asked for one at a time, from the host's own store.
+const STORY_WAIT_MS = 7000;
+let storyAsk = null; // { reqId, done }
+function onStoryPage(page) {
+  if (page?.crawlerId !== playerId || !storyAsk || page.reqId !== storyAsk.reqId) return;
+  storyAsk.done({ entries: Array.isArray(page.entries) ? page.entries : [], more: !!page.more });
+}
+const story = createStory({
+  fetchPage: ({ who, before }) => new Promise((yes) => {
+    if (localSandboxMode || !client) { yes(localSandboxMode ? { entries: collectStory(world, who), more: false } : null); return; }
+    const reqId = `st-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const done = (got) => { clearTimeout(timer); if (storyAsk?.reqId === reqId) storyAsk = null; yes(got); };
+    const timer = setTimeout(() => done(null), STORY_WAIT_MS);
+    storyAsk = { reqId, done };
+    client.sendAction({ type: 'world/story', playerId: who, before, reqId }).catch(() => done(null));
+  }),
+  recent: (who) => (world && who ? collectStory(world, who) : []),
+  roomName: (id) => getRoom(id)?.title || 'Somewhere',
+  redraw: () => render(),
+});
+const openStory = () => { activeTab = 'story'; story.open(playerId); render(); };
 const openShow = () => { activeTab = 'show'; render(); };
 
 /** Level and progress to the next one, in the header so it stays in view while you fight. */
@@ -1641,16 +1671,21 @@ function draw() {
   const tabs = h('nav', { class: 'world-tabs', 'aria-label': 'Persistent World views' },
     btn('🗺️ Dungeon & Map', () => { activeTab = 'dungeon'; render(); }, { class: `world-tab${activeTab === 'dungeon' ? ' on' : ''}` }),
     btn('📄 Character Sheet', () => { activeTab = 'sheet'; render(); }, { class: `world-tab${activeTab === 'sheet' ? ' on' : ''}` }),
+    btn('📖 Story', openStory, { class: `world-tab${activeTab === 'story' ? ' on' : ''}` }),
     btn(`📺 The Show${calls ? ` (${calls})` : ''}`, openShow, { class: `world-tab${activeTab === 'show' ? ' on' : ''}` }),
     btn(`👥 Party & Chat${inviteCount ? ` (${inviteCount})` : ''}`, () => { activeTab = 'party'; render(); }, { class: `world-tab${activeTab === 'party' ? ' on' : ''}` }));
 
   let body;
   if (activeTab === 'sheet') body = renderSheetTab(me, sheet);
+  else if (activeTab === 'story') {
+    if (story.who === playerId) body = story.render(me.name);
+    else { body = h('p', { class: 'muted small' }, 'Opening your story…'); queueMicrotask(() => story.open(playerId)); } // they've just switched crawler
+  }
   else if (activeTab === 'show') body = show.tab(me, worldNow());
   else if (activeTab === 'party') body = renderPartyTab(me);
   else body = renderDungeonTab(me, sheet);
 
-  fill(appEl, updateBanner, toastEl, switchPanel, tabs, renderStatus(me), activeTab === 'dungeon' ? null : renderLatest(me), body);
+  fill(appEl, updateBanner, toastEl, switchPanel, tabs, renderStatus(me), activeTab === 'dungeon' || activeTab === 'story' ? null : renderLatest(me), body);
 }
 
 bugBtn?.addEventListener('click', () => {
@@ -1683,6 +1718,7 @@ async function connectWithSecret(secret) {
     onCatalog: applyCatalog,
     onSnapshot: applySnapshot,
     onTts: playGeminiTtsClip,
+    onStory: onStoryPage,
     onAssetsReady: () => {
       // Refresh room & portrait art once pictures.bin decrypts without replaying stale state
       render();

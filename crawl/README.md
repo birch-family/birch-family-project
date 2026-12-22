@@ -219,11 +219,29 @@ into something doesn't get you it. Every prompt is sized by what it is after, an
 - No item, loot box, healing, Mana or more than 1 Favor without a won roll. If the model hands one over
   anyway, the player is asked to roll for it. A lost roll wins nothing, whatever the model says.
 - Items are cut to fit the roll (at most 1d8, one +1). Numbers in an AI-made item's description do nothing.
-- Per hour, the GM can give at most 2 items or boxes, 3 Favor, 2 heals and 2 lots of Mana.
+- Per hour, the GM can give at most 2 items or boxes, 3 Favor, 2 heals and 2 lots of Mana. A natural 20 goes past
+  the limit on items, up to three times an hour (once, if it was typed in from a real die). If the GM forgets the
+  prize, the System pays with a silver box. When there's no loot left to win, the player hears it before the roll.
+- Something homemade that's used once (a bomb, a rigged charge) hits far harder than an ordinary stunt: up to 16 on
+  a risky roll and 22 on a bold one, half again on a great one, and more on Floor Two. It's used up when it works or
+  on a natural 1. Weapons, worn gear and potions are never used up this way.
+- How hard a stunt can hit follows its Difficulty, not only the words the player used.
 - Pushing the GM builds "heat", which raises DCs and brings on a System audit: a Charisma roll, or a fine.
 - Walking into a danger room with something alive in it is a roll to spot the ambush. Searching beside a
   living monster gives it a swing, and changing gear once a fight has started takes an action.
 - You can't walk away from a roll you owe. The human GM's own replies on the host page skip all of this.
+
+**What the GM knows** (`src/world/rulebook.js`, `memory.js`). Every prompt carries the game's own rules, written from
+the numbers the code uses, and the GM is told to check them before it answers. When a player asks about one, the true
+rule is printed under the reply too, so a wrong answer can't stand. It also gets the last six exchanges whole, the
+headlines of the twenty before, up to twenty things it chose to remember about this crawler (running jokes, feuds,
+plans), their natural 20s and 1s, and who did what in the room. A mark nobody signed is never blamed on anyone.
+
+**Story so far** (`src/world/story.js`, `story-store.js`, `story-ui.js`). Every exchange with the GM is kept whole, with
+its roll and what came of it. The world only holds the newest ones, because all of it is sent to every player on
+every change, so the host copies each finished exchange into its own browser database (IndexedDB). Players read
+theirs on the Story tab and fetch older pages from the host, sealed like everything else on the relay. The host page
+can read anyone's. Download Backup includes them, and Restore Backup puts them back.
 
 **The play page.** The map and your notes are on one side, the room and the AI GM on the other. A fight takes
 the big side, above the map, so the chat doesn't move. On a phone the order is map, fight, room, chat, notes.

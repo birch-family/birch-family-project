@@ -341,7 +341,7 @@ test('Persistent AI GM memory includes recentHistory, party chat, searched POIs,
   const req = buildWorldAiRequest(world, world.aiQueue[1], catalog, { now: T0 + 20000 });
   const ctx = JSON.parse(req.userPrompt);
   assert.ok(ctx.room.roomStoryNotes.some((n) => n.includes('mahogany bookcase')), 'roomStoryNotes passed to AI GM');
-  assert.ok(ctx.recentHistory.some((h) => h.includes('Secret Shelf')), 'recentHistory passed to AI GM');
+  assert.match(JSON.stringify(ctx.talks.latest), /Pry open the secret shelf.*Secret Shelf.*loud crack/, 'the last exchange is passed whole, both sides');
   assert.ok(ctx.recentPartyChat.some((c) => c.includes('Checking the bookstore next!')), 'recentPartyChat passed to AI GM');
   assert.match(ctx.worldClock.collapseTimeLeft, /5d 23h/);
 
