@@ -9,10 +9,11 @@ import { REPO_VERSION, applyVersionPills } from '../../../shared/version.js';
 import { h, btn, fill, keepAwake } from '../ui.js';
 import { AI_GM_MODELS, callGeminiAiGm, callGeminiLiveTts, packWavForRelayChunks, testGeminiKey } from '../aigm.js';
 import { createNightLog } from '../nightlog.js';
-import { formatCollapseCountdown, getRoom } from './map.js';
+import { formatCollapseCountdown, getRoom, WORLD_ROOMS } from './map.js';
 import {
   createWorld,
   migrateWorld,
+  slimWorld,
   reduceWorld,
   buildWorldCatalog,
   buildWorldAiRequest,
@@ -35,7 +36,7 @@ import {
   startWorldHostTransport,
   fetchLatestRepoVersion,
 } from './net.js';
-import { renderWorldMap } from './map-ui.js';
+import { createWorldMap } from './map-view.js';
 import { guardPresses } from './press-guard.js';
 
 window.__crawlWorldBooted = true;
@@ -76,6 +77,7 @@ let nightLog = null;
 let netStatus = { state: 'starting', closed: false, mode: worldIsCloud() ? 'cloud' : 'demo', code: '…', inviteUrl: '', expires: 0, nextRenewAt: 0 };
 let latestVersion = REPO_VERSION;
 let selectedRoomId = 'hallway';
+const worldMap = createWorldMap({ onPick: (id) => { selectedRoomId = id; render(); } });
 let aiBusy = false;
 let aiTestBusy = false;
 let aiTestMsg = '';
@@ -188,7 +190,7 @@ function broadcastSnapshot() {
   if (Array.isArray(world.blueprints)) saveBlueprints(world.blueprints);
   if (!transport || netStatus.closed) return;
   transport.publish({
-    world,
+    world: slimWorld(world),
     packTitle: catalog.packTitle,
     packLogo: catalog.packLogo,
     assetBase,
@@ -721,17 +723,12 @@ function draw() {
       : null);
 
   // Map + Live Roster/Parties/Ticker
+  worldMap.update({ world, selectedId: selectedRoomId, now });
   const mapCard = h('section', { class: 'card' },
     h('h2', { class: 'world-section-title' },
       '🗺️ Floor One Live World Map (Host View)',
       selRoom ? h('span', { class: 'muted small' }, `Selected: ${selRoom.title}`) : null),
-    renderWorldMap({
-      world,
-      viewerId: null,
-      selectedRoomId,
-      now,
-      onRoomClick: (rid) => { selectedRoomId = rid; render(); },
-    }),
+    worldMap.el,
     selRoom ? h('div', { class: 'world-poi-row', style: { marginTop: '10px' } },
       h('div', null,
         h('b', null, selRoom.title),
@@ -749,7 +746,7 @@ function draw() {
             h('b', null, c.name),
             ' ',
             h('span', { class: 'muted small' }, `· ${c.roomTitle}`),
-            h('div', { class: 'muted small' }, `Level ${c.level} · HP ${c.hp}/${c.maxHp} · ${c.kills} kills · ${c.discoveredCount}/10 rooms mapped`)),
+            h('div', { class: 'muted small' }, `Level ${c.level} · HP ${c.hp}/${c.maxHp} · ${c.kills} kills · ${c.discoveredCount} of ${WORLD_ROOMS.length} places found`)),
           c.partyId && world.parties[c.partyId]
             ? h('span', { class: 'pill small' }, `🤝 ${world.parties[c.partyId].name}`)
             : h('span', { class: 'muted small' }, 'Solo'))))

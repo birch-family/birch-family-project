@@ -1,182 +1,111 @@
-// Floor One Persistent World Map graph, fog-of-war helpers, and real-world collapse clock math.
+// Floor One's map: turns the places in floor1.js into a floor plan, and works out fog of war, routes, what
+// may be waiting in a street, and the real-world collapse clock.
 // Pure: no DOM. Shared by the 24/7 World Host and every player's Dungeon Map view.
 
+import { HOODS, STREETS, LINKS, WANDERERS } from './floor1.js';
+
+export { HOODS };
 export const FLOOR_ONE_COLLAPSE_DAYS = 6;
 export const DAY_MS = 24 * 3600 * 1000;
 export const ONLINE_WINDOW_MS = 150 * 1000; // considered online if heartbeated within 2.5 min (pairs with 60s visible-tab heartbeat)
 export const SAFEROOM_HP_INTERVAL_MS = 15 * 60 * 1000; // +1 health slot every 15 real min in a saferoom
 export const SAFEROOM_MANA_INTERVAL_MS = 10 * 60 * 1000; // +1 mana every 10 real min in a saferoom
 
-/**
- * Interconnected Floor One persistent dungeon graph.
- * Coordinates (x, y) are in 0..1000 x 0..640 SVG map space so every screen scales cleanly.
- */
-export const WORLD_ROOMS = [
-  {
-    id: 'staircase',
-    title: 'The Entry Stairwell',
-    subtitle: 'Where the world above ended',
-    kind: 'entry',
-    x: 95,
-    y: 320,
-    exits: ['hallway'],
-    saferoom: false,
-    description: 'Concrete steps descend from a glowing doorway into damp dungeon air. The System’s welcome chimes echo off the stone.',
-    pois: [
-      { id: 'entry-sign', label: 'Flickering System Kiosk', icon: '📺', check: null, text: '“FLOOR ONE ACTIVE. Reach a Stairwell before collapse or be recycled. Entertainment value is mandatory.”' },
-    ],
-    mobs: [],
-  },
-  {
-    id: 'hallway',
-    title: 'The Lichen-Lit Hallway',
-    subtitle: 'Pale green glow & distant shouting',
-    kind: 'corridor',
-    x: 275,
-    y: 320,
-    exits: ['staircase', 'tutorial-guild', 'bookstore', 'food-stall'],
-    saferoom: false,
-    description: 'A long brick indoor street lit by eerie greenish lichen. Neon arrows blink toward a Tutorial Guild while side doors vanish into rubble.',
-    pois: [
-      { id: 'dropped-pack', label: 'Dropped Crawler Backpack', icon: '🎒', check: { stat: 'int', difficulty: 11, label: 'Rummage through the backpack' }, rewardItem: 'healing-potion', text: 'Someone bolted in a hurry—tucked beneath a torn hoodie is a fresh Healing Potion!' },
-    ],
-    mobs: [
-      { id: 'goblin-scout', name: 'Goblin Scavenger', hp: 8, maxHp: 8, evade: 11, damage: '1d4+1', attackName: 'Rusty Shiv', xp: 15 },
-    ],
-  },
-  {
-    id: 'tutorial-guild',
-    title: 'The Tutorial Guild',
-    subtitle: 'Safe refuge · Unlocks Crawler Interface',
-    kind: 'guild',
-    x: 465,
-    y: 125,
-    exits: ['hallway', 'bounty-alcove', 'maintenance'],
-    saferoom: true,
-    unlocksHud: true,
-    description: 'A warm, brightly lit reception room buzzing with glowing terminals. Stepping inside brings your full Crawler Interface online and offers safe rest.',
-    npcs: ['Mordecai', 'Madame Tousant', 'Shaellian'],
-    pois: [
-      { id: 'guild-locker', label: 'Starter Supply Locker', icon: '🧰', check: null, rewardItem: 'f1-knife', text: 'The Guild attendant slides a standard-issue Knife (Dagger) across the counter. “Try not to poke your own eye out.”' },
-    ],
-    mobs: [],
-  },
-  {
-    id: 'bookstore',
-    title: 'The Ruined Bookstore',
-    subtitle: 'Collapsed shelves & hollow tomes',
-    kind: 'loot',
-    x: 465,
-    y: 320,
-    exits: ['hallway', 'saferoom-14', 'baboon-den'],
-    saferoom: false,
-    description: 'An earth bookstore punched straight into the dungeon crust—tilted mahogany bookcases, scattered paperbacks, and dust motes dancing in green light.',
-    pois: [
-      { id: 'hollow-bookcase', label: 'Suspicious Mahogany Bookcase', icon: '📚', check: { skill: 'Perception', stat: 'int', difficulty: 12, label: 'Search the bookcase' }, rewardItem: 'f1-knife', text: 'A hollow cookbook clicks open on brass hinges—revealing a balanced dagger stashed inside!' },
-    ],
-    mobs: [
-      { id: 'book-rat', name: 'Blighted Sewer Rat', hp: 6, maxHp: 6, evade: 10, damage: '1d4', attackName: 'Gnawing Bite', xp: 12 },
-    ],
-  },
-  {
-    id: 'food-stall',
-    title: 'Collapsed Food Stall',
-    subtitle: 'Warm pretzel smell & cracked glass',
-    kind: 'loot',
-    x: 465,
-    y: 515,
-    exits: ['hallway', 'baboon-den'],
-    saferoom: false,
-    description: 'A half-crushed mall pretzel counter wedged into dungeon masonry. The warmer still hums mysteriously.',
-    pois: [
-      { id: 'pretzel-warmer', label: 'Humming Warmer Cabinet', icon: '🥨', check: { stat: 'dex', difficulty: 11, label: 'Reach past the sparking door' }, rewardItem: 'mana-potion', text: 'Behind stale pretzels sits an untouched shimmering blue Mana Potion!' },
-    ],
-    mobs: [],
-  },
-  {
-    id: 'bounty-alcove',
-    title: 'Syndicate Bounty Alcove',
-    subtitle: 'Rumors, sponsor drops & trade post',
-    kind: 'hub',
-    x: 685,
-    y: 90,
-    exits: ['tutorial-guild', 'saferoom-14'],
-    saferoom: true,
-    description: 'Holographic viewer-ratings boards flicker above a bronze trading kiosk. Crawlers leave chalk notes here for whoever comes next.',
-    pois: [
-      { id: 'bounty-board', label: 'Glowing Bounty Board', icon: '📋', check: null, text: 'BOUNTY ACTIVE: Clear the Screaming Baboons in the Commons or locate the Floor 1 Collapse Stairwell before Day 6!', leadsTo: 'baboon-den', leadText: 'The bounty is on the baboons in the Commons.' },
-    ],
-    mobs: [],
-  },
-  {
-    id: 'maintenance',
-    title: 'Goblin Maintenance Tunnel',
-    subtitle: 'Clanging pipes & ambush shadows',
-    kind: 'danger',
-    x: 685,
-    y: 240,
-    exits: ['tutorial-guild', 'saferoom-14', 'floor1-stairs'],
-    saferoom: false,
-    description: 'Low steam pipes hiss overhead while crude goblin warning totems rattle in the draft. A heavy iron hatch leads east toward deeper stonework.',
-    pois: [
-      { id: 'pipe-stash', label: 'Grease-Stained Tool Chest', icon: '🔧', check: { stat: 'dex', difficulty: 13, label: 'Pick the rusted latch' }, rewardItem: 'leather-jacket', text: 'Inside the tool chest is a reinforced Leather Jacket (DR 1)!' },
-    ],
-    mobs: [
-      { id: 'goblin-bruiser', name: 'Goblin Chopper', hp: 12, maxHp: 12, evade: 12, damage: '1d6+1', attackName: 'Cleaver Swing', xp: 25 },
-    ],
-  },
-  {
-    id: 'saferoom-14',
-    title: 'Safe Room #14',
-    subtitle: 'Blast door · Passive HP/Mana recovery',
-    kind: 'saferoom',
-    x: 685,
-    y: 395,
-    exits: ['bookstore', 'bounty-alcove', 'maintenance', 'baboon-den'],
-    saferoom: true,
-    description: 'A sturdy steel Safe Room with cots, a glowing water dispenser, and a loot-box scanner. Logging off here heals HP and Mana over real-world minutes.',
-    pois: [
-      { id: 'saferoom-cot', label: 'Recovery Cots & Scanner', icon: '🛏️', check: null, text: 'Safe Room active: Loot boxes can be opened here, and resting recovers HP & Mana automatically over real time.' },
-    ],
-    mobs: [],
-  },
-  {
-    id: 'baboon-den',
-    title: 'The Baboon Commons',
-    subtitle: 'Screaming dungeon baboons & guarded loot',
-    kind: 'danger',
-    x: 685,
-    y: 545,
-    exits: ['bookstore', 'food-stall', 'saferoom-14', 'floor1-stairs'],
-    saferoom: false,
-    description: 'Broken fountain tile and snarling silhouettes—red-eyed Dungeon Baboons prowl around a gleaming bronze crate.',
-    pois: [
-      { id: 'baboon-crate', label: 'Dented Bronze Supply Crate', icon: '🎁', check: { stat: 'str', difficulty: 13, label: 'Pry open the bronze crate' }, rewardItem: 'longsword', text: 'The lid snaps off with a metallic screech, revealing a keen Longsword!' },
-    ],
-    mobs: [
-      { id: 'dungeon-baboon', name: 'Dungeon Baboon', hp: 14, maxHp: 14, evade: 12, damage: '1d6+2', attackName: 'Frenzied Mauling', xp: 35 },
-    ],
-  },
-  {
-    id: 'floor1-stairs',
-    title: 'Floor 1 Collapse Stairwell',
-    subtitle: 'Objective · Descend before Day 6 Collapse',
-    kind: 'stairwell',
-    x: 895,
-    y: 320,
-    exits: ['maintenance', 'baboon-den'],
-    saferoom: true,
-    description: 'A towering obsidian archway ringed with countdown runes. Crawlers who reach this stairwell before the 6-day Floor Collapse timer hits zero survive to Floor Two!',
-    pois: [
-      { id: 'stairwell-gate', label: 'Floor Two Descent Gate', icon: '⬇️', check: null, text: 'STAIRWELL LOCKED UNTIL FLOOR COLLAPSE CHECK-IN — your crawler is logged as safe at the Floor 1 Stairwell!' },
-    ],
-    mobs: [],
-  },
-];
+// ---------------------------------------------------------------- the floor plan
 
+/** One square of the floor's grid, in map units. Places leave a margin around themselves for the walls. */
+export const CELL = { w: 132, h: 112 };
+const GAP = { x: 16, y: 17 };
+
+function boxOf(room, [col, row, wide = 1, tall = 1]) {
+  if (room.kind === 'street') {
+    const [w, h] = room.run === 'h' ? [120, 50] : [98, 62];
+    return { x: (col + 0.5) * CELL.w - w / 2, y: (row + 0.5) * CELL.h - h / 2, w, h };
+  }
+  return { x: col * CELL.w + GAP.x, y: row * CELL.h + GAP.y, w: wide * CELL.w - GAP.x * 2, h: tall * CELL.h - GAP.y * 2 };
+}
+
+const exitsOf = new Map();
+for (const [a, b] of LINKS) for (const [from, to] of [[a, b], [b, a]]) exitsOf.set(from, [...(exitsOf.get(from) || []), to]);
+
+/** How well things in dangerous places hit: +1 for each step up in danger, and one more for a boss. */
+const withAim = (m, tier) => { const aim = tier - 1 + (m.boss ? 1 : 0); return aim > 0 ? { ...m, aim } : m; };
+
+function toRoom(place, hood) {
+  const at = hood ? [place.at[0] + hood.at[0], place.at[1] + hood.at[1], place.at[2] || 1, place.at[3] || 1] : [...place.at, 1, 1];
+  const box = boxOf(place, at);
+  return { ...place, mobs: place.mobs.map((m) => withAim(m, hood?.tier || place.tier)), at, box, x: box.x + box.w / 2, y: box.y + box.h / 2, exits: exitsOf.get(place.id) || [], hood: hood?.id || null, ...(place.theme || hood?.theme ? { theme: place.theme || hood.theme } : {}) };
+}
+
+/** Every place on Floor One. x and y are its middle, in map units. */
+export const WORLD_ROOMS = [...HOODS.flatMap((h) => h.places.map((p) => toRoom(p, h))), ...STREETS.map((s) => toRoom(s, null))];
 export const ROOM_BY_ID = new Map(WORLD_ROOMS.map((r) => [r.id, r]));
+export const HOOD_BY_ID = new Map(HOODS.map((h) => [h.id, h]));
+export const FLOOR_SIZE = { w: 20 * CELL.w, h: 14 * CELL.h };
+
+/** The ground a neighborhood covers on the map. */
+export const hoodBox = (h) => ({ x: h.at[0] * CELL.w, y: h.at[1] * CELL.h, w: 6 * CELL.w, h: 4 * CELL.h });
+
+/** The way between two places, as points from the middle of one wall to the other's: straight if they line up, else one corner. */
+function corridor(a, b, first = 'h') {
+  const A = a.box; const B = b.box;
+  const shared = (p, q, size) => { // the first grid line both of them sit on
+    for (let i = 0; i < p[size === 'w' ? 2 : 3]; i += 1) { const v = p[size === 'w' ? 0 : 1] + i; if (v >= q[size === 'w' ? 0 : 1] && v < q[size === 'w' ? 0 : 1] + q[size === 'w' ? 2 : 3]) return v; }
+    return null;
+  };
+  const col = shared(a.at, b.at, 'w');
+  if (col !== null) { const x = (col + 0.5) * CELL.w; return A.y < B.y ? [[x, A.y + A.h], [x, B.y]] : [[x, A.y], [x, B.y + B.h]]; }
+  const row = shared(a.at, b.at, 'h');
+  if (row !== null) { const y = (row + 0.5) * CELL.h; return A.x < B.x ? [[A.x + A.w, y], [B.x, y]] : [[A.x, y], [B.x + B.w, y]]; }
+  if (first === 'v') { const y = b.y; const x = a.x; return [[x, B.y > A.y ? A.y + A.h : A.y], [x, y], [B.x > A.x ? B.x : B.x + B.w, y]]; }
+  const x = b.x; const y = a.y;
+  return [[B.x > A.x ? A.x + A.w : A.x, y], [x, y], [x, B.y > A.y ? B.y : B.y + B.h]];
+}
+export const CORRIDORS = LINKS.map(([a, b, first]) => ({ a, b, points: corridor(ROOM_BY_ID.get(a), ROOM_BY_ID.get(b), first) }));
+const corridorKey = (a, b) => (a < b ? `${a} ${b}` : `${b} ${a}`);
+const CORRIDOR_BY_ENDS = new Map(CORRIDORS.map((c) => [corridorKey(c.a, c.b), c]));
+
+/** The points a crawler walks through along a path of place ids. */
+export function walkLine(ids) {
+  const out = [];
+  ids.forEach((id, i) => {
+    const r = ROOM_BY_ID.get(id);
+    if (!r) return;
+    const c = i ? CORRIDOR_BY_ENDS.get(corridorKey(ids[i - 1], id)) : null;
+    if (c) out.push(...(c.b === id ? c.points : [...c.points].reverse()));
+    out.push([r.x, r.y]);
+  });
+  return out;
+}
 
 export const getRoom = (id) => ROOM_BY_ID.get(id) || null;
+export const hoodOf = (room) => HOOD_BY_ID.get(room?.hood) || null;
+
+/** A place's name in lines short enough to fit its box on the map. */
+export function mapLabel(room) {
+  const wide = Math.max(12, Math.floor(room.box.w / 7.2));
+  const lines = [];
+  for (const word of room.title.replace(/^The /, '').split(' ')) {
+    const last = lines.at(-1);
+    if (last && `${last} ${word}`.length <= wide) lines[lines.length - 1] = `${last} ${word}`; else lines.push(word);
+  }
+  return lines;
+}
+
+/** The place under a point on the map, or the nearest one within `slack` of it: fingers are bigger than doors. */
+export function placeAt(x, y, ids, slack = 0) {
+  let best = null; let near = Infinity;
+  for (const id of ids) {
+    const r = ROOM_BY_ID.get(id);
+    if (!r) continue;
+    const out = Math.hypot(Math.max(r.box.x - x, 0, x - r.box.x - r.box.w), Math.max(r.box.y - y, 0, y - r.box.y - r.box.h));
+    if (out <= slack && out < near) { near = out; best = id; }
+  }
+  return best;
+}
+
+/** A way down to the next floor. Being at any of them when the floor collapses is what counts. */
+export const isStairwell = (id) => ROOM_BY_ID.get(id)?.kind === 'stairwell';
 
 export function adjacentRooms(roomId) {
   const r = getRoom(roomId);
@@ -184,7 +113,7 @@ export function adjacentRooms(roomId) {
   return (r.exits || []).map((id) => getRoom(id)).filter(Boolean);
 }
 
-/** Compass direction label from `fromRoom` to `toRoom` on the 1000x640 map. */
+/** Compass direction label from `fromRoom` to `toRoom` on the floor plan. */
 export function directionLabel(fromRoom, toRoom) {
   if (!fromRoom || !toRoom) return '';
   const dx = (toRoom.x || 0) - (fromRoom.x || 0);
@@ -201,23 +130,77 @@ export function directionLabel(fromRoom, toRoom) {
   return 'Northeast';
 }
 
-/** Shortest-path next hop from `fromId` toward `toId` (or null if same/unreachable). */
-export function shortestNextStep(fromId, toId) {
-  if (!fromId || !toId || fromId === toId) return null;
-  if (!ROOM_BY_ID.has(fromId) || !ROOM_BY_ID.has(toId)) return null;
-  const visited = new Set([fromId]);
-  const queue = [[fromId, null]];
-  while (queue.length) {
-    const [cur, firstHop] = queue.shift();
-    const r = ROOM_BY_ID.get(cur);
-    for (const ex of r?.exits || []) {
-      if (visited.has(ex)) continue;
-      const hop = firstHop || ex;
-      if (ex === toId) return getRoom(hop);
-      visited.add(ex);
-      queue.push([ex, hop]);
+/**
+ * The cheapest way from one place to another, as the ids after `fromId`; null if there isn't one.
+ * `through(id)` says whether a place may be walked through on the way (the last one needn't pass), and
+ * `cost(id)` how much to avoid it.
+ */
+export function findRoute(fromId, toId, { through = () => true, cost = () => 1 } = {}) {
+  if (!ROOM_BY_ID.has(fromId) || !ROOM_BY_ID.has(toId) || fromId === toId) return null;
+  const best = new Map([[fromId, 0]]); const from = new Map(); const open = [fromId];
+  while (open.length) {
+    open.sort((x, y) => best.get(x) - best.get(y));
+    const cur = open.shift();
+    if (cur === toId) { const path = []; for (let id = toId; id !== fromId; id = from.get(id)) path.unshift(id); return path; }
+    if (cur !== fromId && !through(cur)) continue;
+    for (const next of ROOM_BY_ID.get(cur).exits) {
+      const d = best.get(cur) + (next === toId ? 1 : cost(next));
+      if (d >= (best.get(next) ?? Infinity)) continue;
+      best.set(next, d); from.set(next, cur);
+      if (!open.includes(next)) open.push(next);
     }
   }
+  return null;
+}
+
+/** Shortest-path next hop from `fromId` toward `toId` (or null if same/unreachable). */
+export const shortestNextStep = (fromId, toId) => getRoom(findRoute(fromId, toId)?.[0]);
+
+/** The closest place to `fromId` that passes `test`, not counting where you're standing. */
+export function nearestWhere(fromId, test, through = () => true) {
+  const seen = new Set([fromId]); const queue = [fromId];
+  while (queue.length) {
+    const cur = queue.shift();
+    if (cur !== fromId && test(cur)) return cur;
+    if (cur !== fromId && !through(cur)) continue;
+    for (const ex of ROOM_BY_ID.get(cur)?.exits || []) if (!seen.has(ex)) { seen.add(ex); queue.push(ex); }
+  }
+  return null;
+}
+
+const alive = (world, id) => (world?.rooms?.[id]?.mobs || []).filter((m) => !m.down);
+
+/**
+ * How a crawler would walk to a place they know about: along ways they (or their party, or a map they've
+ * found) know, around anything alive where there's a choice, and never through a boss's room.
+ * Returns the ids after where they stand, or null if they don't know a way.
+ */
+export function planRoute(world, playerId, toId, fog = effectiveFog(world, playerId)) {
+  const me = world?.crawlers?.[playerId];
+  if (!me) return null;
+  const known = (id) => fog.discovered.has(id) || fog.charted.has(id);
+  if (!known(toId) && !fog.peekable.has(toId)) return null;
+  return findRoute(me.roomId, toId, { through: (id) => known(id) && !ROOM_BY_ID.get(id).sealed, cost: (id) => (ROOM_BY_ID.get(id).boss ? 100 : 1) + (alive(world, id).length ? 8 : 0) });
+}
+
+// ---------------------------------------------------------------- what's waiting in the street
+
+export const STREET_QUIET_MS = 30 * 60 * 1000; // after something happens in a street, it stays quiet this long
+const hashOf = (s) => { let n = 2166136261; for (const c of String(s)) n = Math.imul(n ^ c.charCodeAt(0), 16777619); n ^= n >>> 15; n = Math.imul(n, 2246822507); return (n ^ (n >>> 13)) >>> 0; };
+
+/**
+ * What a crawler runs into as they step into a street: nothing, something that wants a fight, or a bit of
+ * dropped gold. Worked out from the world itself rather than rolled, so the player's screen can show the
+ * walk at once and always agree with the host about where it stopped.
+ */
+export function roadEvent(world, crawler, roomId, now = Date.now()) {
+  const street = ROOM_BY_ID.get(roomId);
+  const rt = world?.rooms?.[roomId];
+  if (street?.kind !== 'street' || (Number(rt?.quietUntil) || 0) > now || alive(world, roomId).length) return null;
+  const seed = `${world.id}|${crawler.id}|${roomId}|${crawler.trips || 0}`;
+  const roll = 1 + (hashOf(seed) % 20);
+  if (roll <= 4) { const pool = WANDERERS[street.tier]; return { kind: 'ambush', mob: withAim(pool[hashOf(`${seed}|who`) % pool.length], street.tier) }; }
+  if (roll >= 19) return { kind: 'find', gold: street.tier + (hashOf(`${seed}|gold`) % 4) };
   return null;
 }
 
@@ -227,45 +210,27 @@ export function isCrawlerOnline(crawler, now = Date.now()) {
 }
 
 /**
- * Compute a crawler's effective Fog-of-War map:
- *  - `discovered`: Map<roomId, { by: crawlerId, byName: string, shared: boolean }>
- *    Includes the crawler's own discovered rooms PLUS every room discovered by anyone in their Party!
- *  - `peekable`: Set<roomId> of undiscovered rooms directly adjacent to any discovered room
- *    (shown as mysterious "???" fog silhouettes so players know where exits lead).
+ * What a crawler knows of the floor:
+ *  - `discovered`: Map<roomId, { by, byName, shared }>. Places they've been, plus everywhere anyone in
+ *    their party has been.
+ *  - `charted`: Set of places known only from a neighborhood map they or their party found: name and
+ *    all, but nobody has set foot there.
+ *  - `peekable`: Set of places they can only see the door of, next to somewhere they've been.
  */
 export function effectiveFog(world, playerId) {
   const me = world?.crawlers?.[playerId];
-  const discovered = new Map();
-  if (!me) return { discovered, peekable: new Set() };
-
-  for (const rid of me.discovered || []) {
-    if (ROOM_BY_ID.has(rid)) discovered.set(rid, { by: playerId, byName: me.name, shared: false });
-  }
-
-  // Merge party teammates' discovered rooms as shared map intel!
+  const discovered = new Map(); const charted = new Set(); const peekable = new Set();
+  if (!me) return { discovered, charted, peekable };
   const party = me.partyId ? world.parties?.[me.partyId] : null;
-  if (party && Array.isArray(party.members)) {
-    for (const mateId of party.members) {
-      if (mateId === playerId) continue;
-      const mate = world.crawlers?.[mateId];
-      if (!mate) continue;
-      for (const rid of mate.discovered || []) {
-        if (ROOM_BY_ID.has(rid) && !discovered.has(rid)) {
-          discovered.set(rid, { by: mateId, byName: mate.name, shared: true });
-        }
-      }
-    }
+  const team = [me, ...(Array.isArray(party?.members) ? party.members : []).filter((id) => id !== playerId).map((id) => world.crawlers?.[id]).filter(Boolean)];
+  for (const c of team) {
+    for (const rid of c.discovered || []) if (ROOM_BY_ID.has(rid) && !discovered.has(rid)) discovered.set(rid, { by: c === me ? playerId : c.id, byName: c.name, shared: c !== me });
   }
-
-  const peekable = new Set();
+  for (const c of team) for (const hid of c.charted || []) for (const p of HOOD_BY_ID.get(hid)?.places || []) if (!discovered.has(p.id)) charted.add(p.id);
   for (const rid of discovered.keys()) {
-    const room = ROOM_BY_ID.get(rid);
-    for (const ex of room?.exits || []) {
-      if (!discovered.has(ex) && ROOM_BY_ID.has(ex)) peekable.add(ex);
-    }
+    for (const ex of ROOM_BY_ID.get(rid).exits) if (!discovered.has(ex) && !charted.has(ex)) peekable.add(ex);
   }
-
-  return { discovered, peekable };
+  return { discovered, charted, peekable };
 }
 
 /** Format real-world countdown until Floor Collapse (never altered by in-game actions). */

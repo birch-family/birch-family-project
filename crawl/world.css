@@ -470,199 +470,109 @@
   }
 }
 
-/* Interactive Floor One Fog-of-War World Map */
-.wmap-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.wmap-canvas {
+/* The map of Floor One (src/world/map-view.js). Always dark: it's the System's display, like the fight. */
+.wmap { display: flex; flex-direction: column; gap: 8px; }
+.wmap-view {
   position: relative;
-  width: 100%;
-  aspect-ratio: 1000 / 640;
-  min-height: 340px;
-  border-radius: 14px;
+  height: clamp(300px, 47vh, 520px);
+  border-radius: 12px;
+  border: 1px solid #2c4a4a;
   overflow: hidden;
-  border: 1px solid var(--border);
-  background:
-    radial-gradient(circle at 22% 35%, rgba(45, 212, 191, 0.10), transparent 45%),
-    radial-gradient(circle at 75% 70%, rgba(220, 38, 38, 0.10), transparent 48%),
-    linear-gradient(160deg, #131820 0%, #0d1118 100%);
-  color: #f3f4f6;
+  background: #0b1216;
+  background-image: radial-gradient(#1b2b30 1.1px, transparent 1.2px);
+  background-size: 18px 18px;
+  touch-action: none; /* a finger here moves the map */
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  contain: strict;
+}
+.wmap-view.dragging { cursor: grabbing; }
+.wmap-svg { --un: 1; position: absolute; inset: 0; width: 100%; height: 100%; display: block; font-family: inherit; }
+.wmap-svg text { text-anchor: middle; pointer-events: none; }
+.wmap-tools { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 6px; }
+@media (max-width: 640px) and (pointer: coarse) { .page-world .wmap-tool.zoom { display: none; } } /* two fingers do it better */
+.page-world .wmap-tool {
+  width: 44px; height: 44px; padding: 0; display: grid; place-items: center;
+  font-size: 1.15rem; line-height: 1; border-radius: 10px;
+  background: rgba(16, 28, 33, 0.9); color: #d8f3ea; border: 1px solid #35595a;
 }
 
-.wmap-lines {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
+.wmap-hood rect { fill: hsl(var(--hue) 32% 13% / 0.75); stroke: hsl(var(--hue) 40% 34%); stroke-width: 1.5; }
+.wmap-hood.is-dark rect { fill: rgba(20, 28, 34, 0.55); stroke: #33424a; stroke-dasharray: 7 7; }
+.wmap-hood .wmap-hood-name { text-anchor: start; font-size: 11px; font-weight: 800; letter-spacing: 0.09em; fill: hsl(var(--hue) 55% 70%); paint-order: stroke; stroke: #0b1216; stroke-width: 4px; }
+.wmap-hood-far { display: none; transform: scale(var(--un)); font-size: 11px; font-weight: 700; fill: hsl(var(--hue) 70% 90%); paint-order: stroke; stroke: #0a1014; stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
+.wmap-hood-far .ico { font-size: 19px; }
+.wmap-hood-far .count { font-weight: 500; fill: #a9bcc0; }
+.wmap-hood-far.is-dark { fill: #93a5ab; }
+.wmap-svg.far .wmap-hood-far { display: block; }
+.wmap-svg.far .wmap-hood-name { display: none; }
+.wmap-svg.far .wmap-hood { cursor: zoom-in; }
 
-.wmap-edge {
-  stroke: rgba(148, 163, 184, 0.42);
-  stroke-width: 3.5;
-  stroke-linecap: round;
-}
+.wmap-way polyline { fill: none; stroke-linejoin: round; }
+.wmap-way .wall { stroke: #3c7a62; stroke-width: 18; }
+.wmap-way .floor { stroke: #14262a; stroke-width: 13; }
+.wmap-way.is-chart .wall { stroke: #34515a; stroke-dasharray: 5 5; }
+.wmap-way.is-dim .wall { stroke: #2f5a4c; }
 
-.wmap-edge.can-move {
-  stroke: #fbbf24;
-  stroke-width: 5;
-}
+.wmap-room { cursor: pointer; outline: none; }
+.wmap-room .box { fill: hsl(var(--hue) 26% 21%); stroke: hsl(var(--hue) 38% 48%); stroke-width: 2; transition: fill 0.12s, stroke 0.12s; }
+.wmap-room .name { font-size: 11.5px; font-weight: 700; fill: #f0f7f4; }
+.wmap-room .ico { font-size: 15px; }
+.wmap-room .ask { font-size: 24px; font-weight: 800; fill: #9fd8c4; }
+.wmap-room.kind-street .box { fill: #17352d; stroke: #3c7a62; }
+.wmap-room.kind-street .name { font-size: 10.5px; fill: #c5efdc; }
+.wmap-room.kind-saferoom .box, .wmap-room.kind-guild .box { fill: #14452f; stroke: #45c98a; }
+.wmap-room.kind-stairwell .box { fill: #4a3a10; stroke: #f2c94c; }
+.wmap-room.is-boss .box { fill: #45141c; stroke: #ff5a5a; stroke-width: 2.5; }
+.wmap-room.is-charted .box { fill-opacity: 0.45; stroke-dasharray: 6 4; }
+.wmap-room.is-charted .name { fill: #c3d3d3; }
+.wmap-room.is-door .box { fill: rgba(28, 48, 50, 0.6); stroke: #6fb79e; stroke-dasharray: 4 5; }
+.wmap-room.is-hinted .box { stroke: #ffd23c; stroke-width: 3; }
+.wmap-room .foes circle { fill: #d9303a; stroke: #0b1216; stroke-width: 2; }
+.wmap-room .foes text { font-size: 11.5px; font-weight: 800; fill: #fff; }
+.wmap-room.is-here .box { stroke: #fff; stroke-width: 3; }
+@media (hover: hover) { .wmap-svg:not(.far) .wmap-room:hover .box { fill: hsl(var(--hue) 34% 31%); stroke: #fff; } }
+.wmap-room.is-pressed .box, .wmap-room:focus-visible .box { stroke: #ffd23c; stroke-width: 4; }
+.wmap-svg.far .wmap-room .name, .wmap-svg.far .wmap-room .ico, .wmap-svg.far .wmap-room .ask, .wmap-svg.far .foes { display: none; }
+.wmap-svg.far .wmap-room { opacity: 0.4; pointer-events: none; }
 
-.wmap-edge.fog-edge {
-  stroke: rgba(148, 163, 184, 0.30);
-  stroke-dasharray: 8 7;
-}
+.wmap-route { pointer-events: none; }
+.wmap-path { fill: none; stroke: #ffd23c; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 2 12; animation: wmap-march 0.6s linear infinite; }
+.wmap-goal { fill: none; stroke: #ffd23c; stroke-width: 3; opacity: 0.8; }
+@keyframes wmap-march { to { stroke-dashoffset: -14; } }
 
-.wmap-node {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  min-width: 96px;
-  max-width: 132px;
-  min-height: 40px;
-  padding: 5px 7px;
-  border-radius: 10px;
-  border: 1.5px solid rgba(148, 163, 184, 0.45);
-  background: rgba(20, 27, 38, 0.92);
-  color: #f8fafc;
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-  transition: transform 0.14s ease, border-color 0.14s ease;
-}
+.wmap-pins { pointer-events: none; }
+.wmap-pin .dot { fill: #3b7dd8; stroke: #fff; stroke-width: 2; }
+.wmap-pin text { font-size: 12px; font-weight: 800; fill: #fff; paint-order: stroke; stroke: rgba(0, 0, 0, 0.55); stroke-width: 2.5px; }
+.wmap-pin.off { opacity: 0.55; }
+.wmap-pin.me { opacity: 1; }
+.wmap-pin.me .dot { fill: #d8262f; stroke-width: 2.5; }
+.wmap-pin.me text { font-size: 14px; }
+.wmap-pin .halo { fill: none; stroke: #ffd23c; stroke-width: 3; animation: wmap-halo 1.8s ease-in-out infinite; }
+@keyframes wmap-halo { 50% { stroke-opacity: 0.25; } }
+.wmap-svg.far .wmap-pin > * { transform: scale(calc(var(--un) * 0.62)); }
+@media (prefers-reduced-motion: reduce) { .wmap-path, .wmap-pin .halo { animation: none; } }
 
-.wmap-node:hover,
-.wmap-node:focus-visible {
-  transform: translate(-50%, -50%) scale(1.04);
-  border-color: #fbbf24;
-  z-index: 8;
-}
-
-/* style.css shrinks any pressed button with `transform`. A map room is held in place by its transform, so
-   without this it jumps out from under the pointer as it is pressed, and the click never lands. */
-.wmap-node:active:not(:disabled) {
-  transform: translate(-50%, -50%) scale(0.98);
-  filter: brightness(1.25);
-}
-
-.wmap-node.is-here {
-  border-color: #ef4444;
-  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.35), 0 8px 22px rgba(0, 0, 0, 0.45);
-  z-index: 4;
-}
-
-.wmap-node.can-move {
-  border-color: #fbbf24;
-  z-index: 6;
-}
-
-.wmap-node.is-shared {
-  border-color: #38bdf8;
-  background: rgba(12, 34, 52, 0.94);
-}
-
-.wmap-node.is-fog {
-  border-style: dashed;
-  border-color: rgba(148, 163, 184, 0.4);
-  background: rgba(15, 23, 42, 0.72);
-  color: #cbd5e1;
-}
-
-.wmap-node.is-fog.can-move {
-  border-color: #fbbf24;
-  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.25), 0 6px 18px rgba(0, 0, 0, 0.35);
-  color: #f8fafc;
-}
-
-.wmap-node.kind-saferoom,
-.wmap-node.kind-guild {
-  border-color: #22c55e;
-}
-
-.wmap-node.kind-stairwell {
-  border-color: #c084fc;
-}
-
-/* Gold means you can walk there, whatever kind of room it is. */
-.wmap-node.can-move {
-  border-color: #fbbf24;
-}
-
-.wmap-node.is-going {
-  background: #5a4310;
-  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.45);
-}
-
-.wmap-node-top {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.74rem;
-  font-weight: 700;
-  line-height: 1.15;
-}
-
-.wmap-ico {
-  flex: 0 0 auto;
-}
-
-.wmap-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-
-.wmap-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-}
-
-.wmap-tag {
-  font-size: 0.64rem;
-  font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  color: #e2e8f0;
-}
-
-.wmap-tag.safe { background: rgba(34, 197, 94, 0.25); color: #86efac; }
-.wmap-tag.mob { background: rgba(239, 68, 68, 0.28); color: #fca5a5; }
-.wmap-tag.shared { background: rgba(56, 189, 248, 0.25); color: #7dd3fc; }
-.wmap-tag.go { background: rgba(251, 191, 36, 0.28); color: #fde68a; }
-
-.wmap-pins {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-  margin-top: 2px;
-}
-
-.wmap-pin {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 0.66rem;
-  font-weight: 700;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  color: #fff;
-}
-
-.wmap-pin.me {
-  background: #c2271d;
-  border-color: #fca5a5;
-}
+.wmap-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 6px 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); font-size: 0.9rem; font-weight: 600; }
+.wmap-look { display: none; }
+@media (max-width: 920px) { .wmap-look { display: inline-flex; } .world-room-hero { scroll-margin-top: 112px; } }
+/* On a phone what the map says goes on the map, where you're looking, and can't push it around. */
+@media (max-width: 640px) { .wmap { position: relative; } .wmap .wmap-bar { position: absolute; z-index: 2; top: 6px; left: 6px; right: 6px; font-size: 0.85rem; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); } }
+.wmap-bar.warn { border-color: var(--warn); }
+.wmap-says { min-width: 0; }
+.wmap-act { display: flex; gap: 6px; flex-shrink: 0; }
+.wmap-act:empty { display: none; }
+.wmap-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.page-world .wmap-quick button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 7px 4px; min-height: 50px; line-height: 1.2; font-size: 0.85rem; }
+.wmap-quick small { font-weight: 500; opacity: 0.85; }
+.wmap-list summary { cursor: pointer; padding: 10px 4px; font-weight: 700; font-size: 0.9rem; }
+.wmap-places { max-height: 320px; overflow: auto; display: grid; gap: 10px; }
+.wmap-place-group h4 { margin: 2px 0 5px; font-size: 0.85rem; }
+.page-world .wmap-place { width: 100%; text-align: left; margin-bottom: 4px; min-height: 42px; padding: 6px 10px; }
+.wmap-place > span { display: flex; align-items: center; gap: 6px; }
+.wmap-place small { margin-left: auto; font-weight: 500; opacity: 0.85; white-space: nowrap; }
+.wmap-place em { font-style: normal; color: var(--accent); }
 
 .wdot {
   display: inline-block;
@@ -675,49 +585,6 @@
 .wdot.on {
   background: #22c55e;
   box-shadow: 0 0 6px #22c55e;
-}
-
-.wmap-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  align-items: center;
-}
-
-.wmap-swatch {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  vertical-align: middle;
-  margin-right: 4px;
-}
-
-.wmap-swatch.shared { background: #38bdf8; }
-.wmap-swatch.move { background: #fbbf24; }
-
-@media (max-width: 640px) {
-  .wmap-scroll {
-    overflow-x: auto;
-    border-radius: 14px;
-  }
-  .wmap-canvas {
-    width: 640px; /* rooms overlap in anything narrower, so the map scrolls instead */
-    height: 340px;
-    min-height: 0;
-    aspect-ratio: auto;
-  }
-  .wmap-node {
-    min-width: 78px;
-    max-width: 106px;
-    padding: 4px 5px;
-  }
-  .wmap-node-top {
-    font-size: 0.64rem;
-  }
-  .wmap-tag {
-    font-size: 0.56rem;
-  }
 }
 
 /* Room Stage, Feed, Chat, AI Bar */
@@ -936,6 +803,25 @@
     linear-gradient(145deg, #241736 0%, #0f101a 100%);
 }
 
+/* A place with no picture of its own: its neighborhood's colour and sign */
+.world-room-hero.plain {
+  --hue: 152;
+  overflow: hidden;
+  background-image:
+    radial-gradient(circle at 82% 30%, hsl(var(--hue) 60% 42% / 0.55), transparent 58%),
+    linear-gradient(145deg, hsl(var(--hue) 38% 20%) 0%, #0d1218 100%);
+}
+
+.world-room-hero.plain::after {
+  content: attr(data-icon);
+  position: absolute;
+  right: 14px;
+  bottom: -14px;
+  font-size: 5.4rem;
+  line-height: 1;
+  opacity: 0.32;
+}
+
 .world-room-hero-top {
   display: flex;
   align-items: flex-start;
@@ -956,6 +842,17 @@
   letter-spacing: 0.01em;
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
 }
+
+.world-room-hero-title small {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.world-npcs { margin: 6px 0 10px; }
+.world-shut { margin: 0; font-weight: 700; color: var(--warn); }
+.wmap-help { margin: 8px 0; }
 
 .world-hero-avas {
   display: flex;

@@ -127,6 +127,27 @@ against the emulators.
 runs for six real days. It has its own rules module, `src/world/state.js`; players only send
 requests, and the host's copy of that module decides what happens.
 
+**The floor** (`src/world/floor1.js`, data only). 86 places: nine neighborhoods joined by twelve streets. Each
+neighborhood has its own monsters, scenery and danger from 1 to 5, a safe room, a boss, and (past the first)
+something to search that maps the whole neighborhood for you and your party. There are three ways down. The
+original ten rooms are the first neighborhood and keep their ids, so old saves open where they left off.
+`src/world/map.js` turns the data into rooms, hallways and routes; `tests/world-floor.test.js` fails if a new
+room overlaps another, can't be reached, or gives an item that doesn't exist.
+
+**Getting around.** Tap any place you know, however far, and your crawler walks the whole way. The walk only stops
+early when something alive is in the way, or steps out at you in a street (about one walk in five; sometimes
+it's a bit of gold instead). Routes go around monsters and bosses when there's another way. You can walk to a
+place you've been, one a map showed you, or the door next to one of those. Leaving a fight gives them a free
+hit unless you're bracing, and the map asks first. The penthouse locks behind you. If you go down, you wake in
+the nearest safe room you've found. Bosses stay down for six hours, drop better boxes and carry the map.
+None of this comes from the book, which has no rule for moving between rooms.
+
+**The map** (`src/world/map-view.js`). One drawing that is made once and then only changed, never rebuilt, so
+nothing jumps out from under a finger. Taps count for the place under the finger, or the nearest within a
+finger's width. Drag to look around, pinch or Ctrl and the wheel to zoom; zoomed out, tapping a neighborhood
+goes to it. The bar always says what's happening or why not. There are buttons for the nearest safe room,
+unexplored place and way down, and a list of everywhere you know. All of it works from the keyboard.
+
 **What you can have equipped.** One item each on head, torso, arms, legs and feet, up to ten
 accessories, and whatever fits in two hands. Shields are held, not worn. Cloaks, belts, quivers, pins
 and kneepads are accessories, as on the book's sheet. Equipping something that doesn't fit puts the
