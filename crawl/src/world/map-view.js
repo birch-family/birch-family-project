@@ -1,4 +1,4 @@
-// The map of Floor One: a floor plan you can drag, zoom and tap.
+// The map of whichever floor you're on: a floor plan you can drag, zoom and tap.
 //
 // One map is made when the page opens and lives as long as the page does. The rest of the page is rebuilt
 // on every update from the host, and a map that was rebuilt along with it lost taps. This one is only told
@@ -7,9 +7,10 @@
 // Tap a place and your crawler walks there, however far it is. The rules for that are planRoute and
 // world/move; this file only draws and asks.
 
+import { isRestoring } from './keep-place.js';
 import { h, btn } from '../ui.js';
 import {
-  WORLD_ROOMS, HOODS, CORRIDORS, FLOOR_SIZE, ROOM_BY_ID, hoodBox, hoodOf, effectiveFog, planRoute, nearestWhere, walkLine, mapLabel, placeAt, isStairwell, isCrawlerOnline,
+  FLOORS, FLOOR_SIZE, ROOM_BY_ID, floorOf, hoodBox, hoodOf, effectiveFog, planRoute, nearestWhere, walkLine, mapLabel, placeAt, isStairwell, isCrawlerOnline,
 } from './map.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -39,7 +40,7 @@ export function createWorldMap({ onGo = () => {}, onPick = null, onLook = null }
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const layer = Object.fromEntries(['hoods', 'ways', 'route', 'rooms', 'names', 'pins'].map((k) => [k, svg('g', { class: `wmap-${k}` })]));
   const cam = svg('g', { class: 'wmap-cam' }, ...Object.values(layer));
-  const board = svg('svg', { class: 'wmap-svg', role: 'group', 'aria-label': 'Places on Floor One. Choose one to walk there.' }, cam);
+  const board = svg('svg', { class: 'wmap-svg', role: 'group' }, cam);
   const tool = (icon, label, fn, cls = '') => btn(icon, fn, { class: `wmap-tool${cls}`, 'aria-label': label, title: label });
   const tools = h('div', { class: 'wmap-tools' },
     tool('＋', 'Zoom in', () => zoomBy(1.45), ' zoom'), tool('−', 'Zoom out', () => zoomBy(1 / 1.45), ' zoom'),
@@ -54,6 +55,7 @@ export function createWorldMap({ onGo = () => {}, onPick = null, onLook = null }
   const list = h('details', { class: 'wmap-list', ontoggle: () => drawList() }, listHead, listBody);
   const el = h('div', { class: 'wmap' }, view, bar, ...(god ? [] : [quick, list]));
 
+  let F = null; // the floor being shown
   let state = null; // the last thing update() was told
   let fog = null;
   const roomEls = new Map(); const wayEls = new Map(); const hoodEls = new Map(); const pinEls = new Map();
@@ -159,6 +161,7 @@ export function createWorldMap({ onGo = () => {}, onPick = null, onLook = null }
     if (id && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); choose(id); }
   });
   board.addEventListener('focusin', (e) => {
+    if (isRestoring()) return;
     const r = e.target.matches?.(':focus-visible') && ROOM_BY_ID.get(e.target.dataset?.room);
     if (r) { hover = r.id; drawBar(); glideTo({ x: r.x, y: r.y, z: Math.max(c.z, 0.8) }, 200); }
   });
@@ -170,7 +173,7 @@ export function createWorldMap({ onGo = () => {}, onPick = null, onLook = null }
     if (id !== hover) { hover = id; drawBar(); }
   }
   function tapped({ far, on: m, id }) {
-    if (far) { const hood = HOODS.find((q) => { const b = hoodBox(q); return m.x >= b.x && m.x <= b.x + b.w && m.y >= b.y && m.y <= b.y + b.h; }); const to = hood ? fit(hoodBox(hood), 8) : { ...m, z: 0.9 }; glideTo({ ...(to.z < 0.8 ? m : to), z: Math.max(0.8, to.z) }); return; }
+    if (far) { const hood = F.hoods.find((q) => { const b = hoodBox(q); return m.x >= b.x && m.x <= b.x + b.w && m.y >= b.y && m.y <= b.y + b.h; }); const to = hood ? fit(hoodBox(hood), 8) : { ...m, z: 0.9 }; glideTo({ ...(to.z < 0.8 ? m : to), z: Math.max(0.8, to.z) }); return; }
     if (id) choose(id);
   }
 
@@ -235,7 +238,7 @@ export function createWorldMap({ onGo = () => {}, onPick = null, onLook = null }
   // ------------------------------------------------------------------ drawing what's known
   function drawHoods() {
     const hud = god || me()?.hudUnlocked;
-    for (const hood of HOODS) {
+    for (const hood of F.hoods) {
       const b = hoodBox(hood);
       const seen = hood.places.filter((p) => fog.discovered.has(p.id)).length;
       const known = god || seen > 0 || hood.places.some((p) => fog.charted.has(p.id));
@@ -259,7 +262,7 @@ export function createWorldMap({ onGo = () => {}, onPick = null, onLook = null }
   }
 
   function drawWays() {
-    CORRIDORS.forEach((w, i) => {
+    F.corridors.forEach((w, i) => {
       const [a, b] = [nameKnown(w.a), nameKnown(w.b)];
       const walked = (id) => god || fog.discovered.has(id);
       const sig = !a && !b ? '' : !walked(w.a) && !walked(w.b) ? 'chart' : a && b ? 'open' : 'dim';
@@ -273,25 +276,26 @@ export function createWorldMap({ onGo = () => {}, onPick = null, onLook = null }
 
   function drawRooms() {
     const mine = me();
-    for (const r of WORLD_ROOMS) {
+    for (const r of F.rooms) {
       const how = god || fog.discovered.has(r.id) ? 'known' : fog.charted.has(r.id) ? 'charted' : fog.peekable.has(r.id) ? 'door' : '';
       const foes = how && how !== 'door' ? alive(state.world, r.id) : [];
       const here = r.id === mine?.roomId || (god && r.id === state.selectedId);
       const hinted = !!mine?.hints?.[r.id] && how !== '';
-      const sig = [how, foes.length, here ? 1 : 0, hinted ? 1 : 0].join();
+      const walker = foes.find((m) => m.roams); // a boss who has wandered in
+      const sig = [how, foes.length, here ? 1 : 0, hinted ? 1 : 0, walker ? 1 : 0].join();
       const was = roomEls.get(r.id);
       if (!how) { if (was) { was.el.remove(); roomEls.delete(r.id); } continue; }
       if (was?.sig === sig) continue;
-      const b = r.box; const lines = how === 'door' ? [] : mapLabel(r); const icon = iconOf(r);
+      const b = r.box; const lines = how === 'door' ? [] : mapLabel(r); const icon = walker ? walker.icon || '☠️' : iconOf(r);
       const top = r.y - ((icon ? 17 : 0) + lines.length * 13) / 2 + (icon ? 15 : 10);
-      const label = how === 'door' ? `Unexplored${hoodOf(r) ? '' : ' street'}` : [r.title, kindWord(r), foes.length ? `${foes.length} ${foes.length === 1 ? 'enemy' : 'enemies'}` : '', here && !god ? 'you are here' : ''].filter(Boolean).join(', ');
+      const label = how === 'door' ? `Unexplored${hoodOf(r) ? '' : ' street'}` : [r.title, kindWord(r), walker ? `${walker.name} is here` : '', foes.length ? `${foes.length} ${foes.length === 1 ? 'enemy' : 'enemies'}` : '', here && !god ? 'you are here' : ''].filter(Boolean).join(', ');
       const kids = [
         svg('rect', { class: 'box', x: b.x, y: b.y, width: b.w, height: b.h, rx: r.kind === 'street' ? 20 : r.boss ? 4 : 11 }),
         ...(how === 'door' ? [svg('text', { class: 'ask', x: r.x, y: r.y + 8 }, hinted ? '🧭' : '?')]
           : [icon ? svg('text', { class: 'ico', x: r.x, y: top }, hinted ? '🧭' : icon) : null, ...lines.map((t, i) => svg('text', { class: 'name', x: r.x, y: top + (icon ? 15 : 0) + i * 13 }, t))]),
         foes.length ? svg('g', { class: 'foes' }, svg('circle', { cx: b.x + b.w - 3, cy: b.y + 4, r: 10 }), svg('text', { x: b.x + b.w - 3, y: b.y + 8 }, foes.length)) : null,
       ];
-      const cls = `wmap-room kind-${r.kind} is-${how}${r.boss ? ' is-boss' : ''}${here ? ' is-here' : ''}${hinted ? ' is-hinted' : ''}`;
+      const cls = `wmap-room kind-${r.kind} is-${how}${r.boss || walker ? ' is-boss' : ''}${here ? ' is-here' : ''}${hinted ? ' is-hinted' : ''}`;
       if (was) { // same element, new insides: whatever has the keyboard's focus keeps it
         was.el.setAttribute('class', cls); was.el.setAttribute('aria-label', label); was.el.replaceChildren(...kids.filter(Boolean)); was.sig = sig; continue;
       }
@@ -303,7 +307,7 @@ export function createWorldMap({ onGo = () => {}, onPick = null, onLook = null }
 
   function drawPins() {
     const mine = me(); const here = new Map(); const keep = new Set();
-    const crowd = Object.values(state.world.crawlers || {}).filter((q) => ROOM_BY_ID.has(q.roomId) && (god || q.id === state.viewerId || (mine?.partyId && q.partyId === mine.partyId)));
+    const crowd = Object.values(state.world.crawlers || {}).filter((q) => ROOM_BY_ID.get(q.roomId)?.floor === F.n && (god || q.id === state.viewerId || (mine?.partyId && q.partyId === mine.partyId)));
     crowd.sort((a, b) => (b.id === state.viewerId) - (a.id === state.viewerId));
     for (const q of crowd) {
       const r = ROOM_BY_ID.get(q.roomId); const isMe = q.id === state.viewerId; const n = here.get(r.id) || 0;
@@ -378,13 +382,13 @@ export function createWorldMap({ onGo = () => {}, onPick = null, onLook = null }
   function drawList() {
     const mine = me();
     if (god || !mine) return;
-    const known = WORLD_ROOMS.filter((r) => nameKnown(r.id));
+    const known = F.rooms.filter((r) => nameKnown(r.id));
     listHead.textContent = `📋 Every place you know (${known.length})`;
     if (!list.open) return;
     const sig = `${mine.roomId}|${known.length}|${known.map((r) => alive(state.world, r.id).length).join('')}`;
     if (sig === listSig) return;
     listSig = sig;
-    listBody.replaceChildren(...[...HOODS, { id: null, name: 'Streets', icon: '🏮' }].map((hood) => {
+    listBody.replaceChildren(...[...F.hoods, { id: null, name: 'Streets', icon: '🏮' }].map((hood) => {
       const rooms = known.filter((r) => r.hood === hood.id);
       return rooms.length ? h('div', { class: 'wmap-place-group' }, h('h4', null, `${hood.icon} ${hood.name}`), rooms.map((r) => {
         const route = r.id === mine.roomId ? null : planRoute(state.world, state.viewerId, r.id, fog);
@@ -394,19 +398,30 @@ export function createWorldMap({ onGo = () => {}, onPick = null, onLook = null }
     }).filter(Boolean));
   }
 
-  /** state: { world, viewerId, now, selectedId (host), pending (a move is waiting for the host), engaged (leaving would cost them a hit), blocked (why they can't walk now) } */
+  /** Turn to another floor: nothing drawn for the last one is any use. */
+  function showFloor(next) {
+    F = next; walk = null; goal = null; asking = null; hover = null; flash = ''; placed = false; listSig = '';
+    for (const g of Object.values(layer)) g.replaceChildren();
+    for (const m of [roomEls, wayEls, hoodEls, pinEls]) m.clear();
+    takeOver(); fingers.clear();
+    board.setAttribute('aria-label', `Places on ${F.name}. Choose one to walk there.`);
+  }
+
+  /** state: { world, viewerId, now, floor (host), selectedId (host), pending (a move is waiting for the host), engaged (leaving would cost them a hit), blocked (why they can't walk now) } */
   function update(next) {
     const first = !state;
     state = next;
     if (!god && !me()) return;
-    fog = god ? { discovered: new Map(WORLD_ROOMS.map((r) => [r.id, {}])), charted: new Set(), peekable: new Set() } : effectiveFog(state.world, state.viewerId);
+    const floor = FLOORS[god ? state.floor || 1 : floorOf(me().roomId)]; const turned = floor !== F;
+    if (turned) showFloor(floor);
+    fog = god ? { discovered: new Map(F.rooms.map((r) => [r.id, {}])), charted: new Set(), peekable: new Set() } : effectiveFog(state.world, state.viewerId);
     const trip = me()?.trip;
-    const walked = !first && trip && trip.id !== shownTrip && trip.path.at(-1) === me().roomId;
+    const walked = !first && !turned && trip && trip.id !== shownTrip && trip.path.at(-1) === me().roomId;
     if (walked) { goal = null; asking = null; }
     if (goal && !state.pending && !walked) { goal = null; if (!walk) drawRoute(null); } // the host said no, or it timed out
     drawHoods(); drawWays(); drawRooms(); drawPins();
     if (walked) startWalk(trip);
-    else if (!first && !god && update.at && update.at !== me().roomId) { walk = null; drawRoute(null); drawPins(); showMe(); } // carried off to a safe room
+    else if (!first && !turned && !god && update.at && update.at !== me().roomId) { walk = null; drawRoute(null); drawPins(); showMe(); } // carried off to a safe room
     shownTrip = trip?.id; update.at = me()?.roomId;
     drawQuick(); drawList(); drawBar();
     if (!placed) place();

@@ -14,6 +14,10 @@ export const OPTIMISTIC_ACTIONS = new Set([
   'world/unlock-hud',
   'world/prompt',
   'world/party-chat',
+  'world/pin',
+  'world/unpin',
+  'world/hide-mark',
+  'world/fan-pick',
 ]);
 
 export const PENDING_TIMEOUT_MS = 12000;
@@ -41,7 +45,16 @@ export function describePendingAction(action, { attackName = '' } = {}) {
   if (t === 'world/prompt') return 'Sending to AI GM…';
   if (t === 'world/unlock-hud') return 'Initializing Crawler HUD…';
   if (t === 'world/party-chat') return 'Sending party message…';
-  if (t === 'world/register') return 'Entering Floor One…';
+  if (t === 'world/register') return 'Entering the dungeon…';
+  if (t === 'world/descend') return 'Taking the stairs…';
+  if (t === 'world/pin') return 'Pinning to your notes…';
+  if (t === 'world/unpin') return 'Unpinning…';
+  if (t === 'world/hide-mark') return 'Tidying up…';
+  if (t === 'world/fan-pick') return 'Asking your fans…';
+  if (t === 'world/fan-open') return 'Opening your fan box…';
+  if (t === 'world/show-start') return 'Finding your seat…';
+  if (t === 'world/show-answer') return 'Answering…';
+  if (t === 'world/buy') return 'Paying at the till…';
   return 'Syncing with server…';
 }
 

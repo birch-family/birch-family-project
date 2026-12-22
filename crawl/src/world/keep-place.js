@@ -4,6 +4,10 @@
 const SCROLLERS = '.wmap-places, .world-feed, .world-chat-log, .world-ticker-log';
 const nameOf = (el) => `${el.tagName}|${el.id || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.textContent.trim().slice(0, 60)}`;
 
+let restoring = false;
+/** True while focus is being put back after a redraw, so nothing treats it as the player moving there. */
+export const isRestoring = () => restoring;
+
 /** Run `redraw`, then put focus, the cursor, half-typed text and scrolling back where they were. */
 export function keepPlace(root, redraw) {
   const active = document.activeElement;
@@ -22,10 +26,12 @@ export function keepPlace(root, redraw) {
     if (el) { el.scrollTop = top; el.scrollLeft = left; }
   }
   if (!had) return;
-  const again = [...root.querySelectorAll(had.tagName)].find((el) => nameOf(el) === key && !el.disabled);
+  // The map keeps its elements from one redraw to the next, and many of them share a label.
+  const again = root.contains(had) && !had.disabled ? had : [...root.querySelectorAll(had.tagName)].find((el) => nameOf(el) === key && !el.disabled);
   if (!again) return;
   // A box the page fills in from its own draft already has its text. One with no draft gets it back here.
   if (typing && !again.dataset.draft && again.value !== value) again.value = value;
-  again.focus({ preventScroll: true });
+  restoring = true;
+  try { again.focus({ preventScroll: true }); } finally { restoring = false; }
   try { if (sel) again.setSelectionRange(...sel); } catch { /* */ }
 }

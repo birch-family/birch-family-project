@@ -121,15 +121,17 @@ emulators with these rules, then `node crawl/tools/test-firebase-rules.mjs http:
 join, claim, check the relay holds nothing readable, end). Locally, `?cloud=emu` on any page runs it
 against the emulators.
 
-## Crawl World (persistent Floor One)
+## Crawl World (the persistent dungeon)
 
-`world.html` is the player page and `world-host.html` the always-on host for a shared Floor One that
-runs for six real days. It has its own rules module, `src/world/state.js`; players only send
+`world.html` is the player page and `world-host.html` the always-on host for a shared dungeon. Floor One runs
+for six real days, and Floor Two closes six days after that. What each floor is for, and what is planned for
+Three to Five, is in [FLOORS.md](FLOORS.md). It has its own rules module, `src/world/state.js`; players only send
 requests, and the host's copy of that module decides what happens.
 
-**The floor** (`src/world/floor1.js`, data only). 86 places: nine neighborhoods joined by twelve streets. Each
+**The floors** (`src/world/floor1.js` and `floor2.js`, data only). Floor One has 86 places and Floor Two has 81. Each
+is nine neighborhoods joined by twelve streets. Each
 neighborhood has its own monsters, scenery and danger from 1 to 5, a safe room, a boss, and (past the first)
-something to search that maps the whole neighborhood for you and your party. There are three ways down. The
+something to search that maps the whole neighborhood for you and your party. Floor One has three ways down. Its
 original ten rooms are the first neighborhood and keep their ids, so old saves open where they left off.
 `src/world/map.js` turns the data into rooms, hallways and routes; `tests/world-floor.test.js` fails if a new
 room overlaps another, can't be reached, or gives an item that doesn't exist.
@@ -159,8 +161,24 @@ A starting weapon's attack is only available while you hold the weapon.
 **XP and levels.** Defeating a monster earns XP, and the header shows your level and how far the next one
 is. Each level takes 100 XP more than the last: 100 for Level 2, then 200, 300, 400 (`src/world/levels.js`).
 The book has no XP table, so this curve is ours, set to land near its pace of a level every two hours.
-Levels don't raise Health or stats on Floor One: Health is CON × 10 at any level, and the book
-doesn't let stat points be spent before the Third Floor.
+Levels don't raise Health or stats on the first two floors: Health is CON × 10 at any level. Each level banks
+three stat points, which the book doesn't let anyone spend before the Third Floor. The header shows how many
+are saved. One rare item on Floor Two, the Glow-Up Biscuit, makes later levels count straight away.
+
+**Going down** (`src/world/descent.js`). Any stairwell on Floor One takes you to Floor Two, after asking. You arrive
+with full Health and Mana and can't go back. When a floor closes, anyone standing at a way down goes down safely,
+and anyone else falls: half their Health and gold, and no followers. Floor Three isn't built, so Floor Two's ways
+down stay shut until it closes.
+
+**Being watched** (`src/world/fame.js`, `showbiz.js`, `shows.js`). It starts on Floor Two, as in the books. The
+books leave the numbers open, so these are ours. Wins and wild ideas earn views, and views leave followers behind.
+A new way of winning, a boss or a close call earns more, and the same trick again earns less. Follower milestones
+bring Fan Boxes, whose contents the fans vote on over three hours, and invitations to interviews, which are three
+rolls with answers you choose. None of it makes a crawler hit harder. The Show tab has all of it, with the
+achievements (`achievements.js`), which count on both floors.
+
+**Also on Floor Two.** Monsters carry gold, a shop changes its stock every eight hours, and one boss walks a route
+and moves every 25 minutes.
 
 **Skill ranks** (`src/world/ranks.js`). Every use of a skill, whether it works or not, has a chance to teach a
 point, and a natural 20 always does. The Skills page has a bar for each skill. Attacking trains the skill
@@ -206,6 +224,15 @@ into something doesn't get you it. Every prompt is sized by what it is after, an
 - Walking into a danger room with something alive in it is a roll to spot the ambush. Searching beside a
   living monster gives it a swing, and changing gear once a fight has started takes an action.
 - You can't walk away from a roll you owe. The human GM's own replies on the host page skip all of this.
+
+**The play page.** The map and your notes are on one side, the room and the AI GM on the other. A fight takes
+the big side, above the map, so the chat doesn't move. On a phone the order is map, fight, room, chat, notes.
+Tap the map to walk; there are no separate walking buttons.
+
+**Notes** (`src/world/notes-ui.js`). *My notes* are yours: write one, or press 📌 on any line in the feed. Each has
+buttons to walk to where you wrote it, ask the GM about it, or unpin it. The GM reads them, and nobody else sees
+them. *Left in this room* is what someone changed there for good. Everyone who visits sees those, and the GM
+remembers them. Open one to see who left it, do something with it, keep it in your notes, or hide it for yourself.
 
 **What the player sees.** Health and Mana bars stay pinned to the top; a hit drains the bar and says who
 did it. In the feed, item names open a card with what the item really does, and rewards, damage and

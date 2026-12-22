@@ -2,8 +2,15 @@
 // The book has no XP table (its levels come from time played and bosses), so this curve is ours:
 // each level costs 100 XP more than the last. Clearing Floor One's rooms once is worth 87 XP and they
 // refill every 30 minutes, which works out near the book's "one level per two hours of play".
-// Levels don't change Health or stats here: Health is CON × 10 at any level, and the book doesn't
-// let stat points be spent before the Third Floor.
+// A level doesn't make you stronger on the spot: Health is CON × 10 at any level. What it does is bank stat
+// points. The books give three a level and don't let them be spent before the Third Floor, when a crawler
+// chooses a race and class. The one way round that is an item that grows you as you level (`growth`).
+
+export const POINTS_PER_LEVEL = 3;
+/** What a level adds to, for a crawler whose levels go straight into their stats. */
+export const GROWTH_STATS = ['str', 'int', 'cha'];
+/** Stat points a crawler is holding for the Third Floor. Worked out from their level, so nobody has missed any. */
+export const savedPoints = (c) => Math.max(0, (Number(c?.level) || 1) - 1 - (Number(c?.growth?.levels) || 0)) * POINTS_PER_LEVEL;
 
 const STEP = 100;
 

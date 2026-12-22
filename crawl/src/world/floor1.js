@@ -161,7 +161,7 @@ const ARRIVALS = [
   place('grease-trap', [0, 3], 'The Grease Trap', 'Something is bubbling', 'danger', {
     boss: 'hood', theme: 'kitchen',
     description: 'The kitchen behind the pretzel stall never stopped frying. Forty years of old oil has pooled, thickened, and developed opinions about visitors.',
-    pois: [poi('grease-till', 'Overflowing Tip Jar', '🫙', 'The jar is stuck to the counter, the counter is stuck to the floor, but the potion inside comes loose.', { rewardItem: 'healing-potion', check: { stat: 'str', difficulty: 12, label: 'Wrench the tip jar loose' } })],
+    pois: [poi('grease-till', 'Overflowing Tip Jar', '🍯', 'The jar is stuck to the counter, the counter is stuck to the floor, but the potion inside comes loose.', { rewardItem: 'healing-potion', check: { stat: 'str', difficulty: 12, label: 'Wrench the tip jar loose' } })],
     mobs: [mob('grease-baron', 'The Grease Baron', 26, 10, '1d6+2', 'Boiling Splash', 75, { boss: true, size: 'large', look: { body: 'blob', skin: '#c98a2a', extras: ['crown'] } })],
   }),
 ];
@@ -251,7 +251,7 @@ const OVERTIME = [
   }),
   place('smoking-balcony', [5, 2], 'The Smoking Balcony', 'A view of the abyss', 'loot', {
     description: 'Plastic chairs, a full ashtray, and a railing over nothing. Far below, green lichen marks out streets you haven’t walked yet. A walkway leads east.',
-    pois: [poi('ashtray-stash', 'Suspicious Planter', '🪴', 'Somebody hid their emergency Healing Potion from the auditors. Not well enough.', { rewardItem: 'healing-potion', check: { stat: 'int', difficulty: 12, label: 'Dig through the planter' } })],
+    pois: [poi('ashtray-stash', 'Suspicious Planter', '🌿', 'Somebody hid their emergency Healing Potion from the auditors. Not well enough.', { rewardItem: 'healing-potion', check: { stat: 'int', difficulty: 12, label: 'Dig through the planter' } })],
   }),
   place('corner-office', [4, 3], 'The Corner Office', 'My door is always open', 'danger', {
     boss: 'hood', theme: 'books',
@@ -326,7 +326,7 @@ const MIDWAY = [
   }),
   place('mirror-house', [3, 0], 'The House of Mirrors', 'There are four of you in here', 'danger', {
     description: 'Every corridor ends in you: tall you, wide you, and one that is a half-second late. The late one is holding a knife, and is not you.',
-    pois: [poi('true-mirror', 'The Honest Mirror', '🪞', 'It shows you exactly as you are, plus the Mana Potion on the shelf behind you.', { rewardItem: 'mana-potion', check: { stat: 'int', difficulty: 14, label: 'Pick out the real reflection' } })],
+    pois: [poi('true-mirror', 'The Honest Mirror', '🖼️', 'It shows you exactly as you are, plus the Mana Potion on the shelf behind you.', { rewardItem: 'mana-potion', check: { stat: 'int', difficulty: 14, label: 'Pick out the real reflection' } })],
     mobs: [mob('mirror-clown', 'Mirror Clown', 24, 13, '1d8+2', 'Juggling Knife', 38, { look: { body: 'humanoid', skin: '#efe9e4', cloth: '#7b3fb0', extras: ['hat'] } })],
   }),
   place('carousel', [5, 1], 'The Carousel', 'It has started without you', 'danger', {
@@ -427,12 +427,12 @@ const OVERGROWTH = [
   }),
   place('koi-pond', [4, 0], 'The Koi Pond', 'Please don’t feed them', 'danger', {
     description: 'Somebody fed them. The surface bulges, a head like a paving slab comes up between the lilies, and it looks at your ankles.',
-    pois: [poi('wishing-coins', 'Wishing Coins', '🪙', 'You wade in for the coins and find a Healing Potion somebody wished for and got.', { rewardItem: 'healing-potion', check: { stat: 'dex', difficulty: 13, label: 'Wade in quietly' } })],
+    pois: [poi('wishing-coins', 'Wishing Coins', '💰', 'You wade in for the coins and find a Healing Potion somebody wished for and got.', { rewardItem: 'healing-potion', check: { stat: 'dex', difficulty: 13, label: 'Wade in quietly' } })],
     mobs: [mob('pond-turtle', 'Snapping Pond Turtle', 24, 11, '1d8+2', 'Slab-Jaw Snap', 36, { look: { body: 'beast', skin: '#5f7a4a', fur: '#5f7a4a' }, size: 'large' })],
   }),
   place('hedge-maze', [5, 2], 'The Hedge Maze', 'You have been left here before', 'danger', {
     description: 'The hedges are eight feet high and freshly clipped. By what, you find out: a boar made entirely of box hedge comes round the corner, trimming as it runs.',
-    pois: [poi('gardeners-hook', 'Forgotten Tool Hook', '🪝', 'A long hedge-trimming machete, still sharp. This is the tool that was missing from the shed.', { rewardItem: 'hedge-machete', check: { skill: 'Perception', stat: 'int', difficulty: 14, label: 'Find the centre of the maze' } })],
+    pois: [poi('gardeners-hook', 'Forgotten Tool Hook', '🔧', 'A long hedge-trimming machete, still sharp. This is the tool that was missing from the shed.', { rewardItem: 'hedge-machete', check: { skill: 'Perception', stat: 'int', difficulty: 14, label: 'Find the centre of the maze' } })],
     mobs: [mob('hedge-boar', 'Topiary Boar', 22, 11, '1d8+2', 'Clipped Tusks', 34, { look: { body: 'beast', fur: '#3f8f3a', skin: '#2c6a34' } })],
   }),
   place('apiary', [0, 0], 'The Apiary', 'They know your name', 'hub', {
@@ -448,7 +448,7 @@ const OVERGROWTH = [
   place('root-cellar', [5, 3], 'The Root Cellar', 'It heard you coming', 'danger', {
     boss: 'hood', theme: 'den',
     description: 'Steps lead down into black earth that rises and falls like a chest. There’s a straw hat on top of it. The hat tilts up, and the whole cellar starts to stand.',
-    pois: [poi('preserve-jars', 'Shelf of Preserves', '🫙', 'Pickles, pickles, something with a face, and a Healing Potion.', { rewardItem: 'healing-potion' })],
+    pois: [poi('preserve-jars', 'Shelf of Preserves', '🍯', 'Pickles, pickles, something with a face, and a Healing Potion.', { rewardItem: 'healing-potion' })],
     mobs: [mob('old-mulch', 'Old Mulch', 46, 10, '1d8+3', 'Rotting Embrace', 125, { boss: true, size: 'large', look: { body: 'blob', skin: '#6a4a2a', eyes: '#8dff3c', extras: ['hat'] } })],
   }),
 ];
