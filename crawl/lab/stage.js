@@ -1,11 +1,11 @@
 // The stage: camera, figures, markers on the floor, and acting out what the rules decided.
 // play(events) shows a finished result; it never decides anything.
 import * as THREE from '../vendor/three.module.min.js';
-import { PostFX } from './post.js';
-import { GRAIN } from './clay.js';
-import { FIGURES, REST, pose } from './figures.js';
+import { PostFX } from '../src/arena/post.js';
+import { GRAIN } from '../src/arena/clay.js';
+import { FIGURES, REST, pose } from '../src/arena/figures.js';
 import { buildRoom, at } from './room.js';
-import { createFx } from './fx.js';
+import { createFx } from '../src/arena/fx.js';
 import { W, D, isWater, isPit } from './rules.js';
 import { disposeWebGLRenderer, registerPageCleanup } from '../../shared/page-nav.js';
 
@@ -19,7 +19,7 @@ export function createStage(canvas, { sfx, calm = false, onFrame = () => {} }) {
   const scene = new THREE.Scene(); scene.background = new THREE.Color('#050908'); scene.fog = new THREE.FogExp2('#071210', 0.018);
   const camera = new THREE.PerspectiveCamera(30, 1, 0.5, 60);
   const post = new PostFX(renderer, 'high'); Object.assign(post.params, { strength: 0.42, threshold: 1.05, exposure: 1.12, vignette: 0.85 });
-  const room = buildRoom(scene, renderer); const fx = createFx(scene);
+  const room = buildRoom(scene, renderer); const fx = createFx(scene, { hole: (x, z) => isPit(Math.round(x + 4), Math.round(z + 3)) });
   const lamp = new THREE.SpotLight(0xffefcf, 16, 7, 0.5, 0.7, 1.4); scene.add(lamp, lamp.target);
 
   const gl = renderer.getContext(); const info = gl.getExtension('WEBGL_debug_renderer_info');

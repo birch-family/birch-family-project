@@ -7,6 +7,9 @@ import { h, btn, healthBar } from '../ui.js';
 import { play as playSfx } from '../sound.js';
 import { computeItemEffect } from './state.js';
 import { degreeWord } from './feed-format.js';
+import { foeEvade, statusTags } from './foes.js';
+import { ELEMENTS, STATUSES } from '../kit/parts.js';
+import { createArenaView } from './arena-view.js';
 
 let dice3dModPromise = null;
 function loadDice3d() {
@@ -49,6 +52,10 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
   let timers = [];
   let lingerUntil = 0;
   let heldSince = 0;
+  let waitingStunt = null;
+  let reading = false; // the dice have landed and are being read; the blow comes next
+  let resolveItem = () => null;
+  const arena = createArenaView({ onToggle: () => onRerender() });
   const HOLD_MAX_MS = 7000; // never hide a hit for longer than this, whatever happens to the dice
 
   function clearTimers() {
@@ -69,7 +76,7 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
   }
 
   function hideOverlay() {
-    overlayEl.classList.remove('active');
+    overlayEl.classList.remove('active'); // `landed` stays until the next roll, or the dice flash back up as this fades
     tray?.clear?.();
     updateOverlayToast();
   }
@@ -85,13 +92,15 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
     return tray;
   }
 
+  const afflicted = (ev) => (ev.status && STATUSES[ev.status] ? ` · ${STATUSES[ev.status].icon} ${STATUSES[ev.status].label}` : '');
+
   function describeEvent(ev, currentPhase) {
     let headline = '';
     let subline = '';
     let cls = 'wfight-verdict';
     if (currentPhase === 'rolling') {
       headline = ev.kind === 'check' ? `🎲 Rolling ${ev.label}…` : `🎲 Rolling ${ev.weaponName}…`;
-      subline = ev.openingShot ? '🏹 Opening Shot (+2 accuracy)!' : 'Dice rolling across the board…';
+      subline = ev.openingShot ? `🏹 Opening Shot (+${ev.openingBonus || 2} accuracy)!` : 'Dice rolling across the board…';
       cls += ' rolling';
     } else if (ev.kind === 'attack') {
       const dieText = ev.hitDie ? `d${ev.hitDie.sides}(${ev.hitDie.value})${ev.hitMod >= 0 ? `+${ev.hitMod}` : ev.hitMod} = ${ev.hitTotal}` : String(ev.hitTotal);
@@ -101,11 +110,11 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
         cls += ' kill';
       } else if (ev.crit) {
         headline = `💥 CRITICAL HIT! −${ev.dealt} HP!`;
-        subline = `${ev.weaponName}: Natural 20 (${dieText}) · Doubled dice dealt ${ev.dealt} dmg (${ev.mobHpAfter}/${ev.mobMaxHp} HP left)`;
+        subline = `${ev.weaponName}: Natural 20 (${dieText}) · Doubled dice dealt ${ev.dealt} dmg (${ev.mobHpAfter}/${ev.mobMaxHp} HP left)${afflicted(ev)}`;
         cls += ' crit';
       } else if (ev.hit) {
         headline = `⚔️ HIT! −${ev.dealt} HP to ${ev.mobName}`;
-        subline = `${ev.weaponName}: ${dieText} vs Evade ${ev.targetEvade}${ev.openingShot ? ' (Opening Shot +2)' : ''} · ${ev.mobHpAfter}/${ev.mobMaxHp} HP left`;
+        subline = `${ev.weaponName}: ${dieText} vs Evade ${ev.targetEvade}${ev.openingShot ? ` (Opening Shot +${ev.openingBonus || 2})` : ''} · ${ev.mobHpAfter}/${ev.mobMaxHp} HP left${afflicted(ev)}`;
         cls += ' hit';
       } else {
         headline = ev.fumble ? `💥 CRITICAL MISS! (Natural 1)` : `💨 MISSED ${ev.mobName}!`;
@@ -117,6 +126,11 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
       headline = ev.hit ? `✨ ${ev.label}: ${degreeWord(ev.degree || 'success').toUpperCase()}!` : `❌ ${ev.label}: ${degreeWord(ev.degree || 'fail').toUpperCase()}`;
       subline = ev.needNat20 ? `${dieText} · needed a natural 20` : `${dieText} vs DC ${ev.targetEvade}`;
       cls += ev.hit ? ' hit' : ' miss';
+    } else if (ev.kind === 'stunt') {
+      headline = ev.killed ? `💀 ${ev.label}: ${ev.mobName} is finished!` : ev.hit ? `🎬 ${ev.label}` : `💨 ${ev.label}: no luck`;
+      subline = ev.dealt ? `${ev.dealt}${ELEMENTS[ev.damageType] ? ` ${ev.damageType}` : ''} damage to ${ev.mobName}${ev.killed ? '' : ` · ${ev.mobHpAfter}/${ev.mobMaxHp} HP left`}${afflicted(ev)}`
+        : ev.status && ev.mobName ? `${ev.mobName}: ${STATUSES[ev.status]?.label || ev.status}` : 'It cost an action.';
+      cls += ev.killed ? ' kill' : ev.hit ? ' hit' : ' miss';
     } else if (ev.kind === 'guard') {
       headline = '🛡️ Guard Raised (+4 Evade)';
       subline = 'Bracing for incoming attacks until end of round.';
@@ -137,6 +151,13 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
       return;
     }
     if (ev.id === lastPlayedId) return;
+    // The Game Master can rule on a stunt before its dice have landed. Let them land first.
+    if (ev.kind === 'stunt' && phase === 'rolling' && Date.now() - heldSince < HOLD_MAX_MS) {
+      if (waitingStunt?.id !== ev.id) { waitingStunt = ev; const retry = () => { if (waitingStunt?.id !== ev.id) return; if (phase === 'rolling' && Date.now() - heldSince < HOLD_MAX_MS) { setTimeout(retry, 300); return; } waitingStunt = null; observeRollEvent(ev); onRerender(); }; setTimeout(retry, 300); }
+      return;
+    }
+    waitingStunt = null;
+    reading = false;
     lastPlayedId = ev.id;
     clearTimers();
 
@@ -165,6 +186,7 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
       phase = 'rolling';
       timers.push(setTimeout(onRerender, HOLD_MAX_MS + 50));
       beep('dice');
+      overlayEl.classList.remove('landed');
       overlayEl.classList.add('active');
       const r0 = describeEvent(ev, 'rolling');
       updateOverlayToast(r0.headline, r0.subline, r0.cls);
@@ -182,6 +204,11 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
         } else if (ev.kind === 'check') {
           beep(ev.crit ? 'nat20' : (ev.fumble ? 'nat1' : (ev.hit ? 'loot' : 'miss')));
         }
+        // With the arena up, the dice are read first and then clear out of the way of the blow.
+        const read = arena.shown() && arena.el.isConnected ? 750 : 0;
+        reading = read > 0;
+        if (read) timers.push(setTimeout(() => { reading = false; if (activeEvent?.id !== ev.id) return; overlayEl.classList.add('landed'); arena.act(ev, 'verdict', resolveItem); onRerender(); }, read));
+        else arena.act(ev, 'verdict', resolveItem);
         const rv = describeEvent(ev, 'verdict');
         updateOverlayToast(rv.headline, rv.subline, rv.cls);
         onRerender();
@@ -193,12 +220,13 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
             phase = 'retaliation';
             const gotHit = ev.retaliation.some((r) => r.hit);
             beep(gotHit ? 'hit' : 'step');
+            arena.act(ev, 'retaliation', resolveItem);
             onRerender();
-          }, 950));
+          }, read + 950));
         }
 
         // Linger 2.6s AFTER the dice have actually landed so players always see the settled numbers clearly!
-        const holdMs = ev.killed ? 3200 : 2600;
+        const holdMs = (ev.killed ? 3200 : 2600) + read;
         lingerUntil = Date.now() + holdMs + 1500;
         timers.push(setTimeout(() => {
           if (activeEvent?.id !== ev.id) return;
@@ -217,15 +245,33 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
       }).catch(() => {
         timers.push(setTimeout(finishLanding, 900));
       });
+    } else if (ev.kind === 'stunt') {
+      hideOverlay();
+      phase = 'verdict';
+      beep(ev.killed ? 'monster-kill' : ev.dealt ? 'hit' : ev.hit ? 'loot' : 'miss');
+      arena.act(ev, 'verdict', resolveItem);
+      if (ev.retaliation?.length) {
+        timers.push(setTimeout(() => {
+          if (activeEvent?.id !== ev.id) return;
+          phase = 'retaliation';
+          beep(ev.retaliation.some((r) => r.hit) ? 'hit' : 'step');
+          arena.act(ev, 'retaliation', resolveItem);
+          onRerender();
+        }, 1500));
+      }
+      timers.push(setTimeout(onRerender, 6000));
     } else if (Array.isArray(ev.retaliation) && ev.retaliation.length) {
       hideOverlay();
       phase = 'retaliation';
+      arena.act(ev, 'verdict', resolveItem);
+      arena.act(ev, 'retaliation', resolveItem);
       const gotHit = ev.retaliation.some((r) => r.hit);
       beep(gotHit ? 'hit' : 'step');
       timers.push(setTimeout(onRerender, 3900));
     } else {
       hideOverlay();
       phase = 'verdict';
+      arena.act(ev, 'verdict', resolveItem);
     }
   }
 
@@ -240,6 +286,8 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
           ev.retaliation.map((r) => h('div', { class: `wfight-ret-line${r.hit ? ' dmg' : ' evade'}` },
             r.hit
               ? `💢 ${r.mobName} hits with ${r.attackName} (${r.hitVal} vs ${r.targetEvade}) for −${r.dealt} HP${r.dr ? ` (${r.dr} DR blocked)` : ''}${r.extracted ? ' — 🚨 Extracted to Safe Room!' : ''}`
+              : r.felled ? `🔥 ${r.mobName} took ${r.dot} damage and went down before it could act!`
+              : r.skipped ? `💫 ${r.mobName} lost its turn${r.dot ? ` and took ${r.dot} damage` : ''}.`
               : `🛡️ You EVADED ${r.mobName}’s ${r.attackName} (${r.hitVal} vs ${r.targetEvade})!`)))
       : null;
 
@@ -261,6 +309,7 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
    * (or briefly while celebrating a SPLAT victory!).
    */
   function renderFightStage({
+    fight,
     me,
     sheet,
     rtMobs,
@@ -279,8 +328,14 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
     onSpendFavor,
     onFlee,
   }) {
-    const celebratingKill = !rtMobs.length && activeEvent?.kind === 'attack' && activeEvent.killed && Date.now() < lingerUntil;
-    if (!rtMobs.length && !celebratingKill) return null;
+    // A foe's health drops when the blow lands, not while the dice that decide it are still rolling.
+    const shownHp = (mob) => ((phase === 'rolling' || reading) && activeEvent?.mobId === mob.id && activeEvent.dealt > 0 ? Math.min(mob.maxHp, activeEvent.mobHpAfter + activeEvent.dealt) : mob.hp);
+    // The room is only cleared once the dice that cleared it have landed.
+    const finishing = !rtMobs.length && !!activeEvent && Date.now() < lingerUntil && (activeEvent.killed || activeEvent.retaliation?.some((r) => r.felled));
+    if (!rtMobs.length && !finishing) return null;
+    const celebratingKill = finishing && phase !== 'rolling';
+    resolveItem = fight.resolve;
+    if (arena.shown()) arena.update(fight, { hold: reading || phase === 'rolling' || holdsDamage() });
 
     const safeIdx = Math.max(0, Math.min(Math.max(0, sheet.attacks.length - 1), selectedAttackIdx));
     const activeAtk = sheet.attacks[safeIdx] || { name: 'Unarmed Strike', toHit: '1d20+2', damage: '1d4+2' };
@@ -346,7 +401,7 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
         },
           h('div', { class: 'small' },
             h('b', null, `🎲 Physical d20 Roll — ${activeAtk.name} vs ${targetMob.name}`),
-            h('span', { class: 'muted' }, ` (${activeAtk.toHit}${openingReady ? ' +2 Opening Shot' : ''} vs Evade ${targetMob.evade})`)),
+            h('span', { class: 'muted' }, ` (${activeAtk.toHit}${openingReady ? ` +${2 + (Number(activeAtk.open) || 0)} Opening Shot` : ''} vs Evade ${foeEvade(targetMob)})`)),
           h('div', { class: 'row wrap', style: { gap: '6px', alignItems: 'center', marginTop: '6px' } },
             dieIn,
             h('button', { type: 'submit', class: 'primary small' }, 'Submit Roll'),
@@ -355,22 +410,23 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
       }
     }
 
-    return h('section', { class: `wfight-card${celebratingKill ? ' victory' : ''}` },
+    return h('section', { class: `wfight-card${celebratingKill ? ' victory' : ''}${arena.shown() ? ' has-arena' : ''}` },
       h('div', { class: 'wfight-head' },
         h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center' } },
           h('span', { class: 'wfight-badge' }, celebratingKill ? '🏆 ROOM CLEARED!' : `⚔️ COMBAT · Round ${sheet.combatRound || 1}`),
-          !celebratingKill
+          !finishing
             ? h('span', { class: 'wfight-pips', title: `${sheet.actions} actions remaining this round` },
                 ...actionPips,
                 h('span', { class: 'small', style: { marginLeft: '4px', fontWeight: '700' } }, `${sheet.actions} act`))
             : null,
           sheet.guarded ? h('span', { class: 'pill ok small' }, '🛡️ Guarded (+4 Evade)') : null,
-          openingReady ? h('span', { class: 'pill ok small', title: 'First Ranged/Reach attack in a room gets +2 accuracy!' }, '🏹 Opening Shot +2') : null),
-        h('span', { class: 'muted small' }, autoRoll ? '🎲 3D Auto-Roll' : '🎲 Physical Dice')),
+          openingReady ? h('span', { class: 'pill ok small', title: 'Your first ranged or reach attack in a room is more accurate' }, `🏹 Opening Shot +${2 + (Number(activeAtk.open) || 0)}`) : null),
+        h('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } }, h('span', { class: 'muted small' }, autoRoll ? '🎲 3D Auto-Roll' : '🎲 Physical Dice'), arena.works() ? arena.toggle() : null)),
 
+      arena.shown() ? arena.el : null,
       renderVerdictBanner(),
 
-      !celebratingKill ? [
+      !finishing ? [
         atkPicker,
         h('div', { class: 'world-action-list', style: { margin: '8px 0' } },
           rtMobs.map((mob) => {
@@ -380,8 +436,9 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
               h('div', { style: { flex: '1 1 160px', minWidth: 0 } },
                 h('div', { class: 'row wrap', style: { gap: '6px', alignItems: 'baseline' } },
                   h('b', null, mob.name),
-                  h('span', { class: 'muted small' }, `Evade ${mob.evade}${mob.dr ? ` · DR ${mob.dr}` : ''} · ${mob.hp}/${mob.maxHp} HP`)),
-                h('div', { style: { marginTop: '5px' } }, healthBar({ hp: mob.hp, max: mob.maxHp, label: `${mob.name} health` }))),
+                  h('span', { class: 'muted small' }, `Evade ${foeEvade(mob)}${mob.dr ? ` · DR ${mob.dr}` : ''} · ${shownHp(mob)}/${mob.maxHp} HP`),
+                  ...statusTags(mob).map((t) => h('span', { class: 'pill small wfight-status' }, t))),
+                h('div', { style: { marginTop: '5px' } }, healthBar({ hp: shownHp(mob), max: mob.maxHp, label: `${mob.name} health` }))),
               btn(
                 attackingThis ? `⚔️ Swinging…` : `⚔️ Attack (${activeAtk.name})`,
                 () => {
@@ -422,5 +479,5 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
   /** Would this feed line give away a roll that is still in the air? */
   const spoils = (f) => phase === 'rolling' && Date.now() - heldSince < HOLD_MAX_MS && Number(f?.at) >= Number(activeEvent?.at);
 
-  return { observeRollEvent, renderFightStage, renderOutOfCombatRoll, holdsDamage, busy, spoils };
+  return { arenaStats: () => arena.stats(), observeRollEvent, renderFightStage, renderOutOfCombatRoll, holdsDamage, busy, spoils };
 }

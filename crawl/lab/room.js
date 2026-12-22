@@ -1,7 +1,7 @@
 // The set: a goblin maintenance tunnel cut open like a stage. Static scenery is three draw calls;
 // everything the player can use is its own object so it can move, break or light up.
 import * as THREE from '../vendor/three.module.min.js';
-import { Sculpt, clay, block, ball, pill, tube, cone, ringG, turned, STONE, METAL, RUST, CLOTH, GLOW } from './clay.js';
+import { Sculpt, clay, block, ball, pill, tube, cone, ringG, turned, STONE, METAL, RUST, CLOTH, GLOW } from '../src/arena/clay.js';
 import { W, D, PIT, WATER, isPit, isWater } from './rules.js';
 
 export const at = (x, z, y = 0) => new THREE.Vector3(x - (W - 1) / 2, y, z - (D - 1) / 2);

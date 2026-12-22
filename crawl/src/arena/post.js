@@ -3,7 +3,7 @@
 // Scene renders into a multisampled half-float target; a mip chain of separable blurs builds the
 // glow; one final pass composites and converts to sRGB. Falls back to direct rendering on 'low'.
 
-import * as THREE from '../vendor/three.module.min.js';
+import * as THREE from '../../vendor/three.module.min.js';
 
 const FS_VERT = /* glsl */ `
 varying vec2 vUv;

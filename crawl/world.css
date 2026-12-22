@@ -1680,6 +1680,29 @@ button.world-wep-pill[aria-pressed="true"] {
   background: #16a34a;
 }
 
+/* The 3D arena. Its own dark stage in either theme. */
+.warena { position: relative; width: 100%; height: clamp(210px, 46vw, 340px); border-radius: 12px; overflow: hidden; background: radial-gradient(circle at 50% 60%, #2a2140, #0d0a16); border: 1px solid #3a2f55; contain: strict; }
+.warena-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.warena-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.warena-wait { position: absolute; inset: 0; display: grid; place-items: center; color: #cfc4ea; font-size: 0.85rem; }
+.warena-tag { position: absolute; left: 0; top: 0; width: 112px; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.warena-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.72rem; font-weight: 800; line-height: 1.15; color: #fff; text-shadow: 0 1px 2px #000, 0 0 5px #000; }
+.warena-tag.me .warena-name { color: #ffd766; }
+.warena-hp { width: 62px; height: 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.7); border: 1px solid rgba(255, 255, 255, 0.35); overflow: hidden; }
+.warena-hp i { display: block; height: 100%; background: #ff4d3d; transition: width 0.25s; }
+.warena-tag.hero .warena-hp i { background: #43d675; }
+.warena-float { position: absolute; font-weight: 900; font-size: 1.25rem; color: #fff; white-space: nowrap; text-shadow: 0 2px 0 #000, 0 0 6px #000; transform: translate(-50%, -50%); animation: warena-up 1.25s ease-out forwards; }
+.wdice-overlay.landed .wdice-canvas-host { opacity: 0; transition: opacity 0.2s; }
+.warena-float.hit { color: #ffd23c; }
+.warena-float.ouch { color: #ff6a55; }
+.warena-float.crit { color: #ff9a2e; font-size: 1.7rem; }
+.warena-float.miss { color: #cdd3de; font-size: 1rem; }
+.warena-float.status { color: #b9f3ff; font-size: 0.95rem; }
+@keyframes warena-up { 0% { opacity: 0; transform: translate(-50%, 0) scale(0.6); } 15% { opacity: 1; transform: translate(-50%, -60%) scale(1.15); } 70% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -210%) scale(1); } }
+@media (prefers-reduced-motion: reduce) { .warena-float { animation-name: warena-fade; } @keyframes warena-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } } }
+.wfight-status { padding: 1px 7px; }
+.witem-fits { font-size: 0.8rem; opacity: 0.85; margin-top: 6px; }
+
 .wfight-pips {
   display: inline-flex;
   align-items: center;
@@ -2056,3 +2079,21 @@ button.world-wep-pill[aria-pressed="true"] {
   color: #cbd5e1;
   margin-top: 3px;
 }
+
+/* Skill progress bars and the "How you look" panel. */
+.sk-prog { grid-column: 1 / -1; order: 9; display: grid; grid-template-columns: minmax(90px, 220px) minmax(0, 1fr); align-items: center; gap: 10px; margin-top: 2px; }
+.sk-prog-track { height: 10px; border-radius: 6px; background: rgba(0, 0, 0, 0.14); border: 1px solid var(--paper-rule); overflow: hidden; }
+.sk-prog-track i { display: block; height: 100%; min-width: 2px; border-radius: 5px; background: linear-gradient(90deg, #2f9e44, #74c947); }
+.sk-prog.expert .sk-prog-track i { background: linear-gradient(90deg, #1c7ed6, #4dc3ff); }
+.sk-prog.master .sk-prog-track i { background: linear-gradient(90deg, #9c36b5, #ff9a2e); }
+.sk-prog-text { font-size: 0.8rem; color: var(--paper-ink); }
+.sk-prog-text em { font-style: normal; opacity: 0.75; }
+.wf-chip.k-skill { background: #1c7ed6; color: #fff; border-color: #1c7ed6; }
+.wlook { margin: 0 0 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.wlook > summary { cursor: pointer; padding: 12px 14px; font-weight: 700; min-height: 44px; }
+.wlook-body { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; padding: 0 14px 14px; }
+.wlook-stage { height: 320px; }
+.wlook-picks { display: grid; gap: 8px; align-content: start; }
+.wlook-pick { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 0.9rem; }
+.wlook-pick select { min-height: 40px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+@media (max-width: 640px) { .wlook-body { grid-template-columns: minmax(0, 1fr); } .wlook-stage { height: 260px; } .sk-prog { grid-template-columns: minmax(0, 1fr); gap: 3px; } }

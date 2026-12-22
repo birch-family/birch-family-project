@@ -3,6 +3,7 @@
 
 import { h } from '../ui.js';
 import { itemStatLine, slotLabel } from '../gear.js';
+import { label, partsThatFit } from '../kit/kit.js';
 
 export function createItemCard({ describe }) {
   const card = h('div', { class: 'witem-card', role: 'tooltip', id: 'worldItemCard' });
@@ -25,6 +26,11 @@ export function createItemCard({ describe }) {
     card.hidden = true;
     document.querySelectorAll('.witem-link[aria-expanded="true"]').forEach((el) => el.setAttribute('aria-expanded', 'false'));
   }
+  /** What the Game Master could add to it, so players know to ask. */
+  function takes(item) {
+    const fits = partsThatFit(item).filter((p) => !item.parts?.includes(p)).map((p) => label(p).toLowerCase());
+    return fits.length ? h('div', { class: 'witem-fits' }, `🔧 Ask the GM to add: ${fits.slice(0, 5).join(', ')}`) : null;
+  }
   function show(anchor, id, pinned) {
     const d = describe(id);
     if (!d) return;
@@ -33,7 +39,7 @@ export function createItemCard({ describe }) {
     const stats = d.item.custom ? itemStatLine(d.item) : (d.item.equippable ? slotLabel(d.item) : '');
     card.replaceChildren(
       h('div', { class: 'witem-head' }, h('b', null, `${d.item.icon || '📦'} ${d.item.name}`), h('span', { class: `witem-rarity r-${d.item.rarity || 'common'}` }, d.item.rarity || 'common')),
-      ...[stats && h('div', { class: 'witem-stats' }, stats), d.use && h('div', { class: 'witem-stats' }, d.use), d.item.text && h('p', null, d.item.text), h('div', { class: 'witem-own' }, d.own)].filter(Boolean));
+      ...[stats && h('div', { class: 'witem-stats' }, stats), d.use && h('div', { class: 'witem-stats' }, d.use), d.item.text && h('p', null, d.item.text), takes(d.item), h('div', { class: 'witem-own' }, d.own)].filter(Boolean));
     card.hidden = false;
     open = { key: anchor.dataset.itemKey, id, pinned };
     anchor.setAttribute('aria-expanded', 'true');
