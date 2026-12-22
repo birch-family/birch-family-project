@@ -656,6 +656,10 @@ Other places to look:
 - In game: `/w60 log` lists what the addon recorded.
 - On the Deck: `~/.config/warlocksixty/sync.sh status` shows the game folder, the saved file, whether
   the "Update the Deck now" listener is running, and the last sync log lines. The full log is in `~/.config/warlocksixty/sync.log`.
+- **"Couldn't read the game data the Deck uploaded"**: the database takes 60,000 characters, and WoW's
+  file grows past that. Sync script 8 and later send only what the page reads (the lists at the top of
+  `upload()` in `sync.sh`: add to them when `readGame` reads something new, a test compares the two).
+  Older ones cut the file short. If it's still too long, whole parts are left out and `sync.log` says which.
 - **Uploads failing** usually means the rules aren't published (see Setting it up, step 1) or the
   Deck is offline.
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, mkdirSync, rmSync, chmodSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, mkdirSync, rmSync, chmodSync, statSync, utimesSync } from 'node:fs';
 import { spawnSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -10,7 +10,7 @@ import { buildManifest, DECK_FILES } from '../tools/addon-manifest.mjs';
 import { buildData, ahListName, luaString } from '../tools/addon-data.mjs';
 import { ITEMS } from '../src/items.js';
 import { CHECKLIST_DB } from '../src/config.js';
-import { lastDaily, lastWeekly, isDone, parseSavedVariables } from '../src/model.js';
+import { lastDaily, lastWeekly, isDone, parseSavedVariables, readGame } from '../src/model.js';
 import { SALT, ITERATIONS, KEY_LEN, DB_ROOT } from '../src/sync.js';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -222,6 +222,55 @@ const hasDeckShell = () => process.platform !== 'win32'
   && spawnSync('python3', ['--version']).status === 0
   && spawnSync('bash', ['--version']).status === 0;
 
+test('a saved file longer than the database takes still arrives whole, with all the page reads', (t) => {
+  if (!hasDeckShell()) { t.skip('POSIX bash + python3 required'); return; }
+  const d = fakeDeck();
+  try {
+    const sent = () => JSON.parse(readFileSync(join(d.dir, 'srv/put-game.json'), 'utf8')).sv;
+    const small = read('tests/fixtures/savedvariables.lua');
+    assert.equal(d.run('upload').status, 0);
+    assert.deepEqual(readGame(parseSavedVariables(sent())), readGame(parseSavedVariables(small)), 'nothing the page reads is left out');
+
+    // What only the addon reads grows (item names here); the tricky bits of WoW's format stay right.
+    const names = Array.from({ length: 3000 }, (_, i) => `["${i}"] = "Item \\"${i}\\" { – ] \\\\",`).join('\n');
+    const big = small.replaceAll('["class"] =', `["itemNames2"] = {\n${names}\n},\n["class"] =`)
+      .replace('["diag"] = {', '["diag"] = {\n["food2"] = "a \\"}\\" – b\\\\",\n["camp2"] = "-- no comment",\n["list"] = {\n"x", -- [1]\n2.5, -- [2]\n},');
+    assert.ok(big.length > 60000 && big !== small);
+    writeFileSync(d.sv, big);
+    utimesSync(d.sv, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
+    assert.equal(d.run('upload').status, 0);
+    assert.ok(sent().length < 60000, `${sent().length} characters`);
+    const got = parseSavedVariables(sent());
+    assert.deepEqual(readGame(got), readGame(parseSavedVariables(big)));
+    assert.equal(got.diag.food2, 'a "}" – b\\');
+    assert.deepEqual(got.diag.list, { 1: 'x', 2: 2.5 });
+
+    // Too long even so: whole parts go, and what's left can still be read.
+    const long = Array.from({ length: 1500 }, (_, i) => `[${i + 100}] = { ["q"] = ${i}, ["t"] = 1797300471, ["title"] = "A quest with a name" },`).join('\n');
+    writeFileSync(d.sv, big.replaceAll('["log"] = {', `["log"] = {\n${long}`));
+    utimesSync(d.sv, new Date(Date.now() + 9000), new Date(Date.now() + 9000));
+    assert.equal(d.run('upload').status, 0);
+    assert.ok(sent().length < 60000);
+    const g = readGame(parseSavedVariables(sent()));
+    assert.equal(g.log.length, 0);
+    assert.ok(g.profits.length && Object.keys(g.ev).length, 'the rest is there');
+    assert.match(readFileSync(join(d.conf, 'sync.log'), 'utf8'), /too long, left out log/);
+
+    // Sent once, and again only when a new sync script takes over.
+    const puts = () => readFileSync(join(d.dir, 'srv/puts-game.json'), 'utf8').split('\n').filter((l) => l.trim()).length;
+    const n = puts();
+    d.run('upload');
+    assert.equal(puts(), n, 'the same file isn’t sent twice');
+    const { atime, mtime } = statSync(d.sv);
+    writeFileSync(join(d.conf, 'uploaded'), ''); // as version 7 left it
+    utimesSync(join(d.conf, 'uploaded'), atime, mtime);
+    d.run('upload');
+    assert.equal(puts(), n + 1, 'the new script sends it again');
+  } finally {
+    rmSync(d.dir, { recursive: true, force: true });
+  }
+});
+
 test('the Deck writes the page’s ticks into the saved file for the next login, only while WoW is closed', (t) => {
   if (!hasDeckShell()) { t.skip('POSIX bash + python3 required'); return; }
   const d = fakeDeck();
@@ -335,9 +384,10 @@ test('"Update the Deck now": the Deck acts on a new request once, not on an old 
     assert.ok(run.stillRunning, 'the listener keeps running after the connection drops');
     assert.ok(run.ok, `it reconnected (${connections} connections) and answered`);
     assert.equal(readFileSync(join(d.conf, 'cmd-seen'), 'utf8'), '200');
+    assert.ok(existsSync(join(d.dir, 'srv/put-game.json')), 'a listener started by a new sync script sends the saved file again by itself');
     const answers = readFileSync(puts, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
     assert.equal(answers.length, 2, 'one "Got it", then one result');
-    assert.equal(answers[0].v, '7');
+    assert.equal(answers[0].v, '8');
     assert.equal(answers[0].msg, 'Got it: checking the Birch hub for updates. Deck addon 9.9.8 is installed.');
     assert.match(answers[1].msg, /^Already up to date: addon 9\.9\.9\./);
     const asked = readFileSync(join(d.conf, 'sync.log'), 'utf8').match(/asked for from the checklist page/g) || [];
