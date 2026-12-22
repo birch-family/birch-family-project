@@ -60,7 +60,7 @@ local plates = {}  -- nameplate unit -> true while it shows
 local near = {}    -- nameplate unit -> { unit, guid, name, kind, m, art, inRange, tapped }
 local arts = {}    -- nameplate frame -> its art (never stored on Blizzard's frame)
 local alerted = {} -- guid -> when it last alarmed or was last near
-local stats = { drawn = 0, alarms = 0, items = 0, far = 0, last = "none yet" }
+local stats = { drawn = 0, alarms = 0, items = 0, far = 0, lootYes = 0, lootNo = 0, lootHidden = 0, last = "none yet" }
 local itemNote
 local softs, softN = {}, 0 -- what WoW said about the last object and the last body, for Diagnostics
 local problem      -- the last thing WoW refused, for Diagnostics
@@ -103,8 +103,8 @@ local function note()
   diag.hunt = ("%d icons drawn, %d alarms (last: %s); hunting %d; quest items and loot: %d, interact settings %s; mob tooltips list kills: %s, drops: %s%s"):format(
     stats.drawn, stats.alarms, stats.last, #N.pins(), stats.items, itemNote(), t.kill and "yes" or "not seen", t.loot and "yes" or "not seen",
     problem and ("; problem: " .. problem) or "")
-  diag.interact = ("%d changes; last object: %s; last body: %s; bodies with loot found without facing them: %d"):format(
-    softN, softs.object or "none yet", softs.body or "none yet", stats.far)
+  diag.interact = ("%d changes; last object: %s; last body: %s; bodies with loot found without facing them: %d by asking; the game's loot event: %d with loot, %d emptied, %d hidden"):format(
+    softN, softs.object or "none yet", softs.body or "none yet", stats.far, stats.lootYes, stats.lootNo, stats.lootHidden)
 end
 
 -- ---------- the hunt list ----------
@@ -140,7 +140,6 @@ end
 local refreshAll
 local function changed()
   pinSet = nil
-  if M.widenPlates then pcall(M.widenPlates) end
   refreshAll()
   if drawWin then drawWin() end
 end
@@ -387,7 +386,7 @@ local function style(t)
   f:SetScale(ui * SIZES[opt().huntSize or 2][2])
   f:ClearAllPoints()
   f:SetPoint("BOTTOM", f.plate, "TOP", 0, 6)
-  f.spot = f.plate == spot
+  f.spot = f.plate == spot or f.mid == true
   f:SetAlpha((hunted and 1 or N.opacity()) * (t.tapped and 0.35 or 1))
 
   f.icon:SetSize(size, size)
@@ -587,44 +586,132 @@ function N.lookItem()
   noteItem()
 end
 
--- Bodies around you with loot, faced or not: mobs you targeted, or whose nameplate went during a fight, are
--- asked about by GUID once a second, for three minutes. Only the Nearby list shows them: WoW doesn't
--- tell an addon where a body lies.
-local bodies = {} -- guid -> { name, at, loot }
+-- Bodies around you with loot, faced or not. The game's UNIT_LOOT event says which body (by GUID) has loot
+-- for you, and when it's gone. In case it doesn't come, mobs you targeted, or whose nameplate went during a
+-- fight, are also asked about once a second, for three minutes. The Nearby list names them, and the ones you
+-- aren't facing get one bag mid-screen between them. WoW doesn't tell an addon where a body lies, only where
+-- you are: once you've walked off, an arrow points back to where you stood when it died.
+local bodies = {} -- guid -> { name, at, loot, told (by the event), asked (the game said yes when asked), x, y, map }
 local BODY_TIME, MAX_BODIES = 180, 30
+local BACK_FROM, BACK_TO = 8, 150 -- yards: nearer it's in view anyway, further you've left it
 local watcher = CreateFrame("Frame")
 watcher:Hide()
+
+-- Where you stand: yards north, yards west, and the map. nil in a dungeon (WoW doesn't say).
+local function here()
+  if not UnitPosition then return nil end
+  local ok, north, west, _, map = pcall(UnitPosition, "player")
+  if not ok then return nil end
+  north, west, map = plain(north), plain(west), plain(map)
+  if type(north) ~= "number" or type(west) ~= "number" then return nil end
+  return north, west, map
+end
+
 local function keep(guid, name)
-  if not guid or not N.lootOn() or not CanLootUnit then return end
+  if not guid or not N.lootOn() then return end
   if not bodies[guid] then
     local n, old = 0, nil
     for g, b in pairs(bodies) do n = n + 1; if not old or b.at < bodies[old].at then old = g end end
     if n >= MAX_BODIES then bodies[old] = nil end
     bodies[guid] = {}
   end
-  bodies[guid].name, bodies[guid].at = name or bodies[guid].name, now()
+  local b = bodies[guid]
+  b.name, b.at = name or b.name, now()
   watcher:Show()
+  return b
 end
 local function watch(unit)
   if isObject(unit) or not is(UnitExists, unit) or is(UnitIsPlayer, unit) or M.notAMob(unit) or is(UnitIsTapDenied, unit) then return end
   keep(guidOf(unit), nameOf(unit))
 end
+
+-- The bag for the bodies you aren't facing. Same place as the one for what you face, which goes first.
+local pile, pileSpot, way, pileAs
+local function drawPile()
+  local n, first, nearest, dx, dy = 0, nil, nil, nil, nil
+  local taken = InCombatLockdown and InCombatLockdown()
+  for _, t in pairs(near) do if t.art and t.art.spot then taken = true end end
+  if not taken and N.lootOn() then
+    local x, y, map = here()
+    for guid, b in pairs(bodies) do
+      if b.loot then
+        local d = x and b.x and map == b.map and math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2) or nil
+        local faced = false
+        for _, t in pairs(near) do if t.guid == guid then faced = true end end
+        if not faced and not (d and d > BACK_TO) then
+          n = n + 1
+          if not first or (d and (not nearest or d < nearest)) then first, nearest = b, d; dx, dy = d and b.x - x, d and b.y - y end
+        end
+      end
+    end
+  end
+  if n == 0 then if pile then hideArt(pile); pileAs = nil end return end
+  if not pile then
+    pileSpot = CreateFrame("Frame", nil, UIParent)
+    pileSpot:SetSize(1, 1)
+    pileSpot:SetPoint("CENTER", 0, 110)
+    local f = buildArt(pileSpot)
+    f.plate, f.mid = pileSpot, true
+    way = f:CreateTexture(nil, "OVERLAY")
+    way:SetTexture("Interface\\Minimap\\MinimapArrow")
+    way:SetSize(30, 30)
+    way:SetPoint("BOTTOM", f.icon, "TOP", 0, 6)
+    pile = { kind = "take", art = f }
+  end
+  local back = nearest and nearest > BACK_FROM
+  pile.name = (first.name or "a body") .. (n > 1 and (" +%d"):format(n - 1) or "") .. (back and (" · %d yd back"):format(nearest) or "")
+  local as = pile.name .. N.opacity() .. (opt().huntSize or 2)
+  if as ~= pileAs then pileAs = as; style(pile) end -- redrawn only when it changes
+  local okF, facing = pcall(GetPlayerFacing or function() end)
+  facing = okF and plain(facing)
+  if back and type(facing) == "number" and way.SetRotation then
+    way:SetRotation(math.atan2(dy, dx) - facing) -- both count from north, towards west
+    way:Show()
+  else way:Hide() end
+end
+
+--- UNIT_LOOT: this body has loot for you, or none (any more).
+local function onUnitLoot(guid, has)
+  guid, has = plain(guid), plain(has)
+  if type(guid) ~= "string" or type(has) ~= "boolean" then stats.lootHidden = stats.lootHidden + 1; return end
+  if guid:find("^GameObject%-") or guid:find("^Player%-") then return end
+  if not has then stats.lootNo = stats.lootNo + 1; bodies[guid] = nil
+  else
+    stats.lootYes = stats.lootYes + 1
+    local b = keep(guid, M.seenName(guid) or (guidOf("target") == guid and nameOf("target")) or nil)
+    if not b then return end
+    if not b.loot then b.x, b.y, b.map = here() end
+    b.loot, b.told = true, true
+  end
+  if body(ITEM) or body("target") then N.lookItem() end
+  drawList()
+  drawPile()
+end
+
 local function checkBodies()
   for guid, b in pairs(bodies) do
-    local has = N.lootOn() and ask(CanLootUnit, guid) or false
-    if has and not b.loot then stats.far = stats.far + 1 end
-    if (b.loot and not has) or now() - b.at > BODY_TIME then bodies[guid] = nil else b.loot = has end
+    local has = N.lootOn() and ask(CanLootUnit, guid)
+    if has then
+      if not b.loot then stats.far = stats.far + 1; b.x, b.y, b.map = here() end
+      b.loot, b.asked = true, true
+    elseif not N.lootOn() or now() - b.at > BODY_TIME or b.asked then bodies[guid] = nil -- the last: looted
+    end
+    -- told by the event but "no" when asked: asking may only work up close, so the event is believed
   end
   if pickable(ITEM) or body("target") or near.target then N.lookItem() end
   drawList()
   if not next(bodies) then watcher:Hide() end
 end
-local waited = 0
+local waited, turned = 0, 0
 watcher:SetScript("OnUpdate", function(_, dt)
-  waited = waited + (tonumber(dt) or 0)
-  if waited < 1 then return end
-  waited = 0
-  local ok, err = pcall(checkBodies)
+  dt = tonumber(dt) or 0
+  waited, turned = waited + dt, turned + dt
+  if turned < TICK then return end -- five times a second for the arrow
+  turned = 0
+  local ok, err = pcall(function()
+    if waited >= 1 then waited = 0; checkBodies() end
+    drawPile()
+  end)
   if not ok then watcher:Hide(); if ns.noteError then ns.noteError("Hunt bodies", err) end end
 end)
 
@@ -1026,7 +1113,7 @@ local function buildWindow()
     check(10, -372, "Nearby list on screen", "huntListOff", "What's around you, also behind you, and which hunted mobs haven't been seen."),
     check(204, -372, "Alarm for rare mobs", "huntRareOff", "Hunter, outdoors: a sound, a banner and a blue beam when a rare mob comes near."),
     check(10, -398, "Quest items on the ground", "huntItemOff", "Hunter: the same icon over a herb, crate or other object your quests need. WoW only shows an addon the one its Interact feature would pick, so it's one at a time, close by and in front of you. Over it if WoW gives it a nameplate, else in the middle of the screen with its name."),
-    check(204, -398, "Loot bags on bodies, chests", "huntLootOff", "Every character: a pale loot bag for the body or chest in front of you, or your dead target, while it has loot for you. Green: in reach. Over it if WoW gives it a nameplate, else in the middle of the screen with its name (always so with a gamepad). Other bodies with loot are in the Nearby list."),
+    check(204, -398, "Loot bags on bodies, chests", "huntLootOff", "Every character: a pale loot bag for the body or chest in front of you, or your dead target, while it has loot for you. Green: in reach. Over it if WoW gives it a nameplate, else in the middle of the screen with its name (always so with a gamepad). Bodies you aren't facing share one bag, with an arrow back to them once you've walked off."),
   }
   win.size = button("", 180, function()
     opt().huntSize = (opt().huntSize or 2) % #SIZES + 1
@@ -1100,11 +1187,11 @@ end)
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT",
-  "PLAYER_SOFT_ENEMY_CHANGED", "PLAYER_SOFT_INTERACT_CHANGED", "LOOT_OPENED", "QUEST_LOG_UPDATE", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT" }) do
+  "PLAYER_SOFT_ENEMY_CHANGED", "PLAYER_SOFT_INTERACT_CHANGED", "LOOT_OPENED", "UNIT_LOOT", "QUEST_LOG_UPDATE", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT" }) do
   pcall(ev.RegisterEvent, ev, e)
 end
 local UNIT = { PLAYER_TARGET_CHANGED = "target", UPDATE_MOUSEOVER_UNIT = "mouseover", PLAYER_SOFT_ENEMY_CHANGED = "softenemy" }
-ev:SetScript("OnEvent", function(_, e, unit)
+ev:SetScript("OnEvent", function(_, e, unit, arg2)
   local ok, err = pcall(function()
     if e == "NAME_PLATE_UNIT_REMOVED" then
       if unit then
@@ -1134,6 +1221,7 @@ ev:SetScript("OnEvent", function(_, e, unit)
       N.look(ITEM)
       if body(ITEM) and not near[ITEM] then later(0.4, function() N.look(ITEM) end) end -- its loot can take a moment
     elseif e == "LOOT_OPENED" then N.learnPlace()
+    elseif e == "UNIT_LOOT" then if N.lootOn() then onUnitLoot(unit, arg2) end
     elseif UNIT[e] then N.glance(UNIT[e])
     elseif e == "PLAYER_LOGOUT" then note(); putBack()
     elseif e == "PLAYER_ENTERING_WORLD" then later(1.5, function()
@@ -1151,4 +1239,4 @@ ev:SetScript("OnEvent", function(_, e, unit)
 end)
 
 -- For tools/addon-sim.lua only.
-N.ui = function() return { near = near, list = list, win = win, banner = banner, ticker = ticker, watcher = watcher, stats = stats } end
+N.ui = function() return { near = near, list = list, win = win, banner = banner, ticker = ticker, watcher = watcher, stats = stats, pile = pile, way = way } end

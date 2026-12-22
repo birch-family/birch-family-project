@@ -63,6 +63,7 @@ function W:SetCooldown(start, dur) self.cdStart, self.cdDur = start, dur end
 function W:Clear() self.cdStart, self.cdDur = 0, 0 end
 function W:SetTexture(t) self.texture = t end
 function W:SetTexCoord(...) self.coords = { ... } end
+function W:SetRotation(r) self.rotation = r end
 function W:GetWidth() return 140 end
 function W:GetHeight() return 100 end
 function W:GetStringHeight() return 14 end
@@ -2148,16 +2149,30 @@ do
   local cvars, gcv = { nameplateMaxDistance = "20" }, GetCVar, 0
   GetCVar = function(k) if cvars[k] then return cvars[k] end return gcv(k) end
   SetCVar = function(k, v) if k == "nameplateMaxDistance" and tonumber(v) > 41 then return end cvars[k] = v end
-  state.combat = true
+  -- an update: what went wrong in the last version is kept for Diagnostics
+  WarlockSixtyDB.diag = { errsFor = "1.0.0", errs = { old = { n = 2, msg = "old addon error" } }, luaErrs = { { n = 3, msg = "old lua error" } } }
+  local writes = 0
+  local set = SetCVar
+  SetCVar = function(k, v) writes = writes + 1; return set(k, v) end
   fire("ADDON_LOADED", "WarlockSixty")
   fire("PLAYER_LOGIN")
   fire("PLAYER_ENTERING_WORLD")
   settle()
-  check(cvars.nameplateMaxDistance == "20", "in combat the nameplate range waits")
-  state.combat = false
-  fire("PLAYER_REGEN_ENABLED")
+  do
+    local d = WarlockSixtyDB.diag
+    check(next(d.errs) == nil and d.luaErrs == nil and d.errsFor ~= "1.0.0" and d.before.v == "1.0.0" and d.before.errs.old.n == 2 and d.before.luaErrs[1].n == 3,
+      "an update starts a clean error list but keeps the last version's")
+    ScriptErrorsFrame:DisplayMessageInternal("Blizzard_Y.lua:2: blocked", 1, "stack line one\n  stack line two")
+    check(d.luaErrs[1].s == "stack line one stack line two", "a new Lua error is saved with where it came from")
+    d.luaErrs = nil
+  end
+  check(cvars.nameplateMaxDistance == "20" and writes == 0, "the addon changes no game settings while you play")
+  hns.hunter.map.widenPlates() -- (what PLAYER_LOGOUT runs; the event itself is fired at the end)
   check(cvars.nameplateMaxDistance == "41" and WarlockSixtyDB.diag.plates == "41 yd (raised from 20)",
-    "after combat the Hunter's nameplate range is raised to the most the game takes (60 refused, 41 kept)")
+    "logging out, the Hunter's nameplate range is raised to the most the game takes (60 refused, 41 kept)")
+  writes = 0
+  hns.hunter.map.widenPlates()
+  check(writes == 0, "...and the refused numbers aren't tried again")
   GetCVar, SetCVar = gcv, nil
   local hunt = WarlockSixtyDB.chars["Testhunt - Forever"]
   check(hunt and hunt.class == "HUNTER" and hunt.ev["spell:tamebeast"] and not hunt.ev["spell:dreadsteed"],
@@ -2165,13 +2180,120 @@ do
   check(hunt.qdone[749] and hunt.qdone[99101] and hunt.qdone[769] and not hunt.qdone[751],
     "at login the route's quests the game already has as completed are counted")
 
+  -- craft and disenchant: Leatherworking recipes priced as shards after a Full Scan
+  local function deTest()
+    local de = hns.de
+    check(de.LISTED == 24 and de.shardOf("Mender's Leather Shoes") == 11177 and de.shardOf("Mender\226\128\153s leather shoulders") == 11178
+      and de.shardOf("Totemic Leather Helm") == 11084 and de.shardOf("Runecloth Bag") == nil, "the 24 crafts from the guide each have their shard")
+    for _, w in ipairs({ false, true }) do
+      for q = 2, 3 do
+        for ilvl = 5, 65 do
+          local sum = 0
+          for _, o in ipairs(de.outcomes("x", q, ilvl, w)) do sum = sum + o.p; assert(de.NAMES[o.id] and o.lo <= o.hi) end
+          if math.abs(sum - 1) > 0.0001 then error("chances don't add up to 1 at item level " .. ilvl) end
+        end
+      end
+    end
+    check(de.outcomes("x", 1, 30) == nil and de.outcomes("x", 3, 3) == nil and de.outcomes("x", 3, 70) == nil, "whites and unknown levels can't be told")
+    -- { Dream Dust 75% x2-5, Lesser Eternal 20% x1-2, Small Brilliant 5% } at 1s, 10s and 1g
+    local pr = { [11176] = 100, [16202] = 1000, [14343] = 10000 }
+    local mean, spread = de.value(de.outcomes("x", 2, 52), function(id) return pr[id] end)
+    check(math.abs(mean - (0.75 * 350 + 0.20 * 1500 + 0.05 * 10000)) < 0.01 and spread > 2000, "a green's worth is the average over its chances")
+    check(de.value(de.outcomes("x", 2, 52), function(id) return id ~= 11176 and pr[id] or nil end) == nil, "no price for the likely result: not priced")
+
+    local function g(n) return n * 10000 end
+    local L = { -- [id] = { name, quality, ilvl, class, bind }
+      [990001] = { "Mender's Leather Shoulder", 3, 48, 4, 1 }, [990002] = { "Totemic Leather Helm", 3, 28, 4, 1 },
+      [990003] = { "Skulker's Leather Shoes", 3, 44, 4, 2 }, [990004] = { "Test Leather Gloves", 2, 52, 4, 2 },
+      [990005] = { "Test Armor Kit", 1, 40, 0, 0 }, [990006] = { "Warden's Leather Shoulder", 3, 48, 4, 1 },
+      [4304] = { "Thick Leather", 1, 40, 7, 0 }, [8343] = { "Heavy Silken Thread", 1, 40, 7, 0 },
+      [11178] = { "Large Radiant Shard", 3, 50, 7, 0 },
+    }
+    local gi, gii, price, vend, prof, mats, hist = GetItemInfo, GetItemInfoInstant, aucPrices, vendorPrices, tradeProf, tradeRecipes, aucHistory
+    GetItemInfo = function(id) local i = L[id]; if i then return i[1], "", i[2], i[3], 1, "", "", 1, "", 1, 0, i[4], 0, i[5] end return gi(id) end
+    GetItemInfoInstant = function(id) local i = L[id]; if i then return id, "", "", "", 1, i[4], 0 end return gii(id) end
+    local auc = Auctionator
+    Auctionator = { API = { v1 = {
+      GetAuctionPriceByItemID = function(_, id) return aucPrices[id] end, GetVendorPriceByItemID = function(_, id) return vendorPrices[id] end,
+      GetAuctionAgeByItemID = function() return 0 end,
+      ConvertToSearchString = function(_, term) return term.searchString end, CreateShoppingList = function() end,
+    } } }
+    aucPrices = { [4304] = 1000, [8343] = 9000, [11178] = g(8), [11177] = g(3), [11084] = 5000, [11176] = 100, [16202] = 1000, [14343] = g(10), [990003] = g(5) }
+    vendorPrices, aucHistory = { [8343] = 2000 }, {}
+    local function rec(id, n) return { name = L[id][1], kind = "optimal", outId = id, yield = 1, mats = { { 4304, n, "Thick Leather" }, { 8343, 1, "Heavy Silken Thread" } } } end
+    tradeRecipes = { Leatherworking = { rec(990001, 20), rec(990002, 10), rec(990003, 8), rec(990004, 1), rec(990005, 1) } }
+    tradeProf = "Leatherworking"
+    fire("TRADE_SKILL_SHOW"); settle()
+    check(hunt.recipes.L and hunt.recipes.L:find("990001", 1, true) and not hunt.recipes.L:find("990005", 1, true),
+      "opening Leatherworking saves the armour recipes with the game's own materials, soulbound ones too, and no armor kits")
+    hunt.recipes.LN = "990006:1:4304x20,8343x1"
+    SlashCmdList.WARLOCKSIXTY("profit"); settle()
+    local picks = hunt.dePicks
+    -- 10 shoulders: leather 10 x 20 x 10s + thread 10 x 20s (vendor) = 22g; 10 Large Radiant at 8g less 5% = 76g
+    check(picks[1].name == "Mender's Leather Shoulder" and picks[1].cost == g(22) and picks[1].rev == g(76) and picks[1].profit == g(54)
+      and picks[1].out == "10 Large Radiant Shard" and picks[1].low == nil, "10 crafts cost their materials and sell as 10 shards, less the AH cut")
+    check(#picks[1].ah == 1 and picks[1].ah[1] == "Thick Leather" and picks[1].ahq[1] == 200, "the vendor's thread isn't on the AH list")
+    check(picks[2].name == "Skulker's Leather Shoes" and picks[2].whole == math.floor(g(5) * 0.95), "it says when the item sells for more than its shards")
+    local green, learn, helm
+    for _, p in ipairs(picks) do
+      if p.name == "Test Leather Gloves" then green = p elseif p.learn then learn = p elseif p.name == "Totemic Leather Helm" then helm = p end
+    end
+    check(green and green.low and green.low < green.profit and green.out:find("~26 Dream Dust, ~3 Lesser Eternal Essence, ~0.5 Small Brilliant Shard", 1, true),
+      "a green says what 10 give on average, and what an unlucky batch makes")
+    check(learn and learn.name == "Warden's Leather Shoulder" and not helm, "a recipe worth learning is listed apart, and one that loses money isn't")
+    check(hunt.deNote:find("Best mix", 1, true) and hunt.deNote:find("Mender's Leather Shoulder", 1, true) and hunt.deNote:find("Skulker's", 1, true),
+      "the best mix takes one craft per shard")
+    -- sold: a Large Radiant Shard cost a tenth of 10 shoulders (2g 20s), so it isn't booked as pure profit
+    fire("CHAT_MSG_SYSTEM", "A buyer has been found for your auction of Large Radiant Shard."); settle()
+    local m = hunt.ahItems and hunt.ahItems["11178"]
+    check(m and hns.itemAhMetrics(11178).sold == 1 and hns.itemAhMetrics(11178).cost == 22000, "a sold shard is booked at what its craft cost")
+    hunt.ahItems, hunt.ahDays, hunt.ahMail, hunt.ahSales = nil, nil, nil, nil
+    hns.checklist.toggle()
+    local r = hns.checklist.ui().rows["de-990001"]
+    check(r and r.title.text:find("10x Mender's Leather Shoulder (+54g)", 1, true) and r.detail.text:find("10 Large Radiant Shard", 1, true), "the checklist shows it")
+    hns.checklist.toggle()
+    -- updated with WoW running: /reload doesn't load a new file, so Disenchant.lua isn't there yet
+    do
+      local keepDe, before = hns.de, 0
+      for _ in pairs(WarlockSixtyDB.diag.errs) do before = before + 1 end
+      hns.de = nil
+      fire("TRADE_SKILL_SHOW"); SlashCmdList.WARLOCKSIXTY("profit"); hns.checklist.toggle(); hns.checklist.toggle(); settle()
+      local after = 0
+      for _ in pairs(WarlockSixtyDB.diag.errs) do after = after + 1 end
+      check(after == before and hunt.deNote:find("Quit WoW", 1, true), "without the new file it asks for a restart instead of erroring")
+      hns.de = keepDe
+    end
+    aucPrices[11178], aucPrices[11177], aucPrices[14343], aucPrices[16202] = 100, 100, 1, 1
+    SlashCmdList.WARLOCKSIXTY("profit"); settle()
+    check(#hunt.dePicks == 0 and hunt.deNote:find("None of the 4 crafts priced makes a profit", 1, true), "when nothing pays, it says so and what came closest")
+    -- the modern recipe API: a listed craft you haven't learned is saved apart, any other unlearned one isn't
+    hunt.recipes = nil
+    local modern = { [1] = { 990001, true }, [2] = { 990006, false }, [3] = { 990004, false } }
+    local keepUI, classic = C_TradeSkillUI, GetNumTradeSkills
+    C_TradeSkillUI = {
+      GetBaseProfessionInfo = function() return { professionName = "Classic Leatherworking" } end,
+      GetAllRecipeIDs = function() return { 1, 2, 3 } end,
+      GetRecipeInfo = function(r) return { recipeID = r, name = L[modern[r][1]][1], learned = modern[r][2] } end,
+      GetRecipeSchematic = function(r) return { recipeID = r, name = L[modern[r][1]][1], outputItemID = modern[r][1], quantityMin = 1, quantityMax = 1,
+        reagentSlotSchematics = { { reagents = { { itemID = 4304 } }, quantityRequired = 20, reagentType = 1, required = true } } } end,
+    }
+    GetNumTradeSkills = nil
+    fire("TRADE_SKILL_SHOW"); settle()
+    check(hunt.recipes.L == "990001:1:4304x20" and hunt.recipes.LN == "990006:1:4304x20", "listed crafts you haven't learned are saved apart from the ones you know")
+    C_TradeSkillUI, GetNumTradeSkills = keepUI, classic
+    hunt.recipes, hunt.dePicks, hunt.deNote, hunt.profitsAt, hunt.itemNames = nil, nil, nil, nil, nil
+    Auctionator = auc
+    GetItemInfo, GetItemInfoInstant, aucPrices, vendorPrices, tradeProf, tradeRecipes, aucHistory = gi, gii, price, vend, prof, mats, hist
+  end
+  deTest()
+
   -- the checklist shows the Hunter route instead of the level 60 list
   hns.checklist.toggle()
   local hui = hns.checklist.ui()
   local hrows = hui.rows
   check(hui.hunter and hrows["h-mulgore"] and hrows["h-tame"] and not hrows.dreadsteed and not hrows.bg and not hrows.m0sim00001
-    and not hui.heads.daily and not hui.heads.weekly and hui.heads.once,
-    "on a Hunter the checklist is the leveling route: no Warlock items, no page tasks, no daily or weekly")
+    and hui.heads.daily and not hui.heads.weekly and hui.heads.once,
+    "on a Hunter the checklist is the leveling route and craft-and-disenchant: no Warlock items, no page tasks, no weekly")
   local mulgore = hrows["h-mulgore"]
   local _, takeTotal = hns.hunter.progress(mulgore.item)
   check(mulgore.title.text:find("(6/" .. takeTotal .. ")", 1, true) and mulgore.detail.text:find("Next: |cffffffffThe Ravaged Caravan", 1, true),
@@ -2900,6 +3022,52 @@ do
     take = {}; second()
     check(count() == 0 and rowText() == "" and not w.shown, "looted, they leave the list and it stops")
     u.target = nil; fire("PLAYER_TARGET_CHANGED"); settle()
+    -- the game's own loot event: bodies behind you, no target, no nameplate, nothing asked
+    do
+      CanLootUnit = nil
+      local north, west, facing = 100, 50, 0
+      UnitPosition = function() return north, west, 0, 1 end
+      GetPlayerFacing = function() return facing end
+      show("nameplate8", "Kolkar Drudge", "Creature-0-40"); hide("nameplate8"); settle()
+      fire("UNIT_LOOT", "Creature-0-40", true)
+      local p, way = hh.ui().pile, hh.ui().way
+      check(p and p.art.shown and p.art.count.text == "Loot: Kolkar Drudge" and not p.art.beam[1].shown and not way.shown and count() == 0
+        and rowText() == "Kolkar Drudge · loot", "the game says a body has loot: a bag mid-screen, without facing it or a target")
+      fire("UNIT_LOOT", "Creature-0-41", true)
+      check(p.art.count.text:find("+1", 1, true), "a second body is counted on the same bag")
+      -- 30 yards south of where they died, facing north: they're ahead; facing west: to the right
+      north = 70; second()
+      check(way.shown and math.abs(way.rotation) < 0.01 and p.art.count.text:find("30 yd back", 1, true), "walked off, an arrow points back, with how far")
+      facing = math.pi / 2; second()
+      check(math.abs(way.rotation + math.pi / 2) < 0.01, "...and turns as you do")
+      state.combat = true; second()
+      check(not p.art.shown, "not while you fight")
+      state.combat = false; second()
+      check(p.art.shown, "...but after")
+      -- facing one of them: its own bag goes first
+      take["Creature-0-40"], dead["Creature-0-40"] = true, true
+      u.softinteract = { "Kolkar Drudge", "Creature-0-40" }; fire("PLAYER_SOFT_INTERACT_CHANGED"); second()
+      check(near.softinteract.art.shown and not p.art.shown, "the body you face has the only bag mid-screen")
+      take["Creature-0-40"] = nil; u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED")
+      fire("UNIT_LOOT", "Creature-0-40", false); second()
+      check(p.art.shown and not p.art.count.text:find("+1", 1, true), "looted, it's no longer counted")
+      north = 400; second()
+      check(not p.art.shown, "far away, it's left behind")
+      UnitPosition = function() return nil end; second()
+      check(p.art.shown and not way.shown, "in a dungeon, where WoW doesn't say where you are, there's a bag but no arrow")
+      fire("UNIT_LOOT", "GameObject-0-1", true)
+      check(not p.art.count.text:find("+1", 1, true), "a chest isn't a body")
+      WarlockSixtyDB.opt.huntLootOff = true; second()
+      check(not p.art.shown and not w.shown, "with loot bags off, none")
+      WarlockSixtyDB.opt.huntLootOff = nil
+      fire("UNIT_LOOT", "Creature-0-42", true)
+      check(p.art.shown and p.art.count.text == "Loot: a body", "a body it can't name still gets a bag")
+      T = T + 181; second()
+      check(not p.art.shown and not w.shown, "after three minutes it's dropped")
+      local st = hh.ui().stats
+      check(st.lootYes == 3 and st.lootNo == 1, "Diagnostics count the game's loot events")
+      UnitPosition, GetPlayerFacing = nil, nil
+    end
     CanLootUnit, UnitHasLootInteraction, UnitIsInInteractRange = nil, nil, nil
     -- places
     WarlockSixtyDB.lootPlaces = nil

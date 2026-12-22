@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.18.1"
+local VERSION = "1.19.0"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -615,6 +615,7 @@ local function matchProfCode(name)
   local low = name:lower()
   if low:find("tailoring", 1, true) then return "T" end
   if low:find("engineering", 1, true) then return "E" end
+  if ns.de and low:find("leatherworking", 1, true) then return "L" end -- priced as disenchants (Disenchant.lua)
   return nil
 end
 
@@ -1010,6 +1011,74 @@ local function finalizeUndercuts(aucPriceFn, fromFullScan)
   noteUndercutDiag(("checked=%d undercut=%d src=%s"):format(checked, flagged, exact and "scan" or "db"))
 end
 
+-- The Hunter's version: leatherworking crafts to disenchant (Disenchant.lua has the maths). Saves
+-- me.dePicks (what the checklist shows) and me.deNote (the line above them).
+function ns.recalcDisenchants(api, aucPrice, vendPrice, announce, tries)
+  local cache = type(me.recipes) == "table" and me.recipes or {}
+  local known, unknown = decodeRecipes(cache.L), decodeRecipes(cache.LN)
+  if #known + #unknown == 0 then
+    me.dePicks, me.deNote = nil, "Open Leatherworking once so your recipes can be read, then run an Auctionator Full Scan."
+    noteProfitDiag("L=0 (open Leatherworking once)")
+    if announce then say(me.deNote) end
+    return false
+  end
+  local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  local hists = {}
+  local function hist(id) hists[id] = hists[id] or readMarketHistory(api, id); return hists[id] end
+  local res = ns.de.rank(known, unknown, {
+    name = function(id) return resolveItemName(id) end,
+    info = function(id)
+      local ok, _, _, quality, ilvl, _, _, _, _, _, _, _, class = pcall(get, id)
+      if not ok or not quality then
+        if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+        return nil
+      end
+      return quality, ilvl, class
+    end,
+    price = function(id)
+      local a, v = aucPrice(id), vendPrice(id)
+      if a and (not v or a < v) then return a, false end
+      return v, v ~= nil
+    end,
+    -- a price that spiked today counts for at most 115% of its recent average
+    sell = function(id)
+      local p = aucPrice(id)
+      local h = p and hist(id)
+      if h and h.age and h.age > 3 then return nil end
+      return p and h.meanPrice and h.daysSeen >= 2 and math.min(p, math.floor(h.meanPrice * 1.15 + 0.5)) or p
+    end,
+    demand = function(id) return (select(2, scoreLiquidity(hist(id), 7, 20))) end,
+  })
+  local again = res.why.info > 0 and tries < 3 and C_Timer and C_Timer.After
+  if again then -- the game is still fetching some items: once more in a moment, with the same prices
+    C_Timer.After(3, function()
+      pcall(ns.recalcDisenchants, api, aucPrice, vendPrice, announce, tries + 1)
+      if ns.checklist and ns.checklist.reload then ns.checklist.reload() end
+    end)
+  end
+  me.dePicks = {}
+  for _, l in ipairs({ res.picks, res.learn }) do
+    for _, p in ipairs(l) do
+      me.dePicks[#me.dePicks + 1] = p
+      memNames[p.main] = memNames[p.main] or ns.de.NAMES[p.main] -- so its sale is recognised by name
+    end
+  end
+  me.profitsAt = now()
+  local n, names = ns.de.BATCH, {}
+  if #res.picks == 0 then
+    me.deNote = res.priced == 0 and "None of your leather crafts could be priced: the last scan had no price for their materials or shards."
+      or ("None of the %d crafts priced makes a profit right now. Closest: %s (%s for %d)."):format(res.priced, res.best.name, fmtCopper(res.best.profit), n)
+  else
+    local cost, profit = 0, 0
+    for _, p in ipairs(res.mix) do cost, profit = cost + p.cost, profit + p.profit; names[#names + 1] = ("%s (+%s)"):format(p.name, fmtCopper(p.profit)) end
+    me.deNote = ("|cffffd100Best mix|r, %d of each: %s. Spend %s, make |cff7ee35f+%s|r."):format(n, table.concat(names, ", "), fmtCopper(cost), fmtCopper(profit))
+  end
+  noteProfitDiag(("disenchants: L=%d LN=%d priced=%d profit=%d learn=%d; no price for mats=%d shards=%d, unknown items=%d, can't disenchant=%d"):format(
+    #known, #unknown, res.priced, #res.picks, #res.learn, res.why.mats, res.why.shard, res.why.info, res.why.kind))
+  if announce and not again then say("Craft and disenchant: " .. me.deNote) end
+  return #me.dePicks > 0
+end
+
 local function recalcProfits(announce, fromFullScan)
   if not me then return false end
   local t = now()
@@ -1023,11 +1092,30 @@ local function recalcProfits(announce, fromFullScan)
   local api = aucApi()
   if not api then
     noteProfitDiag(("T=%d E=%d auc=missing"):format(tN, eN))
+    if announce and ns.hunter and ns.hunter.active() then say("Craft prices come from Auctionator, which isn't loaded.") end
     return false
   end
   local function aucPrice(id)
     local ok, p = pcall(api.GetAuctionPriceByItemID, "WarlockSixty", id)
     return (ok and type(p) == "number" and p > 0) and p or nil
+  end
+  local function vendPrice(id)
+    if type(api.GetVendorPriceByItemID) ~= "function" then return nil end
+    local ok, p = pcall(api.GetVendorPriceByItemID, "WarlockSixty", id)
+    return (ok and type(p) == "number" and p > 0) and p or nil
+  end
+  if tN + eN == 0 and ns.hunter and ns.hunter.active() then
+    local found = false
+    if ns.de then found = ns.recalcDisenchants(api, aucPrice, vendPrice, announce, 0)
+    else -- WoW only notices a new addon file when it starts, not on /reload
+      me.deNote = "Quit WoW and start it again once: this update added a file that /reload doesn't load."
+      if announce then say(me.deNote) end
+    end
+    finalizeUndercuts(aucPrice, fromFullScan)
+    if announce then announceUndercuts() end
+    if ns.checklist and ns.checklist.reload then ns.checklist.reload() end
+    if ns.changed then ns.changed() end
+    return found
   end
   if tN + eN == 0 then
     noteProfitDiag("T=0 E=0 (open Tailoring & Engineering once)")
@@ -1038,11 +1126,6 @@ local function recalcProfits(announce, fromFullScan)
     end
     if ns.changed then ns.changed() end
     return false
-  end
-  local function vendPrice(id)
-    if type(api.GetVendorPriceByItemID) ~= "function" then return nil end
-    local ok, p = pcall(api.GetVendorPriceByItemID, "WarlockSixty", id)
-    return (ok and type(p) == "number" and p > 0) and p or nil
   end
 
   local ranked, sellHits, matMiss, skippedExcl, skippedStale = {}, 0, 0, 0, 0
@@ -1263,12 +1346,21 @@ local function detectOpenProfCode()
   return nil, nil
 end
 
-local function scanModernRecipes()
+-- Leatherworking keeps only armour and weapons (they can be disenchanted), soulbound ones too.
+function ns.canDisenchant(id)
+  local get = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+  if not get then return true end
+  local ok, _, _, _, _, _, class = pcall(get, id)
+  return not ok or class == nil or class == 2 or class == 4
+end
+
+-- The recipes to keep, and (Leatherworking) those on Disenchant.lua's list that aren't learned yet.
+local function scanModernRecipes(code)
   if not (C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs) then return nil end
   local okIds, ids = pcall(C_TradeSkillUI.GetAllRecipeIDs)
   if not okIds or type(ids) ~= "table" or #ids == 0 then return nil end
 
-  local list = {}
+  local list, unlearned = {}, {}
   for _, rid in ipairs(ids) do
     if #list >= MAX_CACHED_RECIPES then break end
     local info
@@ -1276,7 +1368,8 @@ local function scanModernRecipes()
       local okI, r = pcall(C_TradeSkillUI.GetRecipeInfo, rid)
       if okI and type(r) == "table" then info = r end
     end
-    if not info or info.learned == true then
+    local learned = not info or info.learned == true
+    if learned or (code == "L" and ns.de.shardOf(info.name)) then
       local outId, rName, yield, mats = nil, info and info.name or nil, 1, {}
       if C_TradeSkillUI.GetRecipeSchematic then
         local okS, schem = pcall(C_TradeSkillUI.GetRecipeSchematic, rid, false)
@@ -1337,16 +1430,20 @@ local function scanModernRecipes()
         cd = okCd and plainNum(cd)
         if cd and cd > 3600 then longCd = true end
       end
-      if outId and #mats > 0 and not longCd and itemBindType(outId) ~= 1 and not isExcludedCraft(outId, rName or itemNameById(outId)) then
+      local keep = outId and #mats > 0 and not longCd
+      if code == "L" then keep = keep and ns.canDisenchant(outId)
+      else keep = keep and itemBindType(outId) ~= 1 and not isExcludedCraft(outId, rName or itemNameById(outId)) end
+      if keep then
         rememberName(outId, rName or itemNameById(outId))
-        list[#list + 1] = { o = outId, y = yield, m = mats }
+        local into = learned and list or unlearned
+        into[#into + 1] = { o = outId, y = yield, m = mats }
       end
     end
   end
-  return list
+  return list, unlearned
 end
 
-local function scanClassicRecipes()
+local function scanClassicRecipes(code)
   if not (GetNumTradeSkills and GetTradeSkillInfo) then return nil end
   local okN, n = pcall(GetNumTradeSkills)
   if not okN or type(n) ~= "number" or n <= 0 then return nil end
@@ -1359,7 +1456,7 @@ local function scanClassicRecipes()
       local okLk, outLink = pcall(GetTradeSkillItemLink, i)
       local outId = okLk and itemIdFromLink(outLink) or nil
       -- Skip BoP crafts (bindType == 1) and excluded crafts (Mooncloth, Dimensional Transporters).
-      if outId and itemBindType(outId) ~= 1 and not isExcludedCraft(outId, rName) then
+      if outId and (code == "L" and ns.canDisenchant(outId) or code ~= "L" and itemBindType(outId) ~= 1 and not isExcludedCraft(outId, rName)) then
         local yield = 1
         if GetTradeSkillNumMade then
           local okM, lo, hi = pcall(GetTradeSkillNumMade, i)
@@ -1394,8 +1491,12 @@ local function scanTradeSkillRecipes()
   if not me then return end
   local code = detectOpenProfCode()
   if not code then return end
-  local list = scanModernRecipes()
-  if not list or #list == 0 then list = scanClassicRecipes() end
+  local list, unlearned = scanModernRecipes(code)
+  if not list or #list == 0 then list = scanClassicRecipes(code) end
+  if code == "L" and unlearned then
+    me.recipes = me.recipes or {}
+    me.recipes.LN = encodeRecipes(unlearned)
+  end
   if list and #list > 0 then
     me.recipes = me.recipes or {}
     me.recipes[code] = encodeRecipes(list)
@@ -1635,7 +1736,7 @@ end
 local function isKnownReagent(itemId)
   if not itemId then return false end
   if me and type(me.recipes) == "table" then
-    for _, code in ipairs({ "T", "E" }) do
+    for _, code in ipairs({ "T", "E", "L" }) do
       for _, rec in ipairs(decodeRecipes(me.recipes[code])) do
         for _, m in ipairs(rec.m or {}) do
           if tonumber(m[1]) == itemId then return true end
@@ -1711,7 +1812,7 @@ local function estimateCraftUnitCost(itemId)
     return ahP or vP
   end
   if type(me.recipes) == "table" then
-    for _, code in ipairs({ "T", "E" }) do
+    for _, code in ipairs({ "T", "E", "L" }) do
       for _, rec in ipairs(decodeRecipes(me.recipes[code])) do
         if rec.o == itemId and type(rec.m) == "table" and #rec.m > 0 then
           local total, okAll = 0, true
@@ -1734,7 +1835,12 @@ local function estimateCraftUnitCost(itemId)
       end
     end
   end
-  return 0
+  -- a shard from a blue you craft and disenchant: what the cheapest such craft costs
+  local shard
+  for _, p in ipairs(ns.de and type(me.dePicks) == "table" and me.dePicks or {}) do
+    if p.main == itemId and p.sure and not p.learn and (not shard or p.cost < shard) then shard = p.cost end
+  end
+  return shard and math.floor(shard / ns.de.BATCH + 0.5) or 0
 end
 
 local function estimateSaleRevenue(itemId, qty)
@@ -2965,7 +3071,14 @@ function handlers.ADDON_LOADED(name)
   local okPad, pad = pcall(GetCVar, "GamePadEnable")
   diag.gamepad = okPad and pad or nil
   -- Errors are kept per addon version, so an update starts with a clean list.
-  if diag.errsFor ~= VERSION then diag.errs, diag.luaErrs, diag.redErrs = {}, nil, nil; diag.errsFor = VERSION end
+  -- The old list is kept until the next update: an update is often the answer to it.
+  if diag.errsFor ~= VERSION then
+    if diag.errsFor and ((diag.errs and next(diag.errs)) or diag.luaErrs or diag.redErrs) then
+      diag.before = { v = diag.errsFor, errs = diag.errs, luaErrs = diag.luaErrs, redErrs = diag.redErrs, interact = diag.interact }
+    end
+    diag.errs, diag.luaErrs, diag.redErrs = {}, nil, nil
+    diag.errsFor = VERSION
+  end
   diag.errs = diag.errs or {}
   local key = UnitName("player") .. " - " .. (GetRealmName() or "?")
   local c = WarlockSixtyDB.chars[key] or {}
@@ -2982,7 +3095,7 @@ end
 
 local function warmRecipeItemNames()
   if not me or type(me.recipes) ~= "table" then return end
-  for _, code in ipairs({ "T", "E" }) do
+  for _, code in ipairs({ "T", "E", "L", "LN" }) do
     for _, rec in ipairs(decodeRecipes(me.recipes[code])) do
       if rec.o then resolveItemName(rec.o) end
       for _, m in ipairs(rec.m or {}) do
@@ -3283,19 +3396,22 @@ handlers.ADDON_ACTION_BLOCKED = blocked("blocked in combat")
 -- errors never pass through here otherwise. Lua errors and red
 -- messages, the first few of each with how often. Kept until the addon updates; Diagnostics lists them.
 do
-local function noteSeen(list, max, text)
+local function noteSeen(list, max, text, stack)
   local diag = WarlockSixtyDB and WarlockSixtyDB.diag
   if type(diag) ~= "table" then return end
   if ns.isSecret and ns.isSecret(text) then text = "(text hidden by WoW)" end
   text = tostring(text):sub(1, 260)
   if type(diag[list]) ~= "table" then diag[list] = {} end
   for _, e in ipairs(diag[list]) do if e.msg == text then e.n = e.n + 1; return end end
-  if #diag[list] < max then table.insert(diag[list], { msg = text, n = 1 }) end
+  if #diag[list] < max then
+    if ns.isSecret and ns.isSecret(stack) then stack = nil end
+    table.insert(diag[list], { msg = text, n = 1, s = type(stack) == "string" and stack:gsub("%s+", " "):sub(1, 300) or nil })
+  end
 end
 -- Blizzard's error window hears of every Lua error, shown or not. It's only listened to: replacing the
 -- game's error handler would make its window open on this addon's account, which the gamepad code forbids.
 if hooksecurefunc and type(ScriptErrorsFrame) == "table" and ScriptErrorsFrame.DisplayMessageInternal then
-  pcall(hooksecurefunc, ScriptErrorsFrame, "DisplayMessageInternal", function(_, msg) pcall(noteSeen, "luaErrs", 8, msg) end)
+  pcall(hooksecurefunc, ScriptErrorsFrame, "DisplayMessageInternal", function(_, msg, _, stack) pcall(noteSeen, "luaErrs", 8, msg, stack) end)
 end
 handlers.UI_ERROR_MESSAGE = function(_, msg) noteSeen("redErrs", 6, msg) end
 end
@@ -3322,6 +3438,7 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
     scanTradeSkillRecipes()
     if not recalcProfits(true, true) then
       local diag = WarlockSixtyDB and WarlockSixtyDB.diag and WarlockSixtyDB.diag.profit or "no data"
+      if ns.hunter and ns.hunter.active() then return end -- it has said why
       say("No profitable Tailoring/Engineering crafts found yet (" .. diag .. "). Open Tailoring & Engineering once, then run an Auctionator full scan.")
     end
     return
@@ -3341,5 +3458,5 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
   end
   local n = 0
   for _ in pairs(ev) do n = n + 1 end
-  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 hunt the hunt list, /w60 profit refreshes the top 10 craft profits, /w60 chart opens the daily profit tracker.")
+  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 hunt the hunt list, /w60 profit refreshes the craft profits, /w60 chart opens the daily profit tracker.")
 end
