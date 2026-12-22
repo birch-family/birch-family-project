@@ -22,7 +22,7 @@ export function createArena(canvas, { calm = false, onFloat = () => {}, onTags =
   const set = createSet(scene); const fx = createFx(scene);
   const gl = renderer.getContext(); const info = gl.getExtension('WEBGL_debug_renderer_info');
   const software = /swiftshader|llvmpipe|software|basic render/i.test(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : '');
-  let level = software ? 0 : 1; let size = { w: 1, h: 1 }; let clock = 0; let last = 0; let raf = 0; let on = false; let shake = 0; let zoom = 0; let good = 0; let slow = 0; let frames = 0; let ceiling = 3; let dead = false;
+  let level = software ? 0 : 1; let size = { w: 1, h: 1 }; let clock = 0; let last = 0; let raf = 0; let on = false; let shake = 0; let zoom = 0; let good = 0; let slow = 0; let frames = 0; let ceiling = 3; let dead = false; let alone = false;
   const people = new Map(); const jobs = new Set(); const aim = V(0, 0.85, 0); const eye = V(0, 0, 0);
   let queue = Promise.resolve(); let playing = 0; let nextPlan = null;
 
@@ -41,13 +41,13 @@ export function createArena(canvas, { calm = false, onFloat = () => {}, onTags =
     const [x, z] = f.spot;
     if (!p.spot) p.g.position.set(x, 0, z); else if (p.spot[0] !== x || p.spot[1] !== z) { const a = p.g.position.clone(); p.a.walk = 1; tween(0.5, (k) => { p.g.position.lerpVectors(a, V(x, 0, z), inOut(k)); p.a.step = k * 1.5; p.a.walk = Math.sin(k * Math.PI); }); }
     Object.assign(p, { spot: [x, z], name: f.name, hp: f.hp, maxHp: f.maxHp, status: f.status, guard: f.guard, me: f.me, body: f.body });
-    p.g.rotation.y = (f.side === 'hero' ? 1 : -1) * (Math.PI / 2 - 0.42); p.face = p.g.rotation.y;
+    p.g.userData.side = f.side === 'hero' ? 1 : -1; p.g.rotation.y = alone ? 0.62 : p.g.userData.side * (Math.PI / 2 - 0.6); p.face = p.g.rotation.y;
     people.set(f.id, p); return p;
   }
   /** Bring the scene in line with a plan. While a blow is being acted out it waits, so nobody falls before they're hit. */
   function sync(plan) {
     if (playing) { nextPlan = plan; return; }
-    nextPlan = null; set.show(plan.theme, plan.props);
+    nextPlan = null; alone = !!plan.portrait; set.show(plan.theme, plan.props);
     const seen = new Set(plan.fighters.map((f) => f.id));
     for (const f of plan.fighters) if (!people.get(f.id)?.dying) put(f);
     for (const p of people.values()) if (!seen.has(p.id) && !p.dying) { if (p.side === 'foe') fall(p); else leave(p); }
@@ -141,8 +141,9 @@ export function createArena(canvas, { calm = false, onFloat = () => {}, onTags =
 
   // ---- camera, tags, time
   let dist = 8;
+  // `alone`: one person, close up, turned to the camera
   function frameUp() {
-    const xs = [...people.values()].filter((p) => !p.dying).map((p) => p.spot[0]); const wide = Math.max(1.2, ...xs.map(Math.abs)) + 0.85; const tall = Math.max(1.9, ...[...people.values()].map((p) => p.h || 1.8)) + 0.75;
+    const xs = [...people.values()].filter((p) => !p.dying).map((p) => p.spot[0]); const wide = alone ? 0.95 : Math.max(1.2, ...xs.map(Math.abs)) + 0.85; const tall = Math.max(alone ? 0.9 : 1.9, ...[...people.values()].map((p) => p.h || 1.8)) + (alone ? 0.2 : 0.75);
     const half = Math.tan((camera.fov * Math.PI) / 360); dist = Math.max(wide / (half * camera.aspect), tall / 2 / half) + 0.3; aim.set(0, Math.min(half * dist * 0.66, tall * 0.5), 0);
   }
   const P = V(0, 0, 0);

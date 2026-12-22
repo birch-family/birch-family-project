@@ -15,7 +15,9 @@ export function createLookPanel({ onChange }) {
   const el = h('details', { class: 'wlook' }, summary, h('div', { class: 'wlook-body' }, stage, picks));
   let arena = null; let loading = false; let last = null; let shown = ''; let failed = false;
 
-  const draw = () => { if (arena && last && el.open) arena.sync(planFight({ ...last, crawlers: [], mobs: [], props: [] })); };
+  const draw = () => { if (!arena || !last || !el.open) return;
+    const plan = planFight({ ...last, crawlers: [], mobs: [], props: [] });
+    plan.fighters[0].spot = [0, 0]; arena.sync({ ...plan, portrait: true }); };
   const breathe = () => arena?.run(el.open && el.isConnected && !document.hidden);
   new ResizeObserver(([e]) => { const r = e.contentRect; if (r.width > 2) arena?.resize(r.width, r.height); breathe(); }).observe(stage);
   document.addEventListener('visibilitychange', breathe);

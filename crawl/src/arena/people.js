@@ -39,7 +39,7 @@ const HAIR = {
   long: (s, c) => { HAIR.short(s, c); s.add(ball(1, 18), c, FUR, [0, 0.09, -0.07], [0, 0, 0], [0.125, 0.18, 0.08]).pair(ball(1, 12), c, FUR, [0.112, 0.08, 0.0], [0, 0, 0], [0.036, 0.13, 0.055]); },
   curly: (s, c) => { for (let i = 0; i < 34; i += 1) { const a = i * 2.4; const y = (i / 34) * 1.25 - 0.1; const r = Math.sqrt(Math.max(0, 1 - (y - 0.32) ** 2)); s.add(ball(0.05, 10), c, FUR, [Math.cos(a) * r * 0.135, 0.13 + y * 0.145, Math.sin(a) * r * 0.125 - 0.035 - (Math.sin(a) > 0.4 && y < 0.5 ? 0.09 : 0)]); } },
   bun: (s, c) => { HAIR.short(s, c); s.add(ball(0.062, 14), c, FUR, [0, 0.29, -0.09]); },
-  mohawk: (s, c) => { for (let i = 0; i < 7; i += 1) s.add(cone(0.028, 0.13, 8), c, FUR, [0, 0.29 - Math.abs(i - 2.5) * 0.012, 0.09 - i * 0.04], [0.75 - i * 0.28, 0, 0], [0.6, 1, 1.2]); },
+  mohawk: (s, c) => { for (let i = 0; i < 9; i += 1) { const a = 0.95 - i * 0.31; s.add(cone(0.05, 0.17, 10), c, FUR, [0, 0.165 + Math.cos(a) * 0.17, Math.sin(a) * 0.165], [a, 0, 0], [0.55, 1, 1]); } },
   bald: () => {},
 };
 const SKINS = ['#f1c5a0', '#e2a67c', '#c98556', '#9c6238', '#70432a', '#4f2f20'];
@@ -216,6 +216,7 @@ export function makeFigure({ body, look = {}, gear = [], seed = 0 }) {
 export const REST = () => ({ walk: 0, step: 0, swing: 0, wind: 0, aim: 0, cast: 0, hurt: 0, guard: 0, fall: 0, hop: 0, daze: 0, prone: 0, shiver: 0 });
 /** Put a figure in its pose for this moment. `a` holds how much of each action it is in, 0 to 1. */
 export function pose(fig, t, a) {
+  const toward = fig.userData.side || 1; // which way to open the stance, so a foe's chest faces the camera too
   const { j, lean, phase, base, animal, both, shield, kind, robed } = fig.userData;
   const sw = Math.sin(a.step * Math.PI * 2); const w = a.walk; const br = Math.sin(t * 2.1 + phase); const cold = a.shiver * Math.sin(t * 46) * 0.02;
   j.head.rotation.set(-a.hurt * 0.4 + a.daze * 0.3 + br * 0.02, Math.sin(t * 0.7 + phase * 3) * 0.2 * (1 - w) * (1 - a.wind) * (1 - a.aim), Math.sin(t * 5 + 1) * 0.28 * a.daze);
@@ -227,8 +228,8 @@ export function pose(fig, t, a) {
   } else {
     const goblin = kind === 'goblin'; const heavy = kind === 'ape'; const ready = heavy ? 0 : robed ? 0.35 : 1;
     j.body.position.y = base.body.y + br * 0.007 + Math.abs(Math.cos(a.step * Math.PI * 2)) * 0.035 * w - 0.035 * ready - a.guard * 0.07;
-    j.body.rotation.set(0.1 * ready + w * 0.1 + a.guard * 0.18 - a.hurt * 0.4, -0.42 * ready + sw * 0.1 * w - a.wind * 0.55 + a.swing * 0.85 + a.aim * 0.25 + cold * 3, Math.sin(t * 5) * 0.12 * a.daze);
-    j.head.rotation.y += 0.38 * ready + a.wind * 0.5 - a.swing * 0.7 - a.aim * 0.2;
+    j.body.rotation.set(0.1 * ready + w * 0.1 + a.guard * 0.18 - a.hurt * 0.4, -0.42 * ready * toward + sw * 0.1 * w - a.wind * 0.55 + a.swing * 0.85 + a.aim * 0.25 + cold * 3, Math.sin(t * 5) * 0.12 * a.daze);
+    j.head.rotation.y += 0.2 * ready * toward + a.wind * 0.5 - a.swing * 0.7 - a.aim * 0.2;
     // legs in a fighting stance, one forward
     j.legR.rotation.set(sw * 0.65 * w + 0.32 * ready * (1 - w), 0, -0.13 * ready); j.legL.rotation.set(-sw * 0.65 * w - 0.38 * ready * (1 - w) - a.swing * 0.25, 0, 0.13 * ready);
     if (j.kneR) { j.kneR.rotation.x = 0.3 + Math.max(0, -sw) * 0.7 * w; j.kneL.rotation.x = 0.28 + Math.max(0, sw) * 0.7 * w; }

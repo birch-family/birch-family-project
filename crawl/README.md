@@ -141,6 +141,32 @@ The book has no XP table, so this curve is ours, set to land near its pace of a 
 Levels don't raise Health or stats on Floor One: Health is CON × 10 at any level, and the book
 doesn't let stat points be spent before the Third Floor.
 
+**Skill ranks** (`src/world/ranks.js`). Every use of a skill, whether it works or not, has a chance to teach a
+point, and a natural 20 always does. The Skills page has a bar for each skill. Attacking trains the skill
+behind the weapon, and a weapon you've never been taught is learned after a few goes.
+
+| Rank | Chance of a point | Uses to go up | What it's worth |
+| --- | --- | --- | --- |
+| 1 to 4 | 60% | 7 to 23 each | the rank, added to the roll |
+| 5 to 9 | 35% | 71 to 214 each | +1 more on checks, or 1 more damage die |
+| 10 to 14 | 12% | 1,250 to 5,417 each | from +3 and 3 dice at Rank 10 |
+| 15 | | the cap | +15 and 10 dice |
+
+The book gives no numbers for this, so the curve is ours. It is tuned so that crawlers on the first two floors stay
+well under 10, and so that 10 to 15 is worth far more than everything before it. Ranks lent by an item don't train.
+
+**Gear is built from parts** (`src/kit/`). An item is a base (shotgun, shield, cape), the parts fixed to it
+(scope, bayonet, spikes), one element, what it's made of, and at most one other thing strapped on. The base
+decides the slot and the hands, so a shield can't end up on a torso whatever the AI calls it. The AI GM
+changes gear only by naming parts from that list, and the rules check that they fit.
+
+**Fights in 3D** (`src/arena/`). A fight opens a small arena that shows everyone in the room with the gear
+they have equipped. It only acts out rolls the host has settled; it never decides anything. `plan.js` (pure,
+tested) turns the world into who stands where and what they do; `models.js` and `wear.js` have a model for every
+base and part; `people.js`, `scene.js` and `arena.js` do the bodies, the rooms and the acting. Everything is
+sculpted in code. It lowers its own quality on slow devices, and without WebGL the fight card works as before.
+"How you look" on the sheet sets skin, hair, build or fur.
+
 **The referee** (`src/world/referee.js`). The AI GM proposes and the rules decide, so talking the model
 into something doesn't get you it. Every prompt is sized by what it is after, and so is every reward:
 
@@ -190,8 +216,8 @@ would), so it can't be talked into a rifle.
 | `lab/rules.js` | The whole game. Pure, tested, and played by bots in the tests. |
 | `lab/main.js` | Taps, labels, choices and commentary. |
 | `lab/stage.js` | Camera, floor markers, graphics levels, and acting out what the rules decided. |
-| `lab/room.js`, `figures.js`, `clay.js`, `fx.js` | The set, the cast, the sculpting material and the particles. No image or model files. |
-| `lab/sfx.js`, `post.js` | Sounds made in code; the glow, copied from `pinball/src/render/post.js`. |
+| `lab/room.js`, `lab/sfx.js` | The set, and sounds made in code. |
+| `src/arena/figures.js`, `clay.js`, `fx.js`, `post.js` | The cast, the sculpting material, the particles and the glow (copied from `pinball/src/render/post.js`), shared with Crawl World's fights. No image or model files. |
 
 ## The phone
 

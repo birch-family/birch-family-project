@@ -12,7 +12,7 @@ const SHINY = { rough: 0.25, metal: 0.95, grain: 0.2 };
 /** What a thing is made of: [colour, darker colour, surface]. */
 export const STUFF = {
   steel: ['#b9c4d0', '#6d7886', METAL], rust: ['#a5613a', '#5e3524', RUST], wood: ['#9a6536', '#5d3a20', WOOD], bone: ['#eadfbe', '#b39c6c', { rough: 0.6, grain: 0.35 }],
-  gold: ['#f2b632', '#9c6a14', SHINY], silver: ['#d9e2ec', '#7d8a99', SHINY], leather: ['#7d4a28', '#472a18', LEATHER], crystal: ['#8fe9ff', '#3f9fd0', { rough: 0.08, metal: 0.2, glow: 0.35 }],
+  gold: ['#f2b632', '#9c6a14', SHINY], silver: ['#d9e2ec', '#7d8a99', SHINY], leather: ['#6b4e3a', '#3d2c22', LEATHER], crystal: ['#8fe9ff', '#3f9fd0', { rough: 0.08, metal: 0.2, glow: 0.35 }],
   cloth: ['#8e3f52', '#552433', CLOTH], plastic: ['#ff8a2a', '#b5521a', { rough: 0.35, grain: 0.08 }], dark: ['#3a3f4a', '#1e2129', METAL],
 };
 const NAMED = [[/\b(red|crimson)\b/i, '#c9302c'], [/\borange\b/i, '#f07a1c'], [/\b(yellow)\b/i, '#f0c92e'], [/\bgreen\b/i, '#4a9a3c'], [/\b(blue|navy)\b/i, '#3465c4'], [/\b(purple|violet)\b/i, '#8242c0'], [/\bpink\b/i, '#ef7ab4'], [/\bblack\b/i, '#2b2a33'], [/\bwhite\b/i, '#efeae0'], [/\bbrown\b/i, '#7a5233']];

@@ -43,7 +43,7 @@ export function foeBody(mob) {
 
 /** Choices a player makes about how their crawler looks. Everything else comes from what they wear. */
 export const LOOKS = {
-  skin: { Porcelain: '#f1c5a0', Peach: '#e2a67c', Tan: '#c98556', Brown: '#9c6238', Dark: '#70432a', Deep: '#4f2f20' },
+  skin: { Porcelain: '#efcbb0', Peach: '#dcae8c', Tan: '#bd9070', Brown: '#8d6a52', Dark: '#654b3d', Deep: '#46362f' },
   hair: { Black: '#17131c', 'Dark brown': '#3a2216', Brown: '#7d4a24', Blonde: '#d9a344', Red: '#9c3318', Grey: '#a9a4a0', White: '#ece6da', Purple: '#7a3fb8', Teal: '#1f9a94', Pink: '#e4609f' },
   style: { Short: 'short', Long: 'long', Curly: 'curly', Bun: 'bun', Mohawk: 'mohawk', Bald: 'bald' },
   build: { Slim: 0.92, Average: 1, Broad: 1.12 },
@@ -123,7 +123,7 @@ export function beatsFor(ev, meId, { phase = 'verdict', item = null } = {}) {
 // ------------------------------------------------------------------ the scene
 const THEMES = [
   ['kitchen', /\b(food|kitchen|stall|cafe|diner|restaurant|bakery|bar|tavern)\b/i], ['books', /\b(book\w*|library|archive|office|school|study)\b/i],
-  ['pipes', /\b(maintenance|pipes?|boiler|sewer|shaft|engine|factory|workshop|plant)\b/i], ['den', /\b(den|lair|nest|cave|cavern|burrow|warren|pit)\b/i],
+  ['pipes', /\b(maintenance|pipes?|boiler|sewer|shaft|engine|factory|workshop|plant)\b/i], ['den', /\b(den|lair|nest|cave|cavern|burrow|warren|pit|baboons?)\b/i],
   ['grand', /\b(boss|arena|throne|temple|court|ballroom|theat\w+|casino|guild|saferoom|safe room|lounge)\b/i],
 ];
 export const themeOf = (room) => THEMES.find(([, re]) => re.test(`${room?.title || ''} ${room?.kind || ''}`))?.[0] || THEMES.find(([, re]) => re.test(room?.subtitle || ''))?.[0] || 'hall';

@@ -1021,7 +1021,7 @@ function describeItem(id) {
   return { item, use, own: mine ? (mine.equipped ? '✓ You have this equipped' : `🎒 In your bag${mine.qty > 1 ? ` (×${mine.qty})` : ''}`) : 'You don’t have this' };
 }
 
-const CHIP_ICON = { item: '🎒', loot: '🎁', gold: '💰', xp: '✨', favor: '⭐', hp: '❤️', mana: '🔷', edge: '⚡', blocked: '🚫' };
+const CHIP_ICON = { item: '🎒', loot: '🎁', gold: '💰', xp: '✨', favor: '⭐', hp: '❤️', mana: '🔷', edge: '⚡', skill: '📈', blocked: '🚫' };
 
 /** Which way to walk for a hint: straight there, or the next room on the way. */
 function hintRoute(roomId) {

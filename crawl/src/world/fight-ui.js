@@ -76,7 +76,7 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
   }
 
   function hideOverlay() {
-    overlayEl.classList.remove('active', 'landed');
+    overlayEl.classList.remove('active'); // `landed` stays until the next roll, or the dice flash back up as this fades
     tray?.clear?.();
     updateOverlayToast();
   }
@@ -328,6 +328,8 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
     onSpendFavor,
     onFlee,
   }) {
+    // A foe's health drops when the blow lands, not while the dice that decide it are still rolling.
+    const shownHp = (mob) => ((phase === 'rolling' || reading) && activeEvent?.mobId === mob.id && activeEvent.dealt > 0 ? Math.min(mob.maxHp, activeEvent.mobHpAfter + activeEvent.dealt) : mob.hp);
     // The room is only cleared once the dice that cleared it have landed.
     const finishing = !rtMobs.length && !!activeEvent && Date.now() < lingerUntil && (activeEvent.killed || activeEvent.retaliation?.some((r) => r.felled));
     if (!rtMobs.length && !finishing) return null;
@@ -434,9 +436,9 @@ export function createWorldFightStage({ onRerender, sfxEnabled = () => true }) {
               h('div', { style: { flex: '1 1 160px', minWidth: 0 } },
                 h('div', { class: 'row wrap', style: { gap: '6px', alignItems: 'baseline' } },
                   h('b', null, mob.name),
-                  h('span', { class: 'muted small' }, `Evade ${foeEvade(mob)}${mob.dr ? ` · DR ${mob.dr}` : ''} · ${mob.hp}/${mob.maxHp} HP`),
+                  h('span', { class: 'muted small' }, `Evade ${foeEvade(mob)}${mob.dr ? ` · DR ${mob.dr}` : ''} · ${shownHp(mob)}/${mob.maxHp} HP`),
                   ...statusTags(mob).map((t) => h('span', { class: 'pill small wfight-status' }, t))),
-                h('div', { style: { marginTop: '5px' } }, healthBar({ hp: mob.hp, max: mob.maxHp, label: `${mob.name} health` }))),
+                h('div', { style: { marginTop: '5px' } }, healthBar({ hp: shownHp(mob), max: mob.maxHp, label: `${mob.name} health` }))),
               btn(
                 attackingThis ? `⚔️ Swinging…` : `⚔️ Attack (${activeAtk.name})`,
                 () => {

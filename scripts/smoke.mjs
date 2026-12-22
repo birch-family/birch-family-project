@@ -64,6 +64,13 @@ async function crawlWorldStillAlive(p, vp) {
     const wide = await p.evaluate(() => document.documentElement.scrollWidth);
     if (wide > vp.width) errs.push(`the ${tab} page is ${wide}px wide on a ${vp.width}px screen`);
   }
+  // The fight is acted out in 3D, health only drops when the blow lands, and the skill used shows its progress.
+  await p.locator('.sheet-tab', { hasText: 'Skills' }).click({ timeout: 15000 });
+  if (!await p.locator('.sk-prog-track').count()) errs.push('the Skills page has no progress bars');
+  await p.getByRole('button', { name: /Dungeon & Map/ }).click({ timeout: 15000 });
+  await p.waitForFunction(() => document.querySelector('.warena-tag.foe') || !document.querySelector('.warena'), null, { timeout: 30000 })
+    .catch(() => errs.push('the 3D fight never appeared'));
+  if (!await p.locator('.warena-tag.me').count()) errs.push('your own crawler is not in the 3D fight');
   // Walk somewhere by pressing its room for as long as a hand does. An instant click hides the bug where
   // the room jumps out from under the pointer.
   await p.getByRole('button', { name: /Dungeon & Map/ }).click({ timeout: 15000 });
