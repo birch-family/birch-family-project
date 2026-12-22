@@ -84,6 +84,8 @@ const BEASTS = {
   rat: { fur: '#6d5a63', light: '#a08c90', dark: '#3b2f3a', eye: '#ff2f2f', ear: 'round', snout: 0.13, fluff: 0.45, tail: 'whip', k: 1.05, teeth: true },
   bear: { fur: '#6b4326', light: '#b78a58', dark: '#3a2214', eye: '#2a1a12', ear: 'round', snout: 0.1, fluff: 0.8, tail: 'stub', k: 1.7 },
   bird: { fur: '#5f7fae', light: '#e6e0cf', dark: '#33466a', eye: '#ffcf2e', ear: 'none', snout: 0.02, beak: true, fluff: 0.5, tail: 'fan', k: 0.75 },
+  horse: { fur: '#8a5a30', light: '#f1ead9', dark: '#3a2214', eye: '#2a1a12', ear: 'point', snout: 0.19, fluff: 0, tail: 'plume', mane: true, k: 1.5 },
+  turtle: { fur: '#5b8f4a', light: '#cbd98a', dark: '#4a3a22', eye: '#ffcf2e', ear: 'none', snout: 0.07, fluff: 0, tail: 'stub', shell: true, k: 1.15 },
   lizard: { fur: '#5b8f4a', light: '#cbd98a', dark: '#2f5a30', eye: '#ffcf2e', ear: 'none', snout: 0.13, fluff: 0, tail: 'whip', k: 1.05, scales: true },
 };
 function beastHead(s, B) {
@@ -100,6 +102,7 @@ function beastHead(s, B) {
   if (B.ear === 'round') s.pair(ball(1, 14), fur, FUR, [0.105, 0.22, -0.02], [0, 0, 0], [0.055, 0.058, 0.02]).pair(ball(1, 12), '#d18f8f', SKIN, [0.105, 0.22, -0.004], [0, 0, 0], [0.038, 0.04, 0.012]);
   if (B.ear === 'flop' || B.ear === 'droop') s.pair(ball(1, 12), dark, FUR, [0.142, B.ear === 'flop' ? 0.11 : 0.13, 0], [0, 0, B.ear === 'flop' ? 0.15 : 0.75], [0.026, 0.095, 0.05]);
   if (B.horns) for (let i = 0; i < 8; i += 1) s.pair(ball(1, 12), i % 2 ? '#d99a3a' : '#b0721f', HORN, [0.05 + i * 0.013, 0.235 + Math.sin(i * 0.42) * 0.1, -0.01 - i * 0.033], [0, 0, 0], [0.034 - i * 0.003, 0.034 - i * 0.003, 0.034 - i * 0.003]);
+  if (B.mane) for (let i = 0; i < 9; i += 1) s.add(ball(1, 10), i % 2 ? light : dark, FUR, [0, 0.25 - i * 0.035, -0.03 - i * 0.022], [0.4, 0, 0], [0.035, 0.05, 0.05]);
   if (B.beard) s.add(cone(0.04, 0.17, 8), light, FUR, [0, -0.045, 0.13], [Math.PI - 0.15, 0, 0]);
 }
 /** Four legs. Things in the "hand" are held in the mouth, a shield is strapped to a foreleg. */
@@ -110,10 +113,13 @@ function quadruped(sort, gear, { rim = 0xff9a5c, look = {} } = {}) {
     b.add(pill(0.142, 0.27, 18), fur, FUR, [0, 0.02, 0], [Q, 0, 0]).add(ball(1, 18), fur, FUR, [0, 0.02, -0.16], [0, 0, 0], [0.152, 0.16, 0.155]).add(ball(1, 18), light, FUR, [0, 0.02, 0.19], [0, 0, 0], [0.135, 0.15, 0.12]);
     if (B.fluff) for (let i = 0; i < 20; i += 1) { const a = i * 2.4; b.add(cone(0.055, 0.07 + 0.06 * B.fluff, 7), i % 3 ? light : fur, FUR, [Math.cos(a) * 0.085, 0.02 + Math.sin(a) * 0.1, 0.24 + (i % 4) * 0.015], [Q + 0.9 + Math.sin(a) * -0.35, 0, -Math.cos(a) * 0.5]); }
     if (B.scales) for (let i = 0; i < 8; i += 1) b.add(cone(0.026, 0.07, 5), dark, HORN, [0, 0.17, 0.2 - i * 0.06]);
-    beastHead(joint('head', [0, 0.12, 0.27], 'body'), B);
+    if (B.shell) { b.add(ball(1, 22), dark, HORN, [0, 0.08, -0.02], [0, 0, 0], [0.25, 0.2, 0.31]).add(ringG(0.25, 0.03, Math.PI * 2, 26), light, HORN, [0, 0.05, -0.02], [Q, 0, 0], [1, 1.24, 1]); for (let i = 0; i < 9; i += 1) { const a = i * 0.785; const r = i ? 0.15 : 0; b.add(ball(1, 7), light, HORN, [Math.cos(a) * r, i ? 0.215 : 0.265, -0.02 + Math.sin(a) * r * 1.2], [Math.sin(a) * 0.6, 0, -Math.cos(a) * 0.6], [0.06, 0.022, 0.07]); } }
+    if (B.mane) { b.add(pill(0.085, 0.2, 14), fur, FUR, [0, 0.17, 0.25], [0.45, 0, 0]); for (let i = 0; i < 7; i += 1) b.add(ball(1, 10), i % 2 ? light : dark, FUR, [0, 0.36 - i * 0.045, 0.23 - i * 0.03], [0.5, 0, 0], [0.032, 0.05, 0.05]); }
+    beastHead(joint('head', B.mane ? [0, 0.27, 0.33] : [0, 0.12, 0.27], 'body'), B);
     joint('hold', [0.02, 0.05, 0.13 + B.snout], 'head'); // in the mouth, sticking out to one side
     const t = joint('tail', [0, 0.1, -0.29], 'body');
-    if (B.tail === 'plume') for (let i = 0; i < 8; i += 1) t.add(ball(1, 12), i % 2 ? fur : light, FUR, [0, i * 0.05, -0.03 - Math.sin(i * 0.4) * 0.09], [0.4, 0, 0], [0.045 + Math.sin(i * 0.42) * 0.045, 0.055, 0.05 + Math.sin(i * 0.42) * 0.045]);
+    if (B.mane) for (let i = 0; i < 8; i += 1) t.add(ball(1, 10), i % 2 ? light : dark, FUR, [0, 0.02 - i * 0.045, -0.03 - Math.sin(i * 0.45) * 0.06], [0.2, 0, 0], [0.034, 0.05, 0.036]);
+    else if (B.tail === 'plume') for (let i = 0; i < 8; i += 1) t.add(ball(1, 12), i % 2 ? fur : light, FUR, [0, i * 0.05, -0.03 - Math.sin(i * 0.4) * 0.09], [0.4, 0, 0], [0.045 + Math.sin(i * 0.42) * 0.045, 0.055, 0.05 + Math.sin(i * 0.42) * 0.045]);
     else if (B.tail === 'whip') for (let i = 0; i < 9; i += 1) t.add(ball(1, 10), '#d18f8f', SKIN, [Math.sin(i * 0.6) * 0.03, -0.06 + Math.sin(i * 0.5) * 0.03, -i * 0.05], [0, 0, 0], [0.027 - i * 0.0023, 0.027 - i * 0.0023, 0.04]);
     else if (B.tail === 'curl') t.add(ringG(0.07, 0.028, 4.2, 18), fur, FUR, [0, 0.07, 0], [0, Q, 0]);
     else t.add(ball(1, 10), fur, FUR, [0, 0.02, -0.02], [0.5, 0, 0], [0.035, 0.03, 0.065]);
@@ -188,6 +194,23 @@ function flyer(look, gear) {
   });
 }
 
+/** Two feet, one long neck, no fear. */
+function goose(look, gear) {
+  const F = look.dyed || !look.foe ? look.fur || '#f1ede2' : '#f1ede2'; const F2 = '#c9c2b4'; const O = '#f08a24';
+  const fig = figure({ rim: 0xff9a5c, height: 1.18, kind: 'goose', gear, animal: true, headFit: { p: [0, 0.4, 0.06], k: 0.66 } }, (joint) => {
+    joint('body', [0, 0.48, 0]).add(ball(1, 24), F, FUR, [0, 0, -0.03], [-0.12, 0, 0], [0.2, 0.19, 0.29]).add(ball(1, 20), F, FUR, [0, 0.03, 0.15], [0, 0, 0], [0.155, 0.17, 0.15]);
+    const hd = joint('head', [0, 0.1, 0.2], 'body');
+    for (let i = 0; i < 9; i += 1) hd.add(ball(1, 14), F, FUR, [0, i * 0.052, Math.sin(i * 0.5) * 0.045], [0, 0, 0], [0.075 - i * 0.0025, 0.055, 0.075 - i * 0.0025]);
+    hd.add(ball(1, 18), F, FUR, [0, 0.49, 0.03], [0, 0, 0], [0.085, 0.08, 0.1]).add(cone(0.05, 0.16, 10), O, HORN, [0, 0.475, 0.18], [Q + 0.12, 0, 0], [1, 1, 0.62]).add(block(0.05, 0.008, 0.11, 0.003), '#5a1f1f', SKIN, [0, 0.462, 0.16], [0.12, 0, 0]).add(ball(1, 10), O, HORN, [0, 0.525, 0.11], [0, 0, 0], [0.03, 0.03, 0.03])
+      .pair(ball(1, 12), look.foe ? '#ff3b2f' : '#ffcf2e', GLOW(look.foe ? 1.8 : 0.5), [0.062, 0.51, 0.075], [0, 0.4, 0], [0.018, 0.02, 0.014]).pair(block(0.05, 0.013, 0.02, 0.005), '#4a3a34', FUR, [0.052, 0.537, 0.085], [0, 0, 0.42]);
+    joint('hold', [0.02, 0.465, 0.24], 'head');
+    const t = joint('tail', [0, 0.05, -0.28], 'body'); for (let i = -2; i <= 2; i += 1) t.add(cone(0.05, 0.17, 6), i % 2 ? F2 : F, FUR, [i * 0.035, 0.04, -0.03], [-1.0, 0, i * 0.22], [1, 1, 0.5]);
+    for (const [a, d, h2] of [['armR', -1, null], ['armL', 1, 'hold2']]) { const s = joint(a, [d * 0.17, 0.08, 0.06], 'body').add(ball(1, 16), F, FUR, [d * 0.03, -0.03, -0.08], [0.25, 0, d * 0.12], [0.05, 0.13, 0.2]); for (let i = 0; i < 4; i += 1) s.add(ball(1, 10), i % 2 ? F2 : F, FUR, [d * 0.045, -0.06 - i * 0.022, -0.2 - i * 0.025], [0.3, 0, 0], [0.02, 0.035, 0.09]); if (h2) joint(h2, [d * 0.06, -0.05, 0.1], a); }
+    for (const [n, x] of [['legR', -0.085], ['legL', 0.085]]) joint(n, [x, 0.33, 0]).add(pill(0.05, 0.06, 12), F, FUR, [0, -0.03, 0]).add(tube(0.02, 0.018, 0.22, 10), O, SKIN, [0, -0.18, 0]).add(cone(0.09, 0.17, 3), O, SKIN, [0, -0.305, 0.05], [-Q, 0, 0], [1, 1, 0.22]);
+  });
+  return fig;
+}
+
 /** Six legs and too many eyes. */
 function bug(look, gear) {
   const F = look.fur && look.fur !== '#6e5238' ? look.fur : '#5a3340'; const F2 = '#a2503c';
@@ -207,9 +230,10 @@ export function makeFigure({ body, look = {}, gear = [], seed = 0 }) {
   if (body === 'blob') return blob(look, gear);
   if (body === 'flyer') return flyer(look, gear);
   if (body === 'bug') return bug(look, gear);
+  if (body.startsWith('goose')) return goose(look, gear);
   const [sort, stance] = body.split('-');
   if (stance === 'folk') return upright(BEASTS[sort] ? sort : 'dog', gear, { ...(look.fur && !look.foe ? { fur: look.fur } : {}), ...(look.light ? { light: look.light } : {}), shirt: look.shirt });
-  return quadruped(BEASTS[sort] ? sort : 'rat', gear, { rim: look.foe ? 0xff5a4a : 0xff9a5c, look: { ...(look.fur && !look.foe ? { fur: look.fur } : {}), ...(look.light ? { light: look.light } : {}), ...(look.foe ? { eye: '#ff3b2f' } : {}) } });
+  return quadruped(BEASTS[sort] ? sort : 'rat', gear, { rim: look.foe ? 0xff5a4a : 0xff9a5c, look: { ...(look.fur && (!look.foe || look.dyed) ? { fur: look.fur } : {}), ...(look.light ? { light: look.light } : {}), ...(look.foe ? { eye: '#ff3b2f' } : {}) } });
 }
 
 // ------------------------------------------------------------------ posing

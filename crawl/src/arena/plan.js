@@ -10,13 +10,16 @@ export const hash = (s) => { let n = 2166136261; for (const c of String(s)) n = 
 
 // ------------------------------------------------------------------ bodies
 const ANIMALS = [
-  ['goat', /\b(goat|caprid|sheep|ram|llama|alpaca|deer|elk|donkey|horse|pony|cow|bull)\b/i],
+  ['goose', /\b(goose|geese|duck|swan|gull|pelican)\b/i],
+  ['horse', /\b(horse|pony|donkey|mule|zebra)\b/i],
+  ['turtle', /\b(turtle|tortoise|terrapin)\b/i],
+  ['goat', /\b(goat|caprid|sheep|ram|llama|alpaca|deer|elk|cow|bull)\b/i],
   ['cat', /\b(cat|feline|kitten|tiger|lion|panther|lynx|tortoiseshell|persian)\b/i],
   ['dog', /\b(dog|canine|puppy|hound|wolf|wolves|fox|terrier|retriever|corgi|poodle|chihuahua)\b/i],
   ['bear', /\b(bear|panda|badger|boar|pig|hog)\b/i],
   ['rat', /\b(rat|mouse|mice|rodent|squirrel|ferret|weasel|hamster|rabbit|raccoon|possum|opossum)\b/i],
-  ['bird', /\b(bird|parrot|chicken|rooster|goose|duck|crow|raven|owl|cockatiel|cockatoo|avian)\b/i],
-  ['lizard', /\b(lizard|gecko|iguana|reptil\w*|snake|kobold|dragon|croc\w*|alligator|turtle|tortoise)\b/i],
+  ['bird', /\b(bird|parrot|chicken|rooster|crow|raven|owl|cockatiel|cockatoo|avian)\b/i],
+  ['lizard', /\b(lizard|gecko|iguana|reptil\w*|snake|kobold|dragon|croc\w*|alligator)\b/i],
   ['bug', /\b(spiders?|bugs?|roach(es)?|cockroach(es)?|ants?|beetles?|crabs?|scorpions?|mantis|grubs?|insects?|centipedes?|scatterers?)\b/i],
 ];
 const plural = (re) => new RegExp(re.source.replace(/\)\\b$/, ')(?:e?s)?\\b'), 'i');
@@ -36,7 +39,7 @@ export function foeBody(mob) {
   const look = monsterLook(mob); const text = `${mob.name || ''}. ${mob.description || ''}`;
   if (look.body === 'goblin' || look.body === 'ape' || look.body === 'blob') return look.body;
   const a = animalIn(text);
-  if (look.body === 'flyer') return a === 'bird' ? 'bird' : 'flyer';
+  if (look.body === 'flyer') return a === 'bird' || a === 'goose' ? a : 'flyer';
   if (a) return UPRIGHT.test(text) && a !== 'bug' ? `${a}-folk` : a;
   return look.body === 'beast' ? 'rat' : 'human';
 }
@@ -82,6 +85,15 @@ export function gearOf(items) {
   for (const it of items) if (it && canEquip(it)) { const slot = slotFor(it); if (slot && slot !== 'hands') out.push({ joint: 'worn', slot, build: buildOf(it) }); }
   return out;
 }
+const shade = (hex) => `#${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.5).toString(16).padStart(2, '0')).join('')}`;
+const EXTRA_WEAR = { hat: 'Hat', crown: 'Crown', visor: 'Goggles', medals: 'Badge' };
+/** What a monster wears: what its `look.wears` lists as [name, colour], or clothes in its own colour, plus its hat or crown. */
+export function foeOutfit(mob, look, body) {
+  const people = body === 'human' && !/\b(skeletons?|bones?)\b/i.test(mob.name || '');
+  const given = Array.isArray(mob.look?.wears) ? mob.look.wears : people ? [['Shirt', look.cloth], ['Pants', shade(look.cloth)], ['Boots', '#3a2a22']] : [];
+  const extras = body === 'human' || Array.isArray(mob.look?.extras) ? look.extras.filter((x) => EXTRA_WEAR[x]).map((x) => [EXTRA_WEAR[x], x === 'hat' ? shade(look.cloth) : null]) : [];
+  return [...given, ...extras].map(([name, color]) => ({ name, kind: 'armor', equippable: true, ...(color ? { color } : {}) }));
+}
 /** The weapon a monster's attack is made with, if its name says one: "Rusty Shiv" is a knife, "Gnawing Bite" is teeth. */
 export function foeWeapon(attackName) {
   const name = String(attackName || '');
@@ -126,7 +138,7 @@ const THEMES = [
   ['pipes', /\b(maintenance|pipes?|boiler|sewer|shaft|engine|factory|workshop|plant)\b/i], ['den', /\b(den|lair|nest|cave|cavern|burrow|warren|pit|baboons?)\b/i],
   ['grand', /\b(boss|arena|throne|temple|court|ballroom|theat\w+|casino|guild|saferoom|safe room|lounge)\b/i],
 ];
-export const themeOf = (room) => THEMES.find(([, re]) => re.test(`${room?.title || ''} ${room?.kind || ''}`))?.[0] || THEMES.find(([, re]) => re.test(room?.subtitle || ''))?.[0] || 'hall';
+export const themeOf = (room) => room?.theme || THEMES.find(([, re]) => re.test(`${room?.title || ''} ${room?.kind || ''}`))?.[0] || THEMES.find(([, re]) => re.test(room?.subtitle || ''))?.[0] || 'hall';
 const HERO_SPOTS = [[-0.95, 0.3], [-1.7, -0.6], [-1.85, 0.95], [-2.5, 0.0]];
 const FOE_SPOTS = [[1.0, 0.2], [1.75, -0.65], [1.95, 0.9], [2.65, 0]];
 
@@ -138,10 +150,10 @@ export function planFight({ me, crawlers = [], mobs = [], room = null, props = [
     hp: c.hp, maxHp: c.maxHp, status: [], scale: 1, spot: HERO_SPOTS[i], guard: !!c.combatGuard,
   }));
   const foes = mobs.filter((m) => !m.down && m.hp > 0).slice(0, FOE_SPOTS.length).map((m, i) => {
-    const look = monsterLook(m); const w = foeWeapon(m.attackName);
-    return { id: m.id, side: 'foe', name: m.name, body: foeBody(m), seed: hash(m.id || m.name),
-      look: { ...look, foe: true, big: /\b(chopper|brute|boss|chief|captain|hulking|elite|giant|big)\b/i.test(m.name || ''), hair: '#2a1a14', style: 'short', bones: /\b(skeletons?|bones?|undead|zombies?|ghouls?)\b/i.test(m.name || '') },
-      gear: w ? gearOf([w]) : [], hp: m.hp, maxHp: m.maxHp, status: statusesOf(m), scale: Math.max(0.8, Math.min(1.7, look.height / 1.5)), spot: FOE_SPOTS[i], guard: false };
+    const look = monsterLook(m); const w = foeWeapon(m.attackName); const body = foeBody(m);
+    return { id: m.id, side: 'foe', name: m.name, body, seed: hash(m.id || m.name),
+      look: { ...look, foe: true, dyed: !!m.look?.fur, big: /\b(chopper|brute|boss|chief|captain|hulking|elite|giant|big)\b/i.test(m.name || ''), hair: '#2a1a14', style: 'short', bones: /\b(skeletons?|bones?|undead|zombies?|ghouls?)\b/i.test(m.name || '') },
+      gear: gearOf([...(w ? [w] : []), ...foeOutfit(m, look, body)]), hp: m.hp, maxHp: m.maxHp, status: statusesOf(m), scale: Math.max(0.8, Math.min(body === 'human' ? 1.5 : 1.7, look.height / 1.5)), spot: FOE_SPOTS[i], guard: false };
   });
   return { theme: themeOf(room), title: room?.title || '', props: props.map((p) => p.prop), fighters: [...heroes, ...foes] };
 }

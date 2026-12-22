@@ -37,7 +37,7 @@ const PAGES = [
   { name: 'crawl-play', path: '/crawl/play.html' },
   { name: 'crawl-tv', path: '/crawl/tv.html' },
   { name: 'crawl-world', path: '/crawl/world.html' },
-  { name: 'crawl-world-playing', path: '/crawl/world.html', storage: crawlWorldMidGame, done: crawlWorldStillAlive },
+  { name: 'crawl-world-playing', path: '/crawl/world.html', heavy: true, storage: crawlWorldMidGame, done: crawlWorldStillAlive },
   { name: 'crawl-world-host', path: '/crawl/world-host.html' },
   { name: 'crawl-lab', path: '/crawl/lab/', heavy: true, done: labPlaysATurn },
   { name: 'game-checks', path: '/game-checks/' },
@@ -74,10 +74,11 @@ async function crawlWorldStillAlive(p, vp) {
   // Walk somewhere by pressing its room for as long as a hand does. An instant click hides the bug where
   // the room jumps out from under the pointer.
   await p.getByRole('button', { name: /Dungeon & Map/ }).click({ timeout: 15000 });
-  const here = () => p.locator('.wmap-node.is-here .wmap-title').textContent();
+  const here = () => p.locator('.wmap-room.is-here').getAttribute('data-room');
   const from = await here();
-  await p.locator('.wmap-node.can-move').first().scrollIntoViewIfNeeded();
-  const box = await p.locator('.wmap-node.can-move').first().boundingBox();
+  const next = p.locator('.wmap-room.is-known:not(.is-here) .box').first();
+  await p.locator('.wmap-view').scrollIntoViewIfNeeded();
+  const box = await next.boundingBox();
   await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await p.mouse.down();
   await p.waitForTimeout(250);

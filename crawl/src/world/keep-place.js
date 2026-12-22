@@ -1,7 +1,7 @@
 // This page redraws itself when the world changes. That used to throw away the box you were typing in
 // (and the phone keyboard with it) and scroll the feed back to the top.
 
-const SCROLLERS = '.wmap-scroll, .world-feed, .world-chat-log, .world-ticker-log';
+const SCROLLERS = '.wmap-places, .world-feed, .world-chat-log, .world-ticker-log';
 const nameOf = (el) => `${el.tagName}|${el.id || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.textContent.trim().slice(0, 60)}`;
 
 /** Run `redraw`, then put focus, the cursor, half-typed text and scrolling back where they were. */

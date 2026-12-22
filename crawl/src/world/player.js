@@ -18,6 +18,8 @@ import {
   adjacentRooms,
   directionLabel,
   shortestNextStep,
+  planRoute,
+  hoodOf,
   effectiveFog,
   formatCollapseCountdown,
   isCrawlerOnline,
@@ -40,6 +42,9 @@ import {
   fallbackOutcomeRuling,
   sceneryIn,
   isEngaged,
+  lockedInBy,
+  mustSettle,
+  fillRooms,
   PROMPT_WITHDRAW_MS,
 } from './state.js';
 import { getItemDef } from '../gear.js';
@@ -54,7 +59,7 @@ import {
   connectWorldPlayer,
   forgetWorldSecret,
 } from './net.js';
-import { renderWorldMap } from './map-ui.js';
+import { createWorldMap } from './map-view.js';
 import { createWorldBuilder } from './builder-ui.js';
 import { createOptimisticTracker, PENDING_TIMEOUT_MS } from './optimistic.js';
 import { createWorldFightStage } from './fight-ui.js';
@@ -301,6 +306,7 @@ let client = null;
 let localSandboxMode = false;
 let connState = 'connecting';
 let remoteVersion = REPO_VERSION;
+let hostVersion = '';
 let activeTab = 'dungeon'; // 'dungeon' | 'sheet' | 'party'
 let sheetPage = 'combat';
 let selectedAttackIdx = 0;
@@ -592,6 +598,9 @@ function computeRenderSignature(w) {
     physicalTargetMobId || '',
     me.roomId,
     (me.discovered || []).length,
+    (me.charted || []).length,
+    me.trip?.id || '',
+    hostVersion,
     me.hp,
     me.maxHp,
     me.mana,
@@ -627,8 +636,9 @@ function computeRenderSignature(w) {
   ].join('|');
 }
 
-function applySnapshot(snap) {
-  if (!snap?.world) return;
+function applySnapshot(raw) {
+  if (!raw?.world) return;
+  const snap = { ...raw, world: fillRooms(raw.world) }; // the host leaves out rooms nothing has happened in
   localSandboxMode = false;
   const incomingId = String(snap.world.id || '');
   const incomingSeq = Number(snap.world.seq) || 0;
@@ -642,6 +652,7 @@ function applySnapshot(snap) {
   if (snap.sceneImages && typeof snap.sceneImages === 'object') sceneImages = snap.sceneImages;
   const newest = snap.latestVersion || snap.hostVersion || '';
   if (newest && newest !== REPO_VERSION) remoteVersion = newest;
+  hostVersion = snap.hostVersion || '';
   if (Array.isArray(snap.pregens) && snap.pregens.length) {
     catalog = buildWorldCatalog({
       title: snap.packTitle || catalog.packTitle,
@@ -677,6 +688,7 @@ function applySnapshot(snap) {
     render();
   } else {
     updateClockOnly();
+    syncMap();
   }
 }
 
@@ -693,8 +705,9 @@ const ROOM_ART_FALLBACK = {
   'floor1-stairs': ['staircase', 'announcement', 'cover'],
 };
 
+/** The picture for a place, if it has one of its own. The rest are drawn from their neighborhood's colour. */
 function roomHeroImage(roomId) {
-  const keys = ROOM_ART_FALLBACK[roomId] || [roomId, 'cover'];
+  const keys = ROOM_ART_FALLBACK[roomId] || [roomId];
   for (const k of keys) {
     const path = sceneImages[k];
     if (path) {
@@ -705,7 +718,14 @@ function roomHeroImage(roomId) {
   return '';
 }
 
+/** True when version a (v1.2.3) came out before version b. */
+const olderThan = (a, b) => { const n = (v) => (String(v).match(/\d+/g) || []).map(Number); const [x, y] = [n(a), n(b)]; for (let i = 0; i < 3; i += 1) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return false; };
+
 function renderUpdateBanner() {
+  // This page is newer than the host's, which is the one that applies the rules.
+  if (hostVersion && olderThan(hostVersion, REPO_VERSION)) {
+    return h('div', { class: 'world-update-banner', role: 'status' }, h('span', null, h('b', null, `The GM’s host page is still on ${hostVersion}.`), ` Reload it to get ${REPO_VERSION}: until then the new parts of the map won’t open.`));
+  }
   if (!remoteVersion || remoteVersion === REPO_VERSION) return null;
   return h('div', { class: 'world-update-banner', role: 'status' },
     h('span', null,
@@ -1021,15 +1041,35 @@ function describeItem(id) {
   return { item, use, own: mine ? (mine.equipped ? '✓ You have this equipped' : `🎒 In your bag${mine.qty > 1 ? ` (×${mine.qty})` : ''}`) : 'You don’t have this' };
 }
 
-const CHIP_ICON = { item: '🎒', loot: '🎁', gold: '💰', xp: '✨', favor: '⭐', hp: '❤️', mana: '🔷', edge: '⚡', skill: '📈', blocked: '🚫' };
+const CHIP_ICON = { map: '🗺️', item: '🎒', loot: '🎁', gold: '💰', xp: '✨', favor: '⭐', hp: '❤️', mana: '🔷', edge: '⚡', skill: '📈', blocked: '🚫' };
 
-/** Which way to walk for a hint: straight there, or the next room on the way. */
+/** Which way to walk for a hint: all the way there if they know how, or else to the first door they haven't opened on the way. */
 function hintRoute(roomId) {
   const from = getRoom(world.crawlers[playerId].roomId);
   const dest = getRoom(roomId);
   if (!from || !dest || from.id === dest.id) return null;
-  const next = (from.exits || []).includes(dest.id) ? dest : shortestNextStep(from.id, dest.id);
-  return next ? { next, dir: directionLabel(from, next), direct: next.id === dest.id } : null;
+  if (planRoute(world, playerId, dest.id)) return { next: dest, dir: directionLabel(from, dest), direct: true };
+  const fog = effectiveFog(world, playerId);
+  let next = from;
+  do { next = shortestNextStep(next.id, dest.id); } while (next && fog.discovered.has(next.id));
+  return next && planRoute(world, playerId, next.id) ? { next, dir: directionLabel(from, next), direct: false } : null;
+}
+
+let worldMap = null;
+/** Tell the map what's going on now. It's made once and kept: see map-view.js. */
+function syncMap() {
+  const me = world?.crawlers?.[playerId];
+  if (!me) return;
+  const owed = mustSettle(me);
+  worldMap ??= createWorldMap({ onGo: walkTo, onLook: () => document.querySelector('.world-room-hero')?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) });
+  worldMap.update({
+    world,
+    viewerId: playerId,
+    now: worldNow(),
+    pending: optimistic.isPending('world/move'),
+    engaged: isEngaged(world, me) && !me.combatGuard,
+    blocked: lockedInBy(world, me) || (owed ? `🎲 Settle your roll first: ${owed.label}.` : ''),
+  });
 }
 
 function walkTo(roomId) {
@@ -1053,7 +1093,7 @@ function renderFeedEntry(f, { fresh = false } = {}) {
     ? h('div', { class: 'wf-hint' },
         h('span', null,
           h('b', null, `🧭 ${route.direct ? 'This points' : 'Head'} ${route.dir.toUpperCase() || 'ONWARD'}`),
-          me.discovered?.includes(route.next.id) ? `, ${route.direct ? 'to' : 'through'} ${route.next.title}` : ', into the unexplored',
+          route.direct || me.discovered?.includes(route.next.id) ? `, to ${route.next.title}` : ', into the unexplored',
           f.hint.text ? `. ${f.hint.text}` : ''),
         btn(`Go ${route.dir || 'there'}`, () => walkTo(route.next.id), { class: 'primary small' }))
     : null;
@@ -1141,28 +1181,13 @@ function renderDungeonTab(me, sheet) {
       btn('Accept & Sync Maps', () => send({ type: 'world/party-accept', partyId: inv.partyId }), { class: 'primary small' }),
       btn('Decline', () => send({ type: 'world/party-decline', partyId: inv.partyId }), { class: 'ghost small' }))));
 
+  syncMap();
   const mapCard = h('section', { class: 'card' },
     h('h2', { class: 'world-section-title' },
-      `🗺️ Floor One Map (${fog.discovered.size}/10 Mapped)`,
-      party ? h('span', { class: 'pill ok small' }, `🤝 ${party.name} Synced`) : h('span', { class: 'muted small' }, 'Tap gold rooms to walk')),
-    renderWorldMap({
-      world,
-      viewerId: playerId,
-      now,
-      goingTo: optimistic.list().find((p) => p.type === 'world/move')?.key || null,
-      onRoomClick: (rid, info) => {
-        if (info.canMove) {
-          if (!optimistic.isPending('world/move', rid)) walkTo(rid);
-        } else if (info.isHere) {
-          flashToast(`You are already in ${room?.title || 'this room'}.`);
-        } else {
-          const hop = shortestNextStep(me.roomId, rid);
-          flashToast(hop
-            ? `🧭 You’re in ${room?.title} — walk to ${hop.title} first to head that way!`
-            : 'Tap an adjacent gold-bordered room to walk there.');
-        }
-      },
-    }),
+      '🗺️ Floor One',
+      h('span', { class: 'muted small' }, `${fog.discovered.size} of ${WORLD_ROOMS.length} places found${party ? ' by your party' : ''}`)),
+    worldMap.el,
+    h('p', { class: 'muted small wmap-help' }, 'Tap any place you know and you’ll walk there. Drag to look around.'),
     h('a', { class: 'world-lab-link small', href: 'lab/?from=world' }, h('b', null, '🧪 Goblin Tunnel'), ' Try one room in 3D. Your crawler waits here.'));
 
   selectedAttackIdx = resolvePreferredAttackIndex(sheet.attacks);
@@ -1212,16 +1237,19 @@ function renderDungeonTab(me, sheet) {
       portrait(assetBase, m.portrait, m.name, 'world-hero-pic'))),
   ];
 
+  const hood = hoodOf(room);
   const roomHero = h('div', {
-    class: `world-room-hero kind-${room?.kind || 'corridor'}`,
-    style: heroImg ? { backgroundImage: `linear-gradient(180deg, rgba(10,14,22,0.22) 0%, rgba(10,14,22,0.88) 100%), url("${heroImg}")` } : null,
+    class: `world-room-hero kind-${room?.kind || 'corridor'}${heroImg ? '' : ' plain'}`,
+    'data-icon': room?.boss ? '☠️' : hood?.icon || '🏮',
+    style: !heroImg ? { '--hue': String(hood?.hue ?? 152) } : { backgroundImage: `linear-gradient(180deg, rgba(10,14,22,0.22) 0%, rgba(10,14,22,0.88) 100%), url("${heroImg}")` },
   },
     h('div', { class: 'world-room-hero-top' },
       room?.saferoom
         ? h('span', { class: 'pill ok small' }, '🛡️ Safe Room · Healing')
         : h('span', { class: 'pill small' }, room?.subtitle || 'Floor 1'),
       h('div', { class: 'world-hero-avas' }, heroAvatars)),
-    h('div', { class: 'world-room-hero-title' }, room?.title || me.roomId));
+    h('div', { class: 'world-room-hero-title' }, room?.title || me.roomId,
+      h('small', null, hood ? hood.name : 'Between neighborhoods')));
 
   const safeHeal = safeRoomHealStatus(me, now);
   const canBopca = safeHeal.inSafeRoom && (safeHeal.hpNeed > 0 || safeHeal.manaNeed > 0) && (sheet.gold || 0) >= BOPCA_MEAL_COST;
@@ -1294,11 +1322,13 @@ function renderDungeonTab(me, sheet) {
     : null;
 
   const engagedInCombat = isEngaged(world, me);
+  const shutIn = lockedInBy(world, me);
   const lock = promptLock(me, now);
 
   const stageCard = h('section', { class: 'card' },
     roomHero,
     h('p', { class: 'small', style: { marginTop: '10px' } }, room?.description || ''),
+    room?.npcs?.length ? h('p', { class: 'small world-npcs' }, h('b', null, '💬 Here: '), room.npcs.join(' · ')) : null,
     cooldownStrip,
     safeRoomCard,
     fightStageEl || fightStage.renderOutOfCombatRoll(),
@@ -1315,8 +1345,8 @@ function renderDungeonTab(me, sheet) {
       : null,
 
     h('div', { class: 'row wrap', style: { gap: '6px', marginBottom: '12px' } },
-      exits.map((ex) => {
-        const known = fog.discovered.has(ex.id);
+      shutIn ? h('p', { class: 'small world-shut' }, shutIn) : exits.map((ex) => {
+        const known = fog.discovered.has(ex.id) || fog.charted.has(ex.id);
         const dir = directionLabel(room, ex);
         const hint = me.hints?.[ex.id];
         const targetText = known ? ex.title : `❓ Unexplored${dir ? ` (${dir})` : ''}`;
@@ -1501,7 +1531,7 @@ function renderPartyTab(me) {
         : btn('✨ Form Party', () => send({ type: 'world/party-create' }), { class: 'primary small' })),
     h('p', { class: 'muted small' },
       party
-        ? `Party Map Sync Active: ${fog.discovered.size}/10 rooms mapped (${sharedRooms.length} revealed by teammates). Online teammates appear live on your Dungeon Map.`
+        ? `Party Map Sync Active: ${fog.discovered.size} of ${WORLD_ROOMS.length} places found (${sharedRooms.length} revealed by teammates). Online teammates appear live on your Dungeon Map.`
         : 'Form or join a party to automatically share newly discovered rooms on each other’s World Map, see teammates’ live room pins, and use Party Chat!'),
     party
       ? h('div', { style: { marginTop: '10px' } },
@@ -1548,18 +1578,6 @@ function render() {
 function redraw() {
   keepPlace(appEl, draw);
   itemCard.sync(appEl);
-  centerMap();
-}
-
-let centeredOn = '';
-/** On a phone the map is wider than the screen: bring the room you just walked into to the middle. */
-function centerMap() {
-  const scroller = appEl.querySelector('.wmap-scroll');
-  const room = getRoom(world?.crawlers?.[playerId]?.roomId);
-  if (!scroller) { centeredOn = ''; return; }
-  if (!room || room.id === centeredOn) return;
-  centeredOn = room.id;
-  scroller.scrollLeft = (room.x / 1000) * scroller.scrollWidth - scroller.clientWidth / 2;
 }
 
 function draw() {

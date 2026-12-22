@@ -31,10 +31,14 @@ test('a press that turns into a scroll, or never ends, cannot freeze the page', 
 });
 
 test('a pressed map room stays where it is', () => {
-  // style.css shrinks any pressed button with `transform`, and a map room is held in place by its transform.
+  // A room is drawn at its place on the plan. Nothing about hovering, focusing or pressing it may move it.
   const css = readFileSync(new URL('../world.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.includes('.wmap-node') && sel.includes(':active'));
-  assert.ok(rule, 'map rooms need their own pressed style');
-  assert.match(rule[1], /:not\(:disabled\)/, 'as specific as the one it replaces');
-  assert.match(rule[2], /transform:\s*translate\(-50%, -50%\)/);
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel]) => sel.includes('.wmap-room'));
+  assert.ok(rules.length, 'the map has styles');
+  for (const [, sel, body] of rules) if (/:(active|hover|focus)/.test(sel)) assert.doesNotMatch(body, /transform|translate|scale|\bx:|\by:/, sel.trim());
+  // Taps are worked out from where the finger lifts, so the thing under it never has to be the same element.
+  const view = readFileSync(new URL('../src/world/map-view.js', import.meta.url), 'utf8');
+  assert.match(view, /pointerup/);
+  assert.match(view, /placeAt\(/);
+  assert.doesNotMatch(view, /<button[^>]*data-room/);
 });

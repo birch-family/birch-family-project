@@ -655,7 +655,7 @@ test('Sealed use.healSlots/manaFull/spell-heal Free Quick Action, Opening Shot, 
   // Map direction & shortest-path guidance when clicking non-adjacent rooms
   assert.equal(shortestNextStep('hallway', 'bounty-alcove')?.id, 'tutorial-guild');
   assert.equal(directionLabel(getRoom('hallway'), getRoom('bookstore')), 'East');
-  assert.equal(directionLabel(getRoom('hallway'), getRoom('food-stall')), 'Southeast');
+  assert.equal(directionLabel(getRoom('hallway'), getRoom('food-stall')), 'South');
 
   let world = createWorld({ now: T0 });
   world = reduceWorld(world, { type: 'world/register', playerId: 'p1', pregenId: 'prepotente' }, { catalog, now: T0 }).world;
