@@ -64,6 +64,19 @@ async function crawlWorldStillAlive(p, vp) {
     const wide = await p.evaluate(() => document.documentElement.scrollWidth);
     if (wide > vp.width) errs.push(`the ${tab} page is ${wide}px wide on a ${vp.width}px screen`);
   }
+  // Walk somewhere by pressing its room for as long as a hand does. An instant click hides the bug where
+  // the room jumps out from under the pointer.
+  await p.getByRole('button', { name: /Dungeon & Map/ }).click({ timeout: 15000 });
+  const here = () => p.locator('.wmap-node.is-here .wmap-title').textContent();
+  const from = await here();
+  await p.locator('.wmap-node.can-move').first().scrollIntoViewIfNeeded();
+  const box = await p.locator('.wmap-node.can-move').first().boundingBox();
+  await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await p.mouse.down();
+  await p.waitForTimeout(250);
+  await p.mouse.up();
+  await p.waitForTimeout(400);
+  if (await here() === from) errs.push('pressing a room on the map did not walk there');
   return errs;
 }
 

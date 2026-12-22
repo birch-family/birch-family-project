@@ -543,6 +543,13 @@
   z-index: 8;
 }
 
+/* style.css shrinks any pressed button with `transform`. A map room is held in place by its transform, so
+   without this it jumps out from under the pointer as it is pressed, and the click never lands. */
+.wmap-node:active:not(:disabled) {
+  transform: translate(-50%, -50%) scale(0.98);
+  filter: brightness(1.25);
+}
+
 .wmap-node.is-here {
   border-color: #ef4444;
   box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.35), 0 8px 22px rgba(0, 0, 0, 0.45);
@@ -579,6 +586,16 @@
 
 .wmap-node.kind-stairwell {
   border-color: #c084fc;
+}
+
+/* Gold means you can walk there, whatever kind of room it is. */
+.wmap-node.can-move {
+  border-color: #fbbf24;
+}
+
+.wmap-node.is-going {
+  background: #5a4310;
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.45);
 }
 
 .wmap-node-top {
@@ -827,6 +844,39 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* Over the page, not in it: a message must not push the map away from the finger that caused it. */
+.world-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 60;
+  width: max-content;
+  max-width: min(92vw, 560px);
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: #10202b;
+  border: 1.5px solid #38bdf8;
+  color: #f3f8fb;
+  font-weight: 600;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.world-lab-link {
+  display: block;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.world-lab-link:hover {
+  border-color: #fbbf24;
 }
 
 .world-invite-banner {

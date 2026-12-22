@@ -36,6 +36,7 @@ import {
   fetchLatestRepoVersion,
 } from './net.js';
 import { renderWorldMap } from './map-ui.js';
+import { guardPresses } from './press-guard.js';
 
 window.__crawlWorldBooted = true;
 applyVersionPills();
@@ -55,6 +56,7 @@ const onlinePill = document.getElementById('hostOnlinePill');
 const modePill = document.getElementById('hostModePill');
 const bugBtn = document.getElementById('hostBugBtn');
 
+const drawSoon = guardPresses(() => draw());
 let catalog = buildWorldCatalog();
 let assetBase = 'demo/';
 let world = (() => {
@@ -450,6 +452,10 @@ async function checkForUpdate() {
 }
 
 function render() {
+  drawSoon();
+}
+
+function draw() {
   updateClockOnly();
   const now = Date.now();
   const roster = worldRosterSummary(world, null, now);

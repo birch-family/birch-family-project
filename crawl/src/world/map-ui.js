@@ -29,9 +29,10 @@ const KIND_ICON = {
 /**
  * Render the interactive Floor One World Map.
  * - `viewerId`: playerId for Fog-of-War mode, OR `null` for GM Host full-visibility mode.
+ * - `goingTo`: a room the player asked to walk to, while the host hasn't answered yet.
  * - `onRoomClick(roomId)`: callback when user clicks a room (move if adjacent, or inspect).
  */
-export function renderWorldMap({ world, viewerId = null, selectedRoomId = null, now = Date.now(), onRoomClick = () => {} }) {
+export function renderWorldMap({ world, viewerId = null, selectedRoomId = null, now = Date.now(), goingTo = null, onRoomClick = () => {} }) {
   const godView = !viewerId;
   const me = viewerId ? world?.crawlers?.[viewerId] : null;
   const myRoomId = me?.roomId || null;
@@ -97,6 +98,7 @@ export function renderWorldMap({ world, viewerId = null, selectedRoomId = null, 
       canMove ? 'can-move' : '',
       disc?.shared ? 'is-shared' : '',
       isSelected ? 'is-selected' : '',
+      goingTo === r.id && !isHere ? 'is-going' : '',
     ].filter(Boolean).join(' ');
 
     const labelText = isFog
@@ -107,7 +109,7 @@ export function renderWorldMap({ world, viewerId = null, selectedRoomId = null, 
     if (!isFog && r.saferoom) badgeRow.push(h('span', { class: 'wmap-tag safe' }, 'Safe'));
     if (!isFog && roomMobs.length) badgeRow.push(h('span', { class: 'wmap-tag mob' }, `⚔️ ${roomMobs.length}`));
     if (!isFog && disc?.shared) badgeRow.push(h('span', { class: 'wmap-tag shared', title: `Shared by party teammate ${disc.byName}` }, `🗺️ ${disc.byName}`));
-    if (canMove) badgeRow.push(h('span', { class: 'wmap-tag go' }, 'Walk →'));
+    if (canMove) badgeRow.push(h('span', { class: 'wmap-tag go' }, goingTo === r.id ? 'Walking…' : 'Walk →'));
 
     const pins = people.length
       ? h('div', { class: 'wmap-pins' }, people.map((p) => h('span', {

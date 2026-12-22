@@ -127,6 +127,8 @@ function measure() { const wide = innerWidth > innerHeight && innerWidth > 760; 
 const seen = new ResizeObserver(measure); seen.observe($('panel')); addEventListener('resize', measure);
 $('start').addEventListener('click', () => { sfx.start(); begun = true; $('intro').hidden = true; document.body.classList.remove('sheeted'); busy = false; say('Red tiles get hit next. Move, or move the goblin.'); draw(); });
 stage.sync(s); draw(); measure();
+// Players can't open the Crawl menu on the website, so go back to where they came from.
+if (new URLSearchParams(location.search).get('from') === 'world') for (const id of ['back', 'back2']) { $(id).href = '../world.html'; $(id).textContent = 'Back to Crawl World'; }
 applyVersionPills(); createGamepadMenuNav({
   getItems: () => document.querySelectorAll('.sheet button, .sheet a, #tags button, #chips button, #bar button, #opts button'),
   getInitialItem: () => $('start').offsetParent && $('start') || $('chips').querySelector('button'),
