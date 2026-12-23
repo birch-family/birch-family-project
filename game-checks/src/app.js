@@ -7,7 +7,7 @@ import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { navigateSafely, registerPageCleanup } from '../../shared/page-nav.js';
 import { createPullTracker } from '../../shared/pull-refresh-core.js';
 import { SECS, GROUPS, ITEMS, DEFAULT_DONE } from './items.js';
-import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, deckVersionState, deckRequestState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut } from './model.js';
+import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, deckVersionState, deckRequestState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut, recapView, playedText } from './model.js';
 import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, cleanCustom, cleanLog, isCustomId, parseAhList, MAX_LOGS, MAX_LOG_CHARS, SECTIONS } from './sync.js';
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
@@ -400,6 +400,7 @@ function render() {
     $(el).innerHTML = `${d}<small>/${t}</small>`;
     $(bar).style.width = `${t ? (d / t) * 100 : 0}%`;
   }
+  renderRecap();
   renderGame(now);
   renderDeck(now);
   renderProfitModal(now);
@@ -410,6 +411,36 @@ const when = (ms) => {
   const d = new Date(ms);
   return `${d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
 };
+
+// ---------- play sessions (the addon's Recap.lua) ----------
+function renderRecap() {
+  const chars = recapView(game && game.diag && game.diag.recap);
+  $('recap').hidden = !chars.length;
+  if (!chars.length) return;
+  const last = chars[0].sessions[0];
+  $('recapHead').textContent = `Last session: ${chars[0].name}, ${playedText(last.played)}, ${formatCopper(last.goldHour)} an hour`;
+  const perHour = (n) => Math.round(n).toLocaleString();
+  $('recapBody').innerHTML = chars.map((c) => {
+    const s = c.sessions[0];
+    const stats = [
+      ['Played', playedText(s.played)],
+      ['Earned', `${formatCopper(s.gold)}<small>${formatCopper(s.goldHour)}/h</small>`],
+      ...(s.xp ? [['Experience', `${perHour(s.xp)}<small>${perHour(s.xpHour)}/h</small>`]] : []),
+      ...(s.to > s.from && s.from ? [['Level', `${s.from} → ${s.to}`]] : []),
+      ['Deaths', String(s.deaths)],
+    ];
+    const part = (title, rows) => (rows.length ? `<div><h4>${title}</h4><ul>${rows.map((r) => `<li>${r}</li>`).join('')}</ul></div>` : '');
+    const older = c.sessions.slice(1).map((o) => `${esc(when(o.end))}<span>${playedText(o.played)} · ${formatCopper(o.goldHour)}/h${o.xp ? ` · ${perHour(o.xpHour)} xp/h` : ''}</span>`);
+    return `<section class="recap-char"><h3>${esc(c.name)}<span>${esc(when(s.end))}</span></h3>
+      <dl>${stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+      <div class="recap-parts">
+        ${part('Best spots', s.spots.map((p) => `${esc(p.name)}<span>${p.goldHour === null ? '' : `${formatCopper(p.goldHour)}/h · `}${playedText(p.played)}</span>`))}
+        ${part('Best drops', s.drops.map((d) => `<b>${esc(d.name)}${d.count > 1 ? ` x${d.count}` : ''}</b><span>${formatCopper(d.worth)}</span>`))}
+        ${part('What killed you', s.killers.map((k) => `${esc(k.name)}<span>${esc(k.where)}</span>`))}
+        ${part('Earlier', older)}
+      </div></section>`;
+  }).join('');
+}
 
 function renderGame(now) {
   let text;

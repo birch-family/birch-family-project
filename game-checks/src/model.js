@@ -461,6 +461,10 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     ...(d.groupLoot ? [`Loot in a group: ${d.groupLoot}`] : []),
     ...(d.plates ? [`Nameplate range: ${d.plates}`] : []),
     ...(d.disenchant ? [`Disenchant bag fade: ${d.disenchant}`] : []),
+    ...(d.rumble ? [`Rumble: ${d.rumble}`] : []),
+    ...(d.roll ? [`Last loot roll: ${d.roll}`] : []),
+    ...(d.junk ? [`Grey items: ${d.junk}`] : []),
+    ...(d.step ? [`Vendor pointer: ${d.step}`] : []),
     ...(d.petProbe ? [`Pet happiness sources: ${d.petProbe}`] : []),
     `Deck sync script: ${(upload && upload.dv) || '?'}`,
     `Ticks made in game: ${Object.keys((game && game.checks) || {}).length}`,
@@ -477,6 +481,11 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
   };
   seen('Lua errors seen in game (any addon, or WoW itself):', d.luaErrs);
   seen('Red messages seen in game:', d.redErrs);
+  const flags = Object.values(d.flags || {});
+  if (flags.length) lines.push('Flagged in game (newest first):');
+  for (const f of flags) {
+    lines.push(`  - ${f.t ? new Date(f.t * 1000).toISOString() : '?'} (addon ${f.v || '?'})`, ...String(f.s || '').split('\n').map((l) => `      ${l}`));
+  }
   const old = d.before || {};
   seen(`Addon errors in ${old.v}, before this update:`, old.errs);
   seen(`Lua errors in ${old.v}:`, old.luaErrs);
@@ -487,4 +496,45 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
   const keys = Object.keys((game && game.ev) || {}).sort();
   lines.push(`Recorded keys: ${keys.join(', ') || 'none'}`);
   return lines.join('\n');
+}
+
+const list = (v) => Object.values(v || {}).filter((x) => x && typeof x === 'object');
+const amount = (v) => Math.max(0, Number(v) || 0);
+
+/** "2h 05m" or "40m". */
+export function playedText(seconds) {
+  const m = Math.round(amount(seconds) / 60);
+  return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`;
+}
+
+/**
+ * The play sessions the addon saved (diag.recap, written by Recap.lua), ready to show: one entry per
+ * character, last played first, each with its sessions newest first. Sessions under a minute are left out.
+ */
+export function recapView(recap) {
+  return Object.entries(recap || {}).map(([key, sessions]) => ({
+    name: String(key).split(' - ')[0],
+    sessions: list(sessions).filter((s) => amount(s.a) >= 60).map((s) => {
+      const hours = amount(s.a) / 3600;
+      const dead = list(s.dead);
+      return {
+        end: amount(s.e) * 1000,
+        played: amount(s.a),
+        gold: amount(s.g),
+        goldHour: amount(s.g) / hours,
+        xp: amount(s.x),
+        xpHour: amount(s.x) / hours,
+        from: amount(s.l0),
+        to: amount(s.l1),
+        deaths: Math.max(amount(s.deaths), dead.length),
+        killers: dead.map((d) => ({ name: d.n && d.n !== '?' ? String(d.n) : 'something the addon couldn\'t see', where: String(d.w || '') })),
+        drops: list(s.drops).map((d) => ({ name: String(d.n || '?'), quality: amount(d.q), count: amount(d.c) || 1, worth: amount(d.g) })),
+        // an hourly rate from under five minutes says nothing
+        spots: list(s.spots).map((p) => ({
+          name: String(p.n || '?'), played: amount(p.s), xp: amount(p.x),
+          goldHour: amount(p.s) >= 300 ? amount(p.g) / (amount(p.s) / 3600) : null,
+        })),
+      };
+    }).sort((a, b) => b.end - a.end),
+  })).filter((c) => c.sessions.length).sort((a, b) => b.sessions[0].end - a.sessions[0].end);
 }

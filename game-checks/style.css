@@ -201,4 +201,18 @@ code { overflow-wrap: anywhere; }
 .profit-table .c-top b { color: var(--ink); font-weight: 600; }
 .profit-table .c-top span { color: var(--top); font-weight: 700; }
 @media (max-width: 600px) { .add-row { grid-template-columns: minmax(0, 1fr); } .join-row { grid-template-columns: minmax(0, 1fr); } .modal-card { padding: 14px; } }
+/* Play sessions */
+.recap { margin: 0 0 20px; }
+.recap-char { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.recap-char h3 { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin: 0; }
+.recap-char h3 span { color: var(--mute); font-size: 14px; font-weight: 400; }
+.recap-char dl { display: flex; flex-wrap: wrap; gap: 8px 26px; margin: 10px 0; }
+.recap-char dt { color: var(--mute); font-size: 14px; }
+.recap-char dd { margin: 0; font-weight: 700; font-size: 18px; }
+.recap-char dd small { color: var(--mute); font-weight: 400; margin-left: 6px; }
+.recap-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 6px 28px; }
+.recap-parts h4 { margin: 8px 0 2px; }
+.recap-parts ul { list-style: none; margin: 0; padding: 0; }
+.recap-parts li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; padding: 5px 0; border-top: 1px solid var(--line); }
+.recap-parts li span { color: var(--mute); font-size: 15px; }
 @media (prefers-reduced-motion: reduce) { .meter i, summary::before { transition: none; } }

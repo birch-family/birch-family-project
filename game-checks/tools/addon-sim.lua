@@ -2532,6 +2532,22 @@ do
       wait(false); padOn = false; wait(true)
       check(reach() == "1 2 3 4 5 6 7", "with mouse and keyboard nothing is marked"); wait(false)
       padOn = true
+      -- the same stepping at a vendor (Worth.lua picks the items)
+      do
+        local all, frame = {}, { [bag] = true }
+        for _, b in ipairs(btns) do all[b] = true end
+        SmartNavigation.activeInfo, SmartNavigation.currentButton = { frame = bag, lastButton = close }, close
+        hns.steps.go(all, { { b = btns[2] }, { b = btns[6] } }, frame)
+        check(SmartNavigation.currentButton == btns[2] and reach() == "2 6" and WarlockSixtyDB.diag.step == "pointer on one of 2 to sell", "at a vendor the pointer goes to the first item to sell and steps only between those")
+        hns.steps.go(all, { { b = btns[6] } }, frame)
+        check(SmartNavigation.currentButton == btns[6] and reach() == "6", "that one sold, it moves on to the next")
+        SmartNavigation.currentButton, SmartNavigation.activeInfo = other, { frame = other }
+        hns.steps.go(all, { { b = btns[6] } }, frame)
+        check(SmartNavigation.currentButton == other, "in the vendor's own window it's left alone")
+        hns.steps.stop()
+        check(reach() == "1 2 3 4 5 6 7", "and afterwards every slot is back in reach")
+        SmartNavigation.currentButton = close
+      end
       SmartNavigation, SmartNavigation_MarkFrameIgnored, SmartNavigation_ClearIgnoreStatus, SmartNavigation_IsFrameIgnored, InputUtil = nil, nil, nil, nil, nil
     end
     C_Container.GetContainerItemInfo, GetItemInfoInstant, GetItemInfo, IsCurrentSpell, ContainerFrame1 = cii, gii, gi, nil, nil
@@ -2832,6 +2848,31 @@ do
     w.ideas[1]:Click()
     check(hh.isPinned("barak kodobane") and w.pins[1].name == "Barak Kodobane" and hunt.hunt[1] == "Barak Kodobane" and rowText():find("Barak Kodobane · not seen", 1, true),
       "clicking one puts it on this character's hunt list, and the Nearby list says it hasn't been seen")
+    -- the rare beasts of the zone you're in
+    local z, wasLevel = w.zone, UnitLevel
+    check(z.title.text:find("in this zone", 1, true) and not z.rows[1].shown and z.none.text ~= "", "with no zone name there's nothing to pick, and the window says so")
+    function GetRealZoneText() return "The Barrens" end
+    function UnitLevel() return 19 end
+    w.scripts.OnUpdate(w, 1.1)
+    check(z.title.text:find("Rare beasts to tame in The Barrens", 1, true) and z.none.text == "" and z.rows[1].name == "Dishu" and z.rows[5].name == "Azzere the Skyblade" and not z.rows[6].shown,
+      "changing zone while the window is open lists that zone's rare beasts, lowest level first")
+    check(z.rows[3].text.text:find("|cff40ff4019+", 1, true) and z.rows[4].text.text:find("|cffff606023+", 1, true), "a level you can tame is green, a higher one red, a rare elite has a +")
+    z.rows[4]:Click()
+    check(hh.isPinned("Humar the Pridelord") and z.rows[4].text.text:find("(hunting)", 1, true), "clicking one hunts it, and it stays in the list, marked")
+    z.rows[4]:Click()
+    check(not hh.isPinned("Humar the Pridelord"), "clicking it again stops")
+    z.all:Click()
+    check(hh.isPinned("Dishu") and hh.isPinned("Snort the Heckler") and hh.isPinned("Takk the Leaper") and not hh.isPinned("Humar the Pridelord"), "Hunt them all takes those you can tame now")
+    for _, name in ipairs({ "Dishu", "Snort the Heckler", "Takk the Leaper" }) do hh.remove(name) end
+    z.rows[4].scripts.OnEnter(z.rows[4])
+    check(table.concat(GameTooltip.lines, " "):find("Rare elite, level 23 Cat You can tame it from level 23", 1, true), "pointing at one says what it is and when you can tame it")
+    function GetRealZoneText() return "Barrens" end
+    check(#hns.rares.here() == 5 and #hns.rares.here("Orgrimmar") == 0, "a zone is found with or without its The, and an unknown one is just empty")
+    for zone, list in pairs(hns.rares.BY_ZONE) do
+      if #list > hh.zone.ROWS then error(zone .. " has more beasts than the window has rows") end
+      for i = 2, #list do if list[i].level < list[i - 1].level then error(zone .. " isn't in level order") end end
+    end
+    GetRealZoneText, UnitLevel = nil, wasLevel
     w.box:SetText("  Mazz[ra];nache ")
     w.add:Click()
     check(hh.isPinned("Mazzranache"), "a typed name is cleaned of brackets, slashes and the like")
@@ -3177,6 +3218,15 @@ do
       check(math.abs(way.angle - math.pi / 2) < 0.05, "...and turns as you do")
       facing = facing + 0.4; hh.ui().watcher.scripts.OnUpdate(hh.ui().watcher, 0.05)
       check(math.abs(way.angle - math.pi / 2 + 0.4) < 0.05, "...smoothly, between the checks")
+      do -- leaving it behind: one soft shake, once
+        local pad, shakes = C_GamePad, 0
+        C_GamePad = { SetVibration = function() shakes = shakes + 1 end }
+        second(); check(shakes == 0, "no shake while the loot is still near")
+        north = 175; second(); second(); north = 180; second()
+        check(shakes == 1 and hns.tools.ui().buzz.last == "loot", "40 yards past loot you haven't taken, the controller shakes once")
+        check(hh.snapshot():find("1 with loot: Kolkar Drudge (", 1, true) and hh.snapshot():find("arrow %-?%d+ degrees"), "a flag would say what loot is about and where the arrow points: " .. hh.snapshot())
+        C_GamePad, north = pad, 158; second()
+      end
       -- the drawing: solid, and near things are bigger
       do
         local function span(a, b, i) return math.abs(a.corner[i][1] - b.corner[i][1]) end
@@ -3372,14 +3422,15 @@ do
         C_PartyInfo.GetLootMethod = function() return 3 end
         UnitPosition = function() return north, west, 0, 1 end
         north = 100
-        local can = {}
+        local can = {} -- has loot for you: true within reach, false further off (as WoW said in a real dungeon)
         CanLootUnit = function(g) if can[g] ~= nil then return true, can[g] end return false, false end
         local mine, theirs = "Creature-0-60", "Creature-0-61"
-        can[mine], can[theirs], dead[mine], dead[theirs] = true, false, true, true
+        can[mine], dead[mine], dead[theirs] = false, true, true
         fire("UNIT_LOOT", theirs, true); second()
-        check(not p.art.shown and rowText() == "", "in a group, a body with someone else's loot gets no bag")
+        check(not p.art.shown and rowText() == "", "in a group, a body WoW says has no loot for you gets no bag")
         fire("UNIT_LOOT", mine, true); second()
-        check(p.art.shown and not p.art.count.text:find("+1", 1, true) and rowText() == "Loot · loot", "...and yours does")
+        check(p.art.shown and not p.art.count.text:find("+1", 1, true) and rowText() == "Loot · loot",
+          "...and yours does, also from afar, where WoW says you can't loot it yet")
         -- facing it: still not yours, whatever WoW's Interact picks
         u.softinteract = { "Kolkar Drudge", theirs }; fire("PLAYER_SOFT_INTERACT_CHANGED"); settle(); second()
         check(near.softinteract == nil, "facing someone else's body doesn't give it one")
@@ -3387,7 +3438,7 @@ do
         u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED")
         can[theirs] = true; second()
         check(p.art.count.text:find("+1", 1, true), "when it opens up to you, it gets its bag")
-        can[theirs] = false; second()
+        can[theirs] = nil; second()
         check(p.art.shown and not p.art.count.text:find("+1", 1, true), "...and loses it when it's not yours after all")
         -- the game says yes but refuses: the bag goes at once, and stays away until there's news
         local wrong = "Creature-0-62"
@@ -3410,9 +3461,9 @@ do
         dead[close], take[close] = true, true
         fire("UNIT_LOOT", mine, false); fire("UNIT_LOOT", wrong, false); fire("UNIT_LOOT", theirs, false)
         fire("UNIT_LOOT", close, true); second()
-        check(not p.art.shown, "the game doesn't say whose it is: no bag from afar")
+        check(p.art.shown, "a client that only has the event: the event counts")
         u.softinteract = { "Kolkar Drudge", close }; fire("PLAYER_SOFT_INTERACT_CHANGED"); settle()
-        check(near.softinteract ~= nil, "...but one when you face it and it is yours")
+        check(near.softinteract ~= nil, "...also when you face it")
         u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); second()
         check(p.art.shown, "...which stays when you turn away")
         local items, source = GetNumLootItems, GetLootSourceInfo
@@ -3423,7 +3474,7 @@ do
         check(not p.art.shown and not w.shown, "looted, it goes")
         local text = G.text()
         check(text:find("^loot method 3; ") and text:find("1x event yes, asked no answer, faced yes: looted", 1, true)
-          and text:find("1x event yes, asked true/true, faced yes: refused", 1, true) and text:find("1x event yes, asked true/true, faced never: not tried", 1, true),
+          and text:find("1x event yes, asked true/true, faced yes: refused", 1, true) and text:find("1x event yes, asked true/false, faced never: emptied without you", 1, true) and text:find("fought, no loot for you", 1, true),
           "what the game said about each body, and what came of it, is there for Diagnostics")
         -- on your own again: any loot is yours, and nothing is asked twice
         inGroupFlag = false
@@ -3679,6 +3730,9 @@ do
     "Ammo counts usable arrows (250) and the click equips the best (Sharp Arrow)")
   bags[2515] = 50; fire("BAG_UPDATE_DELAYED"); settle()
   check(hb.ammo.count.text == "150" and hb.ammo.glow.shown, "under 200 arrows the Ammo box glows")
+  local lowSaid = 0
+  for _, m in ipairs(chat) do if tostring(m):find("Ammo is low: 150 left", 1, true) then lowSaid = lowSaid + 1 end end
+  check(lowSaid == 1, "...and chat says so, once")
   gear[18] = 2508; fire("UNIT_INVENTORY_CHANGED", "player"); settle()
   check(hb.ammo.count.text == "0" and hb.ammo.attrs.macrotext == "" and hb.ammo.glow.shown,
     "with a gun it counts bullets instead (none in bags)")
@@ -3762,6 +3816,248 @@ do
   local before = #chat
   SlashCmdList.WARLOCKSIXTY("profit"); SlashCmdList.WARLOCKSIXTY("ah")
   check(#chat > before, "the slash commands answer there too")
+  -- ---------- the tools window: Flag this and rumble (Tools.lua) ----------
+  function toolsSim() -- (a function: Lua allows 200 locals in one)
+    WarlockSixtyDB.diag.flags = nil
+    local ts, me2 = alt("Testranger", "Hunter", "HUNTER", {}, 21)
+    local tools, realGet = ts.tools, GetTime
+    local clock, shakes, stops = 5000, {}, 0
+    GetTime = function() return clock end
+    -- no rumble in this client
+    C_GamePad = nil
+    check(tools.buzz("rare") == false and WarlockSixtyDB.diag.rumble:find("no rumble", 1, true), "a WoW without controller rumble: nothing breaks, and Diagnostics say so")
+    C_GamePad = { SetVibration = function(kind, how) shakes[#shakes + 1] = { kind, how } end, StopVibration = function() stops = stops + 1 end, GetActiveDeviceID = function() return 0 end }
+    tools.buzz("rare")
+    settle()
+    check(#shakes == 2 and stops == 2 and shakes[1][1] == "High", "a rare mob: two strong shakes, each stopped")
+    tools.buzz("loot")
+    check(#shakes == 2, "a loot reminder doesn't cut off a shake that's still going")
+    clock = clock + 5
+    tools.buzz("loot"); settle()
+    check(#shakes == 3 and shakes[3][1] == "Low", "...and comes through once it's over, softer")
+    WarlockSixtyDB.opt.rumbleOff = true; clock = clock + 5
+    check(tools.buzz("hunt") == false and #shakes == 3, "switched off, nothing shakes")
+    SlashCmdList.WARLOCKSIXTY("tools")
+    local tw = tools.ui().win
+    check(tw.shown and tw.checks[1].checked == false and tw.checks[2].checked == true, "the tools window shows which are on")
+    tw.tests[1]:Click(); settle()
+    check(#shakes == 6 and tw.felt.text == "Did the Deck shake?", "a test shakes anyway, and asks whether you felt it")
+    tw.no:Click()
+    check(WarlockSixtyDB.diag.rumble:find("felt: no", 1, true), "the answer goes to Diagnostics")
+    tw.checks[1].checked = true; tw.checks[1].scripts.OnClick(tw.checks[1])
+    check(tools.on("rumble") and WarlockSixtyDB.opt.rumbleOff == nil, "the checkbox switches it back on")
+    C_GamePad.SetVibration = function() error("not allowed", 0) end
+    clock = clock + 5
+    check(tools.buzz("rare") == true and WarlockSixtyDB.diag.rumble:find("error: not allowed", 1, true), "a refused shake is only noted, in Diagnostics")
+    C_GamePad = nil
+
+    -- Flag this
+    GetSubZoneText, GetRealZoneText = function() return "The Crossroads" end, function() return "The Barrens" end
+    for i = 1, 9 do T = T + 1; ts.jb.flagButton.scripts.OnClick(ts.jb.flagButton, "LeftButton") end
+    local flags = WarlockSixtyDB.diag.flags
+    check(#flags == 8 and flags[1].t == T and flags[1].v == ts.VERSION, "Flag this keeps the last eight, newest first")
+    check(flags[1].s:find("Me: Testranger, level 21 HUNTER", 1, true) and flags[1].s:find("Where: The Crossroads, The Barrens", 1, true) and flags[1].s:find("Chat: Flagged", 1, true),
+      "with who and where you are and what the addon last said: " .. flags[1].s:sub(1, 60))
+    check(not flags[1].s:find("|c", 1, true) and tw.flags.text:find("8 saved", 1, true), "without colour codes, and the window counts them")
+    local realShot = ts.hunt.snapshot
+    ts.hunt.snapshot = function() error("broken", 0) end
+    check(tools.flag().s:find("Showing: couldn't read it: broken", 1, true) and WarlockSixtyDB.diag.flags[1].s:find("Me: ", 1, true), "one part failing doesn't lose the rest")
+    ts.hunt.snapshot = realShot
+    ts.jb.flagButton.scripts.OnClick(ts.jb.flagButton, "RightButton")
+    check(not tw.shown, "right-clicking the flag opens and closes the tools window")
+    GetTime, GetSubZoneText, GetRealZoneText = realGet, nil, nil
+
+    -- ---------- what items are worth (Worth.lua) ----------
+    -- { name, quality, item level, class, subclass, slot, vendor, bind, stats }
+    local gear = {
+      [70001] = { "Cracked Tusk", 0, 1, 15, 0, "", 25 },
+      [70002] = { "Trail Boots", 2, 22, 4, 2, "INVTYPE_FEET", 400, 2, { ITEM_MOD_AGILITY_SHORT = 6, ITEM_MOD_STAMINA_SHORT = 5 } },
+      [70003] = { "Worn Boots", 1, 12, 4, 2, "INVTYPE_FEET", 90, 0, { ITEM_MOD_STAMINA_SHORT = 2, ITEM_MOD_SPIRIT_SHORT = 3 } },
+      [70004] = { "Cloth Hood", 2, 24, 4, 1, "INVTYPE_HEAD", 300, 2, { ITEM_MOD_INTELLECT_SHORT = 9 } },
+      [70005] = { "Plate Belt", 2, 40, 4, 4, "INVTYPE_WAIST", 900, 1, { ITEM_MOD_STRENGTH_SHORT = 9 } },
+      [70006] = { "Fishing Pole", 1, 1, 2, 20, "INVTYPE_2HWEAPON", 20, 0, {} },
+      [70007] = { "Fine Cap", 1, 20, 4, 2, "INVTYPE_HEAD", 500, 0, { ITEM_MOD_STAMINA_SHORT = 1 } },
+      [70008] = { "Good Cap", 2, 24, 4, 2, "INVTYPE_HEAD", 500, 2, { ITEM_MOD_AGILITY_SHORT = 8 } },
+      [70009] = { "Silver Ore", 1, 20, 7, 7, "", 75, 0 },
+      [70010] = { "Odd Charm", 3, 24, 4, 0, "INVTYPE_TRINKET", 500, 2, {} },
+      [70011] = { "Unscanned Belt", 2, 24, 4, 1, "INVTYPE_WAIST", 100, 2, { ITEM_MOD_INTELLECT_SHORT = 3 } },
+      [10998] = { "Lesser Astral Essence", 2, 25, 7, 12, "", 0, 0 }, [10940] = { "Strange Dust", 1, 10, 7, 12, "", 0, 0 },
+    }
+    local function L(id) return "|cffffffff|Hitem:" .. id .. "::::|h[" .. gear[id][1] .. "]|h|r" end
+    local function idIn(x) return type(x) == "number" and x or tonumber(tostring(x):match("item:(%d+)")) end
+    local gi, prices, cii, slots, auc = GetItemInfo, {}, C_Container.GetContainerItemInfo, C_Container.GetContainerNumSlots, Auctionator
+    GetItemInfo = function(x)
+      local i = gear[idIn(x) or 0]
+      if not i then return gi(x) end
+      return i[1], L(idIn(x)), i[2], i[3], 1, "", "", 1, i[6], 1, i[7], i[4], i[5], i[8]
+    end
+    GetItemStats = function(l) local i = gear[idIn(l)]; return i and i[9] end
+    local worn = { [8] = 70003, [1] = 70008 }
+    GetInventoryItemLink = function(_, s) return worn[s] and L(worn[s]) end
+    Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function(_, id) return prices[id] end } } }
+    local worth = ts.worth
+    local c = worth.compare(L(70002))
+    check(c.usable and c.better and c.worn == "Worn Boots" and c.diff == "+6 agility, -3 spirit, +3 stamina", "gear is compared stat by stat with what you wear: " .. c.diff)
+    check(worth.compare(L(70005)).usable == false and worth.compare(L(70006)).usable == true and worth.compare(L(70009)) == nil, "what your class can't wear counts as unusable, a material isn't gear")
+    local function tag(id, n, bound) worth.forget(); return (worth.verdict(L(id), n, bound)) end
+    check(tag(70001) == nil and tag(70002) == nil and tag(70006) == nil and tag(70010) == nil, "greys, upgrades, tools and trinkets get no tag")
+    check(tag(70003) == "SELL" and tag(70007) == "SELL", "a plain worse piece: SELL")
+    check(tag(70004) == nil, "a green without an auction price is left alone")
+    prices[70004] = 4000
+    check(tag(70004) == "AH" and tag(70004, 1, true) == "SELL", "worth more at the Auction House: AH, unless it's soulbound")
+    prices[70004] = 350
+    check(tag(70004) == "SELL", "not when the vendor pays nearly as much")
+    prices[70009] = 900
+    check(tag(70009, 20) == "AH" and tag(70009, 1) == "AH", "materials you don't use: AH")
+    me2.recipes = { L = "1234:1:70009x2" }
+    check(tag(70009, 20) == nil, "materials your recipes use: keep")
+    me2.recipes = nil
+    prices[70004], prices[10940], prices[10998], prices[10978] = 350, 900, 6000, 2000
+    local skill = ts.hunter.prof.skill
+    check(tag(70004) == "SELL", "without Enchanting nothing is tagged DE")
+    ts.hunter.prof.skill = function(k) return k == "enchanting" and 30 or 0 end
+    check(tag(70004) == "DE" and tag(70011) == nil, "an enchanter's: DE when the dust sells for more, but not what would fill an empty slot")
+    -- a roll
+    GetLootRollItemLink = function(id) return L(id) end
+    GetLootRollItemInfo = function(id) return 1, gear[id][1], 1, gear[id][2], id == 70005, true, true, nil end
+    GroupLootFrame1 = CreateFrame("Frame"); GroupLootFrame1.rollID = 70002
+    fire("START_LOOT_ROLL", 70002, 60000); settle()
+    local r = worth.rolls[70002]
+    check(r and r.shown and r.word.text == "NEED" and r.first.text:find("Looks better than your Worn Boots: +6", 1, true) and r.second.text:find("disenchants into ~", 1, true) and WarlockSixtyDB.diag.roll:find("beside GroupLootFrame1", 1, true),
+      "a roll on an upgrade: NEED, why, and what it's worth, beside the popup")
+    fire("START_LOOT_ROLL", 70005, 60000)
+    fire("CANCEL_LOOT_ROLL", 70002); settle()
+    check(not worth.rolls[70002] and worth.rolls[70005].word.text == "GREED" and worth.rolls[70005].first.text == "Your class can't wear it", "it goes when you've rolled; something you can't wear: GREED")
+    fire("CANCEL_LOOT_ROLL", 70005); check(next(worth.rolls) == nil, "all gone")
+    WarlockSixtyDB.opt.rollOff = true; fire("START_LOOT_ROLL", 70002, 60000); settle()
+    check(next(worth.rolls) == nil, "no advice with it switched off"); WarlockSixtyDB.opt.rollOff = nil
+    -- the bags
+    local inBag = { { 70003, 1 }, { 70001, 3 }, { 70004, 1 }, { 70002, 1 } }
+    C_Container.GetContainerNumSlots = function(b) return b == 0 and 4 or 0 end
+    C_Container.GetContainerItemInfo = function(b, s) local i = b == 0 and inBag[s]; return i and { itemID = i[1], hyperlink = L(i[1]), stackCount = i[2], isBound = false, quality = gear[i[1]][2] } or nil end
+    local btn = {}
+    for s = 1, 4 do btn[s] = CreateFrame("Button"); btn[s].GetID = function() return s end; btn[s].GetBagID = function() return 0 end end
+    ContainerFrame1 = { IsShown = function() return true end, GetID = function() return 0 end, EnumerateValidItems = function() return ipairs(btn) end }
+    worth.look()
+    local tg = worth.tags
+    check(tg[btn[1]].shown and tg[btn[1]].text.text == "SELL" and tg[btn[3]].text.text == "DE" and not tg[btn[2]] and not tg[btn[4]], "open bags show the tags, none on greys and upgrades")
+    -- at a vendor: greys go, and the pointer steps through SELL
+    local stepped, stopped = 0, 0
+    local go, stop = ts.steps.go, ts.steps.stop
+    ts.steps.go = function(_, picks) stepped = #picks end; ts.steps.stop = function() stopped = stopped + 1 end
+    local sold = 0
+    C_MerchantFrame = { SellAllJunkItems = function() sold = sold + 1; inBag[2] = nil end }
+    fire("MERCHANT_SHOW"); worth.look(); settle(); settle()
+    check(sold == 1 and WarlockSixtyDB.diag.junk == "sold 1 for 75c" and stepped == 1, "at a vendor greys are sold through the game's own button, and the pointer gets the SELL items")
+    inBag[1] = nil; fire("BAG_UPDATE_DELAYED"); worth.look()
+    check(stopped == 1 and not tg[btn[1]].shown, "with none left the pointer is free again")
+    ts.steps.go, ts.steps.stop = go, stop
+    fire("MERCHANT_CLOSED")
+    inBag[2] = { 70001, 3 }; C_MerchantFrame.SellAllJunkItems = function() sold = sold + 1 end
+    for _ = 1, 4 do fire("MERCHANT_SHOW"); settle(); settle(); settle(); settle() end
+    check(sold == 3 and WarlockSixtyDB.diag.junk:find("tried 1, 1 left", 1, true), "if they don't go, it gives up after two tries")
+    fire("ADDON_ACTION_BLOCKED", "WarlockSixty", "SellAllJunkItems()")
+    check(WarlockSixtyDB.opt.junkBlocked == ts.VERSION, "and if WoW blocks it, it isn't tried again")
+    WarlockSixtyDB.opt.junkBlocked = nil; WarlockSixtyDB.diag.errs["blocked in combat"] = nil
+    for k in pairs(WarlockSixtyDB.diag.errs) do if not errsBefore[k] then WarlockSixtyDB.diag.errs[k] = nil end end
+    -- keep this one
+    GameTooltip.GetItem = function() return "Cloth Hood", L(70004) end
+    ts.worth.keepPointed(); worth.look()
+    check(me2.keep[70004] and not tg[btn[3]].shown, "an item you keep loses its tag")
+    ts.worth.keepPointed(); GameTooltip.GetItem = nil
+    check(me2.keep[70004] == nil, "...until you say so again")
+    fire("MERCHANT_CLOSED")
+    ContainerFrame1 = nil
+
+    -- ---------- places and the arrow back (Places.lua) ----------
+    local pl, north, west, facing, sub, zone = ts.places, 100, 50, 0, "The Crossroads", "The Barrens"
+    WarlockSixtyDB.places = nil
+    GetSubZoneText, GetRealZoneText = function() return sub end, function() return zone end
+    check(pl.add("rare", "Dishu") == nil and #pl.all() == 0, "with no position (indoors) nothing is remembered")
+    UnitPosition, GetPlayerFacing = function() return north, west, 0, 1 end, function() return facing end
+    ts.hunt.onAlarm("rare", "Dishu"); north = 120; ts.hunt.onAlarm("rare", "Dishu")
+    check(#pl.all() == 1 and pl.all()[1].c == 2, "the same rare in the same place is one place, counted twice")
+    local lootSlots = {}
+    GetNumLootItems = function() return #lootSlots end
+    GetLootSlotLink = function(i) return L(lootSlots[i][1]) end
+    GetLootSourceInfo = function(i) return lootSlots[i][2] end
+    gear[70020] = { "Peacebloom", 1, 5, 7, 9, "", 10, 0 }
+    gear[70021] = { "Fine Sword", 3, 30, 2, 7, "INVTYPE_WEAPON", 3000, 2, {} }
+    lootSlots = { { 70020, "GameObject-0-1-1-1-1618-1" } }; north = 200; fire("LOOT_OPENED")
+    lootSlots = { { 70021, "Creature-0-1" } }; north = 300; fire("LOOT_OPENED")
+    lootSlots = { { 70003, "GameObject-0-2" } }; north = 400; fire("LOOT_OPENED")
+    fire("PLAYER_DEAD")
+    check(#pl.all() == 5 and pl.all()[2].k == "node" and pl.all()[2].n == "Peacebloom" and pl.all()[3].k == "drop" and pl.all()[4].k == "chest" and pl.all()[5].k == "death",
+      "a herb, a blue drop, a chest and a death are remembered, each as what it is")
+    SlashCmdList.WARLOCKSIXTY("places")
+    local pw = pl.ui().win
+    check(pw.shown and pw.title.text:find("Places in The Barrens", 1, true) and pw.rows[5].place.n == "Dishu" and pw.rows[5].text.text:find("300 yd", 1, true) and not pw.rows[6].shown, "the window lists this zone's, nearest first, with how far")
+    pw.kinds[2]:Click(); check(pw.rows[1].place.n == "Dishu" and not pw.rows[2].shown, "or just the rares"); pw.kinds[1]:Click()
+    pw.rows[5]:Click()
+    local lead = pl.ui().lead
+    check(lead.shown and pl.target().n == "Dishu" and lead.text.text == "Dishu\n~300 yd" and math.abs(math.abs(lead.arrow.angle) - math.pi) < 0.01, "clicking one: the arrow points back to it (behind you now)")
+    facing = math.pi / 2; lead.scripts.OnUpdate(lead, 0.1)
+    check(math.abs(lead.arrow.angle - math.pi / 2) < 0.01, "and turns as you do")
+    north = 103; lead.scripts.OnUpdate(lead, 0.1)
+    check(lead.text.text:find("you're there", 1, true) and not lead.arrow.shown, "there: it says so")
+    settle(); check(pl.target() == nil and not lead.shown, "...and goes a moment later")
+    pl.go(pl.all()[2]); UnitPosition = function() return nil end; lead.scripts.OnUpdate(lead, 0.1)
+    check(lead.text.text:find("no position", 1, true), "in a dungeon it says why it can't point")
+    UnitPosition = function() return north, west, 0, 1 end
+    zone = "Mulgore"; pw.where:Click(); pw.where:Click()
+    check(pw.empty.text ~= "" and not pw.rows[1].shown, "another zone, another list")
+    pw.where:Click(); check(pw.rows[1].shown, "or everything everywhere")
+    pw.mark:Click(); check(pl.all()[6].k == "mark" and pl.all()[6].n == "The Crossroads", "you can mark a spot yourself")
+    pw.rows[1].del:Click(); check(#pl.all() == 5, "and take any off the list")
+    WarlockSixtyDB.opt.placesOff = true; check(pl.add("rare", "X") == nil, "switched off, nothing new is remembered"); WarlockSixtyDB.opt.placesOff = nil
+    for i = 1, 310 do north = i * 100; pl.add(i % 2 == 0 and "node" or "rare", "Thing") end
+    local herbs = 0
+    for _, p in ipairs(pl.all()) do if p.k == "node" then herbs = herbs + 1 end end
+    check(#pl.all() == 300 and herbs == 141, "at most 300 are kept, herbs and ore going first (" .. herbs .. " of 156 left)")
+    SlashCmdList.WARLOCKSIXTY("places"); pl.go(nil)
+    WarlockSixtyDB.places = nil
+
+    -- ---------- the session (Recap.lua) ----------
+    local rc, xpNow, xpTop = ts.recap, 100, 1000
+    sub, zone = "The Forgotten Pools", "The Barrens"
+    UnitXP, UnitXPMax = function() return xpNow end, function() return xpTop end
+    local ses = rc.session()
+    check(ses and WarlockSixtyDB.diag.recap["Testranger - Forever"][1] == ses, "a session began at login")
+    check(rc.lines()[1]:find("not enough played", 1, true), "with nothing played it says so")
+    fire("PLAYER_XP_UPDATE", "player")
+    xpNow = 400; fire("PLAYER_XP_UPDATE", "player")
+    xpNow, xpTop = 50, 1200; fire("PLAYER_XP_UPDATE", "player")
+    check(ses.x == 950, "experience counts up, also across a new level")
+    local gold = ses.g
+    playerMoney = playerMoney + 700; fire("PLAYER_MONEY")
+    fire("MAIL_SHOW"); playerMoney = playerMoney + 90000; fire("PLAYER_MONEY"); fire("MAIL_CLOSED"); settle()
+    playerMoney = playerMoney - 500; fire("PLAYER_MONEY")
+    fire("CHAT_MSG_LOOT", "You receive loot: " .. L(70020) .. "x3.")
+    fire("CHAT_MSG_LOOT", "You receive loot: " .. L(70021) .. ".")
+    fire("CHAT_MSG_LOOT", "Friend receives loot: " .. L(70021) .. ".")
+    check(ses.g - gold == 700 + 30 + 3000 and #ses.drops == 1 and ses.drops[1].n == "Fine Sword", "coins and looted items count, mail, spending and other people's loot don't")
+    for _ = 1, 120 do rc.tick(5) end
+    fire("PLAYER_DEAD")
+    check(ses.a == 600 and ses.dead[1].w == "The Forgotten Pools, The Barrens" and ses.deaths >= 1, "time counts while something happens, and deaths say where")
+    T = T + 200; rc.tick(5); check(ses.a == 600, "standing about doesn't count")
+    rc.save()
+    check(ses.spots[1].n == "The Forgotten Pools, The Barrens" and ses.spots[1].s == 600 and ses.spots[1].x == 950, "the spot has its share")
+    SlashCmdList.WARLOCKSIXTY("session")
+    check(rc.lines()[1]:find("10m played", 1, true) and rc.lines()[3]:find("Best spot: The Forgotten Pools", 1, true), "This session in chat: " .. rc.lines()[1])
+    fire("PLAYER_LOGOUT")
+    -- a /reload goes on with it; a long break starts another
+    local again = alt("Testranger", "Hunter", "HUNTER", {}, 22)
+    check(again.recap.session() == ses, "a /reload carries on with the same session")
+    T = T + 5000; again = alt("Testranger", "Hunter", "HUNTER", {}, 22)
+    check(again.recap.session() ~= ses and #WarlockSixtyDB.diag.recap["Testranger - Forever"] == 2, "after a long break it's a new one")
+    WarlockSixtyDB.diag.recap["Testranger - Forever"] = nil
+    UnitPosition, GetPlayerFacing, GetSubZoneText, GetRealZoneText, UnitXP, UnitXPMax, GetNumLootItems, GetLootSlotLink, GetLootSourceInfo = nil, nil, nil, nil, nil, nil, nil, nil, nil
+
+    ts.hunter.prof.skill = skill
+    GetItemInfo, Auctionator, C_Container.GetContainerItemInfo, C_Container.GetContainerNumSlots = gi, auc, cii, slots
+    GetItemStats, GetInventoryItemLink, GetLootRollItemInfo, GetLootRollItemLink, GroupLootFrame1, ContainerFrame1, C_MerchantFrame = nil, nil, nil, nil, nil, nil, nil
+  end
+  toolsSim()
   n = 0
   for k in pairs(WarlockSixtyDB.diag.errs) do if not errsBefore[k] then n = n + 1; print("     unexpected error: " .. k) end end
   check(n == 0, "neither session has an error")

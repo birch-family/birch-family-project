@@ -42,6 +42,28 @@ export function demoSavedVariables(now = Date.now()) {
       errsFor: '1.8.2',
       errs: {},
       features: 'checklist on, revive on (2 picks)',
+      recap: {
+        'Demolock - Sample': [
+          {
+            b: ago(150), e: ago(20), a: 7200, g: 412300, v: 9000, x: 0, l0: 60, l1: 60, deaths: 1,
+            drops: [
+              { n: 'Truefaith Vestments Pattern', q: 4, c: 1, g: 250000 }, { n: 'Runecloth', q: 1, c: 34, g: 61000 }, { n: 'Righteous Orb', q: 3, c: 1, g: 52000 },
+            ],
+            dead: [{ n: 'Crypt Fiend', w: 'Stratholme', t: ago(70) }],
+            spots: [
+              { n: 'Stratholme', s: 4200, g: 340000, x: 0 }, { n: "Tyr's Hand, Eastern Plaguelands", s: 2400, g: 72300, x: 0 }, { n: "Light's Hope Chapel, Eastern Plaguelands", s: 200, g: 0, x: 0 },
+            ],
+          },
+          { b: ago(1600), e: ago(1500), a: 5400, g: 151000, v: 0, x: 0, l0: 60, l1: 60, drops: [], dead: [], spots: [] },
+        ],
+        'Demohunt - Sample': [
+          {
+            b: ago(3100), e: ago(3000), a: 5100, g: 9400, v: 3100, x: 21400, l0: 19, l1: 20, deaths: 0,
+            drops: [{ n: "Raptor's End", q: 3, c: 1, g: 5200 }], dead: [],
+            spots: [{ n: 'The Forgotten Pools, The Barrens', s: 3000, g: 6900, x: 14000 }, { n: 'Camp Taurajo, The Barrens', s: 1500, g: 2500, x: 7400 }],
+          },
+        ],
+      },
       fullScan: 'ran via DBUpdate (REPLICATE_ITEM_LIST_UPDATE)',
     },
     chars: {

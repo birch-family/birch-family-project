@@ -251,12 +251,14 @@ end
 -- UnitHasLootInteraction is what Blizzard's own gamepad Interact button goes by, for your interact target
 -- and your target; CanLootUnit takes a GUID, so it can be asked about a body you're not facing.
 
--- Whose loot is it? On your own, "has loot" is enough. In a group it isn't: with group loot each body is
--- one member's to open first, and WoW doesn't document whether UNIT_LOOT and "has loot" mean loot for you or
--- for anyone. So in a group a bag needs the game to say you can loot it: CanLootUnit's second answer, or
--- UnitHasLootInteraction for the one you face. If the game then refuses ("You don't have permission to loot
--- that corpse"), that body's bag goes until the game says something new about it. What was said about each
--- body, and what came of it, is counted for Diagnostics (diag.groupLoot).
+-- Whose loot is it? In a group each body is one member's to open first (group loot), and WoW doesn't document
+-- whether UNIT_LOOT and "has loot" mean loot for you or for anyone. 1.23.0 also wanted CanLootUnit's second
+-- answer, "can loot", and so showed most bags only once you stood at the body: in a real dungeon 7 of the 12
+-- bodies the player looted had said "has loot, can't loot" until then. So that one is about reach, not about
+-- whose it is, and "has loot" is what counts, near or far. If the game then refuses ("You don't have permission
+-- to loot that corpse"), that body's bag goes until the game says something new about it. What was said about
+-- each body, and what came of it, is counted for Diagnostics (diag.groupLoot): bodies that empty without you
+-- would mean that "has loot" is said of other members' loot too.
 function group.on()
   if is(IsInGroup) then return true end
   local ok, n = pcall(GetNumGroupMembers or function() end)
@@ -276,7 +278,7 @@ function group.note(guid)
   end
   return s
 end
---- In a group: true if this body is yours to loot, as far as the game says without facing it.
+--- In a group: true if this body has loot for you, as far as the game says without facing it.
 function group.yours(guid)
   local has, can = ask(CanLootUnit, guid)
   local s, b = group.note(guid), bodies[guid]
@@ -284,29 +286,30 @@ function group.yours(guid)
     local said = tostring(has) .. "/" .. tostring(can)
     if has or not s.asked then s.asked = said end -- what it said while there was loot, not after
   end
-  local yes = has and can or (b and b.sure and has ~= false) or false
+  local yes = has or (has == nil and b and (b.told or b.sure)) or false
   if not yes then group.refused[guid] = nil end -- it says no by itself now, so a later yes is news
   return yes and not group.refused[guid], has
 end
 --- What came of it: "looted" or "refused". The first refusal stays on record, also if you looted it later.
 function group.result(guid, what)
   local s = group.note(guid)
+  if what == "gone" then s.result = s.result or "emptied without you"; return end
   s.result = s.result and s.result ~= what and "refused, then looted" or what
 end
 function group.text()
-  local by, order = {}, {}
+  local by, order, none = {}, {}, 0
   for _, s in pairs(group.seen) do
     if s.event or s.faced or (s.asked and s.asked:find("^true")) then
       local k = ("event %s, asked %s, faced %s: %s"):format(s.event or "none", s.asked or "no answer", s.faced or "never", s.result or "not tried")
       if not by[k] then by[k] = 0; order[#order + 1] = k end
       by[k] = by[k] + 1
-    end
+    else none = none + 1 end
   end
   if #order == 0 then return nil end
   table.sort(order, function(a, b) if by[a] ~= by[b] then return by[a] > by[b] end return a < b end)
   local out = {}
   for i = 1, math.min(#order, 12) do out[i] = by[order[i]] .. "x " .. order[i] end
-  return ("loot method %s; %s"):format(tostring(group.method or "not said"), table.concat(out, "; "))
+  return ("loot method %s; %s; %dx fought, no loot for you"):format(tostring(group.method or "not said"), table.concat(out, "; "), none)
 end
 
 local function hasLoot(unit)
@@ -602,6 +605,8 @@ local function alarm(kind, guid, name, inRange)
     play(RARE_SOUND)
     showBanner(tostring(name), "Rare mob " .. where, c)
   end
+  if ns.tools then ns.tools.buzz(kind == "pin" and "hunt" or "rare") end
+  if N.onAlarm then N.onAlarm(kind, tostring(name)) end
   say(("|cff%02x%02x%02x%s|r is %s."):format(c[1] * 255, c[2] * 255, c[3] * 255, tostring(name), where))
   note()
 end
@@ -1082,6 +1087,11 @@ local function drawPile()
     for guid, b in pairs(bodies) do
       if b.loot then
         local d = x and b.sx and map == b.smap and math.sqrt((b.sx - x) ^ 2 + (b.sy - y) ^ 2) or nil
+        -- 40 yards from where it died and from where you stood: you're leaving it behind. One soft shake.
+        if d and d > 40 and not b.left then
+          local off = b.x and b.map == map and math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2) or d
+          if off > 40 then b.left = true; if ns.tools then ns.tools.buzz("loot") end end
+        end
         local faced = false
         for _, t in pairs(near) do if t.guid == guid then faced = true end end
         if not faced and not (d and d > BACK_TO) then
@@ -1130,6 +1140,7 @@ local function onUnitLoot(guid, has)
     local s = group.note(guid)
     if has or not s.event then s.event = has and "yes" or "no" end
     group.refused[guid] = nil -- something changed, so ask afresh
+    if not has and s.event == "yes" then group.result(guid, "gone") end -- (after you looted it, that stands)
   end
   if not has then stats.lootNo = stats.lootNo + 1; bodies[guid], cleared[guid] = nil, nil
   else
@@ -1502,6 +1513,59 @@ function drawList()
 end
 
 -- ---------- the hunt list window ----------
+-- The part for the zone you're in: its rare beasts a Hunter can tame (Rares.lua). Hunters only.
+N.zone = { ROWS = 6, SPACE = 134 }
+function N.zone.on() return ns.rares ~= nil and select(2, UnitClass("player")) == "HUNTER" end
+
+--- Hunts every one in this zone you could tame now, or all of them if you can't tame any yet.
+function N.zone.all()
+  local level, mine, any = UnitLevel("player"), {}, ns.rares.here()
+  for _, b in ipairs(any) do if ns.rares.canTame(b, level) then mine[#mine + 1] = b end end
+  local added, full = {}, false
+  for _, b in ipairs(#mine > 0 and mine or any) do
+    if not N.isPinned(b.name) then
+      if N.add(b.name) then added[#added + 1] = b.name else full = true end
+    end
+  end
+  if #added > 0 then say("Hunting " .. table.concat(added, ", ") .. ".") end
+  if full then say(("The hunt list holds %d: remove some to add the rest."):format(MAX_PINS))
+  elseif #added == 0 then say("They're all on your hunt list already.") end
+end
+
+function N.zone.draw()
+  local part = win.zone
+  if not part then return end
+  local zone, level = ns.rares.zone(), UnitLevel("player")
+  local list = ns.rares.here(zone)
+  part.drawn = zone
+  part.title:SetText("Rare beasts to tame in " .. (zone or "this zone") .. (#list > 0 and " (click to hunt)" or ""))
+  part.none:SetText(#list == 0 and "None that I know of here. This list changes with the zone you're in." or "")
+  part.all:SetShown(#list > 1)
+  for i, r in ipairs(part.rows) do
+    local b = list[i]
+    r.name, r.beast = b and b.name or nil, b
+    if b then
+      local on = N.isPinned(b.name)
+      r.text:SetText(("%s |cff%s%d%s|r |cff999999%s|r"):format(on and ("|cffff66ff" .. b.name .. " (hunting)|r") or b.name,
+        ns.rares.canTame(b, level) and "40ff40" or "ff6060", b.level, b.elite and "+" or "", on and "" or b.family or ""))
+    end
+    r:SetShown(b ~= nil)
+  end
+end
+
+function N.zone.tip(self)
+  local b = self.beast
+  if not b then return end
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  GameTooltip:SetText(b.name)
+  GameTooltip:AddLine(("%sevel %d %s%s"):format(b.elite and "Rare elite, l" or "Rare, l", b.level, b.family or "beast", b.new and ", new in Forever" or ""), 1, 1, 1)
+  if ns.rares.canTame(b, UnitLevel("player")) then GameTooltip:AddLine("You're high enough to tame it.", 0.25, 1, 0.25)
+  else GameTooltip:AddLine(("You can tame it from level %d."):format(b.level), 1, 0.4, 0.4) end
+  if b.one then GameTooltip:AddLine("Only one of the fan lists has this one, so it may not be tameable.", 1, 0.82, 0, true) end
+  GameTooltip:AddLine(N.isPinned(b.name) and "Click to stop hunting it." or "Click to hunt it: an alarm, a skull and a line to it when it's near.", 0.7, 0.7, 0.7, true)
+  GameTooltip:Show()
+end
+
 --- Names worth hunting that aren't on the list: open "kill" quests (a single named mob first), mobs
 --- known to drop an open quest's item, then the mobs that last came near.
 function N.suggest()
@@ -1531,7 +1595,8 @@ end
 
 local function buildWindow()
   win = CreateFrame("Frame", "JBHunt", UIParent)
-  win:SetSize(400, 526)
+  local down = N.zone.on() and N.zone.SPACE or 0 -- the zone's rare beasts push the rest down
+  win:SetSize(400, 526 + down)
   win:SetPoint("CENTER")
   win:SetFrameStrata("FULLSCREEN_DIALOG")
   win:SetClampedToScreen(true)
@@ -1584,12 +1649,12 @@ local function buildWindow()
   win.mine = button("Hunt my target", 116, function() N.toggleTarget() end)
   win.mine:SetPoint("LEFT", win.add, "RIGHT", 4, 0)
 
-  local function rows(x, n, w)
+  local function rows(x, n, w, top)
     local out = {}
     for i = 1, n do
       local r = CreateFrame("Button", nil, win)
       r:SetSize(w, 26)
-      r:SetPoint("TOPLEFT", x, -122 - (i - 1) * 27)
+      r:SetPoint("TOPLEFT", x, (top or -122 - down) - (i - 1) * 27)
       r.back = r:CreateTexture(nil, "BACKGROUND")
       r.back:SetAllPoints()
       r.back:SetColorTexture(1, 1, 1, 0.06)
@@ -1603,14 +1668,34 @@ local function buildWindow()
     end
     return out
   end
-  label("GameFontNormal", 12, -102, "Hunting (click to remove)")
-  label("GameFontNormal", 206, -102, "Click to hunt")
+  if down > 0 then
+    local part = { title = label("GameFontNormal", 12, -104, nil, 290), rows = {} }
+    win.zone = part
+    -- (looked at once a second while the window is open: nothing here listens to WoW's zone events)
+    win:SetScript("OnUpdate", function(_, dt)
+      part.wait = (part.wait or 0) + (tonumber(dt) or 0)
+      if part.wait < 1 then return end
+      part.wait = 0
+      if ns.rares.zone() ~= part.drawn then N.zone.draw() end
+    end)
+    part.none = label("GameFontDisableSmall", 18, -128, nil, 360)
+    part.all = button("Hunt them all", 100, N.zone.all)
+    part.all:SetPoint("TOPRIGHT", -12, -98)
+    local left, right = rows(12, 3, 184, -124), rows(206, 3, 184, -124)
+    for i = 1, 3 do part.rows[i * 2 - 1], part.rows[i * 2] = left[i], right[i] end
+    for _, r in ipairs(part.rows) do
+      r:SetScript("OnEnter", N.zone.tip)
+      r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
+  end
+  label("GameFontNormal", 12, -102 - down, "Hunting (click to remove)")
+  label("GameFontNormal", 206, -102 - down, down > 0 and "From quests and nearby" or "Click to hunt")
   win.pins, win.ideas = rows(12, MAX_PINS, 184), rows(206, MAX_PINS, 184)
 
   local function check(x, y, text, key, tip)
     local cb = CreateFrame("CheckButton", nil, win, "UICheckButtonTemplate")
     cb:SetSize(24, 24)
-    cb:SetPoint("TOPLEFT", x, y)
+    cb:SetPoint("TOPLEFT", x, y - down)
     local l = win:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     l:SetPoint("LEFT", cb, "RIGHT", 2, 0)
     l:SetText(text)
@@ -1634,19 +1719,19 @@ local function buildWindow()
     check(10, -372, "Nearby list on screen", "huntListOff", "What's around you, also behind you, and which hunted mobs haven't been seen."),
     check(204, -372, "Alarm for rare mobs", "huntRareOff", "Outdoors: a sound, a banner and a blue beam when a rare mob comes near."),
     check(10, -398, "Quest items on the ground", "huntItemOff", "The same icon over a herb, crate or other object your quests need. WoW only shows an addon the one its Interact feature would pick, so it's one at a time, close by and in front of you. Over it if WoW gives it a nameplate, else in the middle of the screen with its name."),
-    check(204, -398, "Loot bags on bodies, chests", "huntLootOff", "A pale loot bag for the body or chest in front of you, or your dead target, while it has loot for you (in a group: once WoW says you can loot it). Green: in reach. Over it if WoW gives it a nameplate, else in the middle of the screen with its name (always so with a gamepad). Bodies you aren't facing share one bag, with an arrow to the nearest and about how far it is."),
+    check(204, -398, "Loot bags on bodies, chests", "huntLootOff", "A pale loot bag for the body or chest in front of you, or your dead target, while it has loot for you (in a group: until WoW says it isn't yours). Green: in reach. Over it if WoW gives it a nameplate, else in the middle of the screen with its name (always so with a gamepad). Bodies you aren't facing share one bag, with an arrow to the nearest and about how far it is."),
   }
   win.size = button("", 180, function()
     opt().huntSize = (opt().huntSize or 2) % #SIZES + 1
     refreshAll(); drawWin()
   end)
-  win.size:SetPoint("TOPLEFT", 12, -432)
+  win.size:SetPoint("TOPLEFT", 12, -432 - down)
   win.sound = button("", 180, function()
     opt().huntSound = (opt().huntSound or 1) % #ALARMS + 1
     play(N.alarmSound()); drawWin()
   end)
-  win.sound:SetPoint("TOPLEFT", 206, -432)
-  win.foot = label("GameFontDisableSmall", 12, -464, nil, 376)
+  win.sound:SetPoint("TOPLEFT", 206, -432 - down)
+  win.foot = label("GameFontDisableSmall", 12, -464 - down, nil, 376)
   win:Hide()
 end
 
@@ -1665,6 +1750,7 @@ function drawWin()
     r.text:SetText(e and ("%s |cff999999%s|r"):format(e.name, e.why) or "")
     r:SetShown(e ~= nil)
   end
+  N.zone.draw()
   for _, cb in ipairs(win.checks) do cb:SetChecked(opt()[cb.key] ~= true) end
   win.size:SetText("Icon size: " .. SIZES[opt().huntSize or 2][1])
   win.sound:SetText("Alarm: " .. N.alarmSound()[1])
@@ -1764,6 +1850,42 @@ ev:SetScript("OnEvent", function(_, e, unit, arg2)
   end)
   if not ok and ns.noteError then ns.noteError("Hunt " .. tostring(e), err) end
 end)
+
+-- For Places.lua: where you stand (yards north, yards west, map), the way you face, and the arrow.
+N.here, N.faces, N.buildArrow, N.turnArrow = here, faces, buildWay, turnWay
+
+--- What it's showing right now, for the Flag this button (Tools.lua).
+function N.snapshot()
+  local out = {}
+  for unit, t in pairs(near) do
+    out[#out + 1] = ("%s %s on %s%s%s"):format(tostring(t.kind), tostring(t.name or "?"), unit, t.inRange and ", in range" or "", t.art and "" or ", not drawn")
+  end
+  table.sort(out)
+  for i = #out, 9, -1 do out[i] = nil end
+  local x, y, map = here()
+  local n, l = 0, {}
+  for guid, b in pairs(bodies) do
+    if b.loot then
+      n = n + 1
+      if #l < 5 then
+        local d = x and b.x and b.map == map and math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2)
+        local id = tostring(guid):match("%-(%x+)$") or "?"
+        l[#l + 1] = ("%s (%s, %s%s%s)"):format(tostring(b.name or "?"), id:sub(-4), d and ("%d yd"):format(d) or "spot unknown", b.fixed and ", corrected" or "", b.off and ", spot dropped" or "")
+      end
+    end
+  end
+  if n > 0 then out[#out + 1] = ("%d with loot: %s"):format(n, table.concat(l, ", ")) end
+  local f = faces()
+  if guide and guide:IsShown() then
+    out[#out + 1] = ("arrow %s%s"):format(wayTo and f and ("%d degrees left of ahead"):format(math.deg((wayTo - f + math.pi) % (2 * math.pi) - math.pi)) or "without a direction",
+      guide.said and guide.said ~= "" and (", " .. guide.said) or "")
+  end
+  if #N.pins() > 0 then out[#out + 1] = "hunting " .. table.concat(N.pins(), ", ") end
+  local g = group.on and group.on() and group.text()
+  if g then out[#out + 1] = "group loot " .. g:sub(1, 200) end
+  if problem then out[#out + 1] = "problem " .. problem end
+  return table.concat(out, "; ")
+end
 
 -- For tools/addon-sim.lua only.
 N.ui = function() return { near = near, list = list, win = win, banner = banner, ticker = ticker, watcher = watcher, stats = stats, pile = pile, guide = guide, way = guide and guide.arrow, bodies = bodies, group = group, aim = aim } end
