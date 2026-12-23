@@ -3286,6 +3286,76 @@ do
         for k in pairs(errs) do if not had[k] then errs[k] = nil end end
         fire("UNIT_LOOT", "Creature-0-45", false)
       end
+      -- in a group: only what the game says you can loot, not every body with loot
+      do
+        local G, had = hh.ui().group, inGroupFlag
+        inGroupFlag = true
+        WarlockSixtyDB.diag.groupLoot = nil
+        C_PartyInfo = C_PartyInfo or {}
+        local method = C_PartyInfo.GetLootMethod
+        C_PartyInfo.GetLootMethod = function() return 3 end
+        UnitPosition = function() return north, west, 0, 1 end
+        north = 100
+        local can = {}
+        CanLootUnit = function(g) if can[g] ~= nil then return true, can[g] end return false, false end
+        local mine, theirs = "Creature-0-60", "Creature-0-61"
+        can[mine], can[theirs], dead[mine], dead[theirs] = true, false, true, true
+        fire("UNIT_LOOT", theirs, true); second()
+        check(not p.art.shown and rowText() == "", "in a group, a body with someone else's loot gets no bag")
+        fire("UNIT_LOOT", mine, true); second()
+        check(p.art.shown and not p.art.count.text:find("+1", 1, true) and rowText() == "Loot · loot", "...and yours does")
+        -- facing it: still not yours, whatever WoW's Interact picks
+        u.softinteract = { "Kolkar Drudge", theirs }; fire("PLAYER_SOFT_INTERACT_CHANGED"); settle(); second()
+        check(near.softinteract == nil, "facing someone else's body doesn't give it one")
+        -- it becomes yours: whoever it was for has looted
+        u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED")
+        can[theirs] = true; second()
+        check(p.art.count.text:find("+1", 1, true), "when it opens up to you, it gets its bag")
+        can[theirs] = false; second()
+        check(p.art.shown and not p.art.count.text:find("+1", 1, true), "...and loses it when it's not yours after all")
+        -- the game says yes but refuses: the bag goes at once, and stays away until there's news
+        local wrong = "Creature-0-62"
+        can[wrong], dead[wrong], take[wrong] = true, true, true
+        fire("UNIT_LOOT", wrong, true)
+        u.softinteract = { "Kolkar Drudge", wrong }; fire("PLAYER_SOFT_INTERACT_CHANGED"); settle()
+        check(near.softinteract and near.softinteract.kind == "take", "the game says yes: a bag")
+        fire("UI_ERROR_MESSAGE", 1, "Inventory is full.")
+        check(near.softinteract ~= nil, "another red message changes nothing")
+        ERR_LOOT_DIDNT_KILL = "You don't have permission to loot that corpse."
+        fire("UI_ERROR_MESSAGE", 1, ERR_LOOT_DIDNT_KILL); second()
+        check(near.softinteract == nil, "refused: its bag goes")
+        u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); second()
+        check(p.art.shown and not p.art.count.text:find("+1", 1, true), "...and it isn't counted when you turn away")
+        fire("UNIT_LOOT", wrong, true); second()
+        check(p.art.count.text:find("+1", 1, true), "news about it from the game counts again")
+        -- only the check for the body you face says it's yours: remembered when you turn away
+        local close = "Creature-0-63"
+        CanLootUnit = nil
+        dead[close], take[close] = true, true
+        fire("UNIT_LOOT", mine, false); fire("UNIT_LOOT", wrong, false); fire("UNIT_LOOT", theirs, false)
+        fire("UNIT_LOOT", close, true); second()
+        check(not p.art.shown, "the game doesn't say whose it is: no bag from afar")
+        u.softinteract = { "Kolkar Drudge", close }; fire("PLAYER_SOFT_INTERACT_CHANGED"); settle()
+        check(near.softinteract ~= nil, "...but one when you face it and it is yours")
+        u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); second()
+        check(p.art.shown, "...which stays when you turn away")
+        local items, source = GetNumLootItems, GetLootSourceInfo
+        GetNumLootItems, GetLootSourceInfo = function() return 2 end, function() return close end
+        fire("LOOT_OPENED")
+        GetNumLootItems, GetLootSourceInfo = items, source
+        fire("UNIT_LOOT", close, false); second()
+        check(not p.art.shown and not w.shown, "looted, it goes")
+        local text = G.text()
+        check(text:find("^loot method 3; ") and text:find("1x event yes, asked no answer, faced yes: looted", 1, true)
+          and text:find("1x event yes, asked true/true, faced yes: refused", 1, true) and text:find("1x event yes, asked true/true, faced never: not tried", 1, true),
+          "what the game said about each body, and what came of it, is there for Diagnostics")
+        -- on your own again: any loot is yours, and nothing is asked twice
+        inGroupFlag = false
+        fire("UNIT_LOOT", theirs, true); second()
+        check(p.art.shown, "out of the group, a body with loot gets a bag as before")
+        fire("UNIT_LOOT", theirs, false)
+        inGroupFlag, C_PartyInfo.GetLootMethod, ERR_LOOT_DIDNT_KILL = had, method, nil
+      end
       UnitPosition, GetPlayerFacing, GetUnitSpeed, IsItemInRange, UnitCanAttack = nil, nil, nil, nil, canAttack
     end
     CanLootUnit, UnitHasLootInteraction, UnitIsInInteractRange = nil, nil, nil
