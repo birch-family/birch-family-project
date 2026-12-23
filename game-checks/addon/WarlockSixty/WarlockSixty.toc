@@ -12,6 +12,7 @@ Rules.lua
 Disenchant.lua
 WarlockSixty.lua
 Hunter.lua
+Rares.lua
 Hunt.lua
 Shopping.lua
 Checklist.lua

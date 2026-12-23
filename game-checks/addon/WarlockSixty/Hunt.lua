@@ -1506,6 +1506,59 @@ function drawList()
 end
 
 -- ---------- the hunt list window ----------
+-- The part for the zone you're in: its rare beasts a Hunter can tame (Rares.lua). Hunters only.
+N.zone = { ROWS = 6, SPACE = 134 }
+function N.zone.on() return ns.rares ~= nil and select(2, UnitClass("player")) == "HUNTER" end
+
+--- Hunts every one in this zone you could tame now, or all of them if you can't tame any yet.
+function N.zone.all()
+  local level, mine, any = UnitLevel("player"), {}, ns.rares.here()
+  for _, b in ipairs(any) do if ns.rares.canTame(b, level) then mine[#mine + 1] = b end end
+  local added, full = {}, false
+  for _, b in ipairs(#mine > 0 and mine or any) do
+    if not N.isPinned(b.name) then
+      if N.add(b.name) then added[#added + 1] = b.name else full = true end
+    end
+  end
+  if #added > 0 then say("Hunting " .. table.concat(added, ", ") .. ".") end
+  if full then say(("The hunt list holds %d: remove some to add the rest."):format(MAX_PINS))
+  elseif #added == 0 then say("They're all on your hunt list already.") end
+end
+
+function N.zone.draw()
+  local part = win.zone
+  if not part then return end
+  local zone, level = ns.rares.zone(), UnitLevel("player")
+  local list = ns.rares.here(zone)
+  part.drawn = zone
+  part.title:SetText("Rare beasts to tame in " .. (zone or "this zone") .. (#list > 0 and " (click to hunt)" or ""))
+  part.none:SetText(#list == 0 and "None that I know of here. This list changes with the zone you're in." or "")
+  part.all:SetShown(#list > 1)
+  for i, r in ipairs(part.rows) do
+    local b = list[i]
+    r.name, r.beast = b and b.name or nil, b
+    if b then
+      local on = N.isPinned(b.name)
+      r.text:SetText(("%s |cff%s%d%s|r |cff999999%s|r"):format(on and ("|cffff66ff" .. b.name .. " (hunting)|r") or b.name,
+        ns.rares.canTame(b, level) and "40ff40" or "ff6060", b.level, b.elite and "+" or "", on and "" or b.family or ""))
+    end
+    r:SetShown(b ~= nil)
+  end
+end
+
+function N.zone.tip(self)
+  local b = self.beast
+  if not b then return end
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  GameTooltip:SetText(b.name)
+  GameTooltip:AddLine(("%sevel %d %s%s"):format(b.elite and "Rare elite, l" or "Rare, l", b.level, b.family or "beast", b.new and ", new in Forever" or ""), 1, 1, 1)
+  if ns.rares.canTame(b, UnitLevel("player")) then GameTooltip:AddLine("You're high enough to tame it.", 0.25, 1, 0.25)
+  else GameTooltip:AddLine(("You can tame it from level %d."):format(b.level), 1, 0.4, 0.4) end
+  if b.one then GameTooltip:AddLine("Only one of the fan lists has this one, so it may not be tameable.", 1, 0.82, 0, true) end
+  GameTooltip:AddLine(N.isPinned(b.name) and "Click to stop hunting it." or "Click to hunt it: an alarm, a skull and a line to it when it's near.", 0.7, 0.7, 0.7, true)
+  GameTooltip:Show()
+end
+
 --- Names worth hunting that aren't on the list: open "kill" quests (a single named mob first), mobs
 --- known to drop an open quest's item, then the mobs that last came near.
 function N.suggest()
@@ -1535,7 +1588,8 @@ end
 
 local function buildWindow()
   win = CreateFrame("Frame", "JBHunt", UIParent)
-  win:SetSize(400, 526)
+  local down = N.zone.on() and N.zone.SPACE or 0 -- the zone's rare beasts push the rest down
+  win:SetSize(400, 526 + down)
   win:SetPoint("CENTER")
   win:SetFrameStrata("FULLSCREEN_DIALOG")
   win:SetClampedToScreen(true)
@@ -1588,12 +1642,12 @@ local function buildWindow()
   win.mine = button("Hunt my target", 116, function() N.toggleTarget() end)
   win.mine:SetPoint("LEFT", win.add, "RIGHT", 4, 0)
 
-  local function rows(x, n, w)
+  local function rows(x, n, w, top)
     local out = {}
     for i = 1, n do
       local r = CreateFrame("Button", nil, win)
       r:SetSize(w, 26)
-      r:SetPoint("TOPLEFT", x, -122 - (i - 1) * 27)
+      r:SetPoint("TOPLEFT", x, (top or -122 - down) - (i - 1) * 27)
       r.back = r:CreateTexture(nil, "BACKGROUND")
       r.back:SetAllPoints()
       r.back:SetColorTexture(1, 1, 1, 0.06)
@@ -1607,14 +1661,34 @@ local function buildWindow()
     end
     return out
   end
-  label("GameFontNormal", 12, -102, "Hunting (click to remove)")
-  label("GameFontNormal", 206, -102, "Click to hunt")
+  if down > 0 then
+    local part = { title = label("GameFontNormal", 12, -104, nil, 290), rows = {} }
+    win.zone = part
+    -- (looked at once a second while the window is open: nothing here listens to WoW's zone events)
+    win:SetScript("OnUpdate", function(_, dt)
+      part.wait = (part.wait or 0) + (tonumber(dt) or 0)
+      if part.wait < 1 then return end
+      part.wait = 0
+      if ns.rares.zone() ~= part.drawn then N.zone.draw() end
+    end)
+    part.none = label("GameFontDisableSmall", 18, -128, nil, 360)
+    part.all = button("Hunt them all", 100, N.zone.all)
+    part.all:SetPoint("TOPRIGHT", -12, -98)
+    local left, right = rows(12, 3, 184, -124), rows(206, 3, 184, -124)
+    for i = 1, 3 do part.rows[i * 2 - 1], part.rows[i * 2] = left[i], right[i] end
+    for _, r in ipairs(part.rows) do
+      r:SetScript("OnEnter", N.zone.tip)
+      r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
+  end
+  label("GameFontNormal", 12, -102 - down, "Hunting (click to remove)")
+  label("GameFontNormal", 206, -102 - down, down > 0 and "From quests and nearby" or "Click to hunt")
   win.pins, win.ideas = rows(12, MAX_PINS, 184), rows(206, MAX_PINS, 184)
 
   local function check(x, y, text, key, tip)
     local cb = CreateFrame("CheckButton", nil, win, "UICheckButtonTemplate")
     cb:SetSize(24, 24)
-    cb:SetPoint("TOPLEFT", x, y)
+    cb:SetPoint("TOPLEFT", x, y - down)
     local l = win:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     l:SetPoint("LEFT", cb, "RIGHT", 2, 0)
     l:SetText(text)
@@ -1644,13 +1718,13 @@ local function buildWindow()
     opt().huntSize = (opt().huntSize or 2) % #SIZES + 1
     refreshAll(); drawWin()
   end)
-  win.size:SetPoint("TOPLEFT", 12, -432)
+  win.size:SetPoint("TOPLEFT", 12, -432 - down)
   win.sound = button("", 180, function()
     opt().huntSound = (opt().huntSound or 1) % #ALARMS + 1
     play(N.alarmSound()); drawWin()
   end)
-  win.sound:SetPoint("TOPLEFT", 206, -432)
-  win.foot = label("GameFontDisableSmall", 12, -464, nil, 376)
+  win.sound:SetPoint("TOPLEFT", 206, -432 - down)
+  win.foot = label("GameFontDisableSmall", 12, -464 - down, nil, 376)
   win:Hide()
 end
 
@@ -1669,6 +1743,7 @@ function drawWin()
     r.text:SetText(e and ("%s |cff999999%s|r"):format(e.name, e.why) or "")
     r:SetShown(e ~= nil)
   end
+  N.zone.draw()
   for _, cb in ipairs(win.checks) do cb:SetChecked(opt()[cb.key] ~= true) end
   win.size:SetText("Icon size: " .. SIZES[opt().huntSize or 2][1])
   win.sound:SetText("Alarm: " .. N.alarmSound()[1])

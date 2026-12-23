@@ -2832,6 +2832,31 @@ do
     w.ideas[1]:Click()
     check(hh.isPinned("barak kodobane") and w.pins[1].name == "Barak Kodobane" and hunt.hunt[1] == "Barak Kodobane" and rowText():find("Barak Kodobane · not seen", 1, true),
       "clicking one puts it on this character's hunt list, and the Nearby list says it hasn't been seen")
+    -- the rare beasts of the zone you're in
+    local z, wasLevel = w.zone, UnitLevel
+    check(z.title.text:find("in this zone", 1, true) and not z.rows[1].shown and z.none.text ~= "", "with no zone name there's nothing to pick, and the window says so")
+    function GetRealZoneText() return "The Barrens" end
+    function UnitLevel() return 19 end
+    w.scripts.OnUpdate(w, 1.1)
+    check(z.title.text:find("Rare beasts to tame in The Barrens", 1, true) and z.none.text == "" and z.rows[1].name == "Dishu" and z.rows[5].name == "Azzere the Skyblade" and not z.rows[6].shown,
+      "changing zone while the window is open lists that zone's rare beasts, lowest level first")
+    check(z.rows[3].text.text:find("|cff40ff4019+", 1, true) and z.rows[4].text.text:find("|cffff606023+", 1, true), "a level you can tame is green, a higher one red, a rare elite has a +")
+    z.rows[4]:Click()
+    check(hh.isPinned("Humar the Pridelord") and z.rows[4].text.text:find("(hunting)", 1, true), "clicking one hunts it, and it stays in the list, marked")
+    z.rows[4]:Click()
+    check(not hh.isPinned("Humar the Pridelord"), "clicking it again stops")
+    z.all:Click()
+    check(hh.isPinned("Dishu") and hh.isPinned("Snort the Heckler") and hh.isPinned("Takk the Leaper") and not hh.isPinned("Humar the Pridelord"), "Hunt them all takes those you can tame now")
+    for _, name in ipairs({ "Dishu", "Snort the Heckler", "Takk the Leaper" }) do hh.remove(name) end
+    z.rows[4].scripts.OnEnter(z.rows[4])
+    check(table.concat(GameTooltip.lines, " "):find("Rare elite, level 23 Cat You can tame it from level 23", 1, true), "pointing at one says what it is and when you can tame it")
+    function GetRealZoneText() return "Barrens" end
+    check(#hns.rares.here() == 5 and #hns.rares.here("Orgrimmar") == 0, "a zone is found with or without its The, and an unknown one is just empty")
+    for zone, list in pairs(hns.rares.BY_ZONE) do
+      if #list > hh.zone.ROWS then error(zone .. " has more beasts than the window has rows") end
+      for i = 2, #list do if list[i].level < list[i - 1].level then error(zone .. " isn't in level order") end end
+    end
+    GetRealZoneText, UnitLevel = nil, wasLevel
     w.box:SetText("  Mazz[ra];nache ")
     w.add:Click()
     check(hh.isPinned("Mazzranache"), "a typed name is cleaned of brackets, slashes and the like")
