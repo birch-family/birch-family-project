@@ -45,6 +45,10 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
   saved file as `WarlockSixtyBoard`, which the addon reads when it loads. (WoW rewrites that file
   whenever it saves, so it is never written while WoW runs.) Each tick has a time, and wherever it
   was made, the latest one counts (`pickRec` in `src/model.js`, `R.newest` in `Rules.lua`).
+- **Saved logs.** The page's **Saved logs** panel keeps up to 10 pasted logs (`logs` in the database: text,
+  time, an optional note; the last 20,000 characters of a long one). A paste is kept on the device first
+  and sent when the database takes it, so nothing is lost offline. The panel also has the Konsole
+  command for the Deck's own log after a freeze.
 - **When it updates.** WoW only writes addon data when you **log out or `/reload`**. The checklist
   updates a few seconds after that, not mid-dungeon.
 
@@ -57,6 +61,7 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
    repo root (`firebase.json` points it at the `rpg-gamemaster` database). The checklist can't save
    anything until this is done. **1.3.0 changed them** (the `cmd` and `deck` nodes for "Update the
   Deck now"); until they're republished, that button says so and everything else keeps working.
+  **v0.25.4 changed them too** (the `logs` node): until then a pasted log stays on that device, and says so.
 2. **Start the checklist.** Open `/game-checks/` on your phone, type a family passcode and press
    **Start a new checklist**. Every other device just types the same passcode.
 3. **Set up the Steam Deck.** Switch to Desktop Mode, open Konsole and paste the command from the
@@ -668,6 +673,9 @@ To fix it:
 
 Other places to look:
 - In game: `/w60 log` lists what the addon recorded.
+- Agents: when the environment variable `W60` is set, it's the owner's passcode, given so an agent can read the
+  checklist (`checklistKey` in `src/sync.js` makes the key): the uploaded save, its diagnostics, saved logs. Read only,
+  unless the owner asks for a change, and never write the passcode or the key in this public repository.
 - On the Deck: `~/.config/warlocksixty/sync.sh status` shows the game folder, the saved file, whether
   the "Update the Deck now" listener is running, and the last sync log lines. The full log is in `~/.config/warlocksixty/sync.log`.
 - **"Couldn't read the game data the Deck uploaded"**: the database takes 60,000 characters, and WoW's

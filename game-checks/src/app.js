@@ -740,7 +740,7 @@ $('logForm').addEventListener('submit', async (e) => {
   const why = await flushLogs();
   const cut = raw.trim().length > MAX_LOG_CHARS ? ` It was long, so only the last ${MAX_LOG_CHARS.toLocaleString()} characters were kept.` : '';
   msg.textContent = ({
-    '': 'Saved. Open this page on your phone to copy it from there.',
+    '': 'Saved. It shows up on every device that uses this checklist.',
     denied: "Saved on this device only. To share logs between devices, the family database's rules need publishing again (see game-checks/README.md). You can still copy it here.",
     offline: "Saved on this device. It'll be shared when you're back online.",
   })[why] + cut;

@@ -2,7 +2,7 @@
 // This is the single source of truth so no app can drift onto a separate version.
 // Use `node scripts/bump-version.mjs vX.Y.Z` to update this file and all HTML pills together.
 
-export const REPO_VERSION = 'v0.25.3';
+export const REPO_VERSION = 'v0.25.4';
 
 export const REPO_VERSION_BARE = REPO_VERSION.replace(/^v/i, '');
 
