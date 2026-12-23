@@ -405,12 +405,14 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
     have loot for you, wherever you look or stand. As a fallback, mobs you targeted, or whose nameplate went
     during a fight, are asked about once a second. Each is kept for three minutes.
   - **In a group** a body with loot isn't always yours (group loot gives each body to one member first), and WoW
-    doesn't document whether `UNIT_LOOT` means loot for you or for anyone. So there a bag needs the game to say
-    *you* can loot it: `CanLootUnit`'s second answer, or `UnitHasLootInteraction` for the body you face. A body
-    that opens up to you later gets its bag then. If WoW refuses ("You don't have permission to loot that
+    doesn't document whether `UNIT_LOOT` and `CanLootUnit`'s "has loot" mean loot for you or for anyone. A bag
+    goes by "has loot", near or far. (1.23.0 also wanted its second answer, "can loot", but in a real dungeon
+    that said no for 7 of the 12 bodies the player then looted: it's about being close enough.) A body
+    that gets loot for you later gets its bag then. If WoW refuses ("You don't have permission to loot that
     corpse"), that bag goes until the game says something new about the body. On your own nothing changes.
     Diagnostics' "Loot in a group" line counts what WoW answered for each body and whether you looted it or were
-    refused, to check these rules against real groups. It keeps your last group session.
+    refused, or it was emptied without you (which would mean "has loot" covers other members' loot too), to
+    check these rules against real groups. It keeps your last group session.
   - **The arrow** is a solid one lying flat, seen from behind and above like your character: pointing up the
     screen (small tip) is ahead of you, pointing down (big tip) is behind you. It turns as you do, up to 30
     times a second (0.03 ms each in the simulator), and is drawn from plain quads (`SetVertexOffset`), no image.

@@ -251,12 +251,14 @@ end
 -- UnitHasLootInteraction is what Blizzard's own gamepad Interact button goes by, for your interact target
 -- and your target; CanLootUnit takes a GUID, so it can be asked about a body you're not facing.
 
--- Whose loot is it? On your own, "has loot" is enough. In a group it isn't: with group loot each body is
--- one member's to open first, and WoW doesn't document whether UNIT_LOOT and "has loot" mean loot for you or
--- for anyone. So in a group a bag needs the game to say you can loot it: CanLootUnit's second answer, or
--- UnitHasLootInteraction for the one you face. If the game then refuses ("You don't have permission to loot
--- that corpse"), that body's bag goes until the game says something new about it. What was said about each
--- body, and what came of it, is counted for Diagnostics (diag.groupLoot).
+-- Whose loot is it? In a group each body is one member's to open first (group loot), and WoW doesn't document
+-- whether UNIT_LOOT and "has loot" mean loot for you or for anyone. 1.23.0 also wanted CanLootUnit's second
+-- answer, "can loot", and so showed most bags only once you stood at the body: in a real dungeon 7 of the 12
+-- bodies the player looted had said "has loot, can't loot" until then. So that one is about reach, not about
+-- whose it is, and "has loot" is what counts, near or far. If the game then refuses ("You don't have permission
+-- to loot that corpse"), that body's bag goes until the game says something new about it. What was said about
+-- each body, and what came of it, is counted for Diagnostics (diag.groupLoot): bodies that empty without you
+-- would mean that "has loot" is said of other members' loot too.
 function group.on()
   if is(IsInGroup) then return true end
   local ok, n = pcall(GetNumGroupMembers or function() end)
@@ -276,7 +278,7 @@ function group.note(guid)
   end
   return s
 end
---- In a group: true if this body is yours to loot, as far as the game says without facing it.
+--- In a group: true if this body has loot for you, as far as the game says without facing it.
 function group.yours(guid)
   local has, can = ask(CanLootUnit, guid)
   local s, b = group.note(guid), bodies[guid]
@@ -284,29 +286,30 @@ function group.yours(guid)
     local said = tostring(has) .. "/" .. tostring(can)
     if has or not s.asked then s.asked = said end -- what it said while there was loot, not after
   end
-  local yes = has and can or (b and b.sure and has ~= false) or false
+  local yes = has or (has == nil and b and (b.told or b.sure)) or false
   if not yes then group.refused[guid] = nil end -- it says no by itself now, so a later yes is news
   return yes and not group.refused[guid], has
 end
 --- What came of it: "looted" or "refused". The first refusal stays on record, also if you looted it later.
 function group.result(guid, what)
   local s = group.note(guid)
+  if what == "gone" then s.result = s.result or "emptied without you"; return end
   s.result = s.result and s.result ~= what and "refused, then looted" or what
 end
 function group.text()
-  local by, order = {}, {}
+  local by, order, none = {}, {}, 0
   for _, s in pairs(group.seen) do
     if s.event or s.faced or (s.asked and s.asked:find("^true")) then
       local k = ("event %s, asked %s, faced %s: %s"):format(s.event or "none", s.asked or "no answer", s.faced or "never", s.result or "not tried")
       if not by[k] then by[k] = 0; order[#order + 1] = k end
       by[k] = by[k] + 1
-    end
+    else none = none + 1 end
   end
   if #order == 0 then return nil end
   table.sort(order, function(a, b) if by[a] ~= by[b] then return by[a] > by[b] end return a < b end)
   local out = {}
   for i = 1, math.min(#order, 12) do out[i] = by[order[i]] .. "x " .. order[i] end
-  return ("loot method %s; %s"):format(tostring(group.method or "not said"), table.concat(out, "; "))
+  return ("loot method %s; %s; %dx fought, no loot for you"):format(tostring(group.method or "not said"), table.concat(out, "; "), none)
 end
 
 local function hasLoot(unit)
@@ -1130,6 +1133,7 @@ local function onUnitLoot(guid, has)
     local s = group.note(guid)
     if has or not s.event then s.event = has and "yes" or "no" end
     group.refused[guid] = nil -- something changed, so ask afresh
+    if not has and s.event == "yes" then group.result(guid, "gone") end -- (after you looted it, that stands)
   end
   if not has then stats.lootNo = stats.lootNo + 1; bodies[guid], cleared[guid] = nil, nil
   else
@@ -1634,7 +1638,7 @@ local function buildWindow()
     check(10, -372, "Nearby list on screen", "huntListOff", "What's around you, also behind you, and which hunted mobs haven't been seen."),
     check(204, -372, "Alarm for rare mobs", "huntRareOff", "Outdoors: a sound, a banner and a blue beam when a rare mob comes near."),
     check(10, -398, "Quest items on the ground", "huntItemOff", "The same icon over a herb, crate or other object your quests need. WoW only shows an addon the one its Interact feature would pick, so it's one at a time, close by and in front of you. Over it if WoW gives it a nameplate, else in the middle of the screen with its name."),
-    check(204, -398, "Loot bags on bodies, chests", "huntLootOff", "A pale loot bag for the body or chest in front of you, or your dead target, while it has loot for you (in a group: once WoW says you can loot it). Green: in reach. Over it if WoW gives it a nameplate, else in the middle of the screen with its name (always so with a gamepad). Bodies you aren't facing share one bag, with an arrow to the nearest and about how far it is."),
+    check(204, -398, "Loot bags on bodies, chests", "huntLootOff", "A pale loot bag for the body or chest in front of you, or your dead target, while it has loot for you (in a group: until WoW says it isn't yours). Green: in reach. Over it if WoW gives it a nameplate, else in the middle of the screen with its name (always so with a gamepad). Bodies you aren't facing share one bag, with an arrow to the nearest and about how far it is."),
   }
   win.size = button("", 180, function()
     opt().huntSize = (opt().huntSize or 2) % #SIZES + 1
