@@ -419,6 +419,18 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
     you face and how far range checks say it is (in steps of 5 yards, up to 40). The last good note before it
     dies is the spot, and it isn't moved after that. The arrow points there, with "~25 yd" beside it. Expect it to
     be some yards off. Under 8 yards there's no arrow; 150 yards from where you stood, the body is dropped.
+  - **Correcting the direction** (1.24.0): the first spot is straight ahead of where you faced, but you can shoot
+    something well to your side, and then it's off by that angle. After the fight WoW gives two more clues: the
+    moment your dead target is within 28 yards, and the moment its Interact picks the body in front of you. Each
+    time every spot at that distance is weighed (the distance you shot from, the side you faced, the way you walk
+    or face now) and the best one replaces the first, unless the first fits about as well. In a simulation of
+    kills from 30 yards at up to 45 degrees off, walking to the body, the average error went from 37 to 12
+    degrees; walking somewhere else it stays about the same. The arrow counts from the way your *character*
+    faces: WoW doesn't tell an addon where the camera looks.
+  - `/w60 aim` switches the correcting off or on. Diagnostics' "Loot arrow" line keeps the last 12 bodies you
+    looted from further off: how many degrees the first spot was off, and after correcting.
+  - **Click a loot row in the Nearby list** to stop tracking it: every body or chest that row stands for loses its
+    bag and arrow, until `/reload`. (Clicking a mob still hunts it.)
   - **If WoW can say how far the body is now** (it's still your target), that wins. When the two can't both be
     right the arrow goes, and only what WoW says stays: "within 28 yd" or "over 28 yd".
   - **Not known where it lies** (your pet killed it, say): once you've walked off, the arrow leads back to where

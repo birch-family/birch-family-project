@@ -457,6 +457,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     ...(d.nearby ? [`Nearby quest mobs: ${d.nearby}`] : []),
     ...(d.hunt ? [`Hunt: ${d.hunt}`] : []),
     ...(d.interact ? [`Interact target: ${d.interact}`] : []),
+    ...(d.aim ? [`Loot arrow, degrees off when looted: ${d.aim}`] : []),
     ...(d.groupLoot ? [`Loot in a group: ${d.groupLoot}`] : []),
     ...(d.plates ? [`Nameplate range: ${d.plates}`] : []),
     ...(d.disenchant ? [`Disenchant bag fade: ${d.disenchant}`] : []),

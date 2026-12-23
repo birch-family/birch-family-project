@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.23.0"
+local VERSION = "1.24.0"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -3467,6 +3467,11 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
       tostring(aucProcessHooked), tostring(aucBusHooked), tostring(aucReplicateHooked), tostring(aucMixinHooked), tostring(aucFrameRefHooked)))
     local uList = getUndercutItems()
     say(("Tracked active items: %d undercut"):format(#uList))
+    return
+  end
+  if msg == "aim" then
+    say(ns.hunt.toggleAim() and "The loot arrow corrects its direction as you walk up: on."
+      or "The loot arrow keeps its first direction now. /w60 aim turns the correcting back on.")
     return
   end
   if msg == "pointer" then

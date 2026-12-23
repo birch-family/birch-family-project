@@ -3264,6 +3264,61 @@ do
       check(not p.art.shown and not w.shown, "after three minutes it's dropped")
       local st = hh.ui().stats
       check(st.lootYes == 6 and st.lootNo == 5, "Diagnostics count the game's loot events")
+      -- shot while standing at an angle to it: the spot is off by that angle, until WoW says more
+      do
+        local A, cid, was = hh.ui().aim, CheckInteractDistance, WarlockSixtyDB.diag.aim
+        UnitPosition = function() return north, west, 0, 1 end
+        WarlockSixtyDB.diag.aim = nil
+        local body = "Creature-0-70"
+        local bx, by = 100 + 32 * math.cos(0.7), 50 + 32 * math.sin(0.7) -- 40 degrees to your left
+        local function real() return math.atan2(by - west, bx - north) end
+        local function dist() return math.sqrt((bx - north) ^ 2 + (by - west) ^ 2) end
+        local function off() local rec = hh.ui().bodies[body]; return math.deg(math.abs(math.atan2(rec.y - west, rec.x - north) - real())) end
+        CheckInteractDistance = function(_, i) return dist() <= (i == 4 and 28 or 10) end
+        local items = IsItemInRange
+        IsItemInRange = function(id) if reach[id] and not dead[body] then return dist() <= reach[id] end end
+        local function shoot()
+          north, west, facing = 100, 50, 0
+          dead[body], world[body] = nil, { bx, by }
+          u.target = { "Kolkar Drudge", body }; fire("PLAYER_TARGET_CHANGED"); state.combat = true; second()
+          dead[body], take[body] = true, true; fire("UNIT_LOOT", body, true); state.combat = false; second()
+        end
+        local function walk(yards, way)
+          for _ = 1, yards do
+            facing = way or real()
+            north, west = north + math.cos(facing), west + math.sin(facing)
+            T = T + 0.2; hh.ui().watcher.scripts.OnUpdate(hh.ui().watcher, 0.21)
+          end
+        end
+        shoot()
+        check(near.target and way.shown and math.abs(off() - 40) < 3, "shot at an angle, the first spot is off by it")
+        walk(2)
+        check(off() > 35 and A.fixes == 0, "without a clue it isn't touched")
+        walk(6)
+        check(A.fixes == 1 and off() < 15 and way.shown and math.abs(way.angle) < 0.27, "once WoW says it's within 28 yards the arrow turns to where it really is")
+        walk(20)
+        local count, source = GetNumLootItems, GetLootSourceInfo
+        GetNumLootItems, GetLootSourceInfo = function() return 1 end, function() return body end
+        fire("LOOT_OPENED")
+        GetNumLootItems, GetLootSourceInfo = count, source
+        check(tostring(WarlockSixtyDB.diag.aim):find("^30%-35 yd: off 4%d, then %d+$"), "when you loot it, Diagnostics note how far off the arrow was, before and after")
+        fire("UNIT_LOOT", body, false); take[body] = nil; second()
+        -- faced squarely: it was right, and stays put
+        bx, by = 132, 50
+        shoot(); walk(12)
+        check(A.fixes == 1 and off() < 1, "shot straight ahead, the arrow was right and isn't moved")
+        fire("UNIT_LOOT", body, false); take[body] = nil; second()
+        -- switched off
+        bx, by = 100 + 32 * math.cos(0.7), 50 + 32 * math.sin(0.7)
+        SlashCmdList.WARLOCKSIXTY("aim"); shoot(); walk(10)
+        check(A.fixes == 1 and off() > 30, "/w60 aim turns that off")
+        SlashCmdList.WARLOCKSIXTY("aim")
+        check(not WarlockSixtyDB.opt.huntAimOff, "...and on again")
+        fire("UNIT_LOOT", body, false); take[body] = nil
+        u.target = nil; fire("PLAYER_TARGET_CHANGED"); second()
+        CheckInteractDistance, IsItemInRange, WarlockSixtyDB.diag.aim = cid, items, was
+        north, west, facing = 100, 50, 0
+      end
       -- the game refuses the arrow's drawing: the bag must still show, and it isn't tried again
       do
         local errs, had = WarlockSixtyDB.diag.errs, {}
@@ -3285,6 +3340,27 @@ do
         check(p.art.shown and not guide().shown and hh.ui().watcher.shown, "if it refuses the distance too, there's still the bag")
         for k in pairs(errs) do if not had[k] then errs[k] = nil end end
         fire("UNIT_LOOT", "Creature-0-45", false)
+      end
+      -- clicking a loot row: no longer tracked
+      do
+        local one, two, other = "Creature-0-80", "Creature-0-81", "Creature-0-82"
+        for _, g in ipairs({ one, two, other }) do
+          dead[g], take[g] = true, true; fire("UNIT_LOOT", g, true)
+          hh.ui().bodies[g].name = g == other and "Plainstrider" or "Kolkar Drudge"
+        end
+        u.softinteract = { "Kolkar Drudge", one }; fire("PLAYER_SOFT_INTERACT_CHANGED"); settle(); second()
+        check(rowText() == "Kolkar Drudge x2 · loot" or rowText():find("Kolkar Drudge", 1, true), "three bodies: a row for each name")
+        local function row(name) for _, r in ipairs(hh.ui().list.rows) do if r.shown and r.name == name then return r end end end
+        local pins = #hh.pins()
+        row("Kolkar Drudge").scripts.OnClick(row("Kolkar Drudge"))
+        check(not row("Kolkar Drudge") and near.softinteract == nil and row("Plainstrider") and #hh.pins() == pins,
+          "clicking a loot row clears all it stands for, with the bag, and hunts nothing")
+        fire("PLAYER_SOFT_INTERACT_CHANGED"); settle(); fire("UNIT_LOOT", two, true); second()
+        check(not row("Kolkar Drudge") and near.softinteract == nil, "...for good, also when you face it or the game mentions it again")
+        row("Plainstrider").scripts.OnClick(row("Plainstrider")); second()
+        check(rowText() == "" and not p.art.shown and not w.shown, "with every row cleared, bag, arrow and list go")
+        u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED")
+        for _, g in ipairs({ one, two, other }) do take[g] = nil; fire("UNIT_LOOT", g, false) end
       end
       -- in a group: only what the game says you can loot, not every body with loot
       do

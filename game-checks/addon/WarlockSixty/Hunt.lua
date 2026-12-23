@@ -73,6 +73,7 @@ local problem      -- the last thing WoW refused, for Diagnostics
 local ticker, list, win, banner, flash
 local drawList, drawWin, plateOf, lookAt
 local bodies = {} -- bodies around you by guid (its fields: "Bodies around you" below)
+local cleared = {} -- loot you clicked away in the Nearby list, by guid: no bag, arrow or row for it any more
 local group = { refused = {}, seen = {} } -- loot while in a group: see "Whose loot is it?" below
 local ITEM = "softinteract" -- the object (or NPC, or corpse) WoW's Interact would act on
 
@@ -309,6 +310,7 @@ function group.text()
 end
 
 local function hasLoot(unit)
+  if cleared[guidOf(unit) or 0] then return false end
   if isObject(unit) then
     if ask(UnitHasLootInteraction, unit) then return true end
     local name = nameOf(unit)
@@ -755,6 +757,7 @@ local function sight(shot)
     if hi > 10 then return end
     f, d = 0, 0
   end
+  b.from = d > 0 and { x, y, lo, hi, f } or nil -- what that was worked out from, for aim.fix
   b.x, b.y, b.map, b.seen, b.rough = x + math.cos(f) * d, y + math.sin(f) * d, map, now(), hi - lo > ROUGH
 end
 -- Mobs on you that aren't your target: where you stand is near enough. Others can't be told.
@@ -771,7 +774,7 @@ end
 -- It just got loot, so it lies still from here on: keep a fresh reading, else forget it.
 local function placeOf(b, guid)
   if b.x and now() - (b.seen or 0) <= OLD then return end
-  b.x, b.y, b.map, b.rough = nil, nil, nil, nil
+  b.x, b.y, b.map, b.rough, b.from = nil, nil, nil, nil, nil
   for _, p in pairs(plates) do
     if type(p) == "table" and p[1] == guid and p.x then b.x, b.y, b.map = p.x, p.y, p.map end
   end
@@ -789,8 +792,111 @@ local function liveFar(guid)
   end
 end
 
+-- Aiming better. A body is first put straight ahead of where you faced, but you can shoot something well to
+-- the side of you, and WoW tells nobody where a mob or the camera is. So that first spot can be off by the angle
+-- you stood at. After the fight WoW does give two more clues: the moment it says your target is within 28
+-- yards, and the moment its Interact picks the body (in front of you, and near). Each time, every spot that far
+-- from you is weighed: does it fit the distance you shot from, is it on the side you faced, is it where you're
+-- walking or facing now? The best one replaces the old spot. Without a clue the spot stays as it was.
+local aim = { near28 = {}, picked = nil, log = {}, fixes = 0 }
+local function apart(a, b) return math.abs((a - b + math.pi) % (2 * math.pi) - math.pi) end
+--- Which way you've been walking (over the last 3 yards), or nil.
+function aim.walk(x, y)
+  local w = aim.at
+  if not w then aim.at = { x, y }; return nil end
+  local dx, dy = x - w[1], y - w[2]
+  if dx * dx + dy * dy >= 9 then
+    aim.way, aim.at, aim.when = math.atan2(dy, dx), { x, y }, now()
+  end
+  if aim.when and now() - aim.when < 1.5 then return aim.way end
+end
+--- The body is between near and far yards from you: find the likeliest spot. front: and WoW says it's ahead of you.
+function aim.fix(b, x, y, nearest, furthest, front, way)
+  local px, py, lo, hi, f = unpack(b.from)
+  local facing = front and faces()
+  -- how badly a spot fits: 0 is perfect
+  local function cost(cx, cy, a)
+    local far = math.sqrt((cx - px) ^ 2 + (cy - py) ^ 2)
+    local c = (math.max(lo - far, far - hi, 0) / 2.5) ^ 2 + (apart(math.atan2(cy - py, cx - px), f) / math.rad(45)) ^ 2
+    if b.ring then c = c + ((math.sqrt((cx - b.ring[1]) ^ 2 + (cy - b.ring[2]) ^ 2) - 28) / 2.5) ^ 2 end
+    if way then c = c + math.min(4, (apart(a, way) / math.rad(20)) ^ 2) end -- you may be off to something else
+    if facing then c = c + (apart(a, facing) / math.rad(35)) ^ 2 end
+    return c
+  end
+  local best, bx, by
+  for r = nearest, furthest, 2 do
+    for i = 0, 119 do
+      local a = i * math.pi / 60
+      local cx, cy = x + math.cos(a) * r, y + math.sin(a) * r
+      local c = cost(cx, cy, a)
+      if not best or c < best then best, bx, by = c, cx, cy end
+    end
+  end
+  if not best or best > 16 then return end -- nothing fits: leave it alone
+  local d = math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2)
+  local still = cost(b.x, b.y, math.atan2(b.y - y, b.x - x)) + (math.max(nearest - d, d - furthest, 0) / 2.5) ^ 2
+  if still < best + 0.35 then return end -- where it was fits about as well
+  b.x0, b.y0 = b.x0 or b.x, b.y0 or b.y
+  b.x, b.y, b.off, b.fixed = bx, by, nil, { x, y }
+  aim.fixes = aim.fixes + 1
+end
+--- Five times a second while there's loot about: any new clue?
+function aim.look()
+  if opt().huntAimOff then return end
+  if InCombatLockdown and InCombatLockdown() then aim.near28, aim.picked, aim.at, aim.when = {}, nil, nil, nil; return end
+  local x, y, map = here()
+  if not x then return end
+  local way = aim.walk(x, y)
+  local guid = guidOf("target")
+  local b = guid and bodies[guid]
+  if b and b.loot and is(UnitIsDead, "target") then
+    local was, is28 = aim.near28[guid], reaches(CheckInteractDistance, "target", 4)
+    aim.near28[guid] = is28
+    if was == false and is28 and b.from and b.map == map then aim.fix(b, x, y, 28, 28, false, way); b.ring = { x, y } end
+  end
+  guid = body(ITEM) and guidOf(ITEM) or nil
+  if guid ~= aim.picked then
+    aim.picked = guid
+    b = guid and bodies[guid]
+    if b and b.loot and b.from and b.map == map then
+      local most = math.min(tonumber(M.getCvar("SoftTargetInteractRange")) or 20, 40)
+      -- it's as far as thought, if WoW's Interact reaches that far; at least it isn't nearer than a few yards
+      local d = math.max(4, math.min(most, math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2)))
+      aim.fix(b, x, y, math.max(4, d - 6), math.min(most, d + 6), true, way)
+    end
+  end
+end
+--- /w60 aim: switches the correcting off or on. Returns whether it's on now.
+function N.toggleAim()
+  opt().huntAimOff = not opt().huntAimOff or nil
+  return not opt().huntAimOff
+end
+--- You opened its loot, so you're standing at it: how good was the aim? Kept for Diagnostics, the last 12.
+function aim.check(guid)
+  local b = bodies[guid]
+  local x, y, map = here()
+  if not (b and b.from and x and b.map == map) then return end
+  local function off(px, py, tx, ty)
+    if (x - px) ^ 2 + (y - py) ^ 2 < 64 then return nil end -- it was right there: says nothing
+    return math.floor(math.deg(apart(math.atan2(ty - py, tx - px), math.atan2(y - py, x - px))) + 0.5)
+  end
+  local first = off(b.from[1], b.from[2], b.x0 or b.x, b.y0 or b.y)
+  if not first then return end
+  local after = b.fixed and off(b.fixed[1], b.fixed[2], b.x, b.y)
+  local s = ("%d-%d yd: off %d"):format(b.from[3], b.from[4], first) .. (b.fixed and (", then " .. (after or "close")) or "")
+  if type(WarlockSixtyDB) ~= "table" then return end
+  if type(WarlockSixtyDB.diag) ~= "table" then WarlockSixtyDB.diag = {} end
+  local d = WarlockSixtyDB.diag
+  if aim.log[1] == nil and type(d.aim) == "string" then -- go on from the last session's
+    for old in d.aim:gmatch("[^;]+") do aim.log[#aim.log + 1] = old:match("^%s*(.-)%s*$") end
+  end
+  aim.log[#aim.log + 1] = s
+  while #aim.log > 12 do table.remove(aim.log, 1) end
+  d.aim = table.concat(aim.log, "; ")
+end
+
 local function keep(guid, name)
-  if not guid or not N.lootOn() then return end
+  if not guid or cleared[guid] or not N.lootOn() then return end
   if not bodies[guid] then
     local n, old = 0, nil
     for g, b in pairs(bodies) do n = n + 1; if not old or b.at < bodies[old].at then old = g end end
@@ -1025,7 +1131,7 @@ local function onUnitLoot(guid, has)
     if has or not s.event then s.event = has and "yes" or "no" end
     group.refused[guid] = nil -- something changed, so ask afresh
   end
-  if not has then stats.lootNo = stats.lootNo + 1; bodies[guid] = nil
+  if not has then stats.lootNo = stats.lootNo + 1; bodies[guid], cleared[guid] = nil, nil
   else
     stats.lootYes = stats.lootYes + 1
     local b = keep(guid, M.seenName(guid) or (guidOf("target") == guid and nameOf("target")) or nil)
@@ -1056,19 +1162,21 @@ function group.onError(kind, msg)
   drawList()
   drawPile()
 end
---- You opened loot: those bodies were yours.
+--- You opened loot: in a group, those bodies were yours. And how good was the arrow?
 function group.onOpened()
-  if not N.lootOn() or not group.on() or is(IsFishingLoot) then return end
+  if not N.lootOn() or is(IsFishingLoot) then return end
   local ok, n = pcall(GetNumLootItems or function() end)
-  local done = {}
+  local done, first, more = {}, nil, false
   for slot = 1, (ok and tonumber(plain(n))) or 0 do
     local okS, guid = pcall(GetLootSourceInfo or function() end, slot)
     guid = okS and plain(guid)
     if type(guid) == "string" and not guid:find("^GameObject%-") and not guid:find("^Item%-") and not done[guid] then
       done[guid] = true
-      group.result(guid, "looted")
+      if first then more = true else first = guid end
+      if group.on() then group.result(guid, "looted") end
     end
   end
+  if first and not more then extra("aim", aim.check, first) end -- several at once: you're not standing at each
 end
 
 local function checkBodies()
@@ -1106,6 +1214,7 @@ watcher:SetScript("OnUpdate", function(_, dt)
   turned = 0
   local ok, err = pcall(function() -- five times a second: which bodies, and where from here
     if waited >= 1 then waited = 0; checkBodies() end
+    extra("aim", aim.look)
     drawPile()
   end)
   if not ok then watcher:Hide(); if guide then guide:Hide() end; if ns.noteError then ns.noteError("Hunt bodies", err) end end
@@ -1276,7 +1385,7 @@ local function buildList()
   head:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText("Nearby")
-    GameTooltip:AddLine("Mobs around you that count, also the ones behind you, the quest item in front of you, and bodies with loot. Click a name to hunt it (alarm, skull, line), or to stop. Click here for the hunt list; drag to move.", 1, 1, 1, true)
+    GameTooltip:AddLine("Mobs around you that count, also the ones behind you, the quest item in front of you, and bodies with loot. Click a mob to hunt it (alarm, skull, line), or to stop. Click loot to stop tracking it. Click here for the hunt list; drag to move.", 1, 1, 1, true)
     GameTooltip:Show()
   end)
   head:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1293,7 +1402,9 @@ local function buildList()
     r.text:SetWidth(182)
     r.text:SetJustifyH("LEFT")
     if r.text.SetWordWrap then r.text:SetWordWrap(false) end
-    r:SetScript("OnClick", function(self) if self.name then N.toggle(self.name) end end)
+    r:SetScript("OnClick", function(self)
+      if self.kind == "take" then N.clearLoot(self.name) elseif self.name then N.toggle(self.name) end
+    end)
     r:Hide()
     list.rows[i] = r
   end
@@ -1336,6 +1447,22 @@ function N.rows()
   return out
 end
 
+--- Click on a loot row: stop tracking everything it stands for ("Kolkar Drudge x3" is all three), until
+--- /reload. name is nil for the ones the game gave no name for.
+function N.clearLoot(name)
+  for guid, b in pairs(bodies) do
+    if b.loot and b.name == name then cleared[guid], bodies[guid] = true, nil end
+  end
+  local units = {}
+  for unit, t in pairs(near) do
+    if t.kind == "take" and t.name == name and t.guid then cleared[t.guid] = true; units[#units + 1] = unit end
+  end
+  for _, unit in ipairs(units) do drop(unit) end
+  N.lookItem()
+  drawList()
+  drawPile()
+end
+
 local drawn
 function drawList()
   local rows = N.listOn() and N.rows() or {}
@@ -1360,13 +1487,13 @@ function drawList()
   for i, r in ipairs(list.rows) do
     local e = lines[i] and rows[i]
     if e then
-      r.name = e.name
+      r.name, r.kind = e.name, e.kind
       r.icon:SetTexture(LOOK[e.kind][1])
       if r.icon.SetDesaturated then r.icon:SetDesaturated(e.missing and true or false) end
       r.text:SetText(lines[i])
       r:Show()
     else
-      r.name = nil
+      r.name, r.kind = nil, nil
       r:Hide()
     end
   end
@@ -1639,4 +1766,4 @@ ev:SetScript("OnEvent", function(_, e, unit, arg2)
 end)
 
 -- For tools/addon-sim.lua only.
-N.ui = function() return { near = near, list = list, win = win, banner = banner, ticker = ticker, watcher = watcher, stats = stats, pile = pile, guide = guide, way = guide and guide.arrow, bodies = bodies, group = group } end
+N.ui = function() return { near = near, list = list, win = win, banner = banner, ticker = ticker, watcher = watcher, stats = stats, pile = pile, guide = guide, way = guide and guide.arrow, bodies = bodies, group = group, aim = aim } end
