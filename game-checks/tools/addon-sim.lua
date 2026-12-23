@@ -2463,13 +2463,77 @@ do
     fire("CURRENT_SPELL_CAST_CHANGED"); settle()
     check(alphas() == "1 0.25 0.5 0.25 0.5 1 1",
       "Disenchant waiting: a white item and a non-weapon/armor green fade strongly, greens and blues above Enchanting 75 fade half, an epic and empty slots stay")
-    check(WarlockSixtyDB.diag.disenchant == "7 bag slots looked at, 4 faded (Enchanting 75)", "what it faded goes to the diagnostics")
+    check(WarlockSixtyDB.diag.disenchant == "7 bag slots looked at, 4 faded (Enchanting 75); no gamepad pointer in this client", "what it faded goes to the diagnostics")
     slots[1] = { 9002, 1 }
     settle()
     check(alphas() == "0.25 0.25 0.5 0.25 0.5 1 1", "while it waits, the bags are looked at again (a slot that changed fades too)")
     current, targetingFlag = false, false
     fire("CURRENT_SPELL_CAST_CHANGED"); settle()
     check(alphas() == "1 1 1 1 1 1 1", "cast or cancelled: every slot is back to normal")
+    do -- gamepad: Blizzard's pointer (rules as read in Blizzard_GamepadSmartNavigation) starts on the lowest level item
+      slots[1], slots[3], slots[5] = { 9001, 2 }, { 9007, 3 }, { 9008, 2 }
+      iteminfo[9001], iteminfo[9007], iteminfo[9008] = { 4, 24 }, { 2, 19 }, { 4, 22 } -- levels 24, 19, 22; the epic is 62
+      local blocked, given, padOn = 0, 0, true
+      local function gate() if state.combat then blocked = blocked + 1; return false end return true end
+      function SmartNavigation_MarkFrameIgnored(f) if gate() then f.smartNavigationIgnored = true end end
+      function SmartNavigation_ClearIgnoreStatus(f) if gate() then f.smartNavigationIgnored = nil end end
+      function SmartNavigation_IsFrameIgnored(f)
+        if f == nil or f.smartNavigationIgnored then return true end
+        local p = f.GetParent and f:GetParent()
+        return p ~= nil and SmartNavigation_IsFrameIgnored(p)
+      end
+      InputUtil = { IsGamepadUIEnabled = function() return padOn end }
+      local bag, order = ContainerFrame1, {}
+      local close, own = button(0), button(0)
+      close.GetObjectType, own.GetObjectType = function() return "Button" end, function() return "Button" end
+      own.smartNavigationIgnored = true -- one Blizzard skips itself
+      for _, b in ipairs({ close, own, unpack(btns) }) do order[#order + 1] = b; b.GetParent = function() return bag end end
+      bag.GetChildren = function() return unpack(order) end
+      local other = { GetParent = function() end }
+      SmartNavigation = { activeInfo = { frame = bag, lastButton = close }, currentButton = close,
+        GetCurrentButton = function(self) return self.currentButton end,
+        SelectFirstButton = function(self, ...)
+          given = given + select("#", ...)
+          if not gate() then return end
+          if not SmartNavigation_IsFrameIgnored(self.activeInfo.lastButton) then self.currentButton = self.activeInfo.lastButton; return end
+          for _, b in ipairs(order) do if not SmartNavigation_IsFrameIgnored(b) then self.currentButton = b; return end end
+        end }
+      local function reach() local t = {}; for i, b in ipairs(btns) do if not SmartNavigation_IsFrameIgnored(b) then t[#t + 1] = i end end; return table.concat(t, " ") end
+      local function wait(on) current, targetingFlag = on, on; fire("CURRENT_SPELL_CAST_CHANGED"); settle() end
+      check(reach() == "1 2 3 4 5 6 7", "nothing is skipped while Disenchant isn't waiting")
+      wait(true)
+      check(SmartNavigation.currentButton == btns[3], "Disenchant waiting: the pointer starts on the lowest level item (19), not the first in the bag (24)")
+      check(reach() == "1 3 5 6" and SmartNavigation_IsFrameIgnored(close), "...and the D-pad reaches only what can be disenchanted, not the bag's own buttons")
+      check(WarlockSixtyDB.diag.disenchant:find("pointer on the lowest of 4 items, level 19", 1, true) and given == 0, "...and Diagnostics says so; Blizzard's code is handed none of the addon's frames")
+      SmartNavigation.currentButton = btns[5]; settle()
+      check(SmartNavigation.currentButton == btns[5], "moving on isn't undone")
+      wait(false)
+      check(reach() == "1 2 3 4 5 6 7" and not SmartNavigation_IsFrameIgnored(close) and own.smartNavigationIgnored, "cast or cancelled: every slot is back in reach, and Blizzard's own marks are left alone")
+      slots[3] = { 9002, 1 }; wait(true)
+      check(SmartNavigation.currentButton == btns[5], "the next Disenchant starts on the next lowest")
+      -- a fight starts while it waits
+      fire("PLAYER_REGEN_DISABLED"); state.combat = true; settle()
+      check(reach() == "1 2 3 4 5 6 7" and blocked == 0, "a fight starts: the marks are off before WoW locks them")
+      wait(false); wait(true); wait(false)
+      check(reach() == "1 2 3 4 5 6 7" and blocked == 0, "in combat nothing is marked, and nothing is blocked")
+      state.combat = false; wait(true); state.combat = true; wait(false)
+      check(reach() ~= "1 2 3 4 5 6 7" and blocked == 0, "(locked before they came off)")
+      state.combat = false; fire("PLAYER_REGEN_ENABLED")
+      check(reach() == "1 2 3 4 5 6 7", "...they come off after the fight")
+      -- the pointer is in another window, or the gamepad interface is off
+      SmartNavigation.activeInfo, SmartNavigation.currentButton = { frame = other }, other; wait(true)
+      check(SmartNavigation.currentButton == other and WarlockSixtyDB.diag.disenchant:find("isn't in the bags", 1, true), "the pointer in another window is left there")
+      SmartNavigation.activeInfo = { frame = bag, lastButton = close }; settle()
+      check(SmartNavigation.currentButton == btns[5], "...until the bags have it")
+      SlashCmdList.WARLOCKSIXTY("pointer")
+      check(reach() == "1 2 3 4 5 6 7", "/w60 pointer switches it off at once"); settle()
+      check(reach() == "1 2 3 4 5 6 7" and alphas() ~= "1 1 1 1 1 1 1" and WarlockSixtyDB.diag.disenchant:find("switched off", 1, true), "...and the bags still fade")
+      SlashCmdList.WARLOCKSIXTY("pointer")
+      wait(false); padOn = false; wait(true)
+      check(reach() == "1 2 3 4 5 6 7", "with mouse and keyboard nothing is marked"); wait(false)
+      padOn = true
+      SmartNavigation, SmartNavigation_MarkFrameIgnored, SmartNavigation_ClearIgnoreStatus, SmartNavigation_IsFrameIgnored, InputUtil = nil, nil, nil, nil, nil
+    end
     C_Container.GetContainerItemInfo, GetItemInfoInstant, GetItemInfo, IsCurrentSpell, ContainerFrame1 = cii, gii, gi, nil, nil
   end
   hprofs[2] = { "Enchanting", 136244, 300, 300 }
