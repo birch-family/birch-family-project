@@ -529,3 +529,120 @@ test('createGamepadMenuNav moves focus, skips disabled items, clicks on confirm,
     }
   }
 });
+
+// A page with a stand-in clock: frames and timers run only when the test says so.
+function withPage(run) {
+  const keep = {};
+  for (const k of ['window', 'document', 'setTimeout', 'clearTimeout', 'performance']) keep[k] = globalThis[k];
+  const origNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const page = { now: 0, focused: true, pads: [], reads: 0, frames: new Map(), timers: new Map(), on: new Map(), id: 0 };
+  const listen = (type, fn) => { if (!page.on.has(type)) page.on.set(type, new Set()); page.on.get(type).add(fn); };
+  const unlisten = (type, fn) => page.on.get(type)?.delete(fn);
+  page.fire = (type, e = {}) => { for (const fn of [...(page.on.get(type) || [])]) fn(e); };
+  page.advance = (ms, frameMs = 16) => {
+    for (const end = page.now + ms; page.now < end;) {
+      page.now += frameMs;
+      const due = [...page.frames.values()];
+      page.frames.clear();
+      due.forEach((fn) => fn(page.now));
+      for (const [id, t] of [...page.timers]) if (t.at <= page.now && page.timers.delete(id)) t.fn();
+    }
+  };
+  globalThis.window = {
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+    addEventListener: listen,
+    removeEventListener: unlisten,
+    requestAnimationFrame: (fn) => { page.id += 1; page.frames.set(page.id, fn); return page.id; },
+    cancelAnimationFrame: (id) => page.frames.delete(id),
+  };
+  globalThis.document = {
+    hasFocus: () => page.focused,
+    addEventListener() {},
+    removeEventListener() {},
+    body: { classList: { add() {}, remove() {}, toggle() {} } },
+  };
+  globalThis.performance = { now: () => page.now };
+  globalThis.setTimeout = (fn, ms = 0) => { page.id += 1; page.timers.set(page.id, { fn, at: page.now + ms }); return page.id; };
+  globalThis.clearTimeout = (id) => page.timers.delete(id);
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { getGamepads: () => { page.reads += 1; return page.pads; } } });
+  try {
+    run(page);
+  } finally {
+    Object.assign(globalThis, keep);
+    if (origNavigator) Object.defineProperty(globalThis, 'navigator', origNavigator); else delete globalThis.navigator;
+  }
+}
+const readsIn = (page, ms) => { page.reads = 0; page.advance(ms); return page.reads; };
+
+test('sleepWhenAway: a page behind another window leaves the controller alone, and wakes cleanly', () => withPage((page) => {
+  page.pads = [makePad()];
+  const btn = createMockElement('a', makeRect(20, 100, 140, 48));
+  const nav = createGamepadMenuNav({ getItems: () => [btn], sleepWhenAway: true });
+  assert.ok(readsIn(page, 1000) > 50, 'in front it is read every frame');
+
+  page.fire('blur');
+  assert.ok(readsIn(page, 1000) > 50, 'a blur into an iframe of the same page changes nothing');
+
+  page.fire('blur'); // Firefox: the page still counts as focused during the event
+  page.focused = false;
+  page.advance(300);
+  page.pads = [makePad({ pressedButtons: [0] })]; // pressed for the game in front
+  assert.equal(readsIn(page, 10000), 0, 'behind another window it is never read');
+  assert.equal(page.frames.size, 0, 'and asks for no animation frames');
+  assert.equal(btn.clicked, 0);
+
+  page.focused = true;
+  page.fire('focus');
+  page.advance(200);
+  assert.equal(btn.clicked, 0, 'a button still held from the game does not press anything here');
+  page.pads = [makePad()];
+  page.advance(100);
+  page.pads = [makePad({ pressedButtons: [0] })];
+  page.advance(100);
+  assert.equal(btn.clicked, 1, 'the next press works');
+
+  page.pads = [makePad()];
+  page.focused = false;
+  page.fire('blur');
+  page.advance(3000);
+  page.focused = true; // and no focus event
+  page.advance(1100);
+  assert.ok(readsIn(page, 1000) > 50, 'it notices by itself when the focus event does not come');
+
+  page.focused = false;
+  page.fire('blur');
+  page.advance(300);
+  page.fire('pointerdown', { pointerType: 'touch' });
+  assert.ok(readsIn(page, 1000) > 50, 'a touch wakes it too');
+
+  nav.destroy();
+  assert.equal(readsIn(page, 3000), 0);
+}));
+
+test('sleepWhenAway: read less often after a minute without input, and every frame again on a press', () => withPage((page) => {
+  page.pads = [makePad()];
+  const btn = createMockElement('a', makeRect(20, 100, 140, 48));
+  const nav = createGamepadMenuNav({ getItems: () => [btn], sleepWhenAway: true });
+  page.advance(62000);
+  const idle = readsIn(page, 1000);
+  assert.ok(idle > 5 && idle <= 20, `about 16-20 a second when idle, got ${idle}`);
+  page.pads = [makePad({ pressedButtons: [0] })];
+  page.advance(100);
+  assert.equal(btn.clicked, 1, 'the first press after a pause still counts');
+  page.pads = [makePad()];
+  assert.ok(readsIn(page, 1000) > 50);
+  nav.destroy();
+}));
+
+test('without sleepWhenAway, or when the page never had focus, the controller keeps working', () => withPage((page) => {
+  page.pads = [makePad()];
+  const btn = createMockElement('a', makeRect(20, 100, 140, 48));
+  const tv = createGamepadMenuNav({ getItems: () => [btn] });
+  page.focused = false;
+  page.fire('blur');
+  assert.ok(readsIn(page, 1000) > 50, 'a TV view in an unfocused window is still controlled');
+  tv.destroy();
+  const never = createGamepadMenuNav({ getItems: () => [btn], sleepWhenAway: true });
+  assert.ok(readsIn(page, 1000) > 50, 'no blur, no sleep: hasFocus() alone is not trusted');
+  never.destroy();
+}));

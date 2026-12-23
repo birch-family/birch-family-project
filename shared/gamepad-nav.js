@@ -32,6 +32,11 @@ export function isElementNavigable(el) {
   return rect.width > 0 && rect.height > 0;
 }
 
+const BLUR_SETTLE_MS = 250; // Firefox can still call the page focused while it sends the blur event
+const AWAY_CHECK_MS = 1000; // in the background: how often to look whether the window has focus again
+const IDLE_AFTER_MS = 60000; // no controller input for this long...
+const IDLE_POLL_MS = 50; // ...and it's read 20 times a second instead of every frame
+
 /**
  * Create a gamepad menu navigator for a page or app.
  *
@@ -48,6 +53,9 @@ export function isElementNavigable(el) {
  * - wrapRow: boolean (default true)
  * - wrapColumn: boolean (default false)
  * - autoPoll: boolean (default true)
+ * - sleepWhenAway: boolean (default false): with autoPoll, stop reading the controller once this
+ *   window has lost focus to another one (a game in front of it), and read it less often after a
+ *   minute without input. Leave it off for screens watched in a window that isn't focused (TV views).
  * - focusClass: string (default 'gp-focus')
  * - bodyActiveClass: string (default 'gp-nav-active')
  * - initialDelayMs: number (default 360)
@@ -67,6 +75,7 @@ export function createGamepadMenuNav(options = {}) {
     wrapRow = true,
     wrapColumn = false,
     autoPoll = true,
+    sleepWhenAway = false,
     focusClass = 'gp-focus',
     bodyActiveClass = 'gp-nav-active',
     initialDelayMs = 360,
@@ -80,6 +89,10 @@ export function createGamepadMenuNav(options = {}) {
   let visualActive = false;
   let wasMenuActive = false;
   let rafId = null;
+  let slowTimer = null; // the loop's timer while it isn't running on animation frames
+  let blurTimer = null;
+  let away = false; // only after losing focus, so a page that never had it (or can't tell) still works
+  let lastInputAt = 0;
   let destroyed = false;
   let paused = false;
   let lastFocusCheck = 0;
@@ -262,7 +275,7 @@ export function createGamepadMenuNav(options = {}) {
    * Safe to call manually inside an existing requestAnimationFrame loop when autoPoll is false.
    */
   function step(nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()) {
-    if (destroyed || paused) return null;
+    if (destroyed || paused || away) return null;
     if (!padCount) {
       if (connectedInfo) {
         setConnected(null);
@@ -322,6 +335,7 @@ export function createGamepadMenuNav(options = {}) {
 
     const frame = inputState.update(pad, nowMs);
     if (!frame.connected) return frame;
+    if (frame.anyAction) lastInputAt = nowMs;
 
     if (!visualActive && frame.anyAction) {
       visualActive = true;
@@ -378,9 +392,40 @@ export function createGamepadMenuNav(options = {}) {
 
   // Hide visual focus ring when user switches back to pointer/touch
   function handlePointerDown(e) {
+    if (away) comeBack();
     if (e.pointerType === 'mouse' || e.pointerType === 'touch') {
       clearFocusVisual();
     }
+  }
+
+  function hasWindowFocus() {
+    return typeof document === 'undefined' || typeof document.hasFocus !== 'function' || document.hasFocus();
+  }
+
+  // Another window is in front (a blur into an iframe of this page still counts as focused).
+  function handleBlur() {
+    if (blurTimer === null) blurTimer = setTimeout(settleBlur, BLUR_SETTLE_MS);
+  }
+
+  function settleBlur() {
+    blurTimer = null;
+    if (destroyed || away || hasWindowFocus()) return;
+    away = true;
+    stopLoop();
+    if (padCount) startLoop();
+  }
+
+  function comeBack() {
+    if (blurTimer !== null) clearTimeout(blurTimer);
+    blurTimer = null;
+    if (!away) return;
+    away = false;
+    stopLoop();
+    if (destroyed || paused) return;
+    // what's held down now was pressed for the other window
+    if (padCount) consumeCurrentButtons();
+    lastInputAt = performance.now();
+    startLoop();
   }
 
   function handleGamepadConnected(e) {
@@ -401,10 +446,7 @@ export function createGamepadMenuNav(options = {}) {
 
   function handlePageHide() {
     paused = true;
-    if (rafId !== null && typeof window !== 'undefined') {
-      window.cancelAnimationFrame(rafId);
-      rafId = null;
-    }
+    stopLoop();
   }
 
   function handlePageShow(e) {
@@ -424,20 +466,39 @@ export function createGamepadMenuNav(options = {}) {
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('beforeunload', handlePageHide);
     window.addEventListener('pageshow', handlePageShow);
+    if (sleepWhenAway) {
+      window.addEventListener('blur', handleBlur);
+      window.addEventListener('focus', comeBack);
+    }
   }
 
   function loop(now) {
     rafId = null;
+    slowTimer = null;
     if (destroyed || paused) return;
+    if (away) {
+      if (hasWindowFocus()) comeBack(); // in case the focus event didn't come
+      else if (padCount) startLoop();
+      return;
+    }
     step(now);
     // sleep once the last controller is gone (step has already cleared the focus ring)
-    if (padCount && !paused) rafId = window.requestAnimationFrame(loop);
+    if (padCount) startLoop(now);
   }
 
-  function startLoop() {
-    if (!autoPoll || destroyed || paused || rafId !== null) return;
+  function startLoop(now = performance.now()) {
+    if (!autoPoll || destroyed || paused || rafId !== null || slowTimer !== null) return;
     if (typeof window === 'undefined' || !window.requestAnimationFrame) return;
-    rafId = window.requestAnimationFrame(loop);
+    if (away) slowTimer = setTimeout(() => loop(performance.now()), AWAY_CHECK_MS);
+    else if (sleepWhenAway && now - lastInputAt > IDLE_AFTER_MS) slowTimer = setTimeout(() => loop(performance.now()), IDLE_POLL_MS);
+    else rafId = window.requestAnimationFrame(loop);
+  }
+
+  function stopLoop() {
+    if (rafId !== null && typeof window !== 'undefined') window.cancelAnimationFrame(rafId);
+    if (slowTimer !== null) clearTimeout(slowTimer);
+    rafId = null;
+    slowTimer = null;
   }
 
   if (padCount) startLoop();
@@ -446,10 +507,8 @@ export function createGamepadMenuNav(options = {}) {
     destroyed = true;
     paused = true;
     unregisterCleanup();
-    if (rafId !== null && typeof window !== 'undefined') {
-      window.cancelAnimationFrame(rafId);
-      rafId = null;
-    }
+    stopLoop();
+    if (blurTimer !== null) clearTimeout(blurTimer);
     clearFocusVisual();
     if (typeof window !== 'undefined') {
       window.removeEventListener('pointerdown', handlePointerDown);
@@ -458,6 +517,8 @@ export function createGamepadMenuNav(options = {}) {
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handlePageHide);
       window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', comeBack);
     }
   }
 
