@@ -3,4 +3,5 @@
   <Binding name="JBCHECKLIST">JBChecklist_Toggle()</Binding>
   <Binding name="JBHUNTTARGET">JBHunt_Target()</Binding>
   <Binding name="JBFLAG">JBFlag_This()</Binding>
+  <Binding name="JBKEEP">JBKeep_This()</Binding>
 </Bindings>

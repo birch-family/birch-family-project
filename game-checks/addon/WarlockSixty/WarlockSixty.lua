@@ -3403,6 +3403,7 @@ local function blocked(kind)
   return function(addon, func)
     if addon ~= "WarlockSixty" then return end
     local ctx = ns.lastAction and ns.lastAction() or ""
+    if ns.worth then ns.worth.blocked(tostring(func)) end
     noteError(kind, tostring(func) .. (ctx ~= "" and (" (" .. ctx .. ")") or ""), kind .. ": " .. tostring(func))
     -- once per function: a repeating one would flood the chat
     if toldBlocked[func] then return end

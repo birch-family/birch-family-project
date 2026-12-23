@@ -2532,6 +2532,22 @@ do
       wait(false); padOn = false; wait(true)
       check(reach() == "1 2 3 4 5 6 7", "with mouse and keyboard nothing is marked"); wait(false)
       padOn = true
+      -- the same stepping at a vendor (Worth.lua picks the items)
+      do
+        local all, frame = {}, { [bag] = true }
+        for _, b in ipairs(btns) do all[b] = true end
+        SmartNavigation.activeInfo, SmartNavigation.currentButton = { frame = bag, lastButton = close }, close
+        hns.steps.go(all, { { b = btns[2] }, { b = btns[6] } }, frame)
+        check(SmartNavigation.currentButton == btns[2] and reach() == "2 6" and WarlockSixtyDB.diag.step == "pointer on one of 2 to sell", "at a vendor the pointer goes to the first item to sell and steps only between those")
+        hns.steps.go(all, { { b = btns[6] } }, frame)
+        check(SmartNavigation.currentButton == btns[6] and reach() == "6", "that one sold, it moves on to the next")
+        SmartNavigation.currentButton, SmartNavigation.activeInfo = other, { frame = other }
+        hns.steps.go(all, { { b = btns[6] } }, frame)
+        check(SmartNavigation.currentButton == other, "in the vendor's own window it's left alone")
+        hns.steps.stop()
+        check(reach() == "1 2 3 4 5 6 7", "and afterwards every slot is back in reach")
+        SmartNavigation.currentButton = close
+      end
       SmartNavigation, SmartNavigation_MarkFrameIgnored, SmartNavigation_ClearIgnoreStatus, SmartNavigation_IsFrameIgnored, InputUtil = nil, nil, nil, nil, nil
     end
     C_Container.GetContainerItemInfo, GetItemInfoInstant, GetItemInfo, IsCurrentSpell, ContainerFrame1 = cii, gii, gi, nil, nil
@@ -3801,7 +3817,7 @@ do
   SlashCmdList.WARLOCKSIXTY("profit"); SlashCmdList.WARLOCKSIXTY("ah")
   check(#chat > before, "the slash commands answer there too")
   -- ---------- the tools window: Flag this and rumble (Tools.lua) ----------
-  do
+  function toolsSim() -- (a function: Lua allows 200 locals in one)
     WarlockSixtyDB.diag.flags = nil
     local ts, me2 = alt("Testranger", "Hunter", "HUNTER", {}, 21)
     local tools, realGet = ts.tools, GetTime
@@ -3850,7 +3866,112 @@ do
     ts.jb.flagButton.scripts.OnClick(ts.jb.flagButton, "RightButton")
     check(not tw.shown, "right-clicking the flag opens and closes the tools window")
     GetTime, GetSubZoneText, GetRealZoneText = realGet, nil, nil
+
+    -- ---------- what items are worth (Worth.lua) ----------
+    -- { name, quality, item level, class, subclass, slot, vendor, bind, stats }
+    local gear = {
+      [70001] = { "Cracked Tusk", 0, 1, 15, 0, "", 25 },
+      [70002] = { "Trail Boots", 2, 22, 4, 2, "INVTYPE_FEET", 400, 2, { ITEM_MOD_AGILITY_SHORT = 6, ITEM_MOD_STAMINA_SHORT = 5 } },
+      [70003] = { "Worn Boots", 1, 12, 4, 2, "INVTYPE_FEET", 90, 0, { ITEM_MOD_STAMINA_SHORT = 2, ITEM_MOD_SPIRIT_SHORT = 3 } },
+      [70004] = { "Cloth Hood", 2, 24, 4, 1, "INVTYPE_HEAD", 300, 2, { ITEM_MOD_INTELLECT_SHORT = 9 } },
+      [70005] = { "Plate Belt", 2, 40, 4, 4, "INVTYPE_WAIST", 900, 1, { ITEM_MOD_STRENGTH_SHORT = 9 } },
+      [70006] = { "Fishing Pole", 1, 1, 2, 20, "INVTYPE_2HWEAPON", 20, 0, {} },
+      [70007] = { "Fine Cap", 1, 20, 4, 2, "INVTYPE_HEAD", 500, 0, { ITEM_MOD_STAMINA_SHORT = 1 } },
+      [70008] = { "Good Cap", 2, 24, 4, 2, "INVTYPE_HEAD", 500, 2, { ITEM_MOD_AGILITY_SHORT = 8 } },
+      [70009] = { "Silver Ore", 1, 20, 7, 7, "", 75, 0 },
+      [70010] = { "Odd Charm", 3, 24, 4, 0, "INVTYPE_TRINKET", 500, 2, {} },
+      [70011] = { "Unscanned Belt", 2, 24, 4, 1, "INVTYPE_WAIST", 100, 2, { ITEM_MOD_INTELLECT_SHORT = 3 } },
+      [10998] = { "Lesser Astral Essence", 2, 25, 7, 12, "", 0, 0 }, [10940] = { "Strange Dust", 1, 10, 7, 12, "", 0, 0 },
+    }
+    local function L(id) return "|cffffffff|Hitem:" .. id .. "::::|h[" .. gear[id][1] .. "]|h|r" end
+    local function idIn(x) return type(x) == "number" and x or tonumber(tostring(x):match("item:(%d+)")) end
+    local gi, prices, cii, slots, auc = GetItemInfo, {}, C_Container.GetContainerItemInfo, C_Container.GetContainerNumSlots, Auctionator
+    GetItemInfo = function(x)
+      local i = gear[idIn(x) or 0]
+      if not i then return gi(x) end
+      return i[1], L(idIn(x)), i[2], i[3], 1, "", "", 1, i[6], 1, i[7], i[4], i[5], i[8]
+    end
+    GetItemStats = function(l) local i = gear[idIn(l)]; return i and i[9] end
+    local worn = { [8] = 70003, [1] = 70008 }
+    GetInventoryItemLink = function(_, s) return worn[s] and L(worn[s]) end
+    Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function(_, id) return prices[id] end } } }
+    local worth = ts.worth
+    local c = worth.compare(L(70002))
+    check(c.usable and c.better and c.worn == "Worn Boots" and c.diff == "+6 agility, -3 spirit, +3 stamina", "gear is compared stat by stat with what you wear: " .. c.diff)
+    check(worth.compare(L(70005)).usable == false and worth.compare(L(70006)).usable == true and worth.compare(L(70009)) == nil, "what your class can't wear counts as unusable, a material isn't gear")
+    local function tag(id, n, bound) worth.forget(); return (worth.verdict(L(id), n, bound)) end
+    check(tag(70001) == nil and tag(70002) == nil and tag(70006) == nil and tag(70010) == nil, "greys, upgrades, tools and trinkets get no tag")
+    check(tag(70003) == "SELL" and tag(70007) == "SELL", "a plain worse piece: SELL")
+    check(tag(70004) == nil, "a green without an auction price is left alone")
+    prices[70004] = 4000
+    check(tag(70004) == "AH" and tag(70004, 1, true) == "SELL", "worth more at the Auction House: AH, unless it's soulbound")
+    prices[70004] = 350
+    check(tag(70004) == "SELL", "not when the vendor pays nearly as much")
+    prices[70009] = 900
+    check(tag(70009, 20) == "AH" and tag(70009, 1) == "AH", "materials you don't use: AH")
+    me2.recipes = { L = "1234:1:70009x2" }
+    check(tag(70009, 20) == nil, "materials your recipes use: keep")
+    me2.recipes = nil
+    prices[70004], prices[10940], prices[10998], prices[10978] = 350, 900, 6000, 2000
+    local skill = ts.hunter.prof.skill
+    check(tag(70004) == "SELL", "without Enchanting nothing is tagged DE")
+    ts.hunter.prof.skill = function(k) return k == "enchanting" and 30 or 0 end
+    check(tag(70004) == "DE" and tag(70011) == nil, "an enchanter's: DE when the dust sells for more, but not what would fill an empty slot")
+    -- a roll
+    GetLootRollItemLink = function(id) return L(id) end
+    GetLootRollItemInfo = function(id) return 1, gear[id][1], 1, gear[id][2], id == 70005, true, true, nil end
+    GroupLootFrame1 = CreateFrame("Frame"); GroupLootFrame1.rollID = 70002
+    fire("START_LOOT_ROLL", 70002, 60000); settle()
+    local r = worth.rolls[70002]
+    check(r and r.shown and r.word.text == "NEED" and r.first.text:find("Looks better than your Worn Boots: +6", 1, true) and r.second.text:find("disenchants into ~", 1, true) and WarlockSixtyDB.diag.roll:find("beside GroupLootFrame1", 1, true),
+      "a roll on an upgrade: NEED, why, and what it's worth, beside the popup")
+    fire("START_LOOT_ROLL", 70005, 60000)
+    fire("CANCEL_LOOT_ROLL", 70002); settle()
+    check(not worth.rolls[70002] and worth.rolls[70005].word.text == "GREED" and worth.rolls[70005].first.text == "Your class can't wear it", "it goes when you've rolled; something you can't wear: GREED")
+    fire("CANCEL_LOOT_ROLL", 70005); check(next(worth.rolls) == nil, "all gone")
+    WarlockSixtyDB.opt.rollOff = true; fire("START_LOOT_ROLL", 70002, 60000); settle()
+    check(next(worth.rolls) == nil, "no advice with it switched off"); WarlockSixtyDB.opt.rollOff = nil
+    -- the bags
+    local inBag = { { 70003, 1 }, { 70001, 3 }, { 70004, 1 }, { 70002, 1 } }
+    C_Container.GetContainerNumSlots = function(b) return b == 0 and 4 or 0 end
+    C_Container.GetContainerItemInfo = function(b, s) local i = b == 0 and inBag[s]; return i and { itemID = i[1], hyperlink = L(i[1]), stackCount = i[2], isBound = false, quality = gear[i[1]][2] } or nil end
+    local btn = {}
+    for s = 1, 4 do btn[s] = CreateFrame("Button"); btn[s].GetID = function() return s end; btn[s].GetBagID = function() return 0 end end
+    ContainerFrame1 = { IsShown = function() return true end, GetID = function() return 0 end, EnumerateValidItems = function() return ipairs(btn) end }
+    worth.look()
+    local tg = worth.tags
+    check(tg[btn[1]].shown and tg[btn[1]].text.text == "SELL" and tg[btn[3]].text.text == "DE" and not tg[btn[2]] and not tg[btn[4]], "open bags show the tags, none on greys and upgrades")
+    -- at a vendor: greys go, and the pointer steps through SELL
+    local stepped, stopped = 0, 0
+    local go, stop = ts.steps.go, ts.steps.stop
+    ts.steps.go = function(_, picks) stepped = #picks end; ts.steps.stop = function() stopped = stopped + 1 end
+    local sold = 0
+    C_MerchantFrame = { SellAllJunkItems = function() sold = sold + 1; inBag[2] = nil end }
+    fire("MERCHANT_SHOW"); worth.look(); settle(); settle()
+    check(sold == 1 and WarlockSixtyDB.diag.junk == "sold 1 for 75c" and stepped == 1, "at a vendor greys are sold through the game's own button, and the pointer gets the SELL items")
+    inBag[1] = nil; fire("BAG_UPDATE_DELAYED"); worth.look()
+    check(stopped == 1 and not tg[btn[1]].shown, "with none left the pointer is free again")
+    ts.steps.go, ts.steps.stop = go, stop
+    fire("MERCHANT_CLOSED")
+    inBag[2] = { 70001, 3 }; C_MerchantFrame.SellAllJunkItems = function() sold = sold + 1 end
+    for _ = 1, 4 do fire("MERCHANT_SHOW"); settle(); settle(); settle(); settle() end
+    check(sold == 3 and WarlockSixtyDB.diag.junk:find("tried 1, 1 left", 1, true), "if they don't go, it gives up after two tries")
+    fire("ADDON_ACTION_BLOCKED", "WarlockSixty", "SellAllJunkItems()")
+    check(WarlockSixtyDB.opt.junkBlocked == ts.VERSION, "and if WoW blocks it, it isn't tried again")
+    WarlockSixtyDB.opt.junkBlocked = nil; WarlockSixtyDB.diag.errs["blocked in combat"] = nil
+    for k in pairs(WarlockSixtyDB.diag.errs) do if not errsBefore[k] then WarlockSixtyDB.diag.errs[k] = nil end end
+    -- keep this one
+    GameTooltip.GetItem = function() return "Cloth Hood", L(70004) end
+    ts.worth.keepPointed(); worth.look()
+    check(me2.keep[70004] and not tg[btn[3]].shown, "an item you keep loses its tag")
+    ts.worth.keepPointed(); GameTooltip.GetItem = nil
+    check(me2.keep[70004] == nil, "...until you say so again")
+    fire("MERCHANT_CLOSED")
+    ts.hunter.prof.skill = skill
+    GetItemInfo, Auctionator, C_Container.GetContainerItemInfo, C_Container.GetContainerNumSlots = gi, auc, cii, slots
+    GetItemStats, GetInventoryItemLink, GetLootRollItemInfo, GetLootRollItemLink, GroupLootFrame1, ContainerFrame1, C_MerchantFrame = nil, nil, nil, nil, nil, nil, nil
   end
+  toolsSim()
   n = 0
   for k in pairs(WarlockSixtyDB.diag.errs) do if not errsBefore[k] then n = n + 1; print("     unexpected error: " .. k) end end
   check(n == 0, "neither session has an error")

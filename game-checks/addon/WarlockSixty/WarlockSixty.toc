@@ -18,4 +18,5 @@ Shopping.lua
 Checklist.lua
 RaidBuffs.lua
 Tools.lua
+Worth.lua
 JB.lua

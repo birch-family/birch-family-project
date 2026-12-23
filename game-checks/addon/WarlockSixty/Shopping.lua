@@ -735,6 +735,22 @@ local function deCheck()
   end
 end
 
+-- The same stepping for Worth.lua: at a vendor, only between the bag items tagged SELL.
+ns.eachBagButton = eachBagButton
+ns.steps = {
+  go = function(items, picks, frames)
+    if de.on or type(SmartNavigation) ~= "table" then return end -- (Disenchant goes first)
+    local at, isPick = navCurrent(), false
+    for _, p in ipairs(picks) do if p.b == at then isPick = true end end
+    if nav.aimed and at and items[at] and not isPick then nav.aimed, nav.tries = nil, 0 end -- that one's sold: on to the next
+    navApply(items, picks, frames)
+    local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+    local seen = nav.note and nav.note:gsub("the lowest of (%d+) items.*", "one of %1 to sell")
+    if diag and seen and diag.step ~= seen then diag.step = seen end
+  end,
+  stop = function() if not de.on then navRestore() end end,
+}
+
 local ev = CreateFrame("Frame")
 ev:SetScript("OnEvent", function(_, event)
   if event == "CURRENT_SPELL_CAST_CHANGED" then pcall(deCheck); return end
