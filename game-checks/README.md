@@ -367,7 +367,34 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
     it, or use the mouse wheel), with a sample icon beside it. It changes the icons and beams over quest
     mobs, quest items and loot as you drag; hunted and rare mobs stay fully solid.
   - **Rare mobs** outdoors get a blue "RARE" beam, a sound and a banner.
+- **Tools window** (any character: **Tools...** in the JB menu, `/w60 tools`, or a right-click on the flag
+  beside the minimap button). Every tool has a switch there and starts on.
+  - **Flag this:** the little flag beside the minimap button (also a key, "Flag this for Claude", or
+    `/w60 flag`). One press saves where you are, your target, your group, what the addon was showing, its last
+    chat lines and the errors so far. The last eight go to the page's Diagnostics with the next `/reload`.
+  - **Rumble alerts:** three long shakes for a hunted mob, two for a rare, one soft one when you're over 40
+    yards from loot you haven't taken (outdoors), a quick patter when your pet gets less happy or ammo drops
+    under 200 (while the buffs bar is shown). WoW can't say whether anything shook, so the window has test
+    buttons and "Felt it" / "Nothing".
+  - **Loot roll advice:** beside a Need/Greed popup: NEED when it looks better than what you wear, with the stats
+    it goes by; else GREED; and what it sells for (Auctionator, vendor, disenchanting). "Better" is a rule of
+    thumb: stats added up with weights per class. Trinkets aren't judged.
+  - **Tags on bag items:** SELL, AH or DE, whichever pays best. No tag means keep it: upgrades, tools,
+    trinkets, consumables, materials your recipes or profession routes use, and greens without an auction price.
+    The AH has to beat the vendor by 30% and 5 silver. DE needs enough Enchanting on that character. "Keep the
+    item I'm pointing at" (a key, or `/w60 keep`) takes the tag off an item for good.
+  - **At a vendor:** grey items are sold through WoW's own "sell all junk" (chat says how many; buy one back if
+    you want it), and the gamepad pointer steps only through the SELL items, as it does for Disenchant.
+  - **Places** (`/w60 places`): where rares, chests, herbs, ore, blue or valuable drops and quest givers
+    were, and where you died. Click one and an arrow at the top of the screen leads back. "Mark this spot" adds
+    your own. A place is where you stood, as WoW gives addons no other position, and none in dungeons. Up to 300, shared
+    by your characters; they stay on the Deck.
+  - **This session** (`/w60 session`): gold and experience an hour, best drops and best spot. The page shows the
+    last five sessions per character under **Last session**, with the spots that paid best and what killed you.
 - **Hunt list** (any character, kept per character; up to eight names). For a named mob you're after:
+  - **Rare beasts to tame** (Hunters): the window lists the ones in the zone you're in, green when you're high enough to
+    tame them. Click to hunt, or **Hunt them all** for those you can tame now. WoW has no such list for addons, so
+    `Rares.lua` holds one put together from four Forever fan databases (December 2026); it can be wrong in places.
   - **Add one:** `/w60 hunt <name>`; "Hunt my target" (in the window, `/w60 hunt target`, or a key under
     JB Warlock Sixty in Key Bindings; it takes your target, soft target or mouseover); a click in the
     Nearby list; or a click on a suggestion in the window (quest kills, a single named mob first, then
@@ -558,7 +585,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   radial cooldown sweeps + remaining duration, and missing or <5m buffs pulse gold (Flask & Elixir
   glow only while in a raid group). Left and right click do the same thing on every box, both on the press with WoW's "cast on key down" setting (else both on release; the game's secure buttons only act on that half of a click). Shift-drag a box, or drag the bar's edge or header, to reposition it (Shift+click does nothing on a box); `/w60 buffs debug` lists active buff
   names and spell IDs.
-- Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 hunt` (hunt list), `/w60 revive` (a test run), `/w60 ah`
+- Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 tools`, `/w60 flag`, `/w60 keep`, `/w60 places`, `/w60 session`, `/w60 hunt` (hunt list), `/w60 revive` (a test run), `/w60 ah`
   (the Auctionator lists of every unfinished item that has one), `/w60 buffs` (toggle the raid buffs
   bar).
 - Pressing **B** on the Steam Deck (`PAD2`) or **Esc** closes the checklist, JB menu, and picker
@@ -605,7 +632,9 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
    - `RaidBuffs.lua` is the vertical Affliction Warlock raid buffs bar (`/w60 buffs`);
    - `JB.lua` is the minimap button, menu and revive helper;
    - `Disenchant.lua` works out which leather crafts to disenchant;
-   - `Hunt.lua` draws the icons over quest mobs and runs the hunt list;
+   - `Hunt.lua` draws the icons over quest mobs and runs the hunt list; `Rares.lua` has the rare beasts by zone;
+   - `Tools.lua` is the tools window, Flag this and rumble; `Worth.lua` roll advice, bag tags and selling greys;
+     `Places.lua` the remembered places; `Recap.lua` the session recap;
    - `Shopping.lua` makes the Auctionator lists for items with `ah`;
    - `Data.lua` is **generated**: don't edit it. Change `src/items.js` and run
      `node game-checks/tools/addon-data.mjs`;
@@ -719,7 +748,7 @@ Other places to look:
 | `src/model.js` | Reset times, game vs manual ticks, newest tick wins, SavedVariables (Lua) parser, diagnostics |
 | `src/sync.js` | Passcode → key, Firebase REST + live stream, "Update the Deck now", demo store |
 | `src/demo.js` | Made-up sample data for `?demo` and tests |
-| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `Checklist.lua` window, `Rules.lua`, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator list, `Hunter.lua` Hunter route progress and quest mob matching, `Hunt.lua` icons over quest mobs and the hunt list, `Disenchant.lua` crafts worth disenchanting, generated `Data.lua`, key bindings), `sync.sh` (upload, page ticks into the game, updates, the update-now listener), `install-steamdeck.sh`, `version.json` |
+| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `Checklist.lua` window, `Rules.lua`, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator list, `Hunter.lua` Hunter route progress and quest mob matching, `Hunt.lua` icons over quest mobs and the hunt list, `Rares.lua` rare beasts by zone, `Tools.lua` tools window, flags and rumble, `Worth.lua` item advice, `Places.lua` remembered places, `Recap.lua` session recap, `Disenchant.lua` crafts worth disenchanting, generated `Data.lua`, key bindings), `sync.sh` (upload, page ticks into the game, updates, the update-now listener), `install-steamdeck.sh`, `version.json` |
 | `tools/addon-manifest.mjs` | Rebuilds `addon/version.json` |
 | `tools/addon-data.mjs` | Rebuilds `addon/WarlockSixty/Data.lua` from `src/items.js` |
 | `tools/addon-sim.lua` | Plays the addon through a session against a fake WoW API, with checks |

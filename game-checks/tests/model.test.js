@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lastDaily, lastWeekly, nextDaily, dailyKey, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, validRec, compareSemver, deckReportedAddon, deckVersionState, deckBusy, deckRequestState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut } from '../src/model.js';
+import { lastDaily, lastWeekly, nextDaily, dailyKey, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, validRec, compareSemver, deckReportedAddon, deckVersionState, deckBusy, deckRequestState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut, recapView, playedText } from '../src/model.js';
 import { ITEMS, SECS, GROUPS, DEFAULT_DONE } from '../src/items.js';
 import { demoSavedVariables, demoTree } from '../src/demo.js';
 
@@ -380,4 +380,25 @@ test('"Update the Deck now": the page tells asking, working, done, stalled and s
   assert.equal(deckRequestState({ ask, deckAnswer: gotIt, now: ask + 95000 }), 'working', 'heard it: no "no answer yet" at 90 s');
   assert.equal(deckRequestState({ ask, deckAnswer: gotIt, now: gotIt.at + 121000 }), 'stalled');
   assert.equal(deckRequestState({ ask, deckAnswer: result, now: ask + 7000 }), 'done');
+});
+
+test('play sessions from the addon are ready to show', () => {
+  assert.equal(playedText(2400), '40m');
+  assert.equal(playedText(7500), '2h 05m');
+  assert.deepEqual(recapView(undefined), []);
+  const view = recapView(readGame(parseSavedVariables(demoSavedVariables(Date.UTC(2026, 11, 14, 20)))).diag.recap);
+  assert.deepEqual(view.map((c) => c.name), ['Demolock', 'Demohunt'], 'last played first');
+  const [s, before] = view[0].sessions;
+  assert.equal(s.goldHour, 206150);
+  assert.equal(s.xp, 0);
+  assert.equal(s.spots[0].name, 'Stratholme');
+  assert.equal(s.spots[2].goldHour, null, 'no rate from a few minutes');
+  assert.deepEqual(s.killers, [{ name: 'Crypt Fiend', where: 'Stratholme' }]);
+  assert.ok(before.end < s.end);
+  // broken or empty saves
+  const odd = recapView({ 'A - X': { 1: { a: 30 }, 2: 'x' }, 'B - X': [{ a: 3600, e: 5, g: 'no', dead: [{ n: '?' }] }] });
+  assert.equal(odd.length, 1, 'a session of under a minute is left out');
+  assert.equal(odd[0].sessions[0].gold, 0);
+  assert.equal(odd[0].sessions[0].deaths, 1);
+  assert.match(odd[0].sessions[0].killers[0].name, /couldn't see/);
 });

@@ -211,7 +211,7 @@ function W.verdict(link, count, bound)
     if bound and info.quality == 4 then return nil, "keep" end
     local cmp = W.compare(link, info)
     if cmp and cmp.better then return nil, cmp.empty and "nothing in that slot yet" or "looks better than your " .. tostring(cmp.worn) end
-    if cmp and cmp.usable and cmp.better == nil and info.quality >= 2 then return nil, "can't compare it" end
+    if cmp and cmp.usable and cmp.better == nil then return nil, "can't compare it" end
   end
   local ah = not bound and W.ahPrice(link) or nil
   ah = ah and math.floor(ah * AH_KEEP) or nil

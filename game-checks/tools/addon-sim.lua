@@ -3967,6 +3967,92 @@ do
     ts.worth.keepPointed(); GameTooltip.GetItem = nil
     check(me2.keep[70004] == nil, "...until you say so again")
     fire("MERCHANT_CLOSED")
+    ContainerFrame1 = nil
+
+    -- ---------- places and the arrow back (Places.lua) ----------
+    local pl, north, west, facing, sub, zone = ts.places, 100, 50, 0, "The Crossroads", "The Barrens"
+    WarlockSixtyDB.places = nil
+    GetSubZoneText, GetRealZoneText = function() return sub end, function() return zone end
+    check(pl.add("rare", "Dishu") == nil and #pl.all() == 0, "with no position (indoors) nothing is remembered")
+    UnitPosition, GetPlayerFacing = function() return north, west, 0, 1 end, function() return facing end
+    ts.hunt.onAlarm("rare", "Dishu"); north = 120; ts.hunt.onAlarm("rare", "Dishu")
+    check(#pl.all() == 1 and pl.all()[1].c == 2, "the same rare in the same place is one place, counted twice")
+    local lootSlots = {}
+    GetNumLootItems = function() return #lootSlots end
+    GetLootSlotLink = function(i) return L(lootSlots[i][1]) end
+    GetLootSourceInfo = function(i) return lootSlots[i][2] end
+    gear[70020] = { "Peacebloom", 1, 5, 7, 9, "", 10, 0 }
+    gear[70021] = { "Fine Sword", 3, 30, 2, 7, "INVTYPE_WEAPON", 3000, 2, {} }
+    lootSlots = { { 70020, "GameObject-0-1-1-1-1618-1" } }; north = 200; fire("LOOT_OPENED")
+    lootSlots = { { 70021, "Creature-0-1" } }; north = 300; fire("LOOT_OPENED")
+    lootSlots = { { 70003, "GameObject-0-2" } }; north = 400; fire("LOOT_OPENED")
+    fire("PLAYER_DEAD")
+    check(#pl.all() == 5 and pl.all()[2].k == "node" and pl.all()[2].n == "Peacebloom" and pl.all()[3].k == "drop" and pl.all()[4].k == "chest" and pl.all()[5].k == "death",
+      "a herb, a blue drop, a chest and a death are remembered, each as what it is")
+    SlashCmdList.WARLOCKSIXTY("places")
+    local pw = pl.ui().win
+    check(pw.shown and pw.title.text:find("Places in The Barrens", 1, true) and pw.rows[5].place.n == "Dishu" and pw.rows[5].text.text:find("300 yd", 1, true) and not pw.rows[6].shown, "the window lists this zone's, nearest first, with how far")
+    pw.kinds[2]:Click(); check(pw.rows[1].place.n == "Dishu" and not pw.rows[2].shown, "or just the rares"); pw.kinds[1]:Click()
+    pw.rows[5]:Click()
+    local lead = pl.ui().lead
+    check(lead.shown and pl.target().n == "Dishu" and lead.text.text == "Dishu\n~300 yd" and math.abs(math.abs(lead.arrow.angle) - math.pi) < 0.01, "clicking one: the arrow points back to it (behind you now)")
+    facing = math.pi / 2; lead.scripts.OnUpdate(lead, 0.1)
+    check(math.abs(lead.arrow.angle - math.pi / 2) < 0.01, "and turns as you do")
+    north = 103; lead.scripts.OnUpdate(lead, 0.1)
+    check(lead.text.text:find("you're there", 1, true) and not lead.arrow.shown, "there: it says so")
+    settle(); check(pl.target() == nil and not lead.shown, "...and goes a moment later")
+    pl.go(pl.all()[2]); UnitPosition = function() return nil end; lead.scripts.OnUpdate(lead, 0.1)
+    check(lead.text.text:find("no position", 1, true), "in a dungeon it says why it can't point")
+    UnitPosition = function() return north, west, 0, 1 end
+    zone = "Mulgore"; pw.where:Click(); pw.where:Click()
+    check(pw.empty.text ~= "" and not pw.rows[1].shown, "another zone, another list")
+    pw.where:Click(); check(pw.rows[1].shown, "or everything everywhere")
+    pw.mark:Click(); check(pl.all()[6].k == "mark" and pl.all()[6].n == "The Crossroads", "you can mark a spot yourself")
+    pw.rows[1].del:Click(); check(#pl.all() == 5, "and take any off the list")
+    WarlockSixtyDB.opt.placesOff = true; check(pl.add("rare", "X") == nil, "switched off, nothing new is remembered"); WarlockSixtyDB.opt.placesOff = nil
+    for i = 1, 310 do north = i * 100; pl.add(i % 2 == 0 and "node" or "rare", "Thing") end
+    local herbs = 0
+    for _, p in ipairs(pl.all()) do if p.k == "node" then herbs = herbs + 1 end end
+    check(#pl.all() == 300 and herbs == 141, "at most 300 are kept, herbs and ore going first (" .. herbs .. " of 156 left)")
+    SlashCmdList.WARLOCKSIXTY("places"); pl.go(nil)
+    WarlockSixtyDB.places = nil
+
+    -- ---------- the session (Recap.lua) ----------
+    local rc, xpNow, xpTop = ts.recap, 100, 1000
+    sub, zone = "The Forgotten Pools", "The Barrens"
+    UnitXP, UnitXPMax = function() return xpNow end, function() return xpTop end
+    local ses = rc.session()
+    check(ses and WarlockSixtyDB.diag.recap["Testranger - Forever"][1] == ses, "a session began at login")
+    check(rc.lines()[1]:find("not enough played", 1, true), "with nothing played it says so")
+    fire("PLAYER_XP_UPDATE", "player")
+    xpNow = 400; fire("PLAYER_XP_UPDATE", "player")
+    xpNow, xpTop = 50, 1200; fire("PLAYER_XP_UPDATE", "player")
+    check(ses.x == 950, "experience counts up, also across a new level")
+    local gold = ses.g
+    playerMoney = playerMoney + 700; fire("PLAYER_MONEY")
+    fire("MAIL_SHOW"); playerMoney = playerMoney + 90000; fire("PLAYER_MONEY"); fire("MAIL_CLOSED"); settle()
+    playerMoney = playerMoney - 500; fire("PLAYER_MONEY")
+    fire("CHAT_MSG_LOOT", "You receive loot: " .. L(70020) .. "x3.")
+    fire("CHAT_MSG_LOOT", "You receive loot: " .. L(70021) .. ".")
+    fire("CHAT_MSG_LOOT", "Friend receives loot: " .. L(70021) .. ".")
+    check(ses.g - gold == 700 + 30 + 3000 and #ses.drops == 1 and ses.drops[1].n == "Fine Sword", "coins and looted items count, mail, spending and other people's loot don't")
+    for _ = 1, 120 do rc.tick(5) end
+    fire("PLAYER_DEAD")
+    check(ses.a == 600 and ses.dead[1].w == "The Forgotten Pools, The Barrens" and ses.deaths >= 1, "time counts while something happens, and deaths say where")
+    T = T + 200; rc.tick(5); check(ses.a == 600, "standing about doesn't count")
+    rc.save()
+    check(ses.spots[1].n == "The Forgotten Pools, The Barrens" and ses.spots[1].s == 600 and ses.spots[1].x == 950, "the spot has its share")
+    SlashCmdList.WARLOCKSIXTY("session")
+    check(rc.lines()[1]:find("10m played", 1, true) and rc.lines()[3]:find("Best spot: The Forgotten Pools", 1, true), "This session in chat: " .. rc.lines()[1])
+    fire("PLAYER_LOGOUT")
+    -- a /reload goes on with it; a long break starts another
+    local again = alt("Testranger", "Hunter", "HUNTER", {}, 22)
+    check(again.recap.session() == ses, "a /reload carries on with the same session")
+    T = T + 5000; again = alt("Testranger", "Hunter", "HUNTER", {}, 22)
+    check(again.recap.session() ~= ses and #WarlockSixtyDB.diag.recap["Testranger - Forever"] == 2, "after a long break it's a new one")
+    WarlockSixtyDB.diag.recap["Testranger - Forever"] = nil
+    UnitPosition, GetPlayerFacing, GetSubZoneText, GetRealZoneText, UnitXP, UnitXPMax, GetNumLootItems, GetLootSlotLink, GetLootSourceInfo = nil, nil, nil, nil, nil, nil, nil, nil, nil
+
     ts.hunter.prof.skill = skill
     GetItemInfo, Auctionator, C_Container.GetContainerItemInfo, C_Container.GetContainerNumSlots = gi, auc, cii, slots
     GetItemStats, GetInventoryItemLink, GetLootRollItemInfo, GetLootRollItemLink, GroupLootFrame1, ContainerFrame1, C_MerchantFrame = nil, nil, nil, nil, nil, nil, nil

@@ -817,7 +817,7 @@ ui.events:SetScript("OnEvent", function(_, event, ...)
   wrapped[event](...)
 end)
 
--- /w60 list (checklist), /w60 menu, /w60 tools, /w60 flag, /w60 keep, /w60 revive (a test run), /w60 ah (Auctionator lists), /w60 buffs (raid buffs bar), /w60 hunt [name|target|clear] (hunt list), everything else goes to the checklist's /w60.
+-- /w60 list (checklist), /w60 menu, /w60 tools, /w60 flag, /w60 keep, /w60 places, /w60 session, /w60 revive (a test run), /w60 ah (Auctionator lists), /w60 buffs (raid buffs bar), /w60 hunt [name|target|clear] (hunt list), everything else goes to the checklist's /w60.
 local checklistSlash = SlashCmdList.WARLOCKSIXTY
 SlashCmdList.WARLOCKSIXTY = function(msg)
   local hunted = (msg or ""):match("^%s*[Hh][Uu][Nn][Tt]%f[%W]%s*(.*)$") -- before lower(): it can carry a mob's name
@@ -829,6 +829,8 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
   elseif msg == "tools" then local t = need("tools"); if t then t.toggle() end
   elseif msg == "flag" then local t = need("tools"); if t then t.flag() end
   elseif msg == "keep" then local w = need("worth"); if w then w.keepPointed() end
+  elseif msg == "places" then local p = need("places"); if p then p.toggle() end
+  elseif msg == "session" or msg == "recap" then local r = need("recap"); if r then r.say() end
   elseif msg == "revive" then arm("test")
   elseif msg == "list" then openChecklist()
   elseif msg == "buffs debug" or msg == "raid-buffs debug" then

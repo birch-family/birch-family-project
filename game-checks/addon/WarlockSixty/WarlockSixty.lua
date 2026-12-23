@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.24.1"
+local VERSION = "1.25.0"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -102,8 +102,10 @@ ns.isSecret, ns.plainNum = isSecret, plainNum
 -- The last few lines said in chat are kept (this session only) for the Flag this button.
 ns.said = {}
 local function say(msg)
-  table.insert(ns.said, 1, tostring(msg):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):sub(1, 140))
-  ns.said[7] = nil
+  if not isSecret(msg) then
+    table.insert(ns.said, 1, tostring(msg):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):sub(1, 140))
+    ns.said[7] = nil
+  end
   DEFAULT_CHAT_FRAME:AddMessage("|cff8788eeWarlock Sixty:|r " .. msg)
 end
 

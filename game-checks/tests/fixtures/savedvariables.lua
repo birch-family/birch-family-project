@@ -497,7 +497,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.24.1",
+		["addon"] = "1.25.0",
 		["build"] = "1.60.1.71346",
 		["camp"] = "Loom [1229741] covers spirit: Spirit increased by 32.; Camp Chair [1229741] extra: Critical strike chance increased by 1%.; Sharpening Wheel [0] extra: Strength increased by 34.; First Aid Kit [0] covers fort: Stamina increased by 56.",
 		["errs"] = {
@@ -512,7 +512,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.24.1",
+		["errsFor"] = "1.25.0",
 		["features"] = "checklist on, revive on (2 picks)",
 		["food"] = "no caster Well Fed food in bags",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
@@ -533,6 +533,51 @@ WarlockSixtyDB = {
 		["profit"] = "T=1 E=2 sell=3 excl=0 stale=0 matMiss=0 prof=3 top=3 checked=0",
 		["questRead"] = "0 open objectives via none: 0 kill, 0 collect, 0 tame, 0 other",
 		["rankcap"] = "Rank Points (id 1901): 3000/5000 this week, 12000 total",
+		["recap"] = {
+			["Testlock - Forever"] = {
+				[1] = {
+					["a"] = 0,
+					["b"] = 1797300000,
+					["dead"] = {
+						[1] = {
+							["n"] = "?",
+							["t"] = 1797300061,
+							["w"] = "Somewhere",
+						},
+						[2] = {
+							["n"] = "?",
+							["t"] = 1797300061,
+							["w"] = "Somewhere",
+						},
+						[3] = {
+							["n"] = "?",
+							["t"] = 1797300061,
+							["w"] = "Somewhere",
+						},
+						[4] = {
+							["n"] = "?",
+							["t"] = 1797300061,
+							["w"] = "Somewhere",
+						},
+						[5] = {
+							["n"] = "?",
+							["t"] = 1797300061,
+							["w"] = "Somewhere",
+						},
+					},
+					["deaths"] = 5,
+					["drops"] = {
+					},
+					["e"] = 1797300000,
+					["g"] = 0,
+					["l0"] = 60,
+					["spots"] = {
+					},
+					["v"] = 0,
+					["x"] = 0,
+				},
+			},
+		},
 		["redErrs"] = {
 			[1] = {
 				["msg"] = "You are too far away.",
