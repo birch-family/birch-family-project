@@ -186,6 +186,27 @@
       <p class="hint">If something stops ticking or the addon reports an error, tap <b>Copy diagnostics</b> here and paste it into your Claude chat. Nothing needs copying on the Deck: it sends this with every log out or <code>/reload</code>.</p>
     </details>
 
+    <details class="panel" id="logs">
+      <summary>Saved logs<span id="logCount"></span></summary>
+      <p>Paste a log here (a crash log, an error, anything long) to open it on your other devices and copy it from there.</p>
+      <form id="logForm" class="add-fields">
+        <label for="logText">Log</label>
+        <textarea id="logText" rows="6" placeholder="Paste the log here" required></textarea>
+        <label for="logNote">What happened <span>(optional)</span></label>
+        <input id="logNote" type="text" placeholder="e.g. Deck froze when I closed Firefox" maxlength="200">
+        <button type="submit" class="primary">Save log</button>
+      </form>
+      <p id="logMsg" class="hint" role="status" aria-live="polite"></p>
+      <div id="logList"></div>
+      <details class="setup">
+        <summary>Get the log after a Steam Deck freeze</summary>
+        <p>After the restart, switch to Desktop Mode, open Konsole and paste this. It only reads the Deck's own log and shows the lines that matter:</p>
+        <pre id="crashCmd"></pre>
+        <button type="button" id="copyCrashCmd">Copy log command</button>
+        <p class="hint">Select what it prints, copy it and paste it above. If you've restarted more than once since the freeze, change <code>-b -1</code> to <code>-b -2</code> (one more for each extra restart).</p>
+      </details>
+    </details>
+
     <p class="foot">
       <button type="button" id="leave">Sign out on this device</button>
     </p>
