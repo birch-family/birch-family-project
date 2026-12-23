@@ -461,6 +461,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     ...(d.groupLoot ? [`Loot in a group: ${d.groupLoot}`] : []),
     ...(d.plates ? [`Nameplate range: ${d.plates}`] : []),
     ...(d.disenchant ? [`Disenchant bag fade: ${d.disenchant}`] : []),
+    ...(d.rumble ? [`Rumble: ${d.rumble}`] : []),
     ...(d.petProbe ? [`Pet happiness sources: ${d.petProbe}`] : []),
     `Deck sync script: ${(upload && upload.dv) || '?'}`,
     `Ticks made in game: ${Object.keys((game && game.checks) || {}).length}`,
@@ -477,6 +478,11 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
   };
   seen('Lua errors seen in game (any addon, or WoW itself):', d.luaErrs);
   seen('Red messages seen in game:', d.redErrs);
+  const flags = Object.values(d.flags || {});
+  if (flags.length) lines.push('Flagged in game (newest first):');
+  for (const f of flags) {
+    lines.push(`  - ${f.t ? new Date(f.t * 1000).toISOString() : '?'} (addon ${f.v || '?'})`, ...String(f.s || '').split('\n').map((l) => `      ${l}`));
+  }
   const old = d.before || {};
   seen(`Addon errors in ${old.v}, before this update:`, old.errs);
   seen(`Lua errors in ${old.v}:`, old.luaErrs);

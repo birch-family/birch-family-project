@@ -3202,6 +3202,15 @@ do
       check(math.abs(way.angle - math.pi / 2) < 0.05, "...and turns as you do")
       facing = facing + 0.4; hh.ui().watcher.scripts.OnUpdate(hh.ui().watcher, 0.05)
       check(math.abs(way.angle - math.pi / 2 + 0.4) < 0.05, "...smoothly, between the checks")
+      do -- leaving it behind: one soft shake, once
+        local pad, shakes = C_GamePad, 0
+        C_GamePad = { SetVibration = function() shakes = shakes + 1 end }
+        second(); check(shakes == 0, "no shake while the loot is still near")
+        north = 175; second(); second(); north = 180; second()
+        check(shakes == 1 and hns.tools.ui().buzz.last == "loot", "40 yards past loot you haven't taken, the controller shakes once")
+        check(hh.snapshot():find("1 with loot: Kolkar Drudge (", 1, true) and hh.snapshot():find("arrow %-?%d+ degrees"), "a flag would say what loot is about and where the arrow points: " .. hh.snapshot())
+        C_GamePad, north = pad, 158; second()
+      end
       -- the drawing: solid, and near things are bigger
       do
         local function span(a, b, i) return math.abs(a.corner[i][1] - b.corner[i][1]) end
@@ -3705,6 +3714,9 @@ do
     "Ammo counts usable arrows (250) and the click equips the best (Sharp Arrow)")
   bags[2515] = 50; fire("BAG_UPDATE_DELAYED"); settle()
   check(hb.ammo.count.text == "150" and hb.ammo.glow.shown, "under 200 arrows the Ammo box glows")
+  local lowSaid = 0
+  for _, m in ipairs(chat) do if tostring(m):find("Ammo is low: 150 left", 1, true) then lowSaid = lowSaid + 1 end end
+  check(lowSaid == 1, "...and chat says so, once")
   gear[18] = 2508; fire("UNIT_INVENTORY_CHANGED", "player"); settle()
   check(hb.ammo.count.text == "0" and hb.ammo.attrs.macrotext == "" and hb.ammo.glow.shown,
     "with a gun it counts bullets instead (none in bags)")
@@ -3788,6 +3800,57 @@ do
   local before = #chat
   SlashCmdList.WARLOCKSIXTY("profit"); SlashCmdList.WARLOCKSIXTY("ah")
   check(#chat > before, "the slash commands answer there too")
+  -- ---------- the tools window: Flag this and rumble (Tools.lua) ----------
+  do
+    WarlockSixtyDB.diag.flags = nil
+    local ts, me2 = alt("Testranger", "Hunter", "HUNTER", {}, 21)
+    local tools, realGet = ts.tools, GetTime
+    local clock, shakes, stops = 5000, {}, 0
+    GetTime = function() return clock end
+    -- no rumble in this client
+    C_GamePad = nil
+    check(tools.buzz("rare") == false and WarlockSixtyDB.diag.rumble:find("no rumble", 1, true), "a WoW without controller rumble: nothing breaks, and Diagnostics say so")
+    C_GamePad = { SetVibration = function(kind, how) shakes[#shakes + 1] = { kind, how } end, StopVibration = function() stops = stops + 1 end, GetActiveDeviceID = function() return 0 end }
+    tools.buzz("rare")
+    settle()
+    check(#shakes == 2 and stops == 2 and shakes[1][1] == "High", "a rare mob: two strong shakes, each stopped")
+    tools.buzz("loot")
+    check(#shakes == 2, "a loot reminder doesn't cut off a shake that's still going")
+    clock = clock + 5
+    tools.buzz("loot"); settle()
+    check(#shakes == 3 and shakes[3][1] == "Low", "...and comes through once it's over, softer")
+    WarlockSixtyDB.opt.rumbleOff = true; clock = clock + 5
+    check(tools.buzz("hunt") == false and #shakes == 3, "switched off, nothing shakes")
+    SlashCmdList.WARLOCKSIXTY("tools")
+    local tw = tools.ui().win
+    check(tw.shown and tw.checks[1].checked == false and tw.checks[2].checked == true, "the tools window shows which are on")
+    tw.tests[1]:Click(); settle()
+    check(#shakes == 6 and tw.felt.text == "Did the Deck shake?", "a test shakes anyway, and asks whether you felt it")
+    tw.no:Click()
+    check(WarlockSixtyDB.diag.rumble:find("felt: no", 1, true), "the answer goes to Diagnostics")
+    tw.checks[1].checked = true; tw.checks[1].scripts.OnClick(tw.checks[1])
+    check(tools.on("rumble") and WarlockSixtyDB.opt.rumbleOff == nil, "the checkbox switches it back on")
+    C_GamePad.SetVibration = function() error("not allowed", 0) end
+    clock = clock + 5
+    check(tools.buzz("rare") == true and WarlockSixtyDB.diag.rumble:find("error: not allowed", 1, true), "a refused shake is only noted, in Diagnostics")
+    C_GamePad = nil
+
+    -- Flag this
+    GetSubZoneText, GetRealZoneText = function() return "The Crossroads" end, function() return "The Barrens" end
+    for i = 1, 9 do T = T + 1; ts.jb.flagButton.scripts.OnClick(ts.jb.flagButton, "LeftButton") end
+    local flags = WarlockSixtyDB.diag.flags
+    check(#flags == 8 and flags[1].t == T and flags[1].v == ts.VERSION, "Flag this keeps the last eight, newest first")
+    check(flags[1].s:find("Me: Testranger, level 21 HUNTER", 1, true) and flags[1].s:find("Where: The Crossroads, The Barrens", 1, true) and flags[1].s:find("Chat: Flagged", 1, true),
+      "with who and where you are and what the addon last said: " .. flags[1].s:sub(1, 60))
+    check(not flags[1].s:find("|c", 1, true) and tw.flags.text:find("8 saved", 1, true), "without colour codes, and the window counts them")
+    local realShot = ts.hunt.snapshot
+    ts.hunt.snapshot = function() error("broken", 0) end
+    check(tools.flag().s:find("Showing: couldn't read it: broken", 1, true) and WarlockSixtyDB.diag.flags[1].s:find("Me: ", 1, true), "one part failing doesn't lose the rest")
+    ts.hunt.snapshot = realShot
+    ts.jb.flagButton.scripts.OnClick(ts.jb.flagButton, "RightButton")
+    check(not tw.shown, "right-clicking the flag opens and closes the tools window")
+    GetTime, GetSubZoneText, GetRealZoneText = realGet, nil, nil
+  end
   n = 0
   for k in pairs(WarlockSixtyDB.diag.errs) do if not errsBefore[k] then n = n + 1; print("     unexpected error: " .. k) end end
   check(n == 0, "neither session has an error")

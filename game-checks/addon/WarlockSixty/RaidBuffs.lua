@@ -1413,6 +1413,7 @@ local function refresh()
         -- A nudge in chat when the pet gets less happy (not on every refresh).
         local was = st.lastHappy
         st.lastHappy = st.happy
+        if was and st.happy and st.happy < was and ns.tools then ns.tools.buzz("care") end
         if was and st.happy and st.happy < was and ns.say then
           ns.say(("%s is %s: click the Pet happiness box to feed it%s."):format(p.name or "Your pet",
             HAPPY_WORD[st.happy]:lower(), f.name and (" (" .. f.name .. ")") or ""))
@@ -1427,6 +1428,12 @@ local function refresh()
         st.count, st.bestName = a.count, a.bestName
         if a.bestId then st.macro = "/use item:" .. a.bestId end -- using ammo equips it
         st.active = a.count >= (slot.lowAmmo or 200)
+        -- Said once as it runs low, not on every shot after.
+        if st.hadAmmo and not st.active and not a.incomplete then
+          if ns.tools then ns.tools.buzz("care") end
+          if ns.say then ns.say(("Ammo is low: %d left."):format(a.count)) end
+        end
+        if not a.incomplete then st.hadAmmo = st.active end
       end
     elseif slot.kind == "food" then
       local f = bestFood(slot.stats)

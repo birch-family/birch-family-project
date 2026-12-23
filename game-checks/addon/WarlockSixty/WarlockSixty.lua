@@ -99,7 +99,11 @@ local function plainNum(v)
 end
 ns.isSecret, ns.plainNum = isSecret, plainNum
 
+-- The last few lines said in chat are kept (this session only) for the Flag this button.
+ns.said = {}
 local function say(msg)
+  table.insert(ns.said, 1, tostring(msg):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):sub(1, 140))
+  ns.said[7] = nil
   DEFAULT_CHAT_FRAME:AddMessage("|cff8788eeWarlock Sixty:|r " .. msg)
 end
 
@@ -3485,5 +3489,5 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
   end
   local n = 0
   for _ in pairs(ev) do n = n + 1 end
-  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 hunt the hunt list, /w60 profit refreshes the craft profits, /w60 chart opens the daily profit tracker, /w60 pointer switches the Disenchant pointer off or on.")
+  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 tools the tools window, /w60 flag saves what's going on for Claude, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 hunt the hunt list, /w60 profit refreshes the craft profits, /w60 chart opens the daily profit tracker, /w60 pointer switches the Disenchant pointer off or on.")
 end

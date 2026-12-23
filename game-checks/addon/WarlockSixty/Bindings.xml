@@ -2,4 +2,5 @@
   <Binding name="CLICK JBReviveButton:LeftButton" header="JBWARLOCKSIXTY"/>
   <Binding name="JBCHECKLIST">JBChecklist_Toggle()</Binding>
   <Binding name="JBHUNTTARGET">JBHunt_Target()</Binding>
+  <Binding name="JBFLAG">JBFlag_This()</Binding>
 </Bindings>

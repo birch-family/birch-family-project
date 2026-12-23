@@ -605,6 +605,8 @@ local function alarm(kind, guid, name, inRange)
     play(RARE_SOUND)
     showBanner(tostring(name), "Rare mob " .. where, c)
   end
+  if ns.tools then ns.tools.buzz(kind == "pin" and "hunt" or "rare") end
+  if N.onAlarm then N.onAlarm(kind, tostring(name)) end
   say(("|cff%02x%02x%02x%s|r is %s."):format(c[1] * 255, c[2] * 255, c[3] * 255, tostring(name), where))
   note()
 end
@@ -1085,6 +1087,11 @@ local function drawPile()
     for guid, b in pairs(bodies) do
       if b.loot then
         local d = x and b.sx and map == b.smap and math.sqrt((b.sx - x) ^ 2 + (b.sy - y) ^ 2) or nil
+        -- 40 yards from where it died and from where you stood: you're leaving it behind. One soft shake.
+        if d and d > 40 and not b.left then
+          local off = b.x and b.map == map and math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2) or d
+          if off > 40 then b.left = true; if ns.tools then ns.tools.buzz("loot") end end
+        end
         local faced = false
         for _, t in pairs(near) do if t.guid == guid then faced = true end end
         if not faced and not (d and d > BACK_TO) then
@@ -1843,6 +1850,42 @@ ev:SetScript("OnEvent", function(_, e, unit, arg2)
   end)
   if not ok and ns.noteError then ns.noteError("Hunt " .. tostring(e), err) end
 end)
+
+-- For Places.lua: where you stand (yards north, yards west, map), the way you face, and the arrow.
+N.here, N.faces, N.buildArrow, N.turnArrow = here, faces, buildWay, turnWay
+
+--- What it's showing right now, for the Flag this button (Tools.lua).
+function N.snapshot()
+  local out = {}
+  for unit, t in pairs(near) do
+    out[#out + 1] = ("%s %s on %s%s%s"):format(tostring(t.kind), tostring(t.name or "?"), unit, t.inRange and ", in range" or "", t.art and "" or ", not drawn")
+  end
+  table.sort(out)
+  for i = #out, 9, -1 do out[i] = nil end
+  local x, y, map = here()
+  local n, l = 0, {}
+  for guid, b in pairs(bodies) do
+    if b.loot then
+      n = n + 1
+      if #l < 5 then
+        local d = x and b.x and b.map == map and math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2)
+        local id = tostring(guid):match("%-(%x+)$") or "?"
+        l[#l + 1] = ("%s (%s, %s%s%s)"):format(tostring(b.name or "?"), id:sub(-4), d and ("%d yd"):format(d) or "spot unknown", b.fixed and ", corrected" or "", b.off and ", spot dropped" or "")
+      end
+    end
+  end
+  if n > 0 then out[#out + 1] = ("%d with loot: %s"):format(n, table.concat(l, ", ")) end
+  local f = faces()
+  if guide and guide:IsShown() then
+    out[#out + 1] = ("arrow %s%s"):format(wayTo and f and ("%d degrees left of ahead"):format(math.deg((wayTo - f + math.pi) % (2 * math.pi) - math.pi)) or "without a direction",
+      guide.said and guide.said ~= "" and (", " .. guide.said) or "")
+  end
+  if #N.pins() > 0 then out[#out + 1] = "hunting " .. table.concat(N.pins(), ", ") end
+  local g = group.on and group.on() and group.text()
+  if g then out[#out + 1] = "group loot " .. g:sub(1, 200) end
+  if problem then out[#out + 1] = "problem " .. problem end
+  return table.concat(out, "; ")
+end
 
 -- For tools/addon-sim.lua only.
 N.ui = function() return { near = near, list = list, win = win, banner = banner, ticker = ticker, watcher = watcher, stats = stats, pile = pile, guide = guide, way = guide and guide.arrow, bodies = bodies, group = group, aim = aim } end

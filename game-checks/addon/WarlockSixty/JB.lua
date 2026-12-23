@@ -682,6 +682,31 @@ local bList = button("Checklist", 84, function() openChecklist() end)
 bList:SetPoint("TOPRIGHT", -28, -10)
 local bHunt = button("Hunt list...", 92, function() local h = need("hunt"); if h then h.toggleWindow() end end)
 bHunt:SetPoint("TOPRIGHT", -12, -180)
+local bTools = button("Tools...", 76, function() local t = need("tools"); if t then t.toggle() end end)
+bTools:SetPoint("RIGHT", bHunt, "LEFT", -6, 0)
+
+-- The flag beside the minimap button: one press saves what's going on for Claude (Tools.lua).
+local fb = CreateFrame("Button", "JBFlagButton", UIParent)
+fb:SetSize(20, 20)
+fb:SetFrameStrata("MEDIUM")
+fb:SetPoint("RIGHT", mb, "LEFT", 2, 0)
+fb:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+fb.icon = fb:CreateTexture(nil, "ARTWORK")
+fb.icon:SetAllPoints()
+fb.icon:SetTexture("Interface\\Icons\\INV_BannerPVP_02")
+fb:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
+fb:SetScript("OnClick", safe("flag", function(_, which)
+  local t = need("tools")
+  if t then if which == "RightButton" then t.toggle() else t.flag() end end
+end))
+fb:SetScript("OnEnter", function(self)
+  GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+  GameTooltip:AddLine("Flag this for Claude")
+  GameTooltip:AddLine("Something odd on screen? Press this while it's happening. After your next /reload Claude can read what was going on.", 1, 1, 1, true)
+  GameTooltip:AddLine("Right-click: the tools window.", 0.7, 0.7, 0.7)
+  GameTooltip:Show()
+end)
+fb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 function refresh()
   if not opt then return end
@@ -792,7 +817,7 @@ ui.events:SetScript("OnEvent", function(_, event, ...)
   wrapped[event](...)
 end)
 
--- /w60 list (checklist), /w60 menu, /w60 revive (a test run), /w60 ah (Auctionator lists), /w60 buffs (raid buffs bar), /w60 hunt [name|target|clear] (hunt list), everything else goes to the checklist's /w60.
+-- /w60 list (checklist), /w60 menu, /w60 tools, /w60 flag, /w60 revive (a test run), /w60 ah (Auctionator lists), /w60 buffs (raid buffs bar), /w60 hunt [name|target|clear] (hunt list), everything else goes to the checklist's /w60.
 local checklistSlash = SlashCmdList.WARLOCKSIXTY
 SlashCmdList.WARLOCKSIXTY = function(msg)
   local hunted = (msg or ""):match("^%s*[Hh][Uu][Nn][Tt]%f[%W]%s*(.*)$") -- before lower(): it can carry a mob's name
@@ -801,6 +826,8 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
     local h = need("hunt")
     if h then h.slash(hunted) end
   elseif msg == "menu" then togglePanel()
+  elseif msg == "tools" then local t = need("tools"); if t then t.toggle() end
+  elseif msg == "flag" then local t = need("tools"); if t then t.flag() end
   elseif msg == "revive" then arm("test")
   elseif msg == "list" then openChecklist()
   elseif msg == "buffs debug" or msg == "raid-buffs debug" then
@@ -819,5 +846,5 @@ end
 
 -- For tools/addon-sim.lua only.
 ns.jb = { arm = arm, addPick = addPick, removePick = removePick, spellPick = spellPick, itemPick = itemPick, macroFor = macroFor,
-  button = rb, panel = panel, listButton = bList, huntButton = bHunt, picker = picker, openPicker = openPicker, minimap = mb, status = status,
+  button = rb, panel = panel, listButton = bList, huntButton = bHunt, toolsButton = bTools, flagButton = fb, picker = picker, openPicker = openPicker, minimap = mb, status = status,
   pending = function() return pending end }
