@@ -154,6 +154,8 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   assert.match(kept, /- 1x new\n {6}at X\.lua:5: in f/, 'where an error came from');
   assert.match(kept, /Addon errors in 1\.18\.1, before this update:\n  - 2x old one\nLua errors in 1\.18\.1:\n  - 7x old lua/, 'an update keeps the last version\'s errors');
   g.diag = { ...g.diag, before: undefined };
+  g.diag = { ...g.diag, groupLoot: 'loot method 3; 4x event yes, asked true/false, faced no: refused' };
+  assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Loot in a group: loot method 3; 4x event yes, asked true\/false, faced no: refused/);
   g.diag = { ...g.diag, interact: '4 changes; last object: Serpentbloom, cursor pickup' };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Interact target: 4 changes; last object: Serpentbloom, cursor pickup/);
   g.diag = { ...g.diag, disenchant: '7 bag slots looked at, 4 faded (Enchanting 75)', petProbe: 'GetPetHappiness=nil; family Cat' };

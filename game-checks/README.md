@@ -114,7 +114,9 @@ LD_LIBRARY_PATH -u WAYLAND_DISPLAY /usr/bin/flatpak run --nosocket=wayland --soc
 --env=MOZ_ENABLE_WAYLAND=0 --device=all --filesystem=/run/udev:ro org.mozilla.firefox --kiosk …`), keeping
 your saved passcode. Right-click `Game Checks.desktop` → **Add to Steam**, ensure its Steam
 controller layout is **Gamepad with Mouse Trackpad** (not Web Browser), and launch it from Gaming
-Mode (use the **STEAM** button → **Exit Game** to close; `Alt+F4` in Desktop Mode). The same panel
+Mode (use the **STEAM** button → **Exit Game** to close; `Alt+F4` in Desktop Mode). While another window
+(WoW) is in front, the page doesn't read the controller, so presses meant for the game do nothing here, and
+after a minute without input it reads it 20 times a second instead of every frame. The same panel
 also offers Birch-styled **Steam launcher artwork** (`game-checks/art/`: Tall `600×900`, Wide
 `920×430`, Hero `1920×620`, and transparent Logo `1280×340`) for Big Picture / Gaming Mode.
 
@@ -402,6 +404,13 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
     counted in the Nearby list ("Kolkar Drudge x2 · loot"). The game's `UNIT_LOOT` event says which bodies
     have loot for you, wherever you look or stand. As a fallback, mobs you targeted, or whose nameplate went
     during a fight, are asked about once a second. Each is kept for three minutes.
+  - **In a group** a body with loot isn't always yours (group loot gives each body to one member first), and WoW
+    doesn't document whether `UNIT_LOOT` means loot for you or for anyone. So there a bag needs the game to say
+    *you* can loot it: `CanLootUnit`'s second answer, or `UnitHasLootInteraction` for the body you face. A body
+    that opens up to you later gets its bag then. If WoW refuses ("You don't have permission to loot that
+    corpse"), that bag goes until the game says something new about the body. On your own nothing changes.
+    Diagnostics' "Loot in a group" line counts what WoW answered for each body and whether you looted it or were
+    refused, to check these rules against real groups. It keeps your last group session.
   - **The arrow** is a solid one lying flat, seen from behind and above like your character: pointing up the
     screen (small tip) is ahead of you, pointing down (big tip) is behind you. It turns as you do, up to 30
     times a second (0.03 ms each in the simulator), and is drawn from plain quads (`SetVertexOffset`), no image.

@@ -24,7 +24,8 @@ applyVersionPills();
 
 // Controller support (Steam Deck browser, Fire TV pads): move between every visible
 // control; A/✕ presses it, which ticks a checkbox or opens a section. The shared
-// helper skips hidden ones and only polls while a controller is connected.
+// helper skips hidden ones and only polls while a controller is connected. On the Deck this page
+// stays open behind WoW, so it doesn't read the controller there (sleepWhenAway).
 const nav = createGamepadMenuNav({
   getItems: () => {
     const modal = document.getElementById('profitModal');
@@ -34,6 +35,7 @@ const nav = createGamepadMenuNav({
   getInitialItem: (items) => items.find((el) => el.matches('#pass, .ck')) || items[0] || null,
   wrapRow: true,
   wrapColumn: false,
+  sleepWhenAway: true,
 });
 
 const $ = (id) => document.getElementById(id);
