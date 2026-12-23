@@ -323,7 +323,21 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
   Everything goes back to normal once the spell is cast or cancelled. While it waits, the bags are
   re-checked four times a second, so bags you open then fade too. This works on Blizzard's own bags
   (separate or combined); a bag addon's own frames aren't touched. Diagnostics shows the last
-  check ("Disenchant bag fade: 30 bag slots looked at, 22 faded (Enchanting 75)").
+  check ("Disenchant bag fade: 30 bag slots looked at, 22 faded (Enchanting 75); pointer on the lowest of
+  8 items, level 24").
+
+  **On a controller** (Blizzard's gamepad interface), its pointer starts on the lowest level item you can
+  disenchant, and the D-pad steps only between those: faded slots, empty slots and the bag's own buttons
+  are skipped until the spell is cast or cancelled. The D-pad goes to the nearest one in the direction
+  pressed, not in level order.
+  - It works by marking buttons "skip" with the function Blizzard made for it
+    (`SmartNavigation_MarkFrameIgnored`), only out of combat. Blizzard's own code still moves and
+    presses, and nothing is bound: the 1.16 Disenchant key did bind one, and WoW blamed the addon for
+    blocked gamepad actions. For the same reason, don't hand that code any of the addon's own frames or a
+    button to go to (`SetTargetButtonForFrame`, `AddJumpNavigationOverride`).
+  - `/w60 pointer` switches this part off or on; the fade stays.
+  - Diagnostics says why when it doesn't move: switched off, gamepad interface off, pointer not in the bags, or
+    the marks not taken by this client.
 - **Icons over quest mobs** (any character, `Hunt.lua`). WoW: Forever won't let an addon place raid
   markers, and there are only eight. An addon may draw its own art on a nameplate, though, so every mob
   your open quests want gets one by itself: no key, no targeting, any number of mobs, in combat too.

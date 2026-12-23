@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.21.1"
+local VERSION = "1.22.0"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -3469,11 +3469,16 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
     say(("Tracked active items: %d undercut"):format(#uList))
     return
   end
+  if msg == "pointer" then
+    say(ns.togglePointer() and "Disenchant moves the controller pointer to the lowest level item: on."
+      or "Disenchant leaves the controller pointer alone now. /w60 pointer turns it back on.")
+    return
+  end
   if msg == "chart" or msg == "tracker" then
     if ns.checklist and ns.checklist.toggleProfitChart then ns.checklist.toggleProfitChart() end
     return
   end
   local n = 0
   for _ in pairs(ev) do n = n + 1 end
-  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 hunt the hunt list, /w60 profit refreshes the craft profits, /w60 chart opens the daily profit tracker.")
+  say("v" .. VERSION .. ": " .. n .. " things recorded on this character" .. (recording() and "" or " (recording is switched off in the JB menu)") .. ". Type /reload to save them for the checklist. /w60 log lists recent quest turn-ins, /w60 list opens the checklist, /w60 menu the JB menu, /w60 ah the Auctionator lists, /w60 buffs the raid buffs bar, /w60 hunt the hunt list, /w60 profit refreshes the craft profits, /w60 chart opens the daily profit tracker, /w60 pointer switches the Disenchant pointer off or on.")
 end
