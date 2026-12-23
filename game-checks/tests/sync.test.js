@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checklistKey, normalizePasscode, applyStream, createStore, createDemoStore, isKey, isItemId, isCustomId, makeCustomId, cleanCustom, parseAhList, DB_ROOT } from '../src/sync.js';
+import { checklistKey, normalizePasscode, applyStream, createStore, createDemoStore, isKey, isItemId, isCustomId, makeCustomId, cleanCustom, cleanLog, parseAhList, MAX_LOG_CHARS, DB_ROOT } from '../src/sync.js';
 import { combinedRules } from '../../nerf-gun-fight/tools/firebase-rules.mjs';
 import { ITEMS } from '../src/items.js';
 
@@ -86,6 +86,25 @@ test('watch builds the tree from streamed events', async () => {
   assert.deepEqual(trees[1], { made: 1, checks: { bg: { d: true, a: 2 } } });
   stop();
   assert.ok(FakeES.last.closed);
+});
+
+test('a pasted log keeps its lines, and the end of one that is too long, and fits the rules', async () => {
+  assert.equal(cleanLog({ t: ' \n ' }), null);
+  assert.deepEqual(cleanLog({ t: 'a\r\n\tb\x07c', a: 5, n: ' x\ny ' }), { t: 'a\n\tb c', a: 5, n: 'x y' });
+  const long = cleanLog({ t: `old${'x'.repeat(MAX_LOG_CHARS)}new`, a: 1, n: 'y'.repeat(300) });
+  assert.ok(long.t.length === MAX_LOG_CHARS && long.t.endsWith('new') && long.n.length === 200);
+  const rule = own.gamechecks.k.$k.logs.$id;
+  assert.ok(rule['.write'].includes("child('made').exists()"));
+  assert.ok(rule.t['.validate'].endsWith(`length <= ${MAX_LOG_CHARS}`) && rule.n['.validate'].endsWith('length <= 200'));
+  assert.equal(rule.$other['.validate'], false);
+
+  const calls = [];
+  const s = createStore({ db: 'https://db.invalid', key: 'd'.repeat(48), fetchFn: async (url, o) => { calls.push([url, o.method, o.body]); return { ok: true, status: 200, json: async () => null }; } });
+  await s.setLog('m0abcdef12', { t: 'boom', a: 9 });
+  await s.deleteLog('m0abcdef12');
+  assert.ok(calls[0][0].endsWith('/logs/m0abcdef12.json') && calls[0][1] === 'PUT' && calls[1][1] === 'DELETE');
+  assert.deepEqual(JSON.parse(calls[0][2]), { t: 'boom', a: 9 });
+  assert.throws(() => s.setLog('../x', { t: 'boom' }));
 });
 
 test('demo store keeps changes in memory', async () => {

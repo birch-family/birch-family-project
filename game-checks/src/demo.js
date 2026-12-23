@@ -120,6 +120,7 @@ export function demoTree(now = Date.now()) {
       m0demo0001: { t: 'Farm Major Healing Potions', s: 'weekly', a: now - 864e5 },
       m0demo0002: { t: 'Raid consumables', s: 'once', a: now - 432e5, n: 'Stock up before Hyjal.', ah: ['Major Mana Potion', 'Flask of Supreme Power'] },
     },
+    logs: { m0demolog1: { t: 'kernel: made-up line 1\nkernel: made-up line 2', a: now - 36e5, n: 'A sample log' } },
     game: { sv: demoSavedVariables(now), up: now - 6e5, dv: '1' },
   };
 }

@@ -5,6 +5,7 @@
 //   gamechecks/k/<key>/made          when the checklist was started (server time)
 //   gamechecks/k/<key>/checks/<id>   { d: done, a: when (ms) }      manual ticks and unticks
 //   gamechecks/k/<key>/custom/<id>   { t: text, s: section, a: ms }  tasks you added
+//   gamechecks/k/<key>/logs/<id>     { t: text, a: ms, n: note }     logs you pasted
 //   gamechecks/k/<key>/game          { sv: SavedVariables text, up: server ms, dv: Deck script version }
 //   gamechecks/k/<key>/cmd           { update: server ms }   "Update the Deck now" (the Deck listens)
 //   gamechecks/k/<key>/deck          { at: server ms, msg, v }  the Deck's answer
@@ -86,6 +87,20 @@ export function cleanCustom(c) {
   return out;
 }
 
+export const MAX_LOG_CHARS = 20000;
+export const MAX_LOGS = 10;
+
+/** A pasted log as stored; null if there's nothing in it. One that's too long keeps its end, where the newest lines are. */
+export function cleanLog(l) {
+  let t = String((l && l.t) || '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ' ').trim();
+  if (!t) return null;
+  if (t.length > MAX_LOG_CHARS) t = t.slice(-MAX_LOG_CHARS).replace(/^[\udc00-\udfff]/, '');
+  const out = { t, a: Number(l.a) > 0 ? Math.floor(Number(l.a)) : Date.now() };
+  const n = String(l.n || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 200);
+  if (n) out.n = n;
+  return out;
+}
+
 /**
  * Apply one Firebase streaming event (put or patch at `path`) to the tree, returning a new tree.
  * Like the database, null deletes and empty objects disappear.
@@ -137,6 +152,15 @@ export function createStore({ db, key, fetchFn = globalThis.fetch, EventSourceCt
       if (!isCustomId(id)) throw new Error('bad-id');
       return req('', 'PATCH', { [`custom/${id}`]: null, [`checks/${id}`]: null });
     },
+    setLog: (id, l) => {
+      const clean = cleanLog(l);
+      if (!isCustomId(id) || !clean) throw new Error('bad-log');
+      return req(`/logs/${id}`, 'PUT', clean);
+    },
+    deleteLog: (id) => {
+      if (!isCustomId(id)) throw new Error('bad-id');
+      return req(`/logs/${id}`, 'DELETE');
+    },
     /** Ask the Steam Deck to install the latest addon now. Its listener answers in /deck. */
     requestUpdate: () => req('/cmd', 'PUT', { update: SERVER_TIME }),
     /** Calls onTree(tree) with the whole checklist now and after every change; returns stop(). */
@@ -174,6 +198,8 @@ export function createDemoStore(seed) {
     setCheck: (id, rec) => write(`/checks/${id}`, { d: !!rec.d, a: Math.floor(rec.a) }),
     setCustom: (id, c) => write(`/custom/${id}`, cleanCustom(c)),
     deleteCustom: (id) => write('/', { [`custom/${id}`]: null, [`checks/${id}`]: null }, true),
+    setLog: (id, l) => write(`/logs/${id}`, cleanLog(l)),
+    deleteLog: (id) => write(`/logs/${id}`, null),
     // The preview's "Deck" answers after a moment, as a real one would.
     requestUpdate: () => {
       const at = Date.now();

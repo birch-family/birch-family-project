@@ -673,6 +673,24 @@
               }
             }
           },
+          "logs": {
+            "$id": {
+              ".write": "root.child('gamechecks').child('k').child($k).child('made').exists()",
+              ".validate": "$id.matches(/^m[a-z0-9]{6,40}$/) && newData.hasChildren(['t', 'a'])",
+              "t": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20000"
+              },
+              "a": {
+                ".validate": "newData.isNumber() && newData.val() > 0"
+              },
+              "n": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 200"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
           "game": {
             ".write": "root.child('gamechecks').child('k').child($k).child('made').exists()",
             ".validate": "newData.hasChildren(['sv', 'up'])",

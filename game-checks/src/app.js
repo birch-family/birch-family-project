@@ -8,10 +8,10 @@ import { navigateSafely, registerPageCleanup } from '../../shared/page-nav.js';
 import { createPullTracker } from '../../shared/pull-refresh-core.js';
 import { SECS, GROUPS, ITEMS, DEFAULT_DONE } from './items.js';
 import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, deckVersionState, deckRequestState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut } from './model.js';
-import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, cleanCustom, parseAhList, SECTIONS } from './sync.js';
+import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, cleanCustom, cleanLog, isCustomId, parseAhList, MAX_LOGS, MAX_LOG_CHARS, SECTIONS } from './sync.js';
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
-import { downloadDesktopShortcut, buildDesktopInstallCommand, buildLaunchOptions } from './shortcut.js';
+import { downloadDesktopShortcut, buildDesktopInstallCommand, buildLaunchOptions, CRASH_LOG_COMMAND } from './shortcut.js';
 import { hardRefresh, refreshInPlace, checkLiveVersion, cacheBustUrl, stripRefreshParam } from './refresh.js';
 
 // Clean any temporary cache-buster param left by a one-tap hard refresh.
@@ -51,6 +51,8 @@ let store = null;
 let stopWatch = null;
 let checks = {};
 let custom = [];
+let sharedLogs = [];
+let localLogs = []; // saved on this device, not (yet) in the database
 let game = null;
 let gameErr = '';
 let upload = null;
@@ -88,6 +90,10 @@ function applyTree(tree) {
     lastSv = g.sv;
     try { game = readGame(parseSavedVariables(g.sv)); gameErr = ''; } catch (e) { gameErr = e.message; }
   }
+  sharedLogs = Object.entries(t.logs || {})
+    .map(([id, v]) => { const l = isCustomId(id) && cleanLog(v); return l ? { id, ...l } : null; })
+    .filter(Boolean);
+  renderLogs();
   if (!demo) ls.set('cache', JSON.stringify(t));
   render();
 }
@@ -674,6 +680,92 @@ $('saveShortcut').addEventListener('click', () => {
 });
 $('copyDiag').addEventListener('click', (e) => copy($('diagText').textContent, e.currentTarget));
 
+// ---------- saved logs ----------
+// A log is kept on this device first and taken off once the database has it, so a paste is never lost.
+const localLogsKey = () => `logs-${(ls.get('key') || '').slice(0, 8)}`;
+const keepLocalLogs = () => { if (!demo) ls.set(localLogsKey(), localLogs.length ? JSON.stringify(localLogs) : null); };
+function loadLocalLogs() {
+  if (demo) return;
+  try { localLogs = JSON.parse(ls.get(localLogsKey()) || '[]').filter((l) => l && isCustomId(l.id) && cleanLog(l)); } catch { localLogs = []; }
+}
+const allLogs = () => {
+  const here = new Set(sharedLogs.map((l) => l.id));
+  return sharedLogs.concat(localLogs.filter((l) => !here.has(l.id)).map((l) => ({ ...l, local: true }))).sort((a, b) => b.a - a.a);
+};
+const logTitle = (l) => `${new Date(l.a).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}${l.n ? ` · ${l.n}` : ''}`;
+let logsShown = null;
+
+function renderLogs() {
+  const logs = allLogs();
+  const html = logs.map((l) => `<details class="setup"><summary>${esc(logTitle(l))}${l.local ? ' <span class="tag v">this device only</span>' : ''}</summary>
+    <pre>${esc(l.t)}</pre>
+    <button type="button" data-copylog="${l.id}">Copy log</button>
+    <button type="button" data-dellog="${l.id}">Delete</button></details>`).join('');
+  if (html === logsShown) return; // keeps an open log open
+  logsShown = html;
+  const open = new Set(Array.from($('logList').querySelectorAll('details[open] [data-copylog]'), (b) => b.dataset.copylog));
+  $('logList').innerHTML = html;
+  for (const b of $('logList').querySelectorAll('[data-copylog]')) if (open.has(b.dataset.copylog)) b.closest('details').open = true;
+  $('logCount').textContent = logs.length ? ` (${logs.length})` : '';
+}
+
+/** Sends the logs only this device has. Returns '' or why it couldn't: 'denied' or 'offline'. */
+async function flushLogs() {
+  for (const { id, ...l } of [...localLogs]) {
+    try { await store.setLog(id, l); } catch (e) { return e.message === 'denied' ? 'denied' : 'offline'; }
+    sharedLogs = sharedLogs.filter((x) => x.id !== id).concat({ id, ...l });
+    localLogs = localLogs.filter((x) => x.id !== id);
+    keepLocalLogs();
+  }
+  renderLogs();
+  return '';
+}
+
+$('logForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = $('logMsg');
+  const raw = $('logText').value;
+  const clean = cleanLog({ t: raw, n: $('logNote').value, a: Date.now() });
+  if (!clean) { msg.textContent = 'Paste a log first.'; return; }
+  if (allLogs().length >= MAX_LOGS) { msg.textContent = `There are ${MAX_LOGS} saved logs already. Delete one first.`; return; }
+  localLogs.push({ id: makeCustomId(), ...clean });
+  keepLocalLogs();
+  renderLogs();
+  $('logText').value = '';
+  $('logNote').value = '';
+  msg.textContent = 'Saving…';
+  const why = await flushLogs();
+  const cut = raw.trim().length > MAX_LOG_CHARS ? ` It was long, so only the last ${MAX_LOG_CHARS.toLocaleString()} characters were kept.` : '';
+  msg.textContent = ({
+    '': 'Saved. It shows up on every device that uses this checklist.',
+    denied: "Saved on this device only. To share logs between devices, the family database's rules need publishing again (see game-checks/README.md). You can still copy it here.",
+    offline: "Saved on this device. It'll be shared when you're back online.",
+  })[why] + cut;
+});
+
+$('logList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  const log = allLogs().find((l) => l.id === (btn.dataset.copylog || btn.dataset.dellog));
+  if (!log) return;
+  if (btn.dataset.copylog) { copy(`${logTitle(log)}\n${log.t}`, btn); return; }
+  if (!btn.dataset.sure) { // a log can't be brought back, so ask once more
+    btn.dataset.sure = '1';
+    btn.textContent = 'Tap again to delete';
+    setTimeout(() => { delete btn.dataset.sure; btn.textContent = 'Delete'; }, 4000);
+    return;
+  }
+  if (!log.local) {
+    try { await store.deleteLog(log.id); } catch { $('logMsg').textContent = "Couldn't delete it; try again."; return; }
+  }
+  sharedLogs = sharedLogs.filter((l) => l.id !== log.id);
+  localLogs = localLogs.filter((l) => l.id !== log.id);
+  keepLocalLogs();
+  renderLogs();
+});
+$('crashCmd').textContent = CRASH_LOG_COMMAND;
+$('copyCrashCmd').addEventListener('click', (e) => copy(CRASH_LOG_COMMAND, e.currentTarget));
+
 // ---------- hard refresh (Steam Deck kiosk & Home Screen app) & pull-to-refresh ----------
 const refreshBtn = $('refreshBtn');
 const pullIndicator = $('pullIndicator');
@@ -769,13 +861,14 @@ function start() {
   $('setup').hidden = true;
   $('board').hidden = false;
   $('main').hidden = false;
+  loadLocalLogs();
   if (!demo) {
     try { const cached = JSON.parse(ls.get('cache') || 'null'); if (cached) applyTree(cached); else render(); } catch { render(); }
   }
   if (stopWatch) stopWatch();
   stopWatch = store.watch(applyTree, (s) => {
     link = { live: 'live', reconnecting: 'reconnecting…', denied: "database rules aren't published yet", 'no-stream': 'refresh to update' }[s] || '';
-    if (s === 'live') flushPending();
+    if (s === 'live') { flushPending(); flushLogs(); }
     renderGame(Date.now());
   });
   fetchLatestAddon(true);
