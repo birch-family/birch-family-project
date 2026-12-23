@@ -48,7 +48,7 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
 - **Saved logs.** The page's **Saved logs** panel keeps up to 10 pasted logs (`logs` in the database: text,
   time, an optional note; the last 20,000 characters of a long one). A paste is kept on the device first
   and sent when the database takes it, so nothing is lost offline. The panel also has the Konsole
-  command for the Deck's own log after a freeze.
+  command for the Deck's own log after a freeze; it copies the lines that matter to the clipboard.
 - **When it updates.** WoW only writes addon data when you **log out or `/reload`**. The checklist
   updates a few seconds after that, not mid-dungeon.
 

@@ -189,8 +189,12 @@
     <details class="panel" id="logs">
       <summary>Saved logs<span id="logCount"></span></summary>
       <p>Paste a log here (a crash log, an error, anything long) to keep it with your checklist. Anyone with the passcode can read it.</p>
+      <p><b>1. After a Steam Deck freeze:</b> in Desktop Mode, copy this, open Konsole, right-click and choose <b>Paste</b>, then press Enter. It reads the Deck's log and copies the lines that matter for you.</p>
+      <pre id="crashCmd"></pre>
+      <button type="button" id="copyCrashCmd" class="primary">Copy command</button>
+      <p class="hint">Restarted more than once since the freeze? Change <code>-b -1</code> to <code>-b -2</code> (one more for each extra restart).</p>
       <form id="logForm" class="add-fields">
-        <label for="logText">Log</label>
+        <label for="logText">2. Paste what it copied</label>
         <textarea id="logText" rows="6" placeholder="Paste the log here" required></textarea>
         <label for="logNote">What happened <span>(optional)</span></label>
         <input id="logNote" type="text" placeholder="e.g. Deck froze when I closed Firefox" maxlength="200">
@@ -198,13 +202,6 @@
       </form>
       <p id="logMsg" class="hint" role="status" aria-live="polite"></p>
       <div id="logList"></div>
-      <details class="setup">
-        <summary>Get the log after a Steam Deck freeze</summary>
-        <p>After the restart, switch to Desktop Mode, open Konsole and paste this. It only reads the Deck's own log and shows the lines that matter:</p>
-        <pre id="crashCmd"></pre>
-        <button type="button" id="copyCrashCmd">Copy log command</button>
-        <p class="hint">Select what it prints, copy it and paste it above. If you've restarted more than once since the freeze, change <code>-b -1</code> to <code>-b -2</code> (one more for each extra restart).</p>
-      </details>
     </details>
 
     <p class="foot">

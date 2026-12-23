@@ -11,7 +11,7 @@ import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSav
 import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, cleanCustom, cleanLog, isCustomId, parseAhList, MAX_LOGS, MAX_LOG_CHARS, SECTIONS } from './sync.js';
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
-import { downloadDesktopShortcut, buildDesktopInstallCommand, buildLaunchOptions } from './shortcut.js';
+import { downloadDesktopShortcut, buildDesktopInstallCommand, buildLaunchOptions, CRASH_LOG_COMMAND } from './shortcut.js';
 import { hardRefresh, refreshInPlace, checkLiveVersion, cacheBustUrl, stripRefreshParam } from './refresh.js';
 
 // Clean any temporary cache-buster param left by a one-tap hard refresh.
@@ -46,9 +46,6 @@ const demo = new URLSearchParams(location.search).has('demo');
 const INSTALL = 'bash <(curl -fsSL https://birch-family.github.io/birch-family-project/game-checks/addon/install-steamdeck.sh)';
 // Once the Deck is set up, this is all an update needs: no passcode, no game folder.
 const UPDATE = '~/.config/warlocksixty/sync.sh update; ~/.config/warlocksixty/sync.sh status';
-
-// The Deck's log of the run before this one: what the graphics, Gaming Mode and Firefox said last.
-const CRASH_LOG = "journalctl -b -1 --no-pager -n 5000 | grep -iE 'amdgpu|gpu|gamescope|xwayland|firefox|flatpak|out of memory|oom|hung|panic' | tail -n 80";
 
 let store = null;
 let stopWatch = null;
@@ -766,8 +763,8 @@ $('logList').addEventListener('click', async (e) => {
   keepLocalLogs();
   renderLogs();
 });
-$('crashCmd').textContent = CRASH_LOG;
-$('copyCrashCmd').addEventListener('click', (e) => copy(CRASH_LOG, e.currentTarget));
+$('crashCmd').textContent = CRASH_LOG_COMMAND;
+$('copyCrashCmd').addEventListener('click', (e) => copy(CRASH_LOG_COMMAND, e.currentTarget));
 
 // ---------- hard refresh (Steam Deck kiosk & Home Screen app) & pull-to-refresh ----------
 const refreshBtn = $('refreshBtn');

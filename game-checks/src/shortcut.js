@@ -85,6 +85,20 @@ export function buildDesktopInstallCommand({ url = SITE_URL, name = SHORTCUT_NAM
   ].join(' && ');
 }
 
+/**
+ * Konsole command for after a freeze: prints what the graphics, Gaming Mode and Firefox logged last in the run
+ * before this one, and puts it on the clipboard (KDE's Klipper, over busctl, which every SteamOS has).
+ */
+export const CRASH_LOG_COMMAND = [
+  `L="$(journalctl -b -1 --no-pager -n 5000 | grep -iE 'amdgpu|gpu|gamescope|xwayland|firefox|flatpak|out of memory|oom|hung|panic' | tail -n 80)"`,
+  'printf "%s\\n\\n" "$L"',
+  'if [ -z "$L" ]; then echo ">> Nothing found in that log."',
+  'elif busctl --user call org.kde.klipper /klipper org.kde.klipper.klipper setClipboardContents s "$L" >/dev/null 2>&1',
+  'then echo ">> COPIED. Now paste it into Saved logs."',
+  'else echo ">> Select the text above, then press Ctrl+Shift+C."',
+  'fi',
+].join('; ');
+
 /** Trigger a browser download of Game Checks.desktop. */
 export function downloadDesktopShortcut({ url, name, comment, doc = document, urlApi = URL } = {}) {
   const cleanUrl = resolvePageUrl(url);

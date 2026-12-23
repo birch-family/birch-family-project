@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, existsSync, statSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -10,6 +12,7 @@ import {
   buildDesktopEntry,
   buildLaunchOptions,
   buildDesktopInstallCommand,
+  CRASH_LOG_COMMAND,
 } from '../src/shortcut.js';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -82,5 +85,28 @@ test('the checklist page includes the Gaming Mode shortcut button, Desktop comma
   ]) {
     assert.ok(existsSync(join(app, rel)) && statSync(join(app, rel)).size > 10000, `${rel} exists and is non-empty`);
     assert.ok(html.includes(`href="${rel}" download="${dl}"`), `index.html links ${rel} as downloadable ${dl}`);
+  }
+});
+
+test('the crash log command prints the lines that matter and copies them, or says how to', (t) => {
+  if (process.platform === 'win32') { t.skip('POSIX bash required'); return; }
+  const dir = mkdtempSync(join(tmpdir(), 'w60log-'));
+  try {
+    const bin = (name, body) => writeFileSync(join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    const run = () => spawnSync('bash', ['-c', CRASH_LOG_COMMAND], { env: { PATH: `${dir}:/usr/bin:/bin` }, encoding: 'utf8' });
+    bin('journalctl', 'echo "$*" > "$(dirname "$0")/asked"; echo "kernel: amdgpu \\"ring\\" timeout"; echo "dhcp: boring"; echo "gamescope: 100% bye"');
+    bin('busctl', 'printf "%s" "${@: -1}" > "$(dirname "$0")/clip"');
+    let r = run();
+    assert.equal(r.stderr, '');
+    assert.match(readFileSync(join(dir, 'asked'), 'utf8'), /-b -1 /);
+    assert.equal(readFileSync(join(dir, 'clip'), 'utf8'), 'kernel: amdgpu "ring" timeout\ngamescope: 100% bye');
+    assert.match(r.stdout, /gamescope: 100% bye\n\n>> COPIED/);
+    bin('busctl', 'exit 1');
+    assert.match(run().stdout, />> Select the text above/);
+    bin('journalctl', 'echo "dhcp: boring"');
+    assert.match(run().stdout, />> Nothing found/);
+    assert.ok(!CRASH_LOG_COMMAND.includes('\n'), 'one line, so pasting it doesn’t run half of it');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
