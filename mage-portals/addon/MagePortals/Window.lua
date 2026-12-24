@@ -1,6 +1,7 @@
--- The window, the alert box and the minimap button. Big rows and buttons, for the Steam Deck.
+-- The window, the alert box, the minimap button and the post button by the minimap. Big rows and buttons, for the Steam Deck.
 -- One window, two screens: a small one to choose on, and the list once you've pressed Start.
--- Nothing is built until the window first opens; the one timer (the ages) only runs while it's open.
+-- Nothing is built until the window first opens; its timer (the ages) only runs while it's open, and the post
+-- button's only while it's counting down.
 
 local _, ns = ...
 local B, S = ns.board, ns.S
@@ -307,6 +308,10 @@ local function drawSetup(mage)
   ui.start:Look(true, ns.ready())
 end
 
+local function drawAgain()
+  local wait = ns.postWait()
+  ui.again:Look(S.left ~= nil, ns.postText() ~= nil and (S.left ~= nil or not wait), S.left and ("Post in " .. S.left[1][1] .. " too") or wait and ("Posted (" .. wait .. "s)") or "Post again")
+end
 local function drawLive(mage)
   local city = ns.city()
   local tip = ns.tip() or 0
@@ -320,8 +325,7 @@ local function drawLive(mage)
     ui.says:SetText((tip > 0 and ("Tipping " .. ns.money(tip) .. ". ") or "") .. (auto and "Asking mages who offer it, one at a time." or "You'll hear when a mage offers it.") .. " Close this any time, it keeps going.")
   end
   color(ui.says, ((mage and not city) or (S.noAuto and ns.opt.auto)) and AMBER or GREEN)
-  local wait = ns.postWait()
-  ui.again:Look(S.left ~= nil, ns.postText() ~= nil and (S.left ~= nil or not wait), S.left and ("Post in " .. S.left[1][1] .. " too") or wait and ("Posted (" .. wait .. "s)") or "Post again")
+  drawAgain()
   ui.stop:Look(false)
   ui.change:Look(false)
 
@@ -340,8 +344,79 @@ local function drawLive(mage)
   ui.sound:Look(ns.opt.sound, true, ns.opt.sound and "Sound: on" or "Sound: off")
 end
 
+-- ---------- the post button ----------
+-- By the minimap from Start until you stop or arrive, so posting again doesn't need the window. It counts down to
+-- when you can, and can't be pressed before. Under the minimap until you drag it somewhere else.
+local repost, counting
+local RW, RH = 176, 38
+local function placeRepost()
+  local at = ns.opt.repost
+  repost:ClearAllPoints()
+  if type(at) == "table" and at.x and at.y then repost:SetPoint("CENTER", UIParent, "BOTTOMLEFT", at.x, at.y)
+  else repost:SetPoint("TOP", Minimap, "BOTTOM", 0, -14) end
+end
+local function buildRepost()
+  repost = CreateFrame("Button", "MagePortalsRepost", UIParent)
+  repost:Hide()
+  repost:SetSize(RW, RH)
+  repost:SetFrameStrata("MEDIUM")
+  repost:SetClampedToScreen(true)
+  repost:SetMovable(true)
+  if repost.SetDontSavePosition then repost:SetDontSavePosition(true) end -- it's in our own settings
+  -- Not disabled while it counts: a disabled button can't be dragged. ns.post() refuses to post too early.
+  repost:RegisterForClicks("LeftButtonUp")
+  repost:RegisterForDrag("LeftButton")
+  repost:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+  fill(repost, "BACKGROUND", 0.05, 0.05, 0.11, 0.94):SetAllPoints()
+  -- The bar empties while it counts. Ready: the whole button lights up.
+  repost.bar = fill(repost, "BORDER", 0.2, 0.17, 0.32)
+  repost.bar:SetPoint("TOPLEFT")
+  repost.bar:SetPoint("BOTTOMLEFT")
+  repost.lit = fill(repost, "BORDER", 0.16, 0.42, 0.62)
+  repost.lit:SetAllPoints()
+  repost.label = repost:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+  repost.label:SetPoint("CENTER")
+  repost:SetScript("OnClick", safe("post button", function() ns.post() end))
+  repost:SetScript("OnDragStart", function(self) self:StartMoving() end)
+  repost:SetScript("OnDragStop", safe("post button", function(self)
+    self:StopMovingOrSizing()
+    local x, y = self:GetCenter()
+    ns.opt.repost = { x = x, y = y }
+    placeRepost()
+  end))
+  repost:SetScript("OnEnter", safe("post button tip", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
+    GameTooltip:SetText("Post this in Trade chat:", 1, 0.82, 0)
+    GameTooltip:AddLine(ns.postText() or "Nothing to post here.", 1, 1, 1, true)
+    GameTooltip:AddLine("Drag to move.", 0.7, 0.7, 0.7, true)
+    GameTooltip:Show()
+  end))
+  repost:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  placeRepost()
+end
+local function drawRepost()
+  local wait = S.on and ns.postWait()
+  if S.on then
+    if not repost then buildRepost() end
+    local ready = S.left ~= nil or not wait
+    repost.bar:SetShown(not ready)
+    if not ready then repost.bar:SetWidth(RW * wait / ns.POST_WAIT) end
+    repost.lit:SetShown(ready)
+    repost.label:SetText(S.left and ("Post in " .. S.left[1][1] .. " too") or wait and ("Post again in " .. wait .. "s") or "Post again")
+    color(repost.label, ready and WHITE or GOLD)
+  end
+  if repost then repost:SetShown(S.on) end
+  if wait and not counting then
+    counting = C_Timer.NewTicker(1, safe("countdown", function()
+      drawRepost()
+      if S.on and ns.isOpen() then drawAgain() end
+    end))
+  elseif not wait and counting then counting:Cancel(); counting = nil end
+end
+
 function ns.redraw()
   if ns.lightUp then ns.lightUp() end
+  drawRepost()
   if not win or not win:IsShown() then return end
   local mage, city = ns.isMage(), ns.city()
   win:SetSize(S.on and W or SW, S.on and H or SH)
@@ -381,7 +456,7 @@ end
 
 -- ---------- the alert box ----------
 local boxTurn
-local act -- what answering the box does, for 12 seconds
+local act -- what answering the box does, while it's up
 local function hideBox() act = nil; if box then box:Hide() end end
 ns.hideAlert = hideBox
 
@@ -393,12 +468,12 @@ function ns.answer()
   go()
 end
 
---- The box: an icon, three lines, and what a click does.
-function ns.box(icon, head, sub, tip, go)
+--- The box: an icon, three lines, and what a click does. stay: until ns.hideAlert(), not 12 seconds.
+function ns.box(icon, head, sub, tip, go, stay)
   act = go
   local mine = {}
   boxTurn = mine
-  C_Timer.After(12, function() if mine == boxTurn then hideBox() end end)
+  if not stay then C_Timer.After(12, function() if mine == boxTurn then hideBox() end end) end
   if not box then
     box = CreateFrame("Button", "MagePortalsAlert", UIParent)
     box:SetSize(420, 66)
@@ -429,6 +504,7 @@ end
 --- Somebody new to answer: whisper the mage, or invite the customer.
 function ns.toast(l)
   if ns.isOpen() then return end -- it's in the list, right in front of you
+  if ns.tipping.open then return end -- you're busy paying: that box stays
   local to, icon = {}, nil -- the cities you both mean
   for _, id in ipairs(ns.CITIES) do if S.picks[id] and (l.any or l.dests[id]) then to[id], icon = true, icon or id end end
   ns.box(ns.ICON[icon or "uc"], (l.kind == "sell" and "Portal to " or "Needs a portal to ") .. ns.names(to, " or "),
