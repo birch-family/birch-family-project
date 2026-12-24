@@ -1,10 +1,10 @@
 {
-  "addon": "1.26.1",
+  "addon": "1.26.2",
   "files": [
     {
       "path": "addon/WarlockSixty/WarlockSixty.toc",
       "to": "addon",
-      "sha256": "5728d3340465e022ee35214616a2984ef42b98b5d8fab9cd1fff95f64f03eea1"
+      "sha256": "527f75c0834a13e0bc6d09d4897a3d014baa98cc7bb298271e32b1ff914a959d"
     },
     {
       "path": "addon/WarlockSixty/Data.lua",
@@ -24,7 +24,7 @@
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "956c25a02855211effd20a18944684aac2a3a995f4e8b8540284f81e46b9600b"
+      "sha256": "96e39fc5f0a6827f3eb0b45fd49245ff27dc1383c1d86a05d9bcad0a4150b0a9"
     },
     {
       "path": "addon/WarlockSixty/Hunter.lua",
@@ -99,7 +99,7 @@
     {
       "path": "../mage-portals/addon/MagePortals/MagePortals.toc",
       "to": "addon",
-      "sha256": "ac31473f1285668e7f6c600b359e4baf9ef30ef742c8b77dae0a417d83d5507f"
+      "sha256": "2ab2471f837741cf34f961ca0b44bc0c33ecf9f35d68accf0e21980dc05310ff"
     },
     {
       "path": "../mage-portals/addon/MagePortals/Parse.lua",
@@ -119,12 +119,12 @@
     {
       "path": "../mage-portals/addon/MagePortals/MagePortals.lua",
       "to": "addon",
-      "sha256": "84b98ce55326507e21e54a7d12fcc6c3d422418d2ab80b0d6d6073edbe7c2665"
+      "sha256": "38ebb42c32297ac17bd7440dfce8845061c1d91255bc5604a83725af49f576ac"
     },
     {
       "path": "../mage-portals/addon/MagePortals/Tip.lua",
       "to": "addon",
-      "sha256": "26919ec6cd090374dc77e182aec05b94b6fd88b0bcdf8b11ac21d2af9045030a"
+      "sha256": "de039c90c2731a39c5d3aa172a70ea7c68bc7ade1350e86ea4e72a9e1d7c2c1d"
     },
     {
       "path": "../mage-portals/addon/MagePortals/Arrows.lua",
@@ -134,7 +134,7 @@
     {
       "path": "../mage-portals/addon/MagePortals/Window.lua",
       "to": "addon",
-      "sha256": "1d29cedb8fa1fcd0e28a944511d749f70be2bd2fb7ec0ba2db4f7cad7a19622f"
+      "sha256": "7ec684ca4df64322788f35facd4f5f235422dd60de1b81a8a22e6dfac2c01cd2"
     },
     {
       "path": "../mage-portals/addon/MagePortals/Bindings.xml",

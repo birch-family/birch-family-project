@@ -24,7 +24,10 @@ Then press **Start**. The other person needs nothing installed: it all works fro
    "needs help finding you". Somebody who took the portal drops off.
 5. **Gets the tip ready** when the traveller reaches the mage: opens the trade and fills the tip in. You press Trade.
 
-It goes on with the window closed, until you press Stop, arrive, or log out. **Post again** rests a minute between posts.
+It goes on with the window closed, until you press Stop, arrive, or log out.
+
+**The post button:** from Start on there's a button under the minimap that counts down ("Post again in 42s") and lights up
+when you can post again. It can't post before that, and never posts by itself. Hover to see the line, drag it anywhere.
 
 Two actions can be bound under **Esc → Key Bindings → AddOns → Mage Portals** (and Steam Input can put them on a Deck
 button): **open or close** the window, and **answer the box on screen**.
@@ -80,9 +83,11 @@ and only while one is up.
 
 If WoW refuses one of these it says so, falls back to a click, and `/mp errors` has the reason.
 
-- Posting in two channels from one click. Otherwise the button turns into "Post in 5 too".
+- Posting in every channel from one click worked on 2026-12-24. If it ever doesn't, the button turns into "Post in 5 too".
 - Inviting without a click.
-- Filling in the money: Blizzard marks that function as restricted. Otherwise it's a click, or you type it.
+- Filling in the money: Blizzard marks that function as restricted. On its first real try (2026-12-24) WoW refused it and the
+  trade closed at the same moment. So each Start tries it once; refused, the trade stays open the next time, and it's a click,
+  or you type it. If a click is refused too, take the filling in out (`fill` in `Tip.lua`).
 - Where group members stand, on Forever. Without it there's a name and no arrow.
 
 ## How it's built
@@ -95,7 +100,7 @@ If WoW refuses one of these it says so, falls back to a click, and `/mp errors` 
 | `addon/MagePortals/Arrows.lua` | The arrows. Drawn like Warlock Sixty's loot arrow (`Hunt.lua`) |
 | `addon/MagePortals/Log.lua` | The log. Never stops what it writes about |
 | `addon/MagePortals/Tip.lua` | Opening the trade and filling in the tip |
-| `addon/MagePortals/Window.lua` | Window, alert box, minimap button |
+| `addon/MagePortals/Window.lua` | Window, alert box, minimap button, post button |
 | `tests/lines.txt` | Made-up chat lines and what each should be read as |
 | `tools/try-parse.lua` | Checks the reader against `tests/lines.txt` |
 | `tools/sim.lua` | Plays the addon through a strict fake WoW |

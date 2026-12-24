@@ -1,7 +1,7 @@
 -- Plays Mage Portals through a session against a small, strict fake of WoW, and checks what it does.
 -- Needs Lua 5.1. From the mage-portals folder:
 --   lua5.1 tools/sim.lua                 run the checks
---   lua5.1 tools/sim.lua layout <view>   print the window as JSON for tools/preview.mjs (buyer-setup, mage-setup, buyer, mage, alert, tip, buyer-arrow, mage-arrows)
+--   lua5.1 tools/sim.lua layout <view>   print the window as JSON for tools/preview.mjs (buyer-setup, mage-setup, buyer, mage, alert, tip, buyer-arrow, mage-arrows, repost, repost-ready)
 -- Every name in here is made up. What the fake can't tell you is whether the real game agrees with it.
 local mode, view = arg[1], arg[2]
 
@@ -24,7 +24,7 @@ local function widget(kind, name, parent)
   if name then _G[name] = w end
   return w
 end
-for _, k in ipairs({ "SetFrameStrata", "SetFrameLevel", "SetClampedToScreen", "SetAutoFocus", "SetMaxLetters", "SetFontObject", "SetTextInsets", "ClearFocus", "EnableMouse", "SetMovable", "RegisterForDrag", "StartMoving", "StopMovingOrSizing", "EnableKeyboard", "EnableGamePadButton", "SetTexCoord", "SetSnapToPixelGrid", "SetTexelSnappingBias" }) do M[k] = function() end end
+for _, k in ipairs({ "SetFrameStrata", "SetFrameLevel", "SetClampedToScreen", "SetAutoFocus", "SetMaxLetters", "SetFontObject", "SetTextInsets", "ClearFocus", "EnableMouse", "SetMovable", "RegisterForDrag", "StartMoving", "StopMovingOrSizing", "EnableKeyboard", "EnableGamePadButton", "SetTexCoord", "SetSnapToPixelGrid", "SetTexelSnappingBias", "SetDontSavePosition" }) do M[k] = function() end end
 function M:SetPropagateKeyboardInput(v) if inCombat then error("protected in combat") end; self.propagate = v end
 function M:SetSize(w, h) self.w, self.h = w, h end
 function M:SetWidth(w) self.w = w end
@@ -161,7 +161,8 @@ local function load()
   for i = from + 1, #all do if all[i].events then evf = all[i] end end
 end
 function fire(e, ...) if evf.events[e] then evf.scripts.OnEvent(evf, e, ...) end end
--- Trading. How strict WoW is: "free", "click" (money only from a click) or "never"; open: the same for opening one.
+-- Trading. How strict WoW is: "free", "click" (money only from a click), "never", or "shut" (what the real game did on
+-- 2026-12-24: it forbids it without naming the function, and the trade closes); open: the same for opening one.
 local gold, money, opening, opened = 500000, "free", "free", 0
 function GetMoney() return gold end
 function CheckInteractDistance(u, i) assert(not inCombat and i == 2); local p = member(u); return p.x ~= nil and (p.map or 1) == me.map and math.sqrt((p.x - me.x) ^ 2 + (p.y - me.y) ^ 2) <= 8 end
@@ -172,9 +173,12 @@ function InitiateTrade(u)
   if member(u).busy then return end
   deal = { with = member(u), money = 0 }; fire("TRADE_SHOW")
 end
+local filled = 0
 C_TradeInfo = { SetTradeMoney = function(c)
   assert(deal and c > 0 and c <= gold)
-  if money == "free" or (money == "click" and clicking) then deal.money = c else fire("ADDON_ACTION_BLOCKED", "MagePortals", "SetTradeMoney()") end
+  filled = filled + 1
+  if money == "shut" then fire("ADDON_ACTION_FORBIDDEN", "MagePortals", "UNKNOWN()"); deal = nil; fire("TRADE_CLOSED")
+  elseif money == "free" or (money == "click" and clicking) then deal.money = c else fire("ADDON_ACTION_BLOCKED", "MagePortals", "SetTradeMoney()") end
 end }
 local function endTrade(paid) deal = nil; fire("TRADE_CLOSED"); if paid then fire("UI_INFO_MESSAGE", 1, ERR_TRADE_COMPLETE) end end
 local function frames(s) local f = MagePortalsArrows; for _ = 1, s * 5 do if f and f.shown then f.scripts.OnUpdate(f, 0.2) end end end
@@ -230,6 +234,7 @@ if mode == "layout" then
   if view:find("arrow") then
     slash("arrows"); face = 0.35; for _ = 1, 30 do MagePortalsArrows.scripts.OnUpdate(MagePortalsArrows, 0.2) end
     if mage then for _ = 1, 90 do MagePortalsArrows.scripts.OnUpdate(MagePortalsArrows, 0.03) end end
+  elseif view:find("repost") then ns.pick("uc"); ns.start(); pass(view == "repost-ready" and 60 or 18)
   elseif view == "tip" then ns.box("Interface\\Icons\\INV_Misc_Coin_01", "Tip Zappie 20s", "The trade is open.", "Click to put the money in.", function() end)
   elseif view == "alert" then ns.pick("uc"); ns.start(); trade("Zappie", "MAGE", "WTS portals UC / TB 1g, org bank")
   else
@@ -473,6 +478,13 @@ again(); money = "click"; frames(1); check(deal and deal.money == 0, "WoW wants 
 pass(1); check(MagePortalsAlert.shown and MagePortalsAlert.tip.text == "Click to put the money in.", "so it asks for one"); click(MagePortalsAlert); check(deal.money == 2000, "and it's in")
 endTrade(true); again(); money = "never"; frames(1); pass(1); click(MagePortalsAlert); pass(1)
 check(deal.money == 0 and said[#said]:find("Type 20s", 1, true), "never allowed: it says what to type"); endTrade(false); money = "free"
+-- What the real game did: refused without a name, and the trade shut.
+again(); money, filled = "shut", 0; frames(1); check(filled == 1 and not deal, "refused, and the trade shut")
+check(not ns.S.noAuto, "that's about the tip: whispering and inviting go on"); pass(2)
+check(MagePortalsAlert.shown and MagePortalsAlert.sub.text == "The trade was closed.", "a box to open it again"); click(MagePortalsAlert)
+check(deal and filled == 1, "opened again, it's left open: no second try by itself"); pass(1)
+check(MagePortalsAlert.shown and MagePortalsAlert.tip.text == "Click to put the money in.", "a click may still do it"); endTrade(true)
+again(); money, filled = "free", 0; frames(1); check(filled == 1 and deal.money == 2000, "the next Start tries by itself again"); endTrade(true)
 again(); opening = "click"; frames(1); check(not deal and MagePortalsAlert.shown, "WoW wants a click to open it"); click(MagePortalsAlert); check(deal and deal.money == 2000, "one click does both"); endTrade(true); opening = "free"
 check(not ns.S.noAuto, "and that doesn't stop the rest")
 again(); deal = { with = party[1], money = 0 }; fire("TRADE_SHOW"); check(deal.money == 0, "a trade with anybody else gets nothing"); endTrade(false)
@@ -540,6 +552,51 @@ do
   local kept = string.format; string.format = function() error("broken") end; ns.log("x %d", 1); trade("Still", "MAGE", "WTS port uc"); string.format = kept
   check(rowOf("Still") or #ns.board.list > 0, "a broken log breaks nothing else")
   MagePortalsDB.errs = {}
+  class, level60 = "MAGE", { [11417] = true, [11418] = true, [11420] = true }
+end
+
+-- ---------- the log says exactly what WoW refused ----------
+do
+  zone, class, level60 = "Orgrimmar", "WARLOCK", {}
+  MagePortalsDB.log = nil; load(); fire("PLAYER_LOGIN"); pass(3600); if not ns.isOpen() then slash("") end
+  click(find("Undercity")); type_("20s"); click(find("Start"))
+  party = { { name = "Zapzap", class = "MAGE", guid = "m9", x = 1004, y = -4000, leads = true } }; grouped, leader, members = true, false, 2
+  money, deal = "shut", nil; fire("GROUP_ROSTER_UPDATE"); frames(1); fire("UI_INFO_MESSAGE", 2, "Trade cancelled."); pass(2)
+  fire("PLAYER_LOGOUT")
+  local r = MagePortals_Report()
+  if os.getenv("SHOWLOG") then print(r) end
+  for _, want in ipairs({ "putting 20s in the trade by itself", "WoW FORBIDDEN UNKNOWN() while filling in the tip", "trade closed 0s after it opened", "WoW says: Trade cancelled.", "logged out or reloaded" }) do
+    check(r:find(want, 1, true), "the log is missing: " .. want .. "\n" .. r)
+  end
+  click(find("Stop")); slash(""); MagePortalsDB.errs = {}; money, deal = "free", nil
+  grouped, members, party = false, 1, {}; fire("GROUP_ROSTER_UPDATE")
+end
+
+-- ---------- the button by the minimap ----------
+do
+  MagePortalsRepost = nil; load(); fire("PLAYER_LOGIN"); pass(3600)
+  check(MagePortalsRepost == nil, "no post button before Start")
+  slash(""); click(find("Undercity")); type_("20s"); click(find("Start")); slash("")
+  local b = MagePortalsRepost
+  check(b and b.shown and b.points[1].rel == Minimap, "Start puts it by the minimap, and it stays with the window closed")
+  check(b.label.text == "Post again in 60s" and b.bar.w == b.w, "it counts down: " .. tostring(b.label.text))
+  local n = #sent
+  click(b); check(#sent == n, "a press while it counts does nothing")
+  pass(1); check(b.label.text == "Post again in 59s" and b.bar.w < b.w, "every second")
+  pass(58); check(b.label.text == "Post again in 1s", b.label.text); click(b); check(#sent == n, "right up to the end")
+  pass(1); check(b.label.text == "Post again" and not b.bar.shown and next(tickers) == nil, "then it's ready, and nothing runs")
+  check(#sent == n, "it never posts by itself")
+  b.scripts.OnEnter(b); check(GameTooltip.lines[2]:find("WTB Portal - From: Orgrimmar", 1, true), "hovering shows what it posts")
+  click(b); check(#sent == n + 2 and sent[#sent].to == 5 and b.label.text == "Post again in 60s", "a press posts in every Trade channel and counts again")
+  slash(""); check(find("Posted (60s)"), "the window counts too"); pass(1); check(find("Posted (59s)"), "together with it"); slash("")
+  perClick = 1; pass(60); click(b); pass(4); check(b.label.text == "Post in 5 too", "one post a click: it asks for the other"); click(b); perClick = 99
+  check(sent[#sent].to == 5 and b.label.text:find("Post again in", 1, true), "and goes on counting")
+  b.scripts.OnDragStart(b); b.scripts.OnDragStop(b); check(MagePortalsDB.opt.repost and b.points[1].rel == UIParent, "drag it: it stays there")
+  slash(""); click(find("Stop")); check(not b.shown, "Stop takes it away"); slash(""); check(next(tickers) == nil, "and its timer")
+  load(); fire("PLAYER_LOGIN"); pass(61); slash(""); click(find("Undercity")); click(find("Start")); check(MagePortalsRepost.points[1].rel == UIParent, "where you put it, after a login too")
+  zone = "Undercity"; fire("ZONE_CHANGED_NEW_AREA"); check(not MagePortalsRepost.shown, "there: it goes"); pass(1); slash(""); check(next(tickers) == nil, "and nothing runs")
+  zone = "Orgrimmar"; fire("ZONE_CHANGED_NEW_AREA"); MagePortalsDB.opt.repost = nil
+  check(errors() == 0, "no errors from it")
   class, level60 = "MAGE", { [11417] = true, [11418] = true, [11420] = true }
 end
 

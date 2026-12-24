@@ -12,11 +12,12 @@
 -- Two rules it keeps:
 --  - It posts in Trade when you press Start (or Post again), never on a timer. WoW wants a click for that.
 --  - Nothing polls while you wait. It does something when a chat line may be about a portal, when your group
---    changes, or when you click. (Only the arrows in Arrows.lua run all the time, and only while one is up.)
+--    changes, or when you click. (Only the arrows in Arrows.lua run all the time, and only while one is up, and
+--    the post button's countdown in Window.lua once a second, until it's done.)
 
 local addon, ns = ...
 local B = ns.board
-local VERSION = "0.1.1"
+local VERSION = "0.1.2"
 ns.VERSION = VERSION
 
 BINDING_HEADER_MAGEPORTALS = "Mage Portals"
@@ -412,7 +413,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
   if event == "PLAYER_LOGIN" then
     start()
     for _, e in ipairs(CHATS) do ev:RegisterEvent(e) end
-    for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED", "PARTY_INVITE_REQUEST", "CHAT_MSG_SYSTEM", "UI_ERROR_MESSAGE", "TRADE_SHOW", "TRADE_CLOSED", "UI_INFO_MESSAGE", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do pcall(ev.RegisterEvent, ev, e) end
+    for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED", "PARTY_INVITE_REQUEST", "CHAT_MSG_SYSTEM", "UI_ERROR_MESSAGE", "TRADE_SHOW", "TRADE_CLOSED", "UI_INFO_MESSAGE", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "PLAYER_LOGOUT" }) do pcall(ev.RegisterEvent, ev, e) end
     ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
   elseif event == "ZONE_CHANGED_NEW_AREA" then
     safe("zone", function()
@@ -447,21 +448,26 @@ ev:SetScript("OnEvent", function(_, event, ...)
   elseif event == "UI_ERROR_MESSAGE" then
     local _, text = ...
     text = plain(text)
-    if S.on and type(text) == "string" and ns.tipping.asked then ns.log("red message: %s", text) end
+    if S.on and type(text) == "string" and ns.trading() then ns.log("red message: %s", text) end
   elseif event == "TRADE_SHOW" then safe("trade", ns.tradeOpened)()
   elseif event == "TRADE_CLOSED" then safe("trade", ns.tradeClosed)()
   elseif event == "UI_INFO_MESSAGE" then
     local _, msg = ...
-    if ERR_TRADE_COMPLETE and plain(msg) == ERR_TRADE_COMPLETE then safe("trade", ns.tradeDone)() end
+    msg = plain(msg)
+    if S.on and type(msg) == "string" and ns.trading() then ns.log("WoW says: %s", msg) end
+    if ERR_TRADE_COMPLETE and msg == ERR_TRADE_COMPLETE then safe("trade", ns.tradeDone)() end
   elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
     local who, what = ...
-    if plain(who) == addon then ns.log("WoW BLOCKED %s", tostring(plain(what))) end
+    if plain(who) == addon then ns.log("WoW %s %s%s", event:sub(14), tostring(plain(what)), ns.doing and " while " .. ns.doing or "") end
     if plain(who) ~= addon or ns.tradeBlocked(plain(what)) then return end
     if not S.posting and not S.noAuto then
       S.noAuto = "WoW doesn't let an addon do that by itself, so I'll only tell you. Click to answer."
       say(S.noAuto)
       safe("blocked by WoW", error)(tostring(plain(what)))
     end
+  elseif event == "PLAYER_LOGOUT" then
+    -- Tells a search that ended by leaving the game from one that WoW crashed in: a crash saves nothing.
+    if S.on then ns.log("logged out or reloaded") end
   else safe("chat", heard)(event, ...) end
 end)
 

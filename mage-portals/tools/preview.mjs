@@ -66,11 +66,11 @@ function html(items) {
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
-for (const view of ['buyer-setup', 'mage-setup', 'buyer', 'mage', 'alert', 'tip', 'buyer-arrow', 'mage-arrows']) {
+for (const view of ['buyer-setup', 'mage-setup', 'buyer', 'mage', 'alert', 'tip', 'buyer-arrow', 'mage-arrows', 'repost', 'repost-ready']) {
   const items = JSON.parse(execFileSync('lua5.1', ['tools/sim.lua', 'layout', view], { cwd: app, encoding: 'utf8' }));
   await page.setContent(html(items));
   const cut = await page.$$eval('[data-text="1"]', (els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
-  const clip = view.includes('arrow') ? { x: 440, y: 40, width: 480, height: 400 } : view === 'alert' || view === 'tip' ? { x: 400, y: 120, width: 480, height: 130 } : { x: 268, y: view.endsWith('setup') ? 212 : 140, width: 744, height: view.endsWith('setup') ? 376 : 520 };
+  const clip = view.startsWith('repost') ? { x: 520, y: 0, width: 240, height: 70 } : view.includes('arrow') ? { x: 440, y: 40, width: 480, height: 400 } : view === 'alert' || view === 'tip' ? { x: 400, y: 120, width: 480, height: 130 } : { x: 268, y: view.endsWith('setup') ? 212 : 140, width: 744, height: view.endsWith('setup') ? 376 : 520 };
   await page.screenshot({ path: join(out, `mage-portals-${view}.png`), clip });
   console.log(view, 'cut short:', cut);
 }
