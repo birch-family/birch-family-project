@@ -161,6 +161,8 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   g.diag = { ...g.diag, interact: '4 changes; last object: Serpentbloom, cursor pickup' };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Interact target: 4 changes; last object: Serpentbloom, cursor pickup/);
   g.diag = { ...g.diag, disenchant: '7 bag slots looked at, 4 faded (Enchanting 75)', petProbe: 'GetPetHappiness=nil; family Cat' };
+  g.diag = { ...g.diag, sold: "2 of 3, 1s 80c; didn't sell: Worn Boots" };
+  assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Sold at a vendor: 2 of 3, 1s 80c; didn't sell: Worn Boots/);
   g.diag = { ...g.diag, rumble: 'on; 2 sent, last rare; controller 0; felt: yes', flags: [{ t: 1797300100, v: '1.25.0', s: 'Me: Testhunt\nWhere: The Barrens' }] };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Rumble: on; 2 sent[^]*Flagged in game \(newest first\):\n  - 2026-12-1\dT[\d:.]+Z \(addon 1\.25\.0\)\n {6}Me: Testhunt\n {6}Where: The Barrens/);
   const more = diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 });

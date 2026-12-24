@@ -383,8 +383,12 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
     trinkets, consumables, materials your recipes or profession routes use, and greens without an auction price.
     The AH has to beat the vendor by 30% and 5 silver. DE needs enough Enchanting on that character. "Keep the
     item I'm pointing at" (a key, or `/w60 keep`) takes the tag off an item for good.
-  - **At a vendor:** grey items are sold through WoW's own "sell all junk" (chat says how many; buy one back if
-    you want it), and the gamepad pointer steps only through the SELL items, as it does for Disenchant.
+  - **At a vendor:** grey items are sold through WoW's own "sell all junk" (chat says how many), then
+    what's tagged SELL is dropped on the vendor one at a time (chat names each). SELL is only ever gear. At most ten
+    a visit, so all can be bought back. Never sold by itself: anything blue or better, quest items, gear in a saved
+    set, resistance gear, items with a "Use:", mail you can wear from level 40, what you keep. It stops when the window
+    closes, a fight starts or you're holding something. The gamepad pointer steps only through SELL items still there.
+    If another addon also sells junk (Easy Controller does, under Home > Automation), switch one of the two off.
   - **Places** (`/w60 places`): where rares, chests, herbs, ore, blue or valuable drops and quest givers
     were, and where you died. Click one and an arrow at the top of the screen leads back. "Mark this spot" adds
     your own. A place is where you stood, as WoW gives addons no other position, and none in dungeons. Up to 300, shared
