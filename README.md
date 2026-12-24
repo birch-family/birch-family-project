@@ -16,6 +16,7 @@ a place for our family to try out ai-built applications to help run our house an
 | FOAM BLITZ (Nerf Gun Fight) | [`nerf-gun-fight/`](nerf-gun-fight/index.html) | Static (GitHub Pages) | Live game (touch, mouse + keyboard, or controller) |
 | Birch Arcade Pinball | [`pinball/`](pinball/index.html) | Static + family leaderboard in Firebase ([`pinball/README.md`](pinball/README.md)) | Live game |
 | Open Roadster | [`open-roadster/`](open-roadster/index.html) | Static (GitHub Pages) | New game (keyboard, touch or controller); tune the feel in [`open-roadster/src/tuning.js`](open-roadster/src/tuning.js) |
+| Mage Portals (WoW: Forever addon) | [`mage-portals/`](mage-portals/README.md) | None; the Steam Deck updater installs it | First version, not tried in game yet |
 
 *(New apps will live in their own subfolder—e.g. `calendar/`, `chores/`—and be linked from the Family Hub.)*
 

@@ -1,0 +1,4 @@
+<Bindings>
+  <Binding name="MAGEPORTALS_TOGGLE" header="MAGEPORTALS">MagePortals_Toggle()</Binding>
+  <Binding name="MAGEPORTALS_ANSWER">MagePortals_Answer()</Binding>
+</Bindings>
