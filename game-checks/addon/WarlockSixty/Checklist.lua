@@ -1648,5 +1648,11 @@ ns.checklist = { toggle = toggle, refresh = refresh, reload = reloadItems, isDon
   toggleProfitChart = toggleProfitChart, showQuests = showQuests, profAhTip = profAhTip, profLines = profLines,
   allItems = function() loadItems(); return items end,
   -- for tools/addon-sim.lua
+  -- For Diagnostics: does the Mage Portals button fit between the title and the Hunt list button?
+  portalsFit = function()
+    local left, right = portalsBtn and portalsBtn:GetLeft(), titleText and titleText:GetRight()
+    if type(left) ~= "number" or type(right) ~= "number" then return "not measured" end
+    return ("%d px clear of the title, text %d of %d px"):format(left - right, portalsBtn:GetTextWidth(), portalsBtn:GetWidth())
+  end,
   ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, alt = alt, title = titleText, profitEmpty = profitEmpty, huntBtn = huntBtn, portalsBtn = portalsBtn, qSound = qSound, qStatus = qStatus, plateText = plateText, opacity = opacity } end,
   chartUi = function() return { win = chartWin, summary = chartSummary, totals = chartTotals, cols = chartCols, empty = chartEmpty } end }

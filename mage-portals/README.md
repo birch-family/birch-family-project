@@ -52,6 +52,17 @@ Plain to people, and exact for another copy of the addon: `ns.readPost` takes it
 "They use Mage Portals too." New parts can be added at the end (` - Key: value`): older versions skip what they don't know.
 Don't change or reorder the parts that are there.
 
+## The log
+
+It writes down what happens by itself (`Log.lua`), so nobody has to describe a problem afterwards. For each of the last
+six Starts: which channels the post came through in, each match and how it was read, what was sent and what WoW answered,
+anything WoW blocked, what every arrow was drawn from (both places, the way you face, where it pointed), each step of the
+tip, and text that didn't fit on screen. Other players are `#1`, `#2`; what people whisper is never kept.
+
+With Warlock Sixty on, it goes to the checklist page's **Diagnostics** at every log out or `/reload` (WoW saves nothing
+before that). An agent with the `W60` passcode can read it there without asking anybody
+([how](../game-checks/README.md)).
+
 ## Rules it keeps
 
 Players are asking Blizzard to ban bots that invite everybody who types "port". So `tools/sim.lua` fails if it ever:
@@ -82,6 +93,7 @@ If WoW refuses one of these it says so, falls back to a click, and `/mp errors` 
 | `addon/MagePortals/Board.lua` | The list, its order, how long lines stay, the messages. No WoW calls |
 | `addon/MagePortals/MagePortals.lua` | Listening, Start, posting, acting by itself, `/mp` |
 | `addon/MagePortals/Arrows.lua` | The arrows. Drawn like Warlock Sixty's loot arrow (`Hunt.lua`) |
+| `addon/MagePortals/Log.lua` | The log. Never stops what it writes about |
 | `addon/MagePortals/Tip.lua` | Opening the trade and filling in the tip |
 | `addon/MagePortals/Window.lua` | Window, alert box, minimap button |
 | `tests/lines.txt` | Made-up chat lines and what each should be read as |

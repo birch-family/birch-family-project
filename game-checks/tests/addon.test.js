@@ -58,6 +58,7 @@ test('the Deck installs every file it is meant to, and the installer uses the sa
     '../mage-portals/addon/MagePortals/Bindings.xml',
     '../mage-portals/addon/MagePortals/Arrows.lua',
     '../mage-portals/addon/MagePortals/Board.lua',
+    '../mage-portals/addon/MagePortals/Log.lua',
     '../mage-portals/addon/MagePortals/MagePortals.lua',
     '../mage-portals/addon/MagePortals/MagePortals.toc',
     '../mage-portals/addon/MagePortals/Parse.lua',

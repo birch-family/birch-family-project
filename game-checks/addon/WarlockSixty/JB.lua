@@ -689,6 +689,11 @@ bTools:SetPoint("RIGHT", bHunt, "LEFT", -6, 0)
 -- here while it's being tried out. from: the window the button is in, which makes room for it.
 function ns.openPortals(from)
   if not MagePortals_Toggle then say(RESTART); return end
+  local d = WarlockSixtyDB and WarlockSixtyDB.diag
+  if d and from ~= panel and ns.checklist and ns.checklist.portalsFit then
+    local ok, fit = pcall(ns.checklist.portalsFit)
+    d.portalsFit = ok and fit or nil
+  end
   MagePortals_Toggle()
   if from and MagePortalsWindow and MagePortalsWindow:IsShown() then from:Hide() end
 end
@@ -790,6 +795,12 @@ function handlers.PLAYER_LOGIN()
   placeMinimap()
   placeRevive()
   refresh()
+end
+
+-- Mage Portals' own log goes along to the checklist page's Diagnostics. (Logging out and /reload both come here,
+-- just before WoW saves.)
+function handlers.PLAYER_LOGOUT()
+  if MagePortals_Report and WarlockSixtyDB.diag then WarlockSixtyDB.diag.portals = MagePortals_Report() end
 end
 
 function handlers.PLAYER_ENTERING_WORLD()

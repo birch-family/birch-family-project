@@ -467,6 +467,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     ...(d.sold ? [`Sold at a vendor: ${d.sold}`] : []),
     ...(d.step ? [`Vendor pointer: ${d.step}`] : []),
     ...(d.petProbe ? [`Pet happiness sources: ${d.petProbe}`] : []),
+    ...(d.portalsFit ? [`Mage Portals button: ${d.portalsFit}`] : []),
     `Deck sync script: ${(upload && upload.dv) || '?'}`,
     `Ticks made in game: ${Object.keys((game && game.checks) || {}).length}`,
     `Last upload: ${upload && upload.up ? new Date(upload.up).toISOString() : 'never'}`,
@@ -487,6 +488,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
   for (const f of flags) {
     lines.push(`  - ${f.t ? new Date(f.t * 1000).toISOString() : '?'} (addon ${f.v || '?'})`, ...String(f.s || '').split('\n').map((l) => `      ${l}`));
   }
+  if (d.portals) lines.push('Mage Portals:', ...String(d.portals).split('\n').map((l) => `  ${l}`));
   const old = d.before || {};
   seen(`Addon errors in ${old.v}, before this update:`, old.errs);
   seen(`Lua errors in ${old.v}:`, old.luaErrs);

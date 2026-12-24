@@ -51,6 +51,9 @@ function M:IsShown() return self.shown end
 function M:SetEnabled(v) self.enabled = v and true or false end
 function M:SetAlpha(a) self.alpha = a end
 function M:SetText(t) assert(t == nil or type(t) == "string" or type(t) == "number"); self.text = t end
+function M:IsTruncated() return false end
+function M:IsVisible() local p = self; while p do if not p.shown then return false end; p = p.parent end; return true end
+function M:GetHeight() return self.h or 140 end
 function M:GetText() return self.text end
 function M:SetVertexOffset(i, x, y) assert(i >= 1 and i <= 4 and x == x and y == y); self.off = self.off or {}; self.off[i] = { x, y } end
 function M:SetVertexColor(r, g, b, a) assert(r and g and b); self.tint = { r, g, b, a or 1 } end
@@ -510,6 +513,35 @@ check(opened == 0, "a mage never opens a trade")
 grouped, members, party = false, 1, {}; fire("GROUP_ROSTER_UPDATE"); check(not MagePortalsArrows.shown, "group gone: arrows gone, and nothing runs")
 slash("arrows"); frames(1); check(#arrows() == 4, "practice arrows"); frames(30); check(arrows()[1].how.text == "Here", "one walks up to you"); slash("arrows up"); slash("arrows"); check(not MagePortalsArrows.shown, "and away")
 check(errors() == 0, "no errors from the arrows")
+
+-- ---------- the log ----------
+do
+  zone, class, level60, grouped, members, party = "Orgrimmar", "WARLOCK", {}, false, 1, {}
+  MagePortalsDB.log, MagePortalsDB.missed = nil, {}
+  load(); fire("PLAYER_LOGIN"); pass(3600); slash(""); click(find("Undercity")); type_("20s"); perClick = 1; click(find("Start")); pass(4); perClick = 99
+  trade("Zapzap Zapson", "MAGE", "WTS portals UC / TB, whisper Zapzap Zapson"); local z = "Player-" .. guid
+  chat("WHISPER", "Zapzap Zapson", "MAGE", "sure my secret spot is the port tower")
+  fire("CHAT_MSG_SYSTEM", "Zapzap Zapson is already in a group."); fire("CHAT_MSG_SYSTEM", "Somebody Else has come online.")
+  fire("PARTY_INVITE_REQUEST", "Zapzap Zapson")
+  party = { { name = "Zapzap Zapson", class = "MAGE", guid = z, x = 1100, y = -3950, leads = true } }; grouped, leader, members = true, false, 2; fire("GROUP_ROSTER_UPDATE"); frames(1)
+  party[1].x, party[1].y = 1004, -4000; frames(2); pass(1); endTrade(true); pass(2)
+  zone = "Undercity"; fire("ZONE_CHANGED_NEW_AREA")
+  local r = MagePortals_Report()
+  if os.getenv("SHOWLOG") then print(r) end
+  for _, want in ipairs({ "traveller in org", "tip 20s", "posting in 2 Trade - City, 5 Trade", "channel 2: came through", "channel 5: not seen after 3s", "match #1 in Trade - City (MAGE, here",
+    "name has a space): WTS portals UC / TB, whisper #1", "whispered #1: Hi! Could I get", "#1 whispered back", "WoW says: #1 is already in a group.", "an invite came from #1", "group: 2, somebody else leads",
+    "arrow to #1 (MAGE): 112 yd; from world; me 1000, -4000; they're 100 N, 50 W; facing 0; arrow 27 left", "asking to trade at 4.0 yd (CheckInteractDistance: true)", "partner id is the mage",
+    "tip 20s, in the trade: 20s (by itself)", "trade complete", "now in uc", "cut short: nothing" }) do check(r:find(want, 1, true), "the log is missing: " .. want .. "\n" .. r) end
+  for _, never in ipairs({ "Zapzap", "Zapson", "secret spot", "Somebody Else" }) do check(not r:find(never, 1, true), "the log gave away: " .. never) end
+  grouped, members, party, zone = false, 1, {}, "Orgrimmar"; fire("GROUP_ROSTER_UPDATE"); fire("ZONE_CHANGED_NEW_AREA")
+  for i = 1, 9 do click(find("Undercity")); click(find("Start")); for k = 1, 90 do trade("P" .. i .. "x" .. k, "MAGE", "WTS port uc 1g " .. ("x"):rep(150)) end; pass(700); click(find("Stop")) end
+  r = MagePortals_Report()
+  check(#r <= 8010 and #MagePortalsDB.log <= 6 and #MagePortalsDB.log[1] <= 70, "it stays small: " .. #r)
+  local kept = string.format; string.format = function() error("broken") end; ns.log("x %d", 1); trade("Still", "MAGE", "WTS port uc"); string.format = kept
+  check(rowOf("Still") or #ns.board.list > 0, "a broken log breaks nothing else")
+  MagePortalsDB.errs = {}
+  class, level60 = "MAGE", { [11417] = true, [11418] = true, [11420] = true }
+end
 
 -- ---------- together with Warlock Sixty ----------
 local mbShown = function() return MagePortalsMinimapButton.shown end

@@ -16,7 +16,7 @@
 
 local addon, ns = ...
 local B = ns.board
-local VERSION = "0.1.0"
+local VERSION = "0.1.1"
 ns.VERSION = VERSION
 
 BINDING_HEADER_MAGEPORTALS = "Mage Portals"
@@ -56,6 +56,7 @@ local function safe(where, fn)
       local e = db.errs[where] or { n = 0 }
       e.n, e.msg, e.v, e.t = e.n + 1, err, VERSION, GetServerTime()
       db.errs[where] = e
+      ns.log("ERROR in %s: %s", where, err)
     end
   end
 end
@@ -130,6 +131,9 @@ function ns.ready() return next(S.picks) ~= nil and ns.tip() ~= false end
 function ns.start()
   if not ns.ready() then return end
   S.on = true
+  local shape = ns.city() or "no city"
+  ns.logRun(("%s in %s%s, to %s%s, auto %s%s"):format(ns.isMage() and "mage" or "traveller", shape, " (" .. tostring(ask(GetRealZoneText)) .. ", map " .. tostring(ask(C_Map and C_Map.GetBestMapForUnit, "player")) .. ")",
+    ns.names(S.picks, " + "), ns.isMage() and "" or ", tip " .. ns.money(ns.tip()), opt.auto and "on" or "off", ask(IsInGroup) and ", already in a group" or ""))
   -- Already with friends? Then it doesn't bring strangers in, or ask on their behalf.
   S.noAuto = ask(IsInGroup) and "You're in a group, so I'll only tell you, not invite or whisper by myself." or nil
   S.pending, S.waiting = {}, nil
@@ -140,6 +144,7 @@ function ns.start()
   ns.changed()
 end
 function ns.stop()
+  if S.on then ns.log("stopped") end
   S.on, S.waiting, S.left = false, nil, nil
   if ns.hideAlert then ns.hideAlert() end
   ns.changed()
@@ -153,6 +158,7 @@ local function send(msg, kind, target)
   if chatLocked() then say("WoW doesn't let addons chat in here. Try again outside."); return false end
   local fn = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
   local ok, err = pcall(fn, msg, kind, nil, target)
+  if not ok then ns.log("sending refused (%s): %s", kind, tostring(err)) end
   if not ok then say("WoW wouldn't send that. /mp errors has the reason."); safe("send", error)(err); return false end
   return true
 end
@@ -173,7 +179,7 @@ function ns.whisper(l, invited)
   local msg = B.whisper(l, S.picks, ns.city(), ns.tip() or 0, invited)
   -- A made-up name can be a real player's, so a demo row never sends anything.
   if l.demo then say("Demo, not sent: " .. ns.text(l)); S.asked[l.name] = now()
-  elseif send(msg, "WHISPER", l.name) then S.asked[l.name] = now() end
+  elseif send(msg, "WHISPER", l.name) then S.asked[l.name] = now(); ns.log("whispered %s: %s", ns.who(l.name), msg) end
   ns.changed()
 end
 
@@ -182,6 +188,7 @@ function ns.invite(l)
   if ask(IsInGroup) and ask(UnitIsGroupLeader, "player") == false then say("Only the group's leader can invite."); return end
   local fn = C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit
   local ok, err = pcall(fn, l.name)
+  ns.log("invited %s%s", ns.who(l.name), ok and "" or ", refused: " .. tostring(err))
   if ok and l.guid then
     -- For the arrow to them: where they're going, and what they offered.
     local to = {}
@@ -241,6 +248,7 @@ local members = 1
 local function roster()
   local n = math.max(1, ask(GetNumGroupMembers) or 1)
   for _ = 1, n - members do table.remove(S.pending, 1) end -- they came in
+  if n ~= members then ns.log("group: %d, %s leads", n, ask(UnitIsGroupLeader, "player") and "me" or "somebody else") end
   members = n
   ns.pump()
   ns.changed()
@@ -280,6 +288,7 @@ function ns.post()
   if S.left then
     local left = S.left
     S.left = nil
+    ns.log("posting the rest from a second click")
     postIn(left, msg)
     ns.changed()
     return
@@ -288,11 +297,17 @@ function ns.post()
   local list = tradeChannels()
   if #list == 0 then say("Not posted: Trade chat only works in a city. Go to one, or check that you've joined it."); return end
   S.posted = now()
+  local where = {}
+  for _, c in ipairs(list) do where[#where + 1] = c[1] .. " " .. c[2] end
+  ns.log("posting in %s: %s", table.concat(where, ", "), msg)
   postIn(list, msg)
   if C_Timer then
     C_Timer.After(3, safe("post", function()
       local came, left = false, {}
-      for _, c in ipairs(list) do if S.echo[c[1]] then came = true else left[#left + 1] = c end end
+      for _, c in ipairs(list) do
+        if S.echo[c[1]] then came = true else left[#left + 1] = c end
+        ns.log("channel %d: %s", c[1], S.echo[c[1]] and "came through" or "not seen after 3s")
+      end
       if came and #left > 0 and S.on and msg == ns.postText() then S.left = left; ns.changed() end
     end))
   end
@@ -338,6 +353,7 @@ end
 local function heard(event, text, name, _, full, _, _, _, index, channel, _, _, guid)
   text, name, channel, guid, full, index = plain(text), plain(name), plain(channel), plain(guid), plain(full), plain(index)
   if type(text) ~= "string" or type(name) ~= "string" or name == "" then return end
+  if event == "CHAT_MSG_WHISPER" and (S.asked[name] or S.auto[name]) then ns.log("%s whispered back", ns.who(name)) end
   if guid and guid == ask(UnitGUID, "player") then
     if index then S.echo[index] = now() end -- your own post came through there
     return
@@ -358,6 +374,11 @@ local function heard(event, text, name, _, full, _, _, _, index, channel, _, _, 
   end
   S.heard = S.heard + 1
   local tell = new and ns.wants(l)
+  if tell then
+    -- The shape of the name, for when a whisper or an invite doesn't arrive.
+    ns.log("match %s in %s (%s%s, %s%s%s): %s", ns.who(name), tostring(l.channel), tostring(class), l.sure and "" or ", unsure", B.place(l, ns.city()),
+      name:find("%-") and ", name has a realm" or "", name:find(" ", 1, true) and ", name has a space" or "", event == "CHAT_MSG_WHISPER" and "(a whisper)" or text)
+  end
   if tell then ns.pump() end -- first, so the alert can say what was done
   if tell then alert(l) end
   ns.changed()
@@ -380,6 +401,7 @@ local function start()
   if opt.auto == nil then opt.auto = true end
   if type(opt.tip) ~= "string" then opt.tip = "20s" end
   ns.opt = opt
+  ns.logStart(db)
   S.city = ns.city()
   if ns.startWindow then ns.startWindow() end
 end
@@ -390,12 +412,13 @@ ev:SetScript("OnEvent", function(_, event, ...)
   if event == "PLAYER_LOGIN" then
     start()
     for _, e in ipairs(CHATS) do ev:RegisterEvent(e) end
-    for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED", "PARTY_INVITE_REQUEST", "TRADE_SHOW", "TRADE_CLOSED", "UI_INFO_MESSAGE", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do pcall(ev.RegisterEvent, ev, e) end
+    for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED", "PARTY_INVITE_REQUEST", "CHAT_MSG_SYSTEM", "UI_ERROR_MESSAGE", "TRADE_SHOW", "TRADE_CLOSED", "UI_INFO_MESSAGE", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do pcall(ev.RegisterEvent, ev, e) end
     ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
   elseif event == "ZONE_CHANGED_NEW_AREA" then
     safe("zone", function()
       local city = ns.city()
       if not city or city == S.city then ns.changed(); return end
+      ns.log("now in %s", city)
       S.city = city
       if ns.isMage() then
         -- Another city, other portals.
@@ -414,8 +437,17 @@ ev:SetScript("OnEvent", function(_, event, ...)
   elseif event == "GROUP_ROSTER_UPDATE" then safe("group", roster)()
   elseif event == "PLAYER_REGEN_ENABLED" then safe("next", ns.pump)()
   elseif event == "PARTY_INVITE_REQUEST" then
+    ns.log("an invite came from %s", ns.who(plain((...))))
     -- Somebody's inviting you: give them a minute before asking another mage. Accepting is up to you.
     if S.on and not ns.isMage() then S.waiting = now() + 15 end
+  elseif event == "CHAT_MSG_SYSTEM" then
+    -- WoW's answer about somebody we contacted: not online, already in a group, declined, joined.
+    local text = plain((...))
+    if S.on and type(text) == "string" and ns.knownIn(text) then ns.log("WoW says: %s", text) end
+  elseif event == "UI_ERROR_MESSAGE" then
+    local _, text = ...
+    text = plain(text)
+    if S.on and type(text) == "string" and ns.tipping.asked then ns.log("red message: %s", text) end
   elseif event == "TRADE_SHOW" then safe("trade", ns.tradeOpened)()
   elseif event == "TRADE_CLOSED" then safe("trade", ns.tradeClosed)()
   elseif event == "UI_INFO_MESSAGE" then
@@ -423,6 +455,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     if ERR_TRADE_COMPLETE and plain(msg) == ERR_TRADE_COMPLETE then safe("trade", ns.tradeDone)() end
   elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
     local who, what = ...
+    if plain(who) == addon then ns.log("WoW BLOCKED %s", tostring(plain(what))) end
     if plain(who) ~= addon or ns.tradeBlocked(plain(what)) then return end
     if not S.posting and not S.noAuto then
       S.noAuto = "WoW doesn't let an addon do that by itself, so I'll only tell you. Click to answer."
