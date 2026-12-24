@@ -40,7 +40,7 @@ local MOONCLOTH_HEADSUP = 4 * 3600 -- pop up with a heads-up badge within 4 hour
 
 local titleText
 local win, scroll, content, summary, foot, hideDone
-local qSound, qStatus, plateText, opacity, huntBtn -- nearby quest mob sound on/off, what it watches, the nameplate range now, the quest markers' opacity, the hunt list
+local qSound, qStatus, plateText, opacity, huntBtn, portalsBtn -- nearby quest mob sound on/off, what it watches, the nameplate range now, the quest markers' opacity, the hunt list, Mage Portals
 local profitBar, profitBarTitle, profitTrackerBtn, profitEmpty, profitMore, undercutStrip, undercutText
 -- AH craft rows shown under Daily (left column); the rest (6-10) go in the right column under Weekly.
 local PROFIT_LEFT = 5
@@ -705,6 +705,15 @@ local function build()
         tooltip(self, "Hunt list", { "Pick named mobs to watch for: an alarm, a big skull over them and a line to them when they come near. Also the settings for the icons over quest mobs and quest items." })
       end)
       huntBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+      local okP, pb = pcall(CreateFrame, "Button", nil, win, "UIPanelButtonTemplate")
+      portalsBtn = okP and pb or CreateFrame("Button", nil, win)
+      portalsBtn:SetSize(118, 20)
+      portalsBtn:SetPoint("RIGHT", huntBtn, "LEFT", -6, 0)
+      portalsBtn:SetScript("OnClick", function() if ns.openPortals then ns.openPortals(win) end end)
+      portalsBtn:SetScript("OnEnter", function(self)
+        tooltip(self, "Mage Portals", { "Finds you a mage for a portal between Orgrimmar, Undercity and Thunder Bluff. On a mage: finds the people who need one." })
+      end)
+      portalsBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     end
   end
 
@@ -984,6 +993,7 @@ function refresh()
   local t = nowS()
   local closed, hide = opt().clClosed or {}, opt().clHide
   hideDone:SetChecked(hide)
+  if portalsBtn then portalsBtn:SetText(ns.portalsLabel and ns.portalsLabel() or "Mage Portals") end
   local counts = {}
   local function placeAt(region, x, y)
     region:ClearAllPoints()
@@ -1638,5 +1648,5 @@ ns.checklist = { toggle = toggle, refresh = refresh, reload = reloadItems, isDon
   toggleProfitChart = toggleProfitChart, showQuests = showQuests, profAhTip = profAhTip, profLines = profLines,
   allItems = function() loadItems(); return items end,
   -- for tools/addon-sim.lua
-  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, alt = alt, title = titleText, profitEmpty = profitEmpty, huntBtn = huntBtn, qSound = qSound, qStatus = qStatus, plateText = plateText, opacity = opacity } end,
+  ui = function() return { win = win, rows = rows, heads = heads, hideDone = hideDone, foot = foot, profitBar = profitBar, profitTrackerBtn = profitTrackerBtn, undercutStrip = undercutStrip, undercutText = undercutText, questWin = questWin, questTitle = questTitle, questBody = questBody, questAh = questWin and questWin.ah, summary = summary, hunter = hunter, alt = alt, title = titleText, profitEmpty = profitEmpty, huntBtn = huntBtn, portalsBtn = portalsBtn, qSound = qSound, qStatus = qStatus, plateText = plateText, opacity = opacity } end,
   chartUi = function() return { win = chartWin, summary = chartSummary, totals = chartTotals, cols = chartCols, empty = chartEmpty } end }

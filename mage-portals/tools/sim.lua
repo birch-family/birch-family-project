@@ -511,6 +511,15 @@ grouped, members, party = false, 1, {}; fire("GROUP_ROSTER_UPDATE"); check(not M
 slash("arrows"); frames(1); check(#arrows() == 4, "practice arrows"); frames(30); check(arrows()[1].how.text == "Here", "one walks up to you"); slash("arrows up"); slash("arrows"); check(not MagePortalsArrows.shown, "and away")
 check(errors() == 0, "no errors from the arrows")
 
+-- ---------- together with Warlock Sixty ----------
+local mbShown = function() return MagePortalsMinimapButton.shown end
+check(mbShown(), "on its own it has a minimap button")
+C_AddOns = { IsAddOnLoaded = function(n) return n == "WarlockSixty" end }
+load(); fire("PLAYER_LOGIN"); check(not mbShown(), "with Warlock Sixty, that has the button")
+slash("minimap"); check(mbShown(), "unless you want it"); load(); fire("PLAYER_LOGIN"); check(mbShown(), "and it's remembered")
+slash("minimap"); check(not mbShown(), "off again"); MagePortalsDB.opt.icon = nil; C_AddOns = nil
+check(not MagePortals_Busy(), "it says when it's idle"); MagePortals_Toggle(); click(find("Start")); check(MagePortals_Busy(), "and when it's looking"); click(find("Stop")); MagePortals_Toggle()
+
 -- ---------- two people with this addon ----------
 -- What one writes, the other reads exactly: both posts and both whispers, for every trip.
 for from = 1, 3 do for to = 1, 3 do if from ~= to then

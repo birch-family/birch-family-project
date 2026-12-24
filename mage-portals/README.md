@@ -6,6 +6,10 @@ whether you're a mage, so everybody gets their own screen:
 - **Not a mage?** Pick where you're going and type your tip. The traveller decides the tip; mages never name a price.
 - **A mage?** Pick what you offer. The two cities you're not in are already on.
 
+While it's being tried out it opens from **Warlock Sixty**: the **Mage Portals** button in the checklist window (click JB) or
+in the JB menu (right-click). Without that addon it has its own minimap button. It's meant for CurseForge later, so nothing
+in here may need Warlock Sixty.
+
 Then press **Start**. The other person needs nothing installed: it all works from ordinary chat.
 
 ## What Start does
@@ -27,7 +31,8 @@ button): **open or close** the window, and **answer the box on screen**.
 
 | Command | What it does |
 | --- | --- |
-| `/mp` | Opens the window, like the minimap button |
+| `/mp` | Opens the window |
+| `/mp minimap` | Shows or hides its own minimap button (hidden when Warlock Sixty is on) |
 | `/mp demo` | Adds made-up people to try it with. They never get anything sent |
 | `/mp arrows` | Practice arrows to made-up people around you. Again to put them away |
 | `/mp arrows up`, `down`, `off`, `on` | Moves the arrows on your screen, or does without |

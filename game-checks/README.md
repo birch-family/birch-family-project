@@ -396,6 +396,9 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
     by your characters; they stay on the Deck.
   - **This session** (`/w60 session`): gold and experience an hour, best drops and best spot. The page shows the
     last five sessions per character under **Last session**, with the spots that paid best and what killed you.
+- **Mage Portals** (any character: the **Mage Portals** button in the checklist window and the JB menu, or `/w60 portals`).
+  Finds a mage for a portal between Orgrimmar, Undercity and Thunder Bluff, or a mage's customers. It's an addon of its own,
+  in [`mage-portals/`](../mage-portals/README.md), opened from here while it's being tried out. The button says "on" while it's looking.
 - **Hunt list** (any character, kept per character; up to eight names). For a named mob you're after:
   - **Rare beasts to tame** (Hunters): the window lists the ones in the zone you're in, green when you're high enough to
     tame them. Click to hunt, or **Hunt them all** for those you can tame now. WoW has no such list for addons, so

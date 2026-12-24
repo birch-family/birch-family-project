@@ -1781,6 +1781,30 @@ SlashCmdList.WARLOCKSIXTY("list")
 check(not ui.win.shown, "/w60 list toggles it")
 SlashCmdList.WARLOCKSIXTY("menu")
 
+-- Mage Portals, an addon of its own, opened from both windows
+do
+  local bp, cp = jb.portalsButton, ui.portalsBtn
+  jb.minimap:Click()
+  check(ui.win.shown and cp, "the checklist window has a Mage Portals button")
+  cp:Click()
+  check(chat[#chat]:find("Restart WoW", 1, true) and ui.win.shown, "not loaded yet: it says to restart WoW, and the window stays")
+  local busy = false
+  MagePortalsWindow = { shown = false, IsShown = function(self) return self.shown end }
+  function MagePortals_Toggle() MagePortalsWindow.shown = not MagePortalsWindow.shown end
+  function MagePortals_Busy() return busy end
+  cp:Click()
+  check(MagePortalsWindow.shown and not ui.win.shown, "it opens Mage Portals, and the checklist makes room")
+  MagePortals_Toggle(); busy = true
+  jb.minimap.scripts.OnClick(jb.minimap, "RightButton")
+  check(jb.panel.shown and bp.text == "Mage Portals: on", "the menu says it's looking")
+  bp:Click()
+  check(MagePortalsWindow.shown and not jb.panel.shown, "the menu's button opens it too")
+  SlashCmdList.WARLOCKSIXTY("portals")
+  check(not MagePortalsWindow.shown, "/w60 portals toggles it")
+  jb.minimap:Click(); check(cp.text == "Mage Portals: on", "and the checklist says it's looking"); jb.minimap:Click()
+  MagePortalsWindow, MagePortals_Toggle, MagePortals_Busy = nil, nil, nil
+end
+
 -- right after an update adds files, a /reload runs the new JB.lua without them (WoW reads a new
 -- .toc file list only at start-up): JB must say to restart, not fail
 ns.checklist = nil

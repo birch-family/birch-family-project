@@ -430,6 +430,12 @@ ns.ICON = {
 
 -- ---------- minimap button ----------
 -- On UIParent, only anchored to the minimap: Blizzard's own code manages what's inside the minimap.
+-- With Warlock Sixty on, that has a button for this, so one icon less. /mp minimap switches it either way.
+function ns.iconShown()
+  if ns.opt.icon ~= nil then return ns.opt.icon end
+  return not ns.ask(C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded, "WarlockSixty")
+end
+function ns.showIcon() MagePortalsMinimapButton:SetShown(ns.iconShown()) end
 function ns.startWindow()
   local mb = CreateFrame("Button", "MagePortalsMinimapButton", UIParent)
   mb:SetSize(31, 31)
@@ -457,6 +463,7 @@ function ns.startWindow()
     mb:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
   end
   place()
+  ns.showIcon()
   mb:SetScript("OnDragStart", function(self)
     self:SetScript("OnUpdate", safe("drag", function()
       local mx, my = Minimap:GetCenter()

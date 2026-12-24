@@ -458,6 +458,10 @@ local function slash(msg)
     if rest == "off" or rest == "on" then opt.arrows = rest == "on"; ns.changed(); say("Arrows to your group are " .. rest .. ".")
     elseif rest == "up" or rest == "down" then ns.arrowsMove(rest == "up" and 20 or -20)
     else say(ns.arrowsDemo() and "Practice arrows to made-up people. /mp arrows up or down moves them, /mp arrows again puts them away." or "Practice arrows gone.") end
+  elseif cmd == "minimap" then
+    opt.icon = not ns.iconShown()
+    ns.showIcon()
+    say(opt.icon and "Minimap button shown." or "Minimap button hidden. /mp opens the window.")
   elseif cmd == "test" then
     local r = ns.parse(rest, {})
     if not r then say("Not about a portal between Org, UC and TB."); return end
@@ -475,11 +479,13 @@ local function slash(msg)
     if not next(db.errs) then say("No errors saved.") end
     for where, e in pairs(db.errs) do say(("%s x%d (%s): %s"):format(where, e.n, e.v or "?", e.msg or "?")) end
   else
-    say("v" .. VERSION .. ". /mp opens the window. /mp demo adds made-up people, /mp arrows shows practice arrows (/mp arrows off for none), /mp test <chat line> shows how a line is read, /mp channels, /mp missed, /mp errors.")
+    say("v" .. VERSION .. ". /mp opens the window. /mp demo adds made-up people, /mp arrows shows practice arrows (/mp arrows off for none), /mp test <chat line> shows how a line is read, /mp minimap shows or hides its button, /mp channels, /mp missed, /mp errors.")
   end
 end
 SLASH_MAGEPORTALS1, SLASH_MAGEPORTALS2 = "/mp", "/mageportals"
 SlashCmdList.MAGEPORTALS = safe("slash", slash)
 
 function MagePortals_Toggle() safe("toggle", function() ns.toggle() end)() end
+--- For Warlock Sixty's button (game-checks/addon/WarlockSixty/JB.lua): is it looking for somebody?
+function MagePortals_Busy() return S.on end
 function MagePortals_Answer() safe("answer", function() ns.answer() end)() end
