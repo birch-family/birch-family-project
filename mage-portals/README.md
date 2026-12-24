@@ -22,8 +22,8 @@ Then press **Start**. The other person needs nothing installed: it all works fro
 4. **Points the way** once you're in a group. A traveller sees a mage-blue arrow to the mage. A mage sees an arrow in
    class color for every customer, with where they're going, their tip, how far off they are, and "getting closer" or
    "needs help finding you". Somebody who took the portal drops off.
-5. **Gets the tip ready** when the traveller reaches the mage: opens the trade, puts the tip in when you click the box (or
-   press the answer key), and you press Trade.
+5. **Gets the tip ready** when the traveller reaches the mage: opens the trade, and shows what to type in it until it's in.
+   You press Trade.
 
 It goes on with the window closed, until you press Stop, arrive, or log out.
 
@@ -75,9 +75,10 @@ Players are asking Blizzard to ban bots that invite everybody who types "port". 
 - posts in a channel without your click (WoW wants one too), or on a timer;
 - contacts the same person by itself twice in 10 minutes, or somebody in another city, or on a line that isn't plain;
 - invites past a full party, into a raid or a group you were already in, in combat or in a dungeon;
-- opens a second trade by itself, puts money in a trade without your click, or in one with anybody but your mage.
+- opens a second trade by itself, or tries to put money in one.
 
-**It can't give your gold away**: WoW only lets you press Trade yourself. **It's light**: only the arrows run all the time,
+**It can't give your gold away**: WoW only lets you press Trade yourself, and lets no addon put money in a trade. That was
+tried in the real game on 2026-12-24, by itself and from a click: refused both times. Don't add it back. **It's light**: only the arrows run all the time,
 and only while one is up.
 
 ## Not certain until tried in the game
@@ -86,8 +87,6 @@ If WoW refuses one of these it says so, falls back to a click, and `/mp errors` 
 
 - Posting in every channel from one click worked on 2026-12-24. If it ever doesn't, the button turns into "Post in 5 too".
 - Inviting without a click.
-- Filling in the money from a click. By itself it's certain that it can't: on 2026-12-24 WoW forbade it and closed the trade.
-  If a click is refused too, the box says what to type.
 - Where group members stand, on Forever. Without it there's a name and no arrow.
 
 ## How it's built
@@ -99,7 +98,7 @@ If WoW refuses one of these it says so, falls back to a click, and `/mp errors` 
 | `addon/MagePortals/MagePortals.lua` | Listening, Start, posting, acting by itself, `/mp` |
 | `addon/MagePortals/Arrows.lua` | The arrows. Drawn like Warlock Sixty's loot arrow (`Hunt.lua`) |
 | `addon/MagePortals/Log.lua` | The log. Never stops what it writes about |
-| `addon/MagePortals/Tip.lua` | Opening the trade and filling in the tip |
+| `addon/MagePortals/Tip.lua` | Opening the trade and saying what to type |
 | `addon/MagePortals/Window.lua` | Window, alert box, minimap button, post button |
 | `tests/lines.txt` | Made-up chat lines and what each should be read as |
 | `tools/try-parse.lua` | Checks the reader against `tests/lines.txt` |

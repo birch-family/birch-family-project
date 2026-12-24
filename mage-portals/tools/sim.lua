@@ -161,25 +161,21 @@ local function load()
   for i = from + 1, #all do if all[i].events then evf = all[i] end end
 end
 function fire(e, ...) if evf.events[e] then evf.scripts.OnEvent(evf, e, ...) end end
--- Trading. As strict as the real game was on 2026-12-24: money put in without a click is forbidden, without naming the
--- function, and the trade closes. money: "click", or "never" (not from a click either); opening: "free" or "click".
-local gold, money, opening, opened = 500000, "click", "free", 0
+-- Trading. opening: "free", or "click" when WoW wants one to open it. Money: the real game refuses it from an addon,
+-- clicked or not (2026-12-24), and shows an error, so trying is a failure here.
+local gold, opening, opened = 500000, "free", 0
 function GetMoney() return gold end
 function CheckInteractDistance(u, i) assert(not inCombat and i == 2); local p = member(u); return p.x ~= nil and (p.map or 1) == me.map and math.sqrt((p.x - me.x) ^ 2 + (p.y - me.y) ^ 2) <= 8 end
 function GetPlayerTradeMoney() return deal and deal.money or 0 end
 function InitiateTrade(u)
   opened = opened + 1
-  if opening == "click" and not clicking then fire("ADDON_ACTION_BLOCKED", "MagePortals", "InitiateTrade()"); return end
+  if opening == "click" and not clicking then fire("ADDON_ACTION_FORBIDDEN", "MagePortals", "UNKNOWN()"); return end
   if member(u).busy then return end
   deal = { with = member(u), money = 0 }; fire("TRADE_SHOW")
 end
-local filled = 0
-C_TradeInfo = { SetTradeMoney = function(c)
-  assert(deal and c > 0 and c <= gold)
-  filled = filled + 1
-  if money == "click" and clicking then deal.money = c
-  else fire("ADDON_ACTION_FORBIDDEN", "MagePortals", "UNKNOWN()"); deal = nil; fire("TRADE_CLOSED") end
-end }
+C_TradeInfo = { SetTradeMoney = function() fail("tried to put money in a trade") end }
+SetTradeMoney = C_TradeInfo.SetTradeMoney
+local function typed(c) deal.money = c; fire("PLAYER_TRADE_MONEY") end
 local function endTrade(paid) deal = nil; fire("TRADE_CLOSED"); if paid then fire("UI_INFO_MESSAGE", 1, ERR_TRADE_COMPLETE) end end
 local function frames(s) local f = MagePortalsArrows; for _ = 1, s * 5 do if f and f.shown then f.scripts.OnUpdate(f, 0.2) end end end
 local guid = 0
@@ -235,7 +231,7 @@ if mode == "layout" then
     slash("arrows"); face = 0.35; for _ = 1, 30 do MagePortalsArrows.scripts.OnUpdate(MagePortalsArrows, 0.2) end
     if mage then for _ = 1, 90 do MagePortalsArrows.scripts.OnUpdate(MagePortalsArrows, 0.03) end end
   elseif view:find("repost") then ns.pick("uc"); ns.start(); pass(view == "repost-ready" and 60 or 18)
-  elseif view == "tip" then ns.box("Interface\\Icons\\INV_Misc_Coin_01", "Put 20s in the trade", "WoW wants your click for this. Then press Trade.", "Click here, or press your answer button.", function() end)
+  elseif view == "tip" then ns.box("Interface\\Icons\\INV_Misc_Coin_01", "Type 20s in the trade", "WoW doesn't let an addon put money in.", "Then press Trade. This goes away when it's in.", function() end)
   elseif view == "alert" then ns.pick("uc"); ns.start(); trade("Zappie", "MAGE", "WTS portals UC / TB 1g, org bank")
   else
     slash("")
@@ -464,9 +460,10 @@ deal = nil; check(opened == 0, "no trade from afar")
 
 -- ---------- the tip ----------
 pass(5); zap.x, zap.y = 1004, -4000; frames(0.4); check(opened == 0, "not while running past")
-frames(0.6); check(opened == 1 and deal and deal.money == 0 and filled == 0, "there: the trade opens, and the money waits for a click")
-check(MagePortalsAlert.shown and MagePortalsAlert.head.text == "Put 20s in the trade", "it asks for one: " .. tostring(MagePortalsAlert.head.text))
-pass(30); check(MagePortalsAlert.shown, "for as long as the trade is open"); click(MagePortalsAlert); check(deal and deal.money == 2000, "one click, and it's in")
+frames(0.6); check(opened == 1 and deal, "there: the trade opens")
+check(MagePortalsAlert.shown and MagePortalsAlert.head.text == "Type 20s in the trade", "and it says what to type: " .. tostring(MagePortalsAlert.head.text))
+pass(30); check(MagePortalsAlert.shown, "for as long as the trade is open"); typed(200); check(MagePortalsAlert.shown, "also halfway through typing")
+typed(2000); check(not MagePortalsAlert.shown, "it's in: the box goes")
 check(arrows()[1].how.text == "Right here", "and you're there")
 pass(1); check(said[#said]:find("20s is in the trade. Press Trade", 1, true), said[#said])
 endTrade(true); pass(2); frames(2); check(opened == 1 and said[#said]:find("Tipped Zappie", 1, true), "paid once, and that's it")
@@ -474,17 +471,12 @@ pass(10); check(not (MagePortalsAlert and MagePortalsAlert.shown), "no more boxe
 local function again() click(find("Stop")); pass(61); click(find("Start")); ns.S.noAuto = nil; opened, deal = 0, nil; fire("GROUP_ROSTER_UPDATE") end
 again(); zap.busy = true; frames(1); check(opened == 1 and not deal, "the mage is busy")
 pass(6); check(MagePortalsAlert.shown and MagePortalsAlert.head.text == "Tip Zappie 20s", "a box to try again"); frames(5); check(opened == 1, "never again by itself")
-zap.busy = nil; clicking = true; MagePortals_Answer(); clicking = false; check(opened == 2 and deal.money == 0, "the answer key does")
-clicking = true; MagePortals_Answer(); clicking = false; check(deal.money == 2000, "and pressed again it puts the money in")
+zap.busy = nil; clicking = true; MagePortals_Answer(); clicking = false; check(opened == 2 and deal, "the answer key does")
 endTrade(false); pass(2); check(MagePortalsAlert.shown and MagePortalsAlert.sub.text == "The trade was closed.", "called off: a box, not another trade")
-again(); frames(1); endTrade(false); check(not MagePortalsAlert.shown, "the trade closed: nothing to put money in")
-again(); money, filled = "never", 0; frames(1); click(MagePortalsAlert); check(filled == 1 and not deal, "refused from a click too, and the trade shut")
-check(not ns.S.noAuto, "that's about the tip: whispering and inviting go on"); pass(2)
-check(MagePortalsAlert.shown and MagePortalsAlert.sub.text == "The trade was closed.", "a box to open it again"); click(MagePortalsAlert); pass(1)
-check(deal and filled == 1 and MagePortalsAlert.head.text == "Type 20s in the trade", "then it says what to type, and doesn't break the trade again")
-click(MagePortalsAlert); check(filled == 1 and deal, "whatever you click"); endTrade(true); money = "click"
-again(); frames(1); deal.money = 3000; pass(1); fire("TRADE_MONEY_CHANGED"); check(not MagePortalsAlert.shown, "typed it yourself: the box goes"); endTrade(true)
-again(); opening = "click"; frames(1); check(not deal and MagePortalsAlert.shown, "WoW wants a click to open it"); click(MagePortalsAlert); check(deal, "one click opens it"); click(MagePortalsAlert); check(deal.money == 2000, "and one fills it"); endTrade(true); opening = "free"
+again(); frames(1); click(MagePortalsAlert); check(deal and not MagePortalsAlert.shown, "a click only puts the box away"); endTrade(true)
+again(); frames(1); endTrade(false); check(not MagePortalsAlert.shown, "the trade closed: nothing to type")
+again(); frames(1); typed(3000); check(not MagePortalsAlert.shown, "more than you said is fine too"); endTrade(true)
+again(); opening = "click"; frames(1); check(not deal and MagePortalsAlert.shown, "WoW wants a click to open it"); click(MagePortalsAlert); check(deal, "one click opens it"); endTrade(true); opening = "free"
 check(not ns.S.noAuto, "and that doesn't stop the rest")
 again(); deal = { with = party[1], money = 0 }; fire("TRADE_SHOW"); check(deal.money == 0, "a trade with anybody else gets nothing"); endTrade(false)
 deal = { with = zap, money = 5000 }; frames(0.2); fire("TRADE_SHOW"); check(deal.money == 5000, "what you typed yourself stays"); endTrade(true)
@@ -535,7 +527,7 @@ do
   fire("CHAT_MSG_SYSTEM", "Zapzap Zapson is already in a group."); fire("CHAT_MSG_SYSTEM", "Somebody Else has come online.")
   fire("PARTY_INVITE_REQUEST", "Zapzap Zapson")
   party = { { name = "Zapzap Zapson", class = "MAGE", guid = z, x = 1100, y = -3950, leads = true } }; grouped, leader, members = true, false, 2; fire("GROUP_ROSTER_UPDATE"); frames(1)
-  party[1].x, party[1].y = 1004, -4000; frames(2); pass(1); click(MagePortalsAlert); pass(1); endTrade(true); pass(2)
+  party[1].x, party[1].y = 1004, -4000; frames(2); pass(1); typed(2000); pass(1); endTrade(true); pass(2)
   zone = "Undercity"; fire("ZONE_CHANGED_NEW_AREA")
   local r = MagePortals_Report()
   if os.getenv("SHOWLOG") then print(r) end
@@ -560,14 +552,14 @@ do
   MagePortalsDB.log = nil; load(); fire("PLAYER_LOGIN"); pass(3600); if not ns.isOpen() then slash("") end
   click(find("Undercity")); type_("20s"); click(find("Start"))
   party = { { name = "Zapzap", class = "MAGE", guid = "m9", x = 1004, y = -4000, leads = true } }; grouped, leader, members = true, false, 2
-  money, deal = "never", nil; fire("GROUP_ROSTER_UPDATE"); frames(1); click(MagePortalsAlert); fire("UI_INFO_MESSAGE", 2, "Trade cancelled."); pass(2)
+  opening, deal = "click", nil; fire("GROUP_ROSTER_UPDATE"); frames(1); check(not ns.S.noAuto, "refused about the trade: whispering goes on"); click(MagePortalsAlert); endTrade(false); fire("UI_INFO_MESSAGE", 2, "Trade cancelled."); pass(2)
   fire("PLAYER_LOGOUT")
   local r = MagePortals_Report()
   if os.getenv("SHOWLOG") then print(r) end
-  for _, want in ipairs({ "putting 20s in the trade, from your click", "WoW FORBIDDEN UNKNOWN() while filling in the tip", "trade closed 0s after it opened", "WoW says: Trade cancelled.", "logged out or reloaded" }) do
+  for _, want in ipairs({ "WoW FORBIDDEN UNKNOWN() while opening the trade", "trade closed 0s after it opened", "WoW says: Trade cancelled.", "logged out or reloaded" }) do
     check(r:find(want, 1, true), "the log is missing: " .. want .. "\n" .. r)
   end
-  click(find("Stop")); slash(""); MagePortalsDB.errs = {}; money, deal = "click", nil
+  click(find("Stop")); slash(""); MagePortalsDB.errs = {}; opening, deal = "free", nil
   grouped, members, party = false, 1, {}; fire("GROUP_ROSTER_UPDATE")
 end
 

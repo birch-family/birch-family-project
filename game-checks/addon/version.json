@@ -124,7 +124,7 @@
     {
       "path": "../mage-portals/addon/MagePortals/Tip.lua",
       "to": "addon",
-      "sha256": "81677d547f2bf6473112f5ea90b9b65f1017495b29341f89fef1ef6aed9b459a"
+      "sha256": "28e15b9d83a3aac3d347dc53c32b21c07a89f82e747d752eb75588cf25270255"
     },
     {
       "path": "../mage-portals/addon/MagePortals/Arrows.lua",
