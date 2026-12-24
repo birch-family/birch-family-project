@@ -396,6 +396,9 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
     by your characters; they stay on the Deck.
   - **This session** (`/w60 session`): gold and experience an hour, best drops and best spot. The page shows the
     last five sessions per character under **Last session**, with the spots that paid best and what killed you.
+- **Mage Portals** (any character: the **Mage Portals** button in the checklist window and the JB menu, or `/w60 portals`).
+  Finds a mage for a portal between Orgrimmar, Undercity and Thunder Bluff, or a mage's customers. It's an addon of its own,
+  in [`mage-portals/`](../mage-portals/README.md), opened from here while it's being tried out. The button says "on" while it's looking.
 - **Hunt list** (any character, kept per character; up to eight names). For a named mob you're after:
   - **Rare beasts to tame** (Hunters): the window lists the ones in the zone you're in, green when you're high enough to
     tame them. Click to hunt, or **Hunt them all** for those you can tame now. WoW has no such list for addons, so
@@ -671,6 +674,9 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
 
 After Pages publishes, the Deck picks the update up by itself. It checks a few minutes after boot,
 every 6 hours, and whenever the game saves, at most once every 5 hours.
+
+The same update also installs [Mage Portals](../mage-portals/README.md), listed last in `DECK_FILES`. It has its own version, so
+"addon X" in the messages is always Warlock Sixty's.
 
 How the Deck installs an update:
 - It downloads only the files whose sha256 changed, and checks each one against `version.json`

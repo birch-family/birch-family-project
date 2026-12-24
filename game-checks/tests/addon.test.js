@@ -54,7 +54,16 @@ test('the Deck installs every file it is meant to, and the installer uses the sa
     'addon/WarlockSixty/WarlockSixty.toc',
     'addon/WarlockSixty/Worth.lua',
     'addon/sync.sh',
-  ]);
+    // Mage Portals, the family's other addon (mage-portals/tests checks the list is complete)
+    '../mage-portals/addon/MagePortals/Bindings.xml',
+    '../mage-portals/addon/MagePortals/Arrows.lua',
+    '../mage-portals/addon/MagePortals/Board.lua',
+    '../mage-portals/addon/MagePortals/MagePortals.lua',
+    '../mage-portals/addon/MagePortals/MagePortals.toc',
+    '../mage-portals/addon/MagePortals/Parse.lua',
+    '../mage-portals/addon/MagePortals/Tip.lua',
+    '../mage-portals/addon/MagePortals/Window.lua',
+  ].sort());
   // Every Lua file the game loads is listed in the .toc, and every one of them ships to the Deck.
   const tocFiles = toc.split('\n').map((l) => l.trim()).filter((l) => /\.lua$/.test(l));
   assert.deepEqual(tocFiles, ['Data.lua', 'Board.lua', 'Rules.lua', 'Disenchant.lua', 'WarlockSixty.lua', 'Hunter.lua', 'Rares.lua', 'Hunt.lua', 'Shopping.lua', 'Checklist.lua', 'RaidBuffs.lua', 'Tools.lua', 'Worth.lua', 'Places.lua', 'Recap.lua', 'JB.lua']);

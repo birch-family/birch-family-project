@@ -1,10 +1,10 @@
 {
-  "addon": "1.25.1",
+  "addon": "1.26.0",
   "files": [
     {
       "path": "addon/WarlockSixty/WarlockSixty.toc",
       "to": "addon",
-      "sha256": "8645c27b6fb3cc8ffffe8cb4de86a911b54adb0a87b37e0d3bfb9be61c6838a0"
+      "sha256": "c53143ebdd025d6751d250e0f67d6e7f97527d8bf951377619f64b24b3a292e4"
     },
     {
       "path": "addon/WarlockSixty/Data.lua",
@@ -24,7 +24,7 @@
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "0b2ce7a7f65ddf5ef8d2c5ee6c374f5d30e0fad973e544d68c50df3b0bb72748"
+      "sha256": "93233375ff58fdb32fbd3078ad3204bc277d70ca89dc4b87dc8a5a0472c4c1e7"
     },
     {
       "path": "addon/WarlockSixty/Hunter.lua",
@@ -54,7 +54,7 @@
     {
       "path": "addon/WarlockSixty/Checklist.lua",
       "to": "addon",
-      "sha256": "e40fd038eab6480f5d65b5a02ebb886208fcbfcbc1cd13f94b5cef521b42a5fe"
+      "sha256": "d586442e63919b9dd51f1ea3e2695fb93edd00910b2ae4bd0d32f0e85e944819"
     },
     {
       "path": "addon/WarlockSixty/RaidBuffs.lua",
@@ -84,7 +84,7 @@
     {
       "path": "addon/WarlockSixty/JB.lua",
       "to": "addon",
-      "sha256": "0cec209b1f5edab216634bd08495b41aa37ca622d7cf503b2a2be1103b072d1f"
+      "sha256": "551d8e277abb1404542d07ee2332dd0417f81316223dabe690fae6b010783ffb"
     },
     {
       "path": "addon/WarlockSixty/Bindings.xml",
@@ -95,6 +95,46 @@
       "path": "addon/sync.sh",
       "to": "sync",
       "sha256": "04572edf3970fc818e09778a1e713b550928759dff5a72e61377e2db2cab85ee"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/MagePortals.toc",
+      "to": "addon",
+      "sha256": "f554ce936c635fa036036c578a24b14bc68cf1aea8b9d3b751b97d61af10040e"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/Parse.lua",
+      "to": "addon",
+      "sha256": "a4ae43c1cd8e808a52b87563f00927039f7b0d4d77e0c9ae416b3c62d57379a9"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/Board.lua",
+      "to": "addon",
+      "sha256": "894e61e0dae26fd764e15404ab8d59c2c86cb11467082f2865ff1641d3fc53ac"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/MagePortals.lua",
+      "to": "addon",
+      "sha256": "40249e9d581b92937191952c6d43d7824fc1d36abb9c86cae4899357c5b78ce7"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/Tip.lua",
+      "to": "addon",
+      "sha256": "8ecc80f97b21c9479778655f05392f7170d1a297be6465caa7bca6e4996dce80"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/Arrows.lua",
+      "to": "addon",
+      "sha256": "f2947024709c8767e277e347203a37b6c3a8ff86be7b75c0140df8fade9c5ba4"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/Window.lua",
+      "to": "addon",
+      "sha256": "72ae043a863aa18f783ac65e98ef9c25ac5ed24a9d53758327e47fdd0f8af38a"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/Bindings.xml",
+      "to": "addon",
+      "sha256": "28aad2615cd22823a1e4a13bc439f141eb43b7ef833979385d6d6f1b7e129178"
     }
   ]
 }

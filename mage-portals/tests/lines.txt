@@ -1,0 +1,193 @@
+# What a chat line should be read as | sender's class (blank: the game didn't say) | the line
+# Made-up lines in the style of Trade chat. "-" means it isn't about a portal we can use.
+
+# --- people who need one ---
+need uc | | LF port to UC
+need uc | WARRIOR | port uc?
+need uc | | port uc
+need org | | wtb portal org
+need org | | WTB Portal to Orgrimmar pst
+need tb | ROGUE | any mage can port me to thunder bluff pls
+need tb | | anyone port tb?
+need uc from org | | LF port from org to uc
+need uc from org | | wtb port org > uc
+need uc from org | | WTB port org -> uc
+need uc from org | | WTB port Org to UC
+need uc from org 100s | | LF port to uc from org, paying 1g
+need uc from org 200s | | WTB port to UC 2g, at org bank
+need org from tb | | in tb need port to org
+need org+uc | | need a port to org or uc
+need org | | need a portal to orgrimar
+need uc | | Looking for a portal to Undercity please
+need uc | | looking for mage to port me to under city
+need uc 150s | | WTB port UC 1g50s
+need uc 150s | | WTB port UC 1.5g
+need uc 150s | | WTB port UC 1g 50s
+need uc 200s | | WTB port UC 2 gold
+need uc 50s | | WTB port UC 50s
+need any | | can someone port me please
+need any | | WTB port
+need any from org | | need port from org
+need uc | | wtb protal uc
+need uc | MAGE | WTB port to UC, i'm only 30
+need tb | | {star} WTB PORT TB {star}
+need uc | | need port to uc pst
+need uc | HUNTER | need port to uc pst
+need uc | | LF mage for port uc
+
+# --- mages selling ---
+sell uc+tb guess org | | WTS ports UC / TB
+sell uc+tb from org | | WTS portals to UC and TB from Org
+sell uc+tb from org 100s | | WTS portals UC TB 1g in Org bank
+sell org+uc+tb | | WTS portals org/uc/tb
+sell any from org | | selling ports in org
+sell any from org | MAGE | portals in org, whisper me
+sell any from org | | Mage in org! WTS portals
+sell uc | MAGE | port uc
+sell uc+tb guess org | MAGE | ports uc tb pst
+sell uc+tb guess org | | Portals! WTS uc and tb
+sell any 100s | | WTS portals 1g
+sell uc from org 50s | | Selling portal to Undercity 50s @ org ah
+sell org+tb from uc | | wts port from uc to org/tb
+sell uc 100s | MAGE | Need a port to UC? pst 1g
+sell uc 100s | | Need a port? WTS uc 1g
+sell any | MAGE | LF customers for ports
+sell uc+tb guess org | | |cff71d5ff|Hspell:11418|h[Portal: Undercity]|h|r |cff71d5ff|Hspell:11420|h[Portal: Thunder Bluff]|h|r WTS
+sell uc+tb from org | MAGE | cheap portals from Orgrimmar to Undercity & Thunder Bluff /w me
+
+# --- two things in one line ---
+sell uc 100s | | WTB runecloth 5g WTS port uc 1g
+need uc 200s | | WTS [Runecloth] 5g a stack, WTB port uc 2g
+sell uc+tb guess org | | WTS port uc/tb LF guild
+need uc | | LF port uc WTS linen 20s
+
+# --- not for us ---
+- | | LF port to Stormwind
+- | | WTS port to dalaran
+- | | LFG BRD need port to blackrock
+- | | port to winterspring anyone?
+- | | WTS [Rune of Portals] 20s each
+- | | WTB rune of teleportation
+- | | anyone else getting support tickets ignored
+- | | LFM Dark Portal event
+- | | report him
+- | | nice port lol
+- | | WTS summons to BRD 5g
+- | | important: raid at 8
+- | | transport to org is late
+- | | that portal was sick
+
+# --- a second, harder batch ---
+need uc from org | | anyone in org able to port to uc? will tip
+need org from uc 200s | | stuck in UC, need org port, 2g tip
+need org from uc 200s | | im in uc need org port 2g
+need tb from org | | LF TB port @ Org bank
+need tb | | mage port tb plzzz
+need uc | | uc port anyone?
+need uc | | WTB UC port
+need uc+tb | | wtb port uc/tb
+need any 300s | PRIEST | port 3g?
+need org from tb | | tb -> org port pls
+need org from tb | | WTB PORT TB TO ORG!!!
+need org 100s | | port me to org for 1 g ?
+sell org+uc+tb | MAGE | Portals: Org, UC, TB - tips appreciated
+sell uc+tb from org | MAGE | WTS Portals ~ Undercity ~ Thunder Bluff ~ standing at Orgrimmar bank
+sell uc+tb guess org 100s | MAGE | <<PORTALS>> UC - TB <<1g>>
+sell uc from org | | WTS UC port from Org
+sell any | MAGE | mage selling ports, whisper city
+sell any | MAGE | portals and water, pst
+sell org+tb from uc 150s | | WTS ports Org/TB 1.5g each, in UC by the bank
+sell uc+tb from org | MAGE | open for business org mailbox portals uc tb
+sell tb | MAGE | tb port going up in 1 min
+sell org+uc+tb | | WTS PORTALS ALL CITIES org uc tb
+sell any | | WTS portals to all cities
+sell any from org | | WTS ports and food/water in Org
+sell uc | | WTS port to UC and summon to Strat
+need uc | | LF summon strat or port uc
+need uc | DRUID | anyone selling port to uc
+need uc | | who is selling uc portals?
+need uc | | any mages selling a port to uc?
+need any from org | WARLOCK | is there a mage in org that can port
+- | | Orgrimmar to Undercity zepp is bugged
+- | | dont need a port anymore ty
+- | | no port needed thanks
+- | | got a port, ty
+- | | WTB [Portal Stone]
+- | | who else got ported to jail
+- | | mage portals cost too much these days
+- | | port sw anyone
+- | | LF port IF
+
+# --- a third batch, run once after the rules above were fixed ---
+need uc | | can any mage make a port to uc
+need uc | | hey any mages around for uc port? will tip good
+need tb from uc 100s | | uc to tb port anyone 1g?
+need org from uc | | WTB port UC>ORG
+need uc 300s | | Paying 3g for UC port rn
+need uc+tb | | LF port UC or TB, whichever
+need uc | | i need a undercity portal asap
+need org from tb | | Need port Thunder Bluff to Orgrimmar will pay
+need org | | "portal org" wtb
+need uc | | LF1M mage port uc
+sell uc+tb guess org | MAGE | UC/TB portals here
+sell uc+tb from org | MAGE | Portals up at org bank uc and tb
+sell org+uc+tb | MAGE | {circle}{circle} Port Service {circle}{circle} Org / UC / TB
+sell uc 100s | | selling uc port 1g pst
+sell org from uc | | WTS port Org, i am in UC
+sell uc+tb guess org 200s | | WTS [Portal: Undercity] [Portal: Thunder Bluff] 2g
+sell any 50s | | wts ports 50s
+sell uc+tb from org | | selling uc & tb portals org ah roof
+- | | port to gadgetzan pls
+- | | WTB port to booty bay
+- | | ports are down
+- | | is the server portal broken
+- | | import export business
+- | | cant port out of here
+
+# --- a fourth batch: no portal word, typos, shorthand, odd layouts ---
+need uc from org | | WTB org > uc 
+need uc from org 100s | | org to uc 1g pls
+need tb from uc | WARRIOR | uc -> tb anyone?
+need uc | | LF mage to uc
+need uc | PRIEST | any mage going to uc?
+need org | | need a mage for org port
+need org from tb | | LF mage TB to ORG
+need uc | | need a lift to uc from a mage
+need uc | | LF taxi to uc
+need org | | wtb portal to orgrimmmar
+need org | | wtb portal ogrimmar
+need uc | | need port to undrecity
+need tb | | need port to thunder bulff
+need tb | | need port to thunderblufff
+need uc | | WTBPORT UC
+need uc | | wtb p0rt uc
+need uc | | wtb portal:undercity
+need uc | | LFPORT UC
+need uc 100s | | WTB UC PORT 1G!!!1!
+need uc | | inv for port uc
+need uc | | uc portal plz :)
+need uc 200s | ROGUE | port to uc? got 2g
+need uc from org | | Org-UC port?
+need org+tb | | wtb port org or tb dont care
+need tb from org | | org ah need tb portal
+need uc | | could a mage please open a portal to undercity for me
+need uc from org | | @ org bank wtb port uc
+need uc from org | | standing in org bank need uc
+sell uc+tb from org | MAGE | Org -> UC / TB portals, tips only
+sell uc+tb from org | MAGE | {skull} MAGE TAXI {skull} from Org: UC, TB
+sell uc+tb guess org | MAGE | free ports uc and tb
+sell org+uc+tb | MAGE | ports to org/uc/tb whisper me your city
+sell any | MAGE | ports 4 tips
+sell uc from org | MAGE | opening uc portal in org now, need 2 more
+sell any | MAGE | [Mage] Portals to all major cities! Tips appreciated!
+sell uc+tb guess org | | P O R T A L S uc tb wts
+- | | LF mage for UBRS
+- | | LFM mage and priest RFC
+- | | WTB mage gear org ah
+- | | org to uc zepp when?
+- | | any mage food in org?
+- | | WTS enchants org bank, 2g tip
+- | | LF1M strat live, mage or lock, meet uc
+- | | LF guild org based
+- | | how do i get from org to uc
+- | | uc to org run for lowbies, guild event

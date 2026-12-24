@@ -405,7 +405,7 @@ mb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 -- ---------- menu ----------
 local panel = CreateFrame("Frame", "JBPanel", UIParent)
-panel:SetSize(300, 372)
+panel:SetSize(300, 400)
 panel:SetFrameStrata("DIALOG")
 panel:SetClampedToScreen(true)
 panel:EnableMouse(true)
@@ -457,14 +457,14 @@ local cbChecklist = checkbox(-66, "Record checklist progress", "Writs, kills, ra
 local cbRevive = checkbox(-104, "Revive helper", "When you come back to life, pop up a button that casts your picks.", "revive")
 local cbRaidBuffs = checkbox(-142, "Raid buffs bar", "Vertical Affliction buff & consume tracker (/w60 buffs).", "raidBuffs")
 
-local picksTitle = text(panel, "GameFontNormal", 12, -186)
+local picksTitle = text(panel, "GameFontNormal", 12, -214)
 picksTitle:SetText("Revive picks")
 
 local rows = {}
 for i = 1, MAX_PICKS do
   local row = CreateFrame("Frame", nil, panel)
   row:SetSize(276, 24)
-  row:SetPoint("TOPLEFT", 12, -204 - (i - 1) * 26)
+  row:SetPoint("TOPLEFT", 12, -232 - (i - 1) * 26)
   row.icon = row:CreateTexture(nil, "ARTWORK")
   row.icon:SetSize(22, 22)
   row.icon:SetPoint("LEFT")
@@ -681,9 +681,21 @@ local function openChecklist() local c = need("checklist"); if c then c.toggle()
 local bList = button("Checklist", 84, function() openChecklist() end)
 bList:SetPoint("TOPRIGHT", -28, -10)
 local bHunt = button("Hunt list...", 92, function() local h = need("hunt"); if h then h.toggleWindow() end end)
-bHunt:SetPoint("TOPRIGHT", -12, -180)
+bHunt:SetPoint("TOPRIGHT", -12, -208)
 local bTools = button("Tools...", 76, function() local t = need("tools"); if t then t.toggle() end end)
 bTools:SetPoint("RIGHT", bHunt, "LEFT", -6, 0)
+
+-- Mage Portals is an addon of its own (mage-portals/ in the repo), installed along with this one and opened from
+-- here while it's being tried out. from: the window the button is in, which makes room for it.
+function ns.openPortals(from)
+  if not MagePortals_Toggle then say(RESTART); return end
+  MagePortals_Toggle()
+  if from and MagePortalsWindow and MagePortalsWindow:IsShown() then from:Hide() end
+end
+--- What its buttons say: with Mage Portals looking for somebody, that too.
+function ns.portalsLabel() return MagePortals_Busy and MagePortals_Busy() and "Mage Portals: on" or "Mage Portals" end
+local bPortals = button("Mage Portals", 276, function() ns.openPortals(panel) end)
+bPortals:SetPoint("TOPLEFT", 12, -178)
 
 -- The flag beside the minimap button: one press saves what's going on for Claude (Tools.lua).
 local fb = CreateFrame("Button", "JBFlagButton", UIParent)
@@ -714,6 +726,7 @@ function refresh()
   statusText:SetText(s)
   statusText:SetTextColor(r, g, b)
   mbText:SetTextColor(r, g, b)
+  bPortals:SetText(ns.portalsLabel())
   cbChecklist:SetChecked(opt.checklist)
   cbRevive:SetChecked(opt.revive)
   cbRaidBuffs:SetChecked(opt.raidBuffs ~= false)
@@ -728,7 +741,7 @@ function refresh()
     end
   end
   -- The drop box and buttons sit right under the last pick.
-  local y = -204 - #picks * 26 - 4
+  local y = -232 - #picks * 26 - 4
   drop:SetPoint("TOPLEFT", 12, y)
   drop:SetShown(#picks < MAX_PICKS)
   bSpells:SetPoint("TOPLEFT", 12, y - 40)
@@ -817,7 +830,7 @@ ui.events:SetScript("OnEvent", function(_, event, ...)
   wrapped[event](...)
 end)
 
--- /w60 list (checklist), /w60 menu, /w60 tools, /w60 flag, /w60 keep, /w60 places, /w60 session, /w60 revive (a test run), /w60 ah (Auctionator lists), /w60 buffs (raid buffs bar), /w60 hunt [name|target|clear] (hunt list), everything else goes to the checklist's /w60.
+-- /w60 list (checklist), /w60 menu, /w60 tools, /w60 flag, /w60 keep, /w60 places, /w60 portals (Mage Portals), /w60 session, /w60 revive (a test run), /w60 ah (Auctionator lists), /w60 buffs (raid buffs bar), /w60 hunt [name|target|clear] (hunt list), everything else goes to the checklist's /w60.
 local checklistSlash = SlashCmdList.WARLOCKSIXTY
 SlashCmdList.WARLOCKSIXTY = function(msg)
   local hunted = (msg or ""):match("^%s*[Hh][Uu][Nn][Tt]%f[%W]%s*(.*)$") -- before lower(): it can carry a mob's name
@@ -830,6 +843,7 @@ SlashCmdList.WARLOCKSIXTY = function(msg)
   elseif msg == "flag" then local t = need("tools"); if t then t.flag() end
   elseif msg == "keep" then local w = need("worth"); if w then w.keepPointed() end
   elseif msg == "places" then local p = need("places"); if p then p.toggle() end
+  elseif msg == "portals" then ns.openPortals()
   elseif msg == "session" or msg == "recap" then local r = need("recap"); if r then r.say() end
   elseif msg == "revive" then arm("test")
   elseif msg == "list" then openChecklist()
@@ -849,5 +863,5 @@ end
 
 -- For tools/addon-sim.lua only.
 ns.jb = { arm = arm, addPick = addPick, removePick = removePick, spellPick = spellPick, itemPick = itemPick, macroFor = macroFor,
-  button = rb, panel = panel, listButton = bList, huntButton = bHunt, toolsButton = bTools, flagButton = fb, picker = picker, openPicker = openPicker, minimap = mb, status = status,
+  button = rb, panel = panel, listButton = bList, huntButton = bHunt, toolsButton = bTools, portalsButton = bPortals, flagButton = fb, picker = picker, openPicker = openPicker, minimap = mb, status = status,
   pending = function() return pending end }

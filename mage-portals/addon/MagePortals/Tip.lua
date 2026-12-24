@@ -1,0 +1,115 @@
+-- The tip: when a traveller reaches the mage, open a trade with them and put the tip in it.
+--
+-- You always press Trade yourself: WoW never lets an addon give your gold away, and neither would we.
+-- Opening the trade isn't restricted in WoW's own list of functions, filling in money is. So each step looks at
+-- whether it worked, and what WoW refuses becomes one click on the box, or a line telling you what to type.
+
+local addon, ns = ...
+local S, safe, ask, say = ns.S, ns.safe, ns.ask, ns.say
+local TRADE = 2 -- CheckInteractDistance: near enough to trade (8 yards)
+local COIN = "Interface\\Icons\\INV_Misc_Coin_01"
+-- mage: { guid, unit, name }. near: how many looks in a row they were in range. tried: a trade was opened for you.
+-- asked: when a trade was last asked for. open: the trade window is up, with them. done: the tip is given.
+local tip = {}
+ns.tipping = tip
+
+--- Another search: another mage, another tip.
+function ns.tipReset() for k in pairs(tip) do tip[k] = nil end end
+
+local function amount()
+  local copper = ns.tip()
+  return copper and copper > 0 and copper or nil
+end
+local function inRange(unit, yards)
+  local v = not ask(InCombatLockdown) and ask(CheckInteractDistance, unit, TRADE)
+  if v == true or v == 1 then return true end
+  return yards ~= nil and yards <= 7
+end
+
+local function offer(sub)
+  ns.box(COIN, "Tip " .. tip.mage.name .. " " .. ns.money(amount()), sub or "You're close enough to trade.", "Click to open the trade. Right-click to dismiss.", function() ns.openTrade() end)
+end
+
+--- Ask the mage to trade. From here on WoW's own window takes over.
+function ns.openTrade()
+  if not tip.mage or tip.done or tip.open or not amount() then return end
+  if ask(InCombatLockdown) then say("Opens after the fight."); return end
+  if not inRange(tip.mage.unit, tip.yards) then offer("Come a little closer first."); return end
+  tip.tried, tip.asked = true, ns.now()
+  local mine = tip.asked
+  local ok, err = pcall(InitiateTrade, tip.mage.unit)
+  if not ok then safe("trade", error)(err) end
+  -- They may be busy, or trading with somebody else.
+  C_Timer.After(5, safe("trade", function()
+    if tip.asked == mine and tip.mage and not tip.open and not tip.done and amount() then offer("The trade didn't open. They may be busy.") end
+  end))
+end
+
+--- Called while the arrow to the mage is up, 5 times a second. yards: how far off they are, if WoW says.
+function ns.tipLook(p, yards)
+  if not tip.mage or tip.mage.guid ~= p.guid then ns.tipReset(); tip.mage = p end
+  tip.yards = yards
+  if tip.done or tip.tried or tip.open or not amount() then return end
+  if not inRange(p.unit, yards) then tip.near = 0; return end
+  tip.near = (tip.near or 0) + 1
+  if tip.near < 3 or ask(InCombatLockdown) then return end -- not just running past
+  if (ask(GetMoney) or amount()) < amount() then
+    tip.tried = true
+    say("You don't have the " .. ns.money(amount()) .. " you wanted to tip.")
+  elseif ns.opt.auto and not S.noAuto and not tip.blocked then ns.openTrade()
+  else tip.tried = true; offer() end
+end
+
+local function inTrade() return ask(GetPlayerTradeMoney) or 0 end
+local function fill()
+  local put = C_TradeInfo and C_TradeInfo.SetTradeMoney or SetTradeMoney
+  if not put then return end
+  local ok, err = pcall(put, amount())
+  if not ok then safe("tip money", error)(err) end
+end
+-- Did it land? clicked: it was you who asked for it, so there's nothing left to try.
+local function check(clicked)
+  C_Timer.After(0.5, safe("tip money", function()
+    if not tip.open or not amount() then return end
+    if inTrade() == amount() then
+      ns.hideAlert()
+      say(ns.money(amount()) .. " is in the trade. Press Trade to give it to " .. tip.mage.name .. ".")
+    elseif inTrade() > 0 then return -- you typed your own
+    elseif clicked then say("WoW won't let me fill in the money. Type " .. ns.money(amount()) .. " in the trade window yourself.")
+    else
+      ns.box(COIN, "Tip " .. tip.mage.name .. " " .. ns.money(amount()), "The trade is open.", "Click to put the money in.", function() fill(); check(true) end)
+    end
+  end))
+end
+
+--- WoW's trade window opened, whoever asked for it. Only a trade with your mage gets the tip.
+function ns.tradeOpened()
+  if not S.on or not tip.mage or tip.done or not amount() then return end
+  if ask(UnitGUID, "NPC") ~= tip.mage.guid then return end -- "NPC" is who you're trading with
+  tip.open, tip.tried = true, true
+  ns.hideAlert()
+  if inTrade() == 0 then fill() end
+  check(false)
+end
+function ns.tradeClosed()
+  if not tip.open then return end
+  tip.open, tip.asked, tip.closed = nil, nil, ns.now()
+  -- "Trade complete" comes at about the same moment, before or after.
+  C_Timer.After(1, safe("trade", function()
+    if tip.mage and not tip.done and not tip.open and S.on and amount() and inRange(tip.mage.unit, tip.yards) then offer("The trade was closed.") end
+  end))
+end
+function ns.tradeDone()
+  if not tip.mage or tip.done or not (tip.open or tip.closed and ns.now() - tip.closed <= 2) then return end
+  tip.done = true
+  ns.hideAlert()
+  say("Tipped " .. tip.mage.name .. ". Enjoy the ride!")
+end
+--- WoW refused something of ours. True when it was about trading.
+function ns.tradeBlocked(what)
+  if type(what) ~= "string" or not what:find("Trade", 1, true) then return false end
+  tip.blocked = true
+  safe("blocked by WoW", error)(what)
+  if what:find("Initiate", 1, true) and tip.mage and amount() then tip.asked = nil; offer("WoW wants your click for this.") end
+  return true
+end
