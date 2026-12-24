@@ -36,11 +36,13 @@ function ns.openTrade()
   if ask(InCombatLockdown) then say("Opens after the fight."); return end
   if not inRange(tip.mage.unit, tip.yards) then offer("Come a little closer first."); return end
   tip.tried, tip.asked = true, ns.now()
+  ns.log("asking to trade at %s yd (CheckInteractDistance: %s)", tip.yards and ("%.1f"):format(tip.yards) or "?", tostring(ask(CheckInteractDistance, tip.mage.unit, TRADE)))
   local mine = tip.asked
   local ok, err = pcall(InitiateTrade, tip.mage.unit)
   if not ok then safe("trade", error)(err) end
   -- They may be busy, or trading with somebody else.
   C_Timer.After(5, safe("trade", function()
+    if tip.asked == mine and not tip.open and not tip.done then ns.log("no trade window after 5s") end
     if tip.asked == mine and tip.mage and not tip.open and not tip.done and amount() then offer("The trade didn't open. They may be busy.") end
   end))
 end
@@ -71,6 +73,7 @@ end
 local function check(clicked)
   C_Timer.After(0.5, safe("tip money", function()
     if not tip.open or not amount() then return end
+    ns.log("tip %s, in the trade: %s (%s)", ns.money(amount()), ns.money(inTrade()), clicked and "clicked" or "by itself")
     if inTrade() == amount() then
       ns.hideAlert()
       say(ns.money(amount()) .. " is in the trade. Press Trade to give it to " .. tip.mage.name .. ".")
@@ -85,6 +88,7 @@ end
 --- WoW's trade window opened, whoever asked for it. Only a trade with your mage gets the tip.
 function ns.tradeOpened()
   if not S.on or not tip.mage or tip.done or not amount() then return end
+  ns.log("trade opened, partner id %s", ask(UnitGUID, "NPC") == nil and "unknown" or ask(UnitGUID, "NPC") == tip.mage.guid and "is the mage" or "is somebody else")
   if ask(UnitGUID, "NPC") ~= tip.mage.guid then return end -- "NPC" is who you're trading with
   tip.open, tip.tried = true, true
   ns.hideAlert()
@@ -94,6 +98,7 @@ end
 function ns.tradeClosed()
   if not tip.open then return end
   tip.open, tip.asked, tip.closed = nil, nil, ns.now()
+  ns.log("trade closed")
   -- "Trade complete" comes at about the same moment, before or after.
   C_Timer.After(1, safe("trade", function()
     if tip.mage and not tip.done and not tip.open and S.on and amount() and inRange(tip.mage.unit, tip.yards) then offer("The trade was closed.") end
@@ -102,6 +107,7 @@ end
 function ns.tradeDone()
   if not tip.mage or tip.done or not (tip.open or tip.closed and ns.now() - tip.closed <= 2) then return end
   tip.done = true
+  ns.log("trade complete")
   ns.hideAlert()
   say("Tipped " .. tip.mage.name .. ". Enjoy the ride!")
 end

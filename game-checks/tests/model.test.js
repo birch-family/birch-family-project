@@ -145,6 +145,8 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   g.diag = { ...g.diag, hunt: '3 icons drawn, 1 alarms (last: Mazzranache); hunting 1' };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Hunt: 3 icons drawn, 1 alarms \(last: Mazzranache\); hunting 1/);
   assert.match(text, /Lua errors seen in game.*\n  - 3x Blizzard_X\.lua:1: oops/, 'what the addon recorded comes through');
+  g.diag = { ...g.diag, portals: 'v0.1.1, auto on\nRUN 12-24: traveller in org\n  +4 channel 5: came through', portalsFit: '60 px clear' };
+  assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Mage Portals button: 60 px clear[^]*\nMage Portals:\n  v0\.1\.1, auto on\n  RUN 12-24: traveller in org\n    \+4 channel 5: came through\n/, 'the Mage Portals log');
   g.diag = { ...g.diag, luaErrs: undefined, redErrs: undefined };
   assert.doesNotMatch(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Lua errors seen|Red messages/, 'no lists without any');
   g.diag = { ...g.diag, luaErrs: [{ msg: 'Blizzard_X.lua:1: oops', n: 40 }], redErrs: { 1: { msg: 'Too far away.', n: 3 } } };

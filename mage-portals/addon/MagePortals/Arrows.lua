@@ -132,12 +132,14 @@ end
 local function whereIs(unit)
   local x, y, map = byWorld(unit)
   local mx, my, mine = byWorld("player")
+  local how = "world"
   if not x or not mx then
+    how = "map"
     x, y, map = byMap(unit)
     mx, my, mine = byMap("player")
   end
   if not x or not mx then return nil end
-  return x, y, map == mine, mx, my
+  return x, y, map == mine, mx, my, how
 end
 local function facing()
   local f = ask(GetPlayerFacing)
@@ -227,13 +229,27 @@ local function line(i)
 end
 
 local HOW = { here = { "Here", GREEN }, closer = { "getting closer", GREEN }, not_ = { "not getting closer", GREY }, help = { "needs help finding you", AMBER } }
+-- For the log: what the arrow was drawn from, when what it says changes and every 10 seconds, 12 times at most.
+-- Enough to work out afterwards whether it pointed the right way.
+local function note(p, said, how, x, y, mx, my, way)
+  local kind = said:gsub("%d+", "")
+  p.noted, p.notes = p.noted or -99, p.notes or 0
+  if p.notes >= 12 or (kind == p.kind and ns.now() - p.noted < 10) then return end
+  p.kind, p.noted, p.notes = kind, ns.now(), p.notes + 1
+  local f = facing()
+  ns.log("arrow to %s (%s): %s; from %s; me %s; they're %s N, %s W; facing %s; arrow %s", ns.who(p.name), tostring(p.class), said, how or "nowhere",
+    mx and ("%.0f, %.0f"):format(mx, my) or "?", x and ("%.0f"):format(x - mx) or "?", x and ("%.0f"):format(y - my) or "?",
+    f and ("%.0f"):format(math.deg(f)) or "hidden", f and way and ("%.0f left"):format((math.deg(way - f) + 180) % 360 - 180) or "none")
+end
+
 -- What to say about them, its color, the way to point (counted from north, towards west) and the yards, if known.
 local function read(p, mage, dt)
-  local x, y, same, mx, my
+  local x, y, same, mx, my, from
   if p.demo then x, y, same, mx, my = p.demo(p, dt)
   else
     if ask(UnitIsConnected, p.unit) == false then return "offline", GREY end
-    x, y, same, mx, my = whereIs(p.unit)
+    x, y, same, mx, my, from = whereIs(p.unit)
+    p.at = { from, x, y, mx, my }
   end
   if not x then return "WoW doesn't say where", GREY end
   if not same or math.sqrt((x - mx) ^ 2 + (y - my) ^ 2) > AWAY then
@@ -269,6 +285,7 @@ local function draw(dt)
   for _, p in ipairs(targets()) do
     local how, color, way, yards = read(p, mage, dt)
     if not mage and not p.demo then ns.tipLook(p, yards) end
+    if how and not p.demo and p.at then ns.quietly(note, p, how, p.at[1], p.at[2], p.at[3], p.at[4], p.at[5], way) end
     if how and (p.demo or ns.opt.arrows ~= false) then
       n = n + 1
       shown[n] = p

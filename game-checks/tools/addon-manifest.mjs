@@ -36,7 +36,7 @@ export const DECK_FILES = [
   { path: 'addon/sync.sh', to: 'sync' },
   // The family's other addon. Last, so a problem with it never holds up Warlock Sixty. sync.sh puts what comes
   // after "addon/" in the AddOns folder.
-  ...['MagePortals.toc', 'Parse.lua', 'Board.lua', 'MagePortals.lua', 'Tip.lua', 'Arrows.lua', 'Window.lua', 'Bindings.xml']
+  ...['MagePortals.toc', 'Parse.lua', 'Board.lua', 'Log.lua', 'MagePortals.lua', 'Tip.lua', 'Arrows.lua', 'Window.lua', 'Bindings.xml']
     .map((f) => ({ path: `../mage-portals/addon/MagePortals/${f}`, to: 'addon' })),
 ];
 

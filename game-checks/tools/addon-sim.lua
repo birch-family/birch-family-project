@@ -1802,7 +1802,14 @@ do
   SlashCmdList.WARLOCKSIXTY("portals")
   check(not MagePortalsWindow.shown, "/w60 portals toggles it")
   jb.minimap:Click(); check(cp.text == "Mage Portals: on", "and the checklist says it's looking"); jb.minimap:Click()
-  MagePortalsWindow, MagePortals_Toggle, MagePortals_Busy = nil, nil, nil
+  function MagePortals_Report() return "v9 log\nRUN: a \"quoted\" line" end
+  local jbEvents
+  for _, f in ipairs(frames) do if f.events.PLAYER_LOGOUT and f.events.UPDATE_BINDINGS then jbEvents = f end end
+  jbEvents.scripts.OnEvent(jbEvents, "PLAYER_LOGOUT")
+  check(WarlockSixtyDB.diag.portals == MagePortals_Report(), "logging out takes the Mage Portals log along")
+  check(WarlockSixtyDB.diag.portalsFit ~= nil, "and whether its button fits")
+  WarlockSixtyDB.diag.portals, WarlockSixtyDB.diag.portalsFit = nil, nil
+  MagePortalsWindow, MagePortals_Toggle, MagePortals_Busy, MagePortals_Report = nil, nil, nil, nil
 end
 
 -- right after an update adds files, a /reload runs the new JB.lua without them (WoW reads a new

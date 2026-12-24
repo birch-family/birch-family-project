@@ -399,6 +399,7 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
 - **Mage Portals** (any character: the **Mage Portals** button in the checklist window and the JB menu, or `/w60 portals`).
   Finds a mage for a portal between Orgrimmar, Undercity and Thunder Bluff, or a mage's customers. It's an addon of its own,
   in [`mage-portals/`](../mage-portals/README.md), opened from here while it's being tried out. The button says "on" while it's looking.
+  Its log (`diag.portals`) goes to Diagnostics under "Mage Portals:" at every log out or `/reload`, last six searches first.
 - **Hunt list** (any character, kept per character; up to eight names). For a named mob you're after:
   - **Rare beasts to tame** (Hunters): the window lists the ones in the zone you're in, green when you're high enough to
     tame them. Click to hunt, or **Hunt them all** for those you can tame now. WoW has no such list for addons, so

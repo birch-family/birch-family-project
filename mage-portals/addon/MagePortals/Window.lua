@@ -349,7 +349,23 @@ function ns.redraw()
   live:SetShown(S.on)
   ui.you:SetText(city and ("You're in " .. ns.CITY[city].name) or "You're not in one of the three cities")
   if S.on then drawLive(mage) else drawSetup(mage) end
+  if ns.logLook then ns.logLook() end
 end
+
+--- For the log, once a session for each screen: how big everything is, and any text that didn't fit.
+local looked = {}
+local function look()
+  local screen = S.on and "list" or "first screen"
+  if looked[screen] then return end
+  looked[screen] = true
+  local cut = {}
+  for name, t in pairs(ui) do
+    local l = t.label or t
+    if l.IsTruncated and l.IsVisible and ns.ask(l.IsVisible, l) and ns.ask(l.IsTruncated, l) then cut[#cut + 1] = name end
+  end
+  ns.log("%s: UI %dx%d, scale %.2f, cut short: %s", screen, UIParent:GetWidth(), UIParent:GetHeight(), win:GetEffectiveScale(), #cut > 0 and table.concat(cut, ", ") or "nothing")
+end
+function ns.logLook() ns.quietly(look) end
 
 function ns.isOpen() return win ~= nil and win:IsShown() end
 function ns.toggle()
