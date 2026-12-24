@@ -3960,6 +3960,66 @@ do
     check(WarlockSixtyDB.opt.junkBlocked == ts.VERSION, "and if WoW blocks it, it isn't tried again")
     WarlockSixtyDB.opt.junkBlocked = nil; WarlockSixtyDB.diag.errs["blocked in combat"] = nil
     for k in pairs(WarlockSixtyDB.diag.errs) do if not errsBefore[k] then WarlockSixtyDB.diag.errs[k] = nil end end
+    -- ...and what's tagged SELL, dropped on the vendor one at a time
+    do
+      local cursor, drops, works, quest = nil, {}, true, nil
+      CursorHasItem = function() return cursor ~= nil end
+      ClearCursor = function() cursor = nil end
+      C_Container.PickupContainerItem = function(_, slot) cursor = inBag[slot] and slot or nil end
+      C_Container.GetContainerItemQuestInfo = function(_, slot) return { isQuestItem = slot == quest } end
+      PickupMerchantItem = function(i) if i == 0 and cursor and works then drops[#drops + 1] = inBag[cursor][1]; inBag[cursor] = nil; cursor = nil end end
+      local function visit() fire("BAG_UPDATE_DELAYED"); fire("MERCHANT_SHOW"); for _ = 1, 20 do settle() end; fire("MERCHANT_CLOSED") end
+      gear[70012] = { "Weak Blue Cap", 3, 10, 4, 2, "INVTYPE_HEAD", 5000, 1, { ITEM_MOD_AGILITY_SHORT = 1 } }; prices[70012] = 100
+      inBag = { { 70003, 1 }, { 70007, 1 }, { 70002, 1 }, { 70012, 1 } }
+check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is tagged SELL)")
+      local lines = { { leftText = "Worn Boots" }, { leftText = "Feet" } }
+      C_TooltipInfo = { GetBagItem = function() return lines and { lines = lines } end }
+      for _, l in ipairs({ { leftText = "Chance on hit: Steals 30 life." }, { leftText = "Equip: Improves your chance to hit." }, { leftText = "x", type = 46 },
+        { leftText = "This Item Begins a Quest" }, { leftText = "Unique" }, { leftText = "Defias Leather (0/5)" } }) do
+        lines[3] = l; visit(); check(#drops == 0, "not sold: " .. l.leftText)
+      end
+      local plainLines = { lines[1], lines[2] }
+      lines = nil; visit(); check(#drops == 0, "nothing is sold when the tooltip can't be read"); lines = plainLines
+      check(worth.special(0, 1, "|Hitem:70003:2564::|h[x]|h") and not worth.special(0, 1, L(70003)), "enchanted gear stays, plain gear doesn't")
+      check(#worth.toSell() == 2, "(two would go: the boots and the cap)"); quest = 2
+      gear[70003][9].RESISTANCE2_NAME = 5; visit(); check(#drops == 0 and inBag[1], "resistance gear stays"); gear[70003][9].RESISTANCE2_NAME = nil
+      gear[70013] = { "Mail Cap", 2, 20, 4, 3, "INVTYPE_HEAD", 5000, 1, { ITEM_MOD_AGILITY_SHORT = 1 } }; prices[70013] = 100
+      local tag, why = worth.verdict(L(70013), 1, true)
+      check(tag == nil and why == "you can wear it from level 40", "mail a Hunter can wear from level 40 stays")
+      quest = 2; visit()
+      check(#drops == 1 and drops[1] == 70003 and inBag[2] and inBag[3] and inBag[4] and cursor == nil, "a vendor gets what's tagged SELL, not a quest item, an upgrade or a blue")
+      local told = false
+      for _, m in ipairs(chat) do if tostring(m):find("Sold Worn Boots for 90c", 1, true) then told = true end end
+      check(told and WarlockSixtyDB.diag.sold == "1 of 1, 90c", "chat says what went")
+      quest = nil; me2.keep = { [70007] = true }; visit()
+      check(#drops == 1, "an item you keep isn't sold"); me2.keep = nil
+      WarlockSixtyDB.opt.sellOff = true; visit(); check(#drops == 1, "nor anything with it switched off"); WarlockSixtyDB.opt.sellOff = nil
+      C_Container.GetContainerItemEquipmentSetInfo = function(_, slot) return slot == 2 end; visit()
+      check(#drops == 1, "nor a saved set's item"); C_Container.GetContainerItemEquipmentSetInfo = nil
+      GetItemSpell = function() return "Slow Fall" end; visit(); check(#drops == 1, "nor one with a use"); GetItemSpell = nil
+      cursor = 3; visit(); check(#drops == 1 and cursor == 3, "nor while you're holding something"); cursor = nil
+      inBag[1] = { 70001, 3 }; me2.keep = { [70001] = true, [70007] = true }; C_MerchantFrame.SellAllJunkItems = function() inBag[1] = nil end; visit()
+      check(inBag[1] ~= nil and #drops == 1, "a grey you keep stops WoW's sell-all-junk too"); me2.keep = nil
+      -- greys the same way when WoW's own button is out
+      inBag[1] = { 70001, 3 }; WarlockSixtyDB.opt.junkBlocked = ts.VERSION; visit()
+      check(#drops == 3 and not inBag[1] and not inBag[2] and inBag[3] and inBag[4], "with WoW's sell-all-junk out, greys go this way too")
+      for s2 = 1, 4 do inBag[s2] = { 70003, 1 } end
+      C_Container.GetContainerNumSlots = function(b) return b == 0 and 14 or 0 end
+      for s2 = 5, 14 do inBag[s2] = { 70003, 1 } end
+      visit(); check(#drops == 13, "ten a visit, so all can be bought back")
+      works = false; visit(); visit(); visit()
+      check(#drops == 13 and cursor == nil and WarlockSixtyDB.diag.sold:find("didn't sell: Worn Boots", 1, true) and worth.shop.fails == 2, "if the vendor doesn't take it, it's put back, and after two tries it stops")
+      works, worth.shop.fails = true, 0
+      fire("MERCHANT_SHOW"); fire("MERCHANT_CLOSED"); for _ = 1, 5 do settle() end
+      check(#drops == 13, "nothing is sold once the window has closed")
+      fire("ADDON_ACTION_BLOCKED", "WarlockSixty", "PickupMerchantItem()"); visit()
+      check(#drops == 13, "and if WoW blocks it, it isn't tried again")
+      WarlockSixtyDB.opt.sellBlocked, WarlockSixtyDB.opt.junkBlocked = nil, nil
+      for k in pairs(WarlockSixtyDB.diag.errs) do if not errsBefore[k] then WarlockSixtyDB.diag.errs[k] = nil end end
+      C_Container.PickupContainerItem, C_Container.GetContainerItemQuestInfo, CursorHasItem, ClearCursor, PickupMerchantItem, C_TooltipInfo = nil, nil, nil, nil, nil, nil
+      C_Container.GetContainerNumSlots = function(b) return b == 0 and 4 or 0 end
+      inBag = { [2] = { 70001, 3 }, [3] = { 70004, 1 }, [4] = { 70002, 1 } }; fire("BAG_UPDATE_DELAYED"); worth.look()
+    end
     -- keep this one
     GameTooltip.GetItem = function() return "Cloth Hood", L(70004) end
     ts.worth.keepPointed(); worth.look()

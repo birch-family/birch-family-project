@@ -1,11 +1,12 @@
 -- What an item is worth to you: advice beside a Need/Greed popup, SELL / AH / DE tags on the items in your
--- bags, and grey items sold by themselves at a vendor. Any character; switches in the tools window.
+-- bags, and greys and SELL items sold by themselves at a vendor. Any character; switches in the tools window.
 --
 -- Prices are Auctionator's last scan (less the AH's 5%), WoW's vendor price, and for disenchanting the
 -- average from Disenchant.lua. "Better than yours" adds up an item's stats with the weights below: a rule of
 -- thumb, so the stats it's based on are shown too. When in doubt an item gets no tag, which means keep it.
--- Selling, rolling and disenchanting stay your own presses; only greys are sold by the addon, through the
--- game's own "sell all junk".
+-- At a vendor the addon sells the greys (through the game's own "sell all junk") and then what's tagged SELL,
+-- up to ten a visit and nothing blue or better, so all of it can still be bought back. Rolling and
+-- disenchanting stay your own presses.
 local _, ns = ...
 local W = {}
 ns.worth = W
@@ -210,6 +211,7 @@ function W.verdict(link, count, bound)
   if gear then
     if bound and info.quality == 4 then return nil, "keep" end
     local cmp = W.compare(link, info)
+    if cmp and not cmp.usable and cmp.why == "you can wear it from level 40" and info.quality >= 2 then return nil, cmp.why end
     if cmp and cmp.better then return nil, cmp.empty and "nothing in that slot yet" or "looks better than your " .. tostring(cmp.worn) end
     if cmp and cmp.usable and cmp.better == nil then return nil, "can't compare it" end
   end
@@ -303,45 +305,173 @@ end
 
 -- ---------- grey items at a vendor ----------
 local function greys()
-  local n, worth = 0, 0
-  if not (C_Container and C_Container.GetContainerNumSlots) then return 0, 0 end
+  local n, worth, keeps = 0, 0, false
+  if not (C_Container and C_Container.GetContainerNumSlots) then return 0, 0, false end
   for bag = 0, 5 do
     for slot = 1, num(ask(C_Container.GetContainerNumSlots, bag)) or 0 do
       local link, count, _, quality = slotItem(bag, slot)
       if link and quality == 0 then
         local i = W.info(link)
-        if i and i.vendor > 0 then n = n + 1; worth = worth + i.vendor * count end
+        if kept()[idOf(link)] then keeps = true
+        elseif i and i.vendor > 0 then n = n + 1; worth = worth + i.vendor * count end
       end
     end
   end
-  return n, worth
+  return n, worth, keeps -- keeps: there's a grey you said to keep, which sell-all-junk would take too
 end
 W.greys = greys
---- WoW refused a call of ours (WarlockSixty.lua hears of it): if it was this one, never try it again.
+--- WoW refused a call of ours (WarlockSixty.lua hears of it): if it was one of these, never try it again.
 function W.blocked(func)
-  if func:find("SellAllJunk", 1, true) then opt().junkBlocked = ns.VERSION; note("junk", "WoW blocked selling greys") end
+  if func:find("SellAllJunk", 1, true) then opt().junkBlocked = ns.VERSION; note("junk", "WoW blocked selling greys")
+  elseif func:find("PickupMerchantItem", 1, true) or func:find("PickupContainerItem", 1, true) then
+    opt().sellBlocked = ns.VERSION
+    shop.queue = nil
+    note("sold", "WoW blocked selling items")
+  end
 end
+
+-- One at a time: the item goes onto the cursor and is dropped on the vendor, as you would with a mouse
+-- (PickupMerchantItem(0) sells what the cursor holds). Each one is looked at again right before, and has to
+-- be gone after, else it stops: nothing is ever left on the cursor.
+local MOST = 10 -- tagged items a visit: the vendor's buyback holds 12
+local function canDrop()
+  return opt().sellBlocked ~= ns.VERSION and C_Container and C_Container.PickupContainerItem and PickupMerchantItem and CursorHasItem and ClearCursor and true or false
+end
+local function isQuest(bag, slot)
+  local q = ask(C_Container.GetContainerItemQuestInfo, bag, slot)
+  return type(q) == "table" and (plain(q.isQuestItem) == true or plain(q.questID) ~= nil)
+end
+-- A tag may be wrong, a sale shouldn't be: gear that has a use the stats don't show stays in your bags.
+-- The stats WoW hands out may leave out effects ("Equip:", "Chance on hit:"), so the tooltip is read as well. One
+-- that can't be read counts as special: when in doubt, nothing is sold.
+local MARKS = { { "ITEM_SPELL_TRIGGER_ONUSE", "Use:" }, { "ITEM_SPELL_TRIGGER_ONEQUIP", "Equip:" }, { "ITEM_SPELL_TRIGGER_ONPROC", "Chance on hit:" },
+  { "ITEM_STARTS_QUEST", "This Item Begins a Quest" }, { "ITEM_BIND_QUEST", "Quest Item" }, { "ITEM_UNIQUE", "Unique" } }
+local function tooltipSays(bag, slot)
+  local tip = C_TooltipInfo and C_TooltipInfo.GetBagItem and ask(C_TooltipInfo.GetBagItem, bag, slot)
+  if type(tip) ~= "table" or type(tip.lines) ~= "table" or #tip.lines < 2 then return true end
+  for _, l in ipairs(tip.lines) do
+    local kind, text = num(l.type), plain(l.leftText)
+    if l.leftText ~= nil and type(text) ~= "string" then return true end
+    if kind and kind >= 44 and kind <= 46 then return true end -- ItemSpellTriggerOnUse, OnEquip, OnProc
+    for _, m in ipairs(MARKS) do
+      local word = type(_G[m[1]]) == "string" and _G[m[1]] or m[2]
+      if text and (text:find(word, 1, true) or text:find(m[2], 1, true)) then return true end
+    end
+    if text and text:find("%(%d+/%d+%)") then return true end -- part of an armour set: "Name (1/5)"
+  end
+  return false
+end
+local function special(bag, slot, link)
+  if (tonumber(link:match("item:%d+:(%d+)")) or 0) > 0 then return true end -- enchanted
+  if tooltipSays(bag, slot) then return true end
+  if C_Container.GetContainerItemEquipmentSetInfo and ask(C_Container.GetContainerItemEquipmentSetInfo, bag, slot) then return true end -- in a saved set
+  local spell = (C_Item and C_Item.GetItemSpell) or GetItemSpell
+  if spell and ask(spell, link) then return true end -- "Use: ..."
+  for k in pairs(statsOf(link) or {}) do if k:find("RESISTANCE[1-6]") then return true end end -- (0 is armour)
+  return false
+end
+W.special = special
+-- What would be sold: greys (when WoW's own way is out) and the SELL ones. Blue or better is left to you.
+local function toSell(greysToo)
+  local list, tagged = {}, 0
+  for bag = 0, 5 do
+    for slot = 1, num(ask(C_Container.GetContainerNumSlots, bag)) or 0 do
+      local link, count, bound, quality = slotItem(bag, slot)
+      if type(link) == "string" and quality and quality <= 2 and not isQuest(bag, slot) then
+        local i = W.info(link)
+        local grey = quality == 0
+        local yes = i and i.vendor > 0 and (grey and greysToo and not kept()[idOf(link)] or not grey and on("sell") and tagged < MOST and judged(link, count, bound) == "SELL" and not W.special(bag, slot, link))
+        if yes then
+          if not grey then tagged = tagged + 1 end
+          list[#list + 1] = { bag = bag, slot = slot, link = link, name = i.name, worth = i.vendor * count, grey = grey }
+        end
+      end
+    end
+  end
+  -- greys first: the vendor's buyback drops the oldest
+  local sorted = {}
+  for _, e in ipairs(list) do if e.grey then sorted[#sorted + 1] = e end end
+  for _, e in ipairs(list) do if not e.grey then sorted[#sorted + 1] = e end end
+  return sorted
+end
+W.toSell = toSell
+local function finish(q, why)
+  shop.queue = nil
+  if q.sold > 0 then shop.fails = 0 elseif q.stuck then shop.fails = (shop.fails or 0) + 1 end
+  if q.sold > 0 then
+    local names = {}
+    for i, n in ipairs(q.names) do if i <= 6 then names[i] = n end end
+    local more = #q.names - #names
+    local what = table.concat(names, ", ") .. (more > 0 and " and " .. more .. " more" or "")
+    if q.greys > 0 then what = q.greys .. " grey item" .. (q.greys == 1 and "" or "s") .. (what ~= "" and ", " .. what or "") end
+    say(("Sold %s for %s."):format(what, ns.fmtCopper(q.worth)) .. (#q.names > 0 and " Changed your mind? Buy it back here, then point at it and use /w60 keep." or ""))
+  end
+  note("sold", ("%d of %d, %s%s"):format(q.sold, #q.list, ns.fmtCopper(q.worth), why and "; stopped: " .. why or "") .. (q.stuck and "; didn't sell: " .. q.stuck or ""))
+end
+local function sellNext()
+  local q = shop.queue
+  if not q then return end
+  q.at = q.at + 1
+  local e = q.list[q.at]
+  if not e then return finish(q) end
+  if not shop.open then return finish(q, "the vendor's window closed") end
+  if ask(InCombatLockdown) then return finish(q, "a fight started") end
+  if ask(CursorHasItem) or (GetCursorInfo and ask(GetCursorInfo)) then return finish(q, "you were holding something") end
+  if slotItem(e.bag, e.slot) ~= e.link then return sellNext() end -- moved or sold already
+  local ok, err = pcall(C_Container.PickupContainerItem, e.bag, e.slot)
+  if ok and ask(CursorHasItem) then ok, err = pcall(PickupMerchantItem, 0) end
+  if ok and SellCursorItem and ask(CursorHasItem) then ok, err = pcall(SellCursorItem) end
+  if ask(CursorHasItem) then pcall(ClearCursor) end
+  if not ok then return finish(q, "error: " .. tostring(err):sub(1, 100)) end
+  local function gone(tries)
+    if shop.queue ~= q then return end
+    if slotItem(e.bag, e.slot) ~= e.link then
+      q.sold, q.worth = q.sold + 1, q.worth + e.worth
+      if e.grey then q.greys = q.greys + 1 else q.names[#q.names + 1] = e.name end
+      return sellNext()
+    end
+    if tries < 6 then return later(0.25, function() gone(tries + 1) end) end
+    q.stuck, q.missed = e.name, (q.missed or 0) + 1
+    if q.missed >= 2 then return finish(q, "two didn't go") end
+    sellNext()
+  end
+  later(0.2, function() gone(1) end)
+end
+--- Sells what's tagged SELL (and greys, when greysToo). Two failed visits and it stops trying until you log in again.
+function W.sellTagged(greysToo)
+  if shop.queue or not shop.open or not canDrop() or (shop.fails or 0) >= 2 then return end
+  local list = toSell(greysToo)
+  if #list == 0 then return end
+  shop.queue = { list = list, at = 0, sold = 0, worth = 0, greys = 0, names = {} }
+  sellNext()
+end
+
+--- At a vendor: greys through WoW's own sell-all-junk, then the tagged ones.
 function W.sellGreys()
-  if not on("junk") or opt().junkBlocked == ns.VERSION or shop.tries == 2 then return end
-  local n, worth = greys()
-  if n == 0 then return end
   local M = C_MerchantFrame
-  if not (M and M.SellAllJunkItems) or (M.IsSellAllJunkEnabled and ask(M.IsSellAllJunkEnabled) == false) then
-    note("junk", "this WoW has no sell-all-junk")
-    return
+  local n, worth, keeps = greys()
+  local own = not keeps and M and M.SellAllJunkItems and opt().junkBlocked ~= ns.VERSION and shop.tries ~= 2
+    and not (M.IsSellAllJunkEnabled and ask(M.IsSellAllJunkEnabled) == false)
+  if not on("junk") or n == 0 then return W.sellTagged(false) end
+  if not own then
+    if not shop.tries and opt().junkBlocked ~= ns.VERSION then note("junk", keeps and "one by one, as you keep a grey" or "this WoW has no sell-all-junk: one by one") end
+    return W.sellTagged(true)
   end
   local ok, err = pcall(M.SellAllJunkItems)
-  if not ok then note("junk", "error: " .. tostring(err):sub(1, 120)); shop.tries = 2; return end
+  if not ok then note("junk", "error: " .. tostring(err):sub(1, 120)); shop.tries = 2; return W.sellTagged(true) end
   local function check(again)
     local left, rest = greys()
     if left == 0 then
       shop.tries = 0
       say(("Sold %d grey item%s for %s."):format(n, n == 1 and "" or "s", ns.fmtCopper(worth)))
       note("junk", ("sold %d for %s"):format(n, ns.fmtCopper(worth)))
+      W.sellTagged(false)
+    elseif not shop.open then return
     elseif not again then later(2.5, function() check(true) end)
     else
       shop.tries = (shop.tries or 0) + 1
       note("junk", ("tried %d, %d left (worth %s)"):format(n, left, ns.fmtCopper(rest)))
+      W.sellTagged(true)
     end
   end
   later(1, check)

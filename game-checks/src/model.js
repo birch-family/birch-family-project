@@ -464,6 +464,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     ...(d.rumble ? [`Rumble: ${d.rumble}`] : []),
     ...(d.roll ? [`Last loot roll: ${d.roll}`] : []),
     ...(d.junk ? [`Grey items: ${d.junk}`] : []),
+    ...(d.sold ? [`Sold at a vendor: ${d.sold}`] : []),
     ...(d.step ? [`Vendor pointer: ${d.step}`] : []),
     ...(d.petProbe ? [`Pet happiness sources: ${d.petProbe}`] : []),
     `Deck sync script: ${(upload && upload.dv) || '?'}`,

@@ -179,7 +179,8 @@ local SWITCHES = {
   { "roll", "Loot roll advice", "Beside a Need/Greed popup: whether it's better than what you wear, and what it sells for." },
   { "tags", "Tags on bag items", "SELL (to a vendor), AH (Auction House) or DE (disenchant), whichever pays best. No tag: keep it. Greys have none." },
   { "junk", "Sell grey items at a vendor", "All grey items, as the vendor's window opens. Buy one back there if you want it." },
-  { "step", "At a vendor, step through SELL items", "With the gamepad interface on, the pointer goes only to bag items tagged SELL while a vendor is open." },
+  { "sell", "Sell what's tagged SELL at a vendor too", "Up to ten a visit, so the vendor's buyback still has them all. Never a quest item, anything enchanted, with a special effect, or blue or better. Chat says what went. /w60 keep on an item stops it." },
+  { "step", "At a vendor, step through SELL items", "With the gamepad interface on, the pointer goes only to bag items still tagged SELL while a vendor is open." },
   { "places", "Remember places", "Rares, chests, herbs, ore, good drops, quest hubs and where you died. Outdoors only." },
 }
 T.SWITCHES = SWITCHES
@@ -230,7 +231,7 @@ local function build()
   for i, s in ipairs(SWITCHES) do
     local cb = CreateFrame("CheckButton", nil, win, "UICheckButtonTemplate")
     cb:SetSize(26, 26)
-    cb:SetPoint("TOPLEFT", 8, -120 - (i - 1) * 30)
+    cb:SetPoint("TOPLEFT", 8, -116 - (i - 1) * 27)
     local l = win:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     l:SetPoint("LEFT", cb, "RIGHT", 4, 0)
     l:SetText(s[2])
