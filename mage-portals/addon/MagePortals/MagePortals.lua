@@ -413,7 +413,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
   if event == "PLAYER_LOGIN" then
     start()
     for _, e in ipairs(CHATS) do ev:RegisterEvent(e) end
-    for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED", "PARTY_INVITE_REQUEST", "CHAT_MSG_SYSTEM", "UI_ERROR_MESSAGE", "TRADE_SHOW", "TRADE_CLOSED", "UI_INFO_MESSAGE", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "PLAYER_LOGOUT" }) do pcall(ev.RegisterEvent, ev, e) end
+    for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED", "PARTY_INVITE_REQUEST", "CHAT_MSG_SYSTEM", "UI_ERROR_MESSAGE", "TRADE_SHOW", "TRADE_CLOSED", "TRADE_MONEY_CHANGED", "PLAYER_TRADE_MONEY", "UI_INFO_MESSAGE", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "PLAYER_LOGOUT" }) do pcall(ev.RegisterEvent, ev, e) end
     ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
   elseif event == "ZONE_CHANGED_NEW_AREA" then
     safe("zone", function()
@@ -451,6 +451,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     if S.on and type(text) == "string" and ns.trading() then ns.log("red message: %s", text) end
   elseif event == "TRADE_SHOW" then safe("trade", ns.tradeOpened)()
   elseif event == "TRADE_CLOSED" then safe("trade", ns.tradeClosed)()
+  elseif event == "TRADE_MONEY_CHANGED" or event == "PLAYER_TRADE_MONEY" then safe("trade", ns.tradeMoney)()
   elseif event == "UI_INFO_MESSAGE" then
     local _, msg = ...
     msg = plain(msg)

@@ -456,7 +456,7 @@ end
 
 -- ---------- the alert box ----------
 local boxTurn
-local act -- what answering the box does, for 12 seconds
+local act -- what answering the box does, while it's up
 local function hideBox() act = nil; if box then box:Hide() end end
 ns.hideAlert = hideBox
 
@@ -468,12 +468,12 @@ function ns.answer()
   go()
 end
 
---- The box: an icon, three lines, and what a click does.
-function ns.box(icon, head, sub, tip, go)
+--- The box: an icon, three lines, and what a click does. stay: until ns.hideAlert(), not 12 seconds.
+function ns.box(icon, head, sub, tip, go, stay)
   act = go
   local mine = {}
   boxTurn = mine
-  C_Timer.After(12, function() if mine == boxTurn then hideBox() end end)
+  if not stay then C_Timer.After(12, function() if mine == boxTurn then hideBox() end end) end
   if not box then
     box = CreateFrame("Button", "MagePortalsAlert", UIParent)
     box:SetSize(420, 66)
@@ -504,6 +504,7 @@ end
 --- Somebody new to answer: whisper the mage, or invite the customer.
 function ns.toast(l)
   if ns.isOpen() then return end -- it's in the list, right in front of you
+  if ns.tipping.open then return end -- you're busy paying: that box stays
   local to, icon = {}, nil -- the cities you both mean
   for _, id in ipairs(ns.CITIES) do if S.picks[id] and (l.any or l.dests[id]) then to[id], icon = true, icon or id end end
   ns.box(ns.ICON[icon or "uc"], (l.kind == "sell" and "Portal to " or "Needs a portal to ") .. ns.names(to, " or "),

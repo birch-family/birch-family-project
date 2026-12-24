@@ -119,12 +119,12 @@
     {
       "path": "../mage-portals/addon/MagePortals/MagePortals.lua",
       "to": "addon",
-      "sha256": "38ebb42c32297ac17bd7440dfce8845061c1d91255bc5604a83725af49f576ac"
+      "sha256": "fdd8e545a1c46281df816963fe581903cb74312a443a780aaf283974d5eabd99"
     },
     {
       "path": "../mage-portals/addon/MagePortals/Tip.lua",
       "to": "addon",
-      "sha256": "de039c90c2731a39c5d3aa172a70ea7c68bc7ade1350e86ea4e72a9e1d7c2c1d"
+      "sha256": "81677d547f2bf6473112f5ea90b9b65f1017495b29341f89fef1ef6aed9b459a"
     },
     {
       "path": "../mage-portals/addon/MagePortals/Arrows.lua",
@@ -134,7 +134,7 @@
     {
       "path": "../mage-portals/addon/MagePortals/Window.lua",
       "to": "addon",
-      "sha256": "7ec684ca4df64322788f35facd4f5f235422dd60de1b81a8a22e6dfac2c01cd2"
+      "sha256": "6d07343f45001061e399d285114fbe844062d947d220e7c2041d1914e398d3d0"
     },
     {
       "path": "../mage-portals/addon/MagePortals/Bindings.xml",
