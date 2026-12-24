@@ -672,6 +672,9 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
 After Pages publishes, the Deck picks the update up by itself. It checks a few minutes after boot,
 every 6 hours, and whenever the game saves, at most once every 5 hours.
 
+The same update also installs [Mage Portals](../mage-portals/README.md), listed last in `DECK_FILES`. It has its own version, so
+"addon X" in the messages is always Warlock Sixty's.
+
 How the Deck installs an update:
 - It downloads only the files whose sha256 changed, and checks each one against `version.json`
   before moving it into place. If Pages is halfway through a deploy, it retries later.

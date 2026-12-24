@@ -95,6 +95,46 @@
       "path": "addon/sync.sh",
       "to": "sync",
       "sha256": "04572edf3970fc818e09778a1e713b550928759dff5a72e61377e2db2cab85ee"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/MagePortals.toc",
+      "to": "addon",
+      "sha256": "f554ce936c635fa036036c578a24b14bc68cf1aea8b9d3b751b97d61af10040e"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/Parse.lua",
+      "to": "addon",
+      "sha256": "a4ae43c1cd8e808a52b87563f00927039f7b0d4d77e0c9ae416b3c62d57379a9"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/Board.lua",
+      "to": "addon",
+      "sha256": "894e61e0dae26fd764e15404ab8d59c2c86cb11467082f2865ff1641d3fc53ac"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/MagePortals.lua",
+      "to": "addon",
+      "sha256": "d9b179b776e6136368453bd839e2a9e50acaeb04c2b05049000b88fe523a3312"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/Tip.lua",
+      "to": "addon",
+      "sha256": "8ecc80f97b21c9479778655f05392f7170d1a297be6465caa7bca6e4996dce80"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/Arrows.lua",
+      "to": "addon",
+      "sha256": "f2947024709c8767e277e347203a37b6c3a8ff86be7b75c0140df8fade9c5ba4"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/Window.lua",
+      "to": "addon",
+      "sha256": "cebacd579c0dcc8f55639fb73a651ea49c2c54dd111bf6612cfafd4eca8e52b1"
+    },
+    {
+      "path": "../mage-portals/addon/MagePortals/Bindings.xml",
+      "to": "addon",
+      "sha256": "28aad2615cd22823a1e4a13bc439f141eb43b7ef833979385d6d6f1b7e129178"
     }
   ]
 }
