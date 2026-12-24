@@ -179,7 +179,7 @@ local SWITCHES = {
   { "roll", "Loot roll advice", "Beside a Need/Greed popup: whether it's better than what you wear, and what it sells for." },
   { "tags", "Tags on bag items", "SELL (to a vendor), AH (Auction House) or DE (disenchant), whichever pays best. No tag: keep it. Greys have none." },
   { "junk", "Sell grey items at a vendor", "All grey items, as the vendor's window opens. Buy one back there if you want it." },
-  { "sell", "Sell what's tagged SELL at a vendor too", "Up to ten a visit, so the vendor's buyback still has them all. Never a quest item, or anything blue or better. Chat says what went. /w60 keep on an item stops it." },
+  { "sell", "Sell what's tagged SELL at a vendor too", "Up to ten a visit, so the vendor's buyback still has them all. Never a quest item, anything enchanted, with a special effect, or blue or better. Chat says what went. /w60 keep on an item stops it." },
   { "step", "At a vendor, step through SELL items", "With the gamepad interface on, the pointer goes only to bag items still tagged SELL while a vendor is open." },
   { "places", "Remember places", "Rares, chests, herbs, ore, good drops, quest hubs and where you died. Outdoors only." },
 }

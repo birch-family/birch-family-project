@@ -342,13 +342,35 @@ local function isQuest(bag, slot)
   return type(q) == "table" and (plain(q.isQuestItem) == true or plain(q.questID) ~= nil)
 end
 -- A tag may be wrong, a sale shouldn't be: gear that has a use the stats don't show stays in your bags.
+-- The stats WoW hands out may leave out effects ("Equip:", "Chance on hit:"), so the tooltip is read as well. One
+-- that can't be read counts as special: when in doubt, nothing is sold.
+local MARKS = { { "ITEM_SPELL_TRIGGER_ONUSE", "Use:" }, { "ITEM_SPELL_TRIGGER_ONEQUIP", "Equip:" }, { "ITEM_SPELL_TRIGGER_ONPROC", "Chance on hit:" },
+  { "ITEM_STARTS_QUEST", "This Item Begins a Quest" }, { "ITEM_BIND_QUEST", "Quest Item" }, { "ITEM_UNIQUE", "Unique" } }
+local function tooltipSays(bag, slot)
+  local tip = C_TooltipInfo and C_TooltipInfo.GetBagItem and ask(C_TooltipInfo.GetBagItem, bag, slot)
+  if type(tip) ~= "table" or type(tip.lines) ~= "table" or #tip.lines < 2 then return true end
+  for _, l in ipairs(tip.lines) do
+    local kind, text = num(l.type), plain(l.leftText)
+    if l.leftText ~= nil and type(text) ~= "string" then return true end
+    if kind and kind >= 44 and kind <= 46 then return true end -- ItemSpellTriggerOnUse, OnEquip, OnProc
+    for _, m in ipairs(MARKS) do
+      local word = type(_G[m[1]]) == "string" and _G[m[1]] or m[2]
+      if text and (text:find(word, 1, true) or text:find(m[2], 1, true)) then return true end
+    end
+    if text and text:find("%(%d+/%d+%)") then return true end -- part of an armour set: "Name (1/5)"
+  end
+  return false
+end
 local function special(bag, slot, link)
+  if (tonumber(link:match("item:%d+:(%d+)")) or 0) > 0 then return true end -- enchanted
+  if tooltipSays(bag, slot) then return true end
   if C_Container.GetContainerItemEquipmentSetInfo and ask(C_Container.GetContainerItemEquipmentSetInfo, bag, slot) then return true end -- in a saved set
   local spell = (C_Item and C_Item.GetItemSpell) or GetItemSpell
   if spell and ask(spell, link) then return true end -- "Use: ..."
   for k in pairs(statsOf(link) or {}) do if k:find("RESISTANCE[1-6]") then return true end end -- (0 is armour)
   return false
 end
+W.special = special
 -- What would be sold: greys (when WoW's own way is out) and the SELL ones. Blue or better is left to you.
 local function toSell(greysToo)
   local list, tagged = {}, 0
@@ -358,7 +380,7 @@ local function toSell(greysToo)
       if type(link) == "string" and quality and quality <= 2 and not isQuest(bag, slot) then
         local i = W.info(link)
         local grey = quality == 0
-        local yes = i and i.vendor > 0 and (grey and greysToo and not kept()[idOf(link)] or not grey and on("sell") and tagged < MOST and judged(link, count, bound) == "SELL" and not special(bag, slot, link))
+        local yes = i and i.vendor > 0 and (grey and greysToo and not kept()[idOf(link)] or not grey and on("sell") and tagged < MOST and judged(link, count, bound) == "SELL" and not W.special(bag, slot, link))
         if yes then
           if not grey then tagged = tagged + 1 end
           list[#list + 1] = { bag = bag, slot = slot, link = link, name = i.name, worth = i.vendor * count, grey = grey }

@@ -386,7 +386,8 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
   - **At a vendor:** grey items are sold through WoW's own "sell all junk" (chat says how many), then
     what's tagged SELL is dropped on the vendor one at a time (chat names each). SELL is only ever gear. At most ten
     a visit, so all can be bought back. Never sold by itself: anything blue or better, quest items, gear in a saved
-    set, resistance gear, items with a "Use:", mail you can wear from level 40, what you keep. It stops when the window
+    set, resistance gear, anything enchanted, unique, of an armour set or with a "Use:", "Equip:" or
+    "Chance on hit:" line, anything whose tooltip can't be read, mail you can wear from level 40, what you keep. It stops when the window
     closes, a fight starts or you're holding something. The gamepad pointer steps only through SELL items still there.
     If another addon also sells junk (Easy Controller does, under Home > Automation), switch one of the two off.
   - **Places** (`/w60 places`): where rares, chests, herbs, ore, blue or valuable drops and quest givers

@@ -3972,6 +3972,15 @@ do
       gear[70012] = { "Weak Blue Cap", 3, 10, 4, 2, "INVTYPE_HEAD", 5000, 1, { ITEM_MOD_AGILITY_SHORT = 1 } }; prices[70012] = 100
       inBag = { { 70003, 1 }, { 70007, 1 }, { 70002, 1 }, { 70012, 1 } }
 check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is tagged SELL)")
+      local lines = { { leftText = "Worn Boots" }, { leftText = "Feet" } }
+      C_TooltipInfo = { GetBagItem = function() return lines and { lines = lines } end }
+      for _, l in ipairs({ { leftText = "Chance on hit: Steals 30 life." }, { leftText = "Equip: Improves your chance to hit." }, { leftText = "x", type = 46 },
+        { leftText = "This Item Begins a Quest" }, { leftText = "Unique" }, { leftText = "Defias Leather (0/5)" } }) do
+        lines[3] = l; visit(); check(#drops == 0, "not sold: " .. l.leftText)
+      end
+      local plainLines = { lines[1], lines[2] }
+      lines = nil; visit(); check(#drops == 0, "nothing is sold when the tooltip can't be read"); lines = plainLines
+      check(worth.special(0, 1, "|Hitem:70003:2564::|h[x]|h") and not worth.special(0, 1, L(70003)), "enchanted gear stays, plain gear doesn't")
       quest = 2; visit()
       check(#drops == 1 and drops[1] == 70003 and inBag[2] and inBag[3] and inBag[4] and cursor == nil, "a vendor gets what's tagged SELL, not a quest item, an upgrade or a blue")
       local told = false
@@ -4002,7 +4011,7 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
       check(#drops == 13, "and if WoW blocks it, it isn't tried again")
       WarlockSixtyDB.opt.sellBlocked, WarlockSixtyDB.opt.junkBlocked = nil, nil
       for k in pairs(WarlockSixtyDB.diag.errs) do if not errsBefore[k] then WarlockSixtyDB.diag.errs[k] = nil end end
-      C_Container.PickupContainerItem, C_Container.GetContainerItemQuestInfo, CursorHasItem, ClearCursor, PickupMerchantItem = nil, nil, nil, nil, nil
+      C_Container.PickupContainerItem, C_Container.GetContainerItemQuestInfo, CursorHasItem, ClearCursor, PickupMerchantItem, C_TooltipInfo = nil, nil, nil, nil, nil, nil
       C_Container.GetContainerNumSlots = function(b) return b == 0 and 4 or 0 end
       inBag = { [2] = { 70001, 3 }, [3] = { 70004, 1 }, [4] = { 70002, 1 } }; fire("BAG_UPDATE_DELAYED"); worth.look()
     end

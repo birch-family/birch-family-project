@@ -64,12 +64,12 @@
     {
       "path": "addon/WarlockSixty/Tools.lua",
       "to": "addon",
-      "sha256": "d13726dd60418645737741c0a0d0780ca473f5d01965d43ea0ad1979288b7e67"
+      "sha256": "4747ef736849a3eb1cdee6f3ee15f14e29d0983f5eb64310070b2dd8ec83f843"
     },
     {
       "path": "addon/WarlockSixty/Worth.lua",
       "to": "addon",
-      "sha256": "3d14337851bc58101b8f963649c8cfcfad312e150f081b399b801aa659ff54ad"
+      "sha256": "c3c4d09cb6a7a2b3fc63dfd279d09244442369b5f8ff495bd735ea59cb2f42d5"
     },
     {
       "path": "addon/WarlockSixty/Places.lua",
