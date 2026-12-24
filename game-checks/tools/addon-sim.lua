@@ -3981,6 +3981,11 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
       local plainLines = { lines[1], lines[2] }
       lines = nil; visit(); check(#drops == 0, "nothing is sold when the tooltip can't be read"); lines = plainLines
       check(worth.special(0, 1, "|Hitem:70003:2564::|h[x]|h") and not worth.special(0, 1, L(70003)), "enchanted gear stays, plain gear doesn't")
+      check(#worth.toSell() == 2, "(two would go: the boots and the cap)"); quest = 2
+      gear[70003][9].RESISTANCE2_NAME = 5; visit(); check(#drops == 0 and inBag[1], "resistance gear stays"); gear[70003][9].RESISTANCE2_NAME = nil
+      gear[70013] = { "Mail Cap", 2, 20, 4, 3, "INVTYPE_HEAD", 5000, 1, { ITEM_MOD_AGILITY_SHORT = 1 } }; prices[70013] = 100
+      local tag, why = worth.verdict(L(70013), 1, true)
+      check(tag == nil and why == "you can wear it from level 40", "mail a Hunter can wear from level 40 stays")
       quest = 2; visit()
       check(#drops == 1 and drops[1] == 70003 and inBag[2] and inBag[3] and inBag[4] and cursor == nil, "a vendor gets what's tagged SELL, not a quest item, an upgrade or a blue")
       local told = false
