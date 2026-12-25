@@ -455,7 +455,7 @@ end
 
 local cbChecklist = checkbox(-66, "Record checklist progress", "Writs, kills, raids. Syncs on log out or /reload.", "checklist")
 local cbRevive = checkbox(-104, "Revive helper", "When you come back to life, pop up a button that casts your picks.", "revive")
-local cbRaidBuffs = checkbox(-142, "Raid buffs bar", "Vertical Affliction buff & consume tracker (/w60 buffs).", "raidBuffs")
+local cbRaidBuffs = checkbox(-142, "Raid buffs bar", "Your class's buffs and consumables in a column (/w60 buffs).", "raidBuffs")
 
 local picksTitle = text(panel, "GameFontNormal", 12, -214)
 picksTitle:SetText("Revive picks")

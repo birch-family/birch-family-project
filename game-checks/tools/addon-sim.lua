@@ -3891,6 +3891,96 @@ do
     "with no profession it says what would show there")
   check(ps.raidBuffs.ui().raidState.total == 6 and ps.raidBuffs.ui().buttons[1].slot.stats[1] == "spell damage", "a Priest gets caster food and buffs")
   ps.checklist.toggle()
+
+  function mageSim() -- (a function: Lua allows 200 locals in one)
+    local realKnown, realCount, realItem, realSB, realMap, realEnum = IsPlayerSpell, GetItemCount, C_Item.GetItemCount, C_SpellBook, C_Minimap, Enum
+    local realEnch = GetWeaponEnchantInfo
+    GetWeaponEnchantInfo = function() return false, 0, 0, 0, false, 0, 0, 0 end
+    local known, have, cds = {}, {}, {}
+    IsPlayerSpell = function(id) return known[id] == true end
+    C_Item.GetItemCount = function(key) return have[key] or 0 end
+    local tracks, switched = {}, {}
+    C_Minimap = { GetNumTrackingTypes = function() return #tracks end, GetTrackingInfo = function(i) return tracks[i] end,
+      SetTracking = function(i, on)
+        switched[#switched + 1] = i
+        for k, t in ipairs(tracks) do if t.spellID then t.active = on and k == i end end -- only one herb or ore tracking at a time
+        fire("MINIMAP_UPDATE_TRACKING")
+      end }
+    local mg = alt("Testmage", "Mage", "MAGE", { { "Herbalism", 1, 1, 75 }, { "Mining", 2, 1, 75 } }, 1)
+    local ui, clock, realGet = mg.raidBuffs.ui(), T, GetTime
+    GetTime = function() return clock end
+    local box = {}
+    for _, b in ipairs(ui.buttons) do box[b.slot.id] = b end
+    local function look(e) clock = clock + 1; fire(e or "SPELLS_CHANGED"); settle() end
+    local function shown() local t = {}; for _, b in ipairs(ui.buttons) do if b.shown then t[#t + 1] = b.slot.id end end return table.concat(t, " ") end
+    look()
+    check(shown() == "intellect armor food" and ui.state.intellect.unknown and not box.intellect.glow.shown,
+      "a new Mage: Arcane Intellect, Armor and Food, and no glow for a spell that isn't learned")
+    local names = {}
+    for _, rb in ipairs(mg.raidBuffs.RAID_BUFFS) do names[#names + 1] = rb.name end
+    check(ui.raidState.total == 5 and not table.concat(names, ","):find("Arcane Intellect", 1, true), "Arcane Intellect isn't one of the Mage's raid buffs")
+    known[1459], known[168] = true, true; look()
+    check(box.intellect.attrs.macrotext == "/cast [@player] Arcane Intellect" and box.intellect.glow.shown, "learned and missing: it glows, and the click casts it on you")
+    check(box.armor.attrs.macrotext == "/cast Frost Armor" and box.armor.glow.shown, "the Armor box casts Frost Armor")
+    auras = { { name = "Arcane Brilliance", dur = 3600, exp = clock + 3000 }, { name = "Frost Armor", dur = 1800, exp = clock + 1700 } }; look("UNIT_AURA")
+    fire("UNIT_AURA", "player"); settle()
+    check(ui.state.intellect.active and ui.state.armor.active and not box.intellect.glow.shown and not box.armor.glow.shown and ui.raidBtn.value.text == "0/5",
+      "someone's Arcane Brilliance fills it, Frost Armor fills the other, and neither counts as a raid buff")
+    known[7302] = true; look(); local ice = box.armor.attrs.macrotext
+    known[6117] = true; look()
+    check(ice == "/cast Ice Armor" and box.armor.attrs.macrotext == "/cast Mage Armor" and ui.state.armor.active, "it moves on to Ice Armor, then Mage Armor, and the armor that's up still counts")
+    auras = { { name = "Incense Candle", dur = 3600, exp = clock + 3000, spellId = 1229513 } }
+    GetSpellDescription = function() return "Intellect increased by 8." end
+    clock = clock + 1; fire("UNIT_AURA", "player"); settle()
+    check(ui.state.intellect.active and ui.state.intellect.matched == "Incense Candle (camp)" and #ui.raidState.campExtra == 0, "a camp's Intellect buff fills the Arcane Intellect box, and isn't listed as an extra")
+    GetSpellDescription = nil
+    auras = {}
+    -- herbalism and mining
+    tracks = { { name = "Mailbox", active = false }, { name = "Find Minerals", spellID = 2580, active = false }, { name = "Find Herbs", spellID = 2383, active = false } }
+    look("MINIMAP_UPDATE_TRACKING")
+    check(shown() == "intellect armor tracking food" and box.tracking.glow.shown, "with a gathering profession the tracking box joins the bar, and glows with nothing tracked")
+    box.tracking.scripts.PostClick(box.tracking); clock = clock + 1; settle(); look("MINIMAP_UPDATE_TRACKING")
+    check(tracks[3].active and ui.state.tracking.matched == "Find Herbs" and not box.tracking.glow.shown and box.tracking.attrs.macrotext == "", "a click switches Find Herbs on")
+    box.tracking.scripts.PostClick(box.tracking); clock = clock + 1; settle(); look("MINIMAP_UPDATE_TRACKING")
+    check(tracks[2].active and not tracks[3].active and ui.state.tracking.matched == "Find Minerals", "and the next one Find Minerals")
+    state.combat = true
+    local n0 = #switched; box.tracking.scripts.PostClick(box.tracking)
+    check(#switched == n0, "not in a fight")
+    -- what's learned or picked up in a fight waits for its end
+    known[759], have[9155] = true, 2; look(); look("BAG_UPDATE_DELAYED")
+    check(shown() == "intellect armor tracking food", "in a fight no box comes or goes")
+    state.combat = false; look("PLAYER_REGEN_ENABLED")
+    check(shown() == "intellect armor tracking gem elixir food", "...they join after it: the mana gem's spell and the Arcane Elixir in the bags")
+    check(box.gem.attrs.macrotext == "/cast Conjure Mana Agate" and box.gem.glow.shown and not box.elixir.glow.shown, "no mana gem: it glows, and the click makes one; the elixir only glows in a raid")
+    have[5514] = 1; look("BAG_UPDATE_DELAYED")
+    check(ui.state.gem.active and not box.gem.glow.shown and box.gem.attrs.macrotext == "", "with the gem there, nothing is left to make")
+    have[9155] = nil; look("BAG_UPDATE_DELAYED")
+    check(shown() == "intellect armor tracking gem food", "the last elixir gone, its box goes")
+    -- the talents, known only by name in the spellbook
+    Enum = setmetatable({ SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 1, FutureSpell = 2 } }, { __index = realEnum })
+    C_SpellBook = { GetNumSpellBookSkillLines = function() return 1 end, GetSpellBookSkillLineInfo = function() return { itemIndexOffset = 0, numSpellBookItems = 2 } end,
+      GetSpellBookItemInfo = function(i) return ({ { name = "Presence of Mind", itemType = 1 }, { name = "Arcane Power", itemType = 2 } })[i] end }
+    local realCD = GetSpellCooldown
+    local cs = C_Spell; C_Spell = { GetSpellCooldown = function() return { startTime = cds[1] or 0, duration = cds[2] or 0 } end }
+    look()
+    check(shown() == "intellect armor tracking gem pom food" and box.pom.attrs.macrotext == "/cast Presence of Mind" and not box.pom.glow.shown,
+      "Presence of Mind joins when it's learned (Arcane Power, not yet, doesn't), and never glows")
+    cds = { clock, 180 }; look("SPELL_UPDATE_COOLDOWN")
+    check(box.pom.timer.text == "3m" and not ui.state.pom.active, "its cooldown counts down in the box")
+    local tip, addLine = {}, GameTooltip.AddLine
+    GameTooltip.AddLine = function(_, t) tip[#tip + 1] = t end
+    for _, b in ipairs(ui.buttons) do if b.shown then b.scripts.OnEnter(b) end end
+    GameTooltip.AddLine = addLine
+    tip = table.concat(tip, "\n")
+    check(tip:find("Find Minerals is on.", 1, true) and tip:find("Click for Find Herbs", 1, true) and tip:find("Mana Agate ready.", 1, true) and tip:find("On cooldown: ", 1, true), "their tooltips say it in words")
+    check(WarlockSixtyDB.diag.mageBar:find("tracking Find Minerals", 1, true) and WarlockSixtyDB.diag.mageBar:find("minimap offers Find Herbs off, Find Minerals on", 1, true), "Diagnostics say what the Mage boxes found")
+    IsPlayerSpell, GetItemCount, C_Item.GetItemCount, C_SpellBook, C_Minimap, Enum, GetSpellCooldown, C_Spell, GetTime = realKnown, realCount, realItem, realSB, realMap, realEnum, realCD, cs, realGet
+    GetWeaponEnchantInfo = realEnch
+    WarlockSixtyDB.diag.mageBar = nil
+    WarlockSixtyDB.chars["Testmage - Forever"] = nil
+  end
+  mageSim()
+
   local before = #chat
   SlashCmdList.WARLOCKSIXTY("profit"); SlashCmdList.WARLOCKSIXTY("ah")
   check(#chat > before, "the slash commands answer there too")
