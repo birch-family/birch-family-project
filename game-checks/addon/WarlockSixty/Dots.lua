@@ -1,0 +1,785 @@
+-- Beacons on the herbs and ore the minimap shows (part of JB Warlock Sixty). Any character with Find Herbs or
+-- Find Minerals on.
+--
+-- WoW draws the yellow dots itself and tells no addon where they are. But Forever's minimap can be asked what a
+-- point on it would say under the mouse (Minimap:UpdateMouseoverAtPoint, then C_TooltipInfo.GetMinimapMouseover).
+-- So this file asks at points all over the minimap, and where something answers, there's a dot. What it is comes
+-- from which tracking is on: herbs with Find Herbs, ore with Find Minerals. The dot's name may be hidden from
+-- addons, which doesn't matter: only that something answers.
+--
+-- WoW documents neither what that point is measured in, nor whether the answer is there at once. So every way in
+-- WAYS is tried until one is proven: a herb stands still, so the right way puts a dot on the same spot in the
+-- world after you've walked on, north-south and east-west. The way that works is saved for that build of WoW.
+--
+-- From then on each dot becomes a mark in the world. Marks stay when you switch tracking, for 45 minutes. One goes
+-- when you gather there, or when its own tracking is on, you're near, and three looks in a row don't find it.
+--   * The nearest mark gets a beam of light: WoW's own map pin, the one thing it lets stand in the world for an
+--     addon, one at a time. If you've set a map pin yourself, or WoW shows none, an arrow points there instead.
+--   * Marks of the tracking that's off get a small pin on the minimap (WoW draws no dots for those).
+-- WoW doesn't tell the up and down arrows on a dot to addons.
+--
+-- Blizzard's 1.60.2 test version no longer has UpdateMouseoverAtPoint. Without it nothing new is found; it says so.
+--
+-- Cheap: at most about a millisecond a frame while looking, no looking in a fight, on a flight path, or while the
+-- mouse is over the minimap; nothing runs with neither tracking on nor marks here.
+local _, ns = ...
+local D = {}
+ns.dots = D
+
+local tools = ns.tools
+if not tools then return end -- half an update loaded: JB.lua tells you to restart WoW
+local ask, opt, diag = tools.ask, tools.opt, tools.diag
+local WHITE = "Interface\\Buttons\\WHITE8X8"
+local KEEP, MAX = 45 * 60, 60 -- seconds a mark stays, and how many
+local EDGE = 0.92 -- how far out on the minimap to look (1 is its rim, where WoW parks arrows to far things)
+local MS = 1.0 -- milliseconds a frame
+local KIND = {
+  herb = { "Herb", { 0.35, 1, 0.35 }, "Interface\\Icons\\INV_Misc_Flower_02", "find herbs", { [2383] = true, [8387] = true } },
+  ore = { "Ore", { 1, 0.62, 0.2 }, "Interface\\Icons\\INV_Ore_Copper_01", "find minerals", { [2580] = true, [8388] = true } },
+}
+D.KIND = KIND
+
+local function hidden(v) return ns.isSecret ~= nil and ns.isSecret(v) and true or false end
+local function clock() return GetServerTime() end
+local function here() if ns.hunt and ns.hunt.here then return ns.hunt.here() end end
+local function far(ax, ay, bx, by) return math.sqrt((ax - bx) ^ 2 + (ay - by) ^ 2) end
+local function store()
+  if type(WarlockSixtyDB) ~= "table" then return { marks = {} } end
+  if type(WarlockSixtyDB.dots) ~= "table" then WarlockSixtyDB.dots = {} end
+  local s = WarlockSixtyDB.dots
+  if type(s.marks) ~= "table" then s.marks = {} end
+  return s
+end
+
+local function readTracking()
+  local M = C_Minimap
+  if not (M and M.GetTrackingInfo) then return nil end
+  for i = 1, tonumber(ask(M.GetNumTrackingTypes)) or 0 do
+    local info = ask(M.GetTrackingInfo, i)
+    if type(info) == "table" and not hidden(info.active) and info.active == true then
+      local name, id = info.name, info.spellID
+      for k, v in pairs(KIND) do
+        if (not hidden(name) and type(name) == "string" and name:lower() == v[4]) or (not hidden(id) and id and v[5][id]) then return k end
+      end
+    end
+  end
+end
+
+local trackIs, trackAt
+--- Which gathering tracking is on: "herb", "ore" or nil. Read once a second, and when WoW says it changed.
+function D.tracking()
+  local t = GetTime()
+  if not trackAt or t - trackAt >= 1 or t < trackAt then trackIs, trackAt = readTracking(), t end
+  return trackIs
+end
+
+-- ---------- asking the minimap ----------
+-- What a point (u right, v up, from -1 to 1) could be measured in. R: half the minimap's width, cx, cy: its middle.
+local MEASURE = {
+  { "screen", function(g, u, v) return (g.cx + u * g.R) * g.s, (g.cy + v * g.R) * g.s end },
+  { "ui", function(g, u, v) return (g.cx + u * g.R) * g.s / g.us, (g.cy + v * g.R) * g.s / g.us end },
+  { "frame", function(g, u, v) return g.cx + u * g.R, g.cy + v * g.R end },
+  { "middle", function(g, u, v) return u * g.R, v * g.R end },
+  { "middle down", function(g, u, v) return u * g.R, -v * g.R end },
+  { "corner", function(g, u, v) return (u + 1) * g.R, (v + 1) * g.R end },
+  { "corner down", function(g, u, v) return (u + 1) * g.R, (1 - v) * g.R end },
+  { "part", function(_, u, v) return (u + 1) / 2, (v + 1) / 2 end },
+  { "part down", function(_, u, v) return (u + 1) / 2, (1 - v) / 2 end },
+  { "unit", function(_, u, v) return u, v end },
+  { "unit down", function(_, u, v) return u, -v end },
+}
+-- GetViewRadius says "yards", not whether that's really the radius.
+local SIZES = { 1, 0.5, 2 }
+local WAYS = {} -- { measure, soft: tell WoW it isn't the mouse, wait: read a frame later }
+for _, wait in ipairs({ false, true }) do
+  for _, soft in ipairs({ true, false }) do
+    for m in ipairs(MEASURE) do
+      WAYS[#WAYS + 1] = { m = m, soft = soft, wait = wait, name = MEASURE[m][1] .. (soft and ", soft" or "") .. (wait and ", next frame" or "") }
+    end
+  end
+end
+D.WAYS = WAYS
+
+local calls = {} -- what the game's functions did, for Diagnostics
+local function able()
+  return Minimap and Minimap.UpdateMouseoverAtPoint and C_TooltipInfo and C_TooltipInfo.GetMinimapMouseover and true or false
+end
+local function soften(on)
+  if not Minimap.SetUsingSoftCursor then calls.soft = "missing"; return end
+  local ok, err = pcall(Minimap.SetUsingSoftCursor, Minimap, on)
+  if not ok then calls.soft = tostring(err):sub(1, 80) end
+end
+local function point(way, g, u, v)
+  local x, y = MEASURE[way.m][2](g, u, v)
+  local ok, err = pcall(Minimap.UpdateMouseoverAtPoint, Minimap, x, y)
+  if not ok then calls.point = tostring(err):sub(1, 80) end
+end
+-- Does something answer? And its name, when WoW lets an addon read it.
+local function answer()
+  local ok, data = pcall(C_TooltipInfo.GetMinimapMouseover)
+  if not ok then calls.read = tostring(data):sub(1, 80); return false end
+  if data == nil then return false end
+  if hidden(data) then return true end
+  if type(data) ~= "table" then return false end
+  local lines = data.lines
+  if hidden(lines) then return true end
+  if type(lines) ~= "table" or lines[1] == nil then return false end
+  if hidden(lines[1]) then return true end
+  local text = lines[1].leftText
+  if hidden(text) then return true end
+  if type(text) ~= "string" or text == "" then return false end
+  return true, text
+end
+
+-- A readable name that's no herb or ore: a mailbox, a flight master, someone in your group.
+local HERBS = { "peacebloom", "silverleaf", "earthroot", "mageroyal", "briarthorn", "stranglekelp", "bruiseweed", "wild steelbloom", "grave moss",
+  "kingsblood", "liferoot", "fadeleaf", "goldthorn", "khadgar's whisker", "wintersbite", "firebloom", "purple lotus", "arthas' tears", "sungrass",
+  "blindweed", "ghost mushroom", "gromsblood", "golden sansam", "dreamfoil", "mountain silversage", "plaguebloom", "icecap", "black lotus" }
+local function fits(kind, name)
+  if not name then return true end
+  name = name:lower()
+  if kind == "ore" then return (name:find("vein", 1, true) or name:find("deposit", 1, true) or name:find("ore", 1, true)) ~= nil end
+  for _, h in ipairs(HERBS) do if name:find(h, 1, true) then return true end end
+  return false
+end
+
+-- The points to look at, from the middle out in rows. Every other look is shifted half a step.
+local grids = {}
+local function grid(step, shift)
+  local key = step .. (shift and "s" or "")
+  if not grids[key] then
+    local t, o = {}, shift and step / 2 or 0
+    for v = -1 + o, 1, step do
+      for u = -1 + o, 1, step do if u * u + v * v <= EDGE * EDGE then t[#t + 1] = { u, v } end end
+    end
+    grids[key] = t
+  end
+  return grids[key]
+end
+
+local COARSE, SLOW = 0.085, 0.09 -- steps: when the answer is there at once, and when each point takes a frame
+local look -- the look over the minimap going on now
+local looks = 0
+local function begin(way, kind)
+  local R, s, us = tonumber(ask(Minimap.GetWidth, Minimap)), tonumber(ask(Minimap.GetEffectiveScale, Minimap)), tonumber(ask(UIParent.GetEffectiveScale, UIParent))
+  local okC, cx, cy = pcall(Minimap.GetCenter, Minimap)
+  local view = tonumber(ask(C_Minimap and C_Minimap.GetViewRadius))
+  local x, y, map = here()
+  if not (R and R > 0 and s and us and okC and tonumber(cx) and tonumber(cy) and view and view > 0 and x) then return false end
+  local turns = tostring(ask(GetCVar, "rotateMinimap")) == "1"
+  if turns and not ns.hunt.faces() then return false end
+  looks = looks + 1
+  local step = way.wait and SLOW or COARSE
+  look = { way = way, kind = kind, g = { R = R / 2, s = s, us = us, cx = cx, cy = cy }, view = view, map = map, x = x, y = y,
+    turns = turns, step = step, pts = grid(step, looks % 2 == 0), i = 0, hits = {}, odd = {} }
+  if way.soft and way.wait then soften(true) end -- (else only while asking: see tick)
+  return true
+end
+local function stop()
+  if look and look.way.soft and look.way.wait then soften(false) end
+  look = nil
+end
+
+-- A hit, with where in the world it is for each of SIZES (you may be moving, so from where you are now).
+local function hit(p, name)
+  local x, y = here()
+  if not x then return end
+  local h = { u = p[1], v = p[2], name = name }
+  local fn, fw = 1, 0 -- up on the minimap, as north and west
+  if look.turns then local f = ns.hunt.faces() or 0; fn, fw = math.cos(f), math.sin(f) end
+  for i, size in ipairs(SIZES) do
+    local r = look.view * size
+    h[i] = { x + (p[2] * fn + p[1] * fw) * r, y + (p[2] * fw - p[1] * fn) * r }
+  end
+  look.hits[#look.hits + 1] = h
+end
+-- Hits next to each other are one dot.
+local function group(hits, reach)
+  local out, left = {}, {}
+  for i = 1, #hits do left[i] = true end
+  for i = 1, #hits do
+    if left[i] then
+      left[i] = false
+      local todo, g = { hits[i] }, {}
+      while #todo > 0 do
+        local h = table.remove(todo)
+        g[#g + 1] = h
+        for j = 1, #hits do
+          if left[j] and far(h.u, h.v, hits[j].u, hits[j].v) <= reach then left[j] = false; todo[#todo + 1] = hits[j] end
+        end
+      end
+      out[#out + 1] = g
+    end
+  end
+  return out
+end
+local function middle(g)
+  local m = { u = 0, v = 0 }
+  for i in ipairs(SIZES) do m[i] = { 0, 0 } end
+  for _, h in ipairs(g) do
+    m.u, m.v, m.name = m.u + h.u / #g, m.v + h.v / #g, m.name or h.name
+    for i in ipairs(SIZES) do m[i][1], m[i][2] = m[i][1] + h[i][1] / #g, m[i][2] + h[i][2] / #g end
+  end
+  return m
+end
+
+-- One frame's worth. Returns the dots when the look is done, nil while it isn't, false when it's no use.
+local function step()
+  local l, way = look, look.way
+  local timer = debugprofilestop
+  local t0 = timer and timer() or 0
+  local n = 0
+  while true do
+    if way.wait and l.asked then -- what the last frame's point says
+      l.asked = nil
+      local yes, name = answer()
+      if yes then hit(l.pts[l.i], name) end
+    end
+    l.i = l.i + 1
+    local p = l.pts[l.i]
+    if not p then break end
+    point(way, l.g, p[1], p[2])
+    if way.wait then l.asked = true; return nil end
+    local yes, name = answer()
+    if yes then hit(p, name) end
+    n = n + 1
+    if timer then if n % 4 == 0 and timer() - t0 > MS then return nil end elseif n >= 40 then return nil end
+  end
+  if not l.fine then
+    l.tried, l.found = #l.pts, #l.hits
+    -- something answering nearly everywhere isn't about the point asked for
+    if #l.hits > #l.pts * 0.4 then l.everywhere = true; return false end
+    local groups = group(l.hits, l.step * 1.6)
+    if #groups == 0 then return {} end
+    if way.wait then -- that took seconds and you may have moved on: no second pass, the next looks make up for it
+      local dots = {}
+      for i, g in ipairs(groups) do dots[i] = middle(g) end
+      return dots
+    end
+    -- again round each, closer together, for where its middle is
+    l.fine, l.pts, l.i, l.hits = true, {}, 0, {}
+    for i = 1, math.min(#groups, 12) do
+      local m = middle(groups[i])
+      for a = -3, 3 do for b = -3, 3 do l.pts[#l.pts + 1] = { m.u + a * l.step * 0.4, m.v + b * l.step * 0.4 } end end
+    end
+    return nil
+  end
+  local dots = {}
+  for _, g in ipairs(group(l.hits, l.step * 0.65)) do dots[#dots + 1] = middle(g) end
+  return dots
+end
+
+-- ---------- which way is right ----------
+local tests = {} -- WAYS index -> { dots (seen in all), looks, hits, everywhere, base, sizes = { { n, w, ok, no } } }
+local queue, rounds = {}, 0
+local known -- { way =, size = } once proven
+local function near(view) return math.max(5, math.min(14, view * 0.05)) end -- yards two sightings of one dot may differ
+
+function D.forget() store().how, known, tests, queue, rounds = nil, nil, {}, {}, 0 end
+local function build() local _, b = GetBuildInfo(); return tostring(b) end
+local function recall()
+  local h = store().how
+  known = nil
+  if type(h) == "table" and h.build == build() then
+    for _, w in ipairs(WAYS) do if w.name == h.way and SIZES[h.size] then known = { way = w, size = h.size } end end
+  end
+end
+local function judge(at, dots, view, x, y)
+  local t = tests[at]
+  t.dots = t.dots + #dots
+  if #dots == 0 then return end
+  local base = t.base
+  if not base or base.view ~= view then t.base = { x = x, y = y, dots = dots, view = view }; return end
+  local dn, dw = math.abs(x - base.x), math.abs(y - base.y)
+  local again = false
+  for i, size in ipairs(SIZES) do
+    local s, close = t.sizes[i], near(view * size)
+    if dn >= 3 * close or dw >= 3 * close then
+      local due, same = 0, 0
+      for _, b in ipairs(base.dots) do
+        if far(b[i][1], b[i][2], x, y) < view * size * 0.75 then
+          due = due + 1
+          for _, d in ipairs(dots) do if far(b[i][1], b[i][2], d[i][1], d[i][2]) <= close then same = same + 1; break end end
+        end
+      end
+      if due > 0 then
+        if same >= due * 0.6 then
+          s.ok = s.ok + 1
+          s.n, s.w = s.n or dn >= 3 * close, s.w or dw >= 3 * close
+        else s.no, s.n, s.w = s.no + 1, nil, nil end
+      end
+      if s.n and s.w or due == 0 or same < due * 0.6 then again = true end
+    end
+  end
+  if again and math.max(dn, dw) >= 3 * near(view * 2) then t.base = { x = x, y = y, dots = dots, view = view } end
+end
+-- The proven way that sees the most: one that's off by half a minimap also holds still, but misses dots.
+local function decide()
+  local best
+  for at, t in pairs(tests) do
+    for i, s in ipairs(t.sizes) do
+      if s.n and s.w and s.ok >= 2 and s.ok > s.no * 2 then
+        local sees = t.dots / t.looks
+        if not best or sees > best.sees * 1.2 or (sees >= best.sees * 0.8 and s.ok - s.no > best.score) then
+          best = { at = at, size = i, sees = sees, score = s.ok - s.no }
+        end
+      end
+    end
+  end
+  if not best then return end
+  known = { way = WAYS[best.at], size = best.size }
+  store().how = { build = build(), way = known.way.name, size = best.size }
+  if ns.say then ns.say("Dot beacons: found out how to read the minimap. Herbs and ore it shows now get a beacon.") end
+end
+-- The ways for the next round: those that ever saw anything, else all that answer at once, and now and then the slow ones.
+local function refill()
+  if rounds > 0 then decide(); if known then return end end
+  rounds = rounds + 1
+  local any = false
+  for _, t in pairs(tests) do if t.dots > 0 then any = true end end
+  for at, w in ipairs(WAYS) do
+    tests[at] = tests[at] or { dots = 0, hits = 0, looks = 0, sizes = { { ok = 0, no = 0 }, { ok = 0, no = 0 }, { ok = 0, no = 0 } } }
+    local use
+    if any and rounds % 6 ~= 0 then use = tests[at].dots > 0 else use = not w.wait or (not any and rounds % 3 == 2) end
+    if use then queue[#queue + 1] = at end
+  end
+end
+
+-- ---------- marks ----------
+-- { k = kind, x, y, m = map, t = last seen, n = times seen, miss, name, no = not a herb or ore after all }
+local function drop(list, i) table.remove(list, i) end
+local function tidy()
+  local list, t = store().marks, clock()
+  for i = #list, 1, -1 do if type(list[i]) ~= "table" or t - (list[i].t or 0) > KEEP then drop(list, i) end end
+  while #list > MAX do
+    local old = 1
+    for i, m in ipairs(list) do if m.t < list[old].t then old = i end end
+    drop(list, old)
+  end
+end
+local ignored, lookedAt
+local function learn(dots, l)
+  local list, close = store().marks, near(l.view * SIZES[known.size])
+  local r = l.view * SIZES[known.size]
+  local x, y = here()
+  if not x then return end
+  for _, d in ipairs(dots) do
+    if not fits(l.kind, d.name) then ignored = d.name
+    else
+      local p, best, bestD, other = d[known.size], nil, close * 1.5, nil
+      for _, m in ipairs(list) do
+        local e = m.m == l.map and far(m.x, m.y, p[1], p[2])
+        if e and (m.k == l.kind or m.no) and e <= bestD then best, bestD = m, e
+        elseif e and m.k ~= l.kind and e <= close * 0.6 then other = m end
+      end
+      if best and best.no then best.t = clock()
+      elseif not best and other and not d.name then
+        -- there with the other tracking too, look after look: so it's neither. A quest giver, a mailbox.
+        other.both = (other.both or 0) + 1
+        if other.both >= 3 then other.no, other.t = true, clock() end
+      elseif best then
+        local w = 1 / math.min(best.n + 1, 6)
+        best.x, best.y = best.x + (p[1] - best.x) * w, best.y + (p[2] - best.y) * w
+        best.n, best.t, best.miss, best.name, best.seen = best.n + 1, clock(), 0, d.name or best.name, true
+      else
+        list[#list + 1] = { k = l.kind, x = p[1], y = p[2], m = l.map, t = clock(), n = 1, miss = 0, name = d.name, seen = true }
+      end
+    end
+  end
+  for i = #list, 1, -1 do
+    local m = list[i]
+    if m.m == l.map and m.k == l.kind and not m.seen and not m.no and far(m.x, m.y, x, y) < r * 0.75 then
+      m.miss = (m.miss or 0) + 1
+      if m.miss >= (m.n < 2 and 1 or 3) then drop(list, i) end
+    end
+    m.seen = nil
+  end
+  lookedAt = GetTime()
+  tidy()
+end
+--- The marks to show on this map, nearest first: { mark, yards }.
+function D.near()
+  local x, y, map = here()
+  local out = {}
+  if not x then return out end
+  for _, m in ipairs(store().marks) do
+    if m.m == map and m.n >= 2 and not m.no then out[#out + 1] = { m, far(m.x, m.y, x, y) } end
+  end
+  table.sort(out, function(a, b) return a[2] < b[2] end)
+  return out
+end
+local lastGather, off = nil, 0
+--- You just gathered something: the mark there is done. kind: "herb" or "ore", when known. It's also the one
+--- check on the way itself: three in a row with nothing marked where you stand, and it's worked out anew.
+function D.gathered(kind)
+  local x, y, map = here()
+  if not x then return end
+  local list, best, bestD = store().marks, nil, 15
+  for i, m in ipairs(list) do
+    local d = m.m == map and not m.no and far(m.x, m.y, x, y)
+    if d and d < bestD then best, bestD = i, d end
+  end
+  lastGather = best and ("mark was %d yd off"):format(bestD + 0.5) or "no mark within 15 yd"
+  if best then drop(list, best); off = 0
+  elseif known and kind and kind == D.tracking() and lookedAt and GetTime() - lookedAt < 20 then
+    off = off + 1
+    if off >= 3 then off = 0; D.forget(); store().marks = {}; lastGather = lastGather .. ", three times: starting over" end
+  end
+end
+function D.clear() store().marks = {}; D.show() end
+
+-- ---------- the beacon ----------
+local ARRIVE, AGAIN = 10, 25 -- yards: this near the beacon moves on, this far it may come back
+local target, pinned, pinAt, beam, arrow, state = nil, nil, 0, nil, nil, "nothing to show"
+local quest -- what WoW was leading you to before
+local function mine()
+  local p = pinned or store().pin
+  if not p then return false end
+  local w = ask(C_Map and C_Map.GetUserWaypoint)
+  local pos = type(w) == "table" and w.position
+  return type(pos) == "table" and w.uiMapID == p[1] and math.abs(pos.x - p[2]) < 0.0005 and math.abs(pos.y - p[3]) < 0.0005
+end
+local function release()
+  if (pinned or store().pin) and mine() then
+    pcall(C_Map.ClearUserWaypoint)
+    if quest and C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then pcall(C_SuperTrack.SetSuperTrackedQuestID, quest) end
+  end
+  pinned, store().pin, quest = nil, nil, nil
+end
+-- Puts WoW's map pin on a mark. Returns true, or why not.
+local function pin(m)
+  if not (C_Map and C_Map.SetUserWaypoint and C_Map.GetMapPosFromWorldPos and UiMapPoint and CreateVector2D and C_SuperTrack) then return "this WoW has no map pins" end
+  if ask(C_Map.HasUserWaypoint) and not mine() then return "you have a map pin of your own" end
+  if ask(C_SuperTrack.IsSuperTrackingCorpse) then return "WoW leads to your body" end
+  local zone = ask(C_Map.GetBestMapForUnit, "player")
+  local ok, id, pos = pcall(C_Map.GetMapPosFromWorldPos, m.m, CreateVector2D(m.x, m.y), zone)
+  if not ok or hidden(id) or type(pos) ~= "table" then return "no place on the map" end
+  if pos.x < 0 or pos.x > 1 or pos.y < 0 or pos.y > 1 then return "outside this zone's map" end
+  if ask(C_Map.CanSetUserWaypointOnMap, id) ~= true then return "no pins on this map" end
+  if not pinned then
+    local q = ask(C_SuperTrack.GetSuperTrackedQuestID)
+    quest = type(q) == "number" and q > 0 and q or nil
+  end
+  local set, err = pcall(function()
+    C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(id, pos.x, pos.y))
+    C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+  end)
+  if not set then return "error: " .. tostring(err):sub(1, 80) end
+  pinned = { id, pos.x, pos.y, m.x, m.y }
+  store().pin = { id, pos.x, pos.y } -- (so it's known as ours after a /reload)
+  pinAt = GetTime()
+  return true
+end
+
+local function buildBeam()
+  beam = CreateFrame("Frame", "JBDotBeacon", UIParent)
+  beam:SetSize(40, 330)
+  beam:SetFrameStrata("BACKGROUND")
+  beam.glow = beam:CreateTexture(nil, "BACKGROUND")
+  beam.glow:SetTexture(WHITE); beam.glow:SetSize(22, 320); beam.glow:SetPoint("BOTTOM")
+  beam.core = beam:CreateTexture(nil, "ARTWORK")
+  beam.core:SetTexture(WHITE); beam.core:SetSize(5, 320); beam.core:SetPoint("BOTTOM")
+  for _, t in ipairs({ beam.glow, beam.core }) do if t.SetBlendMode then t:SetBlendMode("ADD") end end
+  beam.icon = beam:CreateTexture(nil, "OVERLAY")
+  beam.icon:SetSize(30, 30); beam.icon:SetPoint("BOTTOM", 0, 40)
+  beam.text = beam:CreateFontString(nil, "OVERLAY")
+  beam.text:SetFont("Fonts\\FRIZQT__.TTF", 14, "OUTLINE")
+  beam.text:SetPoint("BOTTOM", beam.icon, "TOP", 0, 3)
+  beam:Hide()
+end
+local function buildArrow()
+  arrow = CreateFrame("Frame", "JBDotArrow", UIParent)
+  arrow:SetSize(220, 90)
+  arrow:SetPoint("TOP", 0, -40)
+  arrow:SetFrameStrata("LOW")
+  local ok, a = pcall(ns.hunt.buildArrow, arrow)
+  arrow.arrow = ok and a or nil
+  if arrow.arrow then arrow.arrow:SetPoint("TOP") end
+  arrow.text = arrow:CreateFontString(nil, "OVERLAY")
+  arrow.text:SetFont("Fonts\\FRIZQT__.TTF", 14, "OUTLINE")
+  arrow.text:SetPoint("BOTTOM", 0, 4)
+  arrow:Hide()
+end
+local function hideAll()
+  if beam then beam:Hide(); beam.on = nil end
+  if arrow then arrow:Hide() end
+end
+local function word(m) return m.name or KIND[m.k][1] end
+
+-- Our beam on the frame WoW keeps over its pin. True when it shows, or WoW's own arrow at the screen's edge does.
+local function light(m)
+  local N = C_Navigation
+  local frame = N and ask(N.GetFrame)
+  if not frame then return false end
+  if not beam then buildBeam() end
+  if beam.on ~= frame then
+    beam:ClearAllPoints()
+    local ok = pcall(beam.SetPoint, beam, "BOTTOM", frame, "CENTER", 0, 0)
+    if not ok then return false end
+    beam.on = frame
+  end
+  if beam.kind ~= m.k then
+    beam.kind = m.k
+    local c = KIND[m.k][2]
+    beam.glow:SetVertexColor(c[1], c[2], c[3], 0.22)
+    beam.core:SetVertexColor(c[1], c[2], c[3], 0.75)
+    beam.icon:SetTexture(KIND[m.k][3])
+    beam.text:SetTextColor(c[1], c[2], c[3])
+  end
+  if beam.said ~= word(m) then beam.said = word(m); beam.text:SetText(word(m)) end
+  beam:SetAlpha(ns.hunt.opacity())
+  beam:SetShown(ask(N.HasValidScreenPosition) ~= false and ask(N.WasClampedToScreen) ~= true)
+  return true
+end
+local function lead(m, d, x, y)
+  if ns.places and ns.places.target() then if arrow then arrow:Hide() end return end -- (that arrow stands there)
+  if not arrow then buildArrow() end
+  local said = ("%s\n~%d yd"):format(word(m), d + 0.5)
+  if arrow.said ~= said then arrow.said = said; arrow.text:SetText(said) end
+  local f = ns.hunt.faces()
+  if arrow.arrow then
+    arrow.arrow:SetShown(f ~= nil)
+    if f then ns.hunt.turnArrow(arrow.arrow, math.atan2(m.y - y, m.x - x) - f) end
+  end
+  arrow:Show()
+end
+
+-- Pins on the minimap for the tracking that's off. (On a frame of ours: Blizzard manages the minimap's own.)
+local over
+local function pins(list, kind, x, y)
+  local view = tonumber(ask(C_Minimap and C_Minimap.GetViewRadius))
+  if not known or not view then if over then over:Hide() end return end
+  if not over then
+    over = CreateFrame("Frame", "JBDotPins", UIParent)
+    over:SetPoint("CENTER", Minimap, "CENTER")
+    over:SetSize(1, 1)
+    over:SetFrameStrata("MEDIUM")
+    over.pins = {}
+  end
+  local n, r = 0, view * SIZES[known.size]
+  local R = (tonumber(ask(Minimap.GetWidth, Minimap)) or 0) / 2 * (Minimap:GetEffectiveScale() or 1) / (over:GetEffectiveScale() or 1)
+  local f = tostring(ask(GetCVar, "rotateMinimap")) == "1" and ns.hunt.faces() or 0
+  local c, s = math.cos(f), math.sin(f)
+  for _, e in ipairs(list) do
+    local m = e[1]
+    if m.k ~= kind and e[2] < r * 0.95 and n < 20 then
+      n = n + 1
+      local p = over.pins[n]
+      if not p then p = over:CreateTexture(nil, "OVERLAY"); p:SetSize(11, 11); over.pins[n] = p end
+      local dn, dw = (m.x - x) / r, (m.y - y) / r
+      p:SetTexture(KIND[m.k][3])
+      p:ClearAllPoints()
+      p:SetPoint("CENTER", over, "CENTER", (dn * s - dw * c) * R, (dn * c + dw * s) * R)
+      p:Show()
+    end
+  end
+  for i = n + 1, #over.pins do over.pins[i]:Hide() end
+  over:SetShown(n > 0)
+end
+
+--- Draws what there is to show, five times a second. Returns whether there's anything.
+function D.show()
+  local list = tools.on("dots") and D.near() or {}
+  local x, y = here()
+  if #list == 0 or not x or ask(UnitIsDeadOrGhost, "player") then
+    release(); hideAll(); target = nil
+    if over then over:Hide() end
+    state = #list == 0 and "nothing to show" or "not now"
+    return #list > 0
+  end
+  pins(list, D.tracking(), x, y)
+  local best, bestD, now, nowD
+  for _, e in ipairs(list) do
+    local m, d = e[1], e[2]
+    if d <= ARRIVE then m.there = true elseif d > AGAIN then m.there = nil end
+    if m == target then now, nowD = m, d end
+    if not m.there and not best then best, bestD = m, d end
+  end
+  -- it stays on one until another is clearly nearer
+  if now and not now.there and best and not (bestD < nowD * 0.7 and bestD < nowD - 10) then best, bestD = now, nowD end
+  target = best
+  if not best then release(); hideAll(); state = "you're at it"; return true end
+  local why = true
+  if pinned and bestD > AGAIN and GetTime() - pinAt > 5 and ask(C_SuperTrack.IsSuperTrackingAnything) == false then pinned = nil end -- (WoW drops it on arrival)
+  if not pinned or not mine() or far(pinned[4], pinned[5], best.x, best.y) > 4 then why = pin(best) end
+  if why == true then
+    if light(best) then state = "beam"; if arrow then arrow:Hide() end; return true end
+    -- WoW needs a moment to put its frame there
+    if GetTime() - pinAt < 1.5 then state = "waiting for WoW's pin"; return true end
+    why = "WoW's pin has no place on screen"
+  end
+  if beam then beam:Hide() end
+  state = "arrow: " .. why
+  lead(best, bestD, x, y)
+  return true
+end
+
+-- ---------- running ----------
+local run = CreateFrame("Frame")
+run:Hide()
+local nextLook, sinceShow, sinceNote, busy, told = 0, 0, 0, nil, nil
+local function note(kind)
+  local d = diag()
+  if not d then return end
+  local out = { able() and "WoW can be asked" or "this WoW can't be asked (no UpdateMouseoverAtPoint)" }
+  for k, v in pairs(calls) do out[#out + 1] = k .. ": " .. v end
+  out[#out + 1] = "tracking " .. (kind or "neither")
+  if known then out[#out + 1] = "way: " .. known.way.name .. ", size " .. SIZES[known.size]
+  else
+    local l = {}
+    for at, t in pairs(tests) do
+      if t.hits > 0 then
+        local s = {}
+        for i, z in ipairs(t.sizes) do s[i] = ("%s %d/%d%s%s"):format(SIZES[i], z.ok, z.no, z.n and "n" or "", z.w and "w" or "") end
+        l[#l + 1] = ("%s: %s, %d dots, %s"):format(WAYS[at].name, t.everywhere and "answers everywhere" or t.hits .. " hits", t.dots, table.concat(s, " "))
+      end
+    end
+    table.sort(l)
+    while #l > 8 do table.remove(l) end
+    out[#out + 1] = ("still trying, round %d, %d looks: %s"):format(rounds, looks, #l > 0 and table.concat(l, " | ") or "nothing answered")
+  end
+  if D.named then out[#out + 1] = "names " .. D.named end
+  if ignored then out[#out + 1] = "ignored " .. ignored end
+  local c = { herb = 0, ore = 0, no = 0 }
+  for _, m in ipairs(store().marks) do local k = m.no and "no" or m.k; if c[k] then c[k] = c[k] + 1 end end
+  out[#out + 1] = ("%d herb and %d ore marks, %d neither"):format(c.herb, c.ore, c.no)
+  out[#out + 1] = "showing: " .. state
+  if lastGather then out[#out + 1] = "last gathered: " .. lastGather end
+  local s = table.concat(out, "; "):sub(1, 1500)
+  if d.dots ~= s then d.dots = s end
+end
+D.note = note
+
+-- Why not to look now, or nil.
+local function hold()
+  if InCombatLockdown and InCombatLockdown() then return "fight" end
+  if ask(UnitOnTaxi, "player") or ask(UnitIsDeadOrGhost, "player") then return "away" end
+  if ask(Minimap.IsVisible, Minimap) == false or ask(Minimap.IsMouseOver, Minimap) == true then return "minimap" end
+end
+
+local function done(dots)
+  local l = look
+  for _, h in ipairs(l.hits) do D.named = h.name and "readable" or "hidden" end
+  local x, y = here()
+  local view = tonumber(ask(C_Minimap.GetViewRadius))
+  stop()
+  nextLook = known and 1 or 0
+  if not x or view ~= l.view or D.tracking() ~= l.kind then return end -- zoomed or switched meanwhile
+  if known then if dots then learn(dots, l) end return end
+  local t = tests[l.at]
+  if not t then return end
+  t.looks, t.hits, t.everywhere = t.looks + 1, t.hits + (l.found or 0), l.everywhere
+  if dots then
+    judge(l.at, dots, l.view, x, y)
+    -- a slow round takes a minute or two, so one that saw something is looked at again in between
+    if #dots > 0 and l.way.wait and #queue > 2 and (t.again or 0) < 4 then t.again = (t.again or 0) + 1; table.insert(queue, 3, l.at) end
+    -- beyond doubt, and every way like it has had its turn: no need to finish the round
+    for _, s in ipairs(t.sizes) do
+      if s.n and s.w and s.ok >= 3 and s.no == 0 then
+        local wait = false
+        for at, w in ipairs(WAYS) do if w.soft == l.way.soft and w.wait == l.way.wait and (not tests[at] or tests[at].looks == 0) then wait = true end end
+        if not wait then decide() end
+        break
+      end
+    end
+  end
+end
+
+local function tick(dt)
+  sinceShow = sinceShow + dt
+  if sinceShow >= 0.2 then
+    sinceShow = 0
+    busy = D.tracking()
+    local any = D.show()
+    sinceNote = sinceNote + 1
+    if sinceNote >= 10 then sinceNote = 0; note(busy) end
+    if not tools.on("dots") or (not any and (not busy or not able())) then note(busy); stop(); run:Hide(); return end
+  end
+  if not busy or not able() or hold() then if look then stop() end return end
+  if look then
+    if look.kind ~= busy then stop(); nextLook = 1; return end -- (WoW needs a moment to change its dots)
+    local brief = look.way.soft and not look.way.wait
+    if brief then soften(true) end
+    local ok, dots = pcall(step)
+    if brief then soften(false) end
+    if not ok then error(dots, 0) end
+    if dots ~= nil then done(dots) end
+    return
+  end
+  nextLook = nextLook - dt
+  if nextLook > 0 then return end
+  if known then if not begin(known.way, busy) then nextLook = 2 end return end
+  if #queue == 0 then
+    refill()
+    if known then return end
+    if rounds == 9 and not told then
+      told = true
+      local any
+      for _, t in pairs(tests) do any = any or t.dots > 0 end
+      if not any and ns.say then ns.say("Dot beacons: nothing on the minimap has answered yet. If there are yellow dots on it now, WoW isn't letting the addon see them; /reload sends Claude the details.") end
+    end
+    nextLook = rounds > 12 and 3 or 0.3
+    return
+  end
+  local at = table.remove(queue, 1)
+  if begin(WAYS[at], busy) then look.at = at else nextLook = 2 end
+end
+run:SetScript("OnUpdate", function(_, dt)
+  local ok, err = pcall(tick, tonumber(dt) or 0)
+  if ok then return end
+  pcall(stop)
+  D.fails = (D.fails or 0) + 1
+  if ns.noteError then ns.noteError("Dots", err) end
+  if D.fails >= 5 then pcall(hideAll); run:Hide() end -- it keeps going wrong: leave it until /reload
+end)
+
+--- Starts it, if there's a reason to. It stops by itself.
+function D.wake()
+  if (D.fails or 0) >= 5 or not (ns.hunt and ns.hunt.faces) then return end
+  sinceShow = 1
+  run:Show()
+end
+--- /w60 dots [clear|retry]
+function D.slash(rest)
+  if rest == "clear" then D.clear(); return "Dot beacons: all marks are gone." end
+  if rest == "retry" then
+    D.forget()
+    told, D.fails = nil, nil
+    D.wake()
+    return "Dot beacons: finding out again how to read the minimap. Walk about with yellow dots on it."
+  end
+  opt().dotsOff = tools.on("dots") and true or nil
+  D.wake()
+  return "Dot beacons are " .. (tools.on("dots") and "on. Switch Find Herbs or Find Minerals on." or "off.")
+end
+
+local changed = tools.changed
+tools.changed = function(key, ...) if key == "dots" then D.wake() end; if changed then return changed(key, ...) end end
+
+local ev = CreateFrame("Frame")
+for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "MINIMAP_UPDATE_TRACKING", "LOOT_OPENED", "PLAYER_LOGOUT" }) do pcall(ev.RegisterEvent, ev, e) end
+ev:SetScript("OnEvent", function(_, e)
+  local ok, err = pcall(function()
+    if e == "PLAYER_LOGOUT" then note(D.tracking()); release(); return end
+    if e == "LOOT_OPENED" then
+      if ask(IsFishingLoot) then return end
+      local guid = ask(GetLootSourceInfo, 1)
+      if type(guid) ~= "string" or not guid:find("^GameObject%-") then return end
+      local kind
+      for i = 1, tonumber(ask(GetNumLootItems)) or 0 do
+        local link = ask(GetLootSlotLink, i)
+        local info = type(link) == "string" and ns.worth and ns.worth.info(link)
+        if info and info.class == 7 then kind = kind or (info.sub == 9 and "herb") or (info.sub == 7 and "ore") or nil end
+      end
+      if kind then D.gathered(kind) end
+      return
+    end
+    if e == "PLAYER_ENTERING_WORLD" then recall(); tidy() end
+    trackAt = nil
+    D.wake()
+  end)
+  if not ok and ns.noteError then ns.noteError("Dots " .. tostring(e), err) end
+end)
+
+-- For tools/addon-sim.lua only.
+D.ui = function() return { run = run, beam = beam, arrow = arrow, over = over, known = known, tests = tests, state = state, target = target, marks = store().marks, look = look } end

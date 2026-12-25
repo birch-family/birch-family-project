@@ -145,6 +145,8 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   assert.doesNotMatch(text, /Mage buffs bar/, 'no Mage line until a Mage logs in');
   g.diag = { ...g.diag, mageBar: 'intellect on, armor Frost Armor; minimap offers Find Herbs on' };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Mage buffs bar: intellect on, armor Frost Armor; minimap offers Find Herbs on/);
+  g.diag = { ...g.diag, dots: 'WoW can be asked; way: middle, size 1' };
+  assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Dot beacons: WoW can be asked; way: middle, size 1/);
   g.diag = { ...g.diag, hunt: '3 icons drawn, 1 alarms (last: Mazzranache); hunting 1' };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Hunt: 3 icons drawn, 1 alarms \(last: Mazzranache\); hunting 1/);
   assert.match(text, /Lua errors seen in game.*\n  - 3x Blizzard_X\.lua:1: oops/, 'what the addon recorded comes through');

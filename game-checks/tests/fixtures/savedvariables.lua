@@ -497,7 +497,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.27.0",
+		["addon"] = "1.28.0",
 		["build"] = "1.60.1.71346",
 		["camp"] = "Loom [1229741] covers spirit: Spirit increased by 32.; Camp Chair [1229741] extra: Critical strike chance increased by 1%.; Sharpening Wheel [0] extra: Strength increased by 34.; First Aid Kit [0] covers fort: Stamina increased by 56.",
 		["errs"] = {
@@ -512,7 +512,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.27.0",
+		["errsFor"] = "1.28.0",
 		["features"] = "checklist on, revive on (2 picks)",
 		["food"] = "no caster Well Fed food in bags",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
@@ -588,6 +588,10 @@ WarlockSixtyDB = {
 		["spellstone"] = "Major Spellstone (item 13603) x1: click applies it",
 		["toc"] = 16001,
 		["undercut"] = "checked=3 undercut=2 src=scan",
+	},
+	["dots"] = {
+		["marks"] = {
+		},
 	},
 	["knownWeekly"] = {
 		[95001] = "indemand",

@@ -1,10 +1,10 @@
 {
-  "addon": "1.27.0",
+  "addon": "1.28.0",
   "files": [
     {
       "path": "addon/WarlockSixty/WarlockSixty.toc",
       "to": "addon",
-      "sha256": "4d8e76ce1feb45a442647f16e604a94ee8101e614115437068ccdf5809ee889e"
+      "sha256": "a37f3b042995b7e95b53f723b9ab01d65de16a981c270b0997a16699b2940b1a"
     },
     {
       "path": "addon/WarlockSixty/Data.lua",
@@ -24,7 +24,7 @@
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "65442f5a2cb71fffece3686cf53e1d09e7fa416439f8a235757201b2ec65cac7"
+      "sha256": "875b26c5c90d31f3110b8f9f9af27d61b79026ceeefb38fad30e4674a28062d6"
     },
     {
       "path": "addon/WarlockSixty/Hunter.lua",
@@ -64,7 +64,7 @@
     {
       "path": "addon/WarlockSixty/Tools.lua",
       "to": "addon",
-      "sha256": "4747ef736849a3eb1cdee6f3ee15f14e29d0983f5eb64310070b2dd8ec83f843"
+      "sha256": "12a08ed00844e8b2c5a23ab735ceb29f5c3da5abf83fea720d69800d8f0c7755"
     },
     {
       "path": "addon/WarlockSixty/Worth.lua",
@@ -77,6 +77,11 @@
       "sha256": "0f8dfc873fb82c11bdd28b8ba5e7f5a7b158dce4c4b5d45274b88630879a6e73"
     },
     {
+      "path": "addon/WarlockSixty/Dots.lua",
+      "to": "addon",
+      "sha256": "3fb645aebcb31080ab12a3e3c962c8cc622d4ffb6c3674187836ce069de019a0"
+    },
+    {
       "path": "addon/WarlockSixty/Recap.lua",
       "to": "addon",
       "sha256": "babf00b248a5b28fe6bea060110a7f6dad0ebae8552366713da146d29bdee0cb"
@@ -84,7 +89,7 @@
     {
       "path": "addon/WarlockSixty/JB.lua",
       "to": "addon",
-      "sha256": "c77d8d3367ce21ec759813d1ea6be591641d926644f27369384d7eebcac67be3"
+      "sha256": "8aa132177db498c91bf4c91805cf2c5c5011e15767af9c6efcbe2dd1ca281336"
     },
     {
       "path": "addon/WarlockSixty/Bindings.xml",

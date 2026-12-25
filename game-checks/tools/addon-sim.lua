@@ -4286,6 +4286,171 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     GetItemStats, GetInventoryItemLink, GetLootRollItemInfo, GetLootRollItemLink, GroupLootFrame1, ContainerFrame1, C_MerchantFrame = nil, nil, nil, nil, nil, nil, nil
   end
   toolsSim()
+
+  -- ---------- beacons on the minimap's yellow dots (Dots.lua) ----------
+  function dotsSim()
+    local keep = { UnitPosition, GetPlayerFacing, C_Minimap, C_TooltipInfo, C_Map, C_SuperTrack, C_Navigation, UiMapPoint, CreateVector2D, GetTime, ns.isSecret, GetNumLootItems, GetLootSlotLink, GetLootSourceInfo, GetItemInfo, issecretvalue, GetCVar, debugprofilestop }
+    debugprofilestop = nil -- a fixed number of points a frame
+    local north, west, facing, clockNow, view, turning = 0, 0, 0, 9000, 200, "0"
+    GetTime = function() return clockNow end
+    UnitPosition, GetPlayerFacing = function() return north, west, 0, 1 end, function() return facing end
+    GetCVar = function(k) if k == "rotateMinimap" then return turning end return keep[17] and keep[17](k) end
+    -- what's really out there. A mailbox answers whatever is tracked.
+    local world = { { "herb", 60, 40 }, { "herb", -50, 70 }, { "herb", 90, -80 }, { "ore", 20, -60 }, { "ore", -90, -30 }, { "both", -30, -100 } }
+    local on, names = "herb", nil -- names: nil is hidden from addons
+    local SECRET = setmetatable({}, { __tostring = function() error("a hidden value was used") end })
+    issecretvalue = function(v) return v == SECRET end
+    C_Minimap = { GetViewRadius = function() return view end, GetNumTrackingTypes = function() return 2 end,
+      GetTrackingInfo = function(i) return ({ { name = "Find Herbs", spellID = 2383, active = on == "herb" }, { name = "Find Minerals", spellID = 2580, active = on == "ore" } })[i] end }
+    -- the minimap: 200 wide, its middle at 1000, 700, scale 0.8; UIParent's scale 1. truth: what the point is measured in
+    local truth, late, realSize = "middle", false, 1
+    local askedAt, frameNo, softly, badCalls, asks = nil, 0, false, 0, 0
+    Minimap.GetWidth, Minimap.GetCenter = function() return 200 end, function() return 1000, 700 end
+    Minimap.GetEffectiveScale, Minimap.IsVisible, Minimap.IsMouseOver = function() return 0.8 end, function() return true end, function() return false end
+    UIParent.GetEffectiveScale = function() return 1 end
+    local needSoft = false
+    Minimap.SetUsingSoftCursor = function(_, v) softly = v end
+    Minimap.UpdateMouseoverAtPoint = function(_, x, y) askedAt = { x, y, frameNo }; asks = asks + 1 end
+    local READ = {
+      middle = function(x, y) return x / 100, y / 100 end,
+      screen = function(x, y) return (x / 0.8 - 1000) / 100, (y / 0.8 - 700) / 100 end,
+      cornerDown = function(x, y) return x / 100 - 1, 1 - y / 100 end,
+      partDown = function(x, y) return x * 2 - 1, 1 - y * 2 end,
+    }
+    C_TooltipInfo = { GetMinimapMouseover = function()
+      if not askedAt or (needSoft and not softly) or (late and askedAt[3] == frameNo) then return nil end
+      local u, v = READ[truth](askedAt[1], askedAt[2])
+      if u * u + v * v > 1 then return nil end
+      local r, f = view * realSize, turning == "1" and facing or 0
+      for _, o in ipairs(world) do
+        if o[1] == on or o[1] == "both" then
+          local dn, dw = (o[2] - north) / r, (o[3] - west) / r
+          local ou, ov = dn * math.sin(f) - dw * math.cos(f), dn * math.cos(f) + dw * math.sin(f)
+          if (ou - u) ^ 2 + (ov - v) ^ 2 < 0.07 ^ 2 then return { lines = { { leftText = names and names[o[1]] or SECRET } } } end
+        end
+      end
+    end }
+    -- the world map and WoW's own beacon
+    local pinIs, tracked, corpse, questWas, shows = nil, false, false, 55, true
+    local navFrame = widget("NavFrame")
+    CreateVector2D = function(x, y) return { x = x, y = y } end
+    UiMapPoint = { CreateFromCoordinates = function(id, x, y) return { uiMapID = id, position = { x = x, y = y } } end }
+    C_Map = { GetBestMapForUnit = function() return 1411 end, CanSetUserWaypointOnMap = function() return true end,
+      GetMapPosFromWorldPos = function(_, v) return 1411, { x = 0.5 - v.y / 2000, y = 0.5 - v.x / 2000 } end,
+      HasUserWaypoint = function() return pinIs ~= nil end, GetUserWaypoint = function() return pinIs end,
+      SetUserWaypoint = function(p) pinIs = p; return true end, ClearUserWaypoint = function() pinIs, tracked = nil, false end }
+    C_SuperTrack = { IsSuperTrackingCorpse = function() return corpse end, GetSuperTrackedQuestID = function() return questWas end,
+      SetSuperTrackedQuestID = function(q) questWas = q end, SetSuperTrackedUserWaypoint = function(v) tracked = v; if v then questWas = nil end end,
+      IsSuperTrackingAnything = function() return tracked or questWas ~= nil end }
+    C_Navigation = { GetFrame = function() return shows and tracked and navFrame or nil end, HasValidScreenPosition = function() return true end, WasClampedToScreen = function() return false end }
+    local function pinSpot() return pinIs and { (0.5 - pinIs.position.y) * 2000, (0.5 - pinIs.position.x) * 2000 } end
+    local function off(m, i) return m and math.sqrt((m.x - world[i][2]) ^ 2 + (m.y - world[i][3]) ^ 2) or 999 end
+
+    WarlockSixtyDB.dots = nil
+    local dsn = alt("Testherb", "Mage", "MAGE", {}, 9)
+    local D = dsn.dots
+    local function frames60(seconds, vn, vw)
+      for _ = 1, seconds * 60 do
+        clockNow, frameNo = clockNow + 1 / 60, frameNo + 1
+        north, west = north + (vn or 0) / 60, west + (vw or 0) / 60
+        local r = D.ui().run
+        if r.shown then r.scripts.OnUpdate(r, 1 / 60) end
+      end
+    end
+    local function walk(s) frames60(s, 5, 4) end
+    local function start() north, west, facing = -60, -40, 0; D.slash("retry"); D.clear(); fire("MINIMAP_UPDATE_TRACKING") end
+    local function live() local t = {}; for _, m in ipairs(D.ui().marks) do if m.n >= 2 and not m.no then t[#t + 1] = m end end return t end
+    local function has(i) for _, m in ipairs(live()) do if off(m, i) < 8 and (m.k == world[i][1]) then return m end end end
+
+    -- whatever WoW means by a point, it's found out by walking
+    local took = {}
+    for _, c in ipairs({ { "middle" }, { "screen" }, { "cornerDown" }, { "partDown" }, { "middle", soft = true }, { "middle", half = 0.5 }, { "cornerDown", rot = true }, { "middle", late = true } }) do
+      truth, needSoft, realSize, turning, late = c[1], c.soft or false, c.half or 1, c.rot and "1" or "0", c.late or false
+      start()
+      local t = 0
+      while not D.ui().known and t < 420 do
+        -- there and back, on a slant, like someone riding about
+        local leg = math.floor(t / 14) % 2 == 0 and 1 or -1
+        if c.rot then facing = (facing + 0.3) % (2 * math.pi) end
+        frames60(1, 6 * leg, 5 * leg); t = t + 1
+      end
+      local k = D.ui().known
+      check(k, "it finds the way: " .. c[1] .. (c.soft and " with the soft cursor" or c.half and ", half the size" or c.rot and ", turning minimap" or c.late and ", answering a frame late" or ""))
+      frames60(late and 20 or 4)
+      local worst, seen = 0, 0
+      for _, m in ipairs(live()) do
+        local d = 999
+        for i in ipairs(world) do d = math.min(d, off(m, i)) end
+        worst, seen = math.max(worst, d), seen + 1
+      end
+      took[#took + 1] = t
+      check(seen >= 1 and worst < 8, ("...and its %d marks are within %.1f yards of the real thing (%s, %d s)"):format(seen, worst, k.way.name, t))
+    end
+    truth, late = "middle", false; start(); walk(12)
+    check(not softly, "the soft cursor is off again after each frame")
+
+    -- the marks
+    truth, needSoft, realSize, turning, late, facing = "middle", false, 1, "0", false, 0
+    start(); walk(12); D.clear(); north, west = 0, 0; frames60(5)
+    check(D.ui().known and #live() == 4 and has(1) and has(2) and has(3), "three herbs and a mailbox")
+    check(D.ui().state == "beam" and D.ui().beam.shown and D.ui().beam.text.text == "Herb" and off(D.ui().target, 1) < 8, "the beam stands on the nearest")
+    check(pinSpot() and math.abs(pinSpot()[1] - 60) < 8 and math.abs(pinSpot()[2] - 40) < 8, "...by WoW's own map pin, put where the herb is")
+    on = "ore"; fire("MINIMAP_UPDATE_TRACKING"); frames60(12)
+    check(has(1) and has(2) and has(3) and has(4) and has(5), "switched to minerals: the herbs stay, the ore comes in")
+    check(#live() == 5, "the mailbox answered to both, so it's neither and goes")
+    check(D.ui().over.shown and D.ui().over.pins[3].shown, "the herbs, which WoW draws no dots for now, have pins on the minimap")
+    check(off(D.ui().target, 1) < 8, "the ore is only a little nearer than the herb it's on: the beam doesn't hop")
+    north, west = 5, -40; frames60(1)
+    check(off(D.ui().target, 4) < 8 and D.ui().beam.text.text == "Ore", "the beam goes to what's nearest, herb or ore")
+    -- someone else took one
+    table.remove(world, 4); frames60(8)
+    local left = 0; for _, m in ipairs(live()) do if m.k == "ore" then left = left + 1 end end
+    check(left == 1 and has(1), "ore that's gone from the minimap goes, the herbs aren't judged with minerals on")
+    -- you take one
+    GetNumLootItems, GetLootSlotLink, GetLootSourceInfo = function() return 1 end, function() return "|cffffffff|Hitem:70020::::|h[Peacebloom]|h|r" end, function() return "GameObject-0-1-1-1-1618-1" end
+    GetItemInfo = function() return "Peacebloom", "|cffffffff|Hitem:70020::::|h[Peacebloom]|h|r", 1, 5, 1, "", "", 1, "", 1, 10, 7, 9, 0 end
+    north, west = 60, 40; frames60(1); fire("LOOT_OPENED")
+    check(not has(1) and has(2), "gathering one takes its mark away")
+    -- fights, flights and the off switch
+    state.combat = true; frames60(1); local n0 = asks; frames60(1)
+    check(asks == n0 and D.ui().beam.shown, "in a fight it doesn't look, and the beam stays")
+    state.combat = false; frames60(2); check(asks > n0, "after it, it does")
+    shows = false; frames60(3)
+    check(D.ui().arrow and D.ui().arrow.shown and not D.ui().beam.shown and D.ui().state:find("no place on screen", 1, true), "WoW shows no beacon: an arrow with the distance instead")
+    shows = true; frames60(1); check(D.ui().beam.shown and not D.ui().arrow.shown, "and back")
+    pinIs = { uiMapID = 1411, position = { x = 0.1, y = 0.1 } }; frames60(1)
+    check(pinIs.position.x == 0.1 and D.ui().arrow.shown, "your own map pin is left alone")
+    pinIs = nil; frames60(1)
+    D.slash(""); frames60(1)
+    check(not D.ui().run.shown and not D.ui().beam.shown and pinIs == nil and questWas == 55, "switched off: all gone, and WoW leads to your quest again")
+    n0 = asks; frames60(2); check(asks == n0, "...and nothing runs")
+    D.slash(""); frames60(1); check(D.ui().beam.shown, "on again, the marks are still there")
+    on = nil; fire("MINIMAP_UPDATE_TRACKING"); frames60(1)
+    check(D.ui().beam.shown, "also with no tracking at all")
+    -- the way is kept
+    fire("PLAYER_LOGOUT")
+    check(pinIs == nil and WarlockSixtyDB.diag.dots:find("way: middle", 1, true) and WarlockSixtyDB.diag.dots:find("names hidden", 1, true), "at logout the pin goes, and Diagnostics say how it went")
+    on = "herb"; dsn = alt("Testherb", "Mage", "MAGE", {}, 9); D = dsn.dots
+    frames60(1); check(D.ui().known and #live() >= 1, "after a /reload the way and the marks are still known")
+    -- readable names
+    names = { herb = "Peacebloom", both = "Mailbox" }; D.clear(); north, west = 0, 0; frames60(5)
+    check(#live() == 3 and live()[1].name == "Peacebloom", "when WoW does tell the names, they're used and a mailbox is never marked")
+    names = nil
+    -- a wrong way is noticed by gathering where nothing is marked
+    world = { { "herb", 60, 40 } }; D.clear(); north, west = -40, 0; frames60(3)
+    for _ = 1, 3 do fire("LOOT_OPENED") end
+    check(not D.ui().known, "three herbs gathered where it saw none: it works the minimap out again")
+    Minimap.UpdateMouseoverAtPoint = false; WarlockSixtyDB.dots = nil; frames60(3)
+    check(not D.ui().run.shown and WarlockSixtyDB.diag.dots:find("can't be asked", 1, true), "a WoW without that function: it stops and says so")
+
+    Minimap.GetWidth, Minimap.GetCenter, Minimap.GetEffectiveScale, Minimap.IsVisible, Minimap.IsMouseOver, Minimap.SetUsingSoftCursor, Minimap.UpdateMouseoverAtPoint = nil, nil, nil, nil, nil, nil, nil
+    UIParent.GetEffectiveScale = nil
+    UnitPosition, GetPlayerFacing, C_Minimap, C_TooltipInfo, C_Map, C_SuperTrack, C_Navigation, UiMapPoint, CreateVector2D, GetTime = unpack(keep, 1, 10)
+    GetNumLootItems, GetLootSlotLink, GetLootSourceInfo, GetItemInfo, issecretvalue, GetCVar, debugprofilestop = keep[12], keep[13], keep[14], keep[15], keep[16], keep[17], keep[18]
+    WarlockSixtyDB.dots, WarlockSixtyDB.diag.dots = nil, nil
+    WarlockSixtyDB.chars["Testherb - Forever"] = nil
+  end
+  dotsSim()
   n = 0
   for k in pairs(WarlockSixtyDB.diag.errs) do if not errsBefore[k] then n = n + 1; print("     unexpected error: " .. k) end end
   check(n == 0, "neither session has an error")

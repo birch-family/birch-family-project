@@ -419,6 +419,22 @@ boxes found.
     were, and where you died. Click one and an arrow at the top of the screen leads back. "Mark this spot" adds
     your own. A place is where you stood, as WoW gives addons no other position, and none in dungeons. Up to 300, shared
     by your characters; they stay on the Deck.
+  - **Beacons on herbs and ore** (`/w60 dots` switches it, any character with Find Herbs or Find Minerals on): a beam
+    of light on the nearest yellow dot the minimap has shown. **Not yet proven in the real game.**
+    - **How it reads the dots:** WoW gives addons no list of them. `Dots.lua` asks the minimap, point by point, what the
+      mouse would find there (`Minimap:UpdateMouseoverAtPoint`, then `C_TooltipInfo.GetMinimapMouseover`). The tracking
+      that's on says herb or ore; the name can be hidden. Blizzard documents neither the point's unit nor when the
+      answer comes, so it tries 44 ways and keeps the one that puts a dot on the same spot in the world after you've
+      moved on both north-south and east-west. So **walk about a little the first time**, with dots on the minimap;
+      chat says when it's found. That's saved per build of WoW.
+    - **They stay** for 45 minutes, also when you switch tracking (those get small pins on the minimap too). One goes when
+      you gather there, or when its tracking is on, you're near, and three looks don't find it. What answers to
+      both trackings, like a mailbox, is dropped.
+    - **One beam at a time**, on WoW's own map pin, with WoW's distance under it. Your own map pin is left alone: then, or if
+      WoW shows no beacon, an arrow with the distance points there instead. It moves on within 10 yards.
+    - **No up or down arrows:** WoW doesn't tell addons a dot's height. Nothing in dungeons, and no looking in a fight.
+    - `/w60 dots clear` drops the marks, `/w60 dots retry` works the minimap out again. Diagnostics has a "Dot beacons" line.
+    - Blizzard's 1.60.2 test version no longer has `UpdateMouseoverAtPoint`. If that goes live, no new dots are found.
   - **This session** (`/w60 session`): gold and experience an hour, best drops and best spot. The page shows the
     last five sessions per character under **Last session**, with the spots that paid best and what killed you.
 - **Mage Portals** (any character: the **Mage Portals** button in the checklist window and the JB menu, or `/w60 portals`).
@@ -619,7 +635,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   radial cooldown sweeps + remaining duration, and missing or <5m buffs pulse gold (Flask & Elixir
   glow only while in a raid group). Left and right click do the same thing on every box, both on the press with WoW's "cast on key down" setting (else both on release; the game's secure buttons only act on that half of a click). Shift-drag a box, or drag the bar's edge or header, to reposition it (Shift+click does nothing on a box); `/w60 buffs debug` lists active buff
   names and spell IDs.
-- Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 tools`, `/w60 flag`, `/w60 keep`, `/w60 places`, `/w60 session`, `/w60 hunt` (hunt list), `/w60 revive` (a test run), `/w60 ah`
+- Other commands: `/w60 list` (checklist), `/w60 menu`, `/w60 tools`, `/w60 flag`, `/w60 keep`, `/w60 places`, `/w60 dots`, `/w60 session`, `/w60 hunt` (hunt list), `/w60 revive` (a test run), `/w60 ah`
   (the Auctionator lists of every unfinished item that has one), `/w60 buffs` (toggle the raid buffs
   bar).
 - Pressing **B** on the Steam Deck (`PAD2`) or **Esc** closes the checklist, JB menu, and picker
@@ -668,7 +684,7 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
    - `Disenchant.lua` works out which leather crafts to disenchant;
    - `Hunt.lua` draws the icons over quest mobs and runs the hunt list; `Rares.lua` has the rare beasts by zone;
    - `Tools.lua` is the tools window, Flag this and rumble; `Worth.lua` roll advice, bag tags and selling greys;
-     `Places.lua` the remembered places; `Recap.lua` the session recap;
+     `Places.lua` the remembered places; `Dots.lua` the beacons on herbs and ore; `Recap.lua` the session recap;
    - `Shopping.lua` makes the Auctionator lists for items with `ah`;
    - `Data.lua` is **generated**: don't edit it. Change `src/items.js` and run
      `node game-checks/tools/addon-data.mjs`;

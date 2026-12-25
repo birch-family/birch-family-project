@@ -463,6 +463,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     ...(d.plates ? [`Nameplate range: ${d.plates}`] : []),
     ...(d.disenchant ? [`Disenchant bag fade: ${d.disenchant}`] : []),
     ...(d.pointer ? [`Disenchant pointer, last tries: ${d.pointer}`] : []),
+    ...(d.dots ? [`Dot beacons: ${d.dots}`] : []),
     ...(d.rumble ? [`Rumble: ${d.rumble}`] : []),
     ...(d.roll ? [`Last loot roll: ${d.roll}`] : []),
     ...(d.junk ? [`Grey items: ${d.junk}`] : []),
