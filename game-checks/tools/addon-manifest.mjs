@@ -30,6 +30,7 @@ export const DECK_FILES = [
   { path: 'addon/WarlockSixty/Tools.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/Worth.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/Places.lua', to: 'addon' },
+  { path: 'addon/WarlockSixty/Dots.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/Recap.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/JB.lua', to: 'addon' },
   { path: 'addon/WarlockSixty/Bindings.xml', to: 'addon' },
