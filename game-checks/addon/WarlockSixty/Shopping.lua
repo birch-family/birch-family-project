@@ -495,8 +495,10 @@ local function deAlpha(bag, slot, skill)
   end
   if not id then return nil end
   local classID
-  if GetItemInfoInstant then
-    local ok, _, _, _, _, _, c = pcall(GetItemInfoInstant, id)
+  -- (Forever has it only in C_Item. With the old name alone nothing had a class, so every item faded.)
+  local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+  if instant then
+    local ok, _, _, _, _, _, c = pcall(instant, id)
     if ok then classID = c end
   end
   quality = tonumber(quality) or 0

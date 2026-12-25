@@ -2483,8 +2483,11 @@ do
       local e = bag == 0 and slots[slot]
       if e then return { itemID = e[1], quality = e[2], stackCount = 1 } end
     end
-    GetItemInfoInstant = function(id) local i = iteminfo[id]; if i then return id, "", "", "", 1, i[1], 0 end return gii(id) end
-    GetItemInfo = function(id) local i = iteminfo[id]; if i then return "Item " .. id, "", 2, i[2] end return gi(id) end
+    -- Forever (1.60.1.71619) has these only in C_Item: its own code never defines or calls the old names
+    local cinst, cinfo = C_Item.GetItemInfoInstant, C_Item.GetItemInfo
+    C_Item.GetItemInfoInstant = function(id) local i = iteminfo[id]; if i then return id, "", "", "", 1, i[1], 0 end return (cinst or gii)(id) end
+    C_Item.GetItemInfo = function(id) local i = iteminfo[id]; if i then return "Item " .. id, "", 2, i[2] end return (cinfo or gi)(id) end
+    GetItemInfoInstant, GetItemInfo = nil, nil
     local current = false
     IsCurrentSpell = function(id) return current and id == 13262 end
     local function alphas() local t = {}; for i, b in ipairs(btns) do t[i] = b.alpha end; return table.concat(t, " ") end
@@ -2625,6 +2628,7 @@ do
       SmartNavigation, SmartNavigation_MarkFrameIgnored, SmartNavigation_ClearIgnoreStatus, SmartNavigation_IsFrameIgnored, InputUtil = nil, nil, nil, nil, nil
     end
     C_Container.GetContainerItemInfo, GetItemInfoInstant, GetItemInfo, IsCurrentSpell, ContainerFrame1 = cii, gii, gi, nil, nil
+    C_Item.GetItemInfoInstant, C_Item.GetItemInfo = cinst, cinfo
   end
   hprofs[2] = { "Enchanting", 136244, 300, 300 }
   fire("SKILL_LINES_CHANGED"); settle(); hns.checklist.refresh()
