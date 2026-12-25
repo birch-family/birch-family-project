@@ -17,6 +17,10 @@
 -- (count, click to equip the best), Agility (elixir or scroll) and Food (the bag food
 -- with the most Agility, else Attack Power, else Stamina, read from its tooltip).
 --
+-- On a Mage it shows Mage boxes (MAGE_SLOTS below). Arcane Intellect has a box of its own, so it isn't in
+-- the raid buffs summary. Boxes with `appear` stay out of the bar until they're of use: the spell or
+-- talent is learned, a profession's tracking is there, or the elixir is in the bags.
+--
 -- Any other class gets what suits everyone: the Food box, for the stats that class wants (OTHER_FOOD),
 -- and the raid buffs summary with the buffs it can use.
 --
@@ -164,9 +168,81 @@ local HUNTER_SLOTS = {
   },
 }
 
+-- Mage boxes. appear: not in the bar until it's of use (see `wanted`). Spell levels are Forever's (trainer).
+local MAGE_SLOTS = {
+  {
+    id = "intellect", label = "Arcane Intellect", kind = "spell",
+    spells = { { name = "Arcane Intellect", ids = { 1459, 1460, 1461, 10156, 10157 } } },
+    onSelf = true, -- (with a friend targeted it would go to them)
+    learn = "Arcane Intellect, from a mage trainer",
+    camp = "int", -- a camp's Intellect doesn't stack with it, so that fills this box
+    auras = { "arcane intellect", "arcane brilliance", "dalaran intellect", "dalaran brilliance" },
+    spellIDs = { 1459, 1460, 1461, 10156, 10157, 23028 },
+    icon = "Interface\\Icons\\Spell_Holy_MagicalSentry",
+  },
+  {
+    -- Best first for Arcane: Frost Armor, Ice Armor from 30, then Mage Armor from 34 (half of your mana
+    -- regeneration goes on while casting). Any of them up counts; the click casts the first one known.
+    id = "armor", label = "Armor", kind = "spell",
+    spells = {
+      { name = "Mage Armor", ids = { 6117, 22782, 22783 } },
+      { name = "Ice Armor", ids = { 7302, 7320, 10219, 10220 } },
+      { name = "Frost Armor", ids = { 168, 7300, 7301 } },
+    },
+    learn = "Frost Armor, from a mage trainer",
+    auras = { "mage armor", "ice armor", "frost armor" },
+    icon = "Interface\\Icons\\Spell_Frost_FrostArmor02",
+  },
+  {
+    id = "tracking", label = "Herb and ore tracking", kind = "tracking", appear = true,
+    -- Only one of these can be on at a time, and dying switches it off.
+    tracks = { { name = "Find Herbs", ids = { 2383, 8387 } }, { name = "Find Minerals", ids = { 2580, 8388 } } },
+    icon = "Interface\\Icons\\INV_Misc_Flower_02",
+  },
+  {
+    id = "gem", label = "Mana gem", kind = "gem", appear = true,
+    gems = { -- best first: the spell that makes it, and the gem
+      { name = "Conjure Mana Ruby", ids = { 10054 }, item = 8008, gem = "Mana Ruby" },
+      { name = "Conjure Mana Citrine", ids = { 10053 }, item = 8007, gem = "Mana Citrine" },
+      { name = "Conjure Mana Jade", ids = { 3552 }, item = 5513, gem = "Mana Jade" },
+      { name = "Conjure Mana Agate", ids = { 759 }, item = 5514, gem = "Mana Agate" },
+    },
+    icon = "Interface\\Icons\\INV_Misc_Gem_Emerald_01",
+  },
+  {
+    id = "pom", label = "Presence of Mind", kind = "spell", appear = true, cooldown = true,
+    spells = { { name = "Presence of Mind", ids = { 12043 } } },
+    auras = { "presence of mind" }, spellIDs = { 12043 },
+    icon = "Interface\\Icons\\Spell_Nature_EnchantArmor",
+  },
+  {
+    id = "power", label = "Arcane Power", kind = "spell", appear = true, cooldown = true,
+    spells = { { name = "Arcane Power", ids = { 12042 } } },
+    auras = { "arcane power" }, spellIDs = { 12042 },
+    icon = "Interface\\Icons\\Spell_Nature_Lightning",
+  },
+  {
+    id = "elixir", label = "Arcane elixir", kind = "item", appear = true,
+    items = { { 13454, "Greater Arcane Elixir" }, { 9155, "Arcane Elixir" }, { "Lesser Arcane Elixir" }, { "Minor Arcane Elixir" } },
+    auras = { "arcane elixir" },
+    raidOnlyGlow = true,
+    icon = "Interface\\Icons\\INV_Potion_30",
+  },
+  SLOTS[1], -- the flask
+  SLOTS[6], -- Wizard Oil
+  {
+    id = "food", label = "Food (Well Fed)", kind = "food",
+    stats = { "spell damage", "intellect", "stamina", "spirit" }, -- best first
+    restWhenNone = true, -- no glow with no stat food in the bags
+    auras = { "well fed" },
+    fixedIcon = true,
+    icon = "Interface\\Icons\\Spell_Misc_Food",
+  },
+}
+local MAGE_APPEAR = { flask = true, oil = true } -- (shared with the Warlock's bar, where they always show)
+
 -- Every other class: food only, with the stats it wants, best first.
 local OTHER_FOOD = {
-  MAGE = { "spell damage", "intellect", "stamina", "spirit" },
   PRIEST = { "spell damage", "intellect", "spirit", "stamina" },
   WARRIOR = { "strength", "attack power", "agility", "stamina" },
   ROGUE = { "agility", "attack power", "strength", "stamina" },
@@ -263,7 +339,9 @@ local HUNTER_RAID_BUFFS = { RAID_BUFFS[1], RAID_BUFFS[2], RAID_BUFFS[3], RAID_BU
 
 -- The raid buffs another class can use: no mana buffs for Warriors and Rogues, no Might for casters.
 local function otherRaidBuffs(class)
-  if class == "MAGE" or class == "PRIEST" then return RAID_BUFFS end
+  if class == "PRIEST" then return RAID_BUFFS end
+  -- (Arcane Intellect has its own box)
+  if class == "MAGE" then return { RAID_BUFFS[2], RAID_BUFFS[3], RAID_BUFFS[4], RAID_BUFFS[5], RAID_BUFFS[6] } end
   if class == "WARRIOR" or class == "ROGUE" then
     return { RAID_BUFFS[2], RAID_BUFFS[3], RAID_BUFFS[5], HUNTER_RAID_BUFFS[5] }
   end
@@ -903,19 +981,99 @@ end
 
 local lockBar = true -- the Warlock's boxes (build() picks by class)
 
--- ---------- Hunter boxes ----------
-local function knownSpell(ids)
+-- ---------- Hunter and Mage boxes ----------
+-- (IsPlayerSpell and IsSpellKnown are old names WoW can leave out; C_SpellBook is what they ask.)
+-- Forever can also give a spell another ID than Classic's, so its name in the spellbook counts too.
+local bookNames -- { [lower-case name] = true }, until the spells change
+local function forgetSpells() bookNames = nil end
+local function inBook(name)
+  if not bookNames then
+    local names, SB = {}, C_SpellBook
+    if not (SB and SB.GetNumSpellBookSkillLines and SB.GetSpellBookSkillLineInfo and SB.GetSpellBookItemInfo) then return false end
+    local bank = (Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player) or 0
+    local SPELL = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell -- (not one you'll learn later)
+    local ok = pcall(function()
+      for line = 1, SB.GetNumSpellBookSkillLines() do
+        local info = SB.GetSpellBookSkillLineInfo(line)
+        if info and info.itemIndexOffset and info.numSpellBookItems and not info.offSpecID then
+          for i = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
+            local item = SB.GetSpellBookItemInfo(i, bank)
+            local _, lower = safeStr(item and item.name)
+            if lower and (SPELL == nil or item.itemType == SPELL) then names[lower] = true end
+          end
+        end
+      end
+    end)
+    if not ok or not next(names) then return false end -- (not loaded yet: asked again next time)
+    bookNames = names
+  end
+  return bookNames[name:lower()] == true
+end
+
+local function knownSpell(ids, name)
+  local ask = C_SpellBook and C_SpellBook.IsSpellKnown
   for _, id in ipairs(ids or {}) do
     if (IsPlayerSpell and IsPlayerSpell(id)) or (IsSpellKnown and IsSpellKnown(id)) then return true end
+    if ask then
+      local ok, yes = pcall(ask, id)
+      if ok and not isSecret(yes) and yes then return true end
+    end
   end
-  return false
+  return name ~= nil and inBook(name)
 end
 
 -- The first spell of a box's candidates the character knows (spells are listed best first).
 local function bestKnownSpell(slot)
   for _, sp in ipairs(slot.spells or {}) do
-    if knownSpell(sp.ids) then return sp end
+    if knownSpell(sp.ids, sp.name) then return sp end
   end
+end
+
+-- Which of a box's trackings the minimap offers, and which is on: { name, index, on, icon } each.
+local function readTracks(slot)
+  local out = {}
+  local M = C_Minimap
+  if not (M and M.GetNumTrackingTypes and M.GetTrackingInfo) then return out end
+  local okN, n = pcall(M.GetNumTrackingTypes)
+  for i = 1, okN and safeNum(n) or 0 do
+    local ok, info = pcall(M.GetTrackingInfo, i)
+    if ok and type(info) == "table" then
+      local name, id = safeStr(info.name), safeNum(info.spellID)
+      for at, t in ipairs(slot.tracks) do
+        local mine = name == t.name
+        for _, tid in ipairs(t.ids) do if tid == id then mine = true end end
+        if mine and not out[at] then
+          out[at] = { name = t.name, index = i, icon = (not isSecret(info.texture)) and info.texture or nil,
+            on = not isSecret(info.active) and info.active == true }
+        end
+      end
+    end
+  end
+  local list = {}
+  for at = 1, #slot.tracks do if out[at] then list[#list + 1] = out[at] end end
+  return list
+end
+
+-- The one a click switches on: the other of the two, or the first when neither is on.
+local function nextTrack(list)
+  for i, t in ipairs(list) do if t.on then return list[i % #list + 1], t end end
+  return list[1], nil
+end
+
+local function switchTracking(slot)
+  if InCombatLockdown and InCombatLockdown() then say("Tracking can be switched after the fight."); return end
+  if IsShiftKeyDown and IsShiftKeyDown() then return end -- (that moves the bar)
+  local to, from = nextTrack(readTracks(slot))
+  if not to or to == from or not C_Minimap.SetTracking then return end
+  local ok, err = pcall(C_Minimap.SetTracking, to.index, true)
+  if not ok and ns.noteError then ns.noteError("RaidBuffs tracking", err) end
+end
+
+-- Should a box that comes and goes be in the bar now?
+local function wanted(slot, st)
+  if not (slot.appear or (SLOTS == MAGE_SLOTS and MAGE_APPEAR[slot.id])) then return true end
+  if slot.kind == "item" or slot.kind == "oil" then return st.active or (st.count or 0) > 0 end
+  return not st.unknown
 end
 
 -- Every item in the bags once: item ID -> stack total (cached until the bags change).
@@ -1272,6 +1430,7 @@ local function updateTimers(now)
       -- Nothing to do about a box you can't use yet, or Well Fed with no stat food in the bags.
       if st.unknown or (slot.restWhenNone and (st.count or 0) == 0) then low = false end
       if slot.kind == "feed" and (st.noPet or not st.happy) then low = false end
+      if slot.cooldown then low = false end -- (one to use in a fight, not to keep up)
       local shouldGlow = low and (not slot.raidOnlyGlow or raid)
       st.rem = rem
       st.low = low
@@ -1280,7 +1439,10 @@ local function updateTimers(now)
         b.timer:SetText(fmtTime(rem))
         if rem <= LOW_SECS then b.timer:SetTextColor(1, 0.82, 0.2) else b.timer:SetTextColor(1, 1, 1) end
       else
-        b.timer:SetText("")
+        -- a cooldown still running, for the boxes that have one
+        local left = st.cdExp and st.cdExp - now or 0
+        b.timer:SetText(left > 0 and fmtTime(left) or "")
+        if left > 0 then b.timer:SetTextColor(0.7, 0.7, 0.7) end
       end
       if shouldGlow then
         setBorder(b, 1, 0.78, 0.15, 1)
@@ -1296,10 +1458,34 @@ local function updateTimers(now)
         setBorder(b, 0.35, 0.30, 0.48, 0.9)
       end
       if b.icon and b.icon.SetDesaturated then
-        b.icon:SetDesaturated((st.unknown or (not st.active and st.count == 0 and slot.kind ~= "spell" and slot.kind ~= "spellstone" and slot.kind ~= "soulstone")) and true or false)
+        b.icon:SetDesaturated((st.unknown or (slot.kind == "gem" and st.count == 0) or (slot.kind == "tracking" and not st.active)
+          or (not st.active and st.cdExp and st.cdExp > now) or (not st.active and st.count == 0 and slot.kind ~= "spell" and slot.kind ~= "spellstone" and slot.kind ~= "soulstone" and slot.kind ~= "gem")) and true or false)
       end
     end
   end
+end
+
+-- Lines the boxes up, leaving out those that aren't wanted now. WoW only lets these buttons be shown,
+-- hidden or moved out of combat, so a change in a fight waits for its end (PLAYER_REGEN_ENABLED refreshes).
+local laidOut
+local function layout()
+  if not bar or not raidBtn then return end
+  local key = {}
+  for i, slot in ipairs(SLOTS) do key[i] = wanted(slot, state[slot.id] or {}) and "1" or "0" end
+  key = table.concat(key)
+  if key == laidOut or (InCombatLockdown and InCombatLockdown()) then return end
+  laidOut = key
+  local n = 0
+  local function put(b)
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", PAD, -(PAD + HEAD + n * (SIZE + GAP)))
+    n = n + 1
+  end
+  for i in ipairs(SLOTS) do
+    if key:sub(i, i) == "1" then put(buttons[i]); buttons[i]:Show() else buttons[i]:Hide() end
+  end
+  put(raidBtn)
+  bar:SetSize(SIZE + PAD * 2, PAD + HEAD + n * (SIZE + GAP) - GAP + PAD)
 end
 
 local function refresh()
@@ -1315,6 +1501,14 @@ local function refresh()
   end
   if isSecret(hasMH) then hasMH = false end
   local mhKind = mainHandKind(hasMH, mhExpMs, mhId, now)
+
+  local camps = readCampBuffs(auras)
+  if #camps == 0 and (inCombat or hadSecret) then
+    for _, c in ipairs(raidState.camps or {}) do
+      if c.exp == 0 or c.exp > now then camps[#camps + 1] = c end
+    end
+  end
+  local campUsed = {}
 
   for i, slot in ipairs(SLOTS) do
     local prev = state[slot.id]
@@ -1369,10 +1563,45 @@ local function refresh()
       st.spell = name
       if name then
         st.icon = (not slot.fixedIcon and spellIcon(id, name)) or slot.icon
-        st.macro = "/cast " .. name
+        st.macro = "/cast " .. (slot.onSelf and "[@player] " or "") .. name
+        if slot.cooldown then
+          -- (in a fight WoW may keep the numbers to itself: then the last ones read still hold)
+          local start, dur = 0, 0
+          if C_Spell and C_Spell.GetSpellCooldown then
+            local ok, c = pcall(C_Spell.GetSpellCooldown, id)
+            if ok and type(c) == "table" then start, dur = safeNum(c.startTime), safeNum(c.duration) end
+          elseif GetSpellCooldown then
+            local ok, a, b = pcall(GetSpellCooldown, id)
+            if ok then start, dur = safeNum(a), safeNum(b) end
+          end
+          if start > 0 and dur > 2 then st.cdExp = start + dur elseif not inCombat then st.cdExp = nil end
+        end
       else
         st.unknown = true -- not learned yet: no click, no glow
         st.icon = slot.icon
+      end
+    elseif slot.kind == "tracking" then
+      st.tracks = readTracks(slot)
+      local to, on = nextTrack(st.tracks)
+      st.unknown = #st.tracks == 0 or nil
+      st.trackTo = to and to ~= on and to.name or nil
+      st.active, st.matched = on ~= nil, on and on.name or nil
+      st.icon = (on and on.icon) or (to and to.icon) or slot.icon
+    elseif slot.kind == "gem" then
+      -- The best gem you can make: missing from the bags is what the box says, and the click makes it. With
+      -- that one there, the click makes the next one down (you can carry one of each).
+      st.icon, st.unknown, st.count = slot.icon, true, 0
+      for _, g in ipairs(slot.gems) do
+        if knownSpell(g.ids, g.name) then
+          local n = itemCount(g.item)
+          if n == 0 then n = itemCount(g.gem) end
+          if st.unknown then
+            st.unknown, st.active = nil, n > 0
+            st.matched, st.icon = g.gem, itemIcon(g.item) or slot.icon
+          end
+          st.count = st.count + n
+          if n == 0 and st.macro == "" then st.macro, st.spell = "/cast " .. g.name, g.name end
+        end
       end
     elseif slot.kind == "pet" then
       st.icon = slot.icon
@@ -1505,7 +1734,13 @@ local function refresh()
       end
     else
       local hit = findAura(auras, slot.auras, slot.spellIDs)
-      if hit then
+      local camp
+      for k, c in ipairs(camps) do
+        if slot.camp and c.kinds[slot.camp] then campUsed[k] = true; camp = camp or c end
+      end
+      if not hit and camp then
+        st.active, st.exp, st.matched = true, camp.exp or 0, camp.name .. " (camp)"
+      elseif hit then
         st.active = true
         st.exp = (hit.exp and hit.exp > 0) and hit.exp or (prevExp > now and prevExp or 0)
         st.dur = (hit.dur and hit.dur > 0) and hit.dur or (prevExp > now and prevDur or 0)
@@ -1577,13 +1812,6 @@ local function refresh()
   -- Raid group buffs summary (flexible alias + spell ID matching, combat/secret-aura protected)
   local have = 0
   local list = {}
-  local camps = readCampBuffs(auras)
-  if #camps == 0 and (inCombat or hadSecret) then
-    for _, c in ipairs(raidState.camps or {}) do
-      if c.exp == 0 or c.exp > now then camps[#camps + 1] = c end
-    end
-  end
-  local campUsed = {}
   for i, rb in ipairs(RAID_BUFFS) do
     local prev = raidState.list[i]
     local hit = findAura(auras, rb.match, rb.spellIDs)
@@ -1667,6 +1895,21 @@ local function refresh()
     end
   end
 
+  if SLOTS == MAGE_SLOTS then
+    -- What the Mage boxes found, for the page's Diagnostics (written only when it changes).
+    local seen = {}
+    for _, slot in ipairs(SLOTS) do
+      local st = state[slot.id]
+      if wanted(slot, st) then
+        seen[#seen + 1] = slot.id .. " " .. (st.unknown and "not learned" or st.active and (st.matched or "on") or "off")
+      end
+    end
+    local tr = {}
+    for _, t in ipairs(state.tracking.tracks or {}) do tr[#tr + 1] = t.name .. (t.on and " on" or " off") end
+    local line = table.concat(seen, ", ") .. "; minimap offers " .. (#tr > 0 and table.concat(tr, ", ") or "no herb or ore tracking")
+    local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+    if diag and diag.mageBar ~= line then diag.mageBar = line end
+  end
   if SLOTS == HUNTER_SLOTS then
     -- What the Hunter boxes found, for the page's Diagnostics (written only when it changes).
     local a, f, p = state.ammo or {}, (state.food and state.food.food) or {}, (state.pet and state.pet.pet) or {}
@@ -1681,6 +1924,7 @@ local function refresh()
     local diag = WarlockSixtyDB and WarlockSixtyDB.diag
     if diag and diag.hunterBar ~= seen then diag.hunterBar = seen end
   end
+  layout()
   applyMacros()
   updateTimers(now)
 end
@@ -1754,6 +1998,19 @@ local function showSlotTooltip(self, slot)
         GameTooltip:AddLine(HAPPY[p.happy] or "", good and 0.35 or 1, good and 1 or 0.82, good and 0.45 or 0.2)
       end
     end
+  elseif slot.kind == "tracking" then
+    if st.active then GameTooltip:AddLine(tostring(st.matched) .. " is on.", 0.35, 1, 0.45)
+    else GameTooltip:AddLine("Nothing tracked. Dying switches it off.", 1, 0.35, 0.35) end
+    if st.trackTo then
+      GameTooltip:AddLine("Click for " .. st.trackTo .. (st.active and " (only one can be on)" or ""), 0.7, 0.9, 1)
+    end
+  elseif slot.kind == "gem" then
+    if st.active then GameTooltip:AddLine(tostring(st.matched) .. " ready.", 0.35, 1, 0.45)
+    else GameTooltip:AddLine("No " .. tostring(st.matched) .. " in your bags.", 1, 0.35, 0.35) end
+  elseif slot.cooldown and not st.active then
+    local left = st.cdExp and st.cdExp - now or 0
+    if left > 0 then GameTooltip:AddLine("On cooldown: " .. fmtTime(left), 0.75, 0.75, 0.75)
+    else GameTooltip:AddLine("Ready", 0.35, 1, 0.45) end
   elseif slot.kind == "feed" then
     local p, f = st.pet or {}, st.food or {}
     if p.dead then
@@ -1815,7 +2072,7 @@ local function showSlotTooltip(self, slot)
     end
   end
   if st.macro and st.macro ~= "" then
-    local action = slot.kind == "spell" and ("Click to cast " .. tostring(st.spell or slot.spell))
+    local action = (slot.kind == "spell" or slot.kind == "gem") and ("Click to cast " .. tostring(st.spell or slot.spell))
       or (slot.kind == "pet" and ((st.macro == "/cast Revive Pet" and "Click to revive your pet")
         or "Click to call your pet (or revive it, or Mend Pet when it's out)"))
       or (slot.kind == "feed" and ((st.food and st.food.id) and ("Click to feed it " .. tostring(st.food.name))
@@ -1900,7 +2157,7 @@ local function build()
     SLOTS, RAID_BUFFS = HUNTER_SLOTS, HUNTER_RAID_BUFFS
   elseif class and class ~= "WARLOCK" then
     lockBar = false
-    SLOTS, RAID_BUFFS = otherSlots(class), otherRaidBuffs(class)
+    SLOTS, RAID_BUFFS = class == "MAGE" and MAGE_SLOTS or otherSlots(class), otherRaidBuffs(class)
   end
   raidState.total = #RAID_BUFFS
   ns.raidBuffs.SLOTS, ns.raidBuffs.RAID_BUFFS = SLOTS, RAID_BUFFS
@@ -1993,6 +2250,9 @@ local function build()
     b.count = b:CreateFontString(nil, "OVERLAY")
     b.count:SetFont("Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
     b.count:SetPoint("BOTTOMRIGHT", -1, 1)
+
+    -- Tracking is a minimap setting, not a spell to cast, so this box has no macro.
+    if slot.kind == "tracking" then b:HookScript("PostClick", function() switchTracking(slot) end) end
 
     if slot.kind == "feed" then
       -- The pet's happiness face, as on the game's pet frame.
@@ -2163,6 +2423,8 @@ evFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
           if not pcall(evFrame.RegisterUnitEvent, evFrame, e, "pet") then pcall(evFrame.RegisterEvent, evFrame, e) end
         end
         pcall(evFrame.RegisterEvent, evFrame, "UNIT_PET")
+      elseif SLOTS == MAGE_SLOTS then
+        for _, e in ipairs({ "MINIMAP_UPDATE_TRACKING", "PLAYER_ALIVE", "PLAYER_UNGHOST" }) do pcall(evFrame.RegisterEvent, evFrame, e) end
       end
       placeBar()
       if opt().raidBuffs then refresh(); bar:Show() else bar:Hide() end
@@ -2178,6 +2440,7 @@ evFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
       if bar and bar:IsShown() then refresh() end
       return
     end
+    if event == "SPELLS_CHANGED" then forgetSpells() end
     if event == "BAG_UPDATE_DELAYED" then forgetBags()
     elseif event == "UNIT_INVENTORY_CHANGED" or event == "PLAYER_ENTERING_WORLD" or event == "SPELLS_CHANGED" then forgetGear()
     elseif event == "GROUP_ROSTER_UPDATE" then forgetSoulstoneHolder() end

@@ -234,9 +234,11 @@ Most of the addon works on every character you log in with, whatever its class, 
 What a class gets that's its own:
 - **Warlock:** the level 60 checklist and page tasks, and the Affliction buff boxes.
 - **Hunter:** the 10-20 route and the Hunter buff boxes (next section).
-- **Any other class:** a checklist with just its crafts and profession routes, and a buffs bar with a Food
-  box for the stats that class wants (Strength and Agility for a Warrior or Rogue, spell damage for a Mage
-  or Priest, any stat food for a Paladin, Shaman or Druid) and the raid buffs it can use.
+- **Mage:** a checklist with just its crafts and profession routes, and the Mage buff boxes ("On a Mage
+  alt" below).
+- **Any other class:** the same checklist, and a buffs bar with a Food
+  box for the stats that class wants (Strength and Agility for a Warrior or Rogue, spell damage for a
+  Priest, any stat food for a Paladin, Shaman or Druid) and the raid buffs it can use.
 
 Only the Warlock's ticks reach the page; every other character keeps its own.
 
@@ -301,6 +303,26 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
     doesn't glow when you have no stat food.
   - **Raid buffs:** the summary counts Blessing of Might instead of Divine Spirit.
 - Diagnostics gets a "Hunter buffs bar" line saying what those boxes found.
+
+### On a Mage alt
+**The buffs bar shows Mage boxes** (`MAGE_SLOTS` in `RaidBuffs.lua`), chosen for Arcane. Three are always there:
+- **Arcane Intellect:** a box of its own, so it isn't in the raid buffs summary, which counts the other
+  five. The click casts it on you. Someone's Arcane Brilliance or a camp's Intellect buff fills it too.
+- **Armor:** Frost Armor, then Ice Armor (30), then Mage Armor (34) as you learn them. Any of the three
+  that's on counts, so another one you cast yourself doesn't make it glow.
+- **Food:** the most spell damage, else Intellect, Stamina or Spirit.
+
+The others join by themselves when they're of use, and go when they aren't:
+- **Herb and ore tracking:** once Find Herbs or Find Minerals is on the minimap's tracking menu. Only one
+  can be on, so the click switches to the other. It glows with neither on, as after dying.
+- **Mana gem:** once you know a Conjure Mana spell. It glows with none of the best gem in your bags; the
+  click makes it, then the next one down.
+- **Presence of Mind** and **Arcane Power:** once talented. They show their cooldown and never glow.
+- **Arcane elixir, Flask of Supreme Power, Wizard Oil:** while one is in your bags or on you.
+
+A spell is found by its Classic ID or by its name in the spellbook. WoW doesn't let these buttons change in
+a fight, so a box joins or goes right after it. Diagnostics gets a "Mage buffs bar" line saying what the
+boxes found.
 - **Minimap quest lines** (any character). WoW draws the tracking dots (Track Beasts and the like)
   itself, so an addon can't put an icon on one dot or know where an untargeted mob is. Instead,
   when you hover dots, under the names the game lists it adds what your open quests want with them:
@@ -335,16 +357,19 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
 
   **On a controller** (Blizzard's gamepad interface), its pointer starts on the lowest level item you can
   disenchant, and the D-pad steps only between those: faded slots, empty slots and the bag's own buttons
-  are skipped until the spell is cast or cancelled. The D-pad goes to the nearest one in the direction
-  pressed, not in level order.
+  are skipped until the spell is cast or cancelled. The D-pad steps by column and row through what's left,
+  not in level order. Items in a bag that's folded shut are passed over.
   - It works by marking buttons "skip" with the function Blizzard made for it
     (`SmartNavigation_MarkFrameIgnored`), only out of combat. Blizzard's own code still moves and
     presses, and nothing is bound: the 1.16 Disenchant key did bind one, and WoW blamed the addon for
     blocked gamepad actions. For the same reason, don't hand that code any of the addon's own frames or a
     button to go to (`SetTargetButtonForFrame`, `AddJumpNavigationOverride`).
+  - Blizzard's first choice when the bags open is the backpack's icon, so the bag icons are marked too.
+    The bags' D-pad grid leaves marked buttons out only when it's made again, so the addon asks for that
+    (`RefreshButtonGroups`) each time the marks change and when they come off. Until 1.26.3 it did neither.
   - `/w60 pointer` switches this part off or on; the fade stays.
   - Diagnostics says why when it doesn't move: switched off, gamepad interface off, pointer not in the bags, or
-    the marks not taken by this client.
+    the marks not taken by this client. "Disenchant pointer, last tries" keeps how the last five went.
 - **Icons over quest mobs** (any character, `Hunt.lua`). WoW: Forever won't let an addon place raid
   markers, and there are only eight. An addon may draw its own art on a nameplate, though, so every mob
   your open quests want gets one by itself: no key, no targeting, any number of mobs, in combat too.

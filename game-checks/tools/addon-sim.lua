@@ -2483,8 +2483,11 @@ do
       local e = bag == 0 and slots[slot]
       if e then return { itemID = e[1], quality = e[2], stackCount = 1 } end
     end
-    GetItemInfoInstant = function(id) local i = iteminfo[id]; if i then return id, "", "", "", 1, i[1], 0 end return gii(id) end
-    GetItemInfo = function(id) local i = iteminfo[id]; if i then return "Item " .. id, "", 2, i[2] end return gi(id) end
+    -- Forever (1.60.1.71619) has these only in C_Item: its own code never defines or calls the old names
+    local cinst, cinfo = C_Item.GetItemInfoInstant, C_Item.GetItemInfo
+    C_Item.GetItemInfoInstant = function(id) local i = iteminfo[id]; if i then return id, "", "", "", 1, i[1], 0 end return (cinst or gii)(id) end
+    C_Item.GetItemInfo = function(id) local i = iteminfo[id]; if i then return "Item " .. id, "", 2, i[2] end return (cinfo or gi)(id) end
+    GetItemInfoInstant, GetItemInfo = nil, nil
     local current = false
     IsCurrentSpell = function(id) return current and id == 13262 end
     local function alphas() local t = {}; for i, b in ipairs(btns) do t[i] = b.alpha end; return table.concat(t, " ") end
@@ -2516,72 +2519,116 @@ do
       InputUtil = { IsGamepadUIEnabled = function() return padOn end }
       local bag, order = ContainerFrame1, {}
       local close, own = button(0), button(0)
-      close.GetObjectType, own.GetObjectType = function() return "Button" end, function() return "Button" end
+      local icon = button(0) -- the backpack's icon, in the same grid as the items: Blizzard's own first choice
+      close.kind, own.kind = "Button", "Button"
       own.smartNavigationIgnored = true -- one Blizzard skips itself
-      for _, b in ipairs({ close, own, unpack(btns) }) do order[#order + 1] = b; b.GetParent = function() return bag end end
+      for _, b in ipairs({ close, icon, own, unpack(btns) }) do
+        order[#order + 1] = b
+        b.GetParent = function() return bag end
+        b.GetObjectType = function(self) return self.kind or "ItemButton" end
+        b.IsObjectType = function(self, t) return t == "Button" or t == self:GetObjectType() end
+        b.IsVisible, b.IsRectValid = function() return true end, function(self) return not self.folded end
+      end
       bag.GetChildren = function() return unpack(order) end
       local other = { GetParent = function() end }
-      SmartNavigation = { activeInfo = { frame = bag, lastButton = close }, currentButton = close,
+      -- As in Blizzard's SmartNavigation.lua (1.60.1.71619): the first button is the last one used, else the
+      -- window's own first choice, else the top left one. The D-pad in the bags steps through a grid that is
+      -- only made again by RefreshButtonGroups, and doesn't look at the skip marks itself.
+      local function valid(b) return b and not SmartNavigation_IsFrameIgnored(b) and b:IsVisible() and b:IsRectValid() end
+      local function opened() return { frame = bag, targetButton = icon, useGrid = true, buttonGroups = { mainGroup = { buttons = order, scrollFrames = {} } } } end
+      SmartNavigation = { activeInfo = opened(), currentButton = icon,
         GetCurrentButton = function(self) return self.currentButton end,
+        RefreshButtonGroups = function(self, ...)
+          given = given + select("#", ...)
+          local info = self.activeInfo
+          if not gate() or not info then return end
+          info.buttonGroups = { mainGroup = { buttons = info.frame == bag and order or {}, scrollFrames = {} } }
+          info.grid = {}
+          for _, b in ipairs(info.buttonGroups.mainGroup.buttons) do if valid(b) then info.grid[#info.grid + 1] = b end end
+        end,
         SelectFirstButton = function(self, ...)
           given = given + select("#", ...)
           if not gate() then return end
-          if not SmartNavigation_IsFrameIgnored(self.activeInfo.lastButton) then self.currentButton = self.activeInfo.lastButton; return end
-          for _, b in ipairs(order) do if not SmartNavigation_IsFrameIgnored(b) then self.currentButton = b; return end end
+          local info = self.activeInfo
+          if valid(info.lastButton) then self.currentButton = info.lastButton; return end
+          if valid(info.targetButton) then self.currentButton = info.targetButton; return end
+          self.currentButton = nil
+          for _, b in ipairs(info.buttonGroups.mainGroup.buttons) do if valid(b) then self.currentButton = b; return end end
         end }
-      local function reach() local t = {}; for i, b in ipairs(btns) do if not SmartNavigation_IsFrameIgnored(b) then t[#t + 1] = i end end; return table.concat(t, " ") end
+      SmartNavigation:RefreshButtonGroups()
+      -- what the D-pad steps through in the bags: item slots by number, then how many other buttons
+      local function reach()
+        local t, others, at = {}, 0, {}
+        for i, b in ipairs(btns) do at[b] = i end
+        for _, b in ipairs(SmartNavigation.activeInfo.grid) do if at[b] then t[#t + 1] = at[b] else others = others + 1 end end
+        return table.concat(t, " ") .. (others > 0 and " +" .. others or "")
+      end
+      local ALL = "1 2 3 4 5 6 7 +2"
       local function wait(on) current, targetingFlag = on, on; fire("CURRENT_SPELL_CAST_CHANGED"); settle() end
-      check(reach() == "1 2 3 4 5 6 7", "nothing is skipped while Disenchant isn't waiting")
+      check(reach() == ALL, "nothing is skipped while Disenchant isn't waiting")
       wait(true)
-      check(SmartNavigation.currentButton == btns[3], "Disenchant waiting: the pointer starts on the lowest level item (19), not the first in the bag (24)")
-      check(reach() == "1 3 5 6" and SmartNavigation_IsFrameIgnored(close), "...and the D-pad reaches only what can be disenchanted, not the bag's own buttons")
+      check(SmartNavigation.currentButton == btns[3], "Disenchant waiting: the pointer starts on the lowest level item (19), not on the backpack's icon or the first in the bag (24)")
+      check(reach() == "1 3 5 6" and SmartNavigation_IsFrameIgnored(close) and SmartNavigation_IsFrameIgnored(icon), "...and the D-pad reaches only what can be disenchanted, not the bag's own buttons")
       check(WarlockSixtyDB.diag.disenchant:find("pointer on the lowest of 4 items, level 19", 1, true) and given == 0, "...and Diagnostics says so; Blizzard's code is handed none of the addon's frames")
       SmartNavigation.currentButton = btns[5]; settle()
       check(SmartNavigation.currentButton == btns[5], "moving on isn't undone")
       wait(false)
-      check(reach() == "1 2 3 4 5 6 7" and not SmartNavigation_IsFrameIgnored(close) and own.smartNavigationIgnored, "cast or cancelled: every slot is back in reach, and Blizzard's own marks are left alone")
+      check(reach() == ALL and not SmartNavigation_IsFrameIgnored(close) and own.smartNavigationIgnored, "cast or cancelled: every slot is back in reach, and Blizzard's own marks are left alone")
       slots[3] = { 9002, 1 }; wait(true)
       check(SmartNavigation.currentButton == btns[5], "the next Disenchant starts on the next lowest")
       -- a fight starts while it waits
       fire("PLAYER_REGEN_DISABLED"); state.combat = true; settle()
-      check(reach() == "1 2 3 4 5 6 7" and blocked == 0, "a fight starts: the marks are off before WoW locks them")
+      check(reach() == ALL and blocked == 0, "a fight starts: the marks are off before WoW locks them")
       wait(false); wait(true); wait(false)
-      check(reach() == "1 2 3 4 5 6 7" and blocked == 0, "in combat nothing is marked, and nothing is blocked")
+      check(reach() == ALL and blocked == 0, "in combat nothing is marked, and nothing is blocked")
       state.combat = false; wait(true); state.combat = true; wait(false)
-      check(reach() ~= "1 2 3 4 5 6 7" and blocked == 0, "(locked before they came off)")
+      check(reach() ~= ALL and blocked == 0, "(locked before they came off)")
       state.combat = false; fire("PLAYER_REGEN_ENABLED")
-      check(reach() == "1 2 3 4 5 6 7", "...they come off after the fight")
+      check(reach() == ALL, "...they come off after the fight")
       -- the pointer is in another window, or the gamepad interface is off
-      SmartNavigation.activeInfo, SmartNavigation.currentButton = { frame = other }, other; wait(true)
+      local away = { frame = other, buttonGroups = { mainGroup = { buttons = {}, scrollFrames = {} } }, grid = {} }
+      SmartNavigation.activeInfo, SmartNavigation.currentButton = away, other; wait(true)
       check(SmartNavigation.currentButton == other and WarlockSixtyDB.diag.disenchant:find("isn't in the bags", 1, true), "the pointer in another window is left there")
-      SmartNavigation.activeInfo = { frame = bag, lastButton = close }; settle()
+      SmartNavigation.activeInfo, SmartNavigation.currentButton = opened(), icon; SmartNavigation:RefreshButtonGroups(); settle()
       check(SmartNavigation.currentButton == btns[5], "...until the bags have it")
       SlashCmdList.WARLOCKSIXTY("pointer")
-      check(reach() == "1 2 3 4 5 6 7", "/w60 pointer switches it off at once"); settle()
-      check(reach() == "1 2 3 4 5 6 7" and alphas() ~= "1 1 1 1 1 1 1" and WarlockSixtyDB.diag.disenchant:find("switched off", 1, true), "...and the bags still fade")
+      check(reach() == ALL, "/w60 pointer switches it off at once"); settle()
+      check(reach() == ALL and alphas() ~= "1 1 1 1 1 1 1" and WarlockSixtyDB.diag.disenchant:find("switched off", 1, true), "...and the bags still fade")
       SlashCmdList.WARLOCKSIXTY("pointer")
       wait(false); padOn = false; wait(true)
-      check(reach() == "1 2 3 4 5 6 7", "with mouse and keyboard nothing is marked"); wait(false)
+      check(reach() == ALL, "with mouse and keyboard nothing is marked"); wait(false)
       padOn = true
+      -- a folded bag's items can't be pointed at: the next one that can is taken
+      SmartNavigation.activeInfo, SmartNavigation.currentButton = opened(), icon; SmartNavigation:RefreshButtonGroups()
+      slots[3] = { 9007, 3 }; btns[3].folded = true; wait(true)
+      check(SmartNavigation.currentButton == btns[5] and reach() == "1 5 6", "an item in a folded bag is passed over"); wait(false)
+      slots[3] = { 9002, 1 }; btns[3].folded = nil
+      check(WarlockSixtyDB.diag.pointer and WarlockSixtyDB.diag.pointer:find("pointer on the lowest of 3 items, level 22", 1, true), "Diagnostics keeps the last tries, also after the spell is over")
+      SmartNavigation:RefreshButtonGroups()
       -- the same stepping at a vendor (Worth.lua picks the items)
       do
         local all, frame = {}, { [bag] = true }
         for _, b in ipairs(btns) do all[b] = true end
-        SmartNavigation.activeInfo, SmartNavigation.currentButton = { frame = bag, lastButton = close }, close
+        SmartNavigation.activeInfo, SmartNavigation.currentButton = opened(), close
+        SmartNavigation.activeInfo.lastButton = close
+        SmartNavigation:RefreshButtonGroups()
         hns.steps.go(all, { { b = btns[2] }, { b = btns[6] } }, frame)
         check(SmartNavigation.currentButton == btns[2] and reach() == "2 6" and WarlockSixtyDB.diag.step == "pointer on one of 2 to sell", "at a vendor the pointer goes to the first item to sell and steps only between those")
         hns.steps.go(all, { { b = btns[6] } }, frame)
         check(SmartNavigation.currentButton == btns[6] and reach() == "6", "that one sold, it moves on to the next")
-        SmartNavigation.currentButton, SmartNavigation.activeInfo = other, { frame = other }
+        local bags = SmartNavigation.activeInfo
+        SmartNavigation.currentButton, SmartNavigation.activeInfo = other, away
         hns.steps.go(all, { { b = btns[6] } }, frame)
         check(SmartNavigation.currentButton == other, "in the vendor's own window it's left alone")
+        SmartNavigation.activeInfo = bags
         hns.steps.stop()
-        check(reach() == "1 2 3 4 5 6 7", "and afterwards every slot is back in reach")
+        check(reach() == ALL, "and afterwards every slot is back in reach")
         SmartNavigation.currentButton = close
       end
       SmartNavigation, SmartNavigation_MarkFrameIgnored, SmartNavigation_ClearIgnoreStatus, SmartNavigation_IsFrameIgnored, InputUtil = nil, nil, nil, nil, nil
     end
     C_Container.GetContainerItemInfo, GetItemInfoInstant, GetItemInfo, IsCurrentSpell, ContainerFrame1 = cii, gii, gi, nil, nil
+    C_Item.GetItemInfoInstant, C_Item.GetItemInfo = cinst, cinfo
   end
   hprofs[2] = { "Enchanting", 136244, 300, 300 }
   fire("SKILL_LINES_CHANGED"); settle(); hns.checklist.refresh()
@@ -3844,6 +3891,96 @@ do
     "with no profession it says what would show there")
   check(ps.raidBuffs.ui().raidState.total == 6 and ps.raidBuffs.ui().buttons[1].slot.stats[1] == "spell damage", "a Priest gets caster food and buffs")
   ps.checklist.toggle()
+
+  function mageSim() -- (a function: Lua allows 200 locals in one)
+    local realKnown, realCount, realItem, realSB, realMap, realEnum = IsPlayerSpell, GetItemCount, C_Item.GetItemCount, C_SpellBook, C_Minimap, Enum
+    local realEnch = GetWeaponEnchantInfo
+    GetWeaponEnchantInfo = function() return false, 0, 0, 0, false, 0, 0, 0 end
+    local known, have, cds = {}, {}, {}
+    IsPlayerSpell = function(id) return known[id] == true end
+    C_Item.GetItemCount = function(key) return have[key] or 0 end
+    local tracks, switched = {}, {}
+    C_Minimap = { GetNumTrackingTypes = function() return #tracks end, GetTrackingInfo = function(i) return tracks[i] end,
+      SetTracking = function(i, on)
+        switched[#switched + 1] = i
+        for k, t in ipairs(tracks) do if t.spellID then t.active = on and k == i end end -- only one herb or ore tracking at a time
+        fire("MINIMAP_UPDATE_TRACKING")
+      end }
+    local mg = alt("Testmage", "Mage", "MAGE", { { "Herbalism", 1, 1, 75 }, { "Mining", 2, 1, 75 } }, 1)
+    local ui, clock, realGet = mg.raidBuffs.ui(), T, GetTime
+    GetTime = function() return clock end
+    local box = {}
+    for _, b in ipairs(ui.buttons) do box[b.slot.id] = b end
+    local function look(e) clock = clock + 1; fire(e or "SPELLS_CHANGED"); settle() end
+    local function shown() local t = {}; for _, b in ipairs(ui.buttons) do if b.shown then t[#t + 1] = b.slot.id end end return table.concat(t, " ") end
+    look()
+    check(shown() == "intellect armor food" and ui.state.intellect.unknown and not box.intellect.glow.shown,
+      "a new Mage: Arcane Intellect, Armor and Food, and no glow for a spell that isn't learned")
+    local names = {}
+    for _, rb in ipairs(mg.raidBuffs.RAID_BUFFS) do names[#names + 1] = rb.name end
+    check(ui.raidState.total == 5 and not table.concat(names, ","):find("Arcane Intellect", 1, true), "Arcane Intellect isn't one of the Mage's raid buffs")
+    known[1459], known[168] = true, true; look()
+    check(box.intellect.attrs.macrotext == "/cast [@player] Arcane Intellect" and box.intellect.glow.shown, "learned and missing: it glows, and the click casts it on you")
+    check(box.armor.attrs.macrotext == "/cast Frost Armor" and box.armor.glow.shown, "the Armor box casts Frost Armor")
+    auras = { { name = "Arcane Brilliance", dur = 3600, exp = clock + 3000 }, { name = "Frost Armor", dur = 1800, exp = clock + 1700 } }; look("UNIT_AURA")
+    fire("UNIT_AURA", "player"); settle()
+    check(ui.state.intellect.active and ui.state.armor.active and not box.intellect.glow.shown and not box.armor.glow.shown and ui.raidBtn.value.text == "0/5",
+      "someone's Arcane Brilliance fills it, Frost Armor fills the other, and neither counts as a raid buff")
+    known[7302] = true; look(); local ice = box.armor.attrs.macrotext
+    known[6117] = true; look()
+    check(ice == "/cast Ice Armor" and box.armor.attrs.macrotext == "/cast Mage Armor" and ui.state.armor.active, "it moves on to Ice Armor, then Mage Armor, and the armor that's up still counts")
+    auras = { { name = "Incense Candle", dur = 3600, exp = clock + 3000, spellId = 1229513 } }
+    GetSpellDescription = function() return "Intellect increased by 8." end
+    clock = clock + 1; fire("UNIT_AURA", "player"); settle()
+    check(ui.state.intellect.active and ui.state.intellect.matched == "Incense Candle (camp)" and #ui.raidState.campExtra == 0, "a camp's Intellect buff fills the Arcane Intellect box, and isn't listed as an extra")
+    GetSpellDescription = nil
+    auras = {}
+    -- herbalism and mining
+    tracks = { { name = "Mailbox", active = false }, { name = "Find Minerals", spellID = 2580, active = false }, { name = "Find Herbs", spellID = 2383, active = false } }
+    look("MINIMAP_UPDATE_TRACKING")
+    check(shown() == "intellect armor tracking food" and box.tracking.glow.shown, "with a gathering profession the tracking box joins the bar, and glows with nothing tracked")
+    box.tracking.scripts.PostClick(box.tracking); clock = clock + 1; settle(); look("MINIMAP_UPDATE_TRACKING")
+    check(tracks[3].active and ui.state.tracking.matched == "Find Herbs" and not box.tracking.glow.shown and box.tracking.attrs.macrotext == "", "a click switches Find Herbs on")
+    box.tracking.scripts.PostClick(box.tracking); clock = clock + 1; settle(); look("MINIMAP_UPDATE_TRACKING")
+    check(tracks[2].active and not tracks[3].active and ui.state.tracking.matched == "Find Minerals", "and the next one Find Minerals")
+    state.combat = true
+    local n0 = #switched; box.tracking.scripts.PostClick(box.tracking)
+    check(#switched == n0, "not in a fight")
+    -- what's learned or picked up in a fight waits for its end
+    known[759], have[9155] = true, 2; look(); look("BAG_UPDATE_DELAYED")
+    check(shown() == "intellect armor tracking food", "in a fight no box comes or goes")
+    state.combat = false; look("PLAYER_REGEN_ENABLED")
+    check(shown() == "intellect armor tracking gem elixir food", "...they join after it: the mana gem's spell and the Arcane Elixir in the bags")
+    check(box.gem.attrs.macrotext == "/cast Conjure Mana Agate" and box.gem.glow.shown and not box.elixir.glow.shown, "no mana gem: it glows, and the click makes one; the elixir only glows in a raid")
+    have[5514] = 1; look("BAG_UPDATE_DELAYED")
+    check(ui.state.gem.active and not box.gem.glow.shown and box.gem.attrs.macrotext == "", "with the gem there, nothing is left to make")
+    have[9155] = nil; look("BAG_UPDATE_DELAYED")
+    check(shown() == "intellect armor tracking gem food", "the last elixir gone, its box goes")
+    -- the talents, known only by name in the spellbook
+    Enum = setmetatable({ SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 1, FutureSpell = 2 } }, { __index = realEnum })
+    C_SpellBook = { GetNumSpellBookSkillLines = function() return 1 end, GetSpellBookSkillLineInfo = function() return { itemIndexOffset = 0, numSpellBookItems = 2 } end,
+      GetSpellBookItemInfo = function(i) return ({ { name = "Presence of Mind", itemType = 1 }, { name = "Arcane Power", itemType = 2 } })[i] end }
+    local realCD = GetSpellCooldown
+    local cs = C_Spell; C_Spell = { GetSpellCooldown = function() return { startTime = cds[1] or 0, duration = cds[2] or 0 } end }
+    look()
+    check(shown() == "intellect armor tracking gem pom food" and box.pom.attrs.macrotext == "/cast Presence of Mind" and not box.pom.glow.shown,
+      "Presence of Mind joins when it's learned (Arcane Power, not yet, doesn't), and never glows")
+    cds = { clock, 180 }; look("SPELL_UPDATE_COOLDOWN")
+    check(box.pom.timer.text == "3m" and not ui.state.pom.active, "its cooldown counts down in the box")
+    local tip, addLine = {}, GameTooltip.AddLine
+    GameTooltip.AddLine = function(_, t) tip[#tip + 1] = t end
+    for _, b in ipairs(ui.buttons) do if b.shown then b.scripts.OnEnter(b) end end
+    GameTooltip.AddLine = addLine
+    tip = table.concat(tip, "\n")
+    check(tip:find("Find Minerals is on.", 1, true) and tip:find("Click for Find Herbs", 1, true) and tip:find("Mana Agate ready.", 1, true) and tip:find("On cooldown: ", 1, true), "their tooltips say it in words")
+    check(WarlockSixtyDB.diag.mageBar:find("tracking Find Minerals", 1, true) and WarlockSixtyDB.diag.mageBar:find("minimap offers Find Herbs off, Find Minerals on", 1, true), "Diagnostics say what the Mage boxes found")
+    IsPlayerSpell, GetItemCount, C_Item.GetItemCount, C_SpellBook, C_Minimap, Enum, GetSpellCooldown, C_Spell, GetTime = realKnown, realCount, realItem, realSB, realMap, realEnum, realCD, cs, realGet
+    GetWeaponEnchantInfo = realEnch
+    WarlockSixtyDB.diag.mageBar = nil
+    WarlockSixtyDB.chars["Testmage - Forever"] = nil
+  end
+  mageSim()
+
   local before = #chat
   SlashCmdList.WARLOCKSIXTY("profit"); SlashCmdList.WARLOCKSIXTY("ah")
   check(#chat > before, "the slash commands answer there too")

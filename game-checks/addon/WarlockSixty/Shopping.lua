@@ -495,8 +495,10 @@ local function deAlpha(bag, slot, skill)
   end
   if not id then return nil end
   local classID
-  if GetItemInfoInstant then
-    local ok, _, _, _, _, _, c = pcall(GetItemInfoInstant, id)
+  -- (Forever has it only in C_Item. With the old name alone nothing had a class, so every item faded.)
+  local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+  if instant then
+    local ok, _, _, _, _, _, c = pcall(instant, id)
     if ok then classID = c end
   end
   quality = tonumber(quality) or 0
@@ -552,7 +554,11 @@ end
 -- (SmartNavigation_MarkFrameIgnored: a plain yes/no, out of combat only), and its own code still
 -- picks, moves to and presses the buttons: no key or button is bound, and none of the addon's frames
 -- or buttons is handed to it, as that could get the press on an item blocked. To start on the one
--- wanted, all the others are marked too for the moment Blizzard picks its first button.
+-- wanted, all the others are marked too for the moment Blizzard picks its first button. That includes the
+-- bag icons above the items: the backpack's is Blizzard's own first choice each time the bags open.
+-- The D-pad steps through a grid Blizzard keeps, which leaves marked buttons out only when it's made
+-- again (RefreshButtonGroups), so that's asked for each time the marks change. (Read in
+-- Blizzard_GamepadSmartNavigation/SmartNavigation.lua, 1.60.1.71619.)
 local nav = { marked = {}, tries = 0 }
 
 local function navLocked()
@@ -576,7 +582,8 @@ function navReady()
   if opt and opt.dePointerOff then nav.note = "pointer switched off (/w60 pointer)"; return false end
   if nav.works == false then nav.note = "WoW doesn't take the skip marks"; return false end
   if type(SmartNavigation) ~= "table" or type(SmartNavigation.GetCurrentButton) ~= "function"
-    or type(SmartNavigation.SelectFirstButton) ~= "function" or not SmartNavigation_MarkFrameIgnored
+    or type(SmartNavigation.SelectFirstButton) ~= "function" or type(SmartNavigation.RefreshButtonGroups) ~= "function"
+    or not SmartNavigation_MarkFrameIgnored
     or not SmartNavigation_ClearIgnoreStatus or not SmartNavigation_IsFrameIgnored then
     nav.note = "no gamepad pointer in this client"
     return false
@@ -600,14 +607,30 @@ function navReady()
   return true
 end
 
+-- Marks or unmarks one button; true when that changed it.
 local function navSkip(b, skip)
   if skip and not nav.marked[b] then
     -- (one Blizzard skips anyway stays its business)
     local ok, already = pcall(SmartNavigation_IsFrameIgnored, b)
-    if ok and not already and pcall(SmartNavigation_MarkFrameIgnored, b) then nav.marked[b] = true end
+    if ok and not already and pcall(SmartNavigation_MarkFrameIgnored, b) then nav.marked[b] = true; return true end
   elseif not skip and nav.marked[b] then
-    if pcall(SmartNavigation_ClearIgnoreStatus, b) then nav.marked[b] = nil end
+    if pcall(SmartNavigation_ClearIgnoreStatus, b) then nav.marked[b] = nil; return true end
   end
+  return false
+end
+
+-- The window the pointer is in, when that's one of these bags.
+local function navBag(frames)
+  local info = SmartNavigation.activeInfo
+  local f = type(info) == "table" and info.frame
+  return f and frames[f] and f or nil
+end
+
+-- Has Blizzard list the buttons and make the D-pad's grid again, for the window the pointer is in. If the
+-- bags are open but the pointer is elsewhere by now, they're named.
+local function navRefresh(f)
+  if navBag({ [f] = true }) then pcall(SmartNavigation.RefreshButtonGroups, SmartNavigation)
+  elseif f.IsShown and f:IsShown() then pcall(SmartNavigation.RefreshButtonGroups, SmartNavigation, f) end
 end
 
 -- Takes every mark off: right away, or after the fight if one has started.
@@ -617,6 +640,9 @@ local function navRestore()
   local all = {}
   for b in pairs(nav.marked) do all[#all + 1] = b end
   for _, b in ipairs(all) do navSkip(b, false) end
+  local f = nav.frame
+  nav.frame = nil
+  if f then navRefresh(f) end
 end
 
 --- /w60 pointer: switches this part off or on (the fade stays). Returns whether it's on now.
@@ -628,54 +654,61 @@ function ns.togglePointer()
   return not off
 end
 
--- Is the pointer in the bags? Its button is in one, or the window it's in is one (or holds them).
-local function navInBags(frames)
-  local b, up = navCurrent(), 0
-  while type(b) == "table" and b.GetParent and up < 12 do
-    if frames[b] then return true end
-    b, up = b:GetParent(), up + 1
+-- Every button Blizzard's pointer can go to in that window, from its own list: { [button] = true }.
+local function navButtons()
+  local all, info = {}, SmartNavigation.activeInfo
+  local groups = type(info) == "table" and info.buttonGroups
+  local g = type(groups) == "table" and (groups.focusedGroup or groups.mainGroup)
+  if type(g) ~= "table" then return all end
+  for _, b in ipairs(g.buttons or {}) do all[b] = true end
+  for _, sf in ipairs(g.scrollFrames or {}) do
+    for _, b in ipairs(sf.buttons or {}) do all[b] = true end
   end
-  local info = SmartNavigation.activeInfo
-  if type(info) ~= "table" then return false end
-  for f in pairs(frames) do
-    local p, n = f, 0
-    while type(p) == "table" and p ~= UIParent and n < 6 do
-      for _, v in pairs(info) do if v == p then return true end end
-      p, n = p.GetParent and p:GetParent() or nil, n + 1
-    end
-  end
-  return false
+  return all
 end
 
--- The bag window's own buttons (search, sort, close...): fn(button).
-local function navOthers(f, items, fn, depth)
-  if not f.GetChildren then return end
-  for _, c in ipairs({ f:GetChildren() }) do
-    if type(c) == "table" and not items[c] and not (c.IsForbidden and c:IsForbidden()) then
-      local kind = c.GetObjectType and c:GetObjectType()
-      if kind == "Button" or kind == "EditBox" or kind == "CheckButton" or kind == "DropdownButton" then fn(c)
-      elseif depth < 3 then navOthers(c, items, fn, depth + 1) end
-    end
+-- Can the pointer go to it? Not when its bag is folded shut: the button then has no place on screen.
+local function navOnScreen(b)
+  local function no(k)
+    if type(b[k]) ~= "function" then return false end
+    local ok, v = pcall(b[k], b)
+    return ok and not v
   end
+  return not no("IsVisible") and not no("IsRectValid")
 end
 
--- items: { [button] = true }, picks: the ones to disenchant, lowest level first, frames: { [bag frame] = true }
-local function navApply(items, picks, frames)
-  if #picks == 0 then nav.note = "nothing to disenchant in the open bags"; navRestore(); return end
+-- found: the ones to disenchant, lowest level first, frames: { [bag frame] = true }
+local function navApply(found, frames)
+  if #found == 0 then nav.note = "nothing to disenchant in the open bags"; navRestore(); return end
   if not navReady() then return end
-  local isPick = {}
-  for _, p in ipairs(picks) do isPick[p.b] = true end
-  for b in pairs(items) do navSkip(b, not isPick[b]) end
-  for f in pairs(frames) do navOthers(f, items, function(c) navSkip(c, true) end, 1) end
-  if nav.aimed or nav.tries >= 3 then return end
-  if not navInBags(frames) then nav.note = "the pointer isn't in the bags"; return end
-  nav.tries = nav.tries + 1
-  for i = 2, #picks do navSkip(picks[i].b, true) end
-  pcall(SmartNavigation.SelectFirstButton, SmartNavigation)
-  for i = 2, #picks do navSkip(picks[i].b, false) end
-  nav.aimed = navCurrent() == picks[1].b
-  nav.note = nav.aimed and ("pointer on the lowest of %d items, level %s"):format(#picks, tostring(picks[1].level or "?"))
-    or "the pointer didn't move"
+  local f = navBag(frames)
+  if not f then nav.note = "the pointer isn't in the bags"; return end
+  local picks, isPick = {}, {}
+  for _, p in ipairs(found) do
+    if navOnScreen(p.b) then picks[#picks + 1] = p; isPick[p.b] = true end
+  end
+  if #picks == 0 then nav.note = "they're all in a folded bag"; navRestore(); return end
+  nav.frame = f
+  local aim = not nav.aimed and nav.tries < 3
+  if aim then navRefresh(f) end -- (the list may be from before the items were in the window)
+  local all, changed = navButtons(), false
+  local ready = all[picks[1].b]
+  for b in pairs(all) do changed = navSkip(b, not isPick[b]) or changed end
+  if aim and ready then
+    nav.tries = nav.tries + 1
+    for i = 2, #picks do navSkip(picks[i].b, true) end
+    pcall(SmartNavigation.SelectFirstButton, SmartNavigation)
+    for i = 2, #picks do navSkip(picks[i].b, false) end
+    nav.aimed = navCurrent() == picks[1].b
+  end
+  if changed then navRefresh(f) end
+  if nav.aimed then
+    if aim then nav.note = ("pointer on the lowest of %d items, level %s"):format(#picks, tostring(picks[1].level or "?")) end
+  elseif not ready then nav.note = "Blizzard's list doesn't have the item yet"
+  else
+    local at = navCurrent()
+    nav.note = ("the pointer didn't move (%d items, it's on %s)"):format(#picks, at and tostring(at.GetName and at:GetName() or "a button with no name") or "nothing")
+  end
 end
 
 local function deRestore()
@@ -688,10 +721,10 @@ local function deApply()
   local skill = 0
   if ns.hunter and ns.hunter.prof and ns.PROFS and ns.PROFS.enchanting then skill = ns.hunter.prof.skill("enchanting") end
   local n, faded = 0, 0
-  local items, picks, frames = {}, {}, {}
+  local picks, frames = {}, {}
   eachBagButton(function(b, bag, slot, f)
     local a, level = deAlpha(bag, slot, skill)
-    items[b], frames[f] = true, true
+    frames[f] = true
     if a == 1 then picks[#picks + 1] = { b = b, level = level, at = n } end
     a = a or 1
     n = n + 1
@@ -710,16 +743,28 @@ local function deApply()
     return x.at < y.at
   end)
   nav.note = nav.aimed and nav.note or nil
-  local ok, err = pcall(navApply, items, picks, frames)
+  local ok, err = pcall(navApply, picks, frames)
   if not ok then nav.note = "error: " .. tostring(err):sub(1, 120) end
   local diag = WarlockSixtyDB and WarlockSixtyDB.diag
   local seen = ("%d bag slots looked at, %d faded (Enchanting %d); %s"):format(n, faded, skill, nav.note or "pointer left alone")
   if diag and diag.disenchant ~= seen then diag.disenchant = seen end
+  de.last = nav.note or de.last
+end
+
+-- How the last five waits ended, newest first: one line in Diagnostics.
+local function deNote()
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  if not diag or not de.last then return end
+  local list = { (date and date("%H:%M") or "?") .. " " .. de.last }
+  for one in tostring(diag.pointer or ""):gmatch("[^|]+") do
+    if #list < 5 then list[#list + 1] = one:match("^%s*(.-)%s*$") end
+  end
+  diag.pointer, de.last = table.concat(list, " | "), nil
 end
 
 local function deTick()
   if not de.on then return end
-  if not deWaiting() then de.on = false; deRestore(); return end
+  if not deWaiting() then de.on = false; deRestore(); deNote(); return end
   pcall(deApply)
   -- (sooner at first: WoW opens the bags for Disenchant in the same moment)
   de.ticks = (de.ticks or 0) + 1
@@ -732,6 +777,7 @@ local function deCheck()
   elseif de.on then
     de.on = false
     deRestore()
+    deNote()
   end
 end
 
@@ -743,7 +789,7 @@ ns.steps = {
     local at, isPick = navCurrent(), false
     for _, p in ipairs(picks) do if p.b == at then isPick = true end end
     if nav.aimed and at and items[at] and not isPick then nav.aimed, nav.tries = nil, 0 end -- that one's sold: on to the next
-    navApply(items, picks, frames)
+    navApply(picks, frames)
     local diag = WarlockSixtyDB and WarlockSixtyDB.diag
     local seen = nav.note and nav.note:gsub("the lowest of (%d+) items.*", "one of %1 to sell")
     if diag and seen and diag.step ~= seen then diag.step = seen end

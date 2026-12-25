@@ -142,6 +142,9 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   g.diag = { ...g.diag, hunterBar: 'ammo 250 (Sharp Arrow); food no Well Fed food; pet none out' };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }),
     /Hunter buffs bar: ammo 250 \(Sharp Arrow\); food no Well Fed food; pet none out/);
+  assert.doesNotMatch(text, /Mage buffs bar/, 'no Mage line until a Mage logs in');
+  g.diag = { ...g.diag, mageBar: 'intellect on, armor Frost Armor; minimap offers Find Herbs on' };
+  assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Mage buffs bar: intellect on, armor Frost Armor; minimap offers Find Herbs on/);
   g.diag = { ...g.diag, hunt: '3 icons drawn, 1 alarms (last: Mazzranache); hunting 1' };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Hunt: 3 icons drawn, 1 alarms \(last: Mazzranache\); hunting 1/);
   assert.match(text, /Lua errors seen in game.*\n  - 3x Blizzard_X\.lua:1: oops/, 'what the addon recorded comes through');
@@ -162,13 +165,14 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Loot in a group: loot method 3; 4x event yes, asked true\/false, faced no: refused/);
   g.diag = { ...g.diag, interact: '4 changes; last object: Serpentbloom, cursor pickup' };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Interact target: 4 changes; last object: Serpentbloom, cursor pickup/);
-  g.diag = { ...g.diag, disenchant: '7 bag slots looked at, 4 faded (Enchanting 75)', petProbe: 'GetPetHappiness=nil; family Cat' };
+  g.diag = { ...g.diag, disenchant: '7 bag slots looked at, 4 faded (Enchanting 75)', pointer: '20:14 pointer on the lowest of 3 items, level 22', petProbe: 'GetPetHappiness=nil; family Cat' };
   g.diag = { ...g.diag, sold: "2 of 3, 1s 80c; didn't sell: Worn Boots" };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Sold at a vendor: 2 of 3, 1s 80c; didn't sell: Worn Boots/);
   g.diag = { ...g.diag, rumble: 'on; 2 sent, last rare; controller 0; felt: yes', flags: [{ t: 1797300100, v: '1.25.0', s: 'Me: Testhunt\nWhere: The Barrens' }] };
   assert.match(diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 }), /Rumble: on; 2 sent[^]*Flagged in game \(newest first\):\n  - 2026-12-1\dT[\d:.]+Z \(addon 1\.25\.0\)\n {6}Me: Testhunt\n {6}Where: The Barrens/);
   const more = diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 });
   assert.match(more, /Disenchant bag fade: 7 bag slots looked at, 4 faded \(Enchanting 75\)/);
+  assert.match(more, /Disenchant pointer, last tries: 20:14 pointer on the lowest of 3 items, level 22/);
   assert.match(more, /Pet happiness sources: GetPetHappiness=nil; family Cat/);
   g.diag = { ...g.diag, questRead: '2 open objectives via C_QuestLog: 1 kill, 1 collect, 0 tame, 0 other', nearby: '9 mobs came near, 7 quest mobs, 5 sounds', questLoot: 'Kodo Horn from Barrens Kodo (loot source)', plates: '41 yd (raised from 20)' };
   const quest = diagnosticsText({ game: g, upload: null, latest: '1.0.0', now: 0 });
