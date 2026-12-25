@@ -2516,67 +2516,110 @@ do
       InputUtil = { IsGamepadUIEnabled = function() return padOn end }
       local bag, order = ContainerFrame1, {}
       local close, own = button(0), button(0)
-      close.GetObjectType, own.GetObjectType = function() return "Button" end, function() return "Button" end
+      local icon = button(0) -- the backpack's icon, in the same grid as the items: Blizzard's own first choice
+      close.kind, own.kind = "Button", "Button"
       own.smartNavigationIgnored = true -- one Blizzard skips itself
-      for _, b in ipairs({ close, own, unpack(btns) }) do order[#order + 1] = b; b.GetParent = function() return bag end end
+      for _, b in ipairs({ close, icon, own, unpack(btns) }) do
+        order[#order + 1] = b
+        b.GetParent = function() return bag end
+        b.GetObjectType = function(self) return self.kind or "ItemButton" end
+        b.IsObjectType = function(self, t) return t == "Button" or t == self:GetObjectType() end
+        b.IsVisible, b.IsRectValid = function() return true end, function(self) return not self.folded end
+      end
       bag.GetChildren = function() return unpack(order) end
       local other = { GetParent = function() end }
-      SmartNavigation = { activeInfo = { frame = bag, lastButton = close }, currentButton = close,
+      -- As in Blizzard's SmartNavigation.lua (1.60.1.71619): the first button is the last one used, else the
+      -- window's own first choice, else the top left one. The D-pad in the bags steps through a grid that is
+      -- only made again by RefreshButtonGroups, and doesn't look at the skip marks itself.
+      local function valid(b) return b and not SmartNavigation_IsFrameIgnored(b) and b:IsVisible() and b:IsRectValid() end
+      local function opened() return { frame = bag, targetButton = icon, useGrid = true, buttonGroups = { mainGroup = { buttons = order, scrollFrames = {} } } } end
+      SmartNavigation = { activeInfo = opened(), currentButton = icon,
         GetCurrentButton = function(self) return self.currentButton end,
+        RefreshButtonGroups = function(self, ...)
+          given = given + select("#", ...)
+          local info = self.activeInfo
+          if not gate() or not info then return end
+          info.buttonGroups = { mainGroup = { buttons = info.frame == bag and order or {}, scrollFrames = {} } }
+          info.grid = {}
+          for _, b in ipairs(info.buttonGroups.mainGroup.buttons) do if valid(b) then info.grid[#info.grid + 1] = b end end
+        end,
         SelectFirstButton = function(self, ...)
           given = given + select("#", ...)
           if not gate() then return end
-          if not SmartNavigation_IsFrameIgnored(self.activeInfo.lastButton) then self.currentButton = self.activeInfo.lastButton; return end
-          for _, b in ipairs(order) do if not SmartNavigation_IsFrameIgnored(b) then self.currentButton = b; return end end
+          local info = self.activeInfo
+          if valid(info.lastButton) then self.currentButton = info.lastButton; return end
+          if valid(info.targetButton) then self.currentButton = info.targetButton; return end
+          self.currentButton = nil
+          for _, b in ipairs(info.buttonGroups.mainGroup.buttons) do if valid(b) then self.currentButton = b; return end end
         end }
-      local function reach() local t = {}; for i, b in ipairs(btns) do if not SmartNavigation_IsFrameIgnored(b) then t[#t + 1] = i end end; return table.concat(t, " ") end
+      SmartNavigation:RefreshButtonGroups()
+      -- what the D-pad steps through in the bags: item slots by number, then how many other buttons
+      local function reach()
+        local t, others, at = {}, 0, {}
+        for i, b in ipairs(btns) do at[b] = i end
+        for _, b in ipairs(SmartNavigation.activeInfo.grid) do if at[b] then t[#t + 1] = at[b] else others = others + 1 end end
+        return table.concat(t, " ") .. (others > 0 and " +" .. others or "")
+      end
+      local ALL = "1 2 3 4 5 6 7 +2"
       local function wait(on) current, targetingFlag = on, on; fire("CURRENT_SPELL_CAST_CHANGED"); settle() end
-      check(reach() == "1 2 3 4 5 6 7", "nothing is skipped while Disenchant isn't waiting")
+      check(reach() == ALL, "nothing is skipped while Disenchant isn't waiting")
       wait(true)
-      check(SmartNavigation.currentButton == btns[3], "Disenchant waiting: the pointer starts on the lowest level item (19), not the first in the bag (24)")
-      check(reach() == "1 3 5 6" and SmartNavigation_IsFrameIgnored(close), "...and the D-pad reaches only what can be disenchanted, not the bag's own buttons")
+      check(SmartNavigation.currentButton == btns[3], "Disenchant waiting: the pointer starts on the lowest level item (19), not on the backpack's icon or the first in the bag (24)")
+      check(reach() == "1 3 5 6" and SmartNavigation_IsFrameIgnored(close) and SmartNavigation_IsFrameIgnored(icon), "...and the D-pad reaches only what can be disenchanted, not the bag's own buttons")
       check(WarlockSixtyDB.diag.disenchant:find("pointer on the lowest of 4 items, level 19", 1, true) and given == 0, "...and Diagnostics says so; Blizzard's code is handed none of the addon's frames")
       SmartNavigation.currentButton = btns[5]; settle()
       check(SmartNavigation.currentButton == btns[5], "moving on isn't undone")
       wait(false)
-      check(reach() == "1 2 3 4 5 6 7" and not SmartNavigation_IsFrameIgnored(close) and own.smartNavigationIgnored, "cast or cancelled: every slot is back in reach, and Blizzard's own marks are left alone")
+      check(reach() == ALL and not SmartNavigation_IsFrameIgnored(close) and own.smartNavigationIgnored, "cast or cancelled: every slot is back in reach, and Blizzard's own marks are left alone")
       slots[3] = { 9002, 1 }; wait(true)
       check(SmartNavigation.currentButton == btns[5], "the next Disenchant starts on the next lowest")
       -- a fight starts while it waits
       fire("PLAYER_REGEN_DISABLED"); state.combat = true; settle()
-      check(reach() == "1 2 3 4 5 6 7" and blocked == 0, "a fight starts: the marks are off before WoW locks them")
+      check(reach() == ALL and blocked == 0, "a fight starts: the marks are off before WoW locks them")
       wait(false); wait(true); wait(false)
-      check(reach() == "1 2 3 4 5 6 7" and blocked == 0, "in combat nothing is marked, and nothing is blocked")
+      check(reach() == ALL and blocked == 0, "in combat nothing is marked, and nothing is blocked")
       state.combat = false; wait(true); state.combat = true; wait(false)
-      check(reach() ~= "1 2 3 4 5 6 7" and blocked == 0, "(locked before they came off)")
+      check(reach() ~= ALL and blocked == 0, "(locked before they came off)")
       state.combat = false; fire("PLAYER_REGEN_ENABLED")
-      check(reach() == "1 2 3 4 5 6 7", "...they come off after the fight")
+      check(reach() == ALL, "...they come off after the fight")
       -- the pointer is in another window, or the gamepad interface is off
-      SmartNavigation.activeInfo, SmartNavigation.currentButton = { frame = other }, other; wait(true)
+      local away = { frame = other, buttonGroups = { mainGroup = { buttons = {}, scrollFrames = {} } }, grid = {} }
+      SmartNavigation.activeInfo, SmartNavigation.currentButton = away, other; wait(true)
       check(SmartNavigation.currentButton == other and WarlockSixtyDB.diag.disenchant:find("isn't in the bags", 1, true), "the pointer in another window is left there")
-      SmartNavigation.activeInfo = { frame = bag, lastButton = close }; settle()
+      SmartNavigation.activeInfo, SmartNavigation.currentButton = opened(), icon; SmartNavigation:RefreshButtonGroups(); settle()
       check(SmartNavigation.currentButton == btns[5], "...until the bags have it")
       SlashCmdList.WARLOCKSIXTY("pointer")
-      check(reach() == "1 2 3 4 5 6 7", "/w60 pointer switches it off at once"); settle()
-      check(reach() == "1 2 3 4 5 6 7" and alphas() ~= "1 1 1 1 1 1 1" and WarlockSixtyDB.diag.disenchant:find("switched off", 1, true), "...and the bags still fade")
+      check(reach() == ALL, "/w60 pointer switches it off at once"); settle()
+      check(reach() == ALL and alphas() ~= "1 1 1 1 1 1 1" and WarlockSixtyDB.diag.disenchant:find("switched off", 1, true), "...and the bags still fade")
       SlashCmdList.WARLOCKSIXTY("pointer")
       wait(false); padOn = false; wait(true)
-      check(reach() == "1 2 3 4 5 6 7", "with mouse and keyboard nothing is marked"); wait(false)
+      check(reach() == ALL, "with mouse and keyboard nothing is marked"); wait(false)
       padOn = true
+      -- a folded bag's items can't be pointed at: the next one that can is taken
+      SmartNavigation.activeInfo, SmartNavigation.currentButton = opened(), icon; SmartNavigation:RefreshButtonGroups()
+      slots[3] = { 9007, 3 }; btns[3].folded = true; wait(true)
+      check(SmartNavigation.currentButton == btns[5] and reach() == "1 5 6", "an item in a folded bag is passed over"); wait(false)
+      slots[3] = { 9002, 1 }; btns[3].folded = nil
+      check(WarlockSixtyDB.diag.pointer and WarlockSixtyDB.diag.pointer:find("pointer on the lowest of 3 items, level 22", 1, true), "Diagnostics keeps the last tries, also after the spell is over")
+      SmartNavigation:RefreshButtonGroups()
       -- the same stepping at a vendor (Worth.lua picks the items)
       do
         local all, frame = {}, { [bag] = true }
         for _, b in ipairs(btns) do all[b] = true end
-        SmartNavigation.activeInfo, SmartNavigation.currentButton = { frame = bag, lastButton = close }, close
+        SmartNavigation.activeInfo, SmartNavigation.currentButton = opened(), close
+        SmartNavigation.activeInfo.lastButton = close
+        SmartNavigation:RefreshButtonGroups()
         hns.steps.go(all, { { b = btns[2] }, { b = btns[6] } }, frame)
         check(SmartNavigation.currentButton == btns[2] and reach() == "2 6" and WarlockSixtyDB.diag.step == "pointer on one of 2 to sell", "at a vendor the pointer goes to the first item to sell and steps only between those")
         hns.steps.go(all, { { b = btns[6] } }, frame)
         check(SmartNavigation.currentButton == btns[6] and reach() == "6", "that one sold, it moves on to the next")
-        SmartNavigation.currentButton, SmartNavigation.activeInfo = other, { frame = other }
+        local bags = SmartNavigation.activeInfo
+        SmartNavigation.currentButton, SmartNavigation.activeInfo = other, away
         hns.steps.go(all, { { b = btns[6] } }, frame)
         check(SmartNavigation.currentButton == other, "in the vendor's own window it's left alone")
+        SmartNavigation.activeInfo = bags
         hns.steps.stop()
-        check(reach() == "1 2 3 4 5 6 7", "and afterwards every slot is back in reach")
+        check(reach() == ALL, "and afterwards every slot is back in reach")
         SmartNavigation.currentButton = close
       end
       SmartNavigation, SmartNavigation_MarkFrameIgnored, SmartNavigation_ClearIgnoreStatus, SmartNavigation_IsFrameIgnored, InputUtil = nil, nil, nil, nil, nil

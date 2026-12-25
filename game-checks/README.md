@@ -335,16 +335,19 @@ Log into a Hunter and the addon adapts. The page keeps showing the Warlock.
 
   **On a controller** (Blizzard's gamepad interface), its pointer starts on the lowest level item you can
   disenchant, and the D-pad steps only between those: faded slots, empty slots and the bag's own buttons
-  are skipped until the spell is cast or cancelled. The D-pad goes to the nearest one in the direction
-  pressed, not in level order.
+  are skipped until the spell is cast or cancelled. The D-pad steps by column and row through what's left,
+  not in level order. Items in a bag that's folded shut are passed over.
   - It works by marking buttons "skip" with the function Blizzard made for it
     (`SmartNavigation_MarkFrameIgnored`), only out of combat. Blizzard's own code still moves and
     presses, and nothing is bound: the 1.16 Disenchant key did bind one, and WoW blamed the addon for
     blocked gamepad actions. For the same reason, don't hand that code any of the addon's own frames or a
     button to go to (`SetTargetButtonForFrame`, `AddJumpNavigationOverride`).
+  - Blizzard's first choice when the bags open is the backpack's icon, so the bag icons are marked too.
+    The bags' D-pad grid leaves marked buttons out only when it's made again, so the addon asks for that
+    (`RefreshButtonGroups`) each time the marks change and when they come off. Until 1.26.3 it did neither.
   - `/w60 pointer` switches this part off or on; the fade stays.
   - Diagnostics says why when it doesn't move: switched off, gamepad interface off, pointer not in the bags, or
-    the marks not taken by this client.
+    the marks not taken by this client. "Disenchant pointer, last tries" keeps how the last five went.
 - **Icons over quest mobs** (any character, `Hunt.lua`). WoW: Forever won't let an addon place raid
   markers, and there are only eight. An addon may draw its own art on a nameplate, though, so every mob
   your open quests want gets one by itself: no key, no targeting, any number of mobs, in combat too.
