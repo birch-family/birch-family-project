@@ -424,7 +424,7 @@ boxes found.
     - **How it reads the dots:** WoW gives addons no list of them. `Dots.lua` asks the minimap, point by point, what the
       mouse would find there (`Minimap:UpdateMouseoverAtPoint`, then `C_TooltipInfo.GetMinimapMouseover`). The tracking
       that's on says herb or ore; the name can be hidden. Blizzard documents neither the point's unit nor when the
-      answer comes, so it tries 44 ways and keeps the one that puts a dot on the same spot in the world after you've
+      answer comes, so it tries 112 ways and keeps the one that puts a dot on the same spot in the world after you've
       moved on both north-south and east-west. So **walk about a little the first time**, with dots on the minimap;
       chat says when it's found. That's saved per build of WoW.
     - **They stay** for 45 minutes, also when you switch tracking (those get small pins on the minimap too). One goes when
@@ -433,6 +433,10 @@ boxes found.
     - **One beam at a time**, on WoW's own map pin, with WoW's distance under it. Your own map pin is left alone: then, or if
       WoW shows no beacon, an arrow with the distance points there instead. It moves on within 10 yards.
     - **No up or down arrows:** WoW doesn't tell addons a dot's height. Nothing in dungeons, and no looking in a fight.
+    - **1.28.0 in the real game:** WoW took every question without an error and answered none, with ore about. It had tried 44
+      ways, without real pixels, a screen measured from the top, shares of the screen or yards; 1.28.1 has those too. It also
+      notes what kind of answer comes, and what WoW says under the real mouse (hold it on a dot for a few seconds):
+      if only the real mouse gets an answer, addons are shut out. `/w60 dots status` says how it's going.
     - `/w60 dots clear` drops the marks, `/w60 dots retry` works the minimap out again. Diagnostics has a "Dot beacons" line.
     - Blizzard's 1.60.2 test version no longer has `UpdateMouseoverAtPoint`. If that goes live, no new dots are found.
   - **This session** (`/w60 session`): gold and experience an hour, best drops and best spot. The page shows the
