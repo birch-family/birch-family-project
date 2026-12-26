@@ -17,7 +17,7 @@
 
 local addon, ns = ...
 local B = ns.board
-local VERSION = "0.1.2"
+local VERSION = "0.1.3"
 ns.VERSION = VERSION
 
 BINDING_HEADER_MAGEPORTALS = "Mage Portals"
@@ -128,7 +128,7 @@ function ns.moreTip(up)
 end
 
 function ns.ready() return next(S.picks) ~= nil and ns.tip() ~= false end
---- Start: say so in the Trade channels (this is your click, so WoW allows it), and get to work.
+--- Start: say so in Trade and Services, and yell it (this is your click, so WoW allows it), and get to work.
 function ns.start()
   if not ns.ready() then return end
   S.on = true
@@ -255,15 +255,19 @@ local function roster()
   ns.changed()
 end
 
--- ---------- Trade ----------
--- The Trade channels you're in, as { number, name }: every city's (2) and your own city's (5).
-local function tradeChannels()
+-- ---------- posting ----------
+-- Where your line goes, as { key, name, kind, what the button says }: every city's Trade and Services, and a yell
+-- in the city you're in. Not the city's own Trade (TradeLocal, 5): the yell is for the people around you.
+local function places()
   local list, out = { GetChannelList() }, {}
   for i = 1, #list, 3 do
     local id, name, off = plain(list[i]), plain(list[i + 1]), plain(list[i + 2])
     local low = type(name) == "string" and name:lower() or ""
-    if id and not off and (low:find("trade", 1, true) or low:find("services", 1, true)) then out[#out + 1] = { id, name } end
+    if id and not off and not low:find("local", 1, true) and (low:find("trade", 1, true) or low:find("services", 1, true)) then
+      out[#out + 1] = { id, name, "CHANNEL", "Post in " .. id .. " too" }
+    end
   end
+  if ns.city() then out[#out + 1] = { "yell", "yell", "YELL", "Yell it too" } end
   return out
 end
 
@@ -277,12 +281,12 @@ end
 
 local function postIn(list, msg)
   S.posting = true -- so a "blocked" from WoW is known to be about this
-  for _, c in ipairs(list) do S.echo[c[1]] = nil; send(msg, "CHANNEL", c[1]) end
+  for _, c in ipairs(list) do S.echo[c[1]] = nil; send(msg, c[3], c[3] == "CHANNEL" and c[1] or nil) end
   S.posting = false
 end
 
---- Post your line in every Trade channel. WoW may let one click post only once: when a line came through in
---- one channel and not in another, S.left has the ones to go, and the next press sends just those.
+--- Post your line in all of them. WoW may let one click post only once: when a line came through in one place
+--- and not in another, S.left has the ones to go, and the next press sends just those.
 function ns.post()
   local msg = ns.postText()
   if not msg then return end
@@ -295,19 +299,20 @@ function ns.post()
     return
   end
   if ns.postWait() then return end
-  local list = tradeChannels()
+  local list = places()
   if #list == 0 then say("Not posted: Trade chat only works in a city. Go to one, or check that you've joined it."); return end
   S.posted = now()
   local where = {}
-  for _, c in ipairs(list) do where[#where + 1] = c[1] .. " " .. c[2] end
+  for _, c in ipairs(list) do where[#where + 1] = c[3] == "YELL" and c[2] or c[1] .. " " .. c[2] end
   ns.log("posting in %s: %s", table.concat(where, ", "), msg)
+  if list[1][3] == "YELL" then say("Only yelled: you're not in Trade or Services. /join Trade, then post again.") end
   postIn(list, msg)
   if C_Timer then
     C_Timer.After(3, safe("post", function()
       local came, left = false, {}
       for _, c in ipairs(list) do
         if S.echo[c[1]] then came = true else left[#left + 1] = c end
-        ns.log("channel %d: %s", c[1], S.echo[c[1]] and "came through" or "not seen after 3s")
+        ns.log("%s: %s", c[3] == "YELL" and "yell" or "channel " .. c[1], S.echo[c[1]] and "came through" or "not seen after 3s")
       end
       if came and #left > 0 and S.on and msg == ns.postText() then S.left = left; ns.changed() end
     end))
@@ -356,7 +361,8 @@ local function heard(event, text, name, _, full, _, _, _, index, channel, _, _, 
   if type(text) ~= "string" or type(name) ~= "string" or name == "" then return end
   if event == "CHAT_MSG_WHISPER" and (S.asked[name] or S.auto[name]) then ns.log("%s whispered back", ns.who(name)) end
   if guid and guid == ask(UnitGUID, "player") then
-    if index then S.echo[index] = now() end -- your own post came through there
+    local key = event == "CHAT_MSG_YELL" and "yell" or event == "CHAT_MSG_CHANNEL" and index
+    if key then S.echo[key] = now() end -- your own post came through there
     return
   end
   local low = text:lower()

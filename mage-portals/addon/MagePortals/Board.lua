@@ -130,7 +130,7 @@ function B.whisper(l, picks, city, tip, invited)
   return "Hi! I can open a portal to " .. names(next(both) and both or l.dests, " or ") .. "." .. at .. (invited and " Invite sent!" or " Want an invite?")
 end
 
---- The line for Trade chat, or nil when there's nowhere to go. Plain to people, and exact for another copy of
+--- The line to post, or nil when there's nowhere to go. Plain to people, and exact for another copy of
 --- this addon: ns.readPost takes it apart again. Changing it? Older copies must still understand it.
 ---   WTB Portal - From: Orgrimmar - To: Undercity - Tip: 1g
 ---   WTS Portal - From: Orgrimmar - To: Undercity, Thunder Bluff - Tips welcome

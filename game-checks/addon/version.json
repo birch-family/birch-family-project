@@ -1,10 +1,10 @@
 {
-  "addon": "1.29.1",
+  "addon": "1.29.2",
   "files": [
     {
       "path": "addon/WarlockSixty/WarlockSixty.toc",
       "to": "addon",
-      "sha256": "93765b3b6408b3d05664eef4b4ac1d9fe1eba1960a8f434bdb8507d2dbd0e21f"
+      "sha256": "43392091b92bcbb94171e9a9a4e5ea27db61bef434f104d980d8a33a3ea9ed39"
     },
     {
       "path": "addon/WarlockSixty/Data.lua",
@@ -24,7 +24,7 @@
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "84efed7cff7afd7f1a66c5af32585c1c2bc50190d3d8297d94a04cfd8f1f78cc"
+      "sha256": "b06ccc95c29f0738cb2fe75558c573c76f964ddb9231aa767282351eb456ca54"
     },
     {
       "path": "addon/WarlockSixty/Hunter.lua",
@@ -104,7 +104,7 @@
     {
       "path": "../mage-portals/addon/MagePortals/MagePortals.toc",
       "to": "addon",
-      "sha256": "2ab2471f837741cf34f961ca0b44bc0c33ecf9f35d68accf0e21980dc05310ff"
+      "sha256": "c8a99099302064653e7d8576f9189911c1217046bfe88796c1a86ecd14282e3c"
     },
     {
       "path": "../mage-portals/addon/MagePortals/Parse.lua",
@@ -114,7 +114,7 @@
     {
       "path": "../mage-portals/addon/MagePortals/Board.lua",
       "to": "addon",
-      "sha256": "894e61e0dae26fd764e15404ab8d59c2c86cb11467082f2865ff1641d3fc53ac"
+      "sha256": "e446419573c5e7d48b329f5afbc0203095a3d8520fe341100d280f77c310383b"
     },
     {
       "path": "../mage-portals/addon/MagePortals/Log.lua",
@@ -124,7 +124,7 @@
     {
       "path": "../mage-portals/addon/MagePortals/MagePortals.lua",
       "to": "addon",
-      "sha256": "fdd8e545a1c46281df816963fe581903cb74312a443a780aaf283974d5eabd99"
+      "sha256": "7d3bbfb265e7f5b3a10a3b98d0a36ed77d707bf842654631cf917c056eb283ff"
     },
     {
       "path": "../mage-portals/addon/MagePortals/Tip.lua",
@@ -139,7 +139,7 @@
     {
       "path": "../mage-portals/addon/MagePortals/Window.lua",
       "to": "addon",
-      "sha256": "6d07343f45001061e399d285114fbe844062d947d220e7c2041d1914e398d3d0"
+      "sha256": "8bed11f2adf43d9ab0dbe3718d6a076738e738ed347a08c055a3dd608c4c531a"
     },
     {
       "path": "../mage-portals/addon/MagePortals/Bindings.xml",

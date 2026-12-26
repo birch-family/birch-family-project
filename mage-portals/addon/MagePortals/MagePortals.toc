@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: |cff69ccf0Mage Portals|r
-## Notes: Finds you a portal between Orgrimmar, Undercity and Thunder Bluff, or finds a mage's customers. Reads and posts in Trade once you press Start, brings the two of you together, and gets the tip ready.
+## Notes: Finds you a portal between Orgrimmar, Undercity and Thunder Bluff, or finds a mage's customers. Reads chat, and posts in Trade and Services and yells once you press Start, brings the two of you together, and gets the tip ready.
 ## Author: Birch family
-## Version: 0.1.2
+## Version: 0.1.3
 ## SavedVariables: MagePortalsDB
 
 Parse.lua

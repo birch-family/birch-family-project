@@ -14,8 +14,9 @@ Then press **Start**. The other person needs nothing installed: it all works fro
 
 ## What Start does
 
-1. **Posts one line in Trade**, in both channels (2, every city, and 5, your own). You see it before you press Start.
-2. **Listens** to Trade, General, LFG, say, yell and whispers for a match, however it's written (`tests/lines.txt`).
+1. **Posts one line** in Trade (2) and Services (4), which every city reads, and **yells** it to the people around you. Not in
+   the city's own Trade (5). You see the line before you press Start.
+2. **Listens** to Trade (5 too), Services, General, LFG, say, yell and whispers for a match, however it's written (`tests/lines.txt`).
 3. **Brings you together** (with **Auto** on, as it is to begin with):
    - A mage's match gets an invite and a whisper, until the party is full.
    - A traveller's best match gets a whisper, one mage at a time, the next after 45 seconds without an invite.
@@ -59,7 +60,7 @@ Don't change or reorder the parts that are there.
 ## The log
 
 It writes down what happens by itself (`Log.lua`), so nobody has to describe a problem afterwards. For each of the last
-six Starts: which channels the post came through in, each match and how it was read, what was sent and what WoW answered,
+six Starts: where the post came through, each match and how it was read, what was sent and what WoW answered,
 anything WoW blocked, what every arrow was drawn from (both places, the way you face, where it pointed), each step of the
 tip, and text that didn't fit on screen. Other players are `#1`, `#2`; what people whisper is never kept.
 
@@ -72,7 +73,7 @@ before that). An agent with the `W60` passcode can read it there without asking 
 Players are asking Blizzard to ban bots that invite everybody who types "port". So `tools/sim.lua` fails if it ever:
 
 - does anything before Start, or by itself with Auto off;
-- posts in a channel without your click (WoW wants one too), or on a timer;
+- posts in a channel or yells without your click (WoW wants one too), or on a timer;
 - contacts the same person by itself twice in 10 minutes, or somebody in another city, or on a line that isn't plain;
 - invites past a full party, into a raid or a group you were already in, in combat or in a dungeon;
 - opens a second trade by itself, or tries to put money in one.
@@ -85,7 +86,8 @@ and only while one is up.
 
 If WoW refuses one of these it says so, falls back to a click, and `/mp errors` has the reason.
 
-- Posting in every channel from one click worked on 2026-12-24. If it ever doesn't, the button turns into "Post in 5 too".
+- Posting in three channels from one click worked on 2026-12-24. The yell along with them is new. If WoW drops one, the button
+  turns into "Yell it too" (or "Post in 4 too").
 - Inviting without a click.
 - Where group members stand, on Forever. Without it there's a name and no arrow.
 
