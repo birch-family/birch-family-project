@@ -85,7 +85,8 @@ end
 -- ---------- asking the minimap ----------
 -- What a point (u right, v up, from -1 to 1) could be measured in. R: half the minimap's width, cx, cy: its middle, s
 -- and us: the minimap's and UIParent's scale, w and h: the screen in units (h is 768), px: real pixels a unit,
--- view: yards from the middle to the rim. The first version (1.28.0) had only the first eleven, and none answered.
+-- view: yards from the middle to the rim, ix and iy: what WoW's engine calls the screen's width and height (its
+-- diagonal is 1). 1.28.0 had the first eleven, 1.28.1 those up to "world"; none answered in the real game.
 local MEASURE = {
   { "screen", function(g, u, v) return (g.cx + u * g.R) * g.s, (g.cy + v * g.R) * g.s end },
   { "ui", function(g, u, v) return (g.cx + u * g.R) * g.s / g.us, (g.cy + v * g.R) * g.s / g.us end },
@@ -115,6 +116,15 @@ local MEASURE = {
   { "yards", function(g, u, v) return u * g.view, v * g.view end },
   { "yards down", function(g, u, v) return u * g.view, -v * g.view end },
   { "world", function(g, u, v) local x, y = here(); return (x or 0) + v * g.view, (y or 0) - u * g.view end },
+  { "world turned", function(g, u, v) local x, y = here(); return (y or 0) - u * g.view, (x or 0) + v * g.view end },
+  { "engine", function(g, u, v) return (g.cx + u * g.R) * g.s / g.w * g.ix, (g.cy + v * g.R) * g.s / g.h * g.iy end },
+  { "engine down", function(g, u, v) return (g.cx + u * g.R) * g.s / g.w * g.ix, (1 - (g.cy + v * g.R) * g.s / g.h) * g.iy end },
+  { "middle engine", function(g, u, v) return u * g.R * g.s / g.w * g.ix, v * g.R * g.s / g.h * g.iy end },
+  { "middle engine down", function(g, u, v) return u * g.R * g.s / g.w * g.ix, -v * g.R * g.s / g.h * g.iy end },
+  { "corner engine", function(g, u, v) return (u + 1) * g.R * g.s / g.w * g.ix, (v + 1) * g.R * g.s / g.h * g.iy end },
+  { "corner engine down", function(g, u, v) return (u + 1) * g.R * g.s / g.w * g.ix, (1 - v) * g.R * g.s / g.h * g.iy end },
+  { "middle part", function(g, u, v) return u * g.R * g.s / g.w, v * g.R * g.s / g.h end },
+  { "middle part down", function(g, u, v) return u * g.R * g.s / g.w, -v * g.R * g.s / g.h end },
 }
 -- GetViewRadius says "yards", not whether that's really the radius.
 local SIZES = { 1, 0.5, 2 }
@@ -205,6 +215,30 @@ local function fits(kind, name)
   return false
 end
 
+-- With the real mouse on a dot there's an answer (1.28.2, in the real game). So then each way can be put to the test on
+-- the spot: does it move what's asked about off the dot, and back on? What came of that goes into Diagnostics.
+local proof = { n = 0, away = {}, back = {} }
+local measures
+local function prove()
+  local g, ok, mx, my = measures(), pcall(GetCursorPosition or function() end)
+  if not g or not ok or not tonumber(mx) or not tonumber(my) then return end
+  local u, v = (mx / g.s - g.cx) / g.R, (my / g.s - g.cy) / g.R
+  if u * u + v * v > 1 then return end
+  proof.n = proof.n + 1
+  local ou, ov = u > 0 and u - 0.7 or u + 0.7, v > 0 and v - 0.5 or v + 0.5
+  for i = 1, #WAYS / 2 do -- (those that answer at once)
+    local way = WAYS[i]
+    if way.soft then soften(true) end
+    point(way, g, ou, ov)
+    local still = hear()
+    point(way, g, u, v)
+    local again = hear()
+    if way.soft then soften(false) end
+    if not still then proof.away[way.name] = (proof.away[way.name] or 0) + 1 end
+    if again and not still then proof.back[way.name] = (proof.back[way.name] or 0) + 1 end
+  end
+end
+
 -- The points to look at, from the middle out in rows. Every other look is shifted half a step.
 local grids = {}
 local function grid(step, shift)
@@ -222,23 +256,31 @@ end
 local COARSE, SLOW = 0.085, 0.09 -- steps: when the answer is there at once, and when each point takes a frame
 local look -- the look over the minimap going on now
 local looks = 0
-local function begin(way, kind)
+-- The minimap's measures on screen, or nil.
+function measures()
   local R, s, us = tonumber(ask(Minimap.GetWidth, Minimap)), tonumber(ask(Minimap.GetEffectiveScale, Minimap)), tonumber(ask(UIParent.GetEffectiveScale, UIParent))
   local okC, cx, cy = pcall(Minimap.GetCenter, Minimap)
   local view = tonumber(ask(C_Minimap and C_Minimap.GetViewRadius))
-  local x, y, map = here()
-  if not (R and R > 0 and s and us and okC and tonumber(cx) and tonumber(cy) and view and view > 0 and x) then return false end
-  local turns = tostring(ask(GetCVar, "rotateMinimap")) == "1"
-  if turns and not ns.hunt.faces() then return false end
+  if not (R and R > 0 and s and us and okC and tonumber(cx) and tonumber(cy) and view and view > 0) then return nil end
   local pw, ph = 0, 0
   if GetPhysicalScreenSize then
     local ok, a, b = pcall(GetPhysicalScreenSize)
     if ok then pw, ph = tonumber(a) or 0, tonumber(b) or 0 end
   end
   if pw <= 0 or ph <= 0 then pw, ph = 1280, 768 end
+  local a = pw / ph
+  return { R = R / 2, s = s, us = us, cx = cx, cy = cy, h = 768, w = 768 * a, px = ph / 768, view = view,
+    ix = a / math.sqrt(a * a + 1), iy = 1 / math.sqrt(a * a + 1) }
+end
+local function begin(way, kind)
+  local g = measures()
+  local x, y, map = here()
+  if not g or not x then return false end
+  local turns = tostring(ask(GetCVar, "rotateMinimap")) == "1"
+  if turns and not ns.hunt.faces() then return false end
   looks = looks + 1
   local step = way.wait and SLOW or COARSE
-  look = { way = way, kind = kind, g = { R = R / 2, s = s, us = us, cx = cx, cy = cy, h = 768, w = 768 * pw / ph, px = ph / 768, view = view }, view = view, map = map, x = x, y = y,
+  look = { way = way, kind = kind, g = g, view = g.view, map = map, x = x, y = y,
     turns = turns, step = step, pts = grid(step, looks % 2 == 0), i = 0, hits = {}, count = {} }
   if way.soft and way.wait then soften(true) end -- (else only while asking: see tick)
   return true
@@ -409,31 +451,42 @@ local function real(t)
   for _, s in ipairs(t.sizes) do if s.ok >= 2 and s.ok > s.no then return true end end
   return false
 end
+-- Its dots were never where they'd been: no need to look at that one every round.
+local function hopeless(t)
+  local no = 0
+  for _, s in ipairs(t.sizes) do if s.ok > s.no then return false end no = math.max(no, s.no) end
+  return no >= 2
+end
+local STILL = 0.06 -- yards a dot may creep for each yard you move (the slow ways look less closely: three times that)
 -- The proven way that sees the most (one that's off by half a minimap also holds still, but misses dots), and of
 -- those the one whose dots hold stillest: with a size a little off they creep along as you move.
 local function decide()
-  local best, quick
+  local best, quick, most = nil, false, 0
   for at, t in pairs(tests) do quick = quick or (real(t) and not WAYS[at].wait) end
+  local fit = {}
   for at, t in pairs(tests) do
     for i, s in ipairs(t.sizes) do
       if s.n and s.w and s.ok >= 2 and s.ok > s.no * 2 and not (quick and WAYS[at].wait) then
-        local sees, creep = t.dots / t.looks, s.drift / s.moved
-        if not best or sees > best.sees * 1.35 or (sees >= best.sees * 0.7 and creep < best.creep) then
-          best = { at = at, size = i, sees = sees, creep = creep }
-        end
+        local sees = t.dots / t.looks
+        most = math.max(most, sees)
+        fit[#fit + 1] = { at = at, size = i, sees = sees, creep = s.drift / s.moved }
       end
     end
   end
+  for _, f in ipairs(fit) do
+    if f.sees >= most * 0.55 and (not best or f.creep < best.creep) then best = f end
+  end
   if not best then ripe = nil; return end
-  -- two more rounds first: the ways take turns, and a better one may not have had the distance yet
+  -- two more rounds first: the ways take turns, and a better one may not have had the distance yet. And up to
+  -- twenty more when its dots creep along: that's a size a little off, and the right way is still to come.
   ripe = ripe or rounds
-  if rounds < ripe + 2 then return end
+  if rounds < ripe + 2 or (best.creep > (WAYS[best.at].wait and STILL * 3 or STILL) and rounds < ripe + 22) then return end
   known = { way = WAYS[best.at], size = best.size, odd = not tests[best.at].yes or nil }
   store().how = { build = build(), way = known.way.name, size = best.size, odd = known.odd }
   if ns.say then ns.say("Dot beacons: found out how to read the minimap. Herbs and ore it shows now get a beacon.") end
 end
 -- The ways for the next round: those that ever saw anything, else all that answer at once, and every other round
--- the next ten slow ones (each of those takes about five seconds).
+-- (after the fourth: every round, and the quick ones only every fifth) the next ten slow ones (each of those takes about five seconds).
 local slowAt = 0
 local function refill()
   if rounds > 0 then decide(); if known then return end end
@@ -444,11 +497,11 @@ local function refill()
   for at, w in ipairs(WAYS) do
     tests[at] = tests[at] or { dots = 0, hits = 0, looks = 0, sizes = { { ok = 0, no = 0 }, { ok = 0, no = 0 }, { ok = 0, no = 0 } } }
     local use
-    if any and rounds % 6 ~= 0 then use = tests[at].dots > 0 else use = not w.wait or (any and tests[at].dots > 0) end
+    if any and rounds % 6 ~= 0 then use = tests[at].dots > 0 and not hopeless(tests[at]) else use = (not w.wait and (any or rounds <= 4 or rounds % 5 == 0)) or (any and tests[at].dots > 0) end
     if quick and w.wait then use = false end
     if use then queue[#queue + 1] = at end
   end
-  if not quick and rounds % (any and 6 or 2) == 0 then
+  if not quick and rounds % (any and 6 or rounds <= 4 and 2 or 1) == 0 then
     local half = #WAYS / 2 -- (the second half of WAYS waits a frame)
     for _ = 1, 10 do
       slowAt = slowAt % half + 1
@@ -545,8 +598,8 @@ end
 --- Marks the herb or ore WoW's Interact is on, if it's one.
 function D.meet()
   if not tools.on("dots") or not D.tracking() or not ns.hunt.object then return end
-  local guid, name, cursor = ns.hunt.object()
-  if not guid or taken[guid] then return end
+  local there, guid, name, cursor = ns.hunt.object()
+  if not there or taken[guid or 0] or (not guid and GetTime() - (taken.at or -99) < 6) then return end
   local kind = sortOf(name, cursor)
   local x, y, map = here()
   local f = ns.hunt.faces()
@@ -559,12 +612,12 @@ function D.meet()
   if not m then
     local bestD = 15
     for _, o in ipairs(list) do
-      local e = o.m == map and o.k == kind and not o.guid and far(o.x, o.y, px, py)
+      local e = o.m == map and o.k == kind and (not o.guid or o.guid == "?" or not guid) and far(o.x, o.y, px, py)
       if e and e < bestD then m, bestD = o, e end
     end
     if m then m.err = m.err or 4 else m = { k = kind, x = px, y = py, m = map, n = 2, miss = 0, err = err }; list[#list + 1] = m end
-    m.guid = guid
-    met = met + 1
+    if not m.guid then met = met + 1 end
+    m.guid = guid or "?" -- ("?": WoW hides which one it is)
     lastMet = ("%s (%s, cursor %s)"):format(tostring(name or "name hidden"), kind, tostring(cursor or "none"))
   end
   if err < (m.err or 99) then m.x, m.y, m.err = px, py, err end
@@ -594,6 +647,7 @@ function D.gathered(kind, guid)
   local x, y, map = here()
   if not x then return end
   if guid then taken[guid] = true end
+  taken.at = GetTime()
   local list, best, bestD = store().marks, nil, 15
   local own, at = byGuid(guid)
   if own then
@@ -695,10 +749,11 @@ local function hideAll()
 end
 local function word(m) return m.name or KIND[m.k][1] end
 
--- Our beam on the frame WoW keeps over its pin. True when it shows, or WoW's own arrow at the screen's edge does.
-local function light(m)
+-- Our beam on plate (the thing's own nameplate), else on the frame WoW keeps over its pin. True when it shows, or
+-- WoW's own arrow at the screen's edge does.
+local function light(m, plate)
   local N = C_Navigation
-  local frame = N and ask(N.GetFrame)
+  local frame = plate or N and ask(N.GetFrame)
   if not frame then return false end
   if not beam then buildBeam() end
   if beam.on ~= frame then
@@ -717,7 +772,7 @@ local function light(m)
   end
   if beam.said ~= word(m) then beam.said = word(m); beam.text:SetText(word(m)) end
   beam:SetAlpha(ns.hunt.opacity())
-  beam:SetShown(ask(N.HasValidScreenPosition) ~= false and ask(N.WasClampedToScreen) ~= true)
+  beam:SetShown(plate ~= nil or ask(N.HasValidScreenPosition) ~= false and ask(N.WasClampedToScreen) ~= true)
   return true
 end
 local function lead(m, d, x, y)
@@ -787,6 +842,13 @@ local function draw()
   -- it stays on one until another is clearly nearer
   if now and not (bestD < nowD * 0.7 and bestD < nowD - 10) then best, bestD = now, nowD end
   target = best
+  -- WoW's Interact is on it right now and it has a nameplate: that's exactly where it is
+  local plate = metAt[best] and GetTime() - metAt[best] < 0.5 and ns.hunt.objectPlate and ns.hunt.objectPlate()
+  if plate and light(best, plate) then
+    release(); state = "beam on it"
+    if arrow then arrow:Hide() end
+    return true
+  end
   local why = true
   if pinned and bestD > AGAIN and GetTime() - pinAt > 5 and ask(C_SuperTrack.IsSuperTrackingAnything) == false then pinned = nil end -- (WoW drops it on arrival)
   if not pinned or not mine() or far(pinned[4], pinned[5], best.x, best.y) > 4 then
@@ -836,6 +898,7 @@ local function note(kind)
     out[#out + 1] = ("still trying, round %d, %d looks: %s"):format(rounds, looks, #l > 0 and table.concat(l, " | ") or "nothing answered")
   end
   if not known then out[#out + 1] = "answers to points: " .. tallyHeard() .. "; under the real mouse: " .. tally(moused) end
+  if proof.n > 0 then out[#out + 1] = ("tried on a dot under the mouse x%d: moved off: %s; and back: %s"):format(proof.n, tally(proof.away), tally(proof.back)) end
   if D.named then out[#out + 1] = "names " .. D.named end
   if ignored then out[#out + 1] = "ignored " .. ignored end
   local c = { herb = 0, ore = 0, no = 0 }
@@ -894,7 +957,8 @@ local function tick(dt)
     if sinceMouse >= 0.25 then
       sinceMouse = 0
       if ask(Minimap.IsMouseOver, Minimap) == true then 
-        local _, _, what = hear()
+        local yes, _, what = hear()
+        if yes and proof.n < 12 then prove() end
         what = what .. "/" .. shownTip()
         moused[what] = (moused[what] or 0) + 1
       end

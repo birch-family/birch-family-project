@@ -4458,13 +4458,24 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     local tipWas, lineWas = GameTooltip, GameTooltipTextLeft1
     GameTooltip, GameTooltipTextLeft1 = { IsShown = function() return true end }, { GetText = function() return SECRET end }
     D.slash("retry"); frames60(12); Minimap.IsMouseOver = function() return true end; over = true; frames60(3)
-    check(not D.ui().known and D.slash("status"):find("0 of 112 ways", 1, true) and D.slash("status"):find("nothing x", 1, true) and D.slash("status"):find("Under your mouse: name hidden/tooltip hidden x", 1, true),
+    check(not D.ui().known and D.slash("status"):find("0 of 148 ways", 1, true) and D.slash("status"):find("nothing x", 1, true) and D.slash("status"):find("Under your mouse: name hidden/tooltip hidden x", 1, true),
       "no point answers but the real mouse does: /w60 dots status says so")
     check(WarlockSixtyDB.diag.dots:find("under the real mouse: name hidden", 1, true), "...and so do Diagnostics")
     GameTooltip, GameTooltipTextLeft1 = tipWas, lineWas
     C_TooltipInfo.GetMinimapMouseover, Minimap.IsMouseOver = real, function() return false end
     D.slash("retry"); find(90)
     check(D.ui().known and D.slash("status"):find("reading the minimap works", 1, true), "it says so when it works, too")
+    -- the mouse is on a dot: every way is tried there and then
+    truth, needSoft = "screen", true; D.slash("retry"); world = { { "herb", 60, 40 } }; north, west = 0, 0
+    local cursorWas = GetCursorPosition
+    -- (60 yards north, 40 west: 30 up and 20 left of the middle, on a minimap of 100 to the rim)
+    GetCursorPosition = function() return (1000 - 20) * 0.8, (700 + 30) * 0.8 end
+    C_TooltipInfo.GetMinimapMouseover = function() if not softly then return { lines = { { leftText = SECRET } } } end return real() end
+    Minimap.IsMouseOver = function() return true end; frames60(3)
+    check(WarlockSixtyDB.diag.dots:find("tried on a dot under the mouse x", 1, true) and WarlockSixtyDB.diag.dots:find("and back: screen, soft x", 1, true),
+      "with the mouse on a dot, Diagnostics name the way that moves off it and back")
+    GetCursorPosition = cursorWas; C_TooltipInfo.GetMinimapMouseover = real; Minimap.IsMouseOver = function() return false end
+    truth, needSoft = "middle", false; D.slash("retry"); find(90)
     -- a wrong way is noticed by gathering where nothing is marked
     world = { { "herb", 60, 40 } }; D.clear(); north, west = -40, 0; frames60(3)
     for _ = 1, 3 do fire("LOOT_OPENED") end
@@ -4473,7 +4484,7 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     C_TooltipInfo.GetMinimapMouseover = function() end
     local units = { UnitExists, UnitName, UnitGUID, UnitIsGameObject, SetUnitCursorTexture, UnitIsInInteractRange, GetUnitSpeed }
     local obj, inReach, speed = nil, false, 0
-    UnitExists = function(x) if x == "softinteract" then return obj ~= nil end return units[1](x) end
+    UnitExists = function(x) if x == "softinteract" then return false end return units[1](x) end -- (as in the real game: an object doesn't "exist")
     UnitName = function(x) if x == "softinteract" then return obj and obj[1] end return units[2](x) end
     UnitGUID = function(x) if x == "softinteract" then return obj and obj[2] end return units[3](x) end
     UnitIsGameObject = function(x) return x == "softinteract" and obj ~= nil end
@@ -4503,10 +4514,24 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     -- somebody else took the herb: you stand there and nothing's offered
     obj, inReach = nil, false; fire("PLAYER_SOFT_INTERACT_CHANGED"); north, west = 16, 0; frames60(3); check(has(1), "back at the herb it isn't dropped at once")
     frames60(10); check(#D.ui().marks == 0 and not D.ui().beam.shown and not D.ui().arrow.shown, "...but it is when WoW still doesn't offer it")
+    -- it has a nameplate, as an Earthroot had in the real game; and WoW may hide which one it is
+    local platesWas, thePlate, id = C_NamePlate, widget("HerbPlate"), "GameObject-0-1-1-1-1619-D"
+    C_NamePlate = { GetNamePlateForUnit = function(x) return x == "softinteract" and obj and thePlate or nil end }
+    on = "herb"; fire("MINIMAP_UPDATE_TRACKING"); north, west, facing, speed = 0, 0, 0, 7
+    meet({ "Earthroot", id, "Cursor Crosshair_GatherHerbs_64" })
+    check(D.ui().state == "beam on it" and D.ui().beam.shown and D.ui().beam.on == thePlate and pinIs == nil, "it has a nameplate: the beam stands right on it, without WoW's pin")
+    obj = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
+    check(D.ui().state == "beam" and D.ui().beam.on == navFrame and pinIs, "you turn away: the beam moves to WoW's pin and stays")
+    D.clear(); meet({ "Earthroot", SECRET, "Cursor Crosshair_GatherHerbs_64" })
+    check(#D.ui().marks == 1 and D.ui().beam.shown, "a herb whose id is hidden is marked too, once")
+    north, inReach, speed = 14, true, 0; frames60(1)
+    GetLootSourceInfo = function() return id end; fire("LOOT_OPENED"); frames60(1)
+    check(#D.ui().marks == 0, "...and goes when gathered, though WoW still offers it")
+    C_NamePlate = platesWas
     on = nil; fire("MINIMAP_UPDATE_TRACKING"); obj = { "Silverleaf", "GameObject-0-1-1-1-1617-C", "Cursor Crosshair_GatherHerbs_64" }; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
     check(#D.ui().marks == 0, "with neither tracking on, nothing is marked")
     fire("PLAYER_LOGOUT")
-    check(WarlockSixtyDB.diag.dots:find("2 met on the way, last Copper Vein (ore, cursor mine)", 1, true) and WarlockSixtyDB.diag.dots:find("so far: ", 1, true), "Diagnostics say what was met and what was on screen")
+    check(WarlockSixtyDB.diag.dots:find("4 met on the way, last Earthroot (herb, cursor gatherherbs)", 1, true) and WarlockSixtyDB.diag.dots:find("so far: ", 1, true), "Diagnostics say what was met and what was on screen")
     UnitExists, UnitName, UnitGUID, UnitIsGameObject, SetUnitCursorTexture, UnitIsInInteractRange, GetUnitSpeed = unpack(units, 1, 7)
     on = "herb"
     Minimap.UpdateMouseoverAtPoint = false; WarlockSixtyDB.dots = nil; fire("MINIMAP_UPDATE_TRACKING"); frames60(3)

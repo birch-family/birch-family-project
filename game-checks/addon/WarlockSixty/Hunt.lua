@@ -1853,10 +1853,16 @@ end)
 
 -- For Places.lua: where you stand (yards north, yards west, map), the way you face, and the arrow.
 N.here, N.faces, N.buildArrow, N.turnArrow = here, faces, buildWay, turnWay
---- The object WoW's Interact would act on, for Dots.lua: its guid, its name and WoW's cursor for it. nil for none.
+--- The object WoW's Interact would act on, for Dots.lua: true, its guid, its name and WoW's cursor for it. nil for
+--- none. (Not asked of UnitExists: that says no for objects, which kept 1.28.2 from marking anything.)
 function N.object()
-  if not is(UnitExists, ITEM) or not isObject(ITEM) then return nil end
-  return guidOf(ITEM), nameOf(ITEM), cursorOf(ITEM)
+  if not isObject(ITEM) then return nil end
+  return true, guidOf(ITEM), nameOf(ITEM), cursorOf(ITEM)
+end
+--- The nameplate of that object, when WoW shows one.
+function N.objectPlate()
+  local u = isObject(ITEM) and (plateOf(ITEM) or ITEM)
+  return u and plateFor(u) or nil
 end
 
 --- What it's showing right now, for the Flag this button (Tools.lua).
