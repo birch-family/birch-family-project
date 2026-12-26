@@ -420,7 +420,7 @@ boxes found.
     your own. A place is where you stood, as WoW gives addons no other position, and none in dungeons. Up to 300, shared
     by your characters; they stay on the Deck.
   - **Beacons on herbs and ore** (`/w60 dots` switches it, any character with Find Herbs or Find Minerals on): a beam
-    of light on the nearest one you've come near.
+    of light on the nearest one you've come near, up to 200 yards off (further away it's only remembered).
     - **How it finds them:** with a gamepad WoW picks what Interact would act on, up to 20 yards ahead, and tells addons. If
       that's a herb or ore, it's marked at once. How far off it is isn't said. The step that brings it into reach is the best
       clue (about 5 yards), so expect the mark to be a yard or two off.
@@ -432,7 +432,7 @@ boxes found.
       Whenever that beam isn't really on the screen (a map pin of your own, WoW's pin without a place yet, behind you, or so near
       that WoW thinks you've arrived) an arrow with the distance shows the way. In 1.28.3 there could be neither, which looked
       like the beacon flickering off or vanishing.
-    - `/w60 dots clear` drops the marks. Diagnostics has a "Dot beacons" line. Nothing in dungeons: WoW gives no position there.
+    - To clear one, click it in the Nearby list. (`/w60 dots clear` drops all marks.) Diagnostics has a "Dot beacons" line. Nothing in dungeons: WoW gives no position there.
     - **Not from the minimap's yellow dots:** 1.28 asked the minimap what they are (`Minimap:UpdateMouseoverAtPoint`), 148 ways
       and hundreds of looks a session. In the real game only the real mouse gets an answer, never an addon, so 1.29.0 took it out.
   - **This session** (`/w60 session`): gold and experience an hour, best drops and best spot. The page shows the
@@ -484,8 +484,8 @@ boxes found.
     over 40 yards off its "no loot" isn't believed: it may only mean you're too far away), others for three.
   - **One marker at a time** (1.29.0) for everything you can pick up, beacons on herbs and ore included. First what you face or your dead
     target, else the nearest loot within 60 yards (or nearer than the nearest herb), else the nearest herb or ore. It's a
-    bag, a beam or an arrow, never two of them, and "+2" on it counts the other loot. The Nearby list has them all; click a row to
-    drop it, its beacon and waypoint included. The simulator counts the markers on every frame of the beacon tests.
+    bag, a beam or an arrow, never two of them, and "+2" on it counts the other loot. The Nearby list has them all, herbs and ore
+    as "Silverleaf · herb"; click a row to clear it, its beacon and waypoint included. The simulator counts the markers on every frame of the beacon tests.
   - **Over the body itself** (1.29.0): the nearest one from 8 to 150 yards off whose place is known gets the bag and a beam standing
     where it lies, on WoW's own map pin, also while you fight. Whenever that pin isn't on screen it's
     the bag mid-screen again, with its arrow. It's as exact as the place is (below). Not in dungeons. "Light beams and lines" switches it off.

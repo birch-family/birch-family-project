@@ -1566,7 +1566,7 @@ local function buildList()
   head:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText("Nearby")
-    GameTooltip:AddLine("Mobs around you that count, also the ones behind you, the quest item in front of you, and loot you haven't picked up: bodies, chests, herbs, ore. Click a mob to hunt it (alarm, skull, line), or to stop. Click loot to stop tracking it. Click here for the hunt list; drag to move.", 1, 1, 1, true)
+    GameTooltip:AddLine("Mobs around you that count, also the ones behind you, the quest item in front of you, and loot you haven't picked up: bodies, chests, herbs, ore. Click a mob to hunt it (alarm, skull, line), or to stop. Click loot, a herb or ore to clear it, its beacon too. Click here for the hunt list; drag to move.", 1, 1, 1, true)
     GameTooltip:Show()
   end)
   head:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1608,10 +1608,10 @@ function N.rows()
   end
   local seen = {}
   for _, t in pairs(near) do if t.guid then seen[t.guid] = true end end
-  local function loot(name)
+  local function loot(name, node)
     local key = "take:" .. (name or "?")
     if not by[key] then
-      by[key] = { name = name, kind = "take", n = 0 }
+      by[key] = { name = name, kind = "take", n = 0, node = node }
       out[#out + 1] = by[key]
     end
     by[key].n = by[key].n + 1
@@ -1619,9 +1619,9 @@ function N.rows()
   for guid, b in pairs(bodies) do
     if b.loot and not seen[guid] and N.lootOn() and not beaconed(b, guid) then loot(b.name) end
   end
-  -- herbs and ore with a beacon, while they're about
+  -- every herb and ore that could have the beacon, so each can be clicked away
   for _, e in ipairs(ns.dots and ns.dots.near and ns.dots.near() or {}) do
-    if e[2] <= 100 and not seen[e[1].guid] and ns.tools.on("dots") then loot(e[1].name) end
+    if ns.tools.on("dots") and not seen[e[1].guid] then loot(ns.dots.word(e[1]), e[1].k) end
   end
   table.sort(out, function(a, b)
     if RANK[a.kind] ~= RANK[b.kind] then return RANK[a.kind] < RANK[b.kind] end
@@ -1639,7 +1639,7 @@ function N.clearLoot(name)
   for guid, b in pairs(bodies) do
     if b.loot and b.name == name then cleared[guid], bodies[guid] = true, nil end
   end
-  if ns.dots and ns.dots.forget then ns.dots.forget(name, 100) end
+  if ns.dots and ns.dots.forget then ns.dots.forget(name) end
   local units = {}
   for unit, t in pairs(near) do
     if t.kind == "take" and t.name == name and t.guid then cleared[t.guid] = true; units[#units + 1] = unit end
@@ -1665,7 +1665,7 @@ function drawList()
     lines[i] = ("|cff%s%s%s|r%s%s"):format(c, e.name or (e.kind == "take" and "Loot" or e.object and "Quest item" or "Quest mob"), (e.n or 0) > 1 and (" x" .. e.n) or "",
       e.left and (" |cffffd100%d left|r"):format(e.left) or "",
       (e.missing and " |cff888888· not seen|r") or (e.tapped and " |cff777777· tapped|r") or (e.kind == "take" and e.inRange and " |cff33ff4d· loot, in reach|r") or (e.inRange and " |cff33ff4d· in range|r")
-        or (e.kind == "take" and " |cffbfd9ff· loot|r") or (e.maybe and " |cffaaaaaa· maybe|r") or "")
+        or (e.node and " |cff7fe07f· " .. e.node .. "|r") or (e.kind == "take" and " |cffbfd9ff· loot|r") or (e.maybe and " |cffaaaaaa· maybe|r") or "")
   end
   local sig = table.concat(lines, "\n")
   if sig == drawn then return end
@@ -1675,7 +1675,7 @@ function drawList()
     local e = lines[i] and rows[i]
     if e then
       r.name, r.kind = e.name, e.kind
-      r.icon:SetTexture(LOOK[e.kind][1])
+      r.icon:SetTexture(e.node and ns.dots.KIND[e.node][3] or LOOK[e.kind][1])
       if r.icon.SetDesaturated then r.icon:SetDesaturated(e.missing and true or false) end
       r.text:SetText(lines[i])
       r:Show()
