@@ -22,6 +22,7 @@ const APP_PAGES = [
   'nerf-gun-fight/play.html',
   'pinball/index.html',
   'open-roadster/index.html',
+  'space-trio/index.html',
   'wizard-mutations/index.html',
   'crawl/index.html',
   'crawl/gm.html',

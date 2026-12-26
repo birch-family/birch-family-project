@@ -50,3 +50,9 @@ test('selectSmokeTargets runs hub sanity check on docs-only PRs and supports mul
   assert.deepEqual(selectSmokeTargets(['AGENTS.md', 'game-checks/README.md']), ['hub']);
   assert.deepEqual(selectSmokeTargets(['game-checks/src/app.js', 'open-roadster/src/main.js']), ['game-checks', 'open-roadster']);
 });
+
+test('changing pinball also smokes Space Trio, which borrows its sound and graphics', () => {
+  assert.deepEqual(selectSmokeTargets(['pinball/src/audio/audio.js']), ['pinball', 'space-trio']);
+  assert.deepEqual(selectSmokeTargets(['pinball/styles.css']), ['pinball']);
+  assert.deepEqual(selectSmokeTargets(['space-trio/src/sim.js']), ['space-trio']);
+});
