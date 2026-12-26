@@ -482,10 +482,13 @@ boxes found.
     have loot for you, wherever you look or stand. As a fallback, mobs you targeted, or whose nameplate went
     during a fight, are asked about once a second. One with loot is kept for ten minutes after WoW last said so (from
     over 40 yards off its "no loot" isn't believed: it may only mean you're too far away), others for three.
+  - **One marker at a time** (1.29.0) for everything you can pick up, beacons on herbs and ore included. First what you face or your dead
+    target, else the nearest loot within 60 yards (or nearer than the nearest herb), else the nearest herb or ore. It's a
+    bag, a beam or an arrow, never two of them, and "+2" on it counts the other loot. The Nearby list has them all; click a row to
+    drop it, its beacon and waypoint included. The simulator counts the markers on every frame of the beacon tests.
   - **Over the body itself** (1.29.0): the nearest one from 8 to 150 yards off whose place is known gets the bag and a beam standing
-    where it lies, on WoW's own map pin, also while you fight. WoW gives an addon one such pin, so the others share the
-    bag mid-screen, and so does that one whenever the pin isn't on screen. If a herb or ore with a beacon is clearly
-    nearer, that has the pin. It's as exact as the place is (below). Not in dungeons. "Light beams and lines" switches it off.
+    where it lies, on WoW's own map pin, also while you fight. Whenever that pin isn't on screen it's
+    the bag mid-screen again, with its arrow. It's as exact as the place is (below). Not in dungeons. "Light beams and lines" switches it off.
   - **Chests, herbs and ore you turn away from** (1.29.0) stay too, for fifteen minutes (three in a dungeon): in the Nearby list, and on
     the same bag and arrow, unless they have a beacon. WoW tells an addon about one only while its Interact is on it, so
     you have to have faced it once, near enough for WoW to say it can be looted. It goes when you loot it, click its

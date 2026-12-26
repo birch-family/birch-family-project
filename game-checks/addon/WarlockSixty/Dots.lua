@@ -148,6 +148,8 @@ function D.meet()
     if not m.guid then met = met + 1 end
     m.guid = guid or "?" -- ("?": WoW hides which one it is)
     lastMet = ("%s (%s, cursor %s)"):format(tostring(name or "name hidden"), kind, tostring(cursor or "none"))
+    metAt[m] = t
+    ns.hunt.redraw() -- (its loot bag goes, if it had one)
   end
   if err < (m.err or 99) then m.x, m.y, m.err = px, py, err end
   m.t, m.name = clock(), name or m.name
@@ -155,8 +157,14 @@ function D.meet()
   tidy()
   return m
 end
---- Is there one on what has this guid? (Then Hunt.lua leaves its arrow to us.)
-function D.has(guid) return tools.on("dots") and byGuid(guid) ~= nil end
+--- Is there a mark on what has this guid? Then Hunt.lua leaves it to us. facing: it's what WoW's Interact is on, so it's
+--- known even if WoW hides the guid.
+function D.has(guid, facing)
+  if not tools.on("dots") then return false end
+  if guid or not facing then return byGuid(guid) ~= nil end
+  for _, m in ipairs(store().marks) do if m.guid == "?" and metAt[m] and GetTime() - metAt[m] < 0.5 then return true end end
+  return false
+end
 -- You look right at its place and WoW doesn't offer it: someone else took it.
 local GONE = 6 -- seconds
 local function missed(dt)
@@ -199,6 +207,16 @@ function D.gathered(kind, guid, how)
     drop(list, at)
     D.show()
   elseif not again then lastGather = "no mark there, by " .. how end
+end
+--- Clicked away in the Nearby list: these (so near) aren't marked again until /reload.
+function D.forget(name, within)
+  local x, y, map = here()
+  local list = store().marks
+  for i = #list, 1, -1 do
+    local m = list[i]
+    if x and m.name == name and m.m == map and far(m.x, m.y, x, y) <= within then taken[m.guid] = math.huge; drop(list, i) end
+  end
+  D.show()
 end
 function D.clear() store().marks = {}; D.show() end
 
@@ -283,7 +301,7 @@ local function hideAll()
   if arrow then arrow:Hide() end
 end
 local function look(m) return m.body and LOOT or KIND[m.k] end
-local function word(m) return (m.body and "Loot: " or "") .. (m.name or (m.body and "a body") or look(m)[1]) end
+local function word(m) return (m.body and "Loot: " or "") .. (m.name or (m.body and "a body") or look(m)[1]) .. ((m.more or 0) > 0 and (" +%d"):format(m.more) or "") end
 
 -- Our beam on plate (the thing's own nameplate), else on the frame WoW keeps over its pin. True only when it's really
 -- to be seen: WoW's frame is there at once, but without a place at first, and at the screen's edge when the spot is
@@ -311,7 +329,6 @@ local function light(m, plate)
   end
   if beam.said ~= word(m) then beam.said = word(m); beam.text:SetText(word(m)) end
   beam:SetAlpha(ns.hunt.opacity())
-  beam.icon:SetShown(not (plate and ns.hunt.marked(plate))) -- (its loot bag is there already)
   beam:Show()
   return true
 end
@@ -361,41 +378,47 @@ local function pins(list, kind, x, y)
   over:SetShown(n > 0)
 end
 
--- Draws what there is to show. Returns whether there's anything.
-local onBody
+-- Draws what there is to show. Returns whether there's anything. Only ever one marker for things to pick up: the order is
+-- in Hunt.lua, at "One marker at a time".
+local onBody, showing
+local function nothing(why)
+  release(); hideAll(); target = nil
+  state = why
+end
 local function draw()
   local x, y = here()
-  onBody = nil
   local list = x and tools.on("dots") and D.near() or {}
-  local corpse, corpseD
-  if x and ns.hunt.beamsOn() then corpse, corpseD = ns.hunt.lootSpot(LOOT_FROM, LOOT_TO, target) end
-  if (#list == 0 and not corpse) or ask(UnitIsDeadOrGhost, "player") then
-    release(); hideAll(); target = nil
+  onBody, showing = nil, false
+  if not x or ask(UnitIsDeadOrGhost, "player") then
+    nothing(#list == 0 and "nothing to show" or "not now")
     if over then over:Hide() end
-    state = #list == 0 and "nothing to show" or "not now"
     return #list > 0
   end
   pins(list, D.tracking(), x, y)
-  local plant, plantD, now, nowD
+  local plant, plantD, now, nowD, faced
   for _, e in ipairs(list) do
     local m, d = e[1], e[2]
     if d > AGAIN then tried[m] = nil end
     if m == target then now, nowD = m, d end
     if not plant then plant, plantD = m, d end
+    if metAt[m] and GetTime() - metAt[m] < 0.5 and not (faced and metAt[faced] > metAt[m]) then faced = m end
   end
   -- it stays on one until another is clearly nearer
-  local function nearer(d, than) return d < than * 0.7 and d < than - 10 end
-  if now and not nearer(plantD, nowD) then plant, plantD = now, nowD end
+  if now and not (plantD < nowD * 0.7 and plantD < nowD - 10) then plant, plantD = now, nowD end
+  local lootD, corpse, corpseD = ns.hunt.lootWants(LOOT_FROM, LOOT_TO)
   local best, bestD = plant, plantD
-  if corpse and (not plant or (corpse == target and not nearer(plantD, corpseD)) or (corpse ~= target and (plant ~= target and corpseD < plantD or nearer(corpseD, plantD)))) then
+  if faced and not ns.hunt.questThing() then best, bestD = faced, far(faced.x, faced.y, x, y)
+  elseif lootD and (not plant or lootD <= (target and target.body and 70 or 60) or lootD < plantD) then
+    if not corpse then nothing("loot bag"); return true end
     best, bestD = corpse, corpseD
     if corpseD > AGAIN then tried[corpse] = nil end
   end
+  if not best then nothing("nothing to show"); return false end
   target = best
   -- WoW's Interact is on it right now and it has a nameplate: that's exactly where it is
-  local plate = metAt[best] and GetTime() - metAt[best] < 0.5 and ns.hunt.objectPlate and ns.hunt.objectPlate()
+  local plate = best == faced and ns.hunt.objectPlate()
   if plate and light(best, plate) then
-    release(); state = "beam on it"
+    release(); state, showing = "beam on it", true
     if arrow then arrow:Hide() end
     return true
   end
@@ -407,23 +430,26 @@ local function draw()
   if why == true then
     if bestD <= AGAIN then tried[best] = true end
     if light(best) then
-      state = best.body and "beam on loot" or "beam"
-      onBody = best.body
-      if best.body and plant then lead(plant, plantD, x, y) elseif arrow then arrow:Hide() end
+      state, showing, onBody = best.body and "beam on loot" or "beam", true, best.body
+      if arrow then arrow:Hide() end
       return true
     end
     why = "WoW's pin isn't on screen"
   end
   if beam then beam:Hide() end
   state = (best.body and "loot bag: " or "arrow: ") .. why
-  if plant then lead(plant, plantD, x, y) elseif arrow then arrow:Hide() end
+  if best.body then if arrow then arrow:Hide() end else lead(best, bestD, x, y); showing = arrow ~= nil and arrow:IsShown() == true end
   return true
 end
---- The body the beam is on, so Hunt.lua needn't show its bag mid-screen too.
-function D.onBody() return onBody end
+--- Is the beam on the body with this guid?
+function D.onBody(guid) return guid ~= nil and guid == onBody end
+--- Is the one marker ours just now (the beam, or the arrow to a herb or ore)? Then Hunt.lua has no bag mid-screen.
+function D.shows() return showing == true end
 --- The same, five times a second, and counts what was on screen.
 function D.show()
+  local was, wasBody = showing, onBody
   local any = draw()
+  if was ~= showing or wasBody ~= onBody then ns.hunt.redraw() end
   if any then shown[state] = (shown[state] or 0) + 1 end
   return any
 end
@@ -452,6 +478,7 @@ local function tick(dt)
   D.meet(); missed(dt)
   local any = D.show()
   sinceNote = sinceNote + 1
+  if sinceNote % 5 == 0 then ns.hunt.list() end -- (once a second: some come near, some you leave)
   if not any or sinceNote >= 10 then sinceNote = 0; note() end
   if not any and not (tools.on("dots") and D.tracking()) then run:Hide() end
 end

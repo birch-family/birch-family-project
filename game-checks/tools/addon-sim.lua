@@ -3441,7 +3441,7 @@ do
         check(not p.art.shown and rowText() == "", "picked, it's gone, though WoW offered it a moment longer")
         -- a vein with more in it
         u.softinteract = { "Copper Vein", "GameObject-0-990", object = true, friendly = true }; fire("PLAYER_SOFT_INTERACT_CHANGED"); pick("GameObject-0-990")
-        T = T + 6; ticks(); away()
+        T = T + 6; settle(); second(); away()
         check(p.art.shown and p.art.count.text == "Loot: Copper Vein", "still offered seconds later there's more in it, so it stays")
         -- somebody else takes it: you come back, look at its place, and WoW offers nothing
         north, facing = 109, math.pi; for _ = 1, 8 do second() end
@@ -4400,12 +4400,26 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     local dsn = login()
     local D, H = dsn.dots, dsn.hunt
     local function ui() return D.ui() end
+    -- the owner's rule: never two markers at once for things to pick up. Counted on every frame of these tests.
+    local most, crowd = 0, ""
+    local function markers()
+      local h, l = H.ui(), {}
+      if ui().beam and ui().beam.shown then l[#l + 1] = "beam " .. ui().beam.text.text end
+      if ui().arrow and ui().arrow.shown then l[#l + 1] = "arrow " .. ui().arrow.text.text end
+      if h.pile and h.pile.art.shown then l[#l + 1] = "bag " .. h.pile.art.count.text end
+      for x, t in pairs(h.near) do if t.object and t.art and t.art.shown then l[#l + 1] = "marker on " .. x .. " " .. tostring(t.name) end end
+      return l
+    end
     local function frames60(seconds)
       for _ = 1, seconds * 60 do
         clockNow = clockNow + 1 / 60
         local r, w = ui().run, H.ui().watcher
         if r.shown then r.scripts.OnUpdate(r, 1 / 60) end
         if w.shown then w.scripts.OnUpdate(w, 1 / 60) end
+        local t = H.ui().ticker
+        if t.shown then t.scripts.OnUpdate(t, 1 / 60) end
+        local l = markers()
+        if #l > most then most, crowd = #l, table.concat(l, " and ") end
       end
     end
     local function beamOn() return ui().beam ~= nil and ui().beam.shown == true end
@@ -4491,12 +4505,15 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     C_NamePlate = { GetNamePlateForUnit = function(x) return x == "softinteract" and obj and thePlate or nil end }
     on = "herb"; fire("MINIMAP_UPDATE_TRACKING"); north, speed = 0, 7
     soft(FLOWER); check(ui().state == "beam on it" and ui().beam.on == thePlate and ui().beam.icon.shown and pinIs == nil, "it has a nameplate: the beam stands right on it")
-    inReach, FLOWER[3] = true, "Cursor Crosshair_GatherHerbs_64"; soft(FLOWER); soft(FLOWER)
-    check(H.ui().near.softinteract.art.shown and not ui().beam.icon.shown and beamOn(), "in reach it has its loot bag, and the beam's own icon isn't drawn over it")
+    inReach, FLOWER[3] = true, "Cursor Crosshair_GatherHerbs_64"; soft(FLOWER); frames60(1)
+    check(#markers() == 1 and beamOn() and H.rows()[1].name == "Peacebloom", "in reach it could have a loot bag too: only the beacon shows, and one row in the Nearby list")
+    C_NamePlate.GetNamePlateForUnit = function() end; frames60(1)
+    check(#markers() == 1 and not (H.ui().near.softinteract or {}).art, "...also with no nameplate, where the bag would be mid-screen")
+    C_NamePlate.GetNamePlateForUnit = function(x) return x == "softinteract" and obj and thePlate or nil end; frames60(1)
     valid = false; obj, inReach = nil, false; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
     check(not (H.ui().pile and H.ui().pile.art.shown) and arrowOn(), "turned away from: one arrow, not a second one with a bag")
-    valid = true; frames60(1); check(ui().beam.on == navFrame and ui().beam.icon.shown and beamOn(), "...then the beam, with its icon")
-    D.clear(); inReach = false; soft({ "Earthroot", SECRET, "Cursor Crosshair_GatherHerbs_64" })
+    valid = true; north = -20; frames60(1); check(ui().beam.on == navFrame and ui().beam.icon.shown and beamOn(), "...then the beam, with its icon")
+    D.clear(); north = 0; inReach = false; soft({ "Earthroot", SECRET, "Cursor Crosshair_GatherHerbs_64" })
     check(#ui().marks == 1 and beamOn(), "a herb whose id is hidden is marked too, once")
     GetLootSlotLink, GetLootSourceInfo = function() return "|cffffffff|Hitem:70020::::|h[Earthroot]|h|r" end, function() return "GameObject-0-1-1-1-1619-D" end
     GetItemInfo = function() return "Earthroot", "|cffffffff|Hitem:70020::::|h[Earthroot]|h|r", 1, 5, 1, "", "", 1, "", 1, 10, 7, 9, 0 end
@@ -4523,21 +4540,50 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     check(not bag() and H.rows()[1].name == "Zhevra Runner", "...so it isn't mid-screen as well, and the Nearby list has it")
     state.combat = true; frames60(1); check(beamOn(), "also while you fight on"); state.combat = false
     dies("Creature-0-901", "Kolkar Drudge", 60, 0)
-    check(ui().beam.text.text == "Loot: Zhevra Runner" and bag() and H.ui().pile.art.count.text == "Loot: Kolkar Drudge", "a second one has the bag mid-screen: WoW gives one beam")
-    valid = false; frames60(1); check(not beamOn() and bag() and H.ui().pile.art.count.text == "Loot: Zhevra Runner +1", "no beam on screen: both are on the bag mid-screen, as before")
-    valid = true; frames60(1)
-    north = 22; frames60(1); check(ui().beam.text.text == "Loot: Zhevra Runner" or bag(), "you walk up to it: something always shows")
+    check(ui().beam.text.text == "Loot: Zhevra Runner +1" and not bag(), "a second one is counted on the same beam")
+    valid = false; frames60(1); check(not beamOn() and bag() and H.ui().pile.art.count.text == "Loot: Zhevra Runner +1", "no beam on screen: the bag mid-screen with its arrow, as before")
+    valid = true; frames60(1); check(beamOn() and not bag(), "...and back")
+    -- you face it: WoW's Interact is on it from 20 yards, and it's your dead target
+    CanLootUnit = function(g) return g == "Creature-0-900", true end
+    local exists, name, guidIs, isDead = UnitExists, UnitName, UnitGUID, UnitIsDead
+    local corpse = "Creature-0-900"
+    UnitExists = function(x) if x == "softinteract" or x == "target" then return corpse ~= nil end return exists(x) end
+    UnitName = function(x) if x == "softinteract" or x == "target" then return corpse and "Zhevra Runner" end return name(x) end
+    UnitGUID = function(x) if x == "softinteract" or x == "target" then return corpse end return guidIs(x) end
+    UnitIsDead = function(x) if x == "softinteract" or x == "target" then return corpse ~= nil end return isDead(x) end
+    fire("PLAYER_TARGET_CHANGED"); fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
+    check(#markers() == 1 and beamOn() and ui().beam.text.text == "Loot: Zhevra Runner +1", "you face it, 28 yards off: the beam over it, no second bag mid-screen")
+    north, inReach = 25, true; frames60(1)
+    check(#markers() == 1 and not beamOn() and pinIs == nil and H.ui().near.softinteract.art.shown, "at your feet: just its bag, and no waypoint on the map")
+    corpse, inReach = nil, false; fire("PLAYER_TARGET_CHANGED"); fire("PLAYER_SOFT_INTERACT_CHANGED")
+    UnitExists, UnitName, UnitGUID, UnitIsDead, CanLootUnit = exists, name, guidIs, isDead, nil
     fire("UNIT_LOOT", "Creature-0-900", false); frames60(1)
     check(beamOn() and ui().beam.text.text == "Loot: Kolkar Drudge" and not bag(), "looted: the beam goes to the next")
     -- with a herb about too
-    on = "herb"; fire("MINIMAP_UPDATE_TRACKING"); speed = 7; facing = math.pi; soft(FLOWER); obj = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
-    check(beamOn() and ui().beam.text.text == "Peacebloom" and bag(), "a herb much nearer: it gets the beam, the body the bag mid-screen")
-    north = 45; frames60(1)
-    check(ui().beam.text.text == "Loot: Kolkar Drudge" and arrowOn() and not bag(), "the body nearer: it gets the beam, the herb the arrow")
-    WarlockSixtyDB.opt.huntLootOff = true; frames60(1); check(ui().beam.text.text == "Peacebloom", "not with loot bags off"); WarlockSixtyDB.opt.huntLootOff = nil
+    on = "herb"; fire("MINIMAP_UPDATE_TRACKING"); speed = 7; facing = math.pi; soft(FLOWER)
+    check(ui().beam.text.text == "Peacebloom" and #markers() == 1, "you face a herb: that's what is marked")
+    obj = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
+    check(ui().beam.text.text == "Loot: Kolkar Drudge" and #markers() == 1 and #ui().marks == 1, "you turn away: loot within 60 yards comes first, the herb waits")
+    north = -40; frames60(1); check(ui().beam.text.text == "Peacebloom" and #markers() == 1, "far from the loot the nearer herb has it")
+    valid = false; frames60(1); check(arrowOn() and #markers() == 1, "...as an arrow too"); valid = true
+    north = 45; frames60(1); check(ui().beam.text.text == "Loot: Kolkar Drudge", "near the loot again, the loot")
+    check(#H.rows() == 2, "the Nearby list has both all along")
+    H.clearLoot("Kolkar Drudge"); frames60(1)
+    check(#H.rows() == 1 and ui().beam.text.text == "Peacebloom" and #markers() == 1, "loot clicked away in the list is gone, and the herb's turn comes")
+    H.clearLoot("Peacebloom"); frames60(1)
+    check(#H.rows() == 0 and #markers() == 0 and pinIs == nil, "a herb clicked away takes its beacon and waypoint with it")
+    FLOWER = { "Silverleaf", "GameObject-0-1-1-1-1617-F", "Cursor Crosshair_GatherHerbs_64" }; soft(FLOWER)
+    dies("Creature-0-902", "Kolkar Drudge", 60, 0)
+    -- a herb a quest wants as well: its quest marker while you face it, the beacon after
+    local qn, qo = H.questThing, nil
+    fire("UNIT_LOOT", "Creature-0-902", false); H.questThing = function() return true end
+    obj = FLOWER; frames60(1); check(#markers() <= 1, "a quest's marker isn't doubled by a beacon"); H.questThing = qn
+    obj = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1); dies("Creature-0-902", "Kolkar Drudge", 60, 0)
+    WarlockSixtyDB.opt.huntLootOff = true; frames60(1); check(ui().beam.text.text == "Silverleaf", "not with loot bags off"); WarlockSixtyDB.opt.huntLootOff = nil
     D.clear(); on = nil; fire("MINIMAP_UPDATE_TRACKING"); frames60(2)
     check(not beamOn() and pinIs == nil and not ui().run.shown, "with nothing left it stops, and takes its pin down")
 
+    check(most == 1, "in all of that there was never more than one marker at a time: " .. most .. " " .. crowd)
     Minimap.GetWidth, Minimap.GetEffectiveScale, UIParent.GetEffectiveScale = nil, nil, nil
     for _, k in ipairs(names) do _G[k] = keep[k] end
     WarlockSixtyDB.dots, WarlockSixtyDB.diag.dots = nil, nil

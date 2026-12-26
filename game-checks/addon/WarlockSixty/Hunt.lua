@@ -73,6 +73,7 @@ local problem      -- the last thing WoW refused, for Diagnostics
 local ticker, list, win, banner, flash
 local drawList, drawWin, plateOf, lookAt
 local bodies = {} -- bodies around you by guid (its fields: "Bodies around you" below)
+local tookAt = {} -- herbs, ore, chests by guid -> when you looted it
 local cleared = {} -- loot you clicked away in the Nearby list, by guid: no bag, arrow or row for it any more
 local group = { refused = {}, seen = {} } -- loot while in a group: see "Whose loot is it?" below
 local ITEM = "softinteract" -- the object (or NPC, or corpse) WoW's Interact would act on
@@ -315,6 +316,8 @@ end
 local function hasLoot(unit)
   if cleared[guidOf(unit) or 0] then return false end
   if isObject(unit) then
+    local took = tookAt[guidOf(unit) or 0]
+    if took and now() - took < 5 then return false end -- (WoW still offers it for a moment; a vein can have more in it)
     if ask(UnitHasLootInteraction, unit) then return true end
     local name = nameOf(unit)
     if LOOT_CURSOR[cursorOf(unit) or ""] then return true end
@@ -517,7 +520,10 @@ end
 -- Where a marker is drawn: the nameplate, else (what you'd interact with, or your dead target; not while
 -- fighting) mid-screen. With a gamepad on that's the normal case: Blizzard's Core.lua keeps
 -- SoftTargetNameplateInteract at 0, so bodies and objects get no nameplate.
-local function anchorFor(unit)
+-- None for what Dots.lua has a beacon or the beam on: one marker is enough.
+local function anchorFor(unit, kind)
+  local D = ns.dots
+  if (kind or near[unit] and near[unit].kind) == "take" and D and D.has and (D.onBody(guidOf(unit)) or isObject(unit) and D.has(guidOf(unit), true)) then return nil end
   local plate = plateFor(unit)
   if plate or (unit ~= ITEM and unit ~= "target") or (InCombatLockdown and InCombatLockdown()) then return plate end
   if not spot then
@@ -1083,34 +1089,86 @@ local function drawGuide(f, b, guid)
   if extra("distance", lead, f, b, guid) ~= true then wayTo = nil; if guide then guide:Hide() end end
 end
 
+-- One marker at a time for what you can pick up (Dots.lua draws the beam and the herbs' arrow, this file the bag):
+--   1. what WoW's Interact is on, or your dead target;
+--   2. else the nearest loot you know of, if it's within 60 yards or nearer than the nearest herb or ore;
+--   3. else the nearest herb or ore.
+-- Everything else is in the Nearby list. A herb or ore with a beacon never gets a bag as well, and a body with the beam
+-- on it has none mid-screen.
+local function beaconed(b, guid) return b.object and ns.dots and ns.dots.has and ns.dots.has(guid) end
+local wanted -- the loot the marker is on, which it keeps until another is clearly nearer
+-- The loot you aren't facing: how much, the nearest, its guid, and how far (nil when WoW doesn't say).
+local function otherLoot(leaving)
+  local n, first, firstGuid, nearest, kept, keptD = 0, nil, nil, nil, nil, nil
+  local x, y, map = here()
+  for guid, b in pairs(bodies) do
+    if b.loot then
+      local d = x and b.sx and map == b.smap and math.sqrt((b.sx - x) ^ 2 + (b.sy - y) ^ 2) or nil
+      -- 40 yards from where it died and from where you stood: you're leaving it behind. One soft shake.
+      if leaving and d and d > 40 and not b.left then
+        local off = b.x and b.map == map and math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2) or d
+        if off > 40 then b.left = true; if ns.tools then ns.tools.buzz("loot") end end
+      end
+      local skip = beaconed(b, guid)
+      for _, t in pairs(near) do if t.guid == guid then skip = true end end
+      if not skip and not (d and d > BACK_TO) and not (b.smap and b.smap ~= map and (map or b.object)) then
+        n = n + 1
+        if d and b.x and b.map == map then d = math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2) end
+        if not first or (d and (not nearest or d < nearest)) then first, firstGuid, nearest = b, guid, d end
+        if guid == wanted then kept, keptD = b, d end
+      end
+    end
+  end
+  if kept and keptD and nearest and not (nearest < keptD * 0.7 and nearest < keptD - 10) then return n, kept, wanted, keptD end
+  return n, first, firstGuid, nearest
+end
+-- What you face (or your dead target) with a marker of its own: its entry in near.
+local function facedLoot()
+  local best
+  for unit, t in pairs(near) do
+    if t.object and not (t.kind == "take" and ns.dots and ns.dots.has and ns.dots.has(t.guid, true)) and (not best or unit ~= "target") then best = t end
+  end
+  return best
+end
+--- For Dots.lua: does loot want the marker? nil if not, else how far off it is (0: you face it, or WoW doesn't say) and, if
+--- the beam can stand on it (from so near to so far, place known), a mark for it.
+function N.lootWants(from, to)
+  local t = facedLoot()
+  local n, b, guid, d
+  if t then
+    b, guid, d = t.kind == "take" and t.guid and not plateFor(t.unit) and bodies[t.guid], t.guid, 0
+    if not N.lootOn() then b = nil end
+    n = 1 + (otherLoot())
+  else
+    if not N.lootOn() then return nil end
+    n, b, guid, d = otherLoot()
+    if n == 0 then wanted = nil; return nil end
+  end
+  wanted = guid
+  local x, y, map = here()
+  if b and b.loot and x and b.x and b.map == map and not b.rough and not b.off and N.beamsOn() then
+    local far = math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2)
+    if far >= from and far <= to then
+      b.mark = b.mark or { body = guid, k = "loot" }
+      b.mark.x, b.mark.y, b.mark.m, b.mark.name, b.mark.more = b.x, b.y, b.map, b.name, n - 1
+      return d or 0, b.mark, far
+    end
+  end
+  if InCombatLockdown and InCombatLockdown() and not (t and t.art) then return nil end -- (no bag mid-screen in a fight)
+  return d or 0
+end
+
 local function drawPile()
-  local n, first, firstGuid, nearest = 0, nil, nil, nil
+  local n, first, firstGuid = 0, nil, nil
   local fighting = InCombatLockdown and InCombatLockdown()
   local own, ownGuid -- the bag already mid-screen, for what you face or your dead target
   for _, t in pairs(near) do if t.art and t.art.spot then own, ownGuid = t.art, t.guid end end
   local D = ns.dots
-  local onBody = D and D.onBody and D.onBody() -- that one has a beam standing on it
-  if not fighting and not own and N.lootOn() then
-    local x, y, map = here()
-    for guid, b in pairs(bodies) do
-      if b.loot then
-        local d = x and b.sx and map == b.smap and math.sqrt((b.sx - x) ^ 2 + (b.sy - y) ^ 2) or nil
-        -- 40 yards from where it died and from where you stood: you're leaving it behind. One soft shake.
-        if d and d > 40 and not b.left then
-          local off = b.x and b.map == map and math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2) or d
-          if off > 40 then b.left = true; if ns.tools then ns.tools.buzz("loot") end end
-        end
-        local faced = guid == onBody or (b.object and D and D.has and D.has(guid)) -- (or a beacon of its own)
-        for _, t in pairs(near) do if t.guid == guid then faced = true end end
-        if not faced and not (d and d > BACK_TO) and not (b.smap and b.smap ~= map and (map or b.object)) then
-          n = n + 1
-          if d and b.x and b.map == map then d = math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2) end
-          if not first or (d and (not nearest or d < nearest)) then first, firstGuid, nearest = b, guid, d end
-        end
-      end
-    end
+  if not fighting and N.lootOn() and not facedLoot() then
+    n, first, firstGuid = otherLoot(true)
+    if n > 0 and D and D.wake then D.wake() end
+    if D and D.shows and D.shows() then n = 0 end -- the beam or a herb's arrow is the marker now
   end
-  if n > 0 and D and D.wake then D.wake() end
   if n == 0 then
     if pile then hideArt(pile); pileAs = nil end
     local b = not fighting and ownGuid and bodies[ownGuid]
@@ -1129,6 +1187,15 @@ local function drawPile()
   local as = pile.name .. N.opacity() .. (opt().huntSize or 2)
   if as ~= pileAs then pileAs = as; style(pile) end -- redrawn only when it changes
   drawGuide(pile.art, first, firstGuid)
+end
+
+--- For Dots.lua: the Nearby list again.
+function N.list() drawList() end
+--- For Dots.lua: what it marks changed.
+function N.redraw()
+  if pickable(ITEM) or body("target") or near.target then N.lookItem() end
+  drawList()
+  drawPile()
 end
 
 -- It just died: note where you stood and where it lies (once: later you may be elsewhere).
@@ -1216,12 +1283,10 @@ end
 -- What you turned away from: a herb, ore, a chest. WoW tells an addon about one only while its Interact is on it, so
 -- it's remembered from then: where it is (ahead of you; exactly how far isn't said until it's in reach), until you
 -- loot it, face its place and it isn't there, click it away, or OBJECT_TIME has passed.
-local things = { took = {} } -- guid -> when you looted it
+local things = {}
 function things.see(unit, t)
   local guid = t.guid
   if not guid or not isObject(unit) or guidOf(ITEM) ~= guid or not hasLoot(ITEM) then return end
-  local took = things.took[guid]
-  if took and now() - took < 5 then return end -- (WoW still offers it for a moment; a vein can have more in it)
   local b = keep(guid, t.name)
   if not b then return end
   b.object, b.loot, b.fell, b.missed, b.left = true, true, true, nil, nil
@@ -1242,7 +1307,7 @@ function things.looted()
   for slot = 1, (ok and tonumber(plain(n))) or 0 do
     local okS, guid = pcall(GetLootSourceInfo or function() end, slot)
     guid = okS and plain(guid)
-    if type(guid) == "string" and guid:find("^GameObject%-") then things.took[guid], things.open, bodies[guid] = now(), guid, nil end
+    if type(guid) == "string" and guid:find("^GameObject%-") then tookAt[guid], things.open, bodies[guid] = now(), guid, nil end
   end
   drawList()
   drawPile()
@@ -1266,11 +1331,14 @@ end
 function things.cast(spell)
   local guid = N.gathers(spell) and isObject(ITEM) and guidOf(ITEM)
   if not guid then return end
-  things.took[guid], bodies[guid] = now(), nil
-  drawPile()
+  tookAt[guid], bodies[guid] = now(), nil
+  N.redraw()
 end
 function things.closed()
-  if things.open then things.took[things.open], things.open = now(), nil end
+  if not things.open then return end
+  tookAt[things.open], things.open = now(), nil
+  N.redraw()
+  later(5.1, function() N.look(ITEM) end)
 end
 -- Once a second: is it still to be shown?
 function things.keeps(b)
@@ -1347,7 +1415,7 @@ function lookAt(unit)
   end
   t.kind, t.m, t.name = kind, m, name
   t.inRange, t.tapped, t.object = inShot(unit), is(UnitIsTapDenied, unit), pickable(unit)
-  local plate = anchorFor(unit)
+  local plate = anchorFor(unit, kind)
   if t.object and t.art and t.art.plate ~= plate then hideArt(t); t.art = nil end
   if plate then
     if not arts[plate] then
@@ -1540,15 +1608,20 @@ function N.rows()
   end
   local seen = {}
   for _, t in pairs(near) do if t.guid then seen[t.guid] = true end end
-  for guid, b in pairs(bodies) do
-    if b.loot and not seen[guid] and N.lootOn() then
-      local key = "take:" .. (b.name or "?")
-      if not by[key] then
-        by[key] = { name = b.name, kind = "take", n = 0 }
-        out[#out + 1] = by[key]
-      end
-      by[key].n = by[key].n + 1
+  local function loot(name)
+    local key = "take:" .. (name or "?")
+    if not by[key] then
+      by[key] = { name = name, kind = "take", n = 0 }
+      out[#out + 1] = by[key]
     end
+    by[key].n = by[key].n + 1
+  end
+  for guid, b in pairs(bodies) do
+    if b.loot and not seen[guid] and N.lootOn() and not beaconed(b, guid) then loot(b.name) end
+  end
+  -- herbs and ore with a beacon, while they're about
+  for _, e in ipairs(ns.dots and ns.dots.near and ns.dots.near() or {}) do
+    if e[2] <= 100 and not seen[e[1].guid] and ns.tools.on("dots") then loot(e[1].name) end
   end
   table.sort(out, function(a, b)
     if RANK[a.kind] ~= RANK[b.kind] then return RANK[a.kind] < RANK[b.kind] end
@@ -1566,6 +1639,7 @@ function N.clearLoot(name)
   for guid, b in pairs(bodies) do
     if b.loot and b.name == name then cleared[guid], bodies[guid] = true, nil end
   end
+  if ns.dots and ns.dots.forget then ns.dots.forget(name, 100) end
   local units = {}
   for unit, t in pairs(near) do
     if t.kind == "take" and t.name == name and t.guid then cleared[t.guid] = true; units[#units + 1] = unit end
@@ -1997,36 +2071,15 @@ function N.object()
   if not isObject(ITEM) then return nil end
   return true, guidOf(ITEM), nameOf(ITEM), cursorOf(ITEM)
 end
+--- Is that object marked for a quest (with how many are left)? Then that's its marker, as long as you face it.
+function N.questThing()
+  for _, t in pairs(near) do if t.object and t.kind ~= "take" and t.guid == guidOf(ITEM) then return true end end
+  return false
+end
 --- The nameplate of that object, when WoW shows one.
 function N.objectPlate()
   local u = isObject(ITEM) and (plateOf(ITEM) or ITEM)
   return u and plateFor(u) or nil
 end
---- Is there a marker of ours on this nameplate?
-function N.marked(plate)
-  local f = arts[plate]
-  return f ~= nil and f.IsShown ~= nil and f:IsShown() == true
-end
---- The nearest thing with loot whose place is known, from so near to so far (yards), as a mark for the beam: { body: its
---- guid, name, x, y }, and how far. The one the beam is on stays until another is clearly nearer.
-function N.lootSpot(from, to, now)
-  local x, y, map = here()
-  if not x or not N.lootOn() then return nil end
-  local best, bestD, nowD
-  for guid, b in pairs(bodies) do
-    if b.loot and b.x and b.map == map and not b.rough and not b.off and not (b.object and ns.dots.has(guid)) then
-      local d = math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2)
-      if d >= from and d <= to then
-        b.mark = b.mark or { body = guid, k = b.object and "thing" or "loot" }
-        b.mark.x, b.mark.y, b.mark.m, b.mark.name = b.x, b.y, b.map, b.name
-        if b.mark == now then nowD = d end
-        if not best or d < bestD then best, bestD = b.mark, d end
-      end
-    end
-  end
-  if nowD and not (bestD < nowD * 0.7 and bestD < nowD - 10) then return now, nowD end
-  return best, bestD
-end
-
 -- For tools/addon-sim.lua only.
 N.ui = function() return { near = near, list = list, win = win, banner = banner, ticker = ticker, watcher = watcher, stats = stats, pile = pile, guide = guide, way = guide and guide.arrow, bodies = bodies, group = group, aim = aim } end
