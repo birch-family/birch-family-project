@@ -107,13 +107,14 @@ function IsInGroup() return grouped end
 function UnitIsGroupLeader(u) if u == "player" then return leader end; return member(u).leads == true end
 local classes = {}
 function GetPlayerInfoByGUID(g) if not g then error("Usage") end; local c = classes[g]; if c then return c:lower(), c end end
-local CITY_CHANNELS = { 1, "General - Orgrimmar", false, 2, "Trade - City", false, 4, "LookingForGroup", false, 5, "Trade (Local) - City", false }
+-- 2, 4 and 5 are named as in the real game's log (2026-12-24).
+local CITY_CHANNELS = { 1, "General", false, 2, "Trade", false, 4, "Services", false, 5, "TradeLocal", false, 6, "LookingForGroup", false }
 local channels, members, raid = CITY_CHANNELS, 1, false
 function GetNumGroupMembers() return members end
 function IsInRaid() return raid end
 function GetChannelList() return unpack(channels) end
 local clicking, sent, invites, sounds, said = false, {}, {}, 0, {}
-local perClick, echo = 99, nil -- how many channel posts WoW takes from one click; set below: your line coming back
+local perClick, echo = 99, nil -- how many posts and yells WoW takes from one click; set below: your line coming back
 local ns -- the addon
 local function byItself(what) -- allowed without a click only after Start, with Auto on
   if not clicking and not (ns.S.on and ns.opt.auto) then fail(what .. " without a click, and not started") end
@@ -122,15 +123,16 @@ C_ChatInfo = {
   InChatMessagingLockdown = function() return inInst end,
   SendChatMessage = function(msg, kind, _, target)
     assert(type(msg) == "string" and #msg > 0 and #msg <= 255, "bad message")
-    assert(target, "no target")
-    if kind == "CHANNEL" then
-      if not clicking then fail("posted in a channel without a click: " .. msg) end
+    assert((target ~= nil) == (kind ~= "YELL"), "target")
+    if kind == "CHANNEL" or kind == "YELL" then
+      if target == 5 then fail("posted in the city's own Trade") end
+      if not clicking then fail("posted or yelled without a click: " .. msg) end
       if clicking == true then clicking = 0 end
       clicking = clicking + 1
       if clicking > perClick then return end -- dropped, without a word
     else byItself("whispered") end
     sent[#sent + 1] = { msg = msg, kind = kind, to = target }
-    if kind == "CHANNEL" then echo(msg, target) end
+    if kind ~= "WHISPER" then echo(msg, target) end
   end,
 }
 C_PartyInfo = { InviteUnit = function(n) byItself("invited"); invites[#invites + 1] = n end }
@@ -185,7 +187,7 @@ local function chat(event, name, cls, text, channel, index)
   classes[g] = cls
   fire("CHAT_MSG_" .. event, text, name, "", index and (index .. ". " .. channel) or "", "", "", 0, index or 0, channel or "", 0, 0, g)
 end
-echo = function(msg, index) fire("CHAT_MSG_CHANNEL", msg, "Me", "", "", "", "", 0, index, "Trade", 0, 0, "Player-me") end
+echo = function(msg, index) fire(index and "CHAT_MSG_CHANNEL" or "CHAT_MSG_YELL", msg, "Me", "", "", "", "", 0, index or 0, index and "Trade" or "", 0, 0, "Player-me") end
 local function trade(name, cls, text) chat("CHANNEL", name, cls, text, "Trade - City", 2) end
 local function townTrade(name, cls, text) chat("CHANNEL", name, cls, text, "Trade (Local) - City", 5) end
 local function click(b, which)
@@ -288,13 +290,14 @@ click(find("-")); check(ui.text == "90s", "under a gold it goes by 10 silver")
 for _ = 1, 12 do click(find("-")) end
 check(ns.tip() == 0, "never below nothing"); type_("1g")
 
--- Start: posts in both Trade channels, and asks the mage it already heard
+-- Start: posts in Trade and Services, yells, and asks the mage it already heard
 click(find("Start"))
 local line = "WTB Portal - From: Orgrimmar - To: Undercity - Tip: 1g"
-check(sent[1].msg == line and sent[1].to == 2 and sent[2].msg == line and sent[2].to == 5, "the same line in 2 and 5: " .. sent[1].msg)
+check(sent[1].msg == line and sent[1].to == 2 and sent[2].msg == line and sent[2].to == 4 and sent[3].msg == line and sent[3].kind == "YELL", "the same line in 2 and 4, and yelled: " .. sent[1].msg)
+table.remove(sent, 1) -- (the counts below: two posts, then the whispers)
 check(#sent == 3 and sent[3].to == "Oldie" and sent[3].msg == "Hi! Could I get a portal to Undercity, please? I'm in Orgrimmar. I'll tip 1g.", sent[3] and sent[3].msg or "asked nobody")
 check(find("Posted (60s)") and not find("Posted (60s)").enabled, "then posting rests a minute")
-pass(4); check(find("Post again") == nil and not ns.S.left, "both came through: nothing left to post")
+pass(4); check(find("Post again") == nil and not ns.S.left, "all came through: nothing left to post")
 check(rowOf("Oldie").where.text == "Probably Org" and rowOf("Oldie").whisper.label.text == "Sent", "it says where they are, and that they were asked")
 
 -- one mage at a time
@@ -335,8 +338,8 @@ zone, channels = "Orgrimmar", CITY_CHANNELS; fire("ZONE_CHANGED_NEW_AREA")
 -- WoW taking only one post from a click
 perClick = 1; pass(11 * 60); n = #sent
 click(find("Undercity")); click(find("Start")); check(#sent == n + 1 and sent[#sent].to == 2, "only the first went out")
-pass(4); check(find("Post in 5 too"), "it noticed"); click(find("Post in 5 too"))
-check(#sent == n + 2 and sent[#sent].to == 5 and sent[#sent].msg == line, "and the next press sends just the other")
+perClick = 2; pass(4); check(find("Post in 4 too"), "it noticed"); click(find("Post in 4 too"))
+check(#sent == n + 3 and sent[#sent - 1].to == 4 and sent[#sent].kind == "YELL" and sent[#sent].msg == line, "and the next press sends just the others")
 pass(4); check(not ns.S.left and find("Posted (52s)"), "done"); perClick = 99
 
 -- hidden values, dungeons, combat, junk
@@ -377,7 +380,7 @@ check(#ns.board.list <= 60, "it never keeps more than 60")
 MagePortalsWindow.scripts.OnKeyDown(MagePortalsWindow, "W"); check(ns.isOpen() and MagePortalsWindow.propagate == true, "walking keys still work")
 MagePortalsWindow.scripts.OnGamePadButtonDown(MagePortalsWindow, "PAD2"); check(not ns.isOpen() and next(tickers) == nil, "B closes it, and its timer stops")
 slash("test LF port to uc from org, paying 1g"); check(said[#said]:find("Needs a portal to Undercity, from Orgrimmar, 1g", 1, true), said[#said])
-slash("channels"); check(said[#said] :find("5: Trade (Local)", 1, true), said[#said])
+slash("channels"); check(said[#said - 1]:find("5: TradeLocal", 1, true), said[#said])
 slash("missed"); slash("errors"); slash("help")
 check(errors() == 0, "no errors for the Warlock")
 local saved = MagePortalsDB
@@ -400,7 +403,8 @@ fire("GROUP_ROSTER_UPDATE"); fire("PLAYER_REGEN_ENABLED"); ns.pump()
 check(#invites == 0 and #sent == 0, "whatever else happens")
 click(find("Start"))
 local ad = "WTS Portal - From: Orgrimmar - To: Undercity, Thunder Bluff - Tips welcome"
-check(sent[1].msg == ad and sent[1].to == 2 and sent[2].msg == ad and sent[2].to == 5, sent[1].msg)
+check(sent[1].msg == ad and sent[1].to == 2 and sent[2].msg == ad and sent[2].to == 4 and sent[3].msg == ad and sent[3].kind == "YELL", sent[1].msg)
+table.remove(sent, 1)
 check(invites[1] == "Early" and sent[3].to == "Early" and sent[3].msg == "Hi! I can open a portal to Undercity. I'm in Orgrimmar. Invite sent!", sent[3] and sent[3].msg or "no whisper")
 townTrade("Two", "DRUID", "wtb port tb"); trade("Three", "ROGUE", "any mage port uc?"); trade("Four", "HUNTER", "WTB org > uc")
 check(#invites == 4, "invites until the party is full, counting unanswered ones")
@@ -531,7 +535,7 @@ do
   zone = "Undercity"; fire("ZONE_CHANGED_NEW_AREA")
   local r = MagePortals_Report()
   if os.getenv("SHOWLOG") then print(r) end
-  for _, want in ipairs({ "traveller in org", "tip 20s", "posting in 2 Trade - City, 5 Trade", "channel 2: came through", "channel 5: not seen after 3s", "match #1 in Trade - City (MAGE, here",
+  for _, want in ipairs({ "traveller in org", "tip 20s", "posting in 2 Trade, 4 Services, yell: WTB", "channel 2: came through", "yell: not seen after 3s", "match #1 in Trade - City (MAGE, here",
     "name has a space): WTS portals UC / TB, whisper #1", "whispered #1: Hi! Could I get", "#1 whispered back", "WoW says: #1 is already in a group.", "an invite came from #1", "group: 2, somebody else leads",
     "arrow to #1 (MAGE): 112 yd; from world; me 1000, -4000; they're 100 N, 50 W; facing 0; arrow 27 left", "asking to trade at 4.0 yd (CheckInteractDistance: true)", "partner id is the mage",
     "tip 20s, in the trade: 20s", "trade complete", "now in uc", "cut short: nothing" }) do check(r:find(want, 1, true), "the log is missing: " .. want .. "\n" .. r) end
@@ -563,6 +567,19 @@ do
   grouped, members, party = false, 1, {}; fire("GROUP_ROSTER_UPDATE")
 end
 
+-- ---------- yelling ----------
+do
+  load(); fire("PLAYER_LOGIN"); pass(3600); slash(""); click(find("Undercity")); type_("20s"); perClick = 2
+  local n = #sent
+  click(find("Start")); check(#sent == n + 2, "only the yell dropped"); pass(4); check(find("Yell it too"), "it says so"); click(find("Yell it too"))
+  check(#sent == n + 3 and sent[#sent].kind == "YELL", "and yells it"); pass(4); check(not ns.S.left, "done"); perClick = 99
+  pass(60); channels, n = { 1, "General", false, 5, "TradeLocal", false }, #sent; click(find("Post again"))
+  check(#sent == n + 1 and sent[#sent].kind == "YELL" and said[#said]:find("Only yelled", 1, true), "not in Trade or Services: only yelled, and it says so"); channels = CITY_CHANNELS
+  chat("YELL", "Yeller", "MAGE", "WTS port UC!!"); check(rowOf("Yeller").where.text == "In Org with you" and sent[#sent].to == "Yeller", "a mage who yells is heard, near you, and asked")
+  chat("CHANNEL", "Yeller", "MAGE", "WTS port UC!!", "Services", 4); check(#ns.board.list == 1 and rowOf("Yeller").where.text == "In Org with you", "the same line in Services: still one row, still near you")
+  click(find("Stop")); slash("")
+end
+
 -- ---------- the button by the minimap ----------
 do
   MagePortalsRepost = nil; load(); fire("PLAYER_LOGIN"); pass(3600)
@@ -578,10 +595,10 @@ do
   pass(1); check(b.label.text == "Post again" and not b.bar.shown and next(tickers) == nil, "then it's ready, and nothing runs")
   check(#sent == n, "it never posts by itself")
   b.scripts.OnEnter(b); check(GameTooltip.lines[2]:find("WTB Portal - From: Orgrimmar", 1, true), "hovering shows what it posts")
-  click(b); check(#sent == n + 2 and sent[#sent].to == 5 and b.label.text == "Post again in 60s", "a press posts in every Trade channel and counts again")
+  click(b); check(#sent == n + 3 and sent[#sent].kind == "YELL" and b.label.text == "Post again in 60s", "a press posts, yells and counts again")
   slash(""); check(find("Posted (60s)"), "the window counts too"); pass(1); check(find("Posted (59s)"), "together with it"); slash("")
-  perClick = 1; pass(60); click(b); pass(4); check(b.label.text == "Post in 5 too", "one post a click: it asks for the other"); click(b); perClick = 99
-  check(sent[#sent].to == 5 and b.label.text:find("Post again in", 1, true), "and goes on counting")
+  perClick = 2; pass(60); click(b); pass(4); check(b.label.text == "Yell it too", "one was dropped: it asks for it"); click(b); perClick = 99
+  check(sent[#sent].kind == "YELL" and b.label.text:find("Post again in", 1, true), "and goes on counting")
   b.scripts.OnDragStart(b); b.scripts.OnDragStop(b); check(MagePortalsDB.opt.repost and b.points[1].rel == UIParent, "drag it: it stays there")
   slash(""); click(find("Stop")); check(not b.shown, "Stop takes it away"); slash(""); check(next(tickers) == nil, "and its timer")
   load(); fire("PLAYER_LOGIN"); pass(61); slash(""); click(find("Undercity")); click(find("Start")); check(MagePortalsRepost.points[1].rel == UIParent, "where you put it, after a login too")

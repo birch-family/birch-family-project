@@ -209,7 +209,7 @@ local function buildLive()
   for _, b in ipairs({
     { "stop", 70, "Stop", function() ns.stop() end },
     { "change", 80, "Change", function() ns.stop() end },
-    { "again", 130, "Post again", function() ns.post() end, function() return { "Post this in Trade chat:", ns.postText() } end },
+    { "again", 130, "Post again", function() ns.post() end, function() return { "Post in Trade and Services, and yell:", ns.postText() } end },
   }) do
     ui[b[1]] = button(live, b[2], 32, b[3], b[1], b[4], b[5])
     ui[b[1]]:SetPoint("TOPRIGHT", x, -40)
@@ -302,7 +302,7 @@ local function drawSetup(mage)
   ui.autoSays:SetText(not ns.opt.auto and "Auto off: it tells you about a match, and you answer."
     or mage and "Auto: anybody who needs one of these gets an invite and a whisper."
     or "Auto: whispers a mage who offers it, one at a time.")
-  ui.postSays:SetText(msg and ("Start posts this in Trade:\n" .. msg) or "")
+  ui.postSays:SetText(msg and ("Start posts this in Trade and Services, and yells it:\n" .. msg) or "")
   color(ui.autoSays, GREY)
   color(ui.postSays, GOLD)
   ui.start:Look(true, ns.ready())
@@ -310,7 +310,7 @@ end
 
 local function drawAgain()
   local wait = ns.postWait()
-  ui.again:Look(S.left ~= nil, ns.postText() ~= nil and (S.left ~= nil or not wait), S.left and ("Post in " .. S.left[1][1] .. " too") or wait and ("Posted (" .. wait .. "s)") or "Post again")
+  ui.again:Look(S.left ~= nil, ns.postText() ~= nil and (S.left ~= nil or not wait), S.left and S.left[1][4] or wait and ("Posted (" .. wait .. "s)") or "Post again")
 end
 local function drawLive(mage)
   local city = ns.city()
@@ -340,7 +340,7 @@ local function drawLive(mage)
   ui.down:SetShown(up or down)
   ui.up:Look(false, up)
   ui.down:Look(false, down)
-  ui.foot:SetText(("Reading Trade, General, LFG, say, yell and whispers. %d heard since you logged in."):format(S.heard))
+  ui.foot:SetText(("Reading Trade, Services, General, LFG, say, yell and whispers. %d heard since you logged in."):format(S.heard))
   ui.sound:Look(ns.opt.sound, true, ns.opt.sound and "Sound: on" or "Sound: off")
 end
 
@@ -386,7 +386,7 @@ local function buildRepost()
   end))
   repost:SetScript("OnEnter", safe("post button tip", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
-    GameTooltip:SetText("Post this in Trade chat:", 1, 0.82, 0)
+    GameTooltip:SetText("Post in Trade and Services, and yell:", 1, 0.82, 0)
     GameTooltip:AddLine(ns.postText() or "Nothing to post here.", 1, 1, 1, true)
     GameTooltip:AddLine("Drag to move.", 0.7, 0.7, 0.7, true)
     GameTooltip:Show()
@@ -402,7 +402,7 @@ local function drawRepost()
     repost.bar:SetShown(not ready)
     if not ready then repost.bar:SetWidth(RW * wait / ns.POST_WAIT) end
     repost.lit:SetShown(ready)
-    repost.label:SetText(S.left and ("Post in " .. S.left[1][1] .. " too") or wait and ("Post again in " .. wait .. "s") or "Post again")
+    repost.label:SetText(S.left and S.left[1][4] or wait and ("Post again in " .. wait .. "s") or "Post again")
     color(repost.label, ready and WHITE or GOLD)
   end
   if repost then repost:SetShown(S.on) end
