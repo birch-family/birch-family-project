@@ -112,8 +112,8 @@ local function note()
   diag.hunt = ("%d icons drawn, %d alarms (last: %s); hunting %d; quest items and loot: %d, interact settings %s; mob tooltips list kills: %s, drops: %s%s"):format(
     stats.drawn, stats.alarms, stats.last, #N.pins(), stats.items, itemNote(), t.kill and "yes" or "not seen", t.loot and "yes" or "not seen",
     problem and ("; problem: " .. problem) or "")
-  diag.interact = ("%d changes; last object: %s; last body: %s; bodies with loot found without facing them: %d by asking; the game's loot event: %d with loot, %d emptied, %d hidden; how far your last target was: %s"):format(
-    softN, softs.object or "none yet", softs.body or "none yet", stats.far, stats.lootYes, stats.lootNo, stats.lootHidden, stats.range)
+  diag.interact = ("%d changes; last object: %s; last body: %s; bodies with loot found without facing them: %d by asking; the game's loot event: %d with loot, %d emptied, %d hidden; how far your last target was: %s; %s"):format(
+    softN, softs.object or "none yet", softs.body or "none yet", stats.far, stats.lootYes, stats.lootNo, stats.lootHidden, stats.range, N.itemPlates())
   diag.groupLoot = group.text() or diag.groupLoot -- the last time you were in a group, until the next
 end
 
@@ -518,8 +518,8 @@ local function plateFor(unit)
   return plate
 end
 -- Where a marker is drawn: the nameplate, else (what you'd interact with, or your dead target; not while
--- fighting) mid-screen. With a gamepad on that's the normal case: Blizzard's Core.lua keeps
--- SoftTargetNameplateInteract at 0, so bodies and objects get no nameplate.
+-- fighting) mid-screen. With a gamepad on that's the normal case out in the world: Blizzard's Core.lua keeps
+-- SoftTargetNameplateInteract at 0, so bodies and objects get no nameplate. (In dungeons: see "over" below.)
 -- None for what Dots.lua has a beacon or the beam on: one marker is enough.
 local function anchorFor(unit, kind)
   local D = ns.dots
@@ -1507,7 +1507,44 @@ end
 -- act on). If WoW gives that a nameplate the marker goes on it, else it shows mid-screen with its name.
 -- The addon only watches: 1.18.0 also raised WoW's own SoftTarget* settings, and on Forever's Gamepad
 -- interface Blizzard's code runs on each such write and can then be blocked (errors at every turn, until
--- /reload). Don't write them, and don't touch Blizzard's nameplate frames.
+-- /reload). Don't write them, and don't touch Blizzard's nameplate frames. One exception, only in dungeons:
+
+-- Over the body in a dungeon. WoW says no positions there, so the beam (Dots.lua) can't stand on a body, and the
+-- bag was always mid-screen. What's left is WoW's own nameplate on what its Interact is on. Blizzard's gamepad code sets
+-- that to 0 with SetTempCVar (a value that passes, never saved); this sets it to 1 the same way. None of Blizzard's
+-- code goes by this setting (1.18.0 wrote others that it does go by, and saved them). Out of combat only, and if WoW
+-- blocks anything after it was written, it's never written again (bodyPlatesOff).
+local over = { cvar = "SoftTargetNameplateInteract", n = 0 }
+local function gamepadNow()
+  if M.getCvar("GamePadEnable") ~= 1 then return false end
+  local ok, style = pcall(C_InputInterfaceStyle and C_InputInterfaceStyle.GetCurrentStyle or function() end)
+  style = ok and plain(style) or nil
+  return style == nil or style == (Enum and Enum.InputDeviceInterfaceType and Enum.InputDeviceInterfaceType.Gamepad or 1)
+end
+function over.set(v)
+  if not (C_CVar and C_CVar.SetTempCVar) then return end
+  over.n = over.n + 1 -- (before the write: WoW may block it on the spot)
+  if not pcall(C_CVar.SetTempCVar, over.cvar, v) then over.refused = true end
+end
+--- Asks for it, or puts Blizzard's value back. Called when either may be due; it writes only when something changes.
+function over.check()
+  if InCombatLockdown and InCombatLockdown() or type(WarlockSixtyDB) ~= "table" then return end
+  if over.refused or WarlockSixtyDB.bodyPlatesOff or not gamepadNow() then return end -- (with the mouse Blizzard uses your own setting)
+  local want, is1 = not outdoors() and N.lootOn(), M.getCvar(over.cvar) == 1
+  if want and not is1 then over.on = true; over.set("1")
+  elseif not want and over.on then over.on = nil; if is1 then over.set("0") end end
+end
+--- WoW blocked something on this addon's account. After a write that may be why: stop for good.
+function N.blocked()
+  if over.n == 0 or type(WarlockSixtyDB) ~= "table" or WarlockSixtyDB.bodyPlatesOff then return end
+  WarlockSixtyDB.bodyPlatesOff = true
+  say("Loot bags over bodies in dungeons are off again: WoW may not allow them. If a button stops working, /reload fixes it.")
+end
+--- For Diagnostics.
+function N.itemPlates()
+  local off = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.bodyPlatesOff
+  return ("dungeon nameplates on bodies: %s, asked %dx"):format(off and "off, WoW blocked something after it" or over.refused and "refused" or over.on and "on" or "not now", over.n)
+end
 
 -- Puts back what 1.18.0 raised, as you log out or /reload: no Blizzard code is left running after it.
 local function putBack()
@@ -2004,6 +2041,7 @@ ev:SetScript("OnEvent", function(_, e, unit, arg2, arg3)
       end
     elseif e == "PLAYER_SOFT_INTERACT_CHANGED" then
       softN = softN + 1
+      over.check()
       if isObject(ITEM) then M.remember(ITEM) end -- so what you loot from it can be learned
       N.look(ITEM)
       if body(ITEM) and not near[ITEM] then later(0.4, function() N.look(ITEM) end) end -- its loot can take a moment
@@ -2016,6 +2054,7 @@ ev:SetScript("OnEvent", function(_, e, unit, arg2, arg3)
     elseif UNIT[e] then N.glance(UNIT[e])
     elseif e == "PLAYER_LOGOUT" then note(); putBack()
     elseif e == "PLAYER_ENTERING_WORLD" then later(1.5, function()
+        over.check()
         local c = ns.live and ns.live()
         if type(c) == "table" and type(c.itemCvars) == "table" then
           say("The last version changed WoW's Interact settings, which can cause errors. Type /reload once more and they're put back.")
@@ -2023,6 +2062,7 @@ ev:SetScript("OnEvent", function(_, e, unit, arg2, arg3)
         refreshAll()
       end)
     else
+      if e == "PLAYER_REGEN_ENABLED" then over.check() end
       refreshSoon()
     end
   end)

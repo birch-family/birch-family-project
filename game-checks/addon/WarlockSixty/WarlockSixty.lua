@@ -16,7 +16,7 @@
 
 local _, ns = ...
 ns = ns or {}
-local VERSION = "1.29.2"
+local VERSION = "1.29.3"
 local TOC_INTERFACE = 16001
 ns.VERSION, ns.TOC_INTERFACE = VERSION, TOC_INTERFACE
 
@@ -3406,6 +3406,7 @@ local function blocked(kind)
     if addon ~= "WarlockSixty" then return end
     local ctx = ns.lastAction and ns.lastAction() or ""
     if ns.worth then ns.worth.blocked(tostring(func)) end
+    if ns.hunt and ns.hunt.blocked then ns.hunt.blocked() end
     noteError(kind, tostring(func) .. (ctx ~= "" and (" (" .. ctx .. ")") or ""), kind .. ": " .. tostring(func))
     -- once per function: a repeating one would flood the chat
     if toldBlocked[func] then return end
