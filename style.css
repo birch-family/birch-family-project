@@ -316,6 +316,10 @@ html.is-app .app-only {
   border-top: 3px solid #38bdf8;
 }
 
+.card-skeeball {
+  border-top: 3px solid #ff7a59;
+}
+
 .card-crawl {
   display: flex;
   flex-direction: column;

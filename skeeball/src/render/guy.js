@@ -85,7 +85,6 @@ export class Guy {
     const outline = [[146, 74], [160, 100], [167, 150], [169, 215], [167, 290], [160, 355], [143, 410], [112, 450], [66, 476], [1, 484]];
     const trunk = add(T, new THREE.LatheGeometry(outline.map(([r, y]) => new THREE.Vector2(r, y)), 36), M.shirt);
     trunk.scale.set(1.06, 1, 0.8);
-    add(T, sphere(150, 32, 24), M.shirt, 0, 178, -28).scale.set(1.08, 0.86, 0.84); // a bit of a belly
     const hips = add(T, sphere(158), M.jeans, 0, 32, 0);
     hips.scale.set(1.04, 0.72, 0.86);
     const belt = add(T, new THREE.CylinderGeometry(163, 163, 26, 28, 1, true), M.dark, 0, 82, 0);
