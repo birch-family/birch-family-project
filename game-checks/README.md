@@ -420,7 +420,11 @@ boxes found.
     your own. A place is where you stood, as WoW gives addons no other position, and none in dungeons. Up to 300, shared
     by your characters; they stay on the Deck.
   - **Beacons on herbs and ore** (`/w60 dots` switches it, any character with Find Herbs or Find Minerals on): a beam
-    of light on the nearest yellow dot the minimap has shown. **Not yet proven in the real game.**
+    of light on the nearest one it knows of. It finds them in two ways. **Neither is proven in the real game yet.**
+    - **What you come near:** with a gamepad WoW picks what Interact would act on, up to 20 yards ahead, and tells addons
+      (the loot icon goes by the same). If that's a herb or ore, it's marked at once. How far off it is isn't said, so the
+      place is a guess until you can reach it.
+    - **The dots on the minimap**, if WoW answers questions about them:
     - **How it reads the dots:** WoW gives addons no list of them. `Dots.lua` asks the minimap, point by point, what the
       mouse would find there (`Minimap:UpdateMouseoverAtPoint`, then `C_TooltipInfo.GetMinimapMouseover`). The tracking
       that's on says herb or ore; the name can be hidden. Blizzard documents neither the point's unit nor when the
@@ -428,15 +432,20 @@ boxes found.
       moved on both north-south and east-west. So **walk about a little the first time**, with dots on the minimap;
       chat says when it's found. That's saved per build of WoW.
     - **They stay** for 45 minutes, also when you switch tracking (those get small pins on the minimap too). One goes when
-      you gather there, or when its tracking is on, you're near, and three looks don't find it. What answers to
-      both trackings, like a mailbox, is dropped.
+      you gather there, or when its tracking is on, you're near, and three looks don't find it, or when you came near it
+      before and now stand there six seconds without WoW offering it. What answers to both
+      trackings, like a mailbox, is dropped.
     - **One beam at a time**, on WoW's own map pin, with WoW's distance under it. Your own map pin is left alone: then, or if
-      WoW shows no beacon, an arrow with the distance points there instead. It moves on within 10 yards.
+      WoW shows no beacon, an arrow with the distance points there instead. It stays up close, too: WoW may drop
+      its pin once you arrive, and the arrow takes over.
     - **No up or down arrows:** WoW doesn't tell addons a dot's height. Nothing in dungeons, and no looking in a fight.
     - **1.28.0 in the real game:** WoW took every question without an error and answered none, with ore about. It had tried 44
       ways, without real pixels, a screen measured from the top, shares of the screen or yards; 1.28.1 has those too. It also
       notes what kind of answer comes, and what WoW says under the real mouse (hold it on a dot for a few seconds):
       if only the real mouse gets an answer, addons are shut out. `/w60 dots status` says how it's going.
+    - **1.28.1 in the real game:** 1,461 looks, no name for any point. About half the answers were an empty tooltip, the rest
+      nothing at all, which it had counted as the same. 1.28.2 takes an answer unlike most others for a possible dot, which has to
+      prove itself like any other. Diagnostics tell the kinds of answers apart by how was asked.
     - `/w60 dots clear` drops the marks, `/w60 dots retry` works the minimap out again. Diagnostics has a "Dot beacons" line.
     - Blizzard's 1.60.2 test version no longer has `UpdateMouseoverAtPoint`. If that goes live, no new dots are found.
   - **This session** (`/w60 session`): gold and experience an hour, best drops and best spot. The page shows the

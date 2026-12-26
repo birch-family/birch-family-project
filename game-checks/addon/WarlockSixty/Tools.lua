@@ -182,7 +182,7 @@ local SWITCHES = {
   { "sell", "Sell what's tagged SELL at a vendor too", "Up to ten a visit, so the vendor's buyback still has them all. Never a quest item, anything enchanted, with a special effect, or blue or better. Chat says what went. /w60 keep on an item stops it." },
   { "step", "At a vendor, step through SELL items", "With the gamepad interface on, the pointer goes only to bag items still tagged SELL while a vendor is open." },
   { "places", "Remember places", "Rares, chests, herbs, ore, good drops, quest hubs and where you died. Outdoors only." },
-  { "dots", "Beacons on herbs and ore", "A beam of light on the nearest herb or ore your minimap has shown, also after you switch Find Herbs and Find Minerals. Outdoors only." },
+  { "dots", "Beacons on herbs and ore", "A beam of light on the nearest herb or ore you came near or your minimap has shown, also after you switch Find Herbs and Find Minerals. Outdoors only." },
 }
 T.SWITCHES = SWITCHES
 
