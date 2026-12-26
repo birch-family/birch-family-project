@@ -1,10 +1,10 @@
 {
-  "addon": "1.28.0",
+  "addon": "1.28.1",
   "files": [
     {
       "path": "addon/WarlockSixty/WarlockSixty.toc",
       "to": "addon",
-      "sha256": "a37f3b042995b7e95b53f723b9ab01d65de16a981c270b0997a16699b2940b1a"
+      "sha256": "cbbc412a291a4433689b8bce05a08e4a6e1ffa52d11827f7a8eb9b3068adb477"
     },
     {
       "path": "addon/WarlockSixty/Data.lua",
@@ -24,7 +24,7 @@
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "875b26c5c90d31f3110b8f9f9af27d61b79026ceeefb38fad30e4674a28062d6"
+      "sha256": "a12ffd08ef1a99ce0f3f292593c38c5f65146780834637281c1d2cec46abb418"
     },
     {
       "path": "addon/WarlockSixty/Hunter.lua",
@@ -79,7 +79,7 @@
     {
       "path": "addon/WarlockSixty/Dots.lua",
       "to": "addon",
-      "sha256": "3fb645aebcb31080ab12a3e3c962c8cc622d4ffb6c3674187836ce069de019a0"
+      "sha256": "b33018047d62f73f2c0258517e3a3f515c3650f1930b81b67b5dd2be470e0ea4"
     },
     {
       "path": "addon/WarlockSixty/Recap.lua",

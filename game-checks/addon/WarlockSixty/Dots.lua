@@ -74,7 +74,9 @@ function D.tracking()
 end
 
 -- ---------- asking the minimap ----------
--- What a point (u right, v up, from -1 to 1) could be measured in. R: half the minimap's width, cx, cy: its middle.
+-- What a point (u right, v up, from -1 to 1) could be measured in. R: half the minimap's width, cx, cy: its middle, s
+-- and us: the minimap's and UIParent's scale, w and h: the screen in units (h is 768), px: real pixels a unit,
+-- view: yards from the middle to the rim. The first version (1.28.0) had only the first eleven, and none answered.
 local MEASURE = {
   { "screen", function(g, u, v) return (g.cx + u * g.R) * g.s, (g.cy + v * g.R) * g.s end },
   { "ui", function(g, u, v) return (g.cx + u * g.R) * g.s / g.us, (g.cy + v * g.R) * g.s / g.us end },
@@ -87,6 +89,23 @@ local MEASURE = {
   { "part down", function(_, u, v) return (u + 1) / 2, (1 - v) / 2 end },
   { "unit", function(_, u, v) return u, v end },
   { "unit down", function(_, u, v) return u, -v end },
+  { "pixel", function(g, u, v) return (g.cx + u * g.R) * g.s * g.px, (g.cy + v * g.R) * g.s * g.px end },
+  { "pixel down", function(g, u, v) return (g.cx + u * g.R) * g.s * g.px, (g.h - (g.cy + v * g.R) * g.s) * g.px end },
+  { "screen down", function(g, u, v) return (g.cx + u * g.R) * g.s, g.h - (g.cy + v * g.R) * g.s end },
+  { "ui down", function(g, u, v) return (g.cx + u * g.R) * g.s / g.us, (g.h - (g.cy + v * g.R) * g.s) / g.us end },
+  { "screen part", function(g, u, v) return (g.cx + u * g.R) * g.s / g.w, (g.cy + v * g.R) * g.s / g.h end },
+  { "screen part down", function(g, u, v) return (g.cx + u * g.R) * g.s / g.w, 1 - (g.cy + v * g.R) * g.s / g.h end },
+  { "middle scaled", function(g, u, v) return u * g.R * g.s, v * g.R * g.s end },
+  { "middle scaled down", function(g, u, v) return u * g.R * g.s, -v * g.R * g.s end },
+  { "middle pixel", function(g, u, v) return u * g.R * g.s * g.px, v * g.R * g.s * g.px end },
+  { "middle pixel down", function(g, u, v) return u * g.R * g.s * g.px, -v * g.R * g.s * g.px end },
+  { "corner scaled", function(g, u, v) return (u + 1) * g.R * g.s, (v + 1) * g.R * g.s end },
+  { "corner scaled down", function(g, u, v) return (u + 1) * g.R * g.s, (1 - v) * g.R * g.s end },
+  { "corner pixel", function(g, u, v) return (u + 1) * g.R * g.s * g.px, (v + 1) * g.R * g.s * g.px end },
+  { "corner pixel down", function(g, u, v) return (u + 1) * g.R * g.s * g.px, (1 - v) * g.R * g.s * g.px end },
+  { "yards", function(g, u, v) return u * g.view, v * g.view end },
+  { "yards down", function(g, u, v) return u * g.view, -v * g.view end },
+  { "world", function(g, u, v) local x, y = here(); return (x or 0) + v * g.view, (y or 0) - u * g.view end },
 }
 -- GetViewRadius says "yards", not whether that's really the radius.
 local SIZES = { 1, 0.5, 2 }
@@ -114,21 +133,34 @@ local function point(way, g, u, v)
   local ok, err = pcall(Minimap.UpdateMouseoverAtPoint, Minimap, x, y)
   if not ok then calls.point = tostring(err):sub(1, 80) end
 end
--- Does something answer? And its name, when WoW lets an addon read it.
-local function answer()
+-- Does something answer? Then its name, when WoW lets an addon read it, and what kind of answer it was.
+local function hear()
   local ok, data = pcall(C_TooltipInfo.GetMinimapMouseover)
-  if not ok then calls.read = tostring(data):sub(1, 80); return false end
-  if data == nil then return false end
-  if hidden(data) then return true end
-  if type(data) ~= "table" then return false end
+  if not ok then calls.read = tostring(data):sub(1, 80); return false, nil, "error" end
+  if data == nil then return false, nil, "nothing" end
+  if hidden(data) then return true, nil, "all hidden" end
+  if type(data) ~= "table" then return false, nil, "a " .. type(data) end
   local lines = data.lines
-  if hidden(lines) then return true end
-  if type(lines) ~= "table" or lines[1] == nil then return false end
-  if hidden(lines[1]) then return true end
+  if hidden(lines) then return true, nil, "lines hidden" end
+  if type(lines) ~= "table" then return false, nil, "no lines" end
+  if hidden(lines[1]) then return true, nil, "line hidden" end
+  if type(lines[1]) ~= "table" then return false, nil, "empty lines" end
   local text = lines[1].leftText
-  if hidden(text) then return true end
-  if type(text) ~= "string" or text == "" then return false end
-  return true, text
+  if hidden(text) then return true, nil, "name hidden" end
+  if type(text) ~= "string" or text == "" then return false, nil, "no text" end
+  return true, text, "a name"
+end
+local heard, moused = {}, {} -- kind of answer -> how often: to the points asked, and under the real mouse
+local function answer()
+  local yes, name, what = hear()
+  heard[what] = (heard[what] or 0) + 1
+  return yes, name
+end
+local function tally(t)
+  local l = {}
+  for k, n in pairs(t) do l[#l + 1] = k .. " x" .. n end
+  table.sort(l)
+  return #l > 0 and table.concat(l, ", ") or "not yet"
 end
 
 -- A readable name that's no herb or ore: a mailbox, a flight master, someone in your group.
@@ -168,9 +200,15 @@ local function begin(way, kind)
   if not (R and R > 0 and s and us and okC and tonumber(cx) and tonumber(cy) and view and view > 0 and x) then return false end
   local turns = tostring(ask(GetCVar, "rotateMinimap")) == "1"
   if turns and not ns.hunt.faces() then return false end
+  local pw, ph = 0, 0
+  if GetPhysicalScreenSize then
+    local ok, a, b = pcall(GetPhysicalScreenSize)
+    if ok then pw, ph = tonumber(a) or 0, tonumber(b) or 0 end
+  end
+  if pw <= 0 or ph <= 0 then pw, ph = 1280, 768 end
   looks = looks + 1
   local step = way.wait and SLOW or COARSE
-  look = { way = way, kind = kind, g = { R = R / 2, s = s, us = us, cx = cx, cy = cy }, view = view, map = map, x = x, y = y,
+  look = { way = way, kind = kind, g = { R = R / 2, s = s, us = us, cx = cx, cy = cy, h = 768, w = 768 * pw / ph, px = ph / 768, view = view }, view = view, map = map, x = x, y = y,
     turns = turns, step = step, pts = grid(step, looks % 2 == 0), i = 0, hits = {}, odd = {} }
   if way.soft and way.wait then soften(true) end -- (else only while asking: see tick)
   return true
@@ -271,11 +309,11 @@ end
 
 -- ---------- which way is right ----------
 local tests = {} -- WAYS index -> { dots (seen in all), looks, hits, everywhere, base, sizes = { { n, w, ok, no } } }
-local queue, rounds = {}, 0
+local queue, rounds, ripe = {}, 0, nil -- ripe: the round something was first proven in
 local known -- { way =, size = } once proven
 local function near(view) return math.max(5, math.min(14, view * 0.05)) end -- yards two sightings of one dot may differ
 
-function D.forget() store().how, known, tests, queue, rounds = nil, nil, {}, {}, 0 end
+function D.forget() store().how, known, tests, queue, rounds, heard, ripe = nil, nil, {}, {}, 0, {}, nil end
 local function build() local _, b = GetBuildInfo(); return tostring(b) end
 local function recall()
   local h = store().how
@@ -295,16 +333,19 @@ local function judge(at, dots, view, x, y)
   for i, size in ipairs(SIZES) do
     local s, close = t.sizes[i], near(view * size)
     if dn >= 3 * close or dw >= 3 * close then
-      local due, same = 0, 0
+      local due, same, drift = 0, 0, 0
       for _, b in ipairs(base.dots) do
         if far(b[i][1], b[i][2], x, y) < view * size * 0.75 then
           due = due + 1
-          for _, d in ipairs(dots) do if far(b[i][1], b[i][2], d[i][1], d[i][2]) <= close then same = same + 1; break end end
+          local nearest = close + 1
+          for _, d in ipairs(dots) do nearest = math.min(nearest, far(b[i][1], b[i][2], d[i][1], d[i][2])) end
+          if nearest <= close then same, drift = same + 1, drift + nearest end
         end
       end
       if due > 0 then
         if same >= due * 0.6 then
           s.ok = s.ok + 1
+          s.moved, s.drift = (s.moved or 0) + math.sqrt(dn * dn + dw * dw) * same, (s.drift or 0) + drift
           s.n, s.w = s.n or dn >= 3 * close, s.w or dw >= 3 * close
         else s.no, s.n, s.w = s.no + 1, nil, nil end
       end
@@ -313,35 +354,51 @@ local function judge(at, dots, view, x, y)
   end
   if again and math.max(dn, dw) >= 3 * near(view * 2) then t.base = { x = x, y = y, dots = dots, view = view } end
 end
--- The proven way that sees the most: one that's off by half a minimap also holds still, but misses dots.
+-- The proven way that sees the most (one that's off by half a minimap also holds still, but misses dots), and of
+-- those the one whose dots hold stillest: with a size a little off they creep along as you move.
 local function decide()
-  local best
+  local best, quick
+  for at, t in pairs(tests) do quick = quick or (t.dots > 0 and not WAYS[at].wait) end
   for at, t in pairs(tests) do
     for i, s in ipairs(t.sizes) do
-      if s.n and s.w and s.ok >= 2 and s.ok > s.no * 2 then
-        local sees = t.dots / t.looks
-        if not best or sees > best.sees * 1.2 or (sees >= best.sees * 0.8 and s.ok - s.no > best.score) then
-          best = { at = at, size = i, sees = sees, score = s.ok - s.no }
+      if s.n and s.w and s.ok >= 2 and s.ok > s.no * 2 and not (quick and WAYS[at].wait) then
+        local sees, creep = t.dots / t.looks, s.drift / s.moved
+        if not best or sees > best.sees * 1.35 or (sees >= best.sees * 0.7 and creep < best.creep) then
+          best = { at = at, size = i, sees = sees, creep = creep }
         end
       end
     end
   end
-  if not best then return end
+  if not best then ripe = nil; return end
+  -- two more rounds first: the ways take turns, and a better one may not have had the distance yet
+  ripe = ripe or rounds
+  if rounds < ripe + 2 then return end
   known = { way = WAYS[best.at], size = best.size }
   store().how = { build = build(), way = known.way.name, size = best.size }
   if ns.say then ns.say("Dot beacons: found out how to read the minimap. Herbs and ore it shows now get a beacon.") end
 end
--- The ways for the next round: those that ever saw anything, else all that answer at once, and now and then the slow ones.
+-- The ways for the next round: those that ever saw anything, else all that answer at once, and every other round
+-- the next ten slow ones (each of those takes about five seconds).
+local slowAt = 0
 local function refill()
   if rounds > 0 then decide(); if known then return end end
   rounds = rounds + 1
-  local any = false
-  for _, t in pairs(tests) do if t.dots > 0 then any = true end end
+  local any, quick = false, false
+  for at, t in pairs(tests) do if t.dots > 0 then any = true; quick = quick or not WAYS[at].wait end end
+  -- (quick: WoW answers at once, so the slow ways have nothing to add)
   for at, w in ipairs(WAYS) do
     tests[at] = tests[at] or { dots = 0, hits = 0, looks = 0, sizes = { { ok = 0, no = 0 }, { ok = 0, no = 0 }, { ok = 0, no = 0 } } }
     local use
-    if any and rounds % 6 ~= 0 then use = tests[at].dots > 0 else use = not w.wait or (not any and rounds % 3 == 2) end
+    if any and rounds % 6 ~= 0 then use = tests[at].dots > 0 else use = not w.wait or (any and tests[at].dots > 0) end
+    if quick and w.wait then use = false end
     if use then queue[#queue + 1] = at end
+  end
+  if not quick and rounds % (any and 6 or 2) == 0 then
+    local half = #WAYS / 2 -- (the second half of WAYS waits a frame)
+    for _ = 1, 10 do
+      slowAt = slowAt % half + 1
+      if tests[half + slowAt].dots == 0 then queue[#queue + 1] = half + slowAt end
+    end
   end
 end
 
@@ -618,6 +675,7 @@ end
 local run = CreateFrame("Frame")
 run:Hide()
 local nextLook, sinceShow, sinceNote, busy, told = 0, 0, 0, nil, nil
+local sinceMouse = 0
 local function note(kind)
   local d = diag()
   if not d then return end
@@ -638,6 +696,7 @@ local function note(kind)
     while #l > 8 do table.remove(l) end
     out[#out + 1] = ("still trying, round %d, %d looks: %s"):format(rounds, looks, #l > 0 and table.concat(l, " | ") or "nothing answered")
   end
+  if not known then out[#out + 1] = "answers to points: " .. tally(heard) .. "; under the real mouse: " .. tally(moused) end
   if D.named then out[#out + 1] = "names " .. D.named end
   if ignored then out[#out + 1] = "ignored " .. ignored end
   local c = { herb = 0, ore = 0, no = 0 }
@@ -673,15 +732,6 @@ local function done(dots)
     judge(l.at, dots, l.view, x, y)
     -- a slow round takes a minute or two, so one that saw something is looked at again in between
     if #dots > 0 and l.way.wait and #queue > 2 and (t.again or 0) < 4 then t.again = (t.again or 0) + 1; table.insert(queue, 3, l.at) end
-    -- beyond doubt, and every way like it has had its turn: no need to finish the round
-    for _, s in ipairs(t.sizes) do
-      if s.n and s.w and s.ok >= 3 and s.no == 0 then
-        local wait = false
-        for at, w in ipairs(WAYS) do if w.soft == l.way.soft and w.wait == l.way.wait and (not tests[at] or tests[at].looks == 0) then wait = true end end
-        if not wait then decide() end
-        break
-      end
-    end
   end
 end
 
@@ -695,7 +745,16 @@ local function tick(dt)
     if sinceNote >= 10 then sinceNote = 0; note(busy) end
     if not tools.on("dots") or (not any and (not busy or not able())) then note(busy); stop(); run:Hide(); return end
   end
-  if not busy or not able() or hold() then if look then stop() end return end
+  local why = busy and able() and hold()
+  if why == "minimap" and not known then
+    -- what does WoW say under the real mouse? If that's nothing either, no point asked for will ever do better.
+    sinceMouse = sinceMouse + dt
+    if sinceMouse >= 0.25 then
+      sinceMouse = 0
+      if ask(Minimap.IsMouseOver, Minimap) == true then local _, _, what = hear(); moused[what] = (moused[what] or 0) + 1 end
+    end
+  end
+  if not busy or not able() or why then if look then stop() end return end
   if look then
     if look.kind ~= busy then stop(); nextLook = 1; return end -- (WoW needs a moment to change its dots)
     local brief = look.way.soft and not look.way.wait
@@ -739,9 +798,21 @@ function D.wake()
   sinceShow = 1
   run:Show()
 end
---- /w60 dots [clear|retry]
+--- One line for chat: how it's going.
+function D.status()
+  if not tools.on("dots") then return "Dot beacons are off." end
+  if not able() then return "Dot beacons: this version of WoW can't be asked what's on the minimap." end
+  local kind = D.tracking()
+  if known then return ("Dot beacons: reading the minimap works (%s). Showing: %s."):format(known.way.name, state) end
+  local n = 0
+  for _, t in pairs(tests) do if t.dots > 0 then n = n + 1 end end
+  return ("Dot beacons: still trying, round %d, %d of %d ways saw something. Tracking %s. Answers: %s. Under your mouse: %s."):format(rounds, n, #WAYS,
+    kind and KIND[kind][1]:lower() or "nothing: switch Find Herbs or Find Minerals on", tally(heard), tally(moused))
+end
+--- /w60 dots [clear|retry|status]
 function D.slash(rest)
   if rest == "clear" then D.clear(); return "Dot beacons: all marks are gone." end
+  if rest == "status" then return D.status() end
   if rest == "retry" then
     D.forget()
     told, D.fails = nil, nil

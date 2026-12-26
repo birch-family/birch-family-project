@@ -4290,6 +4290,7 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
   -- ---------- beacons on the minimap's yellow dots (Dots.lua) ----------
   function dotsSim()
     local keep = { UnitPosition, GetPlayerFacing, C_Minimap, C_TooltipInfo, C_Map, C_SuperTrack, C_Navigation, UiMapPoint, CreateVector2D, GetTime, ns.isSecret, GetNumLootItems, GetLootSlotLink, GetLootSourceInfo, GetItemInfo, issecretvalue, GetCVar, debugprofilestop }
+    GetPhysicalScreenSize = function() return 1920, 1080 end
     debugprofilestop = nil -- a fixed number of points a frame
     local north, west, facing, clockNow, view, turning = 0, 0, 0, 9000, 200, "0"
     GetTime = function() return clockNow end
@@ -4316,6 +4317,11 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
       screen = function(x, y) return (x / 0.8 - 1000) / 100, (y / 0.8 - 700) / 100 end,
       cornerDown = function(x, y) return x / 100 - 1, 1 - y / 100 end,
       partDown = function(x, y) return x * 2 - 1, 1 - y * 2 end,
+      -- (a screen of 1920 by 1080: 768 units high, so 1.40625 pixels a unit)
+      pixelDown = function(x, y) return (x / 1.40625 / 0.8 - 1000) / 100, ((768 - y / 1.40625) / 0.8 - 700) / 100 end,
+      screenPart = function(x, y) return (x * 768 * 16 / 9 / 0.8 - 1000) / 100, (y * 768 / 0.8 - 700) / 100 end,
+      yards = function(x, y) return x / view, y / view end,
+      world = function(x, y) return -(y - west) / view, (x - north) / view end,
     }
     C_TooltipInfo = { GetMinimapMouseover = function()
       if not askedAt or (needSoft and not softly) or (late and askedAt[3] == frameNo) then return nil end
@@ -4357,14 +4363,17 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
         if r.shown then r.scripts.OnUpdate(r, 1 / 60) end
       end
     end
-    local function walk(s) frames60(s, 5, 4) end
+    local function find(most) -- there and back on a slant until it knows the way
+      local t = 0
+      while not D.ui().known and t < most do local leg = math.floor(t / 14) % 2 == 0 and 1 or -1; frames60(1, 6 * leg, 5 * leg); t = t + 1 end
+    end
     local function start() north, west, facing = -60, -40, 0; D.slash("retry"); D.clear(); fire("MINIMAP_UPDATE_TRACKING") end
     local function live() local t = {}; for _, m in ipairs(D.ui().marks) do if m.n >= 2 and not m.no then t[#t + 1] = m end end return t end
     local function has(i) for _, m in ipairs(live()) do if off(m, i) < 8 and (m.k == world[i][1]) then return m end end end
 
     -- whatever WoW means by a point, it's found out by walking
     local took = {}
-    for _, c in ipairs({ { "middle" }, { "screen" }, { "cornerDown" }, { "partDown" }, { "middle", soft = true }, { "middle", half = 0.5 }, { "cornerDown", rot = true }, { "middle", late = true } }) do
+    for _, c in ipairs({ { "middle" }, { "screen" }, { "cornerDown" }, { "partDown" }, { "pixelDown" }, { "screenPart" }, { "yards" }, { "world" }, { "middle", soft = true }, { "middle", half = 0.5 }, { "cornerDown", rot = true }, { "middle", late = true } }) do
       truth, needSoft, realSize, turning, late = c[1], c.soft or false, c.half or 1, c.rot and "1" or "0", c.late or false
       start()
       local t = 0
@@ -4386,12 +4395,12 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
       took[#took + 1] = t
       check(seen >= 1 and worst < 8, ("...and its %d marks are within %.1f yards of the real thing (%s, %d s)"):format(seen, worst, k.way.name, t))
     end
-    truth, late = "middle", false; start(); walk(12)
+    truth, late = "middle", false; start(); find(90)
     check(not softly, "the soft cursor is off again after each frame")
 
     -- the marks
     truth, needSoft, realSize, turning, late, facing = "middle", false, 1, "0", false, 0
-    start(); walk(12); D.clear(); north, west = 0, 0; frames60(5)
+    start(); find(90); D.clear(); north, west = 0, 0; frames60(5)
     check(D.ui().known and #live() == 4 and has(1) and has(2) and has(3), "three herbs and a mailbox")
     check(D.ui().state == "beam" and D.ui().beam.shown and D.ui().beam.text.text == "Herb" and off(D.ui().target, 1) < 8, "the beam stands on the nearest")
     check(pinSpot() and math.abs(pinSpot()[1] - 60) < 8 and math.abs(pinSpot()[2] - 40) < 8, "...by WoW's own map pin, put where the herb is")
@@ -4436,6 +4445,16 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     names = { herb = "Peacebloom", both = "Mailbox" }; D.clear(); north, west = 0, 0; frames60(5)
     check(#live() == 3 and live()[1].name == "Peacebloom", "when WoW does tell the names, they're used and a mailbox is never marked")
     names = nil
+    -- WoW answers no point, only the real mouse: that's told apart, in chat and in Diagnostics
+    local real, over = C_TooltipInfo.GetMinimapMouseover, false
+    C_TooltipInfo.GetMinimapMouseover = function() if over then return { lines = { { leftText = SECRET } } } end end
+    D.slash("retry"); frames60(12); Minimap.IsMouseOver = function() return true end; over = true; frames60(3)
+    check(not D.ui().known and D.slash("status"):find("0 of 112 ways", 1, true) and D.slash("status"):find("Answers: nothing x", 1, true) and D.slash("status"):find("Under your mouse: name hidden x", 1, true),
+      "no point answers but the real mouse does: /w60 dots status says so")
+    check(WarlockSixtyDB.diag.dots:find("under the real mouse: name hidden", 1, true), "...and so do Diagnostics")
+    C_TooltipInfo.GetMinimapMouseover, Minimap.IsMouseOver = real, function() return false end
+    D.slash("retry"); find(90)
+    check(D.ui().known and D.slash("status"):find("reading the minimap works", 1, true), "it says so when it works, too")
     -- a wrong way is noticed by gathering where nothing is marked
     world = { { "herb", 60, 40 } }; D.clear(); north, west = -40, 0; frames60(3)
     for _ = 1, 3 do fire("LOOT_OPENED") end
@@ -4447,6 +4466,7 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     UIParent.GetEffectiveScale = nil
     UnitPosition, GetPlayerFacing, C_Minimap, C_TooltipInfo, C_Map, C_SuperTrack, C_Navigation, UiMapPoint, CreateVector2D, GetTime = unpack(keep, 1, 10)
     GetNumLootItems, GetLootSlotLink, GetLootSourceInfo, GetItemInfo, issecretvalue, GetCVar, debugprofilestop = keep[12], keep[13], keep[14], keep[15], keep[16], keep[17], keep[18]
+    GetPhysicalScreenSize = nil
     WarlockSixtyDB.dots, WarlockSixtyDB.diag.dots = nil, nil
     WarlockSixtyDB.chars["Testherb - Forever"] = nil
   end
