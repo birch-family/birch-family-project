@@ -5,16 +5,21 @@
 
 import { clamp } from '../../../pinball/src/engine/geometry.js';
 import { PHYS, createAlley, rollBall, stepAlley } from './physics.js';
+import { LANE } from './alley.js';
 
 export const RULES = {
   BALLS: 9,
   SWEEP: 1.15, // seconds for the charge to climb from empty to full (then it falls back, and so on)
   TIRED_AFTER: 2, // full up-and-down sweeps before the arm starts to shake
+  PACE_AIR: 0.62, // slow motion: from the ramp until it lands…
+  PACE_BOARD: 0.74, // …and while it finds its hole
   SWING: 0.3, // from letting go to the ball leaving the hand
   RESULT: 1.5,
   RESULT_BACK: 1.1,
   AIM_RATE: (7 * Math.PI) / 180, // radians per second with the keys or stick held over
   AIM_RAMP: 0.35, // seconds to reach that rate, so a tap is a fine adjustment
+  SPIN_START: 0.4, // spin per second when left or right is first pressed during the wind-up…
+  SPIN_GROW: 1.7, // …and how much faster it builds for every second it stays held
   STREAK_AT: 30, // a ball worth at least this (before multipliers) keeps a streak alive
   FIRE_AFTER: 3, // this many in a row sets the ball on fire
   NOISE_POWER: 0.01,
@@ -59,6 +64,8 @@ export class Game {
     this.phaseT = 0;
     this.chargeT = 0;
     this.aimHeld = 0;
+    this.spin = 0;
+    this.spinHeld = 0;
     this.armed = false;
     this.alley.ball = null;
     this.last = null;
@@ -94,6 +101,8 @@ export class Game {
   /** Ball in hand. Whatever is held down now has to be let go before it counts as a wind-up. */
   ready() {
     this.power = 0;
+    this.spin = 0;
+    this.spinHeld = 0;
     this.armed = false;
     this.alley.ball = null;
     this.go('aim');
@@ -102,10 +111,12 @@ export class Game {
   /** A fresh press, straight from the key, finger or button: it counts even if no step has run since the ball was ready. */
   press() { if (this.phase === 'aim') this.armed = true; }
 
-  /** input: { axis: -1..1 turn rate, aim: absolute radians or null, hold: winding up } */
+  /** input: { axis: -1..1 left/right, aim: absolute radians or null, spin: absolute -1..1 or null, hold: winding up }.
+   *  Left and right turn the aim until the wind-up starts; from then on they put spin on the ball. */
   step(dt, input) {
     this.phaseT += dt;
-    if (this.phase === 'aim' || this.phase === 'charge') this.aimStep(dt, input);
+    if (this.phase === 'aim') this.aimStep(dt, input);
+    else if (this.phase === 'charge') this.spinStep(dt, input);
     switch (this.phase) {
       case 'aim':
         if (!input.hold) this.armed = true;
@@ -153,11 +164,30 @@ export class Game {
     this.angle = clamp(this.angle, -PHYS.MAX_ANGLE, PHYS.MAX_ANGLE);
   }
 
+  spinStep(dt, input) {
+    if (input.spin !== null && input.spin !== undefined) this.spin = input.spin;
+    if (input.axis) {
+      const dir = Math.sign(input.axis);
+      this.spinHeld = this.spinDir === dir ? this.spinHeld + dt : 0;
+      this.spinDir = dir;
+      this.spin += input.axis * (RULES.SPIN_START + RULES.SPIN_GROW * this.spinHeld) * dt;
+    } else this.spinHeld = 0;
+    this.spin = clamp(this.spin, -1, 1);
+  }
+
+  /** How fast the world should run right now: a touch slower from the ramp until the ball has found its hole. */
+  get pace() {
+    const b = this.alley.ball;
+    if (this.phase !== 'roll' || !b || b.vy < 0 && !b.hopped) return 1;
+    if (b.y < LANE.len - 260) return 1;
+    return b.landed ? RULES.PACE_BOARD : RULES.PACE_AIR;
+  }
+
   release() {
     const jitter = () => (this.rng() + this.rng() - 1) * this.shaky;
     // a tap stays a tap, whatever the wobble
     const power = this.power < PHYS.TAP ? this.power : clamp(this.power + jitter() * RULES.NOISE_POWER, PHYS.TAP, 1);
-    rollBall(this.alley, { power, angle: this.angle + jitter() * RULES.NOISE_ANGLE });
+    rollBall(this.alley, { power, angle: this.angle + jitter() * RULES.NOISE_ANGLE, spin: this.spin });
     this.go('roll');
   }
 

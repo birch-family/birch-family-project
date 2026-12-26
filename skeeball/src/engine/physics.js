@@ -17,13 +17,16 @@ export const PHYS = {
   DT: 1 / 120,
   SUBSTEPS: 6,
   G: 8500,
+  G_AIR: 5600, // gentler from the hop until it lands, so the ball hangs in the air where you can watch it
   TAP: 0.08, // less charge than this is just a tap: too soft for the hop, so the ball comes back
   TAP_SPEED: 1350,
-  SPEED_MIN: 1950, // release speed of the softest real roll / of a full charge
-  SPEED_MAX: 4500,
+  SPEED_MIN: 2410, // release speed of the softest real roll / of a full charge
+  SPEED_MAX: 3711,
   ROLL_DRAG: 0.05, // share of speed lost per second while rolling
   AIR_DRAG: 0.02,
   MAX_ANGLE: (9 * Math.PI) / 180,
+  SPIN: 260, // sideways pull of a fully spun ball on the lane, mm/s²; it bites harder the further it rolls
+  SPIN_KICK: 130, // and how fast it breaks sideways when it lands on the board
   SETTLE: 90, // impacts slower than this don't bounce
 };
 
@@ -46,17 +49,22 @@ export function releaseSpeed(power) {
   return PHYS.SPEED_MIN + ((PHYS.SPEED_MAX - PHYS.SPEED_MIN) * (Math.min(1, power) - PHYS.TAP)) / (1 - PHYS.TAP);
 }
 
-/** Roll a new ball. `angle` in radians, positive to the right. */
-export function rollBall(alley, { power, angle = 0, x = 0, y = 90 }) {
+/** Sideways pull (mm/s²) on a spinning ball this far down the lane. */
+export function spinPull(spin, y) {
+  return spin * PHYS.SPIN * (0.35 + 1.3 * clamp(y / LANE.len, 0, 1));
+}
+
+/** Roll a new ball. `angle` in radians and `spin` (-1..1), both positive to the right. */
+export function rollBall(alley, { power, angle = 0, spin = 0, x = 0, y = 90 }) {
   const v = releaseSpeed(power);
   const b = {
     id: alley.nextId++, mode: 'free',
-    x, y, z: BALL_R + 6, vx: Math.sin(angle) * v, vy: Math.cos(angle) * v, vz: -60,
+    x, y, z: BALL_R + 6, vx: Math.sin(angle) * v, vy: Math.cos(angle) * v, vz: -60, spin,
     // where it is touching: 'lane' | 'board' | 'air' (for sound and camera)
     on: 'lane', hopped: false, landed: false, age: 0, still: 0, lastHit: -1, hole: null,
   };
   alley.ball = b;
-  alley.events.push({ type: 'roll', power, angle, speed: v });
+  alley.events.push({ type: 'roll', power, angle, spin, speed: v });
   return b;
 }
 
@@ -104,6 +112,7 @@ function laneContacts(alley, b) {
     const s = Math.sign(b.x);
     const imp = resolve(b, -s, 0, 0, Math.abs(b.x) - lim, 0.62, 0.02);
     if (imp > 0) emitHit(alley, b, 'rail', imp);
+    b.spin *= 0.6;
   }
   // floor and hop, side-on
   for (let i = 0; i < PROFILE.length - 1; i += 1) {
@@ -173,6 +182,7 @@ function boardContacts(alley, b) {
     b.on = 'board';
     if (!b.landed) {
       b.landed = true;
+      b.vx += b.spin * PHYS.SPIN_KICK;
       alley.events.push({ type: 'land', impact: imp, x: b.x, y: b.y, z: b.z });
     }
     if (imp > 0) emitHit(alley, b, 'board', imp);
@@ -180,7 +190,8 @@ function boardContacts(alley, b) {
 }
 
 function substep(alley, b, dt) {
-  b.vz -= PHYS.G * dt;
+  b.vz -= (b.hopped && !b.landed ? PHYS.G_AIR : PHYS.G) * dt;
+  if (b.on === 'lane' && !b.hopped && b.y < LANE.len) b.vx += spinPull(b.spin, b.y) * dt;
   const drag = 1 - (b.on === 'air' ? PHYS.AIR_DRAG : PHYS.ROLL_DRAG) * dt;
   b.vx *= drag; b.vy *= drag; b.vz *= drag;
   b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;

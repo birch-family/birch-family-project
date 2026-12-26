@@ -8,8 +8,8 @@ export const BALL_R = 32;
 
 export const LANE = { len: 2500, half: 300, rail: 70, front: -40 };
 
-// the hop: a quarter-pipe lip that throws the ball at the board
-export const RAMP = { radius: 300, angle: (50 * Math.PI) / 180, steps: 28 };
+// the hop: a quarter-pipe lip that throws the ball up in an arc, to drop onto the board
+export const RAMP = { radius: 290, angle: (70 * Math.PI) / 180, steps: 28 };
 export const LIP = {
   y: LANE.len + RAMP.radius * Math.sin(RAMP.angle),
   z: RAMP.radius * (1 - Math.cos(RAMP.angle)),

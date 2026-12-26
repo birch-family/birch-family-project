@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAlley, rollBall, stepAlley, releaseSpeed, PHYS } from '../src/engine/physics.js';
-import { boardToAlley, alleyToBoard, BALL_R, CUPS, HOLES, FENCES, WALL_R, BOARD } from '../src/engine/alley.js';
+import { createAlley, rollBall, stepAlley, releaseSpeed, spinPull, PHYS } from '../src/engine/physics.js';
+import { boardToAlley, alleyToBoard, BALL_R, CUPS, HOLES, FENCES, WALL_R, BOARD, LIP } from '../src/engine/alley.js';
 import { Game, RULES, HOT_RINGS, chargeAt, ringOf, ticketsFor } from '../src/engine/game.js';
 
 const DEG = Math.PI / 180;
@@ -9,9 +9,9 @@ function seeded(seed = 1) {
   let s = seed;
   return () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
 }
-function roll(power, deg = 0) {
+function roll(power, deg = 0, spin = 0) {
   const alley = createAlley({ rng: () => 0.7 });
-  const b = rollBall(alley, { power, angle: deg * DEG });
+  const b = rollBall(alley, { power, angle: deg * DEG, spin });
   while (b.mode === 'free') stepAlley(alley);
   return { b, end: alley.events.at(-1), events: alley.events };
 }
@@ -41,7 +41,7 @@ test('a centred roll scores 10, 20, 30, 40, 50 in order as it gets harder', () =
 });
 
 test('the 30, 40 and 50 rings forgive a slightly imperfect roll', () => {
-  for (const [power, points] of [[0.4, 30], [0.54, 40], [0.67, 50]]) {
+  for (const [power, points] of [[0.33, 30], [0.47, 40], [0.61, 50]]) {
     for (const dp of [-0.02, 0, 0.02]) {
       for (const da of [-0.25, 0, 0.25]) assert.equal(roll(power + dp, da).end.points, points, `${power}+${dp} at ${da}°`);
     }
@@ -50,8 +50,8 @@ test('the 30, 40 and 50 rings forgive a slightly imperfect roll', () => {
 
 test('the 100s need an angled, hard roll, and overdoing it misses', () => {
   for (const side of [-1, 1]) {
-    for (const p of [0.76, 0.78, 0.8]) assert.equal(roll(p, side * 3.8).end.points, 100, `power ${p}`);
-    assert.notEqual(roll(1, side * 3.8).end.points, 100);
+    for (const p of [0.76, 0.78, 0.8]) assert.equal(roll(p, side * 2.9).end.points, 100, `power ${p}`);
+    assert.notEqual(roll(1, side * 2.9).end.points, 100);
   }
 });
 
@@ -60,8 +60,8 @@ test('left and right play the same: a mirrored roll lands in the mirrored spot',
     const [l, r] = [roll(p, -a), roll(p, a)].map(({ events }) => events.find((e) => e.type === 'hop'));
     assert.ok(Math.abs(l.x + r.x) < 1e-6 && Math.abs(l.y - r.y) < 1e-6, `power ${p} at ${a}°`);
   }
-  assert.equal(roll(0.78, -3.8).end.hole, '100L');
-  assert.equal(roll(0.78, 3.8).end.hole, '100R');
+  assert.equal(roll(0.78, -2.9).end.hole, '100L');
+  assert.equal(roll(0.78, 2.9).end.hole, '100R');
 });
 
 test('a tap is too soft for the hop and the ball rolls back', () => {
@@ -195,7 +195,7 @@ test('a whole game played with the real physics finishes with a sensible score',
   const g = newGame(11);
   let guard = 0;
   while (g.playing) {
-    const wind = g.phase === 'aim' ? g.armed : g.phase === 'charge' && g.power < 0.53;
+    const wind = g.phase === 'aim' ? g.armed : g.phase === 'charge' && g.power < 0.46;
     g.step(DT, { ...IDLE, hold: wind });
     assert.ok((guard += 1) < 120 * 240, 'game never ended');
   }
@@ -220,4 +220,64 @@ test('a button still held from the last ball or the menu does not start a wind-u
   g.step(PHYS.DT, { axis: 0, aim: null, hold: false });
   g.step(PHYS.DT, { axis: 0, aim: null, hold: true });
   assert.equal(g.phase, 'charge');
+});
+
+test('the hop throws the ball well clear of the board', () => {
+  const alley = createAlley({ rng: () => 0.7 });
+  const b = rollBall(alley, { power: 0.61 });
+  let top = 0, air = 0;
+  while (b.mode === 'free') {
+    stepAlley(alley);
+    if (b.hopped && !b.landed) { top = Math.max(top, b.z - LIP.z); air += PHYS.DT; }
+  }
+  assert.ok(top > 480, `rose ${top.toFixed(0)} mm above the lip`);
+  assert.ok(air > 0.55, `in the air for ${air.toFixed(2)} s`);
+});
+
+test('spin curves the ball its own way, more the more there is, and more down the lane', () => {
+  const lipX = (spin) => roll(0.5, 0, spin).events.find((e) => e.type === 'hop').x;
+  const xs = [0, 0.25, 0.5, 1].map(lipX);
+  assert.ok(Math.abs(xs[0]) < 1e-9);
+  for (let i = 1; i < xs.length; i += 1) assert.ok(xs[i] > xs[i - 1] + 8, xs.join(' '));
+  assert.ok(Math.abs(lipX(-1) + xs[3]) < 1e-6, 'left mirrors right');
+  assert.ok(xs[3] < 130, 'subtle: it stays off the rails on its own');
+  assert.ok(spinPull(1, 2400) > spinPull(1, 200) * 2);
+});
+
+test('left and right aim before the wind-up, then add spin that builds while held', () => {
+  const g = newGame();
+  for (let i = 0; i < 40; i += 1) g.step(DT, { ...IDLE, axis: 1 });
+  const aimed = g.angle;
+  assert.ok(aimed > 0);
+  assert.equal(g.spin, 0);
+  const right = { ...HOLD, axis: 1 };
+  g.step(DT, right);
+  for (let i = 0; i < 24; i += 1) g.step(DT, right);
+  const early = g.spin;
+  for (let i = 0; i < 24; i += 1) g.step(DT, right);
+  assert.equal(g.angle, aimed, 'the aim is locked once he winds up');
+  assert.ok(early > 0 && early < 0.2, `a nudge is subtle: ${early}`);
+  assert.ok(g.spin - early > early * 1.3, 'and it grows faster the longer it is held');
+  for (let i = 0; i < 400; i += 1) g.step(DT, { ...HOLD, axis: -1 });
+  assert.equal(g.spin, -1);
+  g.step(DT, IDLE);
+  while (g.phase === 'swing') g.step(DT, IDLE);
+  assert.equal(g.alley.ball.spin, -1);
+  while (g.phase !== 'aim') g.step(DT, IDLE);
+  assert.equal(g.spin, 0, 'the next ball starts without any');
+});
+
+test('time eases off at the ramp and is back to normal once the ball is home', () => {
+  const g = newGame();
+  while (g.phase !== 'charge' || g.power < 0.46) g.step(DT, HOLD);
+  const seen = new Set();
+  while (g.phase !== 'result') {
+    g.step(DT, IDLE);
+    const b = g.alley.ball;
+    if (g.phase === 'roll' && b.y < 2000) assert.equal(g.pace, 1);
+    if (g.phase === 'roll' && b.hopped) assert.ok(g.pace < 0.8 && g.pace > 0.5);
+    seen.add(g.pace);
+  }
+  assert.deepEqual([...seen], [1, RULES.PACE_AIR, RULES.PACE_BOARD, 1].filter((v, i, a) => a.indexOf(v) === i));
+  assert.equal(g.pace, 1);
 });
