@@ -32,6 +32,7 @@ const PAGES = [
   { name: 'nerf-gun-fight', path: '/nerf-gun-fight/' },
   { name: 'wizard-mutations', path: '/wizard-mutations/' },
   { name: 'open-roadster', path: '/open-roadster/', heavy: true },
+  { name: 'space-trio', path: '/space-trio/', heavy: true, done: spaceTrioPlays },
   { name: 'crawl', path: '/crawl/' },
   { name: 'crawl-gm', path: '/crawl/gm.html' },
   { name: 'crawl-play', path: '/crawl/play.html' },
@@ -43,6 +44,23 @@ const PAGES = [
   { name: 'game-checks', path: '/game-checks/' },
   { name: 'game-checks-demo', path: '/game-checks/?demo' },
 ];
+
+// Press Play, fly the pink ship, pause with P.
+async function spaceTrioPlays(p) {
+  const errs = [];
+  await p.waitForFunction(() => !document.getElementById('goBtn').disabled, null, { timeout: 60000 });
+  await p.click('#goBtn');
+  await p.waitForFunction(() => window.spaceTrio.mode === 'play', null, { timeout: 15000 });
+  const x = () => p.evaluate(() => window.spaceTrio.game.ships[0].x);
+  const from = await x();
+  await p.keyboard.down('KeyD');
+  await p.waitForFunction((was) => window.spaceTrio.game.ships[0].x > was + 20, from, { timeout: 30000 }).catch(() => errs.push('the pink ship did not fly right'));
+  await p.keyboard.up('KeyD');
+  if (!await p.evaluate(() => window.spaceTrio.game.ships[0].human)) errs.push('the pink ship still belongs to the computer');
+  await p.keyboard.press('KeyP');
+  if (await p.evaluate(() => window.spaceTrio.mode) !== 'paused') errs.push('P did not pause');
+  return errs;
+}
 
 // Crawl World with a crawler in a fight and a prompt cooldown that runs out while the test watches.
 // An empty world never shows the bugs a player meets; the page once froze whenever a countdown ended.

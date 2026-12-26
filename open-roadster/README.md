@@ -55,7 +55,7 @@ Every device runs its own copy of the city and simulates only its own car; the o
 
 **Checking the rules:** `open-roadster/tools/test-firebase-rules.mjs` runs the party's real writes against the Firebase emulator (how to start it is at the top of the file).
 
-**Switching it on:** the database rules must include the `roadster` block. `firebase-database.rules.json` at the repo root is the complete rule set for the family database (Crawl Night, Foam Blitz and Open Roadster). Paste all of it into Firebase console → Realtime Database → Rules → **Publish**. Regenerate it with `node nerf-gun-fight/tools/firebase-rules.mjs firebase-database.rules.json` after changing any app's rules (a test fails if it's out of date). Until the rules are published, hosting shows a message saying so; `?demo=1` works without them.
+**Switching it on:** the database rules must include the `roadster` block. `firebase-database.rules.json` at the repo root is the complete rule set for the family database (Crawl Night, Foam Blitz, Open Roadster and Space Trio). Paste all of it into Firebase console → Realtime Database → Rules → **Publish**. Regenerate it with `node nerf-gun-fight/tools/firebase-rules.mjs firebase-database.rules.json` after changing any app's rules (a test fails if it's out of date). Until the rules are published, hosting shows a message saying so; `?demo=1` works without them.
 
 ## Tests
 

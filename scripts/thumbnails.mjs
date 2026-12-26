@@ -102,6 +102,30 @@ const SHOTS = [
     },
   },
   {
+    name: 'space-trio',
+    async shoot(page) {
+      // the three ships under a worm and a saucer, from the running game
+      await page.goto(url('/space-trio/'));
+      await page.evaluate(() => localStorage.setItem('space-trio', JSON.stringify({ muted: true, gfx: 'sharp' })));
+      await page.reload();
+      await page.waitForFunction(() => !document.getElementById('goBtn').disabled);
+      await page.click('#goBtn');
+      await page.waitForFunction(() => window.spaceTrio.game.phase === 'wave');
+      await hide(page, '#hud, #sticks, #banner');
+      await page.evaluate(async () => {
+        const { addWorm } = await import('/space-trio/src/sim.js');
+        const s = window.spaceTrio.game;
+        s.foes.length = 0;
+        addWorm(s, 8, -1, 40);
+        s.foes.forEach((f, i) => { f.x = s.w * 0.74 - i * 34; f.y = s.h * 0.27 + Math.sin(i * 0.9) * 16; f.ty = s.h * 0.27; f.look = 1; f.hp = 99; });
+        s.spawnT = 99;
+        s.ships.forEach((o, i) => { o.x = s.w * (0.3 + i * 0.2); o.y = s.h * (i === 1 ? 0.64 : 0.76); o.human = true; o.idle = 0; o.fire = 0; });
+      });
+      await page.waitForFunction(() => window.spaceTrio.game.bullets.length >= 6);
+      return { png: await page.screenshot() };
+    },
+  },
+  {
     name: 'nerf-gun-fight',
     async shoot(page) {
       // one big foam dart in the game's colours (blue foam, orange tip) flying over its grass

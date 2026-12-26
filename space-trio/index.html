@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d26">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Space Trio">
+  <title>Space Trio</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <script>
+    if (!location.pathname.endsWith('/') && !location.pathname.endsWith('.html')) {
+      location.replace(location.pathname + '/' + location.search + location.hash);
+    }
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-mode="title">
+  <canvas id="view" aria-label="Space Trio: a pink, a blue and a yellow spaceship"></canvas>
+
+  <header class="hud" id="hud">
+    <div class="crew">
+      <div class="card pink" id="p0" data-cpu="true"><b>Pink</b><span class="hearts"></span><span class="stars"></span></div>
+      <div class="card blue" id="p1" data-cpu="true"><b>Blue</b><span class="hearts"></span><span class="stars"></span></div>
+      <div class="card yellow" id="p2" data-cpu="true"><b>Yellow</b><span class="hearts"></span><span class="stars"></span></div>
+    </div>
+    <div class="tools">
+      <button type="button" class="tool" id="muteBtn" aria-label="Turn sound off">🔊</button>
+      <button type="button" class="tool" id="pauseBtn" aria-label="Pause"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path d="M4 2h3v12H4zM9 2h3v12H9z" fill="currentColor"/></svg></button>
+    </div>
+    <div class="meters">
+      <div class="trio" id="trioBar" aria-hidden="true"><i id="trioFill"></i><span>TRIO BLAST</span></div>
+      <div class="boss" id="bossRow" aria-hidden="true"><i id="bossFill"></i><span id="bossName"></span></div>
+    </div>
+  </header>
+
+  <!-- one joystick each; hidden where there's no touch screen -->
+  <div class="sticks" id="sticks" aria-hidden="true">
+    <div class="stick pink" id="j0"><span><i></i></span></div>
+    <div class="stick blue" id="j1"><span><i></i></span></div>
+    <div class="stick yellow" id="j2"><span><i></i></span></div>
+  </div>
+
+  <div class="banner" id="banner" aria-live="polite"><strong></strong><span></span></div>
+
+  <main class="panel" id="panel">
+    <h1 id="panelTitle">Space Trio</h1>
+    <p id="panelText" role="status"></p>
+
+    <ul class="ships">
+      <li class="pink"><canvas id="s0" width="256" height="256" aria-hidden="true"></canvas><b>Pink</b><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span class="result" id="r0"></span></li>
+      <li class="blue"><canvas id="s1" width="256" height="256" aria-hidden="true"></canvas><b>Blue</b><span class="keys"><kbd>I</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd></span><span class="result" id="r1"></span></li>
+      <li class="yellow"><canvas id="s2" width="256" height="256" aria-hidden="true"></canvas><b>Yellow</b><span class="keys"><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span><span class="result" id="r2"></span></li>
+    </ul>
+    <p class="how"><span class="touch-how">Everybody gets a joystick. Use the one in your color! </span>Ships shoot by themselves. Controllers work too, and the computer flies any ship without a player.</p>
+
+    <div class="lobby">
+      <div class="qr" id="qr"></div>
+      <div class="seats">
+        <button type="button" class="pink" data-seat="0"><canvas id="t0" width="256" height="256" aria-hidden="true"></canvas><b>Pink</b><span></span></button>
+        <button type="button" class="blue" data-seat="1"><canvas id="t1" width="256" height="256" aria-hidden="true"></canvas><b>Blue</b><span></span></button>
+        <button type="button" class="yellow" data-seat="2"><canvas id="t2" width="256" height="256" aria-hidden="true"></canvas><b>Yellow</b><span></span></button>
+      </div>
+    </div>
+
+    <button type="button" class="go" id="goBtn">Play</button>
+    <form class="join" id="joinForm">
+      <label for="codeInput">Or join with a code</label>
+      <span><input id="codeInput" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD"><button type="submit" id="joinBtn">Join</button></span>
+    </form>
+    <button type="button" class="plain" id="farBtn">Play on different devices</button>
+    <button type="button" class="plain" id="leaveBtn">Back</button>
+    <div class="gfx" role="group" aria-label="Graphics">
+      <span>Graphics</span>
+      <button type="button" data-gfx="auto">Auto</button><button type="button" data-gfx="smooth">Smooth</button><button type="button" data-gfx="balanced">Balanced</button><button type="button" data-gfx="sharp">Sharp</button>
+      <small id="fps"></small>
+    </div>
+    <footer><a href="../">‹ Family Hub</a><span class="version-pill" data-repo-version title="Birch Family Hub build version">v0.28.0</span></footer>
+  </main>
+
+  <noscript>This game needs JavaScript and WebGL.</noscript>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
