@@ -34,6 +34,12 @@ export const CUPS = [
   { id: '100R', points: 100, u: 256, v: 796, r: 55, hood: HOOD_H },
 ];
 
+/** The last ball's gate: a padded bumper that comes up out of the lane, `half` wide either side of the middle. */
+export const GATE = { y: 2000, half: 126, r: 30, h: 128 };
+
+/** The bonus hole, on a panel that rises above the board after eight perfect balls. In the right or left corner. */
+export const BONUS = { id: 'bonus', points: 500, u: 215, v: 1070, r: 54, hood: HOOD_H, top: 1160 };
+
 /** The two U-shaped fences: a ball caught between them rolls down to the hole at the bottom. */
 export const FENCES = [
   { id: '20', points: 20, r: 154, v: 400, arm: 500 },
@@ -92,3 +98,4 @@ export function alleyToBoard(x, y, z, out = {}) {
 }
 
 export const BACKSTOP_Y = BOARD.y0 + BOARD.top * BOARD.cos;
+export const BONUS_BACKSTOP_Y = BOARD.y0 + BONUS.top * BOARD.cos;
