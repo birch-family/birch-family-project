@@ -4,8 +4,9 @@
 
 import * as THREE from '../../pinball/vendor/three.module.min.js';
 import { PostFX } from '../../pinball/src/render/post.js';
-import { TRIO_REACH, tilt, trioReady } from './sim.js';
-import { PAINT, TINTS, buildBosses, buildFoes, buildPickups, buildShips, hdr } from './models.js';
+import { createBursts, createShards, createRocks, createWaves } from './effects.js';
+import { BOMB_R, TRIO_REACH, tilt, trioReady } from './sim.js';
+import { PAINT, TINTS, buildBomb, buildBosses, buildFoes, buildPickups, buildShips, hdr } from './models.js';
 
 const FOV = 30;
 const ROOM = 96; // most of any one kind of thing on screen
@@ -60,7 +61,7 @@ void main() {
 
 // Pinball's sparks, drifting to a stop in space instead of bouncing on a table.
 class Sparks {
-  constructor(n = 320) {
+  constructor(n = 700) {
     this.n = n;
     this.pos = new Float32Array(n * 3);
     this.vel = new Float32Array(n * 3);
@@ -85,11 +86,23 @@ class Sparks {
       this.next = (this.next + 1) % this.n;
       const a = Math.random() * Math.PI * 2;
       const v = speed * (0.25 + Math.random() * 0.75);
-      this.pos.set([x, y, 20], i * 3);
-      this.vel.set([Math.cos(a) * v, Math.sin(a) * v, (Math.random() - 0.3) * v * 0.5], i * 3);
-      this.life[i] = 1;
-      color.toArray(this.col, i * 3);
+      this.put(i, x, y, Math.cos(a) * v, Math.sin(a) * v, (Math.random() - 0.3) * v * 0.5, color, 1);
     }
+  }
+
+  put(i, x, y, vx, vy, vz, color, life) {
+    const k = i * 3;
+    this.pos[k] = x; this.pos[k + 1] = y; this.pos[k + 2] = 20;
+    this.vel[k] = vx; this.vel[k + 1] = vy; this.vel[k + 2] = vz;
+    this.col[k] = color.r; this.col[k + 1] = color.g; this.col[k + 2] = color.b;
+    this.life[i] = life;
+  }
+
+  /** One spark going a particular way: engine trails, a bomb's fuse. */
+  trail(x, y, vx, vy, color, life) {
+    this.live = true;
+    this.put(this.next, x, y, vx, vy, 0, color, life);
+    this.next = (this.next + 1) % this.n;
   }
 
   update(dt) {
@@ -168,6 +181,25 @@ function groundTexture(world, seed) {
   });
 }
 
+/** A planet's ring: pale bands that thin out toward both edges. */
+function ringTexture() {
+  return paint(256, 4, (g, w, h) => {
+    for (let x = 0; x < w; x++) {
+      const u = x / w;
+      const a = Math.min(1, u * 6, (1 - u) * 4) * (0.35 + 0.3 * Math.sin(u * 40) * Math.sin(u * 17 + 1));
+      g.fillStyle = `rgba(214, 206, 240, ${Math.max(0, a).toFixed(3)})`;
+      g.fillRect(x, 0, 1, h);
+    }
+  });
+}
+/** Across the ring from its inner edge to its outer one. */
+function ringUv(geo) {
+  const p = geo.attributes.position;
+  const uv = [];
+  for (let i = 0; i < p.count; i++) uv.push((Math.hypot(p.getX(i), p.getY(i)) - 1.35) / 0.8, 0.5);
+  return uv;
+}
+
 function label(text, color) {
   const map = paint(192, 56, (g, w, h) => {
     g.font = '800 38px ui-rounded, "SF Pro Rounded", system-ui, sans-serif';
@@ -242,6 +274,17 @@ export function createStage(canvas) {
   const starAt = Array.from({ length: STARS }, (_, i) => ({ x: chance(i), y: chance(i + 200), deep: 0.35 + chance(i + 400) * 0.65 }));
   scene.add(stars);
 
+  // a ringed moon far off, and rocks drifting past between it and the game
+  const moon = new THREE.Group();
+  const moonBall = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 28), new THREE.MeshStandardMaterial({ map: grounds[1], roughness: 0.9, metalness: 0, envMapIntensity: 0.15 }));
+  const moonRing = new THREE.Mesh(new THREE.RingGeometry(1.35, 2.15, 72), new THREE.MeshBasicMaterial({ map: ringTexture(), transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+  moonRing.rotation.x = -1.2;
+  moonRing.geometry.attributes.uv.array.set(ringUv(moonRing.geometry));
+  moon.add(moonBall, moonRing);
+  moon.rotation.z = 0.4;
+  scene.add(moon);
+  const drift = createRocks(scene);
+
   // things that come in crowds are drawn as instances: one draw call per part, however many there are
   const put = new THREE.Object3D();
   const tone = new THREE.Color();
@@ -268,6 +311,12 @@ export function createStage(canvas) {
   const cores = crowd(new THREE.SphereGeometry(5.5, 12, 8).translate(0, 0, 9), new THREE.MeshBasicMaterial({ color: hdr(0xffffff, 1.6) }), false);
   const pickups = {};
   for (const [name, p] of Object.entries(buildPickups())) pickups[name] = crowd(p.geo, new THREE.MeshStandardMaterial({ color: p.color, emissive: p.color, emissiveIntensity: 0.55, roughness: 0.25, metalness: 0.3 }), false);
+  const bomb = buildBomb();
+  const bombBodies = crowd(bomb.body, shiny(), false);
+  const bombSparks = crowd(bomb.spark, new THREE.MeshBasicMaterial(), true);
+  const bombHalos = crowd(bomb.halo, new THREE.MeshBasicMaterial(), true);
+  const fuseColor = hdr(0xffb040, 3);
+  const haloColor = hdr(0xff5a1a, 1.8);
   const bulletColors = COLORS.map((c) => hdr(c, 2.6));
   const white = hdr(0xffffff, 1.5);
 
@@ -290,9 +339,9 @@ export function createStage(canvas) {
     field.add(ship, bubble, ring, beam, tag);
     return { bubble, ring, beam, tag };
   });
-  const wave = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 72), new THREE.MeshBasicMaterial({ color: hdr(0xffffff, 2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-  wave.visible = false;
-  field.add(wave);
+  const waves = createWaves(field);
+  const bursts = createBursts(field);
+  const shards = createShards(field);
   // where the field ends, when the screen is wider than it is (playing online)
   const edges = [0, 1].map(() => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 1), new THREE.MeshBasicMaterial({ color: 0x9aa6ff, transparent: true, opacity: 0.35 }));
@@ -302,6 +351,8 @@ export function createStage(canvas) {
   const sparks = new Sparks();
   field.add(sparks.points);
   const sparkColors = [...COLORS, 0xff9a3c, 0xcfd6ff, 0xffffff].map((c) => new THREE.Color(c));
+  const engineColor = new THREE.Color(0xff7a22);
+  const popColors = Object.fromEntries(Object.entries({ ...TINTS, pebble: TINTS.rock }).map(([kind, list]) => [kind, list.map((c) => new THREE.Color(c))]));
 
   // ---- fitting the screen ----
 
@@ -329,6 +380,10 @@ export function createStage(canvas) {
     sky.scale.set(seen.w * deep * 1.1, seen.h * deep * 1.1, 1);
     const size = Math.max(seen.w, seen.h) * 1.05;
     stars.position.z = -back + 20;
+    moon.userData = { x: seen.w * deep * 0.3, y: seen.h * deep * 0.26 };
+    moon.position.z = -back + 200;
+    moon.scale.setScalar(Math.min(seen.w, seen.h) * deep * 0.062);
+    drift.resize(seen);
     planetSpot.scale.setScalar(size);
     planetSpot.userData.y = -seen.h * 0.72 - size * 0.86;
     planetSpot.position.z = -size - 300;
@@ -344,22 +399,47 @@ export function createStage(canvas) {
     if (e.type === 'tick') sparks.burst(e.x, y, mine, 3, 260);
     else if (e.type === 'bump') sparks.burst(e.x, y, sparkColors[4], 4, 160);
     else if (e.type === 'star') sparks.burst(e.x, y, sparkColors[4], 4, 170);
-    else if (e.type === 'pop') { sparks.burst(e.x, y, sparkColors[3], Math.round(10 + e.size * 8), 380 * Math.min(1.6, 0.6 + e.size * 0.5)); light(e, 0xffa04a, 1); }
+    else if (e.type === 'fire') sparks.burst(e.x, y, mine, 2, 120);
+    else if (e.type === 'pop') {
+      const color = popColors[e.kind]?.[e.look] || sparkColors[3];
+      const big = 0.55 + Math.min(1.4, e.size) * 0.5;
+      sparks.burst(e.x, y, e.kind === 'worm' ? color : sparkColors[3], Math.round(8 + e.size * 6), 420 * big);
+      shards.burst(e.x, y, color, Math.round(3 + e.size * 4), 300 * big);
+      bursts.add(e.x, y, 62 * big, e.kind === 'rock' || e.kind === 'pebble' ? sparkColors[3] : color, 0.42);
+      light(e, 0xffa04a, 0.5);
+    } else if (e.type === 'gotBomb') { sparks.burst(e.x, y, sparkColors[3], 18, 420); waves.add(e.x, y, 110, mine, 0.4); }
+    else if (e.type === 'bomb') { sparks.burst(e.x, y, mine, 12, 300); bursts.add(e.x, y, 34, mine, 0.22); }
+    else if (e.type === 'boom') {
+      bursts.add(e.x, y, BOMB_R * 0.95, sparkColors[3], 0.75);
+      bursts.add(e.x, y, BOMB_R * 0.6, sparkColors[3], 0.5, 0.05);
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2 + e.x;
+        bursts.add(e.x + Math.cos(a) * BOMB_R * 0.68, y + Math.sin(a) * BOMB_R * 0.68, BOMB_R * 0.3, i % 2 ? mine : sparkColors[3], 0.55, 0.09 + (i % 3) * 0.05);
+      }
+      waves.add(e.x, y, BOMB_R, sparkColors[5], 0.42);
+      waves.add(e.x, y, BOMB_R * 1.25, mine, 0.7);
+      sparks.burst(e.x, y, sparkColors[3], 60, 1150);
+      sparks.burst(e.x, y, mine, 30, 800);
+      light(e, 0xffb060, 1.4);
+    }
     else if (e.type === 'power' || e.type === 'heart' || e.type === 'join') sparks.burst(e.x, y, mine, 16, 380);
-    else if (e.type === 'rescue') { sparks.burst(e.x, y, mine, 26, 560); sparks.burst(e.x, y, sparkColors[5], 10, 700); light(e, COLORS[e.who], 1.6); }
-    else if (e.type === 'hurt' || e.type === 'down') { sparks.burst(e.x, y, mine, 26, 620); light(e, 0xff4040, 2); }
-    else if (e.type === 'bossPop') { for (let i = 0; i < 6; i++) sparks.burst(e.x, y, sparkColors[i], 30, 500 + i * 150); boom(e); light(e, 0xffffff, 4); }
-    else if (e.type === 'trio') { for (let i = 0; i < 3; i++) sparks.burst(e.x, y, sparkColors[i], 26, 900); boom(e); light(e, 0xffffff, 3); }
+    else if (e.type === 'rescue') { sparks.burst(e.x, y, mine, 26, 560); sparks.burst(e.x, y, sparkColors[5], 10, 700); waves.add(e.x, y, 120, mine, 0.45); light(e, COLORS[e.who], 1.6); }
+    else if (e.type === 'hurt' || e.type === 'down') { sparks.burst(e.x, y, mine, 26, 620); bursts.add(e.x, y, 60, mine, 0.35); light(e, 0xff4040, 2); }
+    else if (e.type === 'bossPop') {
+      for (let i = 0; i < 6; i++) sparks.burst(e.x, y, sparkColors[i], 30, 500 + i * 150);
+      bursts.add(e.x, y, 210, sparkColors[3], 0.8);
+      for (let i = 0; i < 9; i++) bursts.add(e.x + Math.cos(i * 2.4) * 25 * Math.sqrt(i) * 1.4, y + Math.sin(i * 2.4) * 25 * Math.sqrt(i) * 1.4, 95, sparkColors[3], 0.7, i * 0.11);
+      shards.burst(e.x, y, sparkColors[4], 24, 700);
+      waves.add(e.x, y, 700, sparkColors[5], 0.8);
+      waves.add(e.x, y, 420, sparkColors[3], 0.9);
+      light(e, 0xffffff, 2);
+    }
+    else if (e.type === 'trio') { for (let i = 0; i < 3; i++) sparks.burst(e.x, y, sparkColors[i], 26, 900); for (let i = 0; i < 3; i++) waves.add(e.x, y, 480 + i * 220, sparkColors[i], 0.7 + i * 0.15); light(e, 0xffffff, 3); }
   }
   function light(e, color, k) {
     flash.color.set(color);
     flash.position.set(e.x + field.position.x, field.position.y - e.y, 120);
     lit = Math.max(lit, k);
-  }
-  function boom(e) {
-    wave.position.set(e.x, -e.y, 10);
-    wave.userData.t = 0;
-    wave.visible = true;
   }
 
   // ---- one frame ----
@@ -385,7 +465,7 @@ export function createStage(canvas) {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
-  const crowds = [bullets, shots, cores, ...Object.values(pickups), ...Object.values(foes).flatMap((f) => [f.tint, f.glow, f.plain].filter(Boolean))];
+  const crowds = [bullets, shots, cores, bombBodies, bombSparks, bombHalos, ...Object.values(pickups), ...Object.values(foes).flatMap((f) => [f.tint, f.glow, f.plain].filter(Boolean))];
 
   function drawFoe(f) {
     const head = f.kind === 'worm' && !f.ahead;
@@ -419,6 +499,25 @@ export function createStage(canvas) {
     if (set.glow) add(set.glow, tone.multiplyScalar(3).addScalar(0.3));
   }
 
+  /**
+   * Put something nearer or further without it seeming to move on the screen. Ships fly through each
+   * other, so each colour has a layer of its own.
+   */
+  function layer(m, x, y, z) {
+    const k = 1 - z / camera.userData.far;
+    m.position.set((x + field.position.x) * k - field.position.x, (field.position.y - y) * k - field.position.y, z);
+  }
+
+  function drawBomb(x, y, size, color) {
+    put.position.set(x, -y, 34);
+    put.rotation.set(0, 0, 0);
+    put.scale.setScalar(size);
+    add(bombHalos, color);
+    put.rotation.set(0, Math.sin(clock * 2) * 0.4, Math.sin(clock * 5) * 0.16);
+    add(bombBodies);
+    add(bombSparks, fuseColor);
+  }
+
   /** Draw the game. `feel` is the shake, flash and fringe right now (feel.js). */
   function draw(s, dt, feel) {
     clock += dt;
@@ -427,6 +526,8 @@ export function createStage(canvas) {
       sky.material.map = skies[world];
       planet.material.map = grounds[world];
       air.material.uniforms.uColor.value.set(WORLDS[world].air);
+      moonBall.material.map = grounds[(world + 1) % grounds.length];
+      drift.tint(WORLDS[world].cloud);
       rise = 0;
     }
     // between planets: leave this one behind at warp speed, then the next one rises into view
@@ -435,6 +536,11 @@ export function createStage(canvas) {
     rise += ((leaving ? 0 : 1) - rise) * Math.min(1, dt * 1.4);
     planetSpot.position.y = planetSpot.userData.y - (1 - rise) * seen.h * 0.7;
     planet.rotation.set(clock * 0.03, 0, Math.PI / 2); // on its side, so the ground rolls by underneath
+
+    moon.position.x = moon.userData.x - swayX * 1.2;
+    moon.position.y = moon.userData.y + (1 - rise) * seen.h * 1.5;
+    moonBall.rotation.y = clock * 0.05;
+    drift.move(feel.calm ? dt * 0.3 : dt * (1 + warp * 22), swayX);
 
     for (let i = 0; i < STARS; i++) {
       const st = starAt[i];
@@ -459,14 +565,17 @@ export function createStage(canvas) {
       add(shots);
       add(cores);
     }
+    for (const b of s.bombs) {
+      drawBomb(b.x, b.y, 1.25 + Math.sin(clock * 40) * 0.08, bulletColors[b.who]);
+      if (dt > 0) for (let i = 0; i < 2; i++) sparks.trail(b.x + (Math.random() - 0.5) * 14, -b.y - 16, (Math.random() - 0.5) * 90, -160 - Math.random() * 160, i ? engineColor : sparkColors[b.who], 0.9);
+    }
     for (const p of s.pickups) {
+      if (p.kind === 'bomb') { drawBomb(p.x, p.y, 1.35 + Math.sin(clock * 6) * 0.1, haloColor); continue; }
       put.position.set(p.x, -p.y, 10);
       put.rotation.set(0, p.kind === 'star' ? clock * 3 + p.id : Math.sin(clock * 3) * 0.6, 0);
       put.scale.setScalar(p.kind === 'star' ? 1.05 : 1.15 + Math.sin(clock * 6) * 0.08);
       add(pickups[p.kind]);
     }
-    crowds.forEach(flush);
-
     for (let i = 0; i < bosses.length; i++) bosses[i].visible = !!s.boss && s.boss.kind === i;
     if (s.boss) {
       const m = bosses[s.boss.kind];
@@ -482,13 +591,15 @@ export function createStage(canvas) {
       const m = ships[o.id];
       const x = extras[o.id];
       const bank = Math.max(-0.75, Math.min(0.75, o.vx * 0.0017));
-      m.position.set(o.x, -o.y, 0);
+      layer(m, o.x, o.y, (1 - o.id) * 26);
+      if (o.bomb && !o.down) drawBomb(o.x + 40, o.y + 8 + Math.sin(clock * 3 + o.id) * 3, 0.7, bulletColors[o.id]);
+      if (!o.down && dt > 0 && Math.random() < dt * (feel.calm ? 12 : 34)) sparks.trail(o.x + (Math.random() - 0.5) * 10, -o.y - 44, -o.vx * 0.15 + (Math.random() - 0.5) * 40, -150 - Math.random() * 130, engineColor, 0.55);
       m.rotation.set(o.down ? 0 : -0.12, o.down ? 0 : bank, o.down ? Math.sin(clock * 1.6 + o.id) * 0.6 : -bank * 0.22);
       m.scale.setScalar(o.down ? 0.72 : 1);
       m.userData.flames.visible = !o.down;
       m.userData.flames.scale.set(1, 0.8 + Math.sin(clock * 43 + o.id * 2) * 0.22, 1);
       x.bubble.visible = o.down || o.safe > 0;
-      x.bubble.position.set(o.x, -o.y, 0);
+      layer(x.bubble, o.x, o.y, (1 - o.id) * 26);
       x.bubble.scale.setScalar(o.down ? 1 + Math.sin(clock * 5) * 0.05 : 1.05);
       x.bubble.material.uniforms.uColor.value.set(o.down ? 0xcfe8ff : COLORS[o.id]).multiplyScalar(o.down ? 1.6 : 1.5 + Math.sin(clock * 12) * 0.4);
       x.ring.visible = ready && !o.down;
@@ -503,18 +614,16 @@ export function createStage(canvas) {
       x.tag.position.set(o.x, -o.y + (o.down ? 66 : -64), 30);
     }
 
+    crowds.forEach(flush);
+
     for (let i = 0; i < 2; i++) {
       edges[i].visible = view.x > 4;
       edges[i].position.set(i ? s.w : 0, -s.h / 2, 0);
       edges[i].scale.y = s.h;
     }
-    if (wave.visible) {
-      wave.userData.t += dt;
-      const t = wave.userData.t;
-      wave.scale.setScalar(40 + 1500 * t);
-      wave.material.opacity = Math.max(0, 0.9 - t * 1.3);
-      if (t > 0.7) wave.visible = false;
-    }
+    waves.update(dt);
+    bursts.update(dt);
+    shards.update(dt);
     sparks.update(dt);
     lit = Math.max(0, lit - dt * 7);
     flash.intensity = lit * 60000;

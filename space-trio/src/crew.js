@@ -49,15 +49,15 @@ export function giveShips(host, guests) {
   return seats;
 }
 
-/** A guest's joystick, and how many times it pressed the big button (Play, Try again). */
-export const packStick = (x, y, held, presses) => JSON.stringify([Math.round(x * 100), Math.round(y * 100), held ? 1 : 0, presses]);
+/** A guest's joystick, and how many times it has pressed the big button (Play, Try again) and its bomb button. */
+export const packStick = (x, y, held, presses, bombs = 0) => JSON.stringify([Math.round(x * 100), Math.round(y * 100), held ? 1 : 0, presses, bombs]);
 
 export function readStick(text) {
   try {
-    const [x, y, held, presses] = JSON.parse(text);
-    if (![x, y, presses].every(Number.isFinite)) return null;
+    const [x, y, held, presses, bombs = 0] = JSON.parse(text);
+    if (![x, y, presses, bombs].every(Number.isFinite)) return null;
     const unit = (v) => Math.max(-1, Math.min(1, v / 100));
-    return { x: unit(x), y: unit(y), held: held === 1, presses };
+    return { x: unit(x), y: unit(y), held: held === 1, presses, bombs };
   } catch {
     return null;
   }

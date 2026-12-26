@@ -30,7 +30,7 @@ export function explain(err) {
 export async function openRoom({ search, onChange, onPress }) {
   const id = newDeviceId();
   const code = newRoomCode();
-  const heard = new Map(); // guest id -> { at, x, y, held, presses }
+  const heard = new Map(); // guest id -> { at, x, y, held, presses, bombs, bomb }
   const recent = [];
   let guests = [];
   let color = 'pink';
@@ -58,6 +58,7 @@ export async function openRoom({ search, onChange, onPress }) {
         const live = last && last.at > now - QUIET_MS;
         inputs[ship].x = live ? last.x : 0;
         inputs[ship].y = live ? last.y : 0;
+        if (last?.bomb) { inputs[ship].bomb = true; last.bomb = false; }
         inputs[ship].held = !!live; // being connected counts as playing, even while holding still
       });
     },
@@ -93,7 +94,7 @@ export async function openRoom({ search, onChange, onPress }) {
     hostId: id,
     onPlayersChange(list) {
       guests = list;
-      for (const g of list) if (!heard.has(g.id)) heard.set(g.id, { at: performance.now(), x: 0, y: 0, held: false, presses: 0 });
+      for (const g of list) if (!heard.has(g.id)) heard.set(g.id, { at: performance.now(), x: 0, y: 0, held: false, presses: 0, bombs: 0, bomb: false });
       seatAll();
     },
     onPlayerInput(from, msg) {
@@ -101,6 +102,7 @@ export async function openRoom({ search, onChange, onPress }) {
       const last = heard.get(from);
       if (!stick || !last) return;
       const pressed = stick.presses > last.presses;
+      if (stick.bombs > last.bombs) last.bomb = true;
       Object.assign(last, stick, { at: performance.now() });
       if (pressed) onPress();
     },
@@ -124,6 +126,7 @@ export async function joinRoom({ search, code, onChange, onClosed }) {
   let changedAt = 0;
   let sentAt = 0;
   let presses = 0;
+  let bombs = 0;
   let left = false;
   let phase = 'lobby';
 
@@ -139,7 +142,8 @@ export async function joinRoom({ search, code, onChange, onClosed }) {
     /** Send the joystick when it moves (a few times over, since the direct link can lose one). */
     sendStick(input) {
       const now = performance.now();
-      const j = packStick(input ? input.x : 0, input ? input.y : 0, !!input?.held, presses);
+      if (input?.bomb) { bombs += 1; input.bomb = false; }
+      const j = packStick(input ? input.x : 0, input ? input.y : 0, !!input?.held, presses, bombs);
       if (j !== last) { last = j; changedAt = now; }
       if (now - sentAt < (now - changedAt < 250 ? 45 : 400)) return;
       sentAt = now;

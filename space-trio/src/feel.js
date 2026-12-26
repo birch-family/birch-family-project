@@ -8,10 +8,11 @@ const HITS = {
   down:     [0.12, 0, 0.7, 0.28, 0.02],
   rescue:   [0, 0, 0.12, 0.18, 0],
   trio:     [0.14, 0.35, 0.8, 0.55, 0.03],
+  boom:     [0.05, 0, 0.75, 0.3, 0.02],
   bossPop:  [0.18, 1.1, 1, 0.7, 0.03],
   intro:    [0, 0, 0, 0.5, 0],
 };
-const COLORS = { hurt: [1, 0.25, 0.25], down: [1, 0.25, 0.25], rescue: [0.6, 1, 0.8], trio: [1, 0.95, 1], bossPop: [1, 0.95, 0.85], intro: [0.7, 0.85, 1] };
+const COLORS = { hurt: [1, 0.25, 0.25], down: [1, 0.25, 0.25], rescue: [0.6, 1, 0.8], trio: [1, 0.95, 1], boom: [1, 0.85, 0.6], bossPop: [1, 0.95, 0.85], intro: [0.7, 0.85, 1] };
 
 export function createFeel() {
   const f = {

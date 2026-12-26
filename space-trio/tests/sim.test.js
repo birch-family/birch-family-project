@@ -39,10 +39,89 @@ test('shots go straight up, even while the ship slides sideways and with every p
   }
 });
 
-test('ships stay in the lower half, so the enemies are in front of them', () => {
+test('ships can fly all the way up to the score bar and back down', () => {
+  const s = quiet({ top: 90 });
+  run(s, 5, [0, 1, 2].map(() => ({ x: 0, y: -1, held: true })));
+  for (const ship of s.ships) assert.ok(ship.y < 90 + 60, `${ship.y}`);
+  run(s, 5, [0, 1, 2].map(() => ({ x: 0, y: 1, held: true })));
+  for (const ship of s.ships) assert.ok(ship.y > s.h - 100, `${ship.y}`);
+});
+
+test('ships on the same team fly straight through each other', () => {
   const s = quiet();
-  run(s, 4, [0, 1, 2].map(() => ({ x: 0, y: -1, held: true })));
-  for (const ship of s.ships) assert.ok(ship.y > s.h * 0.5, `${ship.y}`);
+  const inputs = still();
+  inputs[0].x = 1;
+  inputs[1].x = -1;
+  const alone = quiet();
+  alone.ships[1].x = 5000;
+  for (let i = 0; i < 90; i++) {
+    step(s, inputs);
+    step(alone, inputs);
+    assert.equal(s.ships[0].x, alone.ships[0].x);
+  }
+  assert.ok(s.ships[0].x > s.ships[1].x, 'they swapped sides');
+});
+
+test('nothing arrives on top of a ship waiting at the top', () => {
+  const s = quiet();
+  for (const o of s.ships) { o.x = 470; o.y = 60; }
+  for (let i = 0; i < 40; i++) {
+    s.spawnT = 0;
+    const before = new Set(s.foes);
+    step(s, still());
+    for (const f of s.foes) if (!before.has(f)) assert.ok(Math.abs(f.x - 470) > 100, `${f.kind} at ${f.x}`);
+    s.foes.length = 0;
+  }
+});
+
+test('a bomb: one charge, straight up, and everything in the circle pops', () => {
+  const s = quiet();
+  const near = [[-150, 0], [0, 0], [150, 20], [60, -120]].map(([dx, dy]) => rock(s, s.ships[0].x + dx, 330 + dy, { hp: 5 }));
+  const far = rock(s, s.ships[0].x + 330, 330, { hp: 5 });
+  const inputs = still();
+  inputs[0].bomb = true;
+  step(s, inputs);
+  assert.equal(s.bombs.length, 0, 'nothing to drop yet');
+  assert.equal(inputs[0].bomb, false);
+  s.ships[0].bomb = true;
+  inputs[0].bomb = true;
+  s.phase = 'wave';
+  for (const o of s.ships) o.fire = 1e9;
+  step(s, inputs);
+  assert.equal(s.bombs.length, 1);
+  assert.equal(s.ships[0].bomb, false);
+  const { x } = s.bombs[0];
+  for (let i = 0; i < 120; i++) { step(s, inputs); if (s.bombs[0]) assert.equal(s.bombs[0].x, x); }
+  assert.ok(near.every((f) => f.dead));
+  assert.ok(!far.dead);
+  assert.equal(s.events.filter((e) => e.type === 'boom').length, 1);
+  assert.ok(s.ships[0].pops >= 4);
+});
+
+test('a bomb hurts a boss once, and clears the shots around it', () => {
+  const s = quiet();
+  s.phase = 'boss';
+  s.boss = { x: 235, y: 105, r: 78, hp: 100, max: 100, hurt: 0, kind: 0, attack: 99, turn: 0, spin: 0, sway: -0.75 };
+  for (const o of s.ships) o.fire = 1e9;
+  const inputs = still();
+  s.ships[0].bomb = inputs[0].bomb = true;
+  for (let i = 0; i < 100; i++) { if (s.booms.length && !s.shots.length && s.booms[0].t < 0.05) s.shots.push({ id: 1, x: s.booms[0].x + 60, y: s.booms[0].y + 30, vx: 0, vy: 0, dead: false }); step(s, inputs); }
+  assert.equal(s.boss.hp, 74);
+  assert.equal(s.shots.length, 0);
+});
+
+test('a ship with a bomb leaves the next one for a friend', () => {
+  const s = quiet();
+  const drop = () => s.pickups.push({ id: s.nextId++, kind: 'bomb', x: s.ships[0].x, y: s.ships[0].y, t: 0, dead: false });
+  drop();
+  run(s, 0.1);
+  assert.ok(s.ships[0].bomb);
+  drop();
+  run(s, 0.1);
+  assert.equal(s.pickups.length, 1);
+  s.ships[1].x = s.ships[0].x;
+  run(s, 0.1);
+  assert.ok(s.ships[1].bomb);
 });
 
 test('shooting a worm in the middle makes two worms', () => {

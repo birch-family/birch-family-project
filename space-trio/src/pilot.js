@@ -41,7 +41,7 @@ export function steer(s, ship) {
     let bestD = 230;
     let found = false;
     for (const p of s.pickups) {
-      if (p.y > s.h - s.bottom - 30 || (p.kind === 'heart' && ship.hearts === MAX_HEARTS)) continue;
+      if (p.kind === 'bomb' || p.y > s.h - s.bottom - 30 || (p.kind === 'heart' && ship.hearts === MAX_HEARTS)) continue;
       const d = Math.hypot(p.x - ship.x, p.y - ship.y);
       if (d < bestD) { bestD = d; gx = p.x; gy = p.y; found = true; }
     }
@@ -56,6 +56,14 @@ export function steer(s, ship) {
         }
       }
     }
+  }
+
+  if (ship.bomb && !s.bombs.length && !s.booms.length && (s.phase === 'boss' || s.foes.length > 5)) {
+    // worth it when it would catch a crowd, or the boss
+    const up = ship.y - 330;
+    let caught = s.boss && Math.abs(s.boss.x - ship.x) < 90 ? 5 : 0;
+    for (const f of s.foes) if (Math.hypot(f.x - ship.x, f.y - up) < 190) caught += 1;
+    ship.wantBomb = caught >= 5;
   }
 
   const dx = gx - ship.x;
