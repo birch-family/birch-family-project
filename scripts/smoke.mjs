@@ -46,11 +46,13 @@ const PAGES = [
   { name: 'game-checks-demo', path: '/game-checks/?demo' },
 ];
 
-// Press Play, wind up with Space, let go, and see the ball leave the bowler's hand.
+// Press Play, pick a different bowler, wind up with Space, let go, and see the ball leave their hand.
 async function skeeballRolls(p) {
   const errs = [];
   await p.waitForFunction(() => !document.getElementById('playBtn').disabled, null, { timeout: 60000 });
   await p.click('#playBtn');
+  await p.click('#cast button:nth-child(4)');
+  await p.click('#rollBtn');
   await p.keyboard.down('Space');
   await p.waitForFunction(() => window.__skee.game.phase === 'charge' && window.__skee.game.power > 0.3, null, { timeout: 45000 }).catch(() => errs.push('holding Space did not wind up the roll'));
   await p.keyboard.up('Space');

@@ -370,10 +370,11 @@ test('a ball stopped by the gate is used up, but an accidental tap comes back', 
   assert.equal(rollWith({ gate: true }, 0.03, 0).b.mode, 'back');
 });
 
-test('eight balls of 50 or better open the bonus hole, with bigger meters', () => {
+test('more than 400 points going into the last ball opens the bonus hole, with bigger meters', () => {
   const g = newGame();
-  for (let i = 0; i < 8; i += 1) land(g, i % 2 ? '50' : '100L');
+  g.start({ from: 9, score: RULES.BONUS_OVER + 10 });
   assert.equal(g.ballNo, 9);
+  assert.equal(g.practice, true);
   assert.equal(Math.abs(g.alley.bonus), 1);
   g.step(DT, IDLE);
   let top = 0;
@@ -384,10 +385,20 @@ test('eight balls of 50 or better open the bonus hole, with bigger meters', () =
   land(g, 'bonus');
   assert.equal(g.score, before + 500);
 
-  const missed = newGame();
-  for (let i = 0; i < 8; i += 1) land(missed, i === 3 ? '40' : '50');
-  assert.equal(missed.alley.bonus, 0);
-  assert.equal(missed.maxPower, 1);
+  const short = newGame();
+  short.start({ from: 9, score: RULES.BONUS_OVER }); // exactly 400 is not more than 400
+  assert.equal(short.alley.bonus, 0);
+  assert.equal(short.maxPower, 1);
+  short.start();
+  assert.equal(short.practice, false);
+  assert.equal(short.score, 0);
+});
+
+test('a big score opens nothing until the last ball', () => {
+  const g = newGame();
+  while (g.ballNo < 9) { assert.equal(g.alley.bonus, 0); land(g, '100L'); }
+  assert.ok(g.score > RULES.BONUS_OVER);
+  assert.notEqual(g.alley.bonus, 0);
 });
 
 test('only the bigger meters reach the bonus hole', () => {

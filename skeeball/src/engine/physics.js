@@ -32,6 +32,8 @@ export const PHYS = {
   OVER_SPIN: 1.8,
   WIND: 360, // sideways push of a full breeze on a ball in the air, mm/s²
   SWAY_RATE: 1.7, // how fast the targets slide, radians per second
+  RAIL_BOUNCE: 0.62, // how much sideways speed, and spin, a side rail leaves
+  RAIL_SPIN: 0.6,
   SETTLE: 90, // impacts slower than this don't bounce
 };
 
@@ -91,7 +93,8 @@ export function rollBall(alley, { power, angle = 0, spin = 0, x = 0, y = 90 }) {
   const v = releaseSpeed(power);
   const b = {
     id: alley.nextId++, mode: 'free',
-    x, y, z: BALL_R + 6, vx: Math.sin(angle) * v, vy: Math.cos(angle) * v, vz: -60, spin,
+    x, y, z: BALL_R + 6, px: x, py: y, pz: BALL_R + 6, // where it is, and where it was one step ago (to draw in between)
+    vx: Math.sin(angle) * v, vy: Math.cos(angle) * v, vz: -60, spin,
     // where it is touching: 'lane' | 'board' | 'air' (for sound and camera)
     on: 'lane', hopped: false, landed: false, age: 0, still: 0, lastHit: -1, hole: null,
     tap: power < PHYS.TAP, clipped: false, blocked: false, blockedT: 0,
@@ -143,9 +146,9 @@ function laneContacts(alley, b) {
   const lim = LANE.half - BALL_R;
   if (Math.abs(b.x) > lim && b.z < LANE.rail + LIP.z) {
     const s = Math.sign(b.x);
-    const imp = resolve(b, -s, 0, 0, Math.abs(b.x) - lim, 0.62, 0.02);
+    const imp = resolve(b, -s, 0, 0, Math.abs(b.x) - lim, PHYS.RAIL_BOUNCE, 0.02);
     if (imp > 0) emitHit(alley, b, 'rail', imp);
-    b.spin *= 0.6;
+    b.spin *= PHYS.RAIL_SPIN;
   }
   // floor and hop, side-on
   for (let i = 0; i < PROFILE.length - 1; i += 1) {
@@ -274,6 +277,7 @@ export function stepAlley(alley, dt = PHYS.DT) {
   alley.time += dt;
   const b = alley.ball;
   if (!b || b.mode !== 'free') return;
+  b.px = b.x; b.py = b.y; b.pz = b.z;
   const sub = dt / PHYS.SUBSTEPS;
   for (let i = 0; i < PHYS.SUBSTEPS && b.mode === 'free'; i += 1) substep(alley, b, sub);
   if (b.mode !== 'free') return;

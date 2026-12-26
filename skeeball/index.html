@@ -27,6 +27,7 @@
       <div id="tally" class="tally" hidden>
         <b id="score" class="score">0</b>
         <span id="pips" class="pips" role="img" aria-label="Balls left"></span>
+        <span id="goal" class="goal" hidden></span>
       </div>
       <div class="hud-actions">
         <span id="padBadge" class="btn pad" hidden>🎮</span>
@@ -38,7 +39,15 @@
     <div id="meter" class="meter" hidden aria-hidden="true">
       <div class="meter-tube"><i id="meterFill" class="meter-fill"></i><i id="meterLast" class="meter-last" hidden></i></div>
     </div>
-    <div id="fire" class="fire-badge" hidden>ON FIRE 2×</div>
+    <div id="spin" class="spin" hidden aria-hidden="true"><span>Spin</span><div class="spin-tube"><i id="spinDot" class="spin-dot"></i></div></div>
+    <div id="aimPad" class="aim-pad" hidden>
+      <button id="aimL" type="button" aria-label="Aim left, or spin left while winding up"><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17 3.5v17L4.5 12z"/></svg></button>
+      <button id="aimR" type="button" aria-label="Aim right, or spin right while winding up"><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 3.5v17L19.5 12z"/></svg></button>
+    </div>
+    <div class="chips">
+      <div id="fire" class="fire-badge" hidden>ON FIRE 2×</div>
+      <div id="breeze" class="breeze" hidden></div>
+    </div>
     <p id="hint" class="hint" hidden></p>
     <div id="pops" class="pops" aria-hidden="true"></div>
     <p id="live" class="sr-only" role="status"></p>
@@ -47,10 +56,10 @@
       <div class="card">
         <div class="card-top">
           <p class="kicker">Birch Family Arcade</p>
-          <span class="version-pill" data-repo-version title="Birch Family Hub build version">v0.29.0</span>
+          <span class="version-pill" data-repo-version title="Birch Family Hub build version">v0.30.0</span>
         </div>
         <h1>Boardwalk <span>Skeeball</span></h1>
-        <p class="lede">Nine balls. Aim, hold to wind up, let go to roll.</p>
+        <p class="lede">Nine balls, and they get harder. Aim, wind up, add some spin and let go.</p>
         <div class="cols">
           <div>
             <h2 class="label">Best on this device</h2>
@@ -60,10 +69,10 @@
           <div>
             <h2 class="label">Controls</h2>
             <ul class="keys">
-              <li class="for-touch"><b>Touch</b> press and hold to wind up, slide to aim, lift to roll</li>
-              <li class="for-mouse"><b>Mouse</b> move to aim, hold and let go to roll</li>
-              <li class="for-mouse"><b>Keys</b> <kbd>←</kbd> <kbd>→</kbd> aim, <kbd>Space</kbd> wind up</li>
-              <li><b>PS5</b> left stick aims, hold ✕</li>
+              <li class="for-touch"><b>Touch</b> arrows aim. Hold anywhere else to wind up, slide for spin, lift to roll</li>
+              <li class="for-mouse"><b>Mouse</b> move to aim, hold to wind up, move for spin, let go</li>
+              <li class="for-mouse"><b>Keys</b> <kbd>←</kbd> <kbd>→</kbd> aim, hold <kbd>Space</kbd>, then <kbd>←</kbd> <kbd>→</kbd> spin</li>
+              <li><b>PS5</b> stick aims, hold ✕, then stick spins</li>
             </ul>
           </div>
         </div>
@@ -81,11 +90,26 @@
       </div>
     </section>
 
+    <section id="chooser" class="overlay" hidden aria-label="Choose your bowler">
+      <div class="card narrow">
+        <h2 class="who-title">Who's rolling?</h2>
+        <div id="cast" class="cast" role="group" aria-label="Bowlers"></div>
+        <p class="who" role="status"><b id="whoName"></b> <span id="whoLine"></span></p>
+        <div class="row">
+          <button id="rollBtn" class="primary" type="button">Let's roll</button>
+          <button id="chooserBack" class="secondary" type="button">Back</button>
+        </div>
+      </div>
+    </section>
+
     <section id="pauseMenu" class="overlay" hidden aria-label="Paused">
       <div class="card narrow">
         <h1>Paused</h1>
         <ul class="rules">
+          <li><b>Aim first, then spin.</b> Once you start winding up, left and right put spin on the ball. The longer you hold, the more it curls.</li>
           <li><b>Rings</b> pay 10 to 50 up the middle. The two <b>100s</b> in the top corners need an angle.</li>
+          <li><b>Balls 4 to 6:</b> a breeze pushes the ball in the air, harder each time. <b>7 and 8:</b> the targets move. <b>Ball 9:</b> spin it round the gate.</li>
+          <li><b>Bonus hole:</b> take more than 400 points into ball 9 and it opens, worth 500. You get extra power and spin to reach it.</li>
           <li><b>Hot ring:</b> the one with the 2× badge pays double. It moves after every ball.</li>
           <li><b>On fire:</b> land three in a row worth 30 or more and everything pays double until you roll a weak one.</li>
           <li><b>Too soft?</b> If it doesn't make the hop, you get that ball back.</li>
@@ -118,6 +142,7 @@
           </div>
           <div class="ticket" aria-live="off"><b id="tickets">0</b><span>tickets</span></div>
         </div>
+        <p id="practiceNote" class="jar" hidden>Practice game: this score isn't kept.</p>
         <ol id="recap" class="recap" aria-label="Your nine balls"></ol>
         <form id="entry" class="entry" hidden>
           <label for="initials">High score! Your initials</label>

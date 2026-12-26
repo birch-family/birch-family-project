@@ -22,7 +22,7 @@ export const RULES = {
   SPIN_GROW: 1.7, // …and how much faster it builds for every second it stays held
   STREAK_AT: 30, // a ball worth at least this (before multipliers) keeps a streak alive
   FIRE_AFTER: 3, // this many in a row sets the ball on fire
-  PERFECT_AT: 50, // land every one of the first eight balls in a ring worth this or more and the bonus hole opens
+  BONUS_OVER: 400, // take more than this into the last ball and the bonus hole opens
   NOISE_POWER: 0.01,
   NOISE_ANGLE: (0.1 * Math.PI) / 180,
 };
@@ -86,8 +86,8 @@ export class Game {
   get over() { return this.alley.bonus !== 0; }
   get maxPower() { return this.over ? PHYS.OVER_POWER : 1; }
   get maxSpin() { return this.over ? PHYS.OVER_SPIN : 1; }
-  /** Every ball so far has been good enough for the bonus hole. */
-  get perfect() { return this.results.every((r) => r.points >= RULES.PERFECT_AT); }
+  /** Enough points for the bonus hole to open on the last ball. */
+  get bonusReady() { return this.score > RULES.BONUS_OVER; }
   get ballsLeft() { return RULES.BALLS - this.results.length; }
   get tired() { return this.phase === 'charge' && this.chargeT > RULES.SWEEP * 2 * RULES.TIRED_AFTER; }
   get playing() { return this.phase !== 'attract' && this.phase !== 'gameover'; }
@@ -96,11 +96,12 @@ export class Game {
   msg(text, sub = '', dur = 1.4, style = 'normal') { this.msgs.push({ text, sub, dur, style }); }
   go(phase) { this.phase = phase; this.phaseT = 0; }
 
-  /** `from`: practise starting at that ball (its score doesn't count); `perfect`: as if every ball before it had been. */
-  start({ from = 1, perfect = false } = {}) {
+  /** `from`: practise starting at that ball, with `score` already on the board. Practice never counts as a high score. */
+  start({ from = 1, score = 0 } = {}) {
     this.reset();
     this.practice = from > 1;
-    for (let i = 1; i < from; i += 1) this.results.push({ points: perfect ? RULES.PERFECT_AT : 0, total: 0, hot: false, fire: false });
+    for (let i = 1; i < from; i += 1) this.results.push({ points: 0, total: 0, hot: false, fire: false });
+    this.score = score;
     this.lastPower = null;
     this.emit('gameStart');
     this.msg('ROLL UP!', '9 BALLS', 1.4, 'big');
@@ -114,7 +115,7 @@ export class Game {
     const lastBall = this.ballNo === RULES.BALLS;
     if (lastBall) this.hot = '100';
     const t = TWISTS[this.ballNo] || {};
-    const bonus = lastBall && this.perfect ? (this.rng() < 0.5 ? -1 : 1) : 0;
+    const bonus = lastBall && this.bonusReady ? (this.rng() < 0.5 ? -1 : 1) : 0;
     this.twist({ ...t, wind: (t.wind || 0) * (this.rng() < 0.5 ? -1 : 1), bonus });
     this.ready();
     this.emit('ballReady', { ball: this.ballNo, hot: this.hot, lastBall, wind: this.alley.wind, sway: !!t.swayU, gate: !!t.gate, bonus });

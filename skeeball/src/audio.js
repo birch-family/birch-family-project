@@ -219,7 +219,12 @@ export class SkeeAudio extends AudioEngine {
     const k = Math.min(1, (e.impact || 0) / 1500);
     switch (e.type) {
       case 'gameStart': this.play('bell', { gain: 0.4, sting: true, jitter: 0 }); break;
-      case 'ballReady': this.play('ticket', { gain: 0.5, reverb: 0.1 }); this.play('ball', { gain: 0.25, when: 0.06, rate: 0.6 }); break;
+      case 'pick': this.play('ticket', { gain: 0.4 }); this.play('bonusTick', { gain: 0.3, rate: 0.9, reverb: 0.3, jitter: 0 }); this.play('bonusTick', { gain: 0.3, rate: 1.35, when: 0.09, reverb: 0.3, jitter: 0 }); break;
+      case 'ballReady': this.play('ticket', { gain: 0.5, reverb: 0.1 }); this.play('ball', { gain: 0.25, when: 0.06, rate: 0.6 });
+        if (e.wind) this.play('whoosh', { gain: 0.22 + Math.abs(e.wind) * 0.2, rate: 0.45, when: 0.15, reverb: 0.4, pan: e.wind * 0.5 });
+        if (e.gate) { this.play('gate', { gain: 0.5, rate: 0.55, when: 0.1 }); this.play('thunk', { gain: 0.4, rate: 0.7, when: 0.6 }); }
+        if (e.bonus) { this.play('bell', { gain: 0.5, sting: true, when: 0.7, jitter: 0 }); this.play('ballSave', { gain: 0.5, sting: true, when: 0.9, reverb: 0.5 }); }
+        break;
       case 'windup': this.play('gate', { gain: 0.22, rate: 0.7 }); break;
       case 'chargeTick': this.play('spin', { gain: 0.16 + e.power * 0.16, rate: 0.7 + e.power * 0.8, reverb: 0.04, jitter: 0 }); break;
       case 'swing': this.play('whoosh', { gain: 0.16 + e.power * 0.3, rate: 1 + e.power * 0.4, reverb: 0.1 }); break;
@@ -227,7 +232,7 @@ export class SkeeAudio extends AudioEngine {
       case 'hop': this.play('thunk', { gain: 0.35, rate: 1.35, pan, reverb: 0.3 }); break;
       case 'land': this.play('thunk', { gain: 0.35 + k * 0.4, rate: 1.1, pan, reverb: 0.3 }); break;
       case 'hit': {
-        const name = { ring: 'ringHit', rail: 'thunk', wood: 'thunk', board: 'thunk', net: 'rubber' }[e.mat];
+        const name = { ring: 'ringHit', rail: 'thunk', wood: 'thunk', board: 'thunk', net: 'rubber', gate: 'rubber' }[e.mat];
         this.play(name, { gain: 0.1 + k * 0.6, rate: 0.92 + k * 0.2, pan, reverb: 0.25 });
         break;
       }
@@ -235,10 +240,11 @@ export class SkeeAudio extends AudioEngine {
       case 'gutter': this.play('chute', { gain: 0.5, rate: 0.75, pan }); this.play('aww', { gain: 0.35, when: 0.15, jitter: 0 }); break;
       case 'back': this.play('thunk', { gain: 0.3, rate: 0.7 }); break;
       case 'score': {
-        const steps = { 10: 1, 20: 2, 30: 3, 40: 4, 50: 5, 100: 7 }[e.points] || 0;
+        const steps = { 10: 1, 20: 2, 30: 3, 40: 4, 50: 5, 100: 7, 500: 7 }[e.points] || 0;
         for (let i = 0; i < steps; i += 1) this.play('bonusTick', { gain: 0.3, sting: true, when: i * 0.07, rate: Math.pow(2, [0, 4, 7, 12, 16, 19, 24][i] / 12) * 0.5, reverb: 0.4, jitter: 0 });
-        if (e.points >= 50) this.play('cheer', { gain: e.points === 100 ? 0.6 : 0.36, sting: true, reverb: 0.4 });
-        if (e.points === 100) { this.play('bell', { gain: 0.6, sting: true, jitter: 0 }); this.play('knocker', { gain: 0.6, sting: true }); }
+        if (e.points >= 50) this.play('cheer', { gain: e.points >= 100 ? 0.6 : 0.36, sting: true, reverb: 0.4 });
+        if (e.points >= 100) { this.play('bell', { gain: 0.6, sting: true, jitter: 0 }); this.play('knocker', { gain: 0.6, sting: true }); }
+        if (e.points === 500) { this.play('impact', { gain: 0.6, sting: true, when: 0.2, reverb: 0.5, jitter: 0 }); this.play('cheer', { gain: 0.6, sting: true, when: 0.9, reverb: 0.5 }); this.play('bell', { gain: 0.5, sting: true, when: 1.1, jitter: 0 }); }
         if (e.hot) this.play('ballSave', { gain: 0.45, sting: true, when: 0.12, reverb: 0.4 });
         break;
       }
