@@ -423,12 +423,12 @@ boxes found.
     of light on the nearest one it knows of. It finds them in two ways. **Neither is proven in the real game yet.**
     - **What you come near:** with a gamepad WoW picks what Interact would act on, up to 20 yards ahead, and tells addons
       (the loot icon goes by the same). If that's a herb or ore, it's marked at once. How far off it is isn't said, so the
-      place is a guess until you can reach it.
+      place is a guess until you can reach it. If WoW gives it a nameplate, the beam stands right on it.
     - **The dots on the minimap**, if WoW answers questions about them:
     - **How it reads the dots:** WoW gives addons no list of them. `Dots.lua` asks the minimap, point by point, what the
       mouse would find there (`Minimap:UpdateMouseoverAtPoint`, then `C_TooltipInfo.GetMinimapMouseover`). The tracking
       that's on says herb or ore; the name can be hidden. Blizzard documents neither the point's unit nor when the
-      answer comes, so it tries 112 ways and keeps the one that puts a dot on the same spot in the world after you've
+      answer comes, so it tries 148 ways and keeps the one that puts a dot on the same spot in the world after you've
       moved on both north-south and east-west. So **walk about a little the first time**, with dots on the minimap;
       chat says when it's found. That's saved per build of WoW.
     - **They stay** for 45 minutes, also when you switch tracking (those get small pins on the minimap too). One goes when
@@ -446,6 +446,9 @@ boxes found.
     - **1.28.1 in the real game:** 1,461 looks, no name for any point. About half the answers were an empty tooltip, the rest
       nothing at all, which it had counted as the same. 1.28.2 takes an answer unlike most others for a possible dot, which has to
       prove itself like any other. Diagnostics tell the kinds of answers apart by how was asked.
+    - **1.28.2 in the real game:** it saw an Earthroot and didn't mark it, because it asked `UnitExists` about it, which says no
+      for objects (the simulator said yes). Under the real mouse a dot does answer, its name hidden; no other way of asking
+      has. 1.28.3 knows more ways, and with the mouse on a dot it tries them all there, for Diagnostics.
     - `/w60 dots clear` drops the marks, `/w60 dots retry` works the minimap out again. Diagnostics has a "Dot beacons" line.
     - Blizzard's 1.60.2 test version no longer has `UpdateMouseoverAtPoint`. If that goes live, no new dots are found.
   - **This session** (`/w60 session`): gold and experience an hour, best drops and best spot. The page shows the
