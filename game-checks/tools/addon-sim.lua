@@ -4591,6 +4591,82 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     D.clear(); on = nil; fire("MINIMAP_UPDATE_TRACKING"); frames60(2)
     check(not beamOn() and pinIs == nil and not ui().run.shown, "with nothing left it stops, and takes its pin down")
 
+    -- a dungeon: WoW hides names and ids, and says no positions. A body gets its bag over it by WoW's own nameplate.
+    ;(function()
+    local had = {}
+    for _, k in ipairs({ "IsInInstance", "UnitIsDead", "UnitIsUnit", "C_CVar", "UnitHasLootInteraction", "GetNumLootItems", "GetLootSlotInfo", "GetLootSourceInfo", "UnitIsTapDenied" }) do had[k] = _G[k] end
+    local exists, unitName, unitGuid, position, face = UnitExists, UnitName, UnitGUID, UnitPosition, GetPlayerFacing
+    local corpseThere, plateOn, writes = false, nil, {}
+    local plateFrame = widget("NamePlate9")
+    local bodyUnit = function(x) return corpseThere and (x == "softinteract" or x == "nameplate9" and plateOn) end
+    local function plates() -- what WoW itself does with that setting: a nameplate on what Interact is on
+      local want = corpseThere and cv.SoftTargetNameplateInteract == "1"
+      if want and not plateOn then plateOn = plateFrame; fire("NAME_PLATE_UNIT_ADDED", "nameplate9")
+      elseif not want and plateOn then plateOn = nil; fire("NAME_PLATE_UNIT_REMOVED", "nameplate9") end
+    end
+    cv.SoftTargetNameplateInteract = "0"
+    C_InputInterfaceStyle = { GetCurrentStyle = function() return 1 end }
+    C_CVar = { GetCVar = function(k) return GetCVar(k) end, SetCVar = function() error("only the passing value may be set") end,
+      SetTempCVar = function(k, v) check(not state.combat, "never in a fight"); writes[#writes + 1] = k .. " " .. v; cv[k] = v; fire("CVAR_UPDATE", k, v) end }
+    UnitExists = function(x) if bodyUnit(x) then return true end if x == "nameplate9" then return false end return exists(x) end
+    UnitIsDead = function(x) return bodyUnit(x) and true or false end
+    UnitName = function(x) if bodyUnit(x) then return SECRET end return unitName(x) end
+    UnitGUID = function(x) if bodyUnit(x) then return SECRET end return unitGuid(x) end
+    UnitIsUnit = function(a, b) return a == b or (bodyUnit(a) and bodyUnit(b)) and true or false end
+    UnitHasLootInteraction = function(x) return bodyUnit(x) and true or false end
+    UnitIsTapDenied = function() return false end
+    C_NamePlate = { GetNamePlateForUnit = function(x) return x == "nameplate9" and plateOn or nil end, GetNamePlates = function() return {} end }
+    fire("PLAYER_ENTERING_WORLD"); settle(); check(#writes == 0, "out in the world that setting is left alone")
+    local function face_(v) corpseThere = v; fire("PLAYER_SOFT_INTERACT_CHANGED"); plates(); settle(); frames60(1); plates(); settle(); frames60(1) end
+    face_(true); check(#writes == 0 and #markers() == 1, "...also with a body in front of you"); face_(false)
+    IsInInstance, UnitPosition, GetPlayerFacing = function() return true, "party" end, function() return nil end, function() return nil end
+    state.combat = true; fire("PLAYER_ENTERING_WORLD"); settle(); check(#writes == 0, "nor during a fight")
+    state.combat = false; fire("PLAYER_REGEN_ENABLED"); settle()
+    check(#writes == 1 and writes[1] == "SoftTargetNameplateInteract 1", "in a dungeon, after the fight, WoW is asked for a nameplate on what you face: " .. #writes)
+    face_(true)
+    local t = H.ui().near.nameplate9
+    check(t and t.art and t.art.shown and t.art.plate == plateFrame and #markers() == 1, "the bag is over the body, and none mid-screen: " .. table.concat(markers(), " and "))
+    check(#writes == 1, "written once, not every time")
+    cv.SoftTargetNameplateInteract = "0"; plates(); settle(); fire("PLAYER_SOFT_INTERACT_CHANGED"); plates(); settle(); frames60(1)
+    check(#writes == 2 and #markers() == 1 and H.ui().near.nameplate9 ~= nil, "Blizzard's code put it back (you touched the mouse): asked again")
+    -- looting it with everything hidden: the error this gave opened WoW's error window, and with a gamepad that
+    -- got Blizzard's own buttons blocked (the owner's log of 2026-12-26)
+    GetNumLootItems, GetLootSlotInfo, GetLootSourceInfo = function() return 1 end, function() return 1, "Hidden Loot Thing" end, function() return SECRET end
+    local log, secretWas = {}, issecretvalue
+    for _, k in ipairs({ "GetNumQuestLogEntries", "GetInfo", "GetQuestObjectives" }) do log[k] = C_QuestLog[k] end
+    issecretvalue = function(v) return v == SECRET or v == "\1hidden" end -- (a hidden name does say it's a string)
+    UnitName = function(x) if bodyUnit(x) then return "\1hidden" end return unitName(x) end
+    C_QuestLog.GetNumQuestLogEntries, C_QuestLog.GetInfo = function() return 1 end, function() return { questID = 9, title = "Sim quest" } end
+    C_QuestLog.GetQuestObjectives = function() return { { text = "Hidden Loot Thing: 0/4", type = "item" } } end
+    fire("QUEST_LOG_UPDATE"); settle()
+    check(#dsn.hunter.map.open() > 0, "(a quest wants what's in it)")
+    fire("LOOT_OPENED"); settle()
+    check(WarlockSixtyDB.diag.questLoot == "Hidden Loot Thing from ? (loot source empty, no dead target)", "looting a body WoW hides is no error: " .. tostring(WarlockSixtyDB.diag.questLoot))
+    for k, v in pairs(log) do C_QuestLog[k] = v end
+    issecretvalue = secretWas; fire("QUEST_LOG_UPDATE")
+    -- and an error in there stays inside
+    local loot = dsn.hunter.map.onLoot
+    dsn.hunter.map.onLoot = function() error("simulated") end
+    local quiet, noted = pcall(fire, "LOOT_OPENED"), false
+    for k in pairs(WarlockSixtyDB.diag.errs) do if k:find("^Hunter LOOT_OPENED: .*simulated") then noted = true end end
+    check(quiet and noted, "an error while looting is written down, and never reaches WoW's error window")
+    dsn.hunter.map.onLoot = loot
+    face_(false)
+    -- outside again
+    IsInInstance = function() return false, "none" end; fire("PLAYER_ENTERING_WORLD"); settle()
+    check(writes[#writes] == "SoftTargetNameplateInteract 0" and #writes == 3, "leaving it puts Blizzard's own value back")
+    -- WoW blocks something: never again
+    IsInInstance = function() return true, "party" end; fire("PLAYER_ENTERING_WORLD"); settle(); check(#writes == 4, "the next dungeon")
+    fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "SomeAction()"); cv.SoftTargetNameplateInteract = "0"
+    fire("PLAYER_ENTERING_WORLD"); face_(true); check(#writes == 4 and #markers() == 1, "WoW blocked something: it isn't touched again, and the bag is mid-screen as before"); face_(false)
+    check(H.itemPlates():find("off", 1, true), H.itemPlates())
+    WarlockSixtyDB.bodyPlatesOff = nil
+    WarlockSixtyDB.diag.errs = {}
+    UnitExists, UnitName, UnitGUID, UnitPosition, GetPlayerFacing = exists, unitName, unitGuid, position, face
+    for k, v in pairs(had) do _G[k] = v end
+    for _, k in ipairs({ "IsInInstance", "UnitIsDead", "UnitIsUnit", "C_CVar", "UnitHasLootInteraction", "GetNumLootItems", "GetLootSlotInfo", "GetLootSourceInfo", "UnitIsTapDenied" }) do _G[k] = had[k] end
+    end)()
+
     check(most == 1, "in all of that there was never more than one marker at a time: " .. most .. " " .. crowd)
     Minimap.GetWidth, Minimap.GetEffectiveScale, UIParent.GetEffectiveScale = nil, nil, nil
     for _, k in ipairs(names) do _G[k] = keep[k] end

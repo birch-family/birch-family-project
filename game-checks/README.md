@@ -475,8 +475,13 @@ boxes found.
     in reach, and goes when it's empty.
   - **Where the marker goes** (quest items and loot): on the thing's nameplate if WoW gives it one, else in
     the middle of the screen, above your character, with its name and no beam ("Loot: Kolkar Drudge",
-    "Serpentbloom 7"). With a gamepad it's always mid-screen: Blizzard's gamepad code keeps
+    "Serpentbloom 7"). With a gamepad WoW gives none out in the world: Blizzard's gamepad code keeps
     `SoftTargetNameplateInteract` at 0. Not mid-screen while you're fighting.
+  - **Over the body in a dungeon** (1.29.3): WoW says no positions there, so the beam can't stand on a body. Instead the addon
+    sets `SoftTargetNameplateInteract` to 1 while you're in one, so what your Interact button would pick (in front of you,
+    up to 20 yards) gets a nameplate with the bag on it. Bodies you aren't facing still share the bag mid-screen. It's
+    set with `SetTempCVar`, as Blizzard's gamepad code does (never saved), out of combat only, and put back outside. If WoW blocks
+    anything afterwards it's never set again (`bodyPlatesOff`) and the bag is mid-screen as before.
   - **Bodies you aren't facing** share one bag mid-screen, out of combat ("Loot: Kolkar Drudge +2"), and are
     counted in the Nearby list ("Kolkar Drudge x2 · loot"). The game's `UNIT_LOOT` event says which bodies
     have loot for you, wherever you look or stand. As a fallback, mobs you targeted, or whose nameplate went
@@ -537,8 +542,11 @@ boxes found.
     learns the name of anything else you loot for every character (`lootPlaces`). Fishing doesn't count.
   - **It only watches.** 1.18.0 also raised WoW's `SoftTarget*` settings. Each such write runs Blizzard's own code on the
     addon's account, and WoW can then block that code, with errors until `/reload` (other addons' authors
-    report the same). So 1.18.1 writes none of them, doesn't touch Blizzard's nameplate frames, and puts
+    report the same). So 1.18.1 writes none of them (since 1.29.3 one, only in dungeons: above), doesn't touch Blizzard's nameplate frames, and puts
     back what 1.18.0 raised (`itemCvars`) at the first logout or `/reload`.
+  - **No error may get out** of an event handler: WoW's error window then opens on the addon's account, and with a gamepad
+    that window takes the controls, after which WoW blocks Blizzard's own buttons until `/reload`. That's the likely cause of the
+    blocked buttons in the log of 2026-12-26: looting in a dungeon compared a name WoW hides (fixed in 1.29.3).
 
   Diagnostics' "Hunt" line says how many icons were drawn, how many were on ground items and loot, WoW's five interact settings, the last alarm, whether tooltips list kills
   and drops on this client, and anything WoW refused. The "Interact target" line says what WoW reported

@@ -585,14 +585,14 @@ local function lootMob(slot)
   local why = GetLootSourceInfo and "loot source unseen" or "no GetLootSourceInfo"
   if GetLootSourceInfo then
     local ok, guid = pcall(GetLootSourceInfo, slot)
+    guid = plain(guid)
     if ok and guid and guidName[guid] then return guidName[guid], "loot source" end
     if not (ok and guid) then why = "loot source empty" end
   end
   for _, u in ipairs({ "target", "softinteract" }) do
-    local okE, e = pcall(UnitExists or function() end, u)
-    if okE and e and UnitIsDead and UnitIsDead(u) then
-      local name = UnitName and UnitName(u)
-      if type(name) == "string" and name ~= "" then return name, "dead " .. u end
+    if is(UnitExists, u) and is(UnitIsDead, u) then
+      local name = nameOf(u) -- (nil when WoW hides it, as in dungeons)
+      if name then return name, "dead " .. u end
     end
   end
   return nil, why .. ", no dead target"
@@ -609,6 +609,7 @@ function M.onLoot()
   local okN, n = pcall(GetNumLootItems)
   for slot = 1, (okN and tonumber(n)) or 0 do
     local ok, _, item = pcall(GetLootSlotInfo, slot)
+    item = plain(item)
     if ok and type(item) == "string" and want[item:lower()] then
       local mob, how = lootMob(slot)
       local diag = WarlockSixtyDB and WarlockSixtyDB.diag
@@ -896,7 +897,9 @@ if CreateFrame then
   ev:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
   -- gamepad soft targeting (Steam Deck): newer clients only, so a client without it isn't an error
   pcall(ev.RegisterEvent, ev, "PLAYER_SOFT_ENEMY_CHANGED")
-  ev:SetScript("OnEvent", function(_, e, a1, a2)
+  -- An error that gets out opens WoW's error window on this addon's account. With a gamepad that window takes the
+  -- controls, and WoW then blocks Blizzard's own buttons until /reload (seen on 2026-12-26). So none may get out.
+  local function heard(e, a1)
     if e == "LOOT_OPENED" then M.onLoot()
     elseif e == "NAME_PLATE_UNIT_ADDED" then
       if a1 then plateUnits[a1] = true end
@@ -915,5 +918,9 @@ if CreateFrame then
     elseif e == "UPDATE_MOUSEOVER_UNIT" then M.nearby("mouseover")
     elseif e == "PLAYER_TARGET_CHANGED" then M.nearby("target")
     else M.questsChanged() end
+  end
+  ev:SetScript("OnEvent", function(_, e, a1)
+    local ok, err = pcall(heard, e, a1)
+    if not ok and ns.noteError then ns.noteError("Hunter " .. tostring(e), err) end
   end)
 end
