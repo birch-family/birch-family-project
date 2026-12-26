@@ -132,6 +132,8 @@ const SHOTS = [
       await page.goto(url('/skeeball/?debug&gfx=sharp'));
       await page.waitForFunction(() => window.__skee?.view);
       await page.click('#playBtn');
+      await page.click('#cast button:nth-child(2)');
+      await page.click('#rollBtn');
       await hide(page, '.hud, .meter, .hint, .pops');
       await page.evaluate(() => { window.__skee.fast(1.5, false, 1.5); window.__skee.fast(0.85, true, 1.5); });
       return { png: await page.screenshot() };

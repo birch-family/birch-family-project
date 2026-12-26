@@ -1,6 +1,6 @@
 // Canvas artwork: lane, target board, sky, signs and the bowler's shirt. Drawn once, used as textures.
 
-import { BOARD, CUPS, FENCES, HOLES, GUARDS, fencePoints } from '../engine/alley.js';
+import { BOARD, BONUS, CUPS, FENCES, HOLES, GUARDS, fencePoints } from '../engine/alley.js';
 import { spacedText } from '../../../pinball/src/render/art.js';
 
 export const SIGN_FONT = 'Rockwell, "Rockwell Nova", "Roboto Slab", "Bookman Old Style", Georgia, serif';
@@ -334,38 +334,81 @@ export function paintFront(theme, w = 1024, h = 512) {
   return c;
 }
 
-/** The back of his bowling shirt. */
-export function paintShirt(theme, w = 512, h = 384) {
-  const [c, g] = canvas(w, h);
+function bowlingShirt(g, w, h, who) {
+  const cream = who.trim, teal = who.main, deep = '#0d6263';
+  g.fillStyle = teal;
+  g.fillRect(0, 0, w, h);
+  // a fine weave
+  g.fillStyle = 'rgba(255, 255, 255, 0.035)';
+  for (let y = 0; y < h; y += 4) g.fillRect(0, y, w, 1.5);
+  // cream panels down the front, either side of the buttons
+  for (const s of [-1, 1]) {
+    g.fillStyle = cream;
+    g.fillRect(w * (0.25 + s * 0.085) - w * 0.02, 0, w * 0.04, h);
+    g.fillStyle = '#d8434f';
+    g.fillRect(w * (0.25 + s * 0.114) - 4, 0, 8, h);
+  }
+  g.fillStyle = deep;
+  g.fillRect(w * 0.25 - 2, 0, 4, h);
+  g.fillStyle = cream;
+  for (let i = 0; i < 6; i += 1) { g.beginPath(); g.arc(w * 0.25 + 14, h * (0.22 + i * 0.135), 7, 0, Math.PI * 2); g.fill(); }
+  // back yoke seam and pleats, side seams, hem stitching
+  g.strokeStyle = deep;
+  g.lineWidth = 4;
+  g.beginPath();
+  g.moveTo(w * 0.52, h * 0.27);
+  g.quadraticCurveTo(w * 0.75, h * 0.225, w * 0.98, h * 0.27);
+  for (const u of [0.63, 0.87]) { g.moveTo(w * u, h * 0.25); g.lineTo(w * (u + (u < 0.75 ? 0.006 : -0.006)), h * 0.95); }
+  for (const u of [0.003, 0.5]) { g.moveTo(w * u, h * 0.2); g.lineTo(w * u, h); }
+  g.stroke();
+  g.lineWidth = 2.5;
+  g.setLineDash([9, 6]);
+  g.beginPath(); g.moveTo(0, h * 0.965); g.lineTo(w, h * 0.965); g.stroke();
+  g.setLineDash([]);
+  // soft folds where it hangs from the shoulders and gathers at the waist
+  const r = rand(53);
+  for (let i = 0; i < 26; i += 1) {
+    const x = r() * w, y = h * (0.45 + r() * 0.4), len = h * (0.16 + r() * 0.26), bw = 14 + r() * 24;
+    const f = g.createLinearGradient(x - bw, 0, x + bw, 0);
+    const dark = i % 2;
+    f.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    f.addColorStop(0.5, dark ? 'rgba(4, 40, 44, 0.2)' : 'rgba(190, 255, 245, 0.09)');
+    f.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    g.fillStyle = f;
+    g.beginPath();
+    g.ellipse(x, y, bw, len, (r() - 0.5) * 0.3, 0, Math.PI * 2);
+    g.fill();
+  }
+  // the team name arched across his back, over a rolling ball
+  const cx = w * 0.75, R = 470, size = 118, cy = h * 0.42 + R;
   g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  const arc = (text, cy, radius, size, spread, color) => {
-    g.font = `900 ${size}px ${SIGN_FONT}`;
-    [...text].forEach((ch, i) => {
-      const a = (i - (text.length - 1) / 2) * spread;
-      g.save();
-      g.translate(w / 2 + Math.sin(a) * radius, cy + radius - Math.cos(a) * radius);
-      g.rotate(a);
-      g.fillStyle = 'rgba(20, 50, 60, 0.55)';
-      g.fillText(ch, 3, 5);
-      g.fillStyle = color;
-      g.fillText(ch, 0, 0);
-      g.restore();
-    });
-  };
-  arc('BIRCH', 104, 460, 108, 0.17, theme.colors.cream);
-  // a ball with speed lines
-  g.fillStyle = theme.colors.accent;
-  g.beginPath();
-  g.arc(w / 2 + 44, h * 0.68, 46, 0, 7);
-  g.fill();
+  g.textBaseline = 'alphabetic';
+  g.lineJoin = 'round';
+  g.font = `900 ${size}px ${SIGN_FONT}`;
+  const text = 'BIRCH', widths = [...text].map((ch) => g.measureText(ch).width + 9);
+  let run = -widths.reduce((a, v) => a + v, 0) / 2;
+  [...text].forEach((ch, i) => {
+    const a = (run + widths[i] / 2) / R;
+    run += widths[i];
+    g.save();
+    g.translate(cx + Math.sin(a) * R, cy - Math.cos(a) * R);
+    g.rotate(a);
+    g.strokeStyle = '#8c1f45';
+    g.lineWidth = 15;
+    g.strokeText(ch, 0, 0);
+    g.fillStyle = cream;
+    g.fillText(ch, 0, 0);
+    g.restore();
+  });
+  const by = h * 0.585;
+  g.fillStyle = cream;
+  for (const [y, x0, len] of [[-26, -168, 92], [0, -196, 126], [26, -156, 84]]) g.fillRect(cx + x0, by + y - 6, len, 11);
+  g.fillStyle = '#ffc94a';
+  g.beginPath(); g.arc(cx, by, 54, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#d8434f';
+  g.beginPath(); g.arc(cx, by, 45, 0, Math.PI * 2); g.fill();
   g.fillStyle = 'rgba(255, 255, 255, 0.55)';
-  g.beginPath();
-  g.arc(w / 2 + 28, h * 0.63, 12, 0, 7);
-  g.fill();
-  g.fillStyle = theme.colors.cream;
-  for (const [y, len] of [[-24, 96], [0, 138], [24, 88]]) g.fillRect(w / 2 - 14 - len, h * 0.68 + y - 6, len, 12);
-  return c;
+  g.beginPath(); g.ellipse(cx - 15, by - 17, 12, 8, -0.6, 0, Math.PI * 2); g.fill();
 }
 
 /** "2×" badge that floats over the hot ring. */
@@ -400,5 +443,231 @@ export function paintNet(size = 64) {
   g.moveTo(0, 0); g.lineTo(size, size);
   g.moveTo(size, 0); g.lineTo(0, size);
   g.stroke();
+  return c;
+}
+
+/** Barber stripes for the gate, tiling left to right. */
+export function paintStripes(theme, size = 128) {
+  const [c, g] = canvas(size, size);
+  g.fillStyle = '#c62f45';
+  g.fillRect(0, 0, size, size);
+  g.fillStyle = theme.colors.cream;
+  g.fillRect(size / 4, 0, size / 2, size);
+  const e = g.createLinearGradient(0, 0, 0, size);
+  e.addColorStop(0, 'rgba(255, 255, 255, 0.1)');
+  e.addColorStop(0.25, 'rgba(60, 10, 30, 0)');
+  e.addColorStop(1, 'rgba(60, 10, 30, 0.55)');
+  g.fillStyle = e;
+  g.fillRect(0, 0, size, size);
+  return c;
+}
+
+/** The bonus panel: night sky over the top of the board. */
+export function paintBonus(theme) {
+  const w = 1024, h = Math.round((w * (BONUS.top - BOARD.top)) / (BOARD.half * 2));
+  const [c, g] = canvas(w, h);
+  const bg = g.createLinearGradient(0, 0, 0, h);
+  bg.addColorStop(0, '#24104a');
+  bg.addColorStop(1, '#5b2a86');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, w, h);
+  const r = rand(91);
+  for (let i = 0; i < 70; i += 1) {
+    g.fillStyle = i % 3 ? 'rgba(255, 241, 214, 0.75)' : theme.colors.gold;
+    g.beginPath();
+    g.arc(r() * w, r() * h, 1.2 + r() * 3.4, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.strokeStyle = theme.colors.gold;
+  g.lineWidth = 12;
+  g.strokeRect(8, 8, w - 16, h - 16);
+  return c;
+}
+
+export function paintBonusText(theme) {
+  const [c, g] = canvas(640, 240);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  g.font = `900 150px ${SIGN_FONT}`;
+  g.lineWidth = 22;
+  g.strokeStyle = '#8c1f45';
+  g.strokeText('BONUS', 320, 126, 590);
+  g.fillStyle = theme.colors.gold;
+  g.fillText('BONUS', 320, 126, 590);
+  return c;
+}
+
+/** Soft folds where cloth hangs from the shoulders and gathers at the waist. */
+function folds(g, w, h, seed = 53) {
+  const r = rand(seed);
+  for (let i = 0; i < 26; i += 1) {
+    const x = r() * w, y = h * (0.45 + r() * 0.4), len = h * (0.16 + r() * 0.26), bw = 14 + r() * 24;
+    const f = g.createLinearGradient(x - bw, 0, x + bw, 0);
+    f.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    f.addColorStop(0.5, i % 2 ? 'rgba(10, 8, 30, 0.17)' : 'rgba(255, 255, 255, 0.09)');
+    f.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    g.fillStyle = f;
+    g.beginPath();
+    g.ellipse(x, y, bw, len, (r() - 0.5) * 0.3, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+/** A jacket crossed over at the front: collar bands from each shoulder down to the sash. */
+function crossover(g, w, h, color) {
+  g.strokeStyle = color;
+  g.lineWidth = w * 0.028;
+  g.beginPath();
+  g.moveTo(w * 0.325, h * 0.02); g.quadraticCurveTo(w * 0.29, h * 0.32, w * 0.248, h * 0.42);
+  g.stroke();
+  g.beginPath();
+  g.moveTo(w * 0.175, h * 0.02); g.quadraticCurveTo(w * 0.21, h * 0.34, w * 0.32, h * 0.66);
+  g.stroke();
+}
+function star(g, x, y, r, points = 5, inner = 0.46) {
+  g.beginPath();
+  for (let i = 0; i < points * 2; i += 1) {
+    const a = (i * Math.PI) / points - Math.PI / 2, q = (i % 2 ? inner : 1) * r;
+    g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q);
+  }
+  g.closePath();
+}
+
+/** Draw a badge on the back a little wide, because it is seen wrapped round a curve. */
+function onBack(g, x, y, draw) {
+  g.save();
+  g.translate(x, y);
+  g.scale(1.24, 1);
+  g.translate(-x, -y);
+  draw();
+  g.restore();
+}
+
+const TOPS = {
+  bowling: bowlingShirt,
+  hoodie(g, w, h, who) {
+    folds(g, w, h, 19);
+    // ribbed hem
+    g.fillStyle = '#3f9a50';
+    g.fillRect(0, h * 0.89, w, h * 0.11);
+    g.fillStyle = 'rgba(0, 0, 0, 0.16)';
+    for (let x = 0; x < w; x += 12) g.fillRect(x, h * 0.89, 5, h * 0.11);
+    // the big front pocket, its slanted openings in shadow
+    const px = w * 0.25, t = h * 0.6, b = h * 0.87, wide = w * 0.1, slim = w * 0.062;
+    g.beginPath();
+    g.moveTo(px - slim, t); g.lineTo(px + slim, t); g.lineTo(px + wide, b - h * 0.09); g.lineTo(px + wide, b); g.lineTo(px - wide, b); g.lineTo(px - wide, b - h * 0.09);
+    g.closePath();
+    g.fillStyle = 'rgba(255, 255, 255, 0.13)';
+    g.fill();
+    g.lineJoin = 'round';
+    g.strokeStyle = 'rgba(20, 70, 35, 0.55)';
+    g.lineWidth = 6;
+    g.stroke();
+    g.strokeStyle = 'rgba(10, 50, 25, 0.75)';
+    g.lineWidth = 14;
+    for (const s of [-1, 1]) { g.beginPath(); g.moveTo(px + s * slim, t + 4); g.lineTo(px + s * wide, b - h * 0.09); g.stroke(); }
+    // a big star across the back, over two stripes
+    const x = w * 0.75, y = h * 0.62;
+    g.fillStyle = who.accent;
+    g.fillRect(w * 0.55, y - 12, w * 0.4, 13);
+    g.fillStyle = who.trim;
+    g.fillRect(w * 0.55, y + 12, w * 0.4, 13);
+    onBack(g, x, y, () => {
+      star(g, x, y + 4, 132);
+      g.fillStyle = who.main;
+      g.fill();
+      star(g, x, y + 4, 108);
+      g.lineJoin = 'round';
+      g.lineWidth = 20;
+      g.strokeStyle = who.trim;
+      g.stroke();
+      g.fillStyle = who.accent;
+      g.fill();
+    });
+  },
+  waves(g, w, h, who) {
+    // rows of overlapping waves climbing from the hem, a sun over them on the back
+    const x = w * 0.75, y = h * 0.44;
+    onBack(g, x, y, () => {
+      g.fillStyle = who.trim;
+      g.beginPath(); g.arc(x, y, 104, 0, Math.PI * 2); g.fill();
+      g.fillStyle = who.accent;
+      g.beginPath(); g.arc(x, y, 82, 0, Math.PI * 2); g.fill();
+    });
+    const n = 16, rw = w / n;
+    for (let row = 0; row < 5; row += 1) for (let i = -1; i <= n; i += 1) {
+      const cx = (i + (row % 2) / 2 + 0.5) * rw, cy = h * 0.66 + row * rw * 0.42;
+      if (row === 0 && i % 3 === 1) continue;
+      [who.main, who.trim, who.main, '#5f7fd0', who.main].forEach((c, k) => {
+        g.fillStyle = c;
+        g.beginPath(); g.arc(cx, cy + rw * 0.4, rw * (0.56 - k * 0.1), 0, Math.PI * 2); g.fill();
+      });
+    }
+    folds(g, w, h, 23);
+    crossover(g, w, h, who.trim);
+  },
+  bolt(g, w, h, who) {
+    g.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+    g.lineWidth = 6;
+    for (let y = 20; y < h; y += 44) { g.beginPath(); for (let i = 0; i <= 48; i += 1) g.lineTo((i / 48) * w, y + (i % 2 ? 16 : 0)); g.stroke(); }
+    folds(g, w, h, 41);
+    crossover(g, w, h, who.trim);
+    const x = w * 0.75, y = h * 0.44;
+    onBack(g, x, y, () => {
+      g.fillStyle = who.accent;
+      g.beginPath(); g.arc(x, y, 138, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#23264a';
+      g.beginPath(); g.arc(x, y, 124, 0, Math.PI * 2); g.fill();
+      g.beginPath();
+      for (const [a, b] of [[26, -150], [-62, 18], [-8, 18], [-34, 150], [66, -28], [10, -28]]) g.lineTo(x + a, y + b);
+      g.closePath();
+      g.lineJoin = 'round';
+      g.lineWidth = 16;
+      g.strokeStyle = '#fff6cf';
+      g.stroke();
+      g.fillStyle = who.trim;
+      g.fill();
+    });
+  },
+  explorer(g, w, h, who) {
+    // a leather waistcoat over a pale shirt, with a strap across
+    g.fillStyle = who.trim;
+    g.fillRect(w * 0.36, 0, w * 0.64, h);
+    g.fillRect(0, 0, w * 0.14, h);
+    folds(g, w, h, 67);
+    g.strokeStyle = '#e8b27a';
+    g.lineWidth = 3;
+    g.setLineDash([10, 7]);
+    for (const u of [0.15, 0.35]) { g.beginPath(); g.moveTo(w * (u + (u < 0.25 ? -0.02 : 0.02)), 0); g.lineTo(w * (u + (u < 0.25 ? -0.02 : 0.02)), h); g.stroke(); }
+    g.setLineDash([]);
+    g.fillStyle = '#6b4a34';
+    for (let i = 0; i < 4; i += 1) { g.beginPath(); g.arc(w * 0.25, h * (0.24 + i * 0.13), 8, 0, Math.PI * 2); g.fill(); }
+    g.strokeStyle = '#5a2f1a';
+    g.lineWidth = 34;
+    g.beginPath(); g.moveTo(w * 0.13, h * 0.1); g.lineTo(w * 0.37, h * 0.8); g.stroke();
+    g.fillStyle = '#d9a13b';
+    g.fillRect(w * 0.235, h * 0.38, 46, 46);
+  },
+};
+
+/** A character's top, wrapped right round: the back is three quarters of the way across, the front a quarter. */
+export function paintTop(who, w = 1536, h = 768) {
+  const [c, g] = canvas(w, h);
+  g.fillStyle = who.main;
+  g.fillRect(0, 0, w, h);
+  TOPS[who.top](g, w, h, who);
+  return c;
+}
+
+/** The cape. It wraps like the tops do, hung upside down: outside at three quarters, lining at a quarter. */
+export function paintCape(who, w = 1024, h = 512) {
+  const [c, g] = canvas(w, h);
+  g.fillStyle = who.cape;
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = 'rgba(60, 5, 20, 0.35)';
+  g.fillRect(0, 0, w / 2, h);
+  folds(g, w, h, 29);
+  g.fillStyle = who.goggles;
+  g.fillRect(0, 22, w, 14);
   return c;
 }

@@ -17,6 +17,6 @@ export const THEME = {
     dmd: '#ff6a3d',
   },
   // ring colours, from easy to hard
-  rings: { 10: '#f4e3c1', 20: '#35c9bd', 30: '#5aa9ff', 40: '#ff9f45', 50: '#ff4d6d', 100: '#ffd24a' },
+  rings: { 10: '#f4e3c1', 20: '#35c9bd', 30: '#5aa9ff', 40: '#ff9f45', 50: '#ff4d6d', 100: '#ffd24a', 500: '#c88bff' },
   music: { bpm: 126, root: 53, scale: 'mixolydian', progression: [[0, 'M'], [9, 'M'], [2, 'M'], [7, 'M']], style: 'boardwalk' },
 };

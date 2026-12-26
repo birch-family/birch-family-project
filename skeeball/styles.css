@@ -134,25 +134,75 @@ html, body {
 .meter.tired { animation: tired 0.12s linear infinite; }
 @keyframes tired { 50% { transform: translateX(2px) rotate(0.6deg); } }
 
-.fire-badge {
+.meter.over { height: min(56%, 430px); background: var(--gold); }
+/* a normal full charge, on the bigger bonus-ball meter */
+.meter.over .meter-tube::after { content: ""; position: absolute; left: 0; right: 0; bottom: 74.07%; height: 4px; background: #fff1d6; }
+.meter.over .meter-fill { background: linear-gradient(0deg, var(--teal), var(--gold) 34%, #ff4d6d 74%, #c88bff 75%, #f3dcff); }
+
+.spin {
   position: absolute;
   z-index: 4;
   left: 50%;
-  top: calc(96px + var(--safe-t));
+  bottom: calc(24px + var(--safe-b));
   transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  color: #fff1d6;
+  font: 800 13px/1 var(--body);
+  text-shadow: 0 1px 4px rgba(20, 4, 20, 0.9);
+  pointer-events: none;
+}
+.spin-tube { position: relative; width: 190px; height: 26px; padding: 5px; border-radius: 13px; background: #fff1d6; box-shadow: 0 6px 22px rgba(20, 4, 20, 0.5); }
+.spin-tube::before { content: ""; position: absolute; inset: 5px; border-radius: 8px; background: linear-gradient(90deg, #ff4d6d, var(--gold) 25%, #3d1a34 48% 52%, var(--gold) 75%, #ff4d6d); }
+/* the dot rides on a box half the tube wide, so translateX(100%) is the end of it */
+.spin-dot { position: absolute; left: 50%; top: 2px; width: 80px; height: 22px; margin-left: -40px; }
+.spin-dot::before { content: ""; position: absolute; left: 29px; width: 22px; height: 22px; border-radius: 50%; background: #e23d57; border: 3px solid #fff; box-shadow: 0 2px 5px rgba(20, 4, 20, 0.6); }
+.spin.over .spin-tube { background: var(--gold); }
+.spin.over .spin-tube::before { background: linear-gradient(90deg, #c88bff, #ff4d6d 22%, var(--gold) 36%, #3d1a34 48% 52%, var(--gold) 64%, #ff4d6d 78%, #c88bff); }
+
+.aim-pad { position: absolute; z-index: 6; left: calc(12px + var(--safe-l)); bottom: calc(20px + var(--safe-b)); display: flex; gap: 8px; }
+.aim-pad button {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  border: 2px solid rgba(255, 241, 214, 0.55);
+  border-radius: 14px;
+  background: rgba(43, 23, 55, 0.72);
+  color: #fff1d6;
+  touch-action: none;
+}
+.aim-pad button.down { background: var(--red); }
+
+.goal { padding: 4px 9px; border-radius: 6px; background: rgba(43, 23, 55, 0.78); color: #fff1d6; font: 700 12px/1.2 var(--body); white-space: nowrap; }
+.goal.won, .goal.open { background: var(--gold); color: #3d1a34; }
+
+.chips {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  top: 22%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.breeze { padding: 7px 14px; border-radius: 6px; background: #c9f3ef; color: #0c3f45; font: 800 15px/1 var(--body); }
+.fire-badge {
   padding: 7px 14px;
   border-radius: 6px;
   background: linear-gradient(90deg, #ff4d2e, #ffb02e);
   color: #3d0f14;
   font: 900 15px/1 var(--sign);
   letter-spacing: 0.04em;
-  pointer-events: none;
 }
 .hint {
   position: absolute;
   z-index: 4;
   left: 50%;
-  bottom: calc(26px + var(--safe-b));
+  bottom: calc(96px + var(--safe-b)); /* clear of the spin gauge and the aim buttons */
   transform: translateX(-50%);
   margin: 0;
   max-width: calc(100% - 130px);
@@ -163,6 +213,12 @@ html, body {
   font-weight: 700;
   text-align: center;
   pointer-events: none;
+}
+
+/* on a phone the aim buttons fill the bottom, so the spin gauge sits above them and the hint above that */
+@media (max-width: 520px) {
+  .spin { bottom: calc(98px + var(--safe-b)); }
+  .hint { bottom: calc(164px + var(--safe-b)); }
 }
 
 .pops { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
@@ -255,6 +311,14 @@ kbd { font: 700 12px/1 ui-monospace, Menlo, Consolas, monospace; padding: 2px 5p
   .primary:hover:not(:disabled) { background: #d9455e; }
   .secondary:hover { background: color-mix(in srgb, var(--text) 16%, transparent); }
 }
+.who-title { margin: 2px 0 12px; font: 900 27px/1.1 var(--sign); }
+.cast { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.cast button { padding: 0; border: 3px solid transparent; border-radius: 12px; background: linear-gradient(#ffb35c, #b0468a); overflow: hidden; cursor: pointer; }
+.cast img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; pointer-events: none; }
+.cast button[aria-pressed='true'] { border-color: var(--teal); box-shadow: 0 0 0 2px var(--teal); }
+@media (hover: hover) { .cast button:hover { filter: brightness(1.1); } }
+.who { margin: 12px 0 14px; min-height: 2.6em; font-size: 15px; }
+.who b { font: 900 21px/1.1 var(--sign); margin-right: 4px; }
 .row { display: flex; gap: 8px; }
 .row .primary { flex: 1; width: auto; }
 
@@ -282,6 +346,7 @@ kbd { font: 700 12px/1 ui-monospace, Menlo, Consolas, monospace; padding: 2px 5p
 .recap li { padding: 7px 0; border-radius: 6px; background: var(--well); text-align: center; font: 800 13px/1 var(--body); font-variant-numeric: tabular-nums; }
 .recap li.hot { background: #ffc94a; color: #5c2408; }
 .recap li.fire { background: #ff7a3d; color: #3d0f14; }
+.recap li.bonus { background: #c88bff; color: #2a1040; }
 .recap li.zero { color: var(--muted); }
 .entry { margin-bottom: 12px; }
 .entry label { display: block; margin-bottom: 6px; font-weight: 700; }
@@ -316,7 +381,7 @@ kbd { font: 700 12px/1 ui-monospace, Menlo, Consolas, monospace; padding: 2px 5p
   .overlay { padding-top: calc(10px + var(--safe-t)); align-items: start; }
   .score { font-size: 32px; }
   .meter { height: 58%; bottom: 14px; }
-  .fire-badge { top: 74px; }
+  .meter.over { height: 66%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pop, .score.bump, .meter.tired { animation-duration: 0.01s; }

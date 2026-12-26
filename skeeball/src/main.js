@@ -13,6 +13,7 @@ import { AlleyView } from './render/scene.js';
 import { AlleyCamera } from './render/camera.js';
 import { SkeeAudio } from './audio.js';
 import { THEME } from './theme.js';
+import { CHARACTERS, characterFor } from './characters.js';
 
 applyVersionPills();
 
@@ -117,9 +118,9 @@ function countFps(dt) {
 }
 
 // ---------------------------------------------------------------- input
-const input = { axis: 0, aim: null, hold: false };
+const input = { axis: 0, aim: null, spin: null, hold: false };
 const keys = { left: false, right: false, hold: false };
-const pointer = { id: null, hold: false, aim: null, x0: 0, a0: 0 };
+const pointer = { id: null, hold: false, aim: null, spin: null, x: null, x0: null };
 const pad = { axis: 0, hold: false, prevStart: false, prevHold: false };
 let paused = false;
 let usedTouch = matchMedia('(pointer: coarse)').matches;
@@ -138,7 +139,8 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.repeat) return;
   if (e.code === 'Space' && !overlayOpen()) e.preventDefault();
-  if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
+  if (e.code === 'Escape' && overlay === $('chooser')) toMenu();
+  else if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
   else if (e.code === 'KeyM') toggleMute();
 });
 window.addEventListener('keyup', (e) => {
@@ -150,52 +152,85 @@ function dropInput() {
   keys.left = keys.right = keys.hold = false;
   pointer.id = null;
   pointer.hold = false;
-  pointer.aim = null;
   pad.hold = false;
   pad.axis = 0;
   if (game.phase === 'charge') game.ready();
+  recentre();
+}
+/** Every ball starts aimed at the middle, so wherever the pointer is now becomes the middle. */
+function recentre() {
+  pointer.aim = pointer.spin = null;
+  pointer.x0 = pointer.x;
 }
 window.addEventListener('blur', dropInput);
 
-// One finger or the mouse does everything. Mouse: the pointer's place across the screen is the aim.
-// Touch: press to wind up, and sliding from where the finger landed turns the aim.
+// Mouse: move to aim, hold to wind up, and moving while you hold adds spin.
+// Touch: ◀ ▶ to aim, hold anywhere on the picture to wind up, and sliding while you hold adds spin.
 const touch = $('touch');
-const across = (x) => ((x / size.w) * 2 - 1) * PHYS.MAX_ANGLE * 1.15;
+/** -1..1 for a move from where the pointer was. Reaches the end before the edge of the screen does. */
+function slide(reach) {
+  const d = pointer.x - pointer.x0;
+  const room = d < 0 ? pointer.x0 : size.w - pointer.x0;
+  return Math.max(-1, Math.min(1, d / Math.min(reach, Math.max(60, room - 8))));
+}
 touch.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   audio.unlock();
   if (pointer.id !== null || !game.playing || e.button > 0) return;
-  usedTouch = e.pointerType === 'touch';
+  setTouch(e.pointerType === 'touch');
   try { touch.setPointerCapture(e.pointerId); } catch { /* already gone */ }
   pointer.id = e.pointerId;
   pointer.hold = true;
   game.press();
-  pointer.x0 = e.clientX;
-  pointer.a0 = game.angle;
-  if (!usedTouch) pointer.aim = across(e.clientX);
+  pointer.x = pointer.x0 = e.clientX; // slides from here on are spin
+  pointer.spin = null;
 });
 touch.addEventListener('pointermove', (e) => {
+  const mine = e.pointerId === pointer.id;
+  if (pointer.id !== null && !mine) return;
+  pointer.x = e.clientX;
+  if (pointer.x0 === null) pointer.x0 = pointer.x;
   if (!game.playing) return;
-  if (e.pointerType !== 'touch') pointer.aim = across(e.clientX);
-  else if (e.pointerId === pointer.id) pointer.aim = pointer.a0 + ((e.clientX - pointer.x0) / Math.min(size.w, 700)) * PHYS.MAX_ANGLE * 2.2;
+  if (mine) {
+    if (pointer.spin !== null || Math.abs(pointer.x - pointer.x0) > 5) pointer.spin = slide(Math.min(230, size.w * 0.36));
+  } else if (e.pointerType !== 'touch' && game.phase === 'aim') pointer.aim = slide(size.w * 0.4) * PHYS.MAX_ANGLE;
 });
+for (const [id, k] of [['aimL', 'left'], ['aimR', 'right']]) {
+  const b = $(id);
+  const set = (on) => { keys[k] = on; b.classList.toggle('down', on); };
+  b.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    audio.unlock();
+    try { b.setPointerCapture(e.pointerId); } catch { /* already gone */ }
+    set(true);
+  });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, () => set(false));
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+function setTouch(on) {
+  usedTouch = on;
+  $('aimPad').hidden = !on || !game.playing;
+}
 function endPointer(e) {
   if (e.pointerId !== pointer.id) return;
   pointer.id = null;
   pointer.hold = false;
+  pointer.spin = null; // whatever spin it has by now stays on it
 }
 touch.addEventListener('pointerup', endPointer);
 touch.addEventListener('lostpointercapture', endPointer);
 touch.addEventListener('pointercancel', (e) => { if (e.pointerId === pointer.id) dropInput(); });
 touch.addEventListener('contextmenu', (e) => e.preventDefault());
 
-const visibleOverlay = () => ['pauseMenu', 'gameOver', 'menu'].map($).find((el) => !el.hidden) || null;
+const visibleOverlay = () => ['pauseMenu', 'gameOver', 'chooser', 'menu'].map($).find((el) => !el.hidden) || null;
 let overlay = $('menu'); // tracked so the frame loop never has to look it up
 const overlayOpen = () => overlay !== null;
 function showOverlay(el) {
-  for (const id of ['menu', 'pauseMenu', 'gameOver']) $(id).hidden = $(id) !== el;
+  for (const id of ['menu', 'chooser', 'pauseMenu', 'gameOver']) $(id).hidden = $(id) !== el;
+  rig.picking = el === $('chooser');
   overlay = visibleOverlay();
   $('tally').hidden = $('pauseBtn').hidden = !game.playing;
+  setTouch(usedTouch);
   if (overlay) {
     menuNav.consumeCurrentButtons();
     menuNav.refresh(true);
@@ -209,7 +244,7 @@ const menuNav = createGamepadMenuNav({
   getInitialItem: () => overlay && overlay.querySelector('.primary'),
   wrapRow: true,
   wrapColumn: true,
-  onBack: () => { if (paused) togglePause(false); else if (overlay === $('gameOver')) toMenu(); },
+  onBack: () => { if (paused) togglePause(false); else if (overlay === $('gameOver') || overlay === $('chooser')) toMenu(); },
   onStart: () => { if (paused) togglePause(false); else if (overlay) overlay.querySelector('.primary').click(); },
 });
 let padName = '', padIndex = null;
@@ -265,11 +300,17 @@ function startGame() {
   audio.startMusic();
   audio.setIntensity(1);
   view.scoreboard.clear();
-  game.start();
-  shownScore = 0;
-  $('score').textContent = '0';
+  game.start(practice());
+  shownScore = game.score;
+  $('score').textContent = fmt(shownScore);
   showOverlay(null);
   drawPips();
+}
+/** #ball4 to #ball9, or #bonus, on the address starts there to practise it. Practice scores aren't kept. */
+function practice() {
+  if (location.hash === '#bonus') return { from: RULES.BALLS, score: RULES.BONUS_OVER + 10 };
+  const m = /^#ball([2-9])$/.exec(location.hash);
+  return m ? { from: Number(m[1]) } : {};
 }
 function toMenu() {
   paused = false;
@@ -314,8 +355,9 @@ function showGameOver() {
   if (game.phase !== 'gameover') return;
   const won = ticketsFor(game.score);
   $('finalScore').textContent = fmt(game.score);
-  $('recap').innerHTML = game.results.map((r) => `<li class="${r.total ? (r.fire ? 'fire' : r.hot ? 'hot' : '') : 'zero'}">${r.total}</li>`).join('');
-  $('entry').hidden = !scores.qualifies('skeeball', game.score);
+  $('recap').innerHTML = game.results.map((r) => `<li class="${r.total ? (r.points === 500 ? 'bonus' : r.fire ? 'fire' : r.hot ? 'hot' : '') : 'zero'}">${r.total}</li>`).join('');
+  $('entry').hidden = game.practice || !scores.qualifies('skeeball', game.score);
+  $('practiceNote').hidden = !game.practice;
   $('initials').value = settings.name || '';
   $('board').innerHTML = scoreList(5);
   showOverlay($('gameOver'));
@@ -342,7 +384,50 @@ $('entry').addEventListener('submit', (e) => {
   $('board').innerHTML = scoreList(5, mine.id);
   menuNav.refresh(true);
 });
-$('playBtn').addEventListener('click', startGame);
+// ---- choosing a bowler
+function pick(who, quiet) {
+  settings.who = who.id;
+  saveSettings();
+  for (const b of $('cast').children) b.setAttribute('aria-pressed', String(b.dataset.who === who.id));
+  $('whoName').textContent = who.name;
+  $('whoLine').textContent = who.line;
+  if (!view) return;
+  view.setGuy(who);
+  if (quiet) return;
+  view.guy.hello();
+  audio.onEvent({ type: 'pick' });
+}
+for (const who of CHARACTERS) {
+  const b = document.createElement('button'), img = new Image();
+  b.type = 'button';
+  b.dataset.who = who.id;
+  b.setAttribute('aria-label', who.name);
+  img.src = `cast/${who.id}.jpg`;
+  img.alt = '';
+  b.append(img);
+  b.addEventListener('click', () => { audio.unlock(); pick(who); });
+  $('cast').append(b);
+}
+/** Build the other bowlers one at a time while nothing much is happening, so picking one is instant. */
+function warmCast() {
+  const next = leaving || !view ? null : CHARACTERS.find((c) => !view.guys.has(c.id));
+  if (!next) return;
+  const later = window.requestIdleCallback || ((fn) => setTimeout(fn, 200));
+  later(() => {
+    if (leaving || !view) return;
+    if (!game.playing) view.warmGuy(next); // never in the middle of a roll
+    setTimeout(warmCast, game.playing ? 3000 : 120);
+  });
+}
+function choose() {
+  if (!view) return;
+  audio.unlock();
+  pick(characterFor(settings.who), true);
+  showOverlay($('chooser'));
+}
+$('playBtn').addEventListener('click', choose);
+$('rollBtn').addEventListener('click', startGame);
+$('chooserBack').addEventListener('click', toMenu);
 $('againBtn').addEventListener('click', startGame);
 $('restartBtn').addEventListener('click', startGame);
 $('menuBtn').addEventListener('click', toMenu);
@@ -358,8 +443,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------------------------------------------------------------- HUD (each write is skipped when nothing changed)
-const hud = { meter: $('meter'), fill: $('meterFill'), last: $('meterLast'), fire: $('fire'), hint: $('hint'), score: $('score'), pops: $('pops'), live: $('live') };
-const seen = { meter: null, power: -1, last: null, fire: null, tired: null, hint: null };
+const hud = { meter: $('meter'), fill: $('meterFill'), last: $('meterLast'), fire: $('fire'), spin: $('spin'), spinDot: $('spinDot'), breeze: $('breeze'), goal: $('goal'), hint: $('hint'), score: $('score'), pops: $('pops'), live: $('live') };
+const seen = { meter: null, power: -1, last: null, fire: null, tired: null, hint: null, over: null, spinOn: null, spin: null, breeze: null, goal: null };
 let shownScore = 0;
 function put(key, value, fn) {
   if (seen[key] === value) return;
@@ -367,19 +452,39 @@ function put(key, value, fn) {
   fn(value);
 }
 function hintText() {
-  if (paused || game.phase !== 'aim' || settings.games > 1 || game.results.length > 1) return '';
+  if (paused || settings.games > 3) return '';
+  if (game.phase === 'charge' && game.results.length < 3) return 'Now left and right add spin';
+  if (game.phase !== 'aim') return '';
+  if (game.over) return 'Fill the meter past the line and curl it to the top corner';
+  if (game.alley.gate) return 'Aim wide of the gate, then spin it back';
+  if (game.alley.wind) return 'Aim into the breeze';
+  if (game.alley.swayU) return 'Watch the targets, then time your roll';
+  if (game.results.length > 1) return '';
   if (padName) return 'Stick to aim. Hold ✕ to wind up, let go to roll';
-  return usedTouch ? 'Hold to wind up, slide to aim, lift to roll' : 'Hold to wind up, let go to roll';
+  return usedTouch ? 'Aim with the arrows. Hold anywhere else to wind up, lift to roll' : 'Aim first. Hold to wind up, let go to roll';
 }
 function syncHud() {
   put('meter', game.playing && game.phase !== 'result', (on) => { hud.meter.hidden = !on; });
   const winding = game.phase === 'charge' || game.phase === 'swing';
-  put('power', winding ? Math.round(game.power * 200) / 200 : 0, (p) => { hud.fill.style.transform = `scaleY(${p})`; });
+  put('over', game.over, (on) => { hud.meter.classList.toggle('over', on); hud.spin.classList.toggle('over', on); });
+  put('power', winding ? Math.round((game.power / game.maxPower) * 200) / 200 : 0, (p) => { hud.fill.style.transform = `scaleY(${p})`; });
   put('last', game.phase === 'aim' || game.phase === 'charge' ? game.lastPower : null, (p) => {
     hud.last.hidden = p === null;
-    if (p !== null) hud.last.style.bottom = `${p * 100}%`;
+    if (p !== null) hud.last.style.bottom = `${(p / game.maxPower) * 100}%`;
   });
   put('tired', game.tired, (on) => hud.meter.classList.toggle('tired', on));
+  put('spinOn', winding, (on) => { hud.spin.hidden = !on; });
+  put('spin', winding ? Math.round((game.spin / game.maxSpin) * 100) : 0, (p) => { hud.spinDot.style.transform = `translateX(${p}%)`; });
+  put('breeze', game.playing ? game.alley.wind : 0, (w) => {
+    hud.breeze.hidden = !w;
+    const n = Math.max(1, Math.round(Math.abs(w) * 4) - 1); // one arrow, two, then three
+    hud.breeze.textContent = w > 0 ? `Breeze ${'›'.repeat(n)}` : `${'‹'.repeat(n)} Breeze`;
+  });
+  put('goal', game.practice || !game.playing ? '' : game.over ? 'open' : game.bonusReady && game.ballsLeft > 1 ? 'won' : game.ballsLeft > 1 ? 'todo' : '', (g) => {
+    hud.goal.hidden = !g;
+    hud.goal.className = `goal ${g}`;
+    hud.goal.textContent = g === 'open' ? 'Bonus hole open!' : g === 'won' ? '★ Bonus unlocked' : `Beat ${RULES.BONUS_OVER} for the bonus`;
+  });
   put('fire', game.onFire && game.playing, (on) => { hud.fire.hidden = !on; });
   put('hint', hintText(), (t) => { hud.hint.hidden = !t; hud.hint.textContent = t; });
   if (shownScore !== game.score) {
@@ -397,8 +502,8 @@ const pv = new THREE.Vector3();
 function popup(e) {
   pv.set(e.x, e.z + 130, -e.y).project(camera);
   const el = document.createElement('div');
-  el.className = `pop${e.points === 100 || e.total >= 100 ? ' big' : e.points ? '' : ' miss'}`;
-  el.textContent = e.points ? fmt(e.total) : 'Gutter';
+  el.className = `pop${e.points >= 100 || e.total >= 100 ? ' big' : e.points ? '' : ' miss'}`;
+  el.textContent = e.points ? fmt(e.total) : e.blocked ? 'Blocked' : 'Gutter';
   if (e.mult > 1 && e.points) {
     const s = document.createElement('small');
     s.textContent = `${e.points} × ${e.mult}`;
@@ -420,8 +525,12 @@ function handleEvents() {
       case 'chargeTick': rumble(0.08 + e.power * 0.2, 0, 30); break;
       case 'swing': rumble(0.2, 0.3, 120); break;
       case 'land': rumble(0.2, 0.25, 60); break;
+      case 'ballBack': recentre(); break;
       case 'ballReady':
+        recentre();
         drawPips();
+        if (e.wind) hud.live.textContent = `Breeze blowing ${e.wind > 0 ? 'right' : 'left'}.`;
+        else if (e.gate) hud.live.textContent = e.bonus ? 'Bonus hole open.' : 'There is a gate in the lane. Spin the ball round it.';
         // the band heats up for the last few balls, and all the way for the final one
         audio.setIntensity(e.lastBall || game.onFire ? 3 : e.ball > 6 ? 2 : 1);
         break;
@@ -431,16 +540,18 @@ function handleEvents() {
         if (e.points) {
           hud.score.classList.remove('bump');
           requestAnimationFrame(() => hud.score.classList.add('bump'));
-          rumble(0.3 + e.points / 200, e.points / 110, 90 + e.points * 2);
+          rumble(Math.min(1, 0.3 + e.points / 200), Math.min(1, e.points / 110), Math.min(700, 90 + e.points * 2));
         }
-        hud.live.textContent = `${e.points ? `${e.total} points` : 'Gutter ball'}. Score ${game.score}. ${game.ballsLeft} balls left.`;
+        hud.live.textContent = `${e.points ? `${e.total} points` : e.blocked ? 'Blocked by the gate' : 'Gutter ball'}. Score ${game.score}. ${game.ballsLeft} balls left.`;
         break;
       case 'fireOn': audio.setIntensity(3); break;
       case 'gameOver':
         audio.setIntensity(0);
-        settings.jar += e.tickets;
-        settings.games += 1;
-        saveSettings();
+        if (!game.practice) {
+          settings.jar += e.tickets;
+          settings.games += 1;
+          saveSettings();
+        }
         setTimeout(showGameOver, 1500);
         break;
       default: break;
@@ -468,11 +579,19 @@ function frame(now) {
     if (view) post.render(view.scene, camera);
     return;
   }
+  advance(realDt);
+  post.render(view.scene, camera);
+}
 
+/** Everything a frame does except drawing it. */
+function advance(realDt) {
   input.axis = pad.axis || (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
   input.hold = keys.hold || pointer.hold || pad.hold;
   if (input.axis) pointer.aim = null; // the keys take over until the pointer moves again
+  if (game.phase !== 'aim') pointer.aim = null; // it was used the moment the wind-up began
+  if (input.axis) pointer.spin = null;
   input.aim = pointer.aim;
+  input.spin = pointer.spin;
   acc += realDt * timeScale;
   let simDt = 0;
   while (acc >= PHYS.DT) {
@@ -482,11 +601,13 @@ function frame(now) {
   }
   handleEvents();
 
-  timeScale = rig.update(realDt, game);
-  view.update(game, simDt, realDt);
+  view.update(game, simDt, realDt, acc / PHYS.DT, realDt * timeScale);
+  // slow motion eases in and out: time never changes speed in one go
+  const pace = Math.min(game.pace, rig.update(realDt, game, view.at));
+  timeScale += (pace - timeScale) * (1 - Math.exp(-(pace < timeScale ? 11 : 5) * realDt));
   dmdInfo.score = game.score;
   dmdInfo.left = game.playing ? `BALL ${game.ballNo}/${RULES.BALLS}` : game.phase === 'gameover' ? 'GAME OVER' : 'PRESS PLAY';
-  dmdInfo.right = game.onFire ? 'FIRE 2X' : '';
+  dmdInfo.right = game.onFire ? 'FIRE 2X' : game.practice ? 'PRACTICE' : '';
   dmdInfo.center = game.hot && !game.onFire ? `HOT ${game.hot}` : '';
   view.scoreboard.update(realDt, dmdInfo);
 
@@ -499,7 +620,6 @@ function frame(now) {
   }
   audio.update(balls, timeScale);
   syncHud();
-  post.render(view.scene, camera);
 }
 
 function stopLoop() {
@@ -541,7 +661,7 @@ requestAnimationFrame(() => setTimeout(() => {
     post = new PostFX(renderer, device);
     post.params.strength = 0.55;
     post.params.vignette = 0.75;
-    view = new AlleyView(renderer, THEME, device);
+    view = new AlleyView(renderer, THEME, device, characterFor(settings.who));
     applyTier();
     $('playBtn').disabled = false;
     $('playBtn').textContent = 'Play';
@@ -549,6 +669,7 @@ requestAnimationFrame(() => setTimeout(() => {
     last = performance.now();
     holdFps();
     rafId = requestAnimationFrame(frame);
+    setTimeout(warmCast, 600);
   } catch (err) {
     console.error('Skeeball WebGL init failed:', err);
     $('playBtn').textContent = '3D graphics unavailable';
@@ -558,15 +679,15 @@ requestAnimationFrame(() => setTimeout(() => {
 // ?debug: lets test scripts play without waiting for real time (skips ahead, then draws once)
 if (params.has('debug')) {
   window.__skee = {
-    game, rig, audio, get view() { return view; }, get fps() { return fps; },
-    fast(seconds, hold, aimDeg) {
+    game, rig, audio, keys, advance, stop: () => { leaving = true; }, get timeScale() { return timeScale; }, get view() { return view; }, get fps() { return fps; },
+    fast(seconds, hold, aimDeg, spin = null) {
       if (aimDeg !== undefined) game.angle = (aimDeg * Math.PI) / 180;
       leaving = true; // stops the page's own clock
       for (let t = 0; t < seconds - 1e-9; t += PHYS.DT) {
-        game.step(PHYS.DT, { axis: 0, aim: null, hold });
+        game.step(PHYS.DT, { axis: 0, aim: null, spin, hold });
         if (game.events.length || game.msgs.length) handleEvents();
-        rig.update(PHYS.DT, game);
         view.update(game, PHYS.DT, PHYS.DT);
+        rig.update(PHYS.DT, game, view.at);
       }
       syncHud();
       post.render(view.scene, camera);
