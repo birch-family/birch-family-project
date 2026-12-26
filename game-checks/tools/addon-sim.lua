@@ -4309,7 +4309,7 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     Minimap.GetWidth, Minimap.GetCenter = function() return 200 end, function() return 1000, 700 end
     Minimap.GetEffectiveScale, Minimap.IsVisible, Minimap.IsMouseOver = function() return 0.8 end, function() return true end, function() return false end
     UIParent.GetEffectiveScale = function() return 1 end
-    local needSoft = false
+    local needSoft, oddly = false, nil -- oddly: how it answers for a dot when it gives no tooltip, only another kind of nothing
     Minimap.SetUsingSoftCursor = function(_, v) softly = v end
     Minimap.UpdateMouseoverAtPoint = function(_, x, y) askedAt = { x, y, frameNo }; asks = asks + 1 end
     local READ = {
@@ -4324,17 +4324,23 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
       world = function(x, y) return -(y - west) / view, (x - north) / view end,
     }
     C_TooltipInfo = { GetMinimapMouseover = function()
-      if not askedAt or (needSoft and not softly) or (late and askedAt[3] == frameNo) then return nil end
+      local none = nil
+      if oddly == "nothing" then none = { type = 21, lines = {} } end
+      if not askedAt or (needSoft and not softly) or (late and askedAt[3] == frameNo) then return none end
       local u, v = READ[truth](askedAt[1], askedAt[2])
-      if u * u + v * v > 1 then return nil end
+      if u * u + v * v > 1 then return none end
       local r, f = view * realSize, turning == "1" and facing or 0
       for _, o in ipairs(world) do
         if o[1] == on or o[1] == "both" then
           local dn, dw = (o[2] - north) / r, (o[3] - west) / r
           local ou, ov = dn * math.sin(f) - dw * math.cos(f), dn * math.cos(f) + dw * math.sin(f)
-          if (ou - u) ^ 2 + (ov - v) ^ 2 < 0.07 ^ 2 then return { lines = { { leftText = names and names[o[1]] or SECRET } } } end
+          if (ou - u) ^ 2 + (ov - v) ^ 2 < 0.07 ^ 2 then
+            if oddly == "empty" then return { type = 21, lines = {} } elseif oddly == "nothing" then return nil end
+            return { lines = { { leftText = names and names[o[1]] or SECRET } } }
+          end
         end
       end
+      return none
     end }
     -- the world map and WoW's own beacon
     local pinIs, tracked, corpse, questWas, shows = nil, false, false, 55, true
@@ -4373,8 +4379,9 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
 
     -- whatever WoW means by a point, it's found out by walking
     local took = {}
-    for _, c in ipairs({ { "middle" }, { "screen" }, { "cornerDown" }, { "partDown" }, { "pixelDown" }, { "screenPart" }, { "yards" }, { "world" }, { "middle", soft = true }, { "middle", half = 0.5 }, { "cornerDown", rot = true }, { "middle", late = true } }) do
-      truth, needSoft, realSize, turning, late = c[1], c.soft or false, c.half or 1, c.rot and "1" or "0", c.late or false
+    for _, c in ipairs({ { "middle" }, { "screen" }, { "cornerDown" }, { "partDown" }, { "pixelDown" }, { "screenPart" }, { "yards" }, { "world" }, { "middle", soft = true }, { "middle", half = 0.5 }, { "cornerDown", rot = true }, { "middle", late = true },
+      { "screen", odd = "empty" }, { "pixelDown", odd = "nothing" } }) do
+      truth, needSoft, realSize, turning, late, oddly = c[1], c.soft or false, c.half or 1, c.rot and "1" or "0", c.late or false, c.odd
       start()
       local t = 0
       while not D.ui().known and t < 420 do
@@ -4384,7 +4391,7 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
         frames60(1, 6 * leg, 5 * leg); t = t + 1
       end
       local k = D.ui().known
-      check(k, "it finds the way: " .. c[1] .. (c.soft and " with the soft cursor" or c.half and ", half the size" or c.rot and ", turning minimap" or c.late and ", answering a frame late" or ""))
+      check(k, "it finds the way: " .. c[1] .. (c.soft and " with the soft cursor" or c.half and ", half the size" or c.rot and ", turning minimap" or c.late and ", answering a frame late" or c.odd and ", a dot gives no tooltip but answers " .. c.odd .. " unlike the rest" or ""))
       frames60(late and 20 or 4)
       local worst, seen = 0, 0
       for _, m in ipairs(live()) do
@@ -4395,7 +4402,7 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
       took[#took + 1] = t
       check(seen >= 1 and worst < 8, ("...and its %d marks are within %.1f yards of the real thing (%s, %d s)"):format(seen, worst, k.way.name, t))
     end
-    truth, late = "middle", false; start(); find(90)
+    truth, late, oddly = "middle", false, nil; start(); find(90)
     check(not softly, "the soft cursor is off again after each frame")
 
     -- the marks
@@ -4448,10 +4455,13 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     -- WoW answers no point, only the real mouse: that's told apart, in chat and in Diagnostics
     local real, over = C_TooltipInfo.GetMinimapMouseover, false
     C_TooltipInfo.GetMinimapMouseover = function() if over then return { lines = { { leftText = SECRET } } } end end
+    local tipWas, lineWas = GameTooltip, GameTooltipTextLeft1
+    GameTooltip, GameTooltipTextLeft1 = { IsShown = function() return true end }, { GetText = function() return SECRET end }
     D.slash("retry"); frames60(12); Minimap.IsMouseOver = function() return true end; over = true; frames60(3)
-    check(not D.ui().known and D.slash("status"):find("0 of 112 ways", 1, true) and D.slash("status"):find("Answers: nothing x", 1, true) and D.slash("status"):find("Under your mouse: name hidden x", 1, true),
+    check(not D.ui().known and D.slash("status"):find("0 of 112 ways", 1, true) and D.slash("status"):find("nothing x", 1, true) and D.slash("status"):find("Under your mouse: name hidden/tooltip hidden x", 1, true),
       "no point answers but the real mouse does: /w60 dots status says so")
     check(WarlockSixtyDB.diag.dots:find("under the real mouse: name hidden", 1, true), "...and so do Diagnostics")
+    GameTooltip, GameTooltipTextLeft1 = tipWas, lineWas
     C_TooltipInfo.GetMinimapMouseover, Minimap.IsMouseOver = real, function() return false end
     D.slash("retry"); find(90)
     check(D.ui().known and D.slash("status"):find("reading the minimap works", 1, true), "it says so when it works, too")
@@ -4459,7 +4469,47 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     world = { { "herb", 60, 40 } }; D.clear(); north, west = -40, 0; frames60(3)
     for _ = 1, 3 do fire("LOOT_OPENED") end
     check(not D.ui().known, "three herbs gathered where it saw none: it works the minimap out again")
-    Minimap.UpdateMouseoverAtPoint = false; WarlockSixtyDB.dots = nil; frames60(3)
+    -- WoW's Interact is on a herb: that's marked whatever the minimap says. Here it says nothing at all, as in the real game.
+    C_TooltipInfo.GetMinimapMouseover = function() end
+    local units = { UnitExists, UnitName, UnitGUID, UnitIsGameObject, SetUnitCursorTexture, UnitIsInInteractRange, GetUnitSpeed }
+    local obj, inReach, speed = nil, false, 0
+    UnitExists = function(x) if x == "softinteract" then return obj ~= nil end return units[1](x) end
+    UnitName = function(x) if x == "softinteract" then return obj and obj[1] end return units[2](x) end
+    UnitGUID = function(x) if x == "softinteract" then return obj and obj[2] end return units[3](x) end
+    UnitIsGameObject = function(x) return x == "softinteract" and obj ~= nil end
+    SetUnitCursorTexture = function(tex, x) if x ~= "softinteract" or not obj then return false end tex.GetAtlas = function() return obj[3] end return true end
+    UnitIsInInteractRange = function(x) return x == "softinteract" and inReach end
+    GetUnitSpeed = function() return speed end
+    local function meet(o) obj = o; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1) end
+    local FLOWER, VEIN = { "Peacebloom", "GameObject-0-1-1-1-1618-A", "Cursor Crosshair_unableGatherHerbs_64" }, { "Copper Vein", "GameObject-0-1-1-1-1731-B", "Cursor Crosshair_Mine_64" }
+    D.slash("retry"); D.clear(); world = { { "herb", 17, 0 }, { "ore", 100, 60 } }; on = "herb"; fire("MINIMAP_UPDATE_TRACKING")
+    north, west, facing, speed = 0, 0, 0, 7
+    meet({ "Mailbox", "GameObject-0-1-1-1-1-M", "Cursor_Mail_32" })
+    check(#D.ui().marks == 0 and not (D.ui().beam and D.ui().beam.shown), "a mailbox gets no beacon")
+    meet(FLOWER)
+    check(not D.ui().known and has(1) and D.ui().beam.shown and D.ui().beam.text.text == "Peacebloom" and D.ui().state == "beam", "the loot part sees a herb: a beacon at once, with the minimap saying nothing")
+    north = 15; inReach, speed = true, 0; frames60(1)
+    check(off(has(1), 1) <= 3 and D.ui().beam.shown, "you're at it: its place gets better and the beacon stays on")
+    pinIs, tracked = nil, false; frames60(1)
+    check(D.ui().arrow.shown and D.ui().arrow.text.text:find("Peacebloom", 1, true) and pinIs == nil, "WoW drops its pin once you've arrived: an arrow with the name takes over, the pin isn't put up again and again")
+    -- walk on without picking it, switch tracking, see ore
+    obj, inReach = nil, false; fire("PLAYER_SOFT_INTERACT_CHANGED"); north, west = 60, 0; on = "ore"; fire("MINIMAP_UPDATE_TRACKING"); frames60(1)
+    check(has(1) and D.ui().beam.shown and D.ui().beam.text.text == "Peacebloom" and pinIs, "you walk on and switch to minerals: its beacon is back and stays")
+    north, west, facing = 100, 57, math.pi / 2; inReach = true; meet(VEIN)
+    check(has(1) and has(2) and D.ui().target.k == "ore", "the ore gets its own, and the herb keeps its mark")
+    -- picked
+    GetLootSourceInfo = function() return VEIN[2] end; fire("LOOT_OPENED"); frames60(1)
+    check(not has(2) and has(1) and D.ui().target.k == "herb", "picked: it's gone, also while WoW still offers it")
+    -- somebody else took the herb: you stand there and nothing's offered
+    obj, inReach = nil, false; fire("PLAYER_SOFT_INTERACT_CHANGED"); north, west = 16, 0; frames60(3); check(has(1), "back at the herb it isn't dropped at once")
+    frames60(10); check(#D.ui().marks == 0 and not D.ui().beam.shown and not D.ui().arrow.shown, "...but it is when WoW still doesn't offer it")
+    on = nil; fire("MINIMAP_UPDATE_TRACKING"); obj = { "Silverleaf", "GameObject-0-1-1-1-1617-C", "Cursor Crosshair_GatherHerbs_64" }; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
+    check(#D.ui().marks == 0, "with neither tracking on, nothing is marked")
+    fire("PLAYER_LOGOUT")
+    check(WarlockSixtyDB.diag.dots:find("2 met on the way, last Copper Vein (ore, cursor mine)", 1, true) and WarlockSixtyDB.diag.dots:find("so far: ", 1, true), "Diagnostics say what was met and what was on screen")
+    UnitExists, UnitName, UnitGUID, UnitIsGameObject, SetUnitCursorTexture, UnitIsInInteractRange, GetUnitSpeed = unpack(units, 1, 7)
+    on = "herb"
+    Minimap.UpdateMouseoverAtPoint = false; WarlockSixtyDB.dots = nil; fire("MINIMAP_UPDATE_TRACKING"); frames60(3)
     check(not D.ui().run.shown and WarlockSixtyDB.diag.dots:find("can't be asked", 1, true), "a WoW without that function: it stops and says so")
 
     Minimap.GetWidth, Minimap.GetCenter, Minimap.GetEffectiveScale, Minimap.IsVisible, Minimap.IsMouseOver, Minimap.SetUsingSoftCursor, Minimap.UpdateMouseoverAtPoint = nil, nil, nil, nil, nil, nil, nil

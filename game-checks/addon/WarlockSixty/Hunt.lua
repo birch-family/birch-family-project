@@ -1853,6 +1853,11 @@ end)
 
 -- For Places.lua: where you stand (yards north, yards west, map), the way you face, and the arrow.
 N.here, N.faces, N.buildArrow, N.turnArrow = here, faces, buildWay, turnWay
+--- The object WoW's Interact would act on, for Dots.lua: its guid, its name and WoW's cursor for it. nil for none.
+function N.object()
+  if not is(UnitExists, ITEM) or not isObject(ITEM) then return nil end
+  return guidOf(ITEM), nameOf(ITEM), cursorOf(ITEM)
+end
 
 --- What it's showing right now, for the Flag this button (Tools.lua).
 function N.snapshot()

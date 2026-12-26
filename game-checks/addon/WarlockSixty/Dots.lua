@@ -11,10 +11,19 @@
 -- WAYS is tried until one is proven: a herb stands still, so the right way puts a dot on the same spot in the
 -- world after you've walked on, north-south and east-west. The way that works is saved for that build of WoW.
 --
+-- In the real game (1.28.1) no point has given a name yet: about half the answers were an empty tooltip, the rest
+-- nothing at all. So a point that answers differently from most of the others counts as a possible dot too, and
+-- has to prove itself the same way.
+--
+-- Whatever comes of that, a herb or ore you come near is marked without the minimap: with a gamepad WoW picks what
+-- Interact would act on, up to 20 yards ahead, and tells addons (the loot icon in Hunt.lua goes by the same).
+--
 -- From then on each dot becomes a mark in the world. Marks stay when you switch tracking, for 45 minutes. One goes
--- when you gather there, or when its own tracking is on, you're near, and three looks in a row don't find it.
+-- when you gather there, when its own tracking is on, you're near, and three looks in a row don't find it, or when
+-- you came near it before and now stand there for a while without WoW offering it.
 --   * The nearest mark gets a beam of light: WoW's own map pin, the one thing it lets stand in the world for an
---     addon, one at a time. If you've set a map pin yourself, or WoW shows none, an arrow points there instead.
+--     addon, one at a time. If you've set a map pin yourself, or WoW shows none (it may drop it once you're close),
+--     an arrow points there instead.
 --   * Marks of the tracking that's off get a small pin on the minimap (WoW draws no dots for those).
 -- WoW doesn't tell the up and down arrows on a dot to addons.
 --
@@ -144,23 +153,44 @@ local function hear()
   if hidden(lines) then return true, nil, "lines hidden" end
   if type(lines) ~= "table" then return false, nil, "no lines" end
   if hidden(lines[1]) then return true, nil, "line hidden" end
-  if type(lines[1]) ~= "table" then return false, nil, "empty lines" end
+  if type(lines[1]) ~= "table" then
+    local more = ""
+    for k in pairs(data) do if k ~= "lines" and k ~= "type" and k ~= "dataInstanceID" then more = more .. " +" .. tostring(k) end end
+    return false, nil, "empty lines" .. more
+  end
   local text = lines[1].leftText
   if hidden(text) then return true, nil, "name hidden" end
   if type(text) ~= "string" or text == "" then return false, nil, "no text" end
   return true, text, "a name"
 end
 local heard, moused = {}, {} -- kind of answer -> how often: to the points asked, and under the real mouse
-local function answer()
+local HOW = { [true] = { [true] = "soft late ", [false] = "soft " }, [false] = { [true] = "late ", [false] = "" } } -- [soft][wait]
+local function answer(way)
   local yes, name, what = hear()
-  heard[what] = (heard[what] or 0) + 1
-  return yes, name
+  local t = heard[HOW[way.soft][way.wait]]
+  if not t then t = {}; heard[HOW[way.soft][way.wait]] = t end
+  t[what] = (t[what] or 0) + 1
+  return yes, name, what
+end
+-- What Blizzard's own tooltip shows for what's under the real mouse.
+local function shownTip()
+  if not GameTooltip or ask(GameTooltip.IsShown, GameTooltip) ~= true then return "no tooltip" end
+  local line = GameTooltipTextLeft1
+  local ok, text = pcall(function() return line:GetText() end)
+  if not ok then return "tooltip unreadable" end
+  return hidden(text) and "tooltip hidden" or type(text) == "string" and text ~= "" and "tooltip " .. text:sub(1, 30) or "tooltip empty"
 end
 local function tally(t)
   local l = {}
   for k, n in pairs(t) do l[#l + 1] = k .. " x" .. n end
   table.sort(l)
+  while #l > 10 do table.remove(l) end
   return #l > 0 and table.concat(l, ", ") or "not yet"
+end
+local function tallyHeard()
+  local t = {}
+  for how, l in pairs(heard) do for k, n in pairs(l) do t[how .. k] = n end end
+  return tally(t)
 end
 
 -- A readable name that's no herb or ore: a mailbox, a flight master, someone in your group.
@@ -209,7 +239,7 @@ local function begin(way, kind)
   looks = looks + 1
   local step = way.wait and SLOW or COARSE
   look = { way = way, kind = kind, g = { R = R / 2, s = s, us = us, cx = cx, cy = cy, h = 768, w = 768 * pw / ph, px = ph / 768, view = view }, view = view, map = map, x = x, y = y,
-    turns = turns, step = step, pts = grid(step, looks % 2 == 0), i = 0, hits = {}, odd = {} }
+    turns = turns, step = step, pts = grid(step, looks % 2 == 0), i = 0, hits = {}, count = {} }
   if way.soft and way.wait then soften(true) end -- (else only while asking: see tick)
   return true
 end
@@ -230,6 +260,25 @@ local function hit(p, name)
     h[i] = { x + (p[2] * fn + p[1] * fw) * r, y + (p[2] * fw - p[1] * fn) * r }
   end
   look.hits[#look.hits + 1] = h
+end
+-- What came back for a point. A tooltip is a dot; so may be an answer unlike the usual one for this way of asking.
+local known -- { way =, size =, odd = proven by unusual answers } once proven
+local function take(l, p)
+  local yes, name, what = answer(l.way)
+  if yes then hit(p, name); l.yes = (l.yes or 0) + 1; return end
+  l.count[what] = (l.count[what] or 0) + 1
+  if what ~= (l.way.usual or "nothing") and not l.yes and not (known and not known.odd) then hit(p); l.hits[#l.hits].odd = true end
+end
+-- Were they really the unusual ones? If not, this look says nothing yet, and the next one knows better.
+local function sift(l)
+  if l.yes then
+    for i = #l.hits, 1, -1 do if l.hits[i].odd then table.remove(l.hits, i) end end
+    return true
+  end
+  local most, n = nil, 0
+  for what, c in pairs(l.count) do if c > n then most, n = what, c end end
+  if most and most ~= (l.way.usual or "nothing") then l.way.usual = most; return false end
+  return true
 end
 -- Hits next to each other are one dot.
 local function group(hits, reach)
@@ -270,25 +319,25 @@ local function step()
   while true do
     if way.wait and l.asked then -- what the last frame's point says
       l.asked = nil
-      local yes, name = answer()
-      if yes then hit(l.pts[l.i], name) end
+      take(l, l.pts[l.i])
     end
     l.i = l.i + 1
     local p = l.pts[l.i]
     if not p then break end
     point(way, l.g, p[1], p[2])
     if way.wait then l.asked = true; return nil end
-    local yes, name = answer()
-    if yes then hit(p, name) end
+    take(l, p)
     n = n + 1
     if timer then if n % 4 == 0 and timer() - t0 > MS then return nil end elseif n >= 40 then return nil end
   end
   if not l.fine then
+    if not sift(l) then return false end
     l.tried, l.found = #l.pts, #l.hits
     -- something answering nearly everywhere isn't about the point asked for
     if #l.hits > #l.pts * 0.4 then l.everywhere = true; return false end
     local groups = group(l.hits, l.step * 1.6)
     if #groups == 0 then return {} end
+    if not l.yes and #groups > 15 then return false end -- unusual answers all over the place: noise
     if way.wait then -- that took seconds and you may have moved on: no second pass, the next looks make up for it
       local dots = {}
       for i, g in ipairs(groups) do dots[i] = middle(g) end
@@ -310,7 +359,6 @@ end
 -- ---------- which way is right ----------
 local tests = {} -- WAYS index -> { dots (seen in all), looks, hits, everywhere, base, sizes = { { n, w, ok, no } } }
 local queue, rounds, ripe = {}, 0, nil -- ripe: the round something was first proven in
-local known -- { way =, size = } once proven
 local function near(view) return math.max(5, math.min(14, view * 0.05)) end -- yards two sightings of one dot may differ
 
 function D.forget() store().how, known, tests, queue, rounds, heard, ripe = nil, nil, {}, {}, 0, {}, nil end
@@ -319,7 +367,7 @@ local function recall()
   local h = store().how
   known = nil
   if type(h) == "table" and h.build == build() then
-    for _, w in ipairs(WAYS) do if w.name == h.way and SIZES[h.size] then known = { way = w, size = h.size } end end
+    for _, w in ipairs(WAYS) do if w.name == h.way and SIZES[h.size] then known = { way = w, size = h.size, odd = h.odd } end end
   end
 end
 local function judge(at, dots, view, x, y)
@@ -354,11 +402,18 @@ local function judge(at, dots, view, x, y)
   end
   if again and math.max(dn, dw) >= 3 * near(view * 2) then t.base = { x = x, y = y, dots = dots, view = view } end
 end
+-- Did it see anything that isn't just noise? A tooltip, or unusual answers that were in the same place again.
+local function real(t)
+  if t.dots == 0 then return false end
+  if t.yes then return true end
+  for _, s in ipairs(t.sizes) do if s.ok >= 2 and s.ok > s.no then return true end end
+  return false
+end
 -- The proven way that sees the most (one that's off by half a minimap also holds still, but misses dots), and of
 -- those the one whose dots hold stillest: with a size a little off they creep along as you move.
 local function decide()
   local best, quick
-  for at, t in pairs(tests) do quick = quick or (t.dots > 0 and not WAYS[at].wait) end
+  for at, t in pairs(tests) do quick = quick or (real(t) and not WAYS[at].wait) end
   for at, t in pairs(tests) do
     for i, s in ipairs(t.sizes) do
       if s.n and s.w and s.ok >= 2 and s.ok > s.no * 2 and not (quick and WAYS[at].wait) then
@@ -373,8 +428,8 @@ local function decide()
   -- two more rounds first: the ways take turns, and a better one may not have had the distance yet
   ripe = ripe or rounds
   if rounds < ripe + 2 then return end
-  known = { way = WAYS[best.at], size = best.size }
-  store().how = { build = build(), way = known.way.name, size = best.size }
+  known = { way = WAYS[best.at], size = best.size, odd = not tests[best.at].yes or nil }
+  store().how = { build = build(), way = known.way.name, size = best.size, odd = known.odd }
   if ns.say then ns.say("Dot beacons: found out how to read the minimap. Herbs and ore it shows now get a beacon.") end
 end
 -- The ways for the next round: those that ever saw anything, else all that answer at once, and every other round
@@ -384,7 +439,7 @@ local function refill()
   if rounds > 0 then decide(); if known then return end end
   rounds = rounds + 1
   local any, quick = false, false
-  for at, t in pairs(tests) do if t.dots > 0 then any = true; quick = quick or not WAYS[at].wait end end
+  for at, t in pairs(tests) do if real(t) then any = true; quick = quick or not WAYS[at].wait end end
   -- (quick: WoW answers at once, so the slow ways have nothing to add)
   for at, w in ipairs(WAYS) do
     tests[at] = tests[at] or { dots = 0, hits = 0, looks = 0, sizes = { { ok = 0, no = 0 }, { ok = 0, no = 0 }, { ok = 0, no = 0 } } }
@@ -403,7 +458,8 @@ local function refill()
 end
 
 -- ---------- marks ----------
--- { k = kind, x, y, m = map, t = last seen, n = times seen, miss, name, no = not a herb or ore after all }
+-- { k = kind, x, y, m = map, t = last seen, n = times seen, miss, name, no = not a herb or ore after all,
+--   guid and err (how many yards it may be off) when you've been near it }
 local function drop(list, i) table.remove(list, i) end
 local function tidy()
   local list, t = store().marks, clock()
@@ -466,12 +522,86 @@ function D.near()
   return out
 end
 local lastGather, off = nil, 0
+
+-- ---------- what you're near ----------
+-- Where it is: straight ahead of you. How far off isn't said, only whether you can reach it, so the place gets
+-- better as you walk up to it.
+local taken, metAt, stood = {}, setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
+local lastMet, met = nil, 0
+local function sortOf(name, cursor)
+  -- ("unable" in front: too far off yet, or not enough skill)
+  if type(cursor) == "string" then
+    if cursor:find("herb", 1, true) then return "herb" elseif cursor == "mine" or cursor == "unablemine" then return "ore" end
+  end
+  name = type(name) == "string" and name:lower()
+  if not name then return nil end
+  if name:find(" vein$") or name:find(" deposit$") then return "ore" end
+  for _, h in ipairs(HERBS) do if name == h then return "herb" end end
+end
+local function byGuid(guid)
+  if not guid then return nil end
+  for i, m in ipairs(store().marks) do if m.guid == guid then return m, i end end
+end
+--- Marks the herb or ore WoW's Interact is on, if it's one.
+function D.meet()
+  if not tools.on("dots") or not D.tracking() or not ns.hunt.object then return end
+  local guid, name, cursor = ns.hunt.object()
+  if not guid or taken[guid] then return end
+  local kind = sortOf(name, cursor)
+  local x, y, map = here()
+  local f = ns.hunt.faces()
+  if not kind or not x or not f then return end
+  local reach = ask(UnitIsInInteractRange, "softinteract") == true
+  local moving = (tonumber(ask(GetUnitSpeed, "player")) or 0) > 0
+  local d, err = reach and 3 or moving and 17 or 12, reach and 3 or 8
+  local px, py = x + math.cos(f) * d, y + math.sin(f) * d
+  local list, m = store().marks, byGuid(guid)
+  if not m then
+    local bestD = 15
+    for _, o in ipairs(list) do
+      local e = o.m == map and o.k == kind and not o.guid and far(o.x, o.y, px, py)
+      if e and e < bestD then m, bestD = o, e end
+    end
+    if m then m.err = m.err or 4 else m = { k = kind, x = px, y = py, m = map, n = 2, miss = 0, err = err }; list[#list + 1] = m end
+    m.guid = guid
+    met = met + 1
+    lastMet = ("%s (%s, cursor %s)"):format(tostring(name or "name hidden"), kind, tostring(cursor or "none"))
+  end
+  if err < (m.err or 99) then m.x, m.y, m.err = px, py, err end
+  m.t, m.n, m.no, m.name = clock(), math.max(m.n or 0, 2), nil, name or m.name
+  metAt[m], stood[m] = GetTime(), nil
+  tidy()
+  return m
+end
+-- One you've been near before, and now you stand there and WoW doesn't offer it: someone else took it.
+local STAND, GONE = 8, 6 -- yards, seconds
+local function missed(dt)
+  local x, y, map = here()
+  if not x or (InCombatLockdown and InCombatLockdown()) then return end
+  local list, t = store().marks, GetTime()
+  for i = #list, 1, -1 do
+    local m = list[i]
+    if m.guid and m.m == map and far(m.x, m.y, x, y) <= STAND and t - (metAt[m] or 0) > GONE then
+      stood[m] = (stood[m] or 0) + dt
+      if stood[m] >= GONE then drop(list, i) end
+    end
+  end
+end
+
 --- You just gathered something: the mark there is done. kind: "herb" or "ore", when known. It's also the one
 --- check on the way itself: three in a row with nothing marked where you stand, and it's worked out anew.
-function D.gathered(kind)
+function D.gathered(kind, guid)
   local x, y, map = here()
   if not x then return end
+  if guid then taken[guid] = true end
   local list, best, bestD = store().marks, nil, 15
+  local own, at = byGuid(guid)
+  if own then
+    lastGather = ("mark was %d yd off"):format(far(own.x, own.y, x, y) + 0.5)
+    drop(list, at); off = 0
+    return
+  end
+  if not kind then return end
   for i, m in ipairs(list) do
     local d = m.m == map and not m.no and far(m.x, m.y, x, y)
     if d and d < bestD then best, bestD = i, d end
@@ -486,7 +616,9 @@ end
 function D.clear() store().marks = {}; D.show() end
 
 -- ---------- the beacon ----------
-local ARRIVE, AGAIN = 10, 25 -- yards: this near the beacon moves on, this far it may come back
+local ARRIVE, AGAIN = 10, 25 -- yards: this near WoW's pin isn't put up a second time, this far it may be
+local tried = setmetatable({}, { __mode = "k" }) -- marks WoW's pin was put on since you came near
+local shown = {} -- what was on screen -> how often, for Diagnostics
 local target, pinned, pinAt, beam, arrow, state = nil, nil, 0, nil, nil, "nothing to show"
 local quest -- what WoW was leading you to before
 local function mine()
@@ -591,11 +723,11 @@ end
 local function lead(m, d, x, y)
   if ns.places and ns.places.target() then if arrow then arrow:Hide() end return end -- (that arrow stands there)
   if not arrow then buildArrow() end
-  local said = ("%s\n~%d yd"):format(word(m), d + 0.5)
+  local said = d < 5 and word(m) .. "\nright here" or ("%s\n~%d yd"):format(word(m), d + 0.5)
   if arrow.said ~= said then arrow.said = said; arrow.text:SetText(said) end
   local f = ns.hunt.faces()
   if arrow.arrow then
-    arrow.arrow:SetShown(f ~= nil)
+    arrow.arrow:SetShown(f ~= nil and d >= 4)
     if f then ns.hunt.turnArrow(arrow.arrow, math.atan2(m.y - y, m.x - x) - f) end
   end
   arrow:Show()
@@ -605,7 +737,7 @@ end
 local over
 local function pins(list, kind, x, y)
   local view = tonumber(ask(C_Minimap and C_Minimap.GetViewRadius))
-  if not known or not view then if over then over:Hide() end return end
+  if not view then if over then over:Hide() end return end
   if not over then
     over = CreateFrame("Frame", "JBDotPins", UIParent)
     over:SetPoint("CENTER", Minimap, "CENTER")
@@ -613,7 +745,7 @@ local function pins(list, kind, x, y)
     over:SetFrameStrata("MEDIUM")
     over.pins = {}
   end
-  local n, r = 0, view * SIZES[known.size]
+  local n, r = 0, view * (known and SIZES[known.size] or 1)
   local R = (tonumber(ask(Minimap.GetWidth, Minimap)) or 0) / 2 * (Minimap:GetEffectiveScale() or 1) / (over:GetEffectiveScale() or 1)
   local f = tostring(ask(GetCVar, "rotateMinimap")) == "1" and ns.hunt.faces() or 0
   local c, s = math.cos(f), math.sin(f)
@@ -634,8 +766,8 @@ local function pins(list, kind, x, y)
   over:SetShown(n > 0)
 end
 
---- Draws what there is to show, five times a second. Returns whether there's anything.
-function D.show()
+-- Draws what there is to show. Returns whether there's anything.
+local function draw()
   local list = tools.on("dots") and D.near() or {}
   local x, y = here()
   if #list == 0 or not x or ask(UnitIsDeadOrGhost, "player") then
@@ -648,17 +780,18 @@ function D.show()
   local best, bestD, now, nowD
   for _, e in ipairs(list) do
     local m, d = e[1], e[2]
-    if d <= ARRIVE then m.there = true elseif d > AGAIN then m.there = nil end
+    if d > AGAIN then tried[m] = nil end
     if m == target then now, nowD = m, d end
-    if not m.there and not best then best, bestD = m, d end
+    if not best then best, bestD = m, d end
   end
   -- it stays on one until another is clearly nearer
-  if now and not now.there and best and not (bestD < nowD * 0.7 and bestD < nowD - 10) then best, bestD = now, nowD end
+  if now and not (bestD < nowD * 0.7 and bestD < nowD - 10) then best, bestD = now, nowD end
   target = best
-  if not best then release(); hideAll(); state = "you're at it"; return true end
   local why = true
   if pinned and bestD > AGAIN and GetTime() - pinAt > 5 and ask(C_SuperTrack.IsSuperTrackingAnything) == false then pinned = nil end -- (WoW drops it on arrival)
-  if not pinned or not mine() or far(pinned[4], pinned[5], best.x, best.y) > 4 then why = pin(best) end
+  if not pinned or not mine() or far(pinned[4], pinned[5], best.x, best.y) > 4 then
+    if bestD <= ARRIVE and tried[best] then why = "close by" else why = pin(best); tried[best] = true end
+  end
   if why == true then
     if light(best) then state = "beam"; if arrow then arrow:Hide() end; return true end
     -- WoW needs a moment to put its frame there
@@ -669,6 +802,12 @@ function D.show()
   state = "arrow: " .. why
   lead(best, bestD, x, y)
   return true
+end
+--- The same, five times a second, and counts what was on screen.
+function D.show()
+  local any = draw()
+  if any then shown[state] = (shown[state] or 0) + 1 end
+  return any
 end
 
 -- ---------- running ----------
@@ -682,7 +821,7 @@ local function note(kind)
   local out = { able() and "WoW can be asked" or "this WoW can't be asked (no UpdateMouseoverAtPoint)" }
   for k, v in pairs(calls) do out[#out + 1] = k .. ": " .. v end
   out[#out + 1] = "tracking " .. (kind or "neither")
-  if known then out[#out + 1] = "way: " .. known.way.name .. ", size " .. SIZES[known.size]
+  if known then out[#out + 1] = "way: " .. known.way.name .. ", size " .. SIZES[known.size] .. (known.odd and ", by unusual answers" or "")
   else
     local l = {}
     for at, t in pairs(tests) do
@@ -696,13 +835,14 @@ local function note(kind)
     while #l > 8 do table.remove(l) end
     out[#out + 1] = ("still trying, round %d, %d looks: %s"):format(rounds, looks, #l > 0 and table.concat(l, " | ") or "nothing answered")
   end
-  if not known then out[#out + 1] = "answers to points: " .. tally(heard) .. "; under the real mouse: " .. tally(moused) end
+  if not known then out[#out + 1] = "answers to points: " .. tallyHeard() .. "; under the real mouse: " .. tally(moused) end
   if D.named then out[#out + 1] = "names " .. D.named end
   if ignored then out[#out + 1] = "ignored " .. ignored end
   local c = { herb = 0, ore = 0, no = 0 }
   for _, m in ipairs(store().marks) do local k = m.no and "no" or m.k; if c[k] then c[k] = c[k] + 1 end end
   out[#out + 1] = ("%d herb and %d ore marks, %d neither"):format(c.herb, c.ore, c.no)
-  out[#out + 1] = "showing: " .. state
+  out[#out + 1] = met .. " met on the way" .. (lastMet and ", last " .. lastMet or "")
+  out[#out + 1] = "showing: " .. state .. " (so far: " .. tally(shown) .. ")"
   if lastGather then out[#out + 1] = "last gathered: " .. lastGather end
   local s = table.concat(out, "; "):sub(1, 1500)
   if d.dots ~= s then d.dots = s end
@@ -727,6 +867,7 @@ local function done(dots)
   if known then if dots then learn(dots, l) end return end
   local t = tests[l.at]
   if not t then return end
+  t.yes = t.yes or l.yes and true or nil
   t.looks, t.hits, t.everywhere = t.looks + 1, t.hits + (l.found or 0), l.everywhere
   if dots then
     judge(l.at, dots, l.view, x, y)
@@ -740,6 +881,7 @@ local function tick(dt)
   if sinceShow >= 0.2 then
     sinceShow = 0
     busy = D.tracking()
+    D.meet(); missed(0.2)
     local any = D.show()
     sinceNote = sinceNote + 1
     if sinceNote >= 10 then sinceNote = 0; note(busy) end
@@ -751,7 +893,11 @@ local function tick(dt)
     sinceMouse = sinceMouse + dt
     if sinceMouse >= 0.25 then
       sinceMouse = 0
-      if ask(Minimap.IsMouseOver, Minimap) == true then local _, _, what = hear(); moused[what] = (moused[what] or 0) + 1 end
+      if ask(Minimap.IsMouseOver, Minimap) == true then 
+        local _, _, what = hear()
+        what = what .. "/" .. shownTip()
+        moused[what] = (moused[what] or 0) + 1
+      end
     end
   end
   if not busy or not able() or why then if look then stop() end return end
@@ -807,7 +953,7 @@ function D.status()
   local n = 0
   for _, t in pairs(tests) do if t.dots > 0 then n = n + 1 end end
   return ("Dot beacons: still trying, round %d, %d of %d ways saw something. Tracking %s. Answers: %s. Under your mouse: %s."):format(rounds, n, #WAYS,
-    kind and KIND[kind][1]:lower() or "nothing: switch Find Herbs or Find Minerals on", tally(heard), tally(moused))
+    kind and KIND[kind][1]:lower() or "nothing: switch Find Herbs or Find Minerals on", tallyHeard(), tally(moused))
 end
 --- /w60 dots [clear|retry|status]
 function D.slash(rest)
@@ -828,9 +974,10 @@ local changed = tools.changed
 tools.changed = function(key, ...) if key == "dots" then D.wake() end; if changed then return changed(key, ...) end end
 
 local ev = CreateFrame("Frame")
-for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "MINIMAP_UPDATE_TRACKING", "LOOT_OPENED", "PLAYER_LOGOUT" }) do pcall(ev.RegisterEvent, ev, e) end
+for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "MINIMAP_UPDATE_TRACKING", "PLAYER_SOFT_INTERACT_CHANGED", "LOOT_OPENED", "PLAYER_LOGOUT" }) do pcall(ev.RegisterEvent, ev, e) end
 ev:SetScript("OnEvent", function(_, e)
   local ok, err = pcall(function()
+    if e == "PLAYER_SOFT_INTERACT_CHANGED" then if D.meet() then D.wake() end return end
     if e == "PLAYER_LOGOUT" then note(D.tracking()); release(); return end
     if e == "LOOT_OPENED" then
       if ask(IsFishingLoot) then return end
@@ -842,7 +989,7 @@ ev:SetScript("OnEvent", function(_, e)
         local info = type(link) == "string" and ns.worth and ns.worth.info(link)
         if info and info.class == 7 then kind = kind or (info.sub == 9 and "herb") or (info.sub == 7 and "ore") or nil end
       end
-      if kind then D.gathered(kind) end
+      D.gathered(kind, guid)
       return
     end
     if e == "PLAYER_ENTERING_WORLD" then recall(); tidy() end
