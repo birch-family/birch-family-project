@@ -87,7 +87,7 @@ function hdr(hex, k) {
 }
 
 // ---------------------------------------------------------------- environment
-function makeEnvironment(renderer, theme) {
+export function makeEnvironment(renderer, theme) {
   const env = new THREE.Scene();
   const room = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), new THREE.MeshBasicMaterial({ color: 0x0a0a10, side: THREE.BackSide }));
   env.add(room);
@@ -245,7 +245,7 @@ void main() {
   gl_FragColor = vec4(vCol * a * 3.0, 1.0);
 }`;
 
-class Sparks {
+export class Sparks {
   constructor(n = 220) {
     this.n = n;
     this.pos = new Float32Array(n * 3);

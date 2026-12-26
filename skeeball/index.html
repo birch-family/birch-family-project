@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#2a1838">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Boardwalk Skeeball</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <script>
+    if (!location.pathname.endsWith('/') && !location.pathname.endsWith('.html')) {
+      location.replace(location.pathname + '/' + location.search + location.hash);
+    }
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="stage" class="stage">
+    <canvas id="gl" aria-label="3D skeeball alley"></canvas>
+    <div id="touch" class="touch" aria-hidden="true"></div>
+
+    <header class="hud">
+      <a href="../" class="btn hub" aria-label="Back to Birch Family Hub">‹ Hub</a>
+      <div id="tally" class="tally" hidden>
+        <b id="score" class="score">0</b>
+        <span id="pips" class="pips" role="img" aria-label="Balls left"></span>
+      </div>
+      <div class="hud-actions">
+        <span id="padBadge" class="btn pad" hidden>🎮</span>
+        <button id="muteBtn" class="btn icon" type="button" title="Sound (M)" aria-label="Toggle sound" aria-pressed="false">🔊</button>
+        <button id="pauseBtn" class="btn icon" type="button" title="Pause (P)" aria-label="Pause" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg></button>
+      </div>
+    </header>
+
+    <div id="meter" class="meter" hidden aria-hidden="true">
+      <div class="meter-tube"><i id="meterFill" class="meter-fill"></i><i id="meterLast" class="meter-last" hidden></i></div>
+    </div>
+    <div id="fire" class="fire-badge" hidden>ON FIRE 2×</div>
+    <p id="hint" class="hint" hidden></p>
+    <div id="pops" class="pops" aria-hidden="true"></div>
+    <p id="live" class="sr-only" role="status"></p>
+
+    <section id="menu" class="overlay" aria-label="Skeeball menu">
+      <div class="card">
+        <div class="card-top">
+          <p class="kicker">Birch Family Arcade</p>
+          <span class="version-pill" data-repo-version title="Birch Family Hub build version">v0.27.11</span>
+        </div>
+        <h1>Boardwalk <span>Skeeball</span></h1>
+        <p class="lede">Nine balls. Aim, hold to wind up, let go to roll.</p>
+        <div class="cols">
+          <div>
+            <h2 class="label">Best on this device</h2>
+            <ol id="menuScores" class="scores"></ol>
+            <p id="jar" class="jar"></p>
+          </div>
+          <div>
+            <h2 class="label">Controls</h2>
+            <ul class="keys">
+              <li class="for-touch"><b>Touch</b> press and hold to wind up, slide to aim, lift to roll</li>
+              <li class="for-mouse"><b>Mouse</b> move to aim, hold and let go to roll</li>
+              <li class="for-mouse"><b>Keys</b> <kbd>←</kbd> <kbd>→</kbd> aim, <kbd>Space</kbd> wind up</li>
+              <li><b>PS5</b> left stick aims, hold ✕</li>
+            </ul>
+          </div>
+        </div>
+        <button id="playBtn" class="primary" type="button">Play</button>
+        <div class="gfx-row" role="group" aria-label="Graphics">
+          <span class="label">Graphics</span>
+          <div class="gfx-opt">
+            <button type="button" data-gfx="auto" title="Adjusts itself to keep the game smooth">Auto</button>
+            <button type="button" data-gfx="smooth" title="Fastest: fewer pixels, softer glow">Smooth</button>
+            <button type="button" data-gfx="balanced" title="Middle ground">Balanced</button>
+            <button type="button" data-gfx="sharp" title="Best looking: full resolution and glow">Sharp</button>
+          </div>
+          <span class="gfx-meta"><span class="gfx-now"></span> <span class="gfx-fps"></span></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="pauseMenu" class="overlay" hidden aria-label="Paused">
+      <div class="card narrow">
+        <h1>Paused</h1>
+        <ul class="rules">
+          <li><b>Rings</b> pay 10 to 50 up the middle. The two <b>100s</b> in the top corners need an angle.</li>
+          <li><b>Hot ring:</b> the one with the 2× badge pays double. It moves after every ball.</li>
+          <li><b>On fire:</b> land three in a row worth 30 or more and everything pays double until you roll a weak one.</li>
+          <li><b>Too soft?</b> If it doesn't make the hop, you get that ball back.</li>
+          <li>The white line on the power meter marks your last roll.</li>
+        </ul>
+        <div class="gfx-row" role="group" aria-label="Graphics">
+          <span class="label">Graphics</span>
+          <div class="gfx-opt">
+            <button type="button" data-gfx="auto" title="Adjusts itself to keep the game smooth">Auto</button>
+            <button type="button" data-gfx="smooth" title="Fastest: fewer pixels, softer glow">Smooth</button>
+            <button type="button" data-gfx="balanced" title="Middle ground">Balanced</button>
+            <button type="button" data-gfx="sharp" title="Best looking: full resolution and glow">Sharp</button>
+          </div>
+          <span class="gfx-meta"><span class="gfx-now"></span> <span class="gfx-fps"></span></span>
+        </div>
+        <div class="row">
+          <button id="resumeBtn" class="primary" type="button">Resume</button>
+          <button id="restartBtn" class="secondary" type="button">Restart</button>
+          <button id="quitBtn" class="secondary" type="button">Menu</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="gameOver" class="overlay low" hidden aria-label="Game over">
+      <div class="card narrow">
+        <div class="final-row">
+          <div>
+            <h2 class="label">Final score</h2>
+            <p id="finalScore" class="final">0</p>
+          </div>
+          <div class="ticket" aria-live="off"><b id="tickets">0</b><span>tickets</span></div>
+        </div>
+        <ol id="recap" class="recap" aria-label="Your nine balls"></ol>
+        <form id="entry" class="entry" hidden>
+          <label for="initials">High score! Your initials</label>
+          <div class="row">
+            <input id="initials" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="AAA">
+            <button id="saveBtn" class="secondary" type="submit">Save</button>
+          </div>
+        </form>
+        <ol id="board" class="scores"></ol>
+        <div class="row">
+          <button id="againBtn" class="primary" type="button">Play again</button>
+          <button id="menuBtn" class="secondary" type="button">Menu</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <noscript>This game needs JavaScript and WebGL.</noscript>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
