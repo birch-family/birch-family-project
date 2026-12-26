@@ -39,7 +39,7 @@ const gfxBtns = [...document.querySelectorAll('[data-gfx]')];
 const seatBtns = [...document.querySelectorAll('[data-seat]')];
 const cards = [0, 1, 2].map((i) => {
   const el = $(`p${i}`);
-  return { el, hearts: el.querySelector('.hearts'), stars: el.querySelector('.stars'), shown: '' };
+  return { el, hearts: el.querySelector('.hearts'), stars: el.querySelector('.stars'), shown: -1, button: $(`b${i}`) };
 });
 
 const STORE = 'space-trio';
@@ -230,7 +230,7 @@ seatBtns.forEach((b, i) => b.addEventListener('click', () => room?.choose(i)));
 
 // ---- controls ----
 
-const input = createInput([0, 1, 2].map((i) => $(`j${i}`)), () => (playing() ? game : null));
+const input = createInput([0, 1, 2].map((i) => $(`j${i}`)), cards.map((c) => c.button), () => (playing() ? game : null));
 const nav = createGamepadMenuNav({
   autoPoll: false,
   isActive: () => !playing(),
@@ -280,9 +280,11 @@ window.addEventListener('resize', layout);
 window.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'touch' || !sticks.hidden) return;
   sticks.hidden = false;
+  document.body.classList.add('touch');
   layout();
 }, { passive: true });
 sticks.hidden = !window.matchMedia('(any-pointer: coarse)').matches;
+document.body.classList.toggle('touch', !sticks.hidden); // with buttons to tap, no need to show keys
 
 // ---- graphics ----
 
@@ -305,12 +307,14 @@ function showHud() {
   for (let i = 0; i < 3; i++) {
     const ship = game.ships[i];
     const card = cards[i];
-    const key = ship.stars * 100 + ship.hearts * 10 + (ship.human ? 1 : 0) + (ship.down ? 2 : 0);
+    const key = ship.stars * 100 + (ship.bomb ? 50 : 0) + ship.hearts * 10 + (ship.human ? 1 : 0) + (ship.down ? 2 : 0);
     if (key === card.shown) continue;
     card.shown = key;
     card.hearts.textContent = ship.down ? 'HELP!' : '♥\uFE0E'.repeat(ship.hearts) + '♡\uFE0E'.repeat(MAX_HEARTS - ship.hearts);
     card.stars.textContent = `★ ${ship.stars}`;
     card.el.dataset.cpu = String(!ship.human);
+    card.el.classList.toggle('armed', ship.bomb);
+    card.button.classList.toggle('armed', ship.bomb);
   }
   if (game.trio !== shownTrio) {
     shownTrio = game.trio;
@@ -334,7 +338,15 @@ const SAY = {
   clear: () => say('Planet saved!', 'Grab the stars!', 3),
   trioReady: () => say('Fly together!', 'Bring all three ships close for a Trio Blast', 3),
   trio: () => say('Trio Blast!', '', 1.3),
+  gotBomb: (e) => {
+    // the first time each player here gets one, say how to use it
+    if (told[e.who] || !game.ships[e.who].human || (room && room.seat !== e.who)) return;
+    told[e.who] = true;
+    const way = { touch: 'Tap your bomb button', pad: 'Press A on your controller' }[input.how[e.who] || (sticks.hidden ? '' : 'touch')] || `Press ${['E', 'O', 'Enter'][e.who]} or Space`;
+    say(`${COLORS[e.who][0].toUpperCase()}${COLORS[e.who].slice(1)} has a bomb!`, `${way} to shoot it`, 3);
+  },
 };
+const told = [false, false, false];
 const HEAT = { intro: 1, wave: 1, warn: 2, boss: 3, clear: 2, lost: 0, won: 2 };
 
 function drain() {
@@ -346,7 +358,7 @@ function drain() {
     if (quiet) continue;
     feel.hit(e.type);
     audio.onEvent(e);
-    SAY[e.type]?.();
+    SAY[e.type]?.(e);
   }
   game.events.length = 0;
 }

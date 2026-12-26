@@ -21,11 +21,13 @@
 <body data-mode="title">
   <canvas id="view" aria-label="Space Trio: a pink, a blue and a yellow spaceship"></canvas>
 
+  <svg width="0" height="0" class="art" aria-hidden="true"><symbol id="bomb" viewBox="0 0 24 24"><circle cx="10.5" cy="14.5" r="8" fill="currentColor"/><path d="M14.5 6.5l3 3 1.6-1.6-3-3zM18 5.5c1-2 2.4-2.4 4-2" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="7.8" cy="11.6" r="1.9" fill="#fff" opacity=".85"/></symbol></svg>
+
   <header class="hud" id="hud">
     <div class="crew">
-      <div class="card pink" id="p0" data-cpu="true"><b>Pink</b><span class="hearts"></span><span class="stars"></span></div>
-      <div class="card blue" id="p1" data-cpu="true"><b>Blue</b><span class="hearts"></span><span class="stars"></span></div>
-      <div class="card yellow" id="p2" data-cpu="true"><b>Yellow</b><span class="hearts"></span><span class="stars"></span></div>
+      <div class="card pink" id="p0" data-cpu="true"><b>Pink</b><span class="hearts"></span><span class="stars"></span><span class="charge"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#bomb"/></svg><kbd>E</kbd></span></div>
+      <div class="card blue" id="p1" data-cpu="true"><b>Blue</b><span class="hearts"></span><span class="stars"></span><span class="charge"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#bomb"/></svg><kbd>O</kbd></span></div>
+      <div class="card yellow" id="p2" data-cpu="true"><b>Yellow</b><span class="hearts"></span><span class="stars"></span><span class="charge"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#bomb"/></svg><kbd>Enter</kbd></span></div>
     </div>
     <div class="tools">
       <button type="button" class="tool" id="muteBtn" aria-label="Turn sound off">🔊</button>
@@ -37,11 +39,11 @@
     </div>
   </header>
 
-  <!-- one joystick each; hidden where there's no touch screen -->
-  <div class="sticks" id="sticks" aria-hidden="true">
-    <div class="stick pink" id="j0"><span><i></i></span></div>
-    <div class="stick blue" id="j1"><span><i></i></span></div>
-    <div class="stick yellow" id="j2"><span><i></i></span></div>
+  <!-- one joystick and bomb button each; hidden where there's no touch screen -->
+  <div class="sticks" id="sticks">
+    <div class="pad pink"><div class="stick" id="j0" aria-hidden="true"><span><i></i></span></div><button type="button" class="bomb" id="b0" tabindex="-1" aria-label="Pink: shoot the bomb"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#bomb"/></svg></button></div>
+    <div class="pad blue"><div class="stick" id="j1" aria-hidden="true"><span><i></i></span></div><button type="button" class="bomb" id="b1" tabindex="-1" aria-label="Blue: shoot the bomb"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#bomb"/></svg></button></div>
+    <div class="pad yellow"><div class="stick" id="j2" aria-hidden="true"><span><i></i></span></div><button type="button" class="bomb" id="b2" tabindex="-1" aria-label="Yellow: shoot the bomb"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#bomb"/></svg></button></div>
   </div>
 
   <div class="banner" id="banner" aria-live="polite"><strong></strong><span></span></div>
@@ -51,11 +53,11 @@
     <p id="panelText" role="status"></p>
 
     <ul class="ships">
-      <li class="pink"><canvas id="s0" width="256" height="256" aria-hidden="true"></canvas><b>Pink</b><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span class="result" id="r0"></span></li>
-      <li class="blue"><canvas id="s1" width="256" height="256" aria-hidden="true"></canvas><b>Blue</b><span class="keys"><kbd>I</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd></span><span class="result" id="r1"></span></li>
-      <li class="yellow"><canvas id="s2" width="256" height="256" aria-hidden="true"></canvas><b>Yellow</b><span class="keys"><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span><span class="result" id="r2"></span></li>
+      <li class="pink"><canvas id="s0" width="256" height="256" aria-hidden="true"></canvas><b>Pink</b><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span class="keys"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#bomb"/></svg><kbd>E</kbd></span><span class="result" id="r0"></span></li>
+      <li class="blue"><canvas id="s1" width="256" height="256" aria-hidden="true"></canvas><b>Blue</b><span class="keys"><kbd>I</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd></span><span class="keys"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#bomb"/></svg><kbd>O</kbd></span><span class="result" id="r1"></span></li>
+      <li class="yellow"><canvas id="s2" width="256" height="256" aria-hidden="true"></canvas><b>Yellow</b><span class="keys"><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span><span class="keys"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#bomb"/></svg><kbd>Enter</kbd></span><span class="result" id="r2"></span></li>
     </ul>
-    <p class="how"><span class="touch-how">Everybody gets a joystick. Use the one in your color! </span>Ships shoot by themselves. Controllers work too, and the computer flies any ship without a player.</p>
+    <p class="how"><span class="touch-how">Everybody gets a joystick. Use the one in your color! </span>Ships shoot by themselves. Catch a bomb and you get one big blast: press your bomb button. Controllers work too, and the computer flies any ship without a player.</p>
 
     <div class="lobby">
       <div class="qr" id="qr"></div>

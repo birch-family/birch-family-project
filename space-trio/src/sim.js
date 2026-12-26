@@ -1,5 +1,5 @@
 // Space Trio's rules, with no DOM: three ships (pink, blue, yellow) on one team, shooting straight up
-// at the worms, aliens and rocks flying around above them, with a boss on each of five planets. main.js calls step() at a fixed 60 Hz and
+// at the worms, aliens and rocks, with a boss on each of five planets. main.js calls step() at a fixed 60 Hz and
 // drains state.events for sounds and sparks; scene.js reads the state and never changes it.
 //
 // Distances are in field units. The field always covers about the same area whatever the screen's
@@ -15,6 +15,8 @@ export const GRAB_R = 46; // picking things up and rescuing are generous
 export const TRIO_REACH = 190; // all three ships this close together set off the Trio Blast
 export const IDLE_TO_CPU = 10; // seconds without input before the computer takes a ship over
 export const WAVE_SECONDS = 38;
+export const BOMB_R = 215; // how far a bomb's explosion reaches
+export const BOOM_SECONDS = 0.3; // how long it takes to get there
 
 // crowd: the most aliens and rocks at once. worms: how many come at a time, each `worm` pieces long.
 export const PLANETS = [
@@ -25,11 +27,13 @@ export const PLANETS = [
   { name: 'Planet Zorp', boss: 'King Zorp', hp: 480, rocks: 3, saucers: 6, darts: 5, gap: 0.6, crowd: 13, worms: 2, worm: 11 },
 ];
 
-const SHIP_SPEED = 440;
+const SHIP_SPEED = 480;
 const FIRE_GAP = 0.2;
 const CPU_FIRE_GAP = 0.32; // people should be the stars of the show
 const BULLET_SPEED = 880;
-const FIELD_AREA = 750000;
+const BOMB_SPEED = 620;
+const BOMB_RANGE = 540; // goes off here if it hasn't hit anything
+const FIELD_AREA = 1000000; // bigger is more zoomed out
 const PUSH = 1500; // shove from one shot; big rocks feel it less
 const BOUNCE = 0.9; // the same springiness pinball's steel balls have
 const WORM_GAP = 34; // between one piece of a worm and the next
@@ -59,13 +63,14 @@ function newShip(id) {
     id, x: 0, y: 0, vx: 0, vy: 0,
     human: false, idle: 0,
     hearts: MAX_HEARTS, down: false, safe: 0, fire: id * 0.06, power: 1,
+    bomb: false, wantBomb: false, // carrying one; the computer pilot wants to use it
     stars: 0, pops: 0, rescues: 0,
     ix: 0, iy: 0, // which way the computer pilot wants to go
   };
 }
 
 /** Online, everyone looks at the same square of space, so it suits a phone and a laptop alike. */
-export const ONLINE_FIELD = { w: 820, h: 820, top: 0, bottom: 0 };
+export const ONLINE_FIELD = { w: 940, h: 940, top: 0, bottom: 0 };
 
 /** A new game. `top` and `bottom` are how much of the field the score bar and joysticks cover. */
 export function createGame({ w = 1095, h = 685, top = 90, bottom = 0, seed = 1, planet = 0 } = {}) {
@@ -73,9 +78,9 @@ export function createGame({ w = 1095, h = 685, top = 90, bottom = 0, seed = 1, 
     w, h, top, bottom, seed: seed | 0, time: 0,
     planet, phase: 'intro', phaseT: 0,
     ships: COLORS.map((_, i) => newShip(i)),
-    bullets: [], shots: [], foes: [], pickups: [], boss: null,
+    bullets: [], shots: [], foes: [], pickups: [], bombs: [], booms: [], boss: null,
     trio: 0, blast: 0,
-    spawnT: 0.5, wormT: 3, powerT: 7,
+    spawnT: 0.5, wormT: 3, powerT: 9, bombT: 4,
     events: [],
     nextId: 1, // everything that flies has a number, so another device can follow it
   };
@@ -99,7 +104,7 @@ export function resizeGame(s, w, h, top, bottom = 0) {
   const ky = h / s.h;
   const move = (o) => { o.x *= kx; o.y *= ky; };
   s.ships.forEach(move);
-  for (const list of [s.bullets, s.shots, s.foes, s.pickups]) list.forEach(move);
+  for (const list of [s.bullets, s.shots, s.foes, s.pickups, s.bombs, s.booms]) list.forEach(move);
   for (const f of s.foes) { f.tx *= kx; f.ty *= ky; }
   if (s.boss) move(s.boss);
   Object.assign(s, { w, h, top, bottom });
@@ -108,8 +113,8 @@ export function resizeGame(s, w, h, top, bottom = 0) {
 
 export const isOver = (s) => s.phase === 'lost' || s.phase === 'won';
 
-function emit(s, type, x = 0, y = 0, who = -1, size = 1) {
-  s.events.push({ type, x, y, who, size });
+function emit(s, type, x = 0, y = 0, who = -1, size = 1, kind = '', look = 0) {
+  s.events.push({ type, x, y, who, size, kind, look });
 }
 
 function setPhase(s, phase) {
@@ -121,18 +126,19 @@ function setPhase(s, phase) {
 // tall fields are longer to cross, so things fall a little faster in them
 const fall = (s) => clamp(s.h / 850, 0.75, 1.35);
 
-// Enemies own the top half of the space between the score bar and the joysticks; ships the bottom.
+// Enemies mostly keep to the top half of the space between the score bar and the joysticks. Ships go anywhere.
 export const floor = (s) => s.h - s.bottom;
 const middle = (s, k) => s.top + (floor(s) - s.top) * k;
 
 function keepIn(s, ship) {
   ship.x = clamp(ship.x, 34, s.w - 34);
-  ship.y = clamp(ship.y, middle(s, 0.55), floor(s) - 78); // room for its flame and name tag
+  ship.y = clamp(ship.y, s.top + 46, floor(s) - 78); // room for its flame and name tag
 }
 
 /**
- * Advance one tick. `inputs[i]` is { x, y, held }: a joystick direction from -1 to 1, and whether a
- * finger is on the joystick (someone holding still is still playing).
+ * Advance one tick. `inputs[i]` is { x, y, held, bomb }: a joystick direction from -1 to 1, whether a
+ * finger is on the joystick (someone holding still is still playing), and whether the bomb button was
+ * just pressed. This sets `bomb` back to false once it has been dealt with.
  */
 export function step(s, inputs, dt = STEP) {
   if (isOver(s)) return;
@@ -145,16 +151,20 @@ export function step(s, inputs, dt = STEP) {
   moveFoes(s, dt);
   bounceAll(s);
   if (s.boss) moveBoss(s, s.boss, dt);
+  moveBombs(s, dt);
+  moveBooms(s, dt);
   moveShots(s, dt);
   movePickups(s, dt);
-  bumpShips(s);
   rescue(s);
   tryTrioBlast(s);
   if (s.phase !== 'clear' && s.ships.every((ship) => ship.down)) setPhase(s, 'lost');
 }
 
 function moveShip(s, ship, input, dt) {
-  const active = !!input && (input.held || input.x !== 0 || input.y !== 0);
+  const active = !!input && (input.held || input.bomb || input.x !== 0 || input.y !== 0);
+  const drop = active ? !!input.bomb : ship.wantBomb;
+  if (active) input.bomb = false;
+  ship.wantBomb = false;
   if (active) {
     if (!ship.human) emit(s, 'join', ship.x, ship.y, ship.id);
     ship.human = true;
@@ -187,6 +197,7 @@ function moveShip(s, ship, input, dt) {
     speed *= 0.8;
   }
   fly(s, ship, x, y, speed, dt);
+  if (drop && ship.bomb && s.phase !== 'intro' && s.phase !== 'clear') launch(s, ship);
 
   ship.fire -= dt;
   if (ship.fire <= 0 && (s.phase === 'wave' || s.phase === 'boss' || s.foes.length)) {
@@ -252,6 +263,12 @@ function runPhase(s, dt) {
       s.powerT = 11;
       addPickup(s, needsHeart(s) ? 'heart' : 'power', between(s, 80, s.w - 80), s.top);
     }
+    s.bombT -= dt;
+    if (s.bombT <= 0) {
+      s.bombT = between(s, 9, 13);
+      const waiting = s.pickups.some((p) => p.kind === 'bomb');
+      if (!waiting && s.ships.some((ship) => !ship.bomb)) addPickup(s, 'bomb', between(s, 80, s.w - 80), s.top);
+    }
   }
 }
 
@@ -280,7 +297,9 @@ function addFoe(s, kind, x, y, extra) {
 
 function spawnRandom(s, p) {
   let pick = random(s) * (p.rocks + p.saucers + p.darts);
-  const x = between(s, 70, s.w - 70);
+  // not on top of a ship that's flying up by the edge they come in from
+  let x = between(s, 70, s.w - 70);
+  for (let i = 0; i < 6 && s.ships.some((o) => !o.down && o.y < s.top + 220 && Math.abs(o.x - x) < 130); i++) x = between(s, 70, s.w - 70);
   if ((pick -= p.rocks) < 0) addFoe(s, random(s) < 0.6 ? 'rock' : 'pebble', x, s.top - 60);
   else {
     const f = addFoe(s, (pick -= p.saucers) < 0 ? 'saucer' : 'dart', x, s.top - 60);
@@ -335,7 +354,7 @@ function hurtFoe(s, f, damage, who) {
   if (f.hp > 0) { emit(s, 'tick', f.x, f.y, who); return; }
   f.dead = true;
   if (who >= 0) s.ships[who].pops += 1;
-  emit(s, 'pop', f.x, f.y, who, f.r / 30);
+  emit(s, 'pop', f.x, f.y, who, f.r / 30, f.kind, f.look);
   if (f.kind !== 'worm' || random(s) < 0.5) addPickup(s, 'star', f.x, f.y);
   if (f.kind === 'saucer') addPickup(s, 'star', f.x + 24, f.y - 10);
   if (f.kind === 'worm') splitWorm(s, f);
@@ -488,7 +507,7 @@ function moveFoes(s, dt) {
         if (f.hp <= 0) {
           f.dead = true;
           if (f.kind === 'worm') splitWorm(s, f);
-          emit(s, 'pop', f.x, f.y, ship.id, f.r / 30);
+          emit(s, 'pop', f.x, f.y, ship.id, f.r / 30, f.kind, f.look);
         }
       }
       break;
@@ -497,11 +516,11 @@ function moveFoes(s, dt) {
   compact(s.foes);
 }
 
-function nearestShip(s, x, y) {
+function nearestShip(s, x, y, able = null) {
   let best = null;
   let bestD = Infinity;
   for (const ship of s.ships) {
-    if (ship.down) continue;
+    if (ship.down || (able && !able(ship))) continue;
     const d = Math.hypot(ship.x - x, ship.y - y);
     if (d < bestD) { bestD = d; best = ship; }
   }
@@ -541,6 +560,7 @@ function moveBoss(s, b, dt) {
     }
     emit(s, 'bossShot', b.x, b.y);
   }
+  if (b.y < s.top + 80) return; // still arriving: a ship up here gets time to move
   for (const ship of s.ships) {
     if (Math.hypot(ship.x - b.x, ship.y - b.y) < b.r + SHIP_R) hurtShip(s, ship);
   }
@@ -553,7 +573,7 @@ function hurtBoss(s, damage) {
   if (b.hp > 0) return;
   emit(s, 'bossPop', b.x, b.y, -1, 4);
   s.boss = null;
-  for (const f of s.foes) { f.dead = true; emit(s, 'pop', f.x, f.y, -1, 1); }
+  for (const f of s.foes) { f.dead = true; emit(s, 'pop', f.x, f.y, -1, 1, f.kind, f.look); }
   compact(s.foes);
   s.shots.length = 0;
   // friends come back with every heart for the next planet
@@ -593,29 +613,46 @@ export function hurtShip(s, ship) {
   return true;
 }
 
-// ---- helping each other ----
+// ---- bombs: one charge, straight up, and everything in a big circle pops ----
 
-// Two ships in the same spot nudge each other apart, softly: flying close together is the point.
-function bumpShips(s) {
-  for (let i = 0; i < 3; i++) {
-    for (let j = i + 1; j < 3; j++) {
-      const a = s.ships[i];
-      const b = s.ships[j];
-      if (a.down || b.down) continue;
-      const dx = b.x - a.x || 0.01;
-      const dy = b.y - a.y;
-      const d = Math.hypot(dx, dy);
-      if (d >= 58) continue;
-      const push = (58 - d) * 0.25;
-      a.x -= (dx / d) * push;
-      a.y -= (dy / d) * push;
-      b.x += (dx / d) * push;
-      b.y += (dy / d) * push;
-      keepIn(s, a);
-      keepIn(s, b);
-    }
-  }
+function launch(s, ship) {
+  ship.bomb = false;
+  s.bombs.push({ id: s.nextId++, x: ship.x, y: ship.y - 40, who: ship.id, left: BOMB_RANGE, dead: false });
+  emit(s, 'bomb', ship.x, ship.y - 40, ship.id);
 }
+
+function moveBombs(s, dt) {
+  for (const b of s.bombs) {
+    b.y -= BOMB_SPEED * dt;
+    b.left -= BOMB_SPEED * dt;
+    const hit = b.left <= 0 || b.y < s.top + 50
+      || (s.boss && Math.hypot(b.x - s.boss.x, b.y - s.boss.y) < s.boss.r + 16)
+      || s.foes.some((f) => Math.hypot(b.x - f.x, b.y - f.y) < f.r + 16);
+    if (!hit) continue;
+    b.dead = true;
+    s.booms.push({ id: b.id, x: b.x, y: b.y, who: b.who, t: 0, boss: false, dead: false });
+    emit(s, 'boom', b.x, b.y, b.who, BOMB_R / 100);
+  }
+  compact(s.bombs);
+}
+
+// The blast spreads outward, so things go off one after another, near ones first.
+function moveBooms(s, dt) {
+  for (const b of s.booms) {
+    b.t += dt;
+    const reach = BOMB_R * Math.sqrt(Math.min(1, b.t / BOOM_SECONDS));
+    const inside = (o, r) => Math.hypot(o.x - b.x, o.y - b.y) < reach + r;
+    const count = s.foes.length;
+    for (let i = 0; i < count; i++) if (!s.foes[i].dead && inside(s.foes[i], s.foes[i].r * 0.5)) hurtFoe(s, s.foes[i], 9, b.who);
+    compact(s.foes);
+    for (const shot of s.shots) if (inside(shot, 0)) shot.dead = true;
+    if (s.boss && !b.boss && inside(s.boss, s.boss.r)) { b.boss = true; hurtBoss(s, 26); }
+    if (b.t >= BOOM_SECONDS) b.dead = true;
+  }
+  compact(s.booms);
+}
+
+// ---- helping each other ----
 
 function rescue(s) {
   for (const lost of s.ships) {
@@ -658,11 +695,14 @@ function addPickup(s, kind, x, y) {
 }
 
 function movePickups(s, dt) {
+  // one bomb each, so a full ship leaves it for a friend; people come before the computer
+  const wanted = s.ships.some((o) => o.human && !o.down && !o.bomb);
+  const canCarry = (o) => !o.bomb && (o.human || !wanted);
   for (const p of s.pickups) {
     p.t += dt;
     p.y += (p.kind === 'star' ? 105 : 85) * fall(s) * dt;
     if (p.y > s.h + 40) { p.dead = true; continue; }
-    const ship = nearestShip(s, p.x, p.y);
+    const ship = nearestShip(s, p.x, p.y, p.kind === 'bomb' ? canCarry : null);
     if (!ship) continue;
     const dx = ship.x - p.x;
     const dy = ship.y - p.y;
@@ -680,7 +720,8 @@ function collect(s, ship, p) {
       s.trio += 1;
       if (trioReady(s)) emit(s, 'trioReady');
     }
-  } else if (p.kind === 'heart') ship.hearts = Math.min(MAX_HEARTS, ship.hearts + 1);
+  } else if (p.kind === 'bomb') ship.bomb = true;
+  else if (p.kind === 'heart') ship.hearts = Math.min(MAX_HEARTS, ship.hearts + 1);
   else ship.power = Math.min(3, ship.power + 1);
-  emit(s, p.kind, p.x, p.y, ship.id);
+  emit(s, p.kind === 'bomb' ? 'gotBomb' : p.kind, p.x, p.y, ship.id);
 }

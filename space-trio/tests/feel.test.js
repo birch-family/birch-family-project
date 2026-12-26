@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createFeel } from '../src/feel.js';
-import { KEYS, pickShipForPad, stickMove } from '../src/input.js';
+import { BOMB_KEYS, KEYS, pickShipForPad, stickMove } from '../src/input.js';
 import { createQuality, deviceClass } from '../src/quality.js';
 
 test('a boss popping freezes, then slows, then the game runs at full speed again', () => {
@@ -64,4 +64,6 @@ test('controllers take the ships nobody is flying, pink first; a fourth gets non
 test('each player has four keys of their own', () => {
   assert.equal(Object.keys(KEYS).length, 12);
   for (const ship of [0, 1, 2]) assert.deepEqual(Object.values(KEYS).filter((k) => k[0] === ship).map((k) => k[1]).sort(), ['down', 'left', 'right', 'up']);
+  for (const [code, ship] of Object.entries(BOMB_KEYS)) assert.ok(!KEYS[code] && ship >= 0 && ship < 3, code);
+  assert.deepEqual(new Set(Object.values(BOMB_KEYS)), new Set([0, 1, 2]));
 });

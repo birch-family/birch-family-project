@@ -71,6 +71,13 @@ body:is([data-mode="title"], [data-mode="far"], [data-mode="lobby"]) :is(.hud, .
 .card[data-cpu="true"] { border-style: dashed; }
 .card .hearts { color: #ff8495; letter-spacing: 1px; font-weight: 800; }
 .card .stars { font-variant-numeric: tabular-nums; }
+.card { position: relative; }
+/* the bomb this ship is carrying; laid over the corner so the bar never changes height */
+.charge { position: absolute; right: 7px; bottom: 5px; display: flex; align-items: center; gap: 4px; color: #ff8a3d; opacity: 0; }
+.card.armed .charge { opacity: 1; }
+.charge svg { width: 20px; height: 20px; }
+.charge kbd { padding: 0 5px; font-size: 13px; color: var(--ink); }
+body.touch .charge kbd { display: none; }
 
 .tools { display: flex; gap: 6px; pointer-events: auto; }
 .tool {
@@ -103,7 +110,7 @@ body:is([data-mode="title"], [data-mode="far"], [data-mode="lobby"]) :is(.hud, .
 .boss { visibility: hidden; }
 .boss.on { visibility: visible; }
 
-/* ---- joysticks: each player's third of the bottom of the screen ---- */
+/* ---- joysticks and bomb buttons: each player's third of the bottom of the screen ---- */
 
 .sticks {
   position: fixed;
@@ -113,7 +120,27 @@ body:is([data-mode="title"], [data-mode="far"], [data-mode="lobby"]) :is(.hud, .
   padding-bottom: env(safe-area-inset-bottom);
   background: rgba(11, 13, 38, 0.6);
 }
-.stick { --size: clamp(92px, 17vmin, 150px); display: grid; place-items: center; height: calc(var(--size) + 16px); touch-action: none; }
+.pad { display: flex; align-items: center; justify-content: center; }
+.bomb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: clamp(52px, 10vmin, 84px);
+  aspect-ratio: 1;
+  margin-right: clamp(10px, 4vw, 64px); /* nearer its own joystick than the next one */
+  padding: 0;
+  border: 3px solid var(--c);
+  border-radius: 50%;
+  background: none;
+  color: var(--ink);
+  opacity: 0.35;
+  touch-action: none;
+}
+.bomb svg { width: 62%; height: 62%; }
+.bomb.armed { opacity: 1; background: #d9481c; animation: armed 0.9s ease-in-out infinite alternate; }
+.bomb.armed:active { transform: scale(0.92); }
+@keyframes armed { to { box-shadow: 0 0 0 6px rgba(255, 138, 61, 0.45); } }
+.stick { flex: 1; min-width: 0; --size: clamp(92px, 17vmin, 150px); display: grid; place-items: center; height: calc(var(--size) + 16px); touch-action: none; }
 .stick span {
   display: grid;
   place-items: center;
@@ -126,8 +153,8 @@ body:is([data-mode="title"], [data-mode="far"], [data-mode="lobby"]) :is(.hud, .
 }
 /* on several devices each screen has one joystick, for its own ship */
 .sticks[data-solo] { grid-template-columns: 1fr; }
-.sticks[data-solo] .stick { display: none; }
-.sticks[data-solo="pink"] .pink, .sticks[data-solo="blue"] .blue, .sticks[data-solo="yellow"] .yellow { display: grid; }
+.sticks[data-solo] .pad { display: none; }
+.sticks[data-solo="pink"] .pink, .sticks[data-solo="blue"] .blue, .sticks[data-solo="yellow"] .yellow { display: flex; }
 .stick i { width: 46%; height: 46%; border-radius: 50%; background: var(--c); box-shadow: inset 0 -5px 0 rgba(0, 0, 0, 0.22); }
 
 .banner {
@@ -167,7 +194,9 @@ body:is([data-mode="title"], [data-mode="far"], [data-mode="lobby"]) :is(.hud, .
 .ships li { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .ships canvas { width: 84px; height: 84px; }
 .ships b { color: var(--c); font-size: 18px; font-weight: 800; }
-.keys { display: flex; gap: 3px; }
+.keys { display: flex; align-items: center; gap: 3px; }
+.keys svg { width: 20px; height: 20px; color: #ff8a3d; }
+.art { position: absolute; }
 kbd {
   min-width: 24px;
   padding: 2px 4px;
@@ -240,6 +269,10 @@ kbd {
 @media (max-width: 560px) {
   .panel { padding: 20px 16px; }
   .card { padding: 4px 8px; font-size: 14px; }
+  /* three narrow columns: the button goes above the joystick */
+  .sticks:not([data-solo]) .pad { flex-direction: column-reverse; padding-top: 8px; }
+  .sticks:not([data-solo]) .stick { flex: none; width: 100%; }
+  .sticks:not([data-solo]) .bomb { margin: 0; }
 }
 
 /* not much height: the lobby's code goes beside the ships */
@@ -273,4 +306,5 @@ kbd {
 
 @media (prefers-reduced-motion: reduce) {
   .banner { transition: none; transform: none; }
+  .bomb.armed { animation: none; }
 }
