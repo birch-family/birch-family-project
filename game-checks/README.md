@@ -420,37 +420,21 @@ boxes found.
     your own. A place is where you stood, as WoW gives addons no other position, and none in dungeons. Up to 300, shared
     by your characters; they stay on the Deck.
   - **Beacons on herbs and ore** (`/w60 dots` switches it, any character with Find Herbs or Find Minerals on): a beam
-    of light on the nearest one it knows of. It finds them in two ways. **Neither is proven in the real game yet.**
-    - **What you come near:** with a gamepad WoW picks what Interact would act on, up to 20 yards ahead, and tells addons
-      (the loot icon goes by the same). If that's a herb or ore, it's marked at once. How far off it is isn't said, so the
-      place is a guess until you can reach it. If WoW gives it a nameplate, the beam stands right on it.
-    - **The dots on the minimap**, if WoW answers questions about them:
-    - **How it reads the dots:** WoW gives addons no list of them. `Dots.lua` asks the minimap, point by point, what the
-      mouse would find there (`Minimap:UpdateMouseoverAtPoint`, then `C_TooltipInfo.GetMinimapMouseover`). The tracking
-      that's on says herb or ore; the name can be hidden. Blizzard documents neither the point's unit nor when the
-      answer comes, so it tries 148 ways and keeps the one that puts a dot on the same spot in the world after you've
-      moved on both north-south and east-west. So **walk about a little the first time**, with dots on the minimap;
-      chat says when it's found. That's saved per build of WoW.
-    - **They stay** for 45 minutes, also when you switch tracking (those get small pins on the minimap too). One goes when
-      you gather there, or when its tracking is on, you're near, and three looks don't find it, or when you came near it
-      before and now stand there six seconds without WoW offering it. What answers to both
-      trackings, like a mailbox, is dropped.
-    - **One beam at a time**, on WoW's own map pin, with WoW's distance under it. Your own map pin is left alone: then, or if
-      WoW shows no beacon, an arrow with the distance points there instead. It stays up close, too: WoW may drop
-      its pin once you arrive, and the arrow takes over.
-    - **No up or down arrows:** WoW doesn't tell addons a dot's height. Nothing in dungeons, and no looking in a fight.
-    - **1.28.0 in the real game:** WoW took every question without an error and answered none, with ore about. It had tried 44
-      ways, without real pixels, a screen measured from the top, shares of the screen or yards; 1.28.1 has those too. It also
-      notes what kind of answer comes, and what WoW says under the real mouse (hold it on a dot for a few seconds):
-      if only the real mouse gets an answer, addons are shut out. `/w60 dots status` says how it's going.
-    - **1.28.1 in the real game:** 1,461 looks, no name for any point. About half the answers were an empty tooltip, the rest
-      nothing at all, which it had counted as the same. 1.28.2 takes an answer unlike most others for a possible dot, which has to
-      prove itself like any other. Diagnostics tell the kinds of answers apart by how was asked.
-    - **1.28.2 in the real game:** it saw an Earthroot and didn't mark it, because it asked `UnitExists` about it, which says no
-      for objects (the simulator said yes). Under the real mouse a dot does answer, its name hidden; no other way of asking
-      has. 1.28.3 knows more ways, and with the mouse on a dot it tries them all there, for Diagnostics.
-    - `/w60 dots clear` drops the marks, `/w60 dots retry` works the minimap out again. Diagnostics has a "Dot beacons" line.
-    - Blizzard's 1.60.2 test version no longer has `UpdateMouseoverAtPoint`. If that goes live, no new dots are found.
+    of light on the nearest one you've come near.
+    - **How it finds them:** with a gamepad WoW picks what Interact would act on, up to 20 yards ahead, and tells addons. If
+      that's a herb or ore, it's marked at once. How far off it is isn't said. The step that brings it into reach is the best
+      clue (about 5 yards), so expect the mark to be a yard or two off.
+    - **Picked:** it goes when your Herb Gathering or Mining cast finishes, or when the loot window says where the loot is from.
+    - **They stay** for 45 minutes, also when you walk off or switch tracking (those get small pins on the minimap too). One goes
+      when you look right at its place from close by for six seconds and WoW finds nothing there. That's
+      only counted with the controller in use: with the mouse, Blizzard switches its Interact back and it finds little.
+    - **One beam at a time:** on the thing's nameplate while it has one, else on WoW's own map pin, with WoW's distance under it.
+      Whenever that beam isn't really on the screen (a map pin of your own, WoW's pin without a place yet, behind you, or so near
+      that WoW thinks you've arrived) an arrow with the distance shows the way. In 1.28.3 there could be neither, which looked
+      like the beacon flickering off or vanishing.
+    - `/w60 dots clear` drops the marks. Diagnostics has a "Dot beacons" line. Nothing in dungeons: WoW gives no position there.
+    - **Not from the minimap's yellow dots:** 1.28 asked the minimap what they are (`Minimap:UpdateMouseoverAtPoint`), 148 ways
+      and hundreds of looks a session. In the real game only the real mouse gets an answer, never an addon, so 1.29.0 took it out.
   - **This session** (`/w60 session`): gold and experience an hour, best drops and best spot. The page shows the
     last five sessions per character under **Last session**, with the spots that paid best and what killed you.
 - **Mage Portals** (any character: the **Mage Portals** button in the checklist window and the JB menu, or `/w60 portals`).
@@ -496,7 +480,19 @@ boxes found.
   - **Bodies you aren't facing** share one bag mid-screen, out of combat ("Loot: Kolkar Drudge +2"), and are
     counted in the Nearby list ("Kolkar Drudge x2 · loot"). The game's `UNIT_LOOT` event says which bodies
     have loot for you, wherever you look or stand. As a fallback, mobs you targeted, or whose nameplate went
-    during a fight, are asked about once a second. Each is kept for three minutes.
+    during a fight, are asked about once a second. One with loot is kept for ten minutes after WoW last said so (from
+    over 40 yards off its "no loot" isn't believed: it may only mean you're too far away), others for three.
+  - **One marker at a time** (1.29.0) for everything you can pick up, beacons on herbs and ore included. First what you face or your dead
+    target, else the nearest loot within 60 yards (or nearer than the nearest herb), else the nearest herb or ore. It's a
+    bag, a beam or an arrow, never two of them, and "+2" on it counts the other loot. The Nearby list has them all; click a row to
+    drop it, its beacon and waypoint included. The simulator counts the markers on every frame of the beacon tests.
+  - **Over the body itself** (1.29.0): the nearest one from 8 to 150 yards off whose place is known gets the bag and a beam standing
+    where it lies, on WoW's own map pin, also while you fight. Whenever that pin isn't on screen it's
+    the bag mid-screen again, with its arrow. It's as exact as the place is (below). Not in dungeons. "Light beams and lines" switches it off.
+  - **Chests, herbs and ore you turn away from** (1.29.0) stay too, for fifteen minutes (three in a dungeon): in the Nearby list, and on
+    the same bag and arrow, unless they have a beacon. WoW tells an addon about one only while its Interact is on it, so
+    you have to have faced it once, near enough for WoW to say it can be looted. It goes when you loot it, click its
+    row, or look right at its place for six seconds and WoW finds nothing there.
   - **In a group** a body with loot isn't always yours (group loot gives each body to one member first), and WoW
     doesn't document whether `UNIT_LOOT` and `CanLootUnit`'s "has loot" mean loot for you or for anyone. A bag
     goes by "has loot", near or far. (1.23.0 also wanted its second answer, "can loot", but in a real dungeon
@@ -513,7 +509,7 @@ boxes found.
     which way you face. So once a second while you fight your target, and at each spell, the addon notes the way
     you face and how far range checks say it is (in steps of 5 yards, up to 40). The last good note before it
     dies is the spot, and it isn't moved after that. The arrow points there, with "~25 yd" beside it. Expect it to
-    be some yards off. Under 8 yards there's no arrow; 150 yards from where you stood, the body is dropped.
+    be some yards off. Under 8 yards there's no arrow; over 300 yards from where you stood, there's no bag.
   - **Correcting the direction** (1.24.0): the first spot is straight ahead of where you faced, but you can shoot
     something well to your side, and then it's off by that angle. After the fight WoW gives two more clues: the
     moment your dead target is within 28 yards, and the moment its Interact picks the body in front of you. Each

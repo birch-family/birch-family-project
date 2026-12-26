@@ -3134,6 +3134,10 @@ do
     check(near.softinteract and near.softinteract.kind == "loot" and WarlockSixtyDB.questDrops["stolen silver"]["Raptor Nest Pile"], "...until you loot the quest item from one")
     WarlockSixtyDB.questDrops["stolen silver"] = nil
 
+    u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); settle()
+    check(count() == 0 and rowText():find("Raptor Nest Pile · loot", 1, true), "turned away from, something you've looted before stays in the Nearby list")
+    hh.clearLoot("Raptor Nest Pile"); check(not rowText():find("Raptor Nest", 1, true), "...until you click it away")
+
     -- in a dungeon WoW may hide its name: the game's own yes still marks it
     for i = #objs, 1, -1 do if objs[i].type == "item" and not objs[i].text:find("Serpentbloom") then table.remove(objs, i) end end
     fire("QUEST_LOG_UPDATE"); settle()
@@ -3377,7 +3381,7 @@ do
       take["Creature-0-40"] = nil; u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED")
       fire("UNIT_LOOT", "Creature-0-40", false); second()
       check(p.art.shown and not p.art.count.text:find("+1", 1, true), "looted, it's no longer counted")
-      north = 400; second()
+      north = 500; second()
       check(not p.art.shown, "far away, it's left behind")
       UnitPosition = function() return nil end; second()
       check(p.art.shown and not guide().shown, "in a dungeon, where WoW doesn't say where you are, there's a bag but no arrow")
@@ -3388,10 +3392,70 @@ do
       WarlockSixtyDB.opt.huntLootOff = nil
       fire("UNIT_LOOT", "Creature-0-42", true)
       check(p.art.shown and p.art.count.text == "Loot: a body", "a body it can't name still gets a bag")
-      T = T + 181; second()
-      check(not p.art.shown and not w.shown, "after three minutes it's dropped")
+      T = T + 400; second(); check(p.art.shown, "it's kept for a good while")
+      T = T + 201; second()
+      check(not p.art.shown and not w.shown, "after ten minutes it's dropped")
       local st = hh.ui().stats
       check(st.lootYes == 6 and st.lootNo == 5, "Diagnostics count the game's loot events")
+      -- a body you leave behind: from far off WoW says "no loot" of any body, which doesn't count
+      do
+        UnitPosition = function() return north, west, 0, 1 end
+        north, west, facing, speed = 100, 50, 0, 0
+        CanLootUnit = function() local close = north < 200; return close and take["Creature-0-60"] == true, false end
+        take["Creature-0-60"] = true; fire("UNIT_LOOT", "Creature-0-60", true); second()
+        check(p.art.shown and hh.ui().bodies["Creature-0-60"].asked, "a body WoW says has loot when asked")
+        north = 260; second(); second()
+        check(p.art.shown and way.shown and math.abs(math.abs(way.angle) - math.pi) < 0.05, "160 yards on, WoW says it has none: the bag stays, with the arrow back")
+        north = 110; take["Creature-0-60"] = nil; second()
+        check(not p.art.shown and not hh.ui().bodies["Creature-0-60"], "back near it, no means no")
+        CanLootUnit = nil
+      end
+      -- a herb you turn away from
+      do
+        local cursorWas, close, ids = SetUnitCursorTexture, false, 0
+        SetUnitCursorTexture = function(tex, x) if not u[x] or not u[x].object then return false end tex.GetAtlas = function() return "Cursor Crosshair_GatherHerbs_64" end return true end
+        UnitIsInInteractRange = function() return close end
+        local function herb(name) ids = ids + 1; u.softinteract = { name, "GameObject-0-9" .. ids, object = true, friendly = true }; fire("PLAYER_SOFT_INTERACT_CHANGED"); return u.softinteract[2] end
+        local function away() u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); ticks(); second() end
+        local function pick(guid) GetNumLootItems, GetLootSourceInfo = function() return 1 end, function() return guid, 1 end; fire("LOOT_OPENED"); GetNumLootItems, GetLootSourceInfo = nil, nil; fire("LOOT_CLOSED") end
+        north, west, facing, speed = 100, 50, 0, 7
+        local guid = herb("Earthroot"); second()
+        local own = near.softinteract
+        check(own and own.kind == "take" and own.art.shown and own.art.count.text == "Loot: Earthroot" and not p.art.shown and not guide().shown, "a herb you face has its bag as before, and no arrow")
+        close, speed, north = true, 0, 113; ticks()
+        facing = math.pi; away()
+        check(near.softinteract == nil and p.art.shown and p.art.count.text == "Loot: Earthroot" and rowText() == "Earthroot · loot", "turned away from, its bag and its row stay")
+        north = 73; second()
+        check(way.shown and math.abs(math.abs(way.angle) - math.pi) < 0.05 and math.abs(yards() - 44) <= 1, "walk off, and an arrow leads back, with the distance")
+        T = T + 700; second(); check(p.art.shown, "twelve minutes on it's still there")
+        state.combat = true; second(); check(not p.art.shown, "not mid-screen while you fight")
+        state.combat = false; second(); check(p.art.shown, "...back after")
+        -- a second one, seen from further off
+        close, speed, west, facing = false, 7, 150, 0; herb("Peacebloom"); away()
+        check(p.art.count.text == "Loot: Peacebloom +1", "the nearest is named, the other counted")
+        hh.clearLoot("Peacebloom"); check(p.art.count.text == "Loot: Earthroot", "clicked away in the Nearby list, it's gone")
+        -- back to the first, and pick it
+        north, west, close, speed = 113, 50, true, 0
+        u.softinteract = { "Earthroot", guid, object = true, friendly = true }; fire("PLAYER_SOFT_INTERACT_CHANGED"); ticks()
+        pick(guid); ticks(); away()
+        check(not p.art.shown and rowText() == "", "picked, it's gone, though WoW offered it a moment longer")
+        -- a vein with more in it
+        u.softinteract = { "Copper Vein", "GameObject-0-990", object = true, friendly = true }; fire("PLAYER_SOFT_INTERACT_CHANGED"); pick("GameObject-0-990")
+        T = T + 6; settle(); second(); away()
+        check(p.art.shown and p.art.count.text == "Loot: Copper Vein", "still offered seconds later there's more in it, so it stays")
+        -- somebody else takes it: you come back, look at its place, and WoW offers nothing
+        north, facing = 109, math.pi; for _ = 1, 8 do second() end
+        check(p.art.shown, "standing by it with your back to it doesn't remove it")
+        facing = 0; second(); check(p.art.shown, "a glance doesn't either")
+        cv.SoftTargetInteractRange = 10; for _ = 1, 9 do second() end
+        check(p.art.shown, "nor does the mouse, with which WoW finds nothing"); cv.SoftTargetInteractRange = 20
+        for _ = 1, 6 do second() end
+        check(not p.art.shown and not w.shown, "looking right at its place for a few seconds with nothing there does")
+        herb("Silverleaf"); away(); UnitPosition = function() return 0, 0, 0, 530 end; second()
+        check(not p.art.shown, "on another continent it isn't shown")
+        T = T + 901; second(); check(not next(hh.ui().bodies) and not w.shown, "after fifteen minutes it's forgotten")
+        SetUnitCursorTexture, UnitIsInInteractRange = cursorWas, function() return false end
+      end
       -- shot while standing at an angle to it: the spot is off by that angle, until WoW says more
       do
         local A, cid, was = hh.ui().aim, CheckInteractDistance, WarlockSixtyDB.diag.aim
@@ -4287,261 +4351,241 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
   end
   toolsSim()
 
-  -- ---------- beacons on the minimap's yellow dots (Dots.lua) ----------
+  -- ---------- beacons on herbs, ore and loot (Dots.lua) ----------
   function dotsSim()
-    local keep = { UnitPosition, GetPlayerFacing, C_Minimap, C_TooltipInfo, C_Map, C_SuperTrack, C_Navigation, UiMapPoint, CreateVector2D, GetTime, ns.isSecret, GetNumLootItems, GetLootSlotLink, GetLootSourceInfo, GetItemInfo, issecretvalue, GetCVar, debugprofilestop }
-    GetPhysicalScreenSize = function() return 1920, 1080 end
-    debugprofilestop = nil -- a fixed number of points a frame
-    local north, west, facing, clockNow, view, turning = 0, 0, 0, 9000, 200, "0"
+    local names = { "UnitPosition", "GetPlayerFacing", "C_Minimap", "C_Map", "C_SuperTrack", "C_Navigation", "UiMapPoint", "CreateVector2D", "GetTime", "GetNumLootItems", "GetLootSlotLink", "GetLootSourceInfo", "GetItemInfo",
+      "issecretvalue", "GetCVar", "UnitExists", "UnitName", "UnitGUID", "UnitIsGameObject", "SetUnitCursorTexture", "UnitIsInInteractRange", "GetUnitSpeed", "C_NamePlate", "CanLootUnit", "UnitHasLootInteraction", "C_InputInterfaceStyle" }
+    local keep = {}
+    for _, k in ipairs(names) do keep[k] = _G[k] end
+    local north, west, facing, clockNow, cv = 0, 0, 0, 9000, { SoftTargetInteract = "1", SoftTargetInteractRange = "20", GamePadEnable = "1" }
     GetTime = function() return clockNow end
     UnitPosition, GetPlayerFacing = function() return north, west, 0, 1 end, function() return facing end
-    GetCVar = function(k) if k == "rotateMinimap" then return turning end return keep[17] and keep[17](k) end
-    -- what's really out there. A mailbox answers whatever is tracked.
-    local world = { { "herb", 60, 40 }, { "herb", -50, 70 }, { "herb", 90, -80 }, { "ore", 20, -60 }, { "ore", -90, -30 }, { "both", -30, -100 } }
-    local on, names = "herb", nil -- names: nil is hidden from addons
+    GetCVar = function(k) if cv[k] then return cv[k] end return keep.GetCVar and keep.GetCVar(k) end
+    CanLootUnit, UnitHasLootInteraction, C_NamePlate = nil, nil, nil
+    local on = "herb"
     local SECRET = setmetatable({}, { __tostring = function() error("a hidden value was used") end })
     issecretvalue = function(v) return v == SECRET end
-    C_Minimap = { GetViewRadius = function() return view end, GetNumTrackingTypes = function() return 2 end,
+    C_Minimap = { GetViewRadius = function() return 200 end, GetNumTrackingTypes = function() return 2 end,
       GetTrackingInfo = function(i) return ({ { name = "Find Herbs", spellID = 2383, active = on == "herb" }, { name = "Find Minerals", spellID = 2580, active = on == "ore" } })[i] end }
-    -- the minimap: 200 wide, its middle at 1000, 700, scale 0.8; UIParent's scale 1. truth: what the point is measured in
-    local truth, late, realSize = "middle", false, 1
-    local askedAt, frameNo, softly, badCalls, asks = nil, 0, false, 0, 0
-    Minimap.GetWidth, Minimap.GetCenter = function() return 200 end, function() return 1000, 700 end
-    Minimap.GetEffectiveScale, Minimap.IsVisible, Minimap.IsMouseOver = function() return 0.8 end, function() return true end, function() return false end
+    Minimap.GetWidth, Minimap.GetEffectiveScale = function() return 200 end, function() return 0.8 end
     UIParent.GetEffectiveScale = function() return 1 end
-    local needSoft, oddly = false, nil -- oddly: how it answers for a dot when it gives no tooltip, only another kind of nothing
-    Minimap.SetUsingSoftCursor = function(_, v) softly = v end
-    Minimap.UpdateMouseoverAtPoint = function(_, x, y) askedAt = { x, y, frameNo }; asks = asks + 1 end
-    local READ = {
-      middle = function(x, y) return x / 100, y / 100 end,
-      screen = function(x, y) return (x / 0.8 - 1000) / 100, (y / 0.8 - 700) / 100 end,
-      cornerDown = function(x, y) return x / 100 - 1, 1 - y / 100 end,
-      partDown = function(x, y) return x * 2 - 1, 1 - y * 2 end,
-      -- (a screen of 1920 by 1080: 768 units high, so 1.40625 pixels a unit)
-      pixelDown = function(x, y) return (x / 1.40625 / 0.8 - 1000) / 100, ((768 - y / 1.40625) / 0.8 - 700) / 100 end,
-      screenPart = function(x, y) return (x * 768 * 16 / 9 / 0.8 - 1000) / 100, (y * 768 / 0.8 - 700) / 100 end,
-      yards = function(x, y) return x / view, y / view end,
-      world = function(x, y) return -(y - west) / view, (x - north) / view end,
-    }
-    C_TooltipInfo = { GetMinimapMouseover = function()
-      local none = nil
-      if oddly == "nothing" then none = { type = 21, lines = {} } end
-      if not askedAt or (needSoft and not softly) or (late and askedAt[3] == frameNo) then return none end
-      local u, v = READ[truth](askedAt[1], askedAt[2])
-      if u * u + v * v > 1 then return none end
-      local r, f = view * realSize, turning == "1" and facing or 0
-      for _, o in ipairs(world) do
-        if o[1] == on or o[1] == "both" then
-          local dn, dw = (o[2] - north) / r, (o[3] - west) / r
-          local ou, ov = dn * math.sin(f) - dw * math.cos(f), dn * math.cos(f) + dw * math.sin(f)
-          if (ou - u) ^ 2 + (ov - v) ^ 2 < 0.07 ^ 2 then
-            if oddly == "empty" then return { type = 21, lines = {} } elseif oddly == "nothing" then return nil end
-            return { lines = { { leftText = names and names[o[1]] or SECRET } } }
-          end
-        end
-      end
-      return none
-    end }
-    -- the world map and WoW's own beacon
-    local pinIs, tracked, corpse, questWas, shows = nil, false, false, 55, true
+    -- the world map and WoW's own beacon: its frame is there at once, its place on the screen comes later (valid), or never
+    local pinIs, tracked, corpse, questWas, valid, edge, pins = nil, false, false, 55, true, false, 0
     local navFrame = widget("NavFrame")
     CreateVector2D = function(x, y) return { x = x, y = y } end
     UiMapPoint = { CreateFromCoordinates = function(id, x, y) return { uiMapID = id, position = { x = x, y = y } } end }
     C_Map = { GetBestMapForUnit = function() return 1411 end, CanSetUserWaypointOnMap = function() return true end,
       GetMapPosFromWorldPos = function(_, v) return 1411, { x = 0.5 - v.y / 2000, y = 0.5 - v.x / 2000 } end,
       HasUserWaypoint = function() return pinIs ~= nil end, GetUserWaypoint = function() return pinIs end,
-      SetUserWaypoint = function(p) pinIs = p; return true end, ClearUserWaypoint = function() pinIs, tracked = nil, false end }
+      SetUserWaypoint = function(p) pinIs = p; pins = pins + 1; return true end, ClearUserWaypoint = function() pinIs, tracked = nil, false end }
     C_SuperTrack = { IsSuperTrackingCorpse = function() return corpse end, GetSuperTrackedQuestID = function() return questWas end,
       SetSuperTrackedQuestID = function(q) questWas = q end, SetSuperTrackedUserWaypoint = function(v) tracked = v; if v then questWas = nil end end,
       IsSuperTrackingAnything = function() return tracked or questWas ~= nil end }
-    C_Navigation = { GetFrame = function() return shows and tracked and navFrame or nil end, HasValidScreenPosition = function() return true end, WasClampedToScreen = function() return false end }
-    local function pinSpot() return pinIs and { (0.5 - pinIs.position.y) * 2000, (0.5 - pinIs.position.x) * 2000 } end
-    local function off(m, i) return m and math.sqrt((m.x - world[i][2]) ^ 2 + (m.y - world[i][3]) ^ 2) or 999 end
-
-    WarlockSixtyDB.dots = nil
-    local dsn = alt("Testherb", "Mage", "MAGE", {}, 9)
-    local D = dsn.dots
-    local function frames60(seconds, vn, vw)
-      for _ = 1, seconds * 60 do
-        clockNow, frameNo = clockNow + 1 / 60, frameNo + 1
-        north, west = north + (vn or 0) / 60, west + (vw or 0) / 60
-        local r = D.ui().run
-        if r.shown then r.scripts.OnUpdate(r, 1 / 60) end
-      end
-    end
-    local function find(most) -- there and back on a slant until it knows the way
-      local t = 0
-      while not D.ui().known and t < most do local leg = math.floor(t / 14) % 2 == 0 and 1 or -1; frames60(1, 6 * leg, 5 * leg); t = t + 1 end
-    end
-    local function start() north, west, facing = -60, -40, 0; D.slash("retry"); D.clear(); fire("MINIMAP_UPDATE_TRACKING") end
-    local function live() local t = {}; for _, m in ipairs(D.ui().marks) do if m.n >= 2 and not m.no then t[#t + 1] = m end end return t end
-    local function has(i) for _, m in ipairs(live()) do if off(m, i) < 8 and (m.k == world[i][1]) then return m end end end
-
-    -- whatever WoW means by a point, it's found out by walking
-    local took = {}
-    for _, c in ipairs({ { "middle" }, { "screen" }, { "cornerDown" }, { "partDown" }, { "pixelDown" }, { "screenPart" }, { "yards" }, { "world" }, { "middle", soft = true }, { "middle", half = 0.5 }, { "cornerDown", rot = true }, { "middle", late = true },
-      { "screen", odd = "empty" }, { "pixelDown", odd = "nothing" } }) do
-      truth, needSoft, realSize, turning, late, oddly = c[1], c.soft or false, c.half or 1, c.rot and "1" or "0", c.late or false, c.odd
-      start()
-      local t = 0
-      while not D.ui().known and t < 420 do
-        -- there and back, on a slant, like someone riding about
-        local leg = math.floor(t / 14) % 2 == 0 and 1 or -1
-        if c.rot then facing = (facing + 0.3) % (2 * math.pi) end
-        frames60(1, 6 * leg, 5 * leg); t = t + 1
-      end
-      local k = D.ui().known
-      check(k, "it finds the way: " .. c[1] .. (c.soft and " with the soft cursor" or c.half and ", half the size" or c.rot and ", turning minimap" or c.late and ", answering a frame late" or c.odd and ", a dot gives no tooltip but answers " .. c.odd .. " unlike the rest" or ""))
-      frames60(late and 20 or 4)
-      local worst, seen = 0, 0
-      for _, m in ipairs(live()) do
-        local d = 999
-        for i in ipairs(world) do d = math.min(d, off(m, i)) end
-        worst, seen = math.max(worst, d), seen + 1
-      end
-      took[#took + 1] = t
-      check(seen >= 1 and worst < 8, ("...and its %d marks are within %.1f yards of the real thing (%s, %d s)"):format(seen, worst, k.way.name, t))
-    end
-    truth, late, oddly = "middle", false, nil; start(); find(90)
-    check(not softly, "the soft cursor is off again after each frame")
-
-    -- the marks
-    truth, needSoft, realSize, turning, late, facing = "middle", false, 1, "0", false, 0
-    start(); find(90); D.clear(); north, west = 0, 0; frames60(5)
-    check(D.ui().known and #live() == 4 and has(1) and has(2) and has(3), "three herbs and a mailbox")
-    check(D.ui().state == "beam" and D.ui().beam.shown and D.ui().beam.text.text == "Herb" and off(D.ui().target, 1) < 8, "the beam stands on the nearest")
-    check(pinSpot() and math.abs(pinSpot()[1] - 60) < 8 and math.abs(pinSpot()[2] - 40) < 8, "...by WoW's own map pin, put where the herb is")
-    on = "ore"; fire("MINIMAP_UPDATE_TRACKING"); frames60(12)
-    check(has(1) and has(2) and has(3) and has(4) and has(5), "switched to minerals: the herbs stay, the ore comes in")
-    check(#live() == 5, "the mailbox answered to both, so it's neither and goes")
-    check(D.ui().over.shown and D.ui().over.pins[3].shown, "the herbs, which WoW draws no dots for now, have pins on the minimap")
-    check(off(D.ui().target, 1) < 8, "the ore is only a little nearer than the herb it's on: the beam doesn't hop")
-    north, west = 5, -40; frames60(1)
-    check(off(D.ui().target, 4) < 8 and D.ui().beam.text.text == "Ore", "the beam goes to what's nearest, herb or ore")
-    -- someone else took one
-    table.remove(world, 4); frames60(8)
-    local left = 0; for _, m in ipairs(live()) do if m.k == "ore" then left = left + 1 end end
-    check(left == 1 and has(1), "ore that's gone from the minimap goes, the herbs aren't judged with minerals on")
-    -- you take one
-    GetNumLootItems, GetLootSlotLink, GetLootSourceInfo = function() return 1 end, function() return "|cffffffff|Hitem:70020::::|h[Peacebloom]|h|r" end, function() return "GameObject-0-1-1-1-1618-1" end
-    GetItemInfo = function() return "Peacebloom", "|cffffffff|Hitem:70020::::|h[Peacebloom]|h|r", 1, 5, 1, "", "", 1, "", 1, 10, 7, 9, 0 end
-    north, west = 60, 40; frames60(1); fire("LOOT_OPENED")
-    check(not has(1) and has(2), "gathering one takes its mark away")
-    -- fights, flights and the off switch
-    state.combat = true; frames60(1); local n0 = asks; frames60(1)
-    check(asks == n0 and D.ui().beam.shown, "in a fight it doesn't look, and the beam stays")
-    state.combat = false; frames60(2); check(asks > n0, "after it, it does")
-    shows = false; frames60(3)
-    check(D.ui().arrow and D.ui().arrow.shown and not D.ui().beam.shown and D.ui().state:find("no place on screen", 1, true), "WoW shows no beacon: an arrow with the distance instead")
-    shows = true; frames60(1); check(D.ui().beam.shown and not D.ui().arrow.shown, "and back")
-    pinIs = { uiMapID = 1411, position = { x = 0.1, y = 0.1 } }; frames60(1)
-    check(pinIs.position.x == 0.1 and D.ui().arrow.shown, "your own map pin is left alone")
-    pinIs = nil; frames60(1)
-    D.slash(""); frames60(1)
-    check(not D.ui().run.shown and not D.ui().beam.shown and pinIs == nil and questWas == 55, "switched off: all gone, and WoW leads to your quest again")
-    n0 = asks; frames60(2); check(asks == n0, "...and nothing runs")
-    D.slash(""); frames60(1); check(D.ui().beam.shown, "on again, the marks are still there")
-    on = nil; fire("MINIMAP_UPDATE_TRACKING"); frames60(1)
-    check(D.ui().beam.shown, "also with no tracking at all")
-    -- the way is kept
-    fire("PLAYER_LOGOUT")
-    check(pinIs == nil and WarlockSixtyDB.diag.dots:find("way: middle", 1, true) and WarlockSixtyDB.diag.dots:find("names hidden", 1, true), "at logout the pin goes, and Diagnostics say how it went")
-    on = "herb"; dsn = alt("Testherb", "Mage", "MAGE", {}, 9); D = dsn.dots
-    frames60(1); check(D.ui().known and #live() >= 1, "after a /reload the way and the marks are still known")
-    -- readable names
-    names = { herb = "Peacebloom", both = "Mailbox" }; D.clear(); north, west = 0, 0; frames60(5)
-    check(#live() == 3 and live()[1].name == "Peacebloom", "when WoW does tell the names, they're used and a mailbox is never marked")
-    names = nil
-    -- WoW answers no point, only the real mouse: that's told apart, in chat and in Diagnostics
-    local real, over = C_TooltipInfo.GetMinimapMouseover, false
-    C_TooltipInfo.GetMinimapMouseover = function() if over then return { lines = { { leftText = SECRET } } } end end
-    local tipWas, lineWas = GameTooltip, GameTooltipTextLeft1
-    GameTooltip, GameTooltipTextLeft1 = { IsShown = function() return true end }, { GetText = function() return SECRET end }
-    D.slash("retry"); frames60(12); Minimap.IsMouseOver = function() return true end; over = true; frames60(3)
-    check(not D.ui().known and D.slash("status"):find("0 of 148 ways", 1, true) and D.slash("status"):find("nothing x", 1, true) and D.slash("status"):find("Under your mouse: name hidden/tooltip hidden x", 1, true),
-      "no point answers but the real mouse does: /w60 dots status says so")
-    check(WarlockSixtyDB.diag.dots:find("under the real mouse: name hidden", 1, true), "...and so do Diagnostics")
-    GameTooltip, GameTooltipTextLeft1 = tipWas, lineWas
-    C_TooltipInfo.GetMinimapMouseover, Minimap.IsMouseOver = real, function() return false end
-    D.slash("retry"); find(90)
-    check(D.ui().known and D.slash("status"):find("reading the minimap works", 1, true), "it says so when it works, too")
-    -- the mouse is on a dot: every way is tried there and then
-    truth, needSoft = "screen", true; D.slash("retry"); world = { { "herb", 60, 40 } }; north, west = 0, 0
-    local cursorWas = GetCursorPosition
-    -- (60 yards north, 40 west: 30 up and 20 left of the middle, on a minimap of 100 to the rim)
-    GetCursorPosition = function() return (1000 - 20) * 0.8, (700 + 30) * 0.8 end
-    C_TooltipInfo.GetMinimapMouseover = function() if not softly then return { lines = { { leftText = SECRET } } } end return real() end
-    Minimap.IsMouseOver = function() return true end; frames60(3)
-    check(WarlockSixtyDB.diag.dots:find("tried on a dot under the mouse x", 1, true) and WarlockSixtyDB.diag.dots:find("and back: screen, soft x", 1, true),
-      "with the mouse on a dot, Diagnostics name the way that moves off it and back")
-    GetCursorPosition = cursorWas; C_TooltipInfo.GetMinimapMouseover = real; Minimap.IsMouseOver = function() return false end
-    truth, needSoft = "middle", false; D.slash("retry"); find(90)
-    -- a wrong way is noticed by gathering where nothing is marked
-    world = { { "herb", 60, 40 } }; D.clear(); north, west = -40, 0; frames60(3)
-    for _ = 1, 3 do fire("LOOT_OPENED") end
-    check(not D.ui().known, "three herbs gathered where it saw none: it works the minimap out again")
-    -- WoW's Interact is on a herb: that's marked whatever the minimap says. Here it says nothing at all, as in the real game.
-    C_TooltipInfo.GetMinimapMouseover = function() end
-    local units = { UnitExists, UnitName, UnitGUID, UnitIsGameObject, SetUnitCursorTexture, UnitIsInInteractRange, GetUnitSpeed }
+    C_Navigation = { GetFrame = function() return tracked and navFrame or nil end, HasValidScreenPosition = function() return valid end, WasClampedToScreen = function() return edge end }
     local obj, inReach, speed = nil, false, 0
-    UnitExists = function(x) if x == "softinteract" then return false end return units[1](x) end -- (as in the real game: an object doesn't "exist")
-    UnitName = function(x) if x == "softinteract" then return obj and obj[1] end return units[2](x) end
-    UnitGUID = function(x) if x == "softinteract" then return obj and obj[2] end return units[3](x) end
+    UnitExists = function(x) if x == "softinteract" then return false end return keep.UnitExists(x) end -- (as in the real game: an object doesn't "exist")
+    local function login() -- (alt() sets UnitName and UnitGUID)
+      local n = alt("Testherb", "Mage", "MAGE", {}, 9)
+      local name, guid = UnitName, UnitGUID
+      UnitName = function(x) if x == "softinteract" then return obj and obj[1] end return name(x) end
+      UnitGUID = function(x) if x == "softinteract" then return obj and obj[2] end return guid(x) end
+      return n
+    end
     UnitIsGameObject = function(x) return x == "softinteract" and obj ~= nil end
     SetUnitCursorTexture = function(tex, x) if x ~= "softinteract" or not obj then return false end tex.GetAtlas = function() return obj[3] end return true end
     UnitIsInInteractRange = function(x) return x == "softinteract" and inReach end
     GetUnitSpeed = function() return speed end
-    local function meet(o) obj = o; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1) end
-    local FLOWER, VEIN = { "Peacebloom", "GameObject-0-1-1-1-1618-A", "Cursor Crosshair_unableGatherHerbs_64" }, { "Copper Vein", "GameObject-0-1-1-1-1731-B", "Cursor Crosshair_Mine_64" }
-    D.slash("retry"); D.clear(); world = { { "herb", 17, 0 }, { "ore", 100, 60 } }; on = "herb"; fire("MINIMAP_UPDATE_TRACKING")
-    north, west, facing, speed = 0, 0, 0, 7
-    meet({ "Mailbox", "GameObject-0-1-1-1-1-M", "Cursor_Mail_32" })
-    check(#D.ui().marks == 0 and not (D.ui().beam and D.ui().beam.shown), "a mailbox gets no beacon")
-    meet(FLOWER)
-    check(not D.ui().known and has(1) and D.ui().beam.shown and D.ui().beam.text.text == "Peacebloom" and D.ui().state == "beam", "the loot part sees a herb: a beacon at once, with the minimap saying nothing")
-    north = 15; inReach, speed = true, 0; frames60(1)
-    check(off(has(1), 1) <= 3 and D.ui().beam.shown, "you're at it: its place gets better and the beacon stays on")
-    pinIs, tracked = nil, false; frames60(1)
-    check(D.ui().arrow.shown and D.ui().arrow.text.text:find("Peacebloom", 1, true) and pinIs == nil, "WoW drops its pin once you've arrived: an arrow with the name takes over, the pin isn't put up again and again")
-    -- walk on without picking it, switch tracking, see ore
-    obj, inReach = nil, false; fire("PLAYER_SOFT_INTERACT_CHANGED"); north, west = 60, 0; on = "ore"; fire("MINIMAP_UPDATE_TRACKING"); frames60(1)
-    check(has(1) and D.ui().beam.shown and D.ui().beam.text.text == "Peacebloom" and pinIs, "you walk on and switch to minerals: its beacon is back and stays")
-    north, west, facing = 100, 57, math.pi / 2; inReach = true; meet(VEIN)
-    check(has(1) and has(2) and D.ui().target.k == "ore", "the ore gets its own, and the herb keeps its mark")
-    -- picked
-    GetLootSourceInfo = function() return VEIN[2] end; fire("LOOT_OPENED"); frames60(1)
-    check(not has(2) and has(1) and D.ui().target.k == "herb", "picked: it's gone, also while WoW still offers it")
-    -- somebody else took the herb: you stand there and nothing's offered
-    obj, inReach = nil, false; fire("PLAYER_SOFT_INTERACT_CHANGED"); north, west = 16, 0; frames60(3); check(has(1), "back at the herb it isn't dropped at once")
-    frames60(10); check(#D.ui().marks == 0 and not D.ui().beam.shown and not D.ui().arrow.shown, "...but it is when WoW still doesn't offer it")
-    -- it has a nameplate, as an Earthroot had in the real game; and WoW may hide which one it is
-    local platesWas, thePlate, id = C_NamePlate, widget("HerbPlate"), "GameObject-0-1-1-1-1619-D"
-    C_NamePlate = { GetNamePlateForUnit = function(x) return x == "softinteract" and obj and thePlate or nil end }
-    on = "herb"; fire("MINIMAP_UPDATE_TRACKING"); north, west, facing, speed = 0, 0, 0, 7
-    meet({ "Earthroot", id, "Cursor Crosshair_GatherHerbs_64" })
-    check(D.ui().state == "beam on it" and D.ui().beam.shown and D.ui().beam.on == thePlate and pinIs == nil, "it has a nameplate: the beam stands right on it, without WoW's pin")
-    obj = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
-    check(D.ui().state == "beam" and D.ui().beam.on == navFrame and pinIs, "you turn away: the beam moves to WoW's pin and stays")
-    D.clear(); meet({ "Earthroot", SECRET, "Cursor Crosshair_GatherHerbs_64" })
-    check(#D.ui().marks == 1 and D.ui().beam.shown, "a herb whose id is hidden is marked too, once")
-    north, inReach, speed = 14, true, 0; frames60(1)
-    GetLootSourceInfo = function() return id end; fire("LOOT_OPENED"); frames60(1)
-    check(#D.ui().marks == 0, "...and goes when gathered, though WoW still offers it")
-    C_NamePlate = platesWas
-    on = nil; fire("MINIMAP_UPDATE_TRACKING"); obj = { "Silverleaf", "GameObject-0-1-1-1-1617-C", "Cursor Crosshair_GatherHerbs_64" }; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
-    check(#D.ui().marks == 0, "with neither tracking on, nothing is marked")
-    fire("PLAYER_LOGOUT")
-    check(WarlockSixtyDB.diag.dots:find("4 met on the way, last Earthroot (herb, cursor gatherherbs)", 1, true) and WarlockSixtyDB.diag.dots:find("so far: ", 1, true), "Diagnostics say what was met and what was on screen")
-    UnitExists, UnitName, UnitGUID, UnitIsGameObject, SetUnitCursorTexture, UnitIsInInteractRange, GetUnitSpeed = unpack(units, 1, 7)
-    on = "herb"
-    Minimap.UpdateMouseoverAtPoint = false; WarlockSixtyDB.dots = nil; fire("MINIMAP_UPDATE_TRACKING"); frames60(3)
-    check(not D.ui().run.shown and WarlockSixtyDB.diag.dots:find("can't be asked", 1, true), "a WoW without that function: it stops and says so")
 
-    Minimap.GetWidth, Minimap.GetCenter, Minimap.GetEffectiveScale, Minimap.IsVisible, Minimap.IsMouseOver, Minimap.SetUsingSoftCursor, Minimap.UpdateMouseoverAtPoint = nil, nil, nil, nil, nil, nil, nil
-    UIParent.GetEffectiveScale = nil
-    UnitPosition, GetPlayerFacing, C_Minimap, C_TooltipInfo, C_Map, C_SuperTrack, C_Navigation, UiMapPoint, CreateVector2D, GetTime = unpack(keep, 1, 10)
-    GetNumLootItems, GetLootSlotLink, GetLootSourceInfo, GetItemInfo, issecretvalue, GetCVar, debugprofilestop = keep[12], keep[13], keep[14], keep[15], keep[16], keep[17], keep[18]
-    GetPhysicalScreenSize = nil
+    WarlockSixtyDB.dots = { how = { way = "middle" }, marks = { { k = "herb", x = 1, y = 1, m = 1, t = GetServerTime(), n = 5 } } }
+    local dsn = login()
+    local D, H = dsn.dots, dsn.hunt
+    local function ui() return D.ui() end
+    -- the owner's rule: never two markers at once for things to pick up. Counted on every frame of these tests.
+    local most, crowd = 0, ""
+    local function markers()
+      local h, l = H.ui(), {}
+      if ui().beam and ui().beam.shown then l[#l + 1] = "beam " .. ui().beam.text.text end
+      if ui().arrow and ui().arrow.shown then l[#l + 1] = "arrow " .. ui().arrow.text.text end
+      if h.pile and h.pile.art.shown then l[#l + 1] = "bag " .. h.pile.art.count.text end
+      for x, t in pairs(h.near) do if t.object and t.art and t.art.shown then l[#l + 1] = "marker on " .. x .. " " .. tostring(t.name) end end
+      return l
+    end
+    local function frames60(seconds)
+      for _ = 1, seconds * 60 do
+        clockNow = clockNow + 1 / 60
+        local r, w = ui().run, H.ui().watcher
+        if r.shown then r.scripts.OnUpdate(r, 1 / 60) end
+        if w.shown then w.scripts.OnUpdate(w, 1 / 60) end
+        local t = H.ui().ticker
+        if t.shown then t.scripts.OnUpdate(t, 1 / 60) end
+        local l = markers()
+        if #l > most then most, crowd = #l, table.concat(l, " and ") end
+      end
+    end
+    local function beamOn() return ui().beam ~= nil and ui().beam.shown == true end
+    local function arrowOn() return ui().arrow ~= nil and ui().arrow.shown == true end
+    local function soft(o) obj = o; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1) end
+    local function pinSpot() return pinIs and (0.5 - pinIs.position.y) * 2000, pinIs and (0.5 - pinIs.position.x) * 2000 end
+    frames60(1)
+    check(#ui().marks == 0 and WarlockSixtyDB.dots.how == nil, "what 1.28 kept about the minimap's dots is cleared")
+    local FLOWER = { "Peacebloom", "GameObject-0-1-1-1-1618-A", "Cursor Crosshair_unableGatherHerbs_64" }
+    local VEIN = { "Copper Vein", "GameObject-0-1-1-1-1731-B", "Cursor Crosshair_Mine_64" }
+    speed = 7
+    soft({ "Mailbox", "GameObject-0-1-1-1-1-M", "Cursor_Mail_32" })
+    check(#ui().marks == 0 and not beamOn(), "a mailbox gets no beacon")
+    soft(FLOWER)
+    check(#ui().marks == 1 and ui().state == "beam" and beamOn() and ui().beam.text.text == "Peacebloom" and math.abs(pinSpot() - 17) < 0.1, "a herb WoW's Interact finds ahead of you gets a beacon at once")
+    -- it stands 20 yards north; the step that brings it into reach says it's 5 yards off
+    north = 15.5; inReach, speed = true, 0; frames60(1)
+    check(#ui().marks == 1 and math.abs(ui().marks[1].x - 20) < 0.1, "you walk up to it: its place gets better")
+    -- as in the owner's photos: WoW's frame is there, but has no place on the screen
+    obj, inReach = nil, false; fire("PLAYER_SOFT_INTERACT_CHANGED")
+    local blank = 0
+    local function walk(from, to) -- 5 yards a second, looking away
+      facing = math.pi
+      for n = from, to, -1 do north = n; frames60(0.2); if not beamOn() and not arrowOn() then blank = blank + 1 end end
+    end
+    valid = false; walk(15, 0)
+    check(blank == 0 and arrowOn() and not beamOn() and ui().arrow.text.text == "Peacebloom\n~20 yd" and ui().state:find("isn't on screen", 1, true), "you walk away and WoW's pin has no place yet: the arrow stays, never nothing")
+    valid = true; frames60(1); check(beamOn() and not arrowOn(), "once it has, the beam takes over")
+    edge = true; frames60(1); check(arrowOn() and not beamOn(), "it's behind you: the arrow"); edge = false; frames60(1)
+    check(beamOn(), "...and back"); walk(0, -60); check(blank == 0 and beamOn(), "it stays on from far off")
+    -- WoW drops its pin as you arrive
+    facing, north = 0, 12; frames60(1); local n0 = pins; pinIs, tracked = nil, false; frames60(4)
+    check(arrowOn() and ui().state == "arrow: close by" and pins == n0, "WoW drops its pin when you're there: an arrow, and the pin isn't put up again and again")
+    walk(12, 0); check(beamOn() and pinIs, "walk off and the beam is back")
+    -- the mouse: Blizzard switches its Interact, and nothing is found any more
+    facing, north = 0, 14
+    C_InputInterfaceStyle = { GetCurrentStyle = function() return 0 end }; frames60(20)
+    check(#ui().marks == 1, "with the mouse in use WoW finds nothing, and the mark stays")
+    C_InputInterfaceStyle = nil; cv.SoftTargetInteractRange = "10"; frames60(20); check(#ui().marks == 1, "...also told by its shorter reach alone")
+    cv.SoftTargetInteractRange = "20"; facing = math.pi; frames60(20); check(#ui().marks == 1, "with your back to it, too")
+    obj = { "Mailbox", "GameObject-0-1-1-1-1-M", "Cursor_Mail_32" }; facing = 0; frames60(20); check(#ui().marks == 1, "or with something else in front of you")
+    obj = nil; frames60(3); check(#ui().marks == 1, "a short look isn't enough either")
+    -- switch tracking, see ore
+    north = 60; on = "ore"; fire("MINIMAP_UPDATE_TRACKING"); frames60(1)
+    check(beamOn() and ui().beam.text.text == "Peacebloom" and ui().over.shown and ui().over.pins[1].shown, "switched to minerals the herb keeps its beacon, and gets a pin on the minimap")
+    north, west, facing = 100, 57, math.pi / 2; inReach = true; soft(VEIN)
+    check(#ui().marks == 2 and ui().target.k == "ore", "ore gets its own, and the herb keeps its mark")
+    GetNumLootItems, GetLootSourceInfo = function() return 1 end, function() return VEIN[2] end; fire("LOOT_OPENED"); frames60(1)
+    check(#ui().marks == 1 and ui().target.k == "herb", "gathered: it's gone, also while WoW still offers it")
+    fire("LOOT_CLOSED")
+    -- a herb picked, as in the owner's third photo: the loot window names nothing, only the cast says so
+    local flower2 = { "Silverleaf", "GameObject-0-1-1-1-1617-E", "Cursor Crosshair_GatherHerbs_64" }
+    GetNumLootItems = function() return 0 end
+    north, west, facing = 200, 0, 0; soft(flower2); check(#ui().marks == 2 and ui().target.name == "Silverleaf" and beamOn(), "another herb")
+    fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-1", 168); check(#ui().marks == 2, "casting something else beside it changes nothing")
+    fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-2", 2366); fire("LOOT_READY", true); fire("LOOT_OPENED", true); fire("LOOT_CLOSED"); frames60(4)
+    check(#ui().marks == 1 and ui().target.name == "Peacebloom" and math.abs(pinSpot() - 20) < 0.1, "you gather it and the loot window says nothing: its beacon and its map pin are gone, only that one's")
+    obj = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
+    check(H.rows()[1] == nil or H.rows()[1].name ~= "Silverleaf", "...and it's off the Nearby list")
+    GetNumLootItems, GetLootSourceInfo = function() return 1 end, function() return VEIN[2] end
+    inReach, facing, west, north = true, math.pi / 2, 57, 100; clockNow = clockNow + 20; soft(VEIN)
+    check(#ui().marks == 2, "a vein with more in it is marked again"); fire("LOOT_READY", true); frames60(1); check(#ui().marks == 1, "...until that's gathered too")
+    fire("LOOT_CLOSED")
+    -- the off switch, your own pin
+    obj, inReach = nil, false; fire("PLAYER_SOFT_INTERACT_CHANGED")
+    pinIs = { uiMapID = 1411, position = { x = 0.1, y = 0.1 } }; frames60(1)
+    check(pinIs.position.x == 0.1 and arrowOn(), "your own map pin is left alone, and an arrow shows the way")
+    pinIs = nil; frames60(1); D.slash(""); frames60(1)
+    check(not beamOn() and not arrowOn() and pinIs == nil and questWas == 55, "switched off: all gone, and WoW leads to your quest again")
+    D.slash(""); on = nil; fire("MINIMAP_UPDATE_TRACKING"); frames60(1); check(beamOn(), "on again it's back, also with no tracking on")
+    local left = pinIs; fire("PLAYER_LOGOUT"); check(pinIs == nil and WarlockSixtyDB.diag.dots:find("4 met on the way, last Copper Vein", 1, true) and WarlockSixtyDB.diag.dots:find("0 dropped", 1, true), "at logout the pin goes, and Diagnostics say how it went")
+    dsn = login(); D, H = dsn.dots, dsn.hunt; frames60(1)
+    check(#ui().marks == 1 and beamOn(), "after a /reload it's still there")
+    -- WoW kept the pin at logout, and the herb's mark is gone since: a stale waypoint
+    fire("PLAYER_LOGOUT"); pinIs = left; local m = table.remove(ui().marks)
+    dsn = login(); D, H = dsn.dots, dsn.hunt; frames60(1); check(pinIs == nil, "a waypoint of ours that WoW kept over a logout is cleared")
+    ui().marks[1] = m; D.wake(); frames60(1); check(beamOn(), "(the herb again)")
+    -- somebody else took it
+    north, west, facing = 14, 0, 0; frames60(8)
+    check(#ui().marks == 0 and not beamOn() and not arrowOn(), "you look right at its place for six seconds and WoW finds nothing: it's gone")
+    -- a nameplate (as they have in the real game), and an id WoW hides
+    local thePlate = widget("HerbPlate"); thePlate.IsVisible = function() return true end
+    C_NamePlate = { GetNamePlateForUnit = function(x) return x == "softinteract" and obj and thePlate or nil end }
+    on = "herb"; fire("MINIMAP_UPDATE_TRACKING"); north, speed = 0, 7
+    soft(FLOWER); check(ui().state == "beam on it" and ui().beam.on == thePlate and ui().beam.icon.shown and pinIs == nil, "it has a nameplate: the beam stands right on it")
+    inReach, FLOWER[3] = true, "Cursor Crosshair_GatherHerbs_64"; soft(FLOWER); frames60(1)
+    check(#markers() == 1 and beamOn() and H.rows()[1].name == "Peacebloom", "in reach it could have a loot bag too: only the beacon shows, and one row in the Nearby list")
+    C_NamePlate.GetNamePlateForUnit = function() end; frames60(1)
+    check(#markers() == 1 and not (H.ui().near.softinteract or {}).art, "...also with no nameplate, where the bag would be mid-screen")
+    C_NamePlate.GetNamePlateForUnit = function(x) return x == "softinteract" and obj and thePlate or nil end; frames60(1)
+    valid = false; obj, inReach = nil, false; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
+    check(not (H.ui().pile and H.ui().pile.art.shown) and arrowOn(), "turned away from: one arrow, not a second one with a bag")
+    valid = true; north = -20; frames60(1); check(ui().beam.on == navFrame and ui().beam.icon.shown and beamOn(), "...then the beam, with its icon")
+    D.clear(); north = 0; inReach = false; soft({ "Earthroot", SECRET, "Cursor Crosshair_GatherHerbs_64" })
+    check(#ui().marks == 1 and beamOn(), "a herb whose id is hidden is marked too, once")
+    GetLootSlotLink, GetLootSourceInfo = function() return "|cffffffff|Hitem:70020::::|h[Earthroot]|h|r" end, function() return "GameObject-0-1-1-1-1619-D" end
+    GetItemInfo = function() return "Earthroot", "|cffffffff|Hitem:70020::::|h[Earthroot]|h|r", 1, 5, 1, "", "", 1, "", 1, 10, 7, 9, 0 end
+    north = 12; fire("LOOT_OPENED"); frames60(1); check(#ui().marks == 0, "...and goes when gathered, though WoW still offers it")
+    fire("LOOT_CLOSED")
+    obj = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); C_NamePlate = nil
+    on = nil; fire("MINIMAP_UPDATE_TRACKING"); soft(FLOWER)
+    check(#ui().marks == 0, "with neither tracking on, no herb is marked")
+    H.clearLoot("Peacebloom"); obj = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
+
+    -- a body with loot, seen from afar: the bag stands over it (any character, no tracking)
+    local function dies(guid, name, x, y)
+      fire("UNIT_LOOT", guid, true)
+      local b = H.ui().bodies[guid]
+      b.name, b.x, b.y, b.map, b.rough = name, x, y, 1, nil
+      frames60(1)
+      return b
+    end
+    local function bag() local p = H.ui().pile; return p ~= nil and p.art.shown == true end
+    north, west, facing = 0, 0, 0
+    dies("Creature-0-900", "Zhevra Runner", 28, 5)
+    local a, b = pinSpot()
+    check(beamOn() and ui().beam.text.text == "Loot: Zhevra Runner" and ui().beam.icon.texture:find("Bag_10", 1, true) and ui().state == "beam on loot" and math.abs(a - 28) < 0.1 and math.abs(b - 5) < 0.1, "a body with loot you aren't at: the bag and a beam stand over it")
+    check(not bag() and H.rows()[1].name == "Zhevra Runner", "...so it isn't mid-screen as well, and the Nearby list has it")
+    state.combat = true; frames60(1); check(beamOn(), "also while you fight on"); state.combat = false
+    dies("Creature-0-901", "Kolkar Drudge", 60, 0)
+    check(ui().beam.text.text == "Loot: Zhevra Runner +1" and not bag(), "a second one is counted on the same beam")
+    valid = false; frames60(1); check(not beamOn() and bag() and H.ui().pile.art.count.text == "Loot: Zhevra Runner +1", "no beam on screen: the bag mid-screen with its arrow, as before")
+    valid = true; frames60(1); check(beamOn() and not bag(), "...and back")
+    -- you face it: WoW's Interact is on it from 20 yards, and it's your dead target
+    CanLootUnit = function(g) return g == "Creature-0-900", true end
+    local exists, name, guidIs, isDead = UnitExists, UnitName, UnitGUID, UnitIsDead
+    local corpse = "Creature-0-900"
+    UnitExists = function(x) if x == "softinteract" or x == "target" then return corpse ~= nil end return exists(x) end
+    UnitName = function(x) if x == "softinteract" or x == "target" then return corpse and "Zhevra Runner" end return name(x) end
+    UnitGUID = function(x) if x == "softinteract" or x == "target" then return corpse end return guidIs(x) end
+    UnitIsDead = function(x) if x == "softinteract" or x == "target" then return corpse ~= nil end return isDead(x) end
+    fire("PLAYER_TARGET_CHANGED"); fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
+    check(#markers() == 1 and beamOn() and ui().beam.text.text == "Loot: Zhevra Runner +1", "you face it, 28 yards off: the beam over it, no second bag mid-screen")
+    north, inReach = 25, true; frames60(1)
+    check(#markers() == 1 and not beamOn() and pinIs == nil and H.ui().near.softinteract.art.shown, "at your feet: just its bag, and no waypoint on the map")
+    corpse, inReach = nil, false; fire("PLAYER_TARGET_CHANGED"); fire("PLAYER_SOFT_INTERACT_CHANGED")
+    UnitExists, UnitName, UnitGUID, UnitIsDead, CanLootUnit = exists, name, guidIs, isDead, nil
+    fire("UNIT_LOOT", "Creature-0-900", false); frames60(1)
+    check(beamOn() and ui().beam.text.text == "Loot: Kolkar Drudge" and not bag(), "looted: the beam goes to the next")
+    -- with a herb about too
+    on = "herb"; fire("MINIMAP_UPDATE_TRACKING"); speed = 7; facing = math.pi; soft(FLOWER)
+    check(ui().beam.text.text == "Peacebloom" and #markers() == 1, "you face a herb: that's what is marked")
+    obj = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1)
+    check(ui().beam.text.text == "Loot: Kolkar Drudge" and #markers() == 1 and #ui().marks == 1, "you turn away: loot within 60 yards comes first, the herb waits")
+    north = -40; frames60(1); check(ui().beam.text.text == "Peacebloom" and #markers() == 1, "far from the loot the nearer herb has it")
+    valid = false; frames60(1); check(arrowOn() and #markers() == 1, "...as an arrow too"); valid = true
+    north = 45; frames60(1); check(ui().beam.text.text == "Loot: Kolkar Drudge", "near the loot again, the loot")
+    check(#H.rows() == 2, "the Nearby list has both all along")
+    H.clearLoot("Kolkar Drudge"); frames60(1)
+    check(#H.rows() == 1 and ui().beam.text.text == "Peacebloom" and #markers() == 1, "loot clicked away in the list is gone, and the herb's turn comes")
+    H.clearLoot("Peacebloom"); frames60(1)
+    check(#H.rows() == 0 and #markers() == 0 and pinIs == nil, "a herb clicked away takes its beacon and waypoint with it")
+    FLOWER = { "Silverleaf", "GameObject-0-1-1-1-1617-F", "Cursor Crosshair_GatherHerbs_64" }; soft(FLOWER)
+    dies("Creature-0-902", "Kolkar Drudge", 60, 0)
+    -- a herb a quest wants as well: its quest marker while you face it, the beacon after
+    local qn, qo = H.questThing, nil
+    fire("UNIT_LOOT", "Creature-0-902", false); H.questThing = function() return true end
+    obj = FLOWER; frames60(1); check(#markers() <= 1, "a quest's marker isn't doubled by a beacon"); H.questThing = qn
+    obj = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1); dies("Creature-0-902", "Kolkar Drudge", 60, 0)
+    WarlockSixtyDB.opt.huntLootOff = true; frames60(1); check(ui().beam.text.text == "Silverleaf", "not with loot bags off"); WarlockSixtyDB.opt.huntLootOff = nil
+    D.clear(); on = nil; fire("MINIMAP_UPDATE_TRACKING"); frames60(2)
+    check(not beamOn() and pinIs == nil and not ui().run.shown, "with nothing left it stops, and takes its pin down")
+
+    check(most == 1, "in all of that there was never more than one marker at a time: " .. most .. " " .. crowd)
+    Minimap.GetWidth, Minimap.GetEffectiveScale, UIParent.GetEffectiveScale = nil, nil, nil
+    for _, k in ipairs(names) do _G[k] = keep[k] end
     WarlockSixtyDB.dots, WarlockSixtyDB.diag.dots = nil, nil
     WarlockSixtyDB.chars["Testherb - Forever"] = nil
   end
