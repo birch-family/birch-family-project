@@ -120,7 +120,7 @@ function countFps(dt) {
 const input = { axis: 0, aim: null, hold: false };
 const keys = { left: false, right: false, hold: false };
 const pointer = { id: null, hold: false, aim: null, x0: 0, a0: 0 };
-const pad = { axis: 0, hold: false, prevStart: false };
+const pad = { axis: 0, hold: false, prevStart: false, prevHold: false };
 let paused = false;
 let usedTouch = matchMedia('(pointer: coarse)').matches;
 
@@ -130,7 +130,9 @@ window.addEventListener('keydown', (e) => {
   const k = KEYMAP[e.code];
   if (k && game.playing && !overlayOpen()) {
     e.preventDefault();
+    if (e.repeat) return; // Enter still held from pressing Play is not a wind-up
     audio.unlock();
+    if (k === 'hold') game.press();
     keys[k] = true;
     return;
   }
@@ -167,6 +169,7 @@ touch.addEventListener('pointerdown', (e) => {
   try { touch.setPointerCapture(e.pointerId); } catch { /* already gone */ }
   pointer.id = e.pointerId;
   pointer.hold = true;
+  game.press();
   pointer.x0 = e.clientX;
   pointer.a0 = game.angle;
   if (!usedTouch) pointer.aim = across(e.clientX);
@@ -213,6 +216,7 @@ let padName = '', padIndex = null;
 function pollPad(now) {
   if (!menuNav.hasGamepad() && !padName) return;
   const p = selectActiveGamepad(navigator.getGamepads ? navigator.getGamepads() : [], padIndex);
+  const inMenu = overlayOpen(); // before the menu can act on this press
   menuNav.step(now);
   if (!p) {
     padName = '';
@@ -230,18 +234,20 @@ function pollPad(now) {
   }
   const down = (i) => !!(p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.3));
   const start = down(9);
+  const hold = down(0) || down(7) || (p.axes[1] || 0) > 0.6; // ✕, R2, or pull the stick back
   if (overlayOpen()) {
     pad.axis = 0;
     pad.hold = false;
   } else {
     const x = p.axes[0] || 0;
     pad.axis = down(14) ? -1 : down(15) ? 1 : Math.abs(x) > 0.18 ? Math.sign(x) * Math.pow((Math.abs(x) - 0.18) / 0.82, 1.5) : 0;
-    const hold = down(0) || down(7) || (p.axes[1] || 0) > 0.6; // ✕, R2, or pull the stick back
     if (hold) audio.unlock();
+    if (hold && !pad.prevHold && !inMenu) game.press();
     pad.hold = hold;
     if (start && !pad.prevStart) togglePause();
   }
   pad.prevStart = start;
+  pad.prevHold = hold;
 }
 function rumble(weak, strong, ms) {
   if (!padName) return;

@@ -202,3 +202,22 @@ test('a whole game played with the real physics finishes with a sensible score',
   assert.equal(g.results.length, RULES.BALLS);
   assert.ok(g.score >= 9 * 40, `aiming for the 40 every time scored ${g.score}`);
 });
+
+test('pressing right after Play winds up, even before a frame has gone by', () => {
+  const g = new Game();
+  g.start();
+  g.press();
+  g.step(PHYS.DT, { axis: 0, aim: null, hold: true });
+  assert.equal(g.phase, 'charge');
+});
+
+test('a button still held from the last ball or the menu does not start a wind-up', () => {
+  const g = new Game();
+  g.press(); // the press that chose Play
+  g.start();
+  for (let i = 0; i < 60; i += 1) g.step(PHYS.DT, { axis: 0, aim: null, hold: true });
+  assert.equal(g.phase, 'aim');
+  g.step(PHYS.DT, { axis: 0, aim: null, hold: false });
+  g.step(PHYS.DT, { axis: 0, aim: null, hold: true });
+  assert.equal(g.phase, 'charge');
+});

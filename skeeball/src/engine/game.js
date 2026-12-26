@@ -99,6 +99,9 @@ export class Game {
     this.go('aim');
   }
 
+  /** A fresh press, straight from the key, finger or button: it counts even if no step has run since the ball was ready. */
+  press() { if (this.phase === 'aim') this.armed = true; }
+
   /** input: { axis: -1..1 turn rate, aim: absolute radians or null, hold: winding up } */
   step(dt, input) {
     this.phaseT += dt;
