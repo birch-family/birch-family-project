@@ -18,7 +18,9 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const APP_DIRS = ['pinball', 'nerf-gun-fight', 'wizard-mutations', 'open-roadster', 'crawl', 'game-checks'];
+export const APP_DIRS = ['pinball', 'nerf-gun-fight', 'wizard-mutations', 'open-roadster', 'space-trio', 'crawl', 'game-checks'];
+// Apps that load another app's code, so a change there has to be tried in both.
+const BORROWERS = { pinball: ['space-trio'] }; // its sound, music, glow and three.js
 
 function normalizeVersionTokens(line, filePath) {
   if (filePath === 'shared/version.js') {
@@ -88,6 +90,7 @@ export function selectSmokeTargets(changedFiles, getDiff = () => '') {
       if (file.endsWith('.html') && isVersionBumpOnlyDiff(getDiff(file), file)) continue;
       if (file.endsWith('.md')) continue;
       targets.add(top);
+      if (/\/(src|vendor)\//.test(file)) for (const app of BORROWERS[top] || []) targets.add(app);
     }
   }
 
