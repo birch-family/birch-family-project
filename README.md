@@ -15,6 +15,7 @@ a place for our family to try out ai-built applications to help run our house an
 | Wizard Mutations | [`wizard-mutations/`](wizard-mutations/index.html) | Static (GitHub Pages) | Live game |
 | FOAM BLITZ (Nerf Gun Fight) | [`nerf-gun-fight/`](nerf-gun-fight/index.html) | Static (GitHub Pages) | Live game (touch, mouse + keyboard, or controller) |
 | Birch Arcade Pinball | [`pinball/`](pinball/index.html) | Static + family leaderboard in Firebase ([`pinball/README.md`](pinball/README.md)) | Live game |
+| Boardwalk Skeeball | [`skeeball/`](skeeball/index.html) | Static; scores stay on the device ([`skeeball/README.md`](skeeball/README.md)) | New game (mouse, keyboard, touch or controller) |
 | Open Roadster | [`open-roadster/`](open-roadster/index.html) | Static (GitHub Pages) | New game (keyboard, touch or controller); tune the feel in [`open-roadster/src/tuning.js`](open-roadster/src/tuning.js) |
 | Space Trio | [`space-trio/`](space-trio/index.html) | Static + Firebase for playing on several devices ([`space-trio/README.md`](space-trio/README.md)) | New game: three players together (joysticks, keyboard or controllers) |
 | Mage Portals (WoW: Forever addon) | [`mage-portals/`](mage-portals/README.md) | None; opens from the Warlock Sixty addon, and the Steam Deck updater installs it | First version, being tried in game |

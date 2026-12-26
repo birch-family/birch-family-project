@@ -29,6 +29,7 @@ const outDir = join(root, 'scripts', '.smoke');
 const PAGES = [
   { name: 'hub', path: '/' },
   { name: 'pinball', path: '/pinball/', heavy: true },
+  { name: 'skeeball', path: '/skeeball/?debug', heavy: true, done: skeeballRolls },
   { name: 'nerf-gun-fight', path: '/nerf-gun-fight/' },
   { name: 'wizard-mutations', path: '/wizard-mutations/' },
   { name: 'open-roadster', path: '/open-roadster/', heavy: true },
@@ -44,6 +45,18 @@ const PAGES = [
   { name: 'game-checks', path: '/game-checks/' },
   { name: 'game-checks-demo', path: '/game-checks/?demo' },
 ];
+
+// Press Play, wind up with Space, let go, and see the ball leave the bowler's hand.
+async function skeeballRolls(p) {
+  const errs = [];
+  await p.waitForFunction(() => !document.getElementById('playBtn').disabled, null, { timeout: 60000 });
+  await p.click('#playBtn');
+  await p.keyboard.down('Space');
+  await p.waitForFunction(() => window.__skee.game.phase === 'charge' && window.__skee.game.power > 0.3, null, { timeout: 45000 }).catch(() => errs.push('holding Space did not wind up the roll'));
+  await p.keyboard.up('Space');
+  await p.waitForFunction(() => window.__skee.game.phase === 'roll', null, { timeout: 45000 }).catch(() => errs.push('letting go did not roll the ball'));
+  return errs;
+}
 
 // Press Play, fly the pink ship, pause with P.
 async function spaceTrioPlays(p) {
