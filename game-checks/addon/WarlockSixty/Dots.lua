@@ -23,6 +23,7 @@ if not tools then return end -- half an update loaded: JB.lua tells you to resta
 local ask, opt, diag = tools.ask, tools.opt, tools.diag
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 local KEEP, MAX = 45 * 60, 60 -- seconds a mark stays, and how many
+local RANGE = 200 -- yards: further off a mark is only remembered (1.29.0 led to one 2,799 yards away)
 local KIND = {
   herb = { "Herb", { 0.35, 1, 0.35 }, "Interface\\Icons\\INV_Misc_Flower_02", "find herbs", { [2383] = true, [8387] = true } },
   ore = { "Ore", { 1, 0.62, 0.2 }, "Interface\\Icons\\INV_Ore_Copper_01", "find minerals", { [2580] = true, [8388] = true } },
@@ -87,13 +88,15 @@ local function tidy()
     drop(list, old)
   end
 end
---- The marks to show on this map, nearest first: { mark, yards }.
+local target -- the one the beam or arrow is on
+--- The marks near enough to show, nearest first: { mark, yards }.
 function D.near()
   local x, y, map = here()
   local out = {}
   if not x then return out end
   for _, m in ipairs(store().marks) do
-    if m.m == map then out[#out + 1] = { m, far(m.x, m.y, x, y) } end
+    local d = m.m == map and far(m.x, m.y, x, y)
+    if d and d <= RANGE + (m == target and 20 or 0) then out[#out + 1] = { m, d } end -- (a little more, so it doesn't flicker at the edge)
   end
   table.sort(out, function(a, b) return a[2] < b[2] end)
   return out
@@ -208,14 +211,13 @@ function D.gathered(kind, guid, how)
     D.show()
   elseif not again then lastGather = "no mark there, by " .. how end
 end
---- Clicked away in the Nearby list: these (so near) aren't marked again until /reload.
-function D.forget(name, within)
-  local x, y, map = here()
-  local list = store().marks
-  for i = #list, 1, -1 do
-    local m = list[i]
-    if x and m.name == name and m.m == map and far(m.x, m.y, x, y) <= within then taken[m.guid] = math.huge; drop(list, i) end
-  end
+--- What it's called in the Nearby list.
+function D.word(m) return m.name or KIND[m.k][1] end
+--- Clicked away in the Nearby list: the ones listed under this name aren't marked again until /reload.
+function D.forget(name)
+  local gone, list = {}, store().marks
+  for _, e in ipairs(D.near()) do if D.word(e[1]) == name then gone[e[1]] = true; if e[1].guid ~= "?" then taken[e[1].guid] = math.huge end end end
+  for i = #list, 1, -1 do if gone[list[i]] then drop(list, i) end end
   D.show()
 end
 function D.clear() store().marks = {}; D.show() end
@@ -225,7 +227,7 @@ local ARRIVE, AGAIN = 10, 25 -- yards: this near WoW's pin isn't put up a second
 local LOOT_FROM, LOOT_TO = 8, 150 -- yards: a body nearer than this has its bag mid-screen
 local tried = setmetatable({}, { __mode = "k" }) -- marks WoW's pin was put on since you came near
 local shown = {} -- what was on screen -> how often, for Diagnostics
-local target, pinned, pinAt, beam, arrow, state = nil, nil, 0, nil, nil, "nothing to show"
+local pinned, pinAt, beam, arrow, state = nil, 0, nil, nil, "nothing to show"
 local quest -- what WoW was leading you to before
 local function mine()
   local p = pinned or store().pin
@@ -480,7 +482,7 @@ local function tick(dt)
   sinceNote = sinceNote + 1
   if sinceNote % 5 == 0 then ns.hunt.list() end -- (once a second: some come near, some you leave)
   if not any or sinceNote >= 10 then sinceNote = 0; note() end
-  if not any and not (tools.on("dots") and D.tracking()) then run:Hide() end
+  if not any and not (tools.on("dots") and (D.tracking() or #store().marks > 0)) then run:Hide() end -- (you may come back to one)
 end
 run:SetScript("OnUpdate", function(_, dt)
   local ok, err = pcall(tick, tonumber(dt) or 0)

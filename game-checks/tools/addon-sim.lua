@@ -4422,6 +4422,10 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
         if #l > most then most, crowd = #l, table.concat(l, " and ") end
       end
     end
+    local function rowText(h)
+      local l = h.ui().list
+      return l and l.shown and l.rows[1].shown and (l.rows[1].text.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) or ""
+    end
     local function beamOn() return ui().beam ~= nil and ui().beam.shown == true end
     local function arrowOn() return ui().arrow ~= nil and ui().arrow.shown == true end
     local function soft(o) obj = o; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1) end
@@ -4450,6 +4454,9 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     valid = true; frames60(1); check(beamOn() and not arrowOn(), "once it has, the beam takes over")
     edge = true; frames60(1); check(arrowOn() and not beamOn(), "it's behind you: the arrow"); edge = false; frames60(1)
     check(beamOn(), "...and back"); walk(0, -60); check(blank == 0 and beamOn(), "it stays on from far off")
+    north = -160; frames60(1); check(beamOn() and rowText(H) == "Peacebloom · herb", "...as far as 200 yards, and so long it can be clicked in the Nearby list")
+    north = -2779; frames60(1); check(#ui().marks == 1 and #markers() == 0 and pinIs == nil and #H.rows() == 0, "2,799 yards off (as in the real game after a flight): no beacon, no waypoint, no row")
+    on = nil; fire("MINIMAP_UPDATE_TRACKING"); frames60(3); north = -60; frames60(1); check(beamOn(), "back near it, it's there again, also with no tracking on"); on = "herb"; fire("MINIMAP_UPDATE_TRACKING")
     -- WoW drops its pin as you arrive
     facing, north = 0, 12; frames60(1); local n0 = pins; pinIs, tracked = nil, false; frames60(4)
     check(arrowOn() and ui().state == "arrow: close by" and pins == n0, "WoW drops its pin when you're there: an arrow, and the pin isn't put up again and again")
@@ -4570,7 +4577,8 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     check(#H.rows() == 2, "the Nearby list has both all along")
     H.clearLoot("Kolkar Drudge"); frames60(1)
     check(#H.rows() == 1 and ui().beam.text.text == "Peacebloom" and #markers() == 1, "loot clicked away in the list is gone, and the herb's turn comes")
-    H.clearLoot("Peacebloom"); frames60(1)
+    for _, r in ipairs(H.ui().list.rows) do if r.shown and r.name == "Peacebloom" then r:Click() break end end
+    frames60(1)
     check(#H.rows() == 0 and #markers() == 0 and pinIs == nil, "a herb clicked away takes its beacon and waypoint with it")
     FLOWER = { "Silverleaf", "GameObject-0-1-1-1-1617-F", "Cursor Crosshair_GatherHerbs_64" }; soft(FLOWER)
     dies("Creature-0-902", "Kolkar Drudge", 60, 0)
