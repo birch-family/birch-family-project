@@ -181,6 +181,23 @@ export function buildBosses() {
   });
 }
 
+// ---- bomb ----
+
+/** A round cartoon bomb, the burning end of its fuse, and a halo that says whose it is. */
+export function buildBomb() {
+  const fuse = new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(new THREE.Vector3(6, 14, 0), new THREE.Vector3(9, 23, 0), new THREE.Vector3(17, 21, 0)), 8, 1.7, 6);
+  return {
+    body: join([
+      [ball(15), 0x343c6b],
+      [new THREE.CylinderGeometry(5.5, 6.5, 6, 14).translate(0, 15.5, 0).rotateZ(-0.4), 0x98a4c8],
+      [fuse, 0xe8d3a4],
+      [ball(3.4, -5.5, 5.5, 12.4, 1.3, 0.9, 0.4), 0xffffff],
+    ]),
+    spark: join([[ball(4.6, 18, 21, 0), 0xffffff]]),
+    halo: join([[tube(26, 1.9), 0xffffff]]),
+  };
+}
+
 // ---- pickups ----
 
 export function buildPickups() {

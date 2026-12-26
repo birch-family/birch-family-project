@@ -1,5 +1,5 @@
-// Everybody has a joystick: one on the screen in their ship's colour, a controller, or four keys.
-// They all end up in the same three inputs ({ x, y, held }) that sim.js reads each tick.
+// Everybody has a joystick and a bomb button: on the screen in their ship's colour, on a controller,
+// or on the keyboard. They all end up in the three inputs ({ x, y, held, bomb }) that sim.js reads.
 
 import { readMenuPadState } from '../../shared/gamepad-nav-core.js';
 
@@ -9,6 +9,9 @@ export const KEYS = {
   KeyI: [1, 'up'], KeyK: [1, 'down'], KeyJ: [1, 'left'], KeyL: [1, 'right'],
   ArrowUp: [2, 'up'], ArrowDown: [2, 'down'], ArrowLeft: [2, 'left'], ArrowRight: [2, 'right'],
 };
+
+// The first one for each ship is the one the page shows. Space is for whoever steered last.
+export const BOMB_KEYS = { KeyE: 0, KeyQ: 0, KeyO: 1, KeyU: 1, Enter: 2, NumpadEnter: 2, ShiftRight: 2, Slash: 2 };
 
 const DEAD_ZONE = 0.22;
 
@@ -41,20 +44,25 @@ export function readPadMove(pad, out) {
     out.y = menu.dir === 'down' ? 1 : menu.dir === 'up' ? -1 : 0;
   }
   out.start = menu.start;
+  out.bomb = pressed(0) || pressed(1) || pressed(2) || pressed(3) || pressed(5) || pressed(7);
   return out;
 }
 
 /**
- * `sticks` are the three joystick areas on the screen, each with a knob inside. `getGame()` returns
- * the game being played, or null. Call measure() after the page's layout changes.
+ * `sticks` are the three joystick areas on the screen, each with a knob inside; `buttons` their bomb
+ * buttons. `getGame()` returns the game being played, or null. Call measure() after the page's layout changes.
  */
-export function createInput(sticks, getGame) {
-  const inputs = [0, 1, 2].map(() => ({ x: 0, y: 0, held: false }));
+export function createInput(sticks, buttons, getGame) {
+  const inputs = [0, 1, 2].map(() => ({ x: 0, y: 0, held: false, bomb: false }));
+  const pressed = [false, false, false]; // bomb buttons since the last read
+  const how = ['', '', '']; // what each ship was last steered with: touch, keys or pad
+  let lastKeys = 0; // the ship steered from the keyboard most recently
   const keys = [0, 1, 2].map(() => ({ up: false, down: false, left: false, right: false }));
   const joys = sticks.map((el) => ({ el, knob: el.querySelector('i'), cx: 0, cy: 0, reach: 1, finger: null, x: 0, y: 0 }));
   const padShips = new Map(); // controller index -> ship
   const startWasDown = new Map();
-  const move = { x: 0, y: 0, start: false };
+  const bombWasDown = new Map();
+  const move = { x: 0, y: 0, start: false, bomb: false };
 
   function measure() {
     for (const j of joys) {
@@ -79,21 +87,35 @@ export function createInput(sticks, getGame) {
   function clear() {
     joys.forEach(letGo);
     for (const k of keys) k.up = k.down = k.left = k.right = false;
-    for (const i of inputs) { i.x = i.y = 0; i.held = false; }
-    for (const index of padShips.keys()) startWasDown.set(index, true); // Start that closed a menu isn't a new press
+    for (const i of inputs) { i.x = i.y = 0; i.held = i.bomb = false; }
+    pressed.fill(false);
+    // a button that closed a menu isn't a new press
+    for (const index of startWasDown.keys()) { startWasDown.set(index, true); bombWasDown.set(index, true); }
   }
 
   window.addEventListener('keydown', (e) => {
     const k = KEYS[e.code];
-    if (!k || !getGame() || e.ctrlKey || e.metaKey || e.altKey) return;
-    e.preventDefault(); // arrows would scroll
-    keys[k[0]][k[1]] = true;
+    const bomb = e.code === 'Space' ? lastKeys : BOMB_KEYS[e.code];
+    if ((!k && bomb === undefined) || !getGame() || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault(); // arrows and Space would scroll
+    if (k) {
+      keys[k[0]][k[1]] = true;
+      lastKeys = k[0];
+      how[k[0]] = 'keys';
+    } else if (!e.repeat) pressed[bomb] = true;
   });
   window.addEventListener('keyup', (e) => {
     const k = KEYS[e.code];
     if (k) keys[k[0]][k[1]] = false;
   });
   window.addEventListener('blur', clear);
+
+  buttons.forEach((b, i) => {
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); // acts at once, and never takes the keyboard focus
+      if (getGame()) pressed[i] = true;
+    });
+  });
 
   for (const j of joys) {
     const drag = (e) => {
@@ -104,6 +126,7 @@ export function createInput(sticks, getGame) {
       if (j.finger !== null || !getGame()) return;
       e.preventDefault();
       j.finger = e.pointerId;
+      how[joys.indexOf(j)] = 'touch';
       try { j.el.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
       drag(e);
     });
@@ -127,15 +150,19 @@ export function createInput(sticks, getGame) {
     }
     let paused = false;
     if (solo !== null) gather(solo);
+    else for (let i = 0; i < 3; i++) if (pressed[i]) inputs[i].bomb = true;
+    pressed.fill(false);
     if (hasGamepad) {
       for (const pad of navigator.getGamepads()) {
         if (!pad || !pad.connected) continue;
         readPadMove(pad, move);
         if (move.start && startWasDown.get(pad.index) === false) paused = true;
         startWasDown.set(pad.index, move.start);
-        if (!move.x && !move.y) continue;
+        const bomb = move.bomb && bombWasDown.get(pad.index) === false;
+        bombWasDown.set(pad.index, move.bomb);
+        if (!move.x && !move.y && !bomb) continue;
         if (solo !== null) {
-          if (solo >= 0) { inputs[solo].x = move.x; inputs[solo].y = move.y; }
+          if (solo >= 0) { how[solo] = 'pad'; if (move.x || move.y) { inputs[solo].x = move.x; inputs[solo].y = move.y; } if (bomb) inputs[solo].bomb = true; }
           continue;
         }
         if (!padShips.has(pad.index)) {
@@ -144,8 +171,9 @@ export function createInput(sticks, getGame) {
           padShips.set(pad.index, ship);
         }
         const input = inputs[padShips.get(pad.index)];
-        input.x = move.x;
-        input.y = move.y;
+        how[padShips.get(pad.index)] = 'pad';
+        if (move.x || move.y) { input.x = move.x; input.y = move.y; }
+        if (bomb) input.bomb = true;
       }
     }
     return paused;
@@ -161,13 +189,18 @@ export function createInput(sticks, getGame) {
       i.x = i.y = 0;
       i.held = false;
     }
-    if (ship >= 0) Object.assign(inputs[ship], { x, y, held });
+    if (ship < 0) return;
+    Object.assign(inputs[ship], { x, y, held });
+    if (held) how[ship] = 'touch';
+    else if (x || y) how[ship] = 'keys';
+    if (pressed.includes(true)) inputs[ship].bomb = true;
   }
 
   window.addEventListener('gamepaddisconnected', (e) => {
     padShips.delete(e.gamepad.index);
     startWasDown.delete(e.gamepad.index);
+    bombWasDown.delete(e.gamepad.index);
   });
 
-  return { inputs, read, clear, measure };
+  return { inputs, how, read, clear, measure };
 }
