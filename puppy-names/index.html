@@ -26,7 +26,7 @@
       <div class="topbar-inner">
         <a href="../" class="chip-btn" id="hubLink" aria-label="Back to Birch Family Hub">‹ Hub</a>
         <div class="topbar-right">
-          <span class="version-pill" data-repo-version title="Birch Family Hub build version">v0.32.0</span>
+          <span class="version-pill" data-repo-version title="Birch Family Hub build version">v0.32.1</span>
           <button type="button" class="chip-btn" id="handoffBtn" title="Copy anonymous lists for Chat AI or paste a custom show script">
             <span aria-hidden="true">✨</span> <span id="handoffBtnLabel">Chat AI Studio</span>
           </button>
@@ -34,6 +34,9 @@
             <span aria-hidden="true">☁️</span> <span id="hostSetupLabel">Family Cloud</span>
           </button>
           <button type="button" class="chip-btn" id="syncNowBtn" hidden aria-label="Sync latest lists from Birch Family Cloud" title="Sync latest lists across devices">↻</button>
+          <button type="button" class="chip-btn" id="historyBtn" title="See and restore earlier versions of any list">
+            <span aria-hidden="true">🕘</span> <span>History</span>
+          </button>
           <button type="button" class="chip-btn" id="motionToggle" aria-pressed="false" title="Pause or play background golden retrievers">
             <span aria-hidden="true">🐾</span> <span id="motionLabel">Meadow On</span>
           </button>
@@ -245,6 +248,7 @@
 
       <div class="entry-list-head">
         <h3 class="entry-list-title" id="entryListTitle">Your names so far</h3>
+        <button type="button" class="text-btn" id="entryHistoryBtn">🕘 History</button>
         <button type="button" class="text-btn" id="entryShieldToggle" aria-pressed="false">🙈 Shield my list</button>
       </div>
 
@@ -353,7 +357,22 @@
     </div>
   </div>
 
-  <!-- Generic Confirm Modal (Start Early / Reset All) -->
+  <!-- Version History (see and restore earlier lists) -->
+  <div class="modal-backdrop" id="historyBackdrop" role="dialog" aria-modal="true" aria-labelledby="historyTitle" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <p class="section-kicker">See &amp; restore earlier versions</p>
+          <h2 id="historyTitle">List History</h2>
+        </div>
+        <button type="button" class="icon-close" id="historyCloseBtn" aria-label="Close history">✕</button>
+      </div>
+      <p class="modal-copy" id="historyStatus" role="status"></p>
+      <ul class="entry-list" id="historyList"></ul>
+    </div>
+  </div>
+
+  <!-- Generic Confirm Modal (Start Early / Reset All / Restore) -->
   <div class="modal-backdrop" id="confirmBackdrop" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" hidden>
     <div class="modal-card confirm-modal">
       <p class="section-kicker" id="confirmKicker">Just checking</p>

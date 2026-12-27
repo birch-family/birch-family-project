@@ -470,7 +470,8 @@ export function encodeStoragePayload(state) {
   return `pn1:${btoa(bin)}`;
 }
 
-export function decodeStoragePayload(raw) {
+// Reverses encodeStoragePayload without assuming the payload is a vault state (null if unreadable).
+export function decodeRawPayload(raw) {
   if (!raw || typeof raw !== 'string') return null;
   try {
     let json = raw;
@@ -482,11 +483,15 @@ export function decodeStoragePayload(raw) {
       }
       json = new TextDecoder().decode(bytes);
     }
-    const parsed = JSON.parse(json);
-    return sanitizeState(parsed);
+    return JSON.parse(json);
   } catch {
     return null;
   }
+}
+
+export function decodeStoragePayload(raw) {
+  const parsed = decodeRawPayload(raw);
+  return parsed === null ? null : sanitizeState(parsed);
 }
 
 export function sanitizeState(raw) {

@@ -44,6 +44,8 @@ import {
   takeFamilyCloudFromHash,
   buildFamilyCloudLink,
 } from './cloud-sync.js';
+import { buildVersions, describeDevice, sameNames } from './history.js';
+import { createVaultSync } from './vault-sync.js';
 import { createGoldenMeadow } from './meadow.js';
 import { createCouchShow } from './show-ui.js';
 
@@ -57,6 +59,7 @@ const handoffBtnLabel = document.getElementById('handoffBtnLabel');
 const hostSetupBtn = document.getElementById('hostSetupBtn');
 const hostSetupLabel = document.getElementById('hostSetupLabel');
 const syncNowBtn = document.getElementById('syncNowBtn');
+const historyBtn = document.getElementById('historyBtn');
 const motionToggle = document.getElementById('motionToggle');
 const motionLabel = document.getElementById('motionLabel');
 const resetBtn = document.getElementById('resetBtn');
@@ -119,6 +122,14 @@ const entryList = document.getElementById('entryList');
 const overrideBar = document.getElementById('overrideBar');
 const readyOverrideBtn = document.getElementById('readyOverrideBtn');
 const lockHideBtn = document.getElementById('lockHideBtn');
+const entryHistoryBtn = document.getElementById('entryHistoryBtn');
+
+// Version history modal
+const historyBackdrop = document.getElementById('historyBackdrop');
+const historyTitle = document.getElementById('historyTitle');
+const historyCloseBtn = document.getElementById('historyCloseBtn');
+const historyStatus = document.getElementById('historyStatus');
+const historyList = document.getElementById('historyList');
 
 // Special Guest modal
 const guestBackdrop = document.getElementById('guestBackdrop');
@@ -178,8 +189,6 @@ let cloudConnected = false;
 let cloudHasGemini = false;
 let cloudAuthRequired = false;
 let cloudLastError = '';
-let cloudRev = 0;
-let cloudSyncing = false;
 let hostApiKey = loadSavedGeminiKey();
 let hostSettings = loadHostSettings();
 let customScriptRaw = loadSavedCustomScript();
@@ -251,93 +260,42 @@ function updateCloudStatusEl() {
   }
 }
 
-async function pullFromCloud({ silent = false } = {}) {
-  if (!canUseCloud() || cloudSyncing) return false;
-  if (silent && activeListId) return false;
-  cloudSyncing = true;
+// Saves this device's changes and picks up everyone else's (see vault-sync.js).
+async function syncWithCloud({ silent = false } = {}) {
+  if (!canUseCloud()) return false;
   if (!silent) syncNowBtn.disabled = true;
   try {
-    const res = await puppyCloud.loadVault();
-    if (!res.ok) {
-      cloudConnected = false;
-      cloudHasGemini = false;
-      cloudAuthRequired = Boolean(res.authRequired);
-      cloudLastError = res.error || 'Sync failed.';
-      syncHostBadge();
-      updateCloudStatusEl();
-      return false;
-    }
-    cloudConnected = true;
-    cloudAuthRequired = false;
-    cloudLastError = '';
-    cloudHasGemini = Boolean(res.hasGeminiKey);
-
-    if (res.exists && res.state) {
-      if (res.rev !== cloudRev || !silent) {
-        cloudRev = res.rev;
-        state = res.state;
-        saveState();
-      }
-    } else if (getListProgress(state).totalEntered > 0 || (state.guests || []).length > 0) {
-      const seeded = await puppyCloud.saveFullState(state);
-      if (seeded.ok) cloudRev = seeded.rev;
-    }
+    const res = await vaultSync.sync();
+    cloudConnected = Boolean(res.ok);
+    cloudAuthRequired = Boolean(res.authRequired);
+    cloudLastError = res.ok ? '' : res.error || 'Sync failed.';
+    cloudHasGemini = Boolean(res.ok && res.hasGeminiKey);
     syncHostBadge();
     updateCloudStatusEl();
-    render();
-    return true;
+    if (res.ok) render();
+    return cloudConnected;
   } finally {
-    cloudSyncing = false;
     syncNowBtn.disabled = false;
   }
 }
 
-async function pushCloudList(listId) {
-  if (!canUseCloud() || !cloudConnected) return;
-  const names = state.lists[listId] || [];
-  const overridden = Boolean(state.readyOverrides?.[listId]);
-  const res = await puppyCloud.saveList(listId, names, overridden);
-  if (res.ok && res.state) {
-    cloudRev = res.rev;
-    state = res.state;
-    saveState();
-    render();
-  }
-}
-
-async function pushCloudGuestAdd(guest) {
-  if (!canUseCloud() || !cloudConnected) return;
-  const res = await puppyCloud.addGuest(guest);
-  if (res.ok && res.state) {
-    cloudRev = res.rev;
-    state = res.state;
-    saveState();
-    render();
-  }
-}
-
-async function pushCloudGuestRemove(guestId) {
-  if (!canUseCloud() || !cloudConnected) return;
-  const res = await puppyCloud.removeGuest(guestId);
-  if (res.ok && res.state) {
-    cloudRev = res.rev;
-    state = res.state;
-    saveState();
-    render();
-  }
-}
-
-async function pushCloudFullState() {
-  if (!canUseCloud() || !cloudConnected) return;
-  const res = await puppyCloud.saveFullState(state);
-  if (res.ok && res.state) {
-    cloudRev = res.rev;
-  }
+// Syncs a list edit; when the cloud can't be reached, logs the edit here so History still has it.
+async function syncListChange(listId, before, kind = 'saved') {
+  const member = getAllMembers(state).find((m) => m.id === listId);
+  const after = [...(state.lists[listId] || [])];
+  if (kind !== 'saved') vaultSync.tag(listId, kind);
+  const synced = await syncWithCloud({ silent: true });
+  if (!synced && member && !sameNames(before, after)) vaultSync.record({ member, before, after, kind });
 }
 
 // State management
+let hadSavedState = false;
 let state = loadState();
 let activeListId = null;
+let entryStartNames = [];
+let historyListId = null;
+let historyOpenRows = new Set();
+let historyEntries = [];
 let entryShielded = false;
 let lastLockedMember = null;
 let confirmAction = null;
@@ -354,7 +312,10 @@ function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const decoded = decodeStoragePayload(raw);
-      if (decoded) return decoded;
+      if (decoded) {
+        hadSavedState = true;
+        return decoded;
+      }
     }
   } catch { /* storage unavailable */ }
   return createEmptyState();
@@ -365,6 +326,28 @@ function saveState() {
   try {
     localStorage.setItem(STORAGE_KEY, encodeStoragePayload(state));
   } catch { /* ignore quota/private mode */ }
+}
+
+const vaultSync = createVaultSync({
+  cloud: puppyCloud,
+  getState: () => state,
+  setState: (next) => {
+    state = next;
+    saveState();
+    if (activeListId && !(activeListId in state.lists)) closeEntryModal();
+    else if (activeListId) renderEntryModal();
+  },
+  storage: isDemoQuery ? null : safeStorage(),
+  isExisting: hadSavedState,
+  device: describeDevice({
+    userAgent: navigator.userAgent,
+    touchPoints: navigator.maxTouchPoints,
+    standalone: Boolean(navigator.standalone) || window.matchMedia('(display-mode: standalone)').matches,
+  }),
+});
+
+function safeStorage() {
+  try { return window.localStorage; } catch { return null; }
 }
 
 function announce(msg) {
@@ -416,7 +399,7 @@ const couchShow = createCouchShow({
   onOpenFullBoard: () => {
     state = { ...state, revealed: true };
     saveState();
-    pushCloudFullState();
+    syncWithCloud({ silent: true });
     render();
     announce('All lists are now revealed.');
     nav.refresh(true);
@@ -450,7 +433,7 @@ function closeHostSetup() {
 }
 
 hostSetupBtn.addEventListener('click', openHostSetup);
-syncNowBtn.addEventListener('click', () => { pullFromCloud({ silent: false }); });
+syncNowBtn.addEventListener('click', () => { syncWithCloud({ silent: false }); });
 hostSetupCloseBtn.addEventListener('click', closeHostSetup);
 hostSetupBackdrop.addEventListener('click', (e) => {
   if (e.target === hostSetupBackdrop) closeHostSetup();
@@ -512,11 +495,14 @@ hostTestBtn.addEventListener('click', async () => {
 });
 
 hostSaveBtn.addEventListener('click', async () => {
+  const previousUrl = cloudConfig.url;
   cloudConfig = {
     url: cloudUrlInput.value.trim(),
     passcode: cloudCodeInput.value.trim(),
   };
   saveFamilyCloudConfig(cloudConfig);
+  // A different backend has never seen this device's names, so treat them all as new to it.
+  if (previousUrl && cloudConfig.url && cloudConfig.url !== previousUrl) vaultSync.markSynced(createEmptyState());
   hostApiKey = geminiKeyInput.value.trim();
   hostSettings = {
     model: hostModelSelect.value,
@@ -527,7 +513,7 @@ hostSaveBtn.addEventListener('click', async () => {
   saveHostSettings(hostSettings);
   if (cloudConfig.url && !isDemoQuery) {
     cloudConnected = false;
-    await pullFromCloud({ silent: false });
+    await syncWithCloud({ silent: false });
     if (cloudAuthRequired) return;
   } else {
     cloudConnected = false;
@@ -686,7 +672,7 @@ guestForm.addEventListener('submit', (e) => {
   }
   state = res.state;
   saveState();
-  pushCloudGuestAdd(res.guest);
+  syncWithCloud({ silent: true });
   closeGuestModal();
   render();
   announce(`Added special guest list for ${res.guest.label}.`);
@@ -701,7 +687,7 @@ function promptRemoveGuest(guest) {
   if (count === 0) {
     state = removeGuest(state, guest.id);
     saveState();
-    pushCloudGuestRemove(guest.id);
+    syncWithCloud({ silent: true });
     render();
     announce(`Removed special guest ${guest.label}.`);
     return;
@@ -709,12 +695,15 @@ function promptRemoveGuest(guest) {
   openConfirm({
     kicker: 'Remove Special Guest',
     title: `Remove ${guest.label}’s list?`,
-    copy: `${guest.label} has ${count} ${count === 1 ? 'name' : 'names'} saved. Removing this guest list will erase those names.`,
+    copy: `${guest.label} has ${count} ${count === 1 ? 'name' : 'names'} saved. You can bring the list back from History.`,
     okLabel: `Remove ${guest.label}`,
     onOk: () => {
+      const before = state.lists[guest.id] || [];
       state = removeGuest(state, guest.id);
       saveState();
-      pushCloudGuestRemove(guest.id);
+      syncWithCloud({ silent: true }).then((synced) => {
+        if (!synced) vaultSync.record({ member: guest, before, after: [], kind: 'removed' });
+      });
       render();
       announce(`Removed special guest ${guest.label}.`);
     },
@@ -728,6 +717,7 @@ function openEntryModal(listId) {
     closeZoomTimer = null;
   }
   activeListId = listId;
+  entryStartNames = [...(state.lists[listId] || [])];
   entryShielded = false;
   turnCounter += 1;
   entryBackdrop.classList.remove('is-closing');
@@ -759,7 +749,7 @@ function closeEntryModal(submitted = false) {
     lastLockedMember = { label: member.label, count: info.count, ready: info.complete };
     announce(`${member.label}'s list is re-blurred.`);
   }
-  pushCloudList(closedListId);
+  syncListChange(closedListId, entryStartNames);
   entryBackdrop.classList.add('is-closing');
   render();
   closeZoomTimer = window.setTimeout(() => {
@@ -885,6 +875,131 @@ function renderEntryModal() {
     lockHideBtn.className = 'btn btn-secondary btn-wide';
   }
 }
+
+// ---- Version history modal
+const HISTORY_KIND_TEXT = {
+  saved: 'Saved',
+  restored: 'Restored from history',
+  cleared: 'Cleared with Reset',
+  removed: 'Guest list removed',
+  before: 'Before that change',
+  device: 'This device’s names before they were combined',
+  replaced: 'Kept from this device before an update',
+};
+
+async function openHistory(listId = null) {
+  historyListId = listId;
+  // Names stay hidden until asked for, so opening History never spoils someone's list.
+  historyOpenRows = new Set();
+  historyEntries = vaultSync.localEntries();
+  historyTitle.textContent = listId ? `${memberById(listId).label}’s List History` : 'List History';
+  historyStatus.textContent = canUseCloud() ? 'Loading history from every device…' : 'Showing changes made on this device.';
+  historyBackdrop.hidden = false;
+  renderHistory();
+  nav.refresh(true);
+  if (!canUseCloud()) return;
+  const res = await vaultSync.loadHistory();
+  if (historyBackdrop.hidden || historyListId !== listId) return;
+  historyEntries = res.entries;
+  historyStatus.textContent = res.ok
+    ? 'Changes from every synced device, newest first.'
+    : 'Couldn’t reach Family Cloud, so this only shows changes made on this device.';
+  renderHistory();
+  nav.refresh(true);
+}
+
+function closeHistory() {
+  historyBackdrop.hidden = true;
+  historyListId = null;
+  historyEntries = [];
+  historyList.textContent = ''; // purge real names from the DOM
+  nav.refresh(true);
+}
+
+function renderHistory() {
+  historyList.textContent = '';
+  const versions = buildVersions(historyEntries, historyListId);
+  if (!versions.length) {
+    historyList.appendChild(el('li', 'entry-empty', 'No changes recorded yet. Every change from now on will show up here.'));
+    return;
+  }
+  for (const v of versions) {
+    const count = `${v.names.length} ${v.names.length === 1 ? 'name' : 'names'}`;
+    const when = new Date(v.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const isCurrent = v.names.length > 0 && sameNames(state.lists[v.listId] || [], v.names);
+    const li = el('li', 'history-item');
+    const head = el('div', 'history-head');
+    head.appendChild(el('strong', '', `${v.label} · ${count}`));
+    if (isCurrent) head.appendChild(el('span', 'status-pill is-green', 'Current'));
+    li.appendChild(head);
+    li.appendChild(el('p', 'history-meta', `${HISTORY_KIND_TEXT[v.kind] || 'Changed'} · ${when}${v.device ? ` · ${v.device}` : ''}`));
+
+    if (v.names.length) {
+      const open = historyOpenRows.has(v.key);
+      if (open) li.appendChild(el('p', 'history-names', v.names.join(', ')));
+      const actions = el('div', 'history-actions');
+      const show = el('button', 'btn btn-ghost', open ? 'Hide names' : 'Show names');
+      show.type = 'button';
+      show.setAttribute('aria-expanded', String(open));
+      show.addEventListener('click', () => {
+        if (open) historyOpenRows.delete(v.key);
+        else historyOpenRows.add(v.key);
+        renderHistory();
+        nav.refresh(true);
+      });
+      actions.appendChild(show);
+      if (!isCurrent) {
+        const restore = el('button', 'btn btn-secondary', 'Restore');
+        restore.type = 'button';
+        restore.setAttribute('aria-label', `Restore ${v.label}’s ${count} from ${when}`);
+        restore.addEventListener('click', () => promptRestore(v, count, when));
+        actions.appendChild(restore);
+      }
+      li.appendChild(actions);
+    }
+    historyList.appendChild(li);
+  }
+}
+
+function promptRestore(version, count, when) {
+  const current = (state.lists[version.listId] || []).length;
+  openConfirm({
+    kicker: 'Restore from History',
+    title: `Restore ${version.label}’s ${count}?`,
+    copy: `${version.label}’s list will go back to the ${count} from ${when}. ${current ? `The ${current} there now will stay in History, so you can undo this.` : ''}`.trim(),
+    okLabel: 'Restore',
+    onOk: () => restoreVersion(version),
+  });
+}
+
+function restoreVersion({ listId, label, guest, names }) {
+  const before = [...(state.lists[listId] || [])];
+  let guests = state.guests;
+  if (guest && !guests.some((g) => g.id === listId)) {
+    if (guests.length >= MAX_GUESTS) {
+      historyStatus.textContent = `Remove a guest list first; you can have up to ${MAX_GUESTS}.`;
+      return;
+    }
+    guests = [...guests, guest];
+  }
+  state = { ...state, guests, lists: { ...state.lists, [listId]: [...names] } };
+  saveState();
+  closeHistory();
+  if (activeListId === listId) {
+    entryStartNames = [...names];
+    renderEntryModal();
+  }
+  render();
+  announce(`${label}’s list was restored.`);
+  syncListChange(listId, before, 'restored');
+}
+
+historyBtn.addEventListener('click', () => openHistory());
+entryHistoryBtn.addEventListener('click', () => { if (activeListId) openHistory(activeListId); });
+historyCloseBtn.addEventListener('click', closeHistory);
+historyBackdrop.addEventListener('click', (e) => {
+  if (e.target === historyBackdrop) closeHistory();
+});
 
 function renderVaultCards(prog) {
   vaultView.textContent = '';
@@ -1280,7 +1395,7 @@ replayShowFromBoardBtn.addEventListener('click', () => {
 revealAllBtn.addEventListener('click', () => {
   state = { ...state, revealed: true };
   saveState();
-  pushCloudFullState();
+  syncWithCloud({ silent: true });
   render();
   announce('All lists are now revealed.');
   nav.refresh(true);
@@ -1303,7 +1418,7 @@ revealEarlyBtn.addEventListener('click', () => {
 hideAgainBtn.addEventListener('click', () => {
   state = { ...state, revealed: false };
   saveState();
-  pushCloudFullState();
+  syncWithCloud({ silent: true });
   render();
   announce('All lists are hidden and blurred again.');
   nav.refresh(true);
@@ -1313,6 +1428,7 @@ demoBtn.addEventListener('click', () => {
   state = createDemoState();
   lastLockedMember = null;
   saveState();
+  vaultSync.markSynced(state); // sample names must never be uploaded as real ones
   render();
   announce('Sample lists loaded and blurred. All 4 lights are green!');
   nav.refresh(true);
@@ -1322,16 +1438,26 @@ resetBtn.addEventListener('click', () => {
   openConfirm({
     kicker: 'Start Fresh',
     title: 'Clear all saved lists & guests?',
-    copy: 'This erases Dad, Mom, Boy, Girl, and any Special Guest lists on this device so you can start a brand-new round.',
+    copy: 'This clears Dad, Mom, Boy, Girl, and any Special Guest lists on every synced device so you can start a brand-new round. You can bring lists back from History.',
     okLabel: 'Clear Everything',
     onOk: () => {
+      const cleared = state;
       state = createEmptyState();
+      for (const m of getAllMembers(cleared)) if (cleared.lists[m.id]?.length) vaultSync.tag(m.id, 'cleared');
       lastLockedMember = null;
       customScriptRaw = '';
       parsedCustomPlan = null;
       saveCustomScript('');
       saveState();
-      pushCloudFullState();
+      syncWithCloud({ silent: true }).then((synced) => {
+        if (synced) return;
+        for (const member of getAllMembers(cleared)) {
+          const before = cleared.lists[member.id] || [];
+          if (before.length) vaultSync.record({ member, before, after: [], kind: 'cleared' });
+        }
+        // Clearing while offline only affects this device, so don't delete the shared lists later.
+        vaultSync.markSynced(createEmptyState());
+      });
       render();
       announce('All lists have been cleared.');
       nav.refresh(true);
@@ -1358,6 +1484,7 @@ window.addEventListener('keydown', (e) => {
   else if (!guestBackdrop.hidden) closeGuestModal();
   else if (!hostSetupBackdrop.hidden) closeHostSetup();
   else if (!confirmBackdrop.hidden) closeConfirm();
+  else if (!historyBackdrop.hidden) closeHistory();
   else if (!entryBackdrop.hidden) closeEntryModal(true);
 });
 
@@ -1366,6 +1493,9 @@ const nav = createGamepadMenuNav({
   getItems: () => {
     if (!confirmBackdrop.hidden) {
       return Array.from(confirmBackdrop.querySelectorAll('button:not(:disabled)'));
+    }
+    if (!historyBackdrop.hidden) {
+      return Array.from(historyBackdrop.querySelectorAll('button'));
     }
     if (!handoffBackdrop.hidden) {
       return Array.from(handoffBackdrop.querySelectorAll('button:not([hidden]):not(:disabled)'));
@@ -1393,6 +1523,7 @@ const nav = createGamepadMenuNav({
     else if (!handoffBackdrop.hidden) closeHandoffModal();
     else if (!guestBackdrop.hidden) closeGuestModal();
     else if (!hostSetupBackdrop.hidden) closeHostSetup();
+    else if (!historyBackdrop.hidden) closeHistory();
     else if (!showBackdrop.hidden) couchShow.close();
     else if (!entryBackdrop.hidden) closeEntryModal(true);
   },
@@ -1405,15 +1536,15 @@ render();
 
 // Auto-connect to Birch Family Cloud when running on GitHub Pages or ?cloud
 if (canUseCloud()) {
-  pullFromCloud({ silent: true });
+  syncWithCloud({ silent: true });
   const syncTimer = window.setInterval(() => {
     if (!document.hidden && !activeListId && !couchShow.isOpen()) {
-      pullFromCloud({ silent: true });
+      syncWithCloud({ silent: true });
     }
   }, 30000);
   const onFocusSync = () => {
     if (!document.hidden && !activeListId && !couchShow.isOpen()) {
-      pullFromCloud({ silent: true });
+      syncWithCloud({ silent: true });
     }
   };
   window.addEventListener('focus', onFocusSync);

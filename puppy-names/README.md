@@ -16,6 +16,8 @@ A cozy family honor-system vault and interactive **Couch Reveal Show** for choos
    - **Act 3 · Graphical Connection Web:** Walks step-by-step through animated SVG diagrams showing exactly how every nickname hop, theme cluster, and exact match from Act 1 connected!
 4. **Optional Gemini AI Host (`🎙 Gemini Host`):** Paste a Gemini API key (stored only in this browser's `localStorage`; automatically detects an existing Crawl Night key on the same device) to power custom detective scripting (`gemini-helium`) and expressive voice narration (`gemini-3.8-flash-tts`). Works 100% offline too with a built-in nickname/theme detective and browser speech!
 5. **Animated Golden Retriever Meadow:** Slow, subtle animated Golden Retriever puppies and playful grown goldens roam the sunlit (or twilight dark-mode) meadow in the background, with a one-tap **Meadow On / Calm** toggle and `prefers-reduced-motion` support.
+6. **List History & Restore (`🕘 History`):** Every saved change is logged with the time, the kind of device, and the names before and after. Open **History** at the top for all lists, or inside a list for just that one. Names stay hidden until you tap **Show names**, and **Restore** brings a version back (including a removed guest list) after a confirmation. The newest 80 changes are kept in Family Cloud, separately from the lists.
+7. **Merging sync:** Each device remembers the lists as it last saw them in Family Cloud and sends only what changed on that device. Names typed before a device was connected, or before tapping **Submit**, are added to the shared list instead of being replaced by it.
 
 ## Demo & tests
 
