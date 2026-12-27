@@ -143,8 +143,8 @@ async function labPlaysATurn(p, vp) {
   return errs;
 }
 
-// Honor-system click on Dad's blurred card, add a secret name, submit to zoom back out & re-blur,
-// verify the real name never leaks in the DOM and the red indicator shows 1/10.
+// Honor-system click on Dad's blurred card, add a secret name, test Ready Early override + Special Guest,
+// submit to zoom back out & re-blur, and verify real names never leak in the DOM.
 async function puppyNamesHidesSecrets(p, vp) {
   const errs = [];
   const dadCard = p.locator('.member-card[data-member="dad"]');
@@ -152,23 +152,39 @@ async function puppyNamesHidesSecrets(p, vp) {
   await dadCard.click();
   await p.fill('#nameInput', 'GoldenSecretZephyr');
   await p.click('#addNameBtn');
+  // Test per-list Ready Early override turning Dad green with 1 name
+  await p.click('#readyOverrideBtn');
   await p.click('#lockHideBtn');
   await p.waitForSelector('#entryBackdrop', { state: 'hidden', timeout: 5000 });
   const leaked = await p.evaluate(() => document.body.innerHTML.includes('GoldenSecretZephyr'));
   if (leaked) errs.push('secret name leaked into the DOM after hiding');
+  if (await dadCard.getAttribute('data-ready') !== 'green') errs.push('Dad list did not turn green after Ready Early override');
   const blurredCount = await p.locator('.member-card[data-member="dad"] .blur-glyphs').count();
   if (blurredCount !== 1) errs.push(`expected 1 blurred hint on Dad card, found ${blurredCount}`);
+
+  // Test adding a Special Guest list ("Grandma")
+  await p.click('#addGuestBtn');
+  await p.fill('#guestNameInput', 'Grandma');
+  await p.click('#guestSubmitBtn');
+  if (!await p.locator('.member-card[data-guest="true"]', { hasText: 'Grandma' }).count()) {
+    errs.push('Special Guest card for Grandma did not appear');
+  }
   const wide = await p.evaluate(() => document.documentElement.scrollWidth);
   if (wide > vp.width) errs.push(`the page is ${wide}px wide on a ${vp.width}px screen`);
   return errs;
 }
 
-// In demo mode (40 blurred names), run the 3-Act Couch Show: verify Act 1 hides real names,
-// verify Act 2 scrambles anonymously, verify Act 3 draws the SVG connection graph, then open board.
+// In demo mode (40 blurred names), verify Chat AI Studio (Copy Prompt / Paste Script), then run the 3-Act Couch Show.
 async function puppyNamesRevealsOverlaps(p, vp) {
   const errs = [];
   const leakedBefore = await p.evaluate(() => document.body.innerHTML.includes('Clementine'));
   if (leakedBefore) errs.push('demo name leaked into the DOM before show');
+
+  // Verify Chat AI Handoff Studio opens cleanly with Pathway A & Pathway B
+  await p.click('#openHandoffBannerBtn');
+  await p.waitForSelector('#copyPromptBtn', { state: 'visible', timeout: 5000 });
+  await p.click('#handoffCloseBtn');
+  await p.waitForSelector('#handoffBackdrop', { state: 'hidden', timeout: 5000 });
 
   await p.click('#startShowBtn');
   await p.waitForSelector('.mystery-svg', { timeout: 15000 });

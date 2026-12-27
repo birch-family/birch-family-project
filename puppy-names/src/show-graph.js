@@ -228,12 +228,13 @@ export function renderConnectionGraph(connection) {
       class: 'graph-node-name',
     }, label));
     if (node.count >= 2) {
+      const total = Math.max(2, Number(node.totalLists) || 4);
       g.appendChild(svgEl('text', {
         x: pt.x,
         y: pt.y + 17,
         'text-anchor': 'middle',
         class: 'graph-node-sub',
-      }, node.count >= 4 ? '🏆 All 4 lists!' : `⭐ On ${node.count} lists`));
+      }, node.count >= total ? `🏆 All ${total} lists!` : `⭐ On ${node.count} lists`));
     }
     svg.appendChild(g);
   });

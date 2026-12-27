@@ -26,10 +26,14 @@
       <div class="topbar-inner">
         <a href="../" class="chip-btn" id="hubLink" aria-label="Back to Birch Family Hub">‹ Hub</a>
         <div class="topbar-right">
-          <span class="version-pill" data-repo-version title="Birch Family Hub build version">v0.31.0</span>
-          <button type="button" class="chip-btn" id="hostSetupBtn" title="Configure Gemini AI show host and TTS voice">
-            <span aria-hidden="true">🎙</span> <span id="hostSetupLabel">Gemini Host</span>
+          <span class="version-pill" data-repo-version title="Birch Family Hub build version">v0.32.0</span>
+          <button type="button" class="chip-btn" id="handoffBtn" title="Copy anonymous lists for Chat AI or paste a custom show script">
+            <span aria-hidden="true">✨</span> <span id="handoffBtnLabel">Chat AI Studio</span>
           </button>
+          <button type="button" class="chip-btn" id="hostSetupBtn" title="Configure Birch Family Cloud sync, Gemini 4 Carbon detective, and TTS voice">
+            <span aria-hidden="true">☁️</span> <span id="hostSetupLabel">Family Cloud</span>
+          </button>
+          <button type="button" class="chip-btn" id="syncNowBtn" hidden aria-label="Sync latest lists from Birch Family Cloud" title="Sync latest lists across devices">↻</button>
           <button type="button" class="chip-btn" id="motionToggle" aria-pressed="false" title="Pause or play background golden retrievers">
             <span aria-hidden="true">🐾</span> <span id="motionLabel">Meadow On</span>
           </button>
@@ -55,10 +59,12 @@
       </section>
 
       <section class="banner-card" id="statusBanner" aria-live="polite">
-        <p class="banner-msg" id="bannerMsg">Tap Dad, Mom, Boy, or Girl below to enter your 10 secret names one at a time.</p>
+        <p class="banner-msg" id="bannerMsg">Click Dad, Mom, Boy, or Girl below to zoom in and add 10+ girl dog names.</p>
         <div class="banner-actions" id="bannerActions">
-          <button type="button" class="btn btn-primary" id="startShowBtn" hidden>🎬 Start the Couch Reveal Show!</button>
-          <button type="button" class="btn btn-secondary" id="revealAllBtn" hidden>Quick Reveal Lists</button>
+          <button type="button" class="btn btn-primary" id="startShowBtn" hidden>🎬 Start Show (Gemini 4 Carbon)</button>
+          <button type="button" class="btn btn-accent" id="openHandoffBannerBtn" hidden>✨ Use Chat AI (Copy / Paste)</button>
+          <button type="button" class="btn btn-secondary" id="addGuestBtn">+ Add Special Guest</button>
+          <button type="button" class="btn btn-secondary" id="revealAllBtn" hidden>Quick Reveal</button>
           <button type="button" class="btn btn-secondary" id="revealEarlyBtn" hidden>Start Show Early…</button>
           <button type="button" class="btn btn-ghost" id="demoBtn">Try Sample Lists</button>
         </div>
@@ -110,6 +116,7 @@
         </div>
         <div class="show-top-tools">
           <span class="show-source-badge" id="showSourceBadge">🐾 Ready</span>
+          <button type="button" class="chip-btn" id="showRerollBtn" hidden title="Ask Gemini 4 Carbon to brainstorm fresh clues">🎲 Dig Deeper</button>
           <button type="button" class="chip-btn" id="showMusicBtn" aria-pressed="true">🎵 Music On</button>
           <button type="button" class="icon-close" id="showExitBtn" aria-label="Exit Couch Show">✕</button>
         </div>
@@ -134,26 +141,37 @@
     </div>
   </div>
 
-  <!-- Gemini Host & Voice Setup Modal -->
+  <!-- Birch Family Cloud & Gemini Host Setup Modal -->
   <div class="modal-backdrop" id="hostSetupBackdrop" role="dialog" aria-modal="true" aria-labelledby="hostSetupTitle" hidden>
     <div class="modal-card setup-modal">
       <div class="modal-head">
         <div>
-          <p class="section-kicker">Couch Show Narration</p>
-          <h2 id="hostSetupTitle">🎙 Gemini AI Host &amp; Voice</h2>
+          <p class="section-kicker">Cross-Device Sync &amp; Server-Side AI</p>
+          <h2 id="hostSetupTitle">☁️ Birch Family Cloud &amp; Host</h2>
         </div>
-        <button type="button" class="icon-close" id="hostSetupCloseBtn" aria-label="Close Gemini Host setup">✕</button>
+        <button type="button" class="icon-close" id="hostSetupCloseBtn" aria-label="Close Family Cloud setup">✕</button>
       </div>
 
       <p class="modal-copy">
-        Connect a Gemini API key so Gemini invents witty nickname &amp; theme clues (like <em>Hazel → Hazelnut → Nut ← Butternut ← Buttercup</em>) and narrates the couch show with live expressive TTS! Without a key, the built-in detective and device voice still run offline.
+        Connect your shared <strong>Birch Family Cloud</strong> Apps Script URL once to sync lists live across MacBook, iPhone, and Fire Tablet—and power <strong>Gemini 4 Carbon</strong> + <strong>Gemini TTS</strong> with zero API keys in any browser!
       </p>
 
-      <div class="setup-field">
-        <label class="setup-label" for="geminiKeyInput">Gemini API Key (saved only in this browser)</label>
-        <div class="setup-key-row">
-          <input type="password" id="geminiKeyInput" class="name-input setup-input" autocomplete="off" spellcheck="false" placeholder="AIza…">
-          <button type="button" class="btn btn-secondary" id="toggleKeyVisBtn" aria-label="Show or hide API key">Show</button>
+      <div class="pathway-box">
+        <strong>☁️ Family Cloud Sync (Shared across all apps)</strong>
+        <div class="setup-field">
+          <label class="setup-label" for="cloudUrlInput">Apps Script Web App URL (<code>/exec</code>)</label>
+          <input type="url" id="cloudUrlInput" class="name-input setup-input" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec">
+        </div>
+        <div class="setup-field">
+          <label class="setup-label" for="cloudCodeInput">Family Passcode (if set in Script Properties)</label>
+          <div class="setup-key-row">
+            <input type="password" id="cloudCodeInput" class="name-input setup-input" autocomplete="off" spellcheck="false" placeholder="Optional family passcode">
+            <button type="button" class="btn btn-secondary" id="toggleCodeVisBtn" aria-label="Show or hide family passcode">Show</button>
+          </div>
+        </div>
+        <p class="setup-status" id="cloudSyncStatus" role="status" hidden></p>
+        <div class="pathway-row">
+          <button type="button" class="btn btn-secondary" id="copyFamilyLinkBtn">🔗 Copy 1-Tap Device Link</button>
         </div>
       </div>
 
@@ -173,11 +191,22 @@
         <span>Play cozy background music during the Couch Show</span>
       </label>
 
+      <details class="setup-details">
+        <summary>Optional: Browser-only Gemini API key override</summary>
+        <div class="setup-field">
+          <label class="setup-label" for="geminiKeyInput">Direct Gemini API Key (only needed if not using Family Cloud)</label>
+          <div class="setup-key-row">
+            <input type="password" id="geminiKeyInput" class="name-input setup-input" autocomplete="off" spellcheck="false" placeholder="AIza…">
+            <button type="button" class="btn btn-secondary" id="toggleKeyVisBtn" aria-label="Show or hide API key">Show</button>
+          </div>
+        </div>
+      </details>
+
       <p class="setup-status" id="hostTestStatus" role="status" hidden></p>
 
       <div class="modal-actions">
-        <button type="button" class="btn btn-secondary" id="hostTestBtn">Test Key</button>
-        <button type="button" class="btn btn-primary" id="hostSaveBtn">Save Settings</button>
+        <button type="button" class="btn btn-secondary" id="hostTestBtn">Test Gemini</button>
+        <button type="button" class="btn btn-primary" id="hostSaveBtn">Save &amp; Sync Now</button>
       </div>
     </div>
   </div>
@@ -221,8 +250,105 @@
 
       <ol class="entry-list" id="entryList"></ol>
 
+      <div class="override-bar" id="overrideBar" hidden>
+        <button type="button" class="btn btn-override btn-wide" id="readyOverrideBtn" aria-pressed="false">
+          🟢 Call My List Ready Early
+        </button>
+      </div>
+
       <div class="modal-foot">
         <button type="button" class="btn btn-primary btn-wide" id="lockHideBtn">✓ Submit &amp; Blur List</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Special Guest Modal -->
+  <div class="modal-backdrop" id="guestBackdrop" role="dialog" aria-modal="true" aria-labelledby="guestModalTitle" hidden>
+    <div class="modal-card confirm-modal">
+      <div class="modal-head">
+        <div>
+          <p class="section-kicker">Extra Family or Friend List</p>
+          <h2 id="guestModalTitle">🐾 Add a Special Guest</h2>
+        </div>
+        <button type="button" class="icon-close" id="guestCloseBtn" aria-label="Close add guest dialog">✕</button>
+      </div>
+      <p class="modal-copy">
+        Add another blurred list (like Grandma, Grandpa, Aunt, or Cousin) to join the mystery clues, scrambled parade, and connection web!
+      </p>
+      <form id="guestForm" class="entry-form" novalidate autocomplete="off">
+        <label class="sr-only" for="guestNameInput">Special guest name</label>
+        <input
+          type="text"
+          id="guestNameInput"
+          class="name-input"
+          maxlength="18"
+          autocomplete="off"
+          autocapitalize="words"
+          spellcheck="false"
+          placeholder="e.g., Grandma, Grandpa…"
+        >
+        <button type="submit" class="btn btn-primary" id="guestSubmitBtn">Add Guest</button>
+      </form>
+      <p class="form-error" id="guestError" role="alert" hidden></p>
+    </div>
+  </div>
+
+  <!-- Chat AI Show Studio (Pathway 2: Copy Anonymous Prompt -> Paste Custom Show Script) -->
+  <div class="modal-backdrop" id="handoffBackdrop" role="dialog" aria-modal="true" aria-labelledby="handoffTitle" hidden>
+    <div class="modal-card handoff-modal">
+      <div class="modal-head">
+        <div>
+          <p class="section-kicker">Two Ways to Run Your Couch Show</p>
+          <h2 id="handoffTitle">✨ Chat AI Show Studio</h2>
+        </div>
+        <button type="button" class="icon-close" id="handoffCloseBtn" aria-label="Close Chat AI Studio">✕</button>
+      </div>
+
+      <div class="pathway-cards">
+        <div class="pathway-box">
+          <strong>Pathway A · Instant In-App (Gemini 4 Carbon)</strong>
+          <p class="pathway-copy" id="pathwayACopy">Runs live in your browser with Gemini 4 Carbon + Gemini TTS voice.</p>
+          <div class="pathway-row">
+            <button type="button" class="btn btn-primary" id="handoffRunLiveBtn">🎬 Run Live Gemini 4 Carbon</button>
+            <button type="button" class="btn btn-secondary" id="handoffOpenKeyBtn">🎙 API Key &amp; Voice</button>
+          </div>
+        </div>
+
+        <div class="pathway-box is-featured">
+          <strong>Pathway B · Hand Off to Chat AI (Zero Deploy!)</strong>
+          <p class="pathway-copy">
+            Want your chat assistant to brainstorm wildly creative nicknames, themes, and couch jokes? Copy the anonymous prompt below (owners stay 100% hidden!), paste into chat, then paste the JSON reply back here!
+          </p>
+
+          <div class="handoff-step">
+            <span class="step-badge">Step 1</span>
+            <button type="button" class="btn btn-secondary" id="copyPromptBtn">📋 Copy Anonymous Prompt for Chat</button>
+            <span class="copy-feedback" id="copyPromptStatus" aria-live="polite"></span>
+          </div>
+
+          <div class="handoff-step is-col">
+            <div class="handoff-step-head">
+              <span class="step-badge">Step 2</span>
+              <label class="setup-label" for="customScriptInput">Paste the AI’s JSON Show Script below</label>
+              <button type="button" class="text-btn" id="clearScriptBtn" hidden>Clear</button>
+            </div>
+            <textarea
+              id="customScriptInput"
+              class="script-textarea"
+              rows="5"
+              spellcheck="false"
+              placeholder='Paste the ```json { "welcomeNarration": …, "connections": […] } ``` response from chat here…'
+            ></textarea>
+            <p class="setup-status" id="scriptParseStatus" role="status" hidden></p>
+          </div>
+
+          <div class="handoff-step">
+            <span class="step-badge">Step 3</span>
+            <button type="button" class="btn btn-primary btn-wide" id="launchImportedBtn" disabled>
+              🎬 Launch Couch Show with Imported Script
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

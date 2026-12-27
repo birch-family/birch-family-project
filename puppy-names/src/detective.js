@@ -262,14 +262,31 @@ export function sanitizeClueText(text, forbiddenNames) {
   return out;
 }
 
+function activeListEntries(listsMap) {
+  const ordered = [];
+  const seen = new Set();
+  for (const m of LISTS) {
+    if (listsMap && Array.isArray(listsMap[m.id])) {
+      ordered.push([m.id, listsMap[m.id]]);
+      seen.add(m.id);
+    }
+  }
+  for (const [id, arr] of Object.entries(listsMap || {})) {
+    if (!seen.has(id) && Array.isArray(arr)) {
+      ordered.push([id, arr]);
+      seen.add(id);
+    }
+  }
+  return ordered;
+}
+
 /**
- * Collects all entered names from all 4 lists, strips owner identities completely,
- * and shuffles them into a single anonymous parade deck.
+ * Collects all entered names from every family & special-guest list, strips owner
+ * identities completely, and shuffles them into a single anonymous parade deck.
  */
 export function shuffleAnonymousParade(listsMap, { seed = null } = {}) {
   const raw = [];
-  for (const member of LISTS) {
-    const items = listsMap[member.id] || [];
+  for (const [, items] of activeListEntries(listsMap)) {
     for (const item of items) {
       const cleaned = cleanName(item);
       const key = normalizeKey(cleaned);
@@ -303,12 +320,12 @@ export function shuffleAnonymousParade(listsMap, { seed = null } = {}) {
 }
 
 /**
- * Builds an anonymous representation of the 4 lists ("List A".."List D", shuffled order)
- * safe to send to Gemini so the model never knows which list belongs to Dad, Mom, Boy, or Girl.
+ * Builds an anonymous representation of all non-empty lists ("List A", "List B", … in shuffled order)
+ * safe to send to Gemini or copy into chat so no owner identities (Dad/Mom/Boy/Girl/Guests) leak.
  */
 export function buildAnonymousBuckets(listsMap, { seed = null } = {}) {
-  const nonEmpty = LISTS
-    .map((m) => (listsMap[m.id] || []).map(cleanName).filter(Boolean))
+  const nonEmpty = activeListEntries(listsMap)
+    .map(([, arr]) => arr.map(cleanName).filter(Boolean))
     .filter((arr) => arr.length > 0);
   const actualSeed = seed ?? hashString(nonEmpty.flat().join('|') || 'buckets');
   const rng = makeRng(actualSeed);
@@ -317,23 +334,24 @@ export function buildAnonymousBuckets(listsMap, { seed = null } = {}) {
     const j = Math.floor(rng() * (i + 1));
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
-  const labels = ['List A', 'List B', 'List C', 'List D'];
-  return copy.map((names, i) => ({ bucket: labels[i] || `List ${i + 1}`, names }));
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  return copy.map((names, i) => ({
+    bucket: i < letters.length ? `List ${letters[i]}` : `List ${i + 1}`,
+    names,
+  }));
 }
 
 /**
  * Rich built-in Connection Detective (runs instantly offline or as a fallback/companion to Gemini).
- * Produces a complete 3-Act Couch Show Plan:
- *  - Act 1: Spoiler-free mystery clues (exact-count tease, nickname bridges, shared themes, wordplay)
- *  - Act 2: Anonymous jumbled 40(+) name parade
- *  - Act 3: Structured graphical connections mapping every Act 1 clue to the real names & hops!
+ * Produces a complete 3-Act Couch Show Plan across any number of core + special-guest lists.
  */
 export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
   const allNames = [];
   const entriesByKey = new Map();
+  const listEntries = activeListEntries(listsMap);
+  const totalLists = Math.max(1, listEntries.filter(([, arr]) => arr.length > 0).length || listEntries.length);
 
-  for (const member of LISTS) {
-    const arr = listsMap[member.id] || [];
+  for (const [listId, arr] of listEntries) {
     for (const raw of arr) {
       const name = cleanName(raw);
       const key = normalizeKey(name);
@@ -344,8 +362,8 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
         entry = { key, name, listCount: 0, listIds: new Set() };
         entriesByKey.set(key, entry);
       }
-      if (!entry.listIds.has(member.id)) {
-        entry.listIds.add(member.id);
+      if (!entry.listIds.has(listId)) {
+        entry.listIds.add(listId);
         entry.listCount += 1;
       }
     }
@@ -508,17 +526,18 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
         kind: 'exact',
         emoji: '🏆',
         bridgeLabel: 'Exact Family Overlaps',
-        clueTitle: exactOverlaps[0].listCount === LISTS.length
+        clueTitle: exactOverlaps[0].listCount >= totalLists && totalLists >= 2
           ? 'HOLD EVERYTHING: A Unanimous Match?!'
           : `We Found ${exactOverlaps.length} Exact ${exactOverlaps.length === 1 ? 'Overlap' : 'Overlaps'}!`,
-        clueNarration: exactOverlaps[0].listCount === LISTS.length
-          ? `Before we reveal a single word—get ready to cheer! Out of all ${totalEntries} picks, you actually have an exact match that showed up on ALL FOUR lists, plus ${Math.max(0, exactOverlaps.length - 1)} more multi-list overlaps!`
+        clueNarration: exactOverlaps[0].listCount >= totalLists && totalLists >= 2
+          ? `Before we reveal a single word—get ready to cheer! Out of all ${totalEntries} picks, you actually have an exact match that showed up on ALL ${totalLists} lists, plus ${Math.max(0, exactOverlaps.length - 1)} more multi-list overlaps!`
           : `Good news for the future puppy! Without spoiling any names yet, we spotted ${exactOverlaps.length} exact ${exactOverlaps.length === 1 ? 'name that appeared' : 'names that appeared'} on more than one person's secret list!`,
         walkthroughNarration: `And here is the golden crown of tonight's show—your exact overlaps! ${exactOverlaps.slice(0, 5).map((e) => `${e.name} appeared on ${e.listCount} lists`).join('; ')}.`,
         nodes: exactOverlaps.slice(0, 6).map((e) => ({
           name: e.name,
-          hop: e.listCount === LISTS.length ? 'All 4 lists! 🏆' : `${e.listCount} lists ⭐`,
+          hop: e.listCount >= totalLists && totalLists >= 2 ? `All ${totalLists} lists! 🏆` : `${e.listCount} lists ⭐`,
           count: e.listCount,
+          totalLists,
         })),
       }]
     : [{
@@ -571,6 +590,7 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
 
   return {
     source: 'local',
+    totalLists,
     totalEntries,
     uniqueCount: entries.length,
     intermissionPrompt: `That wraps up all our secret clues, nicknames, and shared themes! Ready to hear all ${totalEntries} names completely scrambled up and anonymous, with no clue whose list is whose?`,

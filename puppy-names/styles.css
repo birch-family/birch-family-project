@@ -18,6 +18,14 @@
   --sky-soft: rgba(44, 107, 156, 0.12);
   --honey: #b86f1e;
   --honey-soft: rgba(184, 111, 30, 0.14);
+  --plum: #7c3aed;
+  --plum-soft: rgba(124, 58, 237, 0.12);
+  --teal: #0f766e;
+  --teal-soft: rgba(15, 118, 110, 0.13);
+  --coral: #c2410c;
+  --coral-soft: rgba(194, 65, 12, 0.13);
+  --sage: #4d7c0f;
+  --sage-soft: rgba(77, 124, 15, 0.13);
   --led-red: #dc2626;
   --led-red-soft: rgba(220, 38, 38, 0.13);
   --led-green: #16a34a;
@@ -50,6 +58,14 @@
     --sky-soft: rgba(126, 194, 244, 0.16);
     --honey: #f3b562;
     --honey-soft: rgba(243, 181, 98, 0.18);
+    --plum: #c4b5fd;
+    --plum-soft: rgba(196, 181, 253, 0.18);
+    --teal: #5eead4;
+    --teal-soft: rgba(94, 234, 212, 0.16);
+    --coral: #fdba74;
+    --coral-soft: rgba(253, 186, 116, 0.18);
+    --sage: #bef264;
+    --sage-soft: rgba(190, 242, 100, 0.16);
     --led-red: #f87171;
     --led-red-soft: rgba(248, 113, 113, 0.18);
     --led-green: #4ade80;
@@ -273,6 +289,13 @@ body {
   background: var(--led-green-soft);
 }
 
+.readiness-pill.is-add-guest {
+  border-style: dashed;
+  border-color: var(--gold);
+  background: var(--surface-strong);
+  color: var(--honey);
+}
+
 .readiness-count {
   font-size: 0.76rem;
   font-variant-numeric: tabular-nums;
@@ -398,6 +421,29 @@ body {
   border-color: var(--border-strong);
 }
 
+.btn-accent {
+  background: var(--plum-soft);
+  color: var(--plum);
+  border-color: rgba(124, 58, 237, 0.35);
+}
+
+.btn-override {
+  background: var(--led-green-soft);
+  color: var(--led-green);
+  border-color: rgba(22, 163, 74, 0.4);
+  font-size: 0.88rem;
+}
+
+.btn-override.is-active {
+  background: var(--led-green);
+  color: #0b1f12;
+  border-color: var(--led-green);
+}
+
+.override-bar {
+  margin-top: -0.15rem;
+}
+
 .btn-ghost {
   background: transparent;
   color: var(--text-muted);
@@ -425,17 +471,11 @@ body {
   background: var(--gold-soft);
 }
 
-/* 4-list grid */
+/* Dynamic family + special guest grid (4-across on desktop, wraps cleanly with guests) */
 .vault-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 1rem;
-}
-
-@media (max-width: 960px) {
-  .vault-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 560px) {
@@ -460,6 +500,44 @@ body {
 .member-card[data-accent="berry"] { border-top: 4px solid var(--berry); }
 .member-card[data-accent="sky"] { border-top: 4px solid var(--sky); }
 .member-card[data-accent="honey"] { border-top: 4px solid var(--honey); }
+.member-card[data-accent="plum"] { border-top: 4px solid var(--plum); }
+.member-card[data-accent="teal"] { border-top: 4px solid var(--teal); }
+.member-card[data-accent="coral"] { border-top: 4px solid var(--coral); }
+.member-card[data-accent="sage"] { border-top: 4px solid var(--sage); }
+
+.member-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.guest-badge {
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 0.1rem 0.42rem;
+  border-radius: 999px;
+  background: var(--plum-soft);
+  color: var(--plum);
+}
+
+.guest-remove-btn {
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.guest-remove-btn:hover {
+  background: var(--berry-soft);
+  color: var(--berry);
+  border-color: var(--berry);
+}
 
 .member-card.is-selectable {
   cursor: pointer;
@@ -716,6 +794,10 @@ body {
 .who-pill[data-accent="berry"] { background: var(--berry-soft); color: var(--berry); }
 .who-pill[data-accent="sky"] { background: var(--sky-soft); color: var(--sky); }
 .who-pill[data-accent="honey"] { background: var(--honey-soft); color: var(--honey); }
+.who-pill[data-accent="plum"] { background: var(--plum-soft); color: var(--plum); }
+.who-pill[data-accent="teal"] { background: var(--teal-soft); color: var(--teal); }
+.who-pill[data-accent="coral"] { background: var(--coral-soft); color: var(--coral); }
+.who-pill[data-accent="sage"] { background: var(--sage-soft); color: var(--sage); }
 
 .close-box {
   margin-top: 0.9rem;
@@ -1130,6 +1212,24 @@ body {
   cursor: pointer;
 }
 
+.setup-details {
+  padding: 0.65rem 0.8rem;
+  border-radius: 12px;
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  font-size: 0.86rem;
+}
+
+.setup-details summary {
+  font-weight: 700;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.setup-details[open] summary {
+  margin-bottom: 0.65rem;
+}
+
 .setup-status {
   margin: 0;
   padding: 0.55rem 0.75rem;
@@ -1148,6 +1248,100 @@ body {
 .setup-status.is-err {
   background: var(--berry-soft);
   color: var(--berry);
+}
+
+/* Chat AI Handoff Studio modal */
+.handoff-modal {
+  width: min(620px, 100%);
+}
+
+.pathway-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.pathway-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.95rem 1.05rem;
+  border-radius: 16px;
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+}
+
+.pathway-box.is-featured {
+  border-color: var(--gold);
+  background: linear-gradient(155deg, var(--gold-soft), var(--surface-strong) 65%);
+}
+
+.pathway-copy {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.pathway-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.handoff-step {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.handoff-step.is-col {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.handoff-step-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.step-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.52rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: var(--gold-soft);
+  color: var(--honey);
+  border: 1px solid var(--gold);
+}
+
+.copy-feedback {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--led-green);
+}
+
+.script-textarea {
+  width: 100%;
+  min-height: 112px;
+  padding: 0.65rem 0.75rem;
+  border-radius: 12px;
+  border: 2px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.script-textarea:focus {
+  outline: none;
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px var(--gold-soft);
 }
 
 /* 3-Act Couch Reveal Show Stage */

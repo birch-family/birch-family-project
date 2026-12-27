@@ -4,10 +4,12 @@ A cozy family honor-system vault and interactive **Couch Reveal Show** for choos
 
 ## How it works
 
-1. **Four clickable blurred lists:** **Dad**, **Mom**, **Boy**, and **Girl** are shown blurred right on the starting page. Click any card to smoothly zoom in and type **10 or more** favorite girl dog names, then submit to zoom back out and re-blur.
-2. **Red / Green readiness indicators:** Each list (and the top readiness strip) glows **red** while under 10 names and flips to **green** as soon as it has 10+ names—so you can glance from the couch and know when all four lists are ready for Act 1.
+1. **Four clickable blurred lists + Special Guests:** **Dad**, **Mom**, **Boy**, and **Girl** are shown blurred right on the starting page, and you can click **`+ Add Special Guest`** to include 1 or more extra lists (e.g., Grandma, Grandpa, Aunt). Click any card to smoothly zoom in and type **10 or more** favorite girl dog names, then submit to zoom back out and re-blur.
+2. **Red / Green readiness indicators & Ready Early override:** Each list (and the top readiness strip) glows **red** while under 10 names and flips to **green** at 10+ names—or whenever a list owner clicks **`Call My List Ready Early`** inside their list.
 3. **Non-reversible blurred length hints:** While hidden, each entered name is shown as a blurred placeholder whose width and word breaks reflect only the name's length—never its actual letters—so it is impossible to decrypt from the screen or DOM.
-4. **3-Act Couch Reveal Show** (with optional **Gemini API** host & live **Gemini TTS** voice + cute synthesized meadow music):
+4. **3-Act Couch Reveal Show — Two Complete AI Pathways:**
+   - **Pathway A (Instant In-App · `gemini-4-carbon` default):** Connect a Gemini API key in `🎙 Gemini Host` (saved only in browser `localStorage`, auto-detects Crawl Night's key) to run live `gemini-4-carbon` show scripting + expressive `gemini-3.8-flash-tts` narration + cute synthesized music (with a `🎲 Dig Deeper` button to brainstorm fresh clues anytime!).
+   - **Pathway B (Zero-Deploy Chat AI Handoff · `✨ Chat AI Studio`):** Click **`Copy Anonymous Prompt for Chat`** (copies only shuffled `List A, List B, …` with zero owner spoilers), paste into your favorite chat AI, then paste the returned JSON show script straight back into the live app to play with full music, Gemini TTS narration, Act 1 spoiler-free clues, Act 2 anonymous scrambled parade, and Act 3 animated SVG connection webs!
    - **Act 1 · Mystery Clues (No Spoilers!):** Explores exact overlap counts, sneaky multi-hop nickname links (e.g., *Hazel → Hazelnut → Nut ← Butternut ← Buttercup*), shared themes, and wordplay—without revealing a single real dog name!
    - **Couch Checkpoint:** Asks the family if everyone is ready to hear the actual lists, keeping who wrote each list completely anonymous.
    - **Act 2 · Anonymous Scrambled Parade:** Mixes up all 40(+) picks in random order with no owner labels so everyone hears them jumbled together, cheering whenever a duplicate pops up!
