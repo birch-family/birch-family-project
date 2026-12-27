@@ -7,7 +7,7 @@ import { createDemoState } from '../src/logic.js';
 import { buildLocalShowPlan } from '../src/detective.js';
 import { loadHostSettings, parseImportedShowScript, saveHostSettings } from '../src/gemini-host.js';
 import { clipGroup, createTimeline, nodeCues, readingMs, repeatRemark, splitSentences } from '../src/pacing.js';
-import { PHOTOS, PHOTO_MOODS, createPhotoDeck } from '../src/photos.js';
+import { PHOTOS, PHOTO_MOODS, createPhotoDeck, loadSeenPhotos, markPhotoSeen } from '../src/photos.js';
 import { buildScenes } from '../src/scenes.js';
 import { splitSpokenList } from '../src/voice-split.js';
 
@@ -117,22 +117,15 @@ test('nothing shown in Act 1 contains a real name', () => {
   for (const { name } of plan.paradeDeck) assert.doesNotMatch(act1, new RegExp(`\\b${name.toLowerCase()}\\b`));
 });
 
-test('Act 1 counts match the names Act 3 reveals, and the photo comes back', () => {
+test('Act 1 counts match the names Act 3 reveals', () => {
   const { scenes } = demoScenes();
   const clues = scenes.filter((s) => s.type === 'clue');
   const connections = scenes.filter((s) => s.type === 'connection');
   assert.equal(clues.length, connections.length);
-  clues.forEach((clue, i) => {
-    assert.equal(clue.count, connections[i].connection.nodes.length);
-    assert.equal(clue.photo, connections[i].photo);
-  });
+  clues.forEach((clue, i) => assert.equal(clue.count, connections[i].connection.nodes.length));
 });
 
-test('a repeated name brings back the same puppy and a remark', () => {
-  const { scenes } = demoScenes();
-  const again = scenes.find((s) => s.type === 'name' && s.occurrence === 2);
-  const firstTime = scenes.find((s) => s.type === 'name' && s.name === again.name);
-  assert.equal(again.photo, firstTime.photo);
+test('a repeated name gets a remark', () => {
   assert.equal(repeatRemark(1), '');
   assert.ok(repeatRemark(2) && repeatRemark(3) && repeatRemark(5).includes('5'));
 });
@@ -146,11 +139,45 @@ test('every photo exists, has a focus point, a description and known moods', () 
   }
 });
 
-test('the photo deck never repeats a dog within half a deck', () => {
+test('a whole family show never uses the same photo twice', () => {
+  const names = (n) => Array.from({ length: n }, (_, i) => ({ name: `Pup ${i % 32}`, occurrence: 1 }));
+  const connections = Array.from({ length: 8 }, (_, i) => ({ id: `c${i}`, bridgeLabel: 'B', photoMood: PHOTO_MOODS[i % 6] }));
+  const clueSlides = [{ title: 'Welcome' }, ...connections.map((c) => ({ connectionId: c.id, photoMood: c.photoMood }))];
+  const plan = { clueSlides, paradeDeck: names(50), totalEntries: 50, connections };
   const deck = createPhotoDeck();
-  const seen = Array.from({ length: 200 }, (_, i) => deck.next(PHOTO_MOODS[i % 6]).file);
-  const rest = Math.floor(PHOTOS.length / 2);
-  seen.forEach((file, i) => assert.ok(!seen.slice(Math.max(0, i - rest), i).includes(file)));
+  const files = [deck.next('curious'), ...buildScenes(plan, deck).map((s) => s.photo)].map((p) => p.file);
+  assert.equal(new Set(files).size, files.length);
+});
+
+test('the photo deck deals every photo once before any returns, whatever the mood', () => {
+  for (const seen of [[], PHOTOS.slice(0, 30).map((p) => p.file), PHOTOS.map((p) => p.file)]) {
+    const deck = createPhotoDeck({ seen });
+    const files = PHOTOS.map(() => deck.next('sleepy').file);
+    assert.equal(new Set(files).size, PHOTOS.length);
+    assert.ok(deck.next('sleepy'));
+  }
+});
+
+test('the next show starts with photos this device has not seen, then the longest ago', () => {
+  const seen = PHOTOS.slice(5).map((p) => p.file);
+  const deck = createPhotoDeck({ seen });
+  const first = Array.from({ length: 5 }, () => deck.next().file).sort();
+  assert.deepEqual(first, PHOTOS.slice(0, 5).map((p) => p.file).sort());
+  assert.equal(deck.next().file, seen[0]);
+});
+
+test('seen photos are remembered in order, and junk in storage is ignored', () => {
+  const saved = new Map();
+  globalThis.localStorage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, v) };
+  try {
+    assert.deepEqual(loadSeenPhotos(), []);
+    for (const i of [0, 1, 0]) markPhotoSeen(PHOTOS[i]);
+    assert.deepEqual(loadSeenPhotos(), [PHOTOS[1].file, PHOTOS[0].file]);
+    for (const key of saved.keys()) saved.set(key, '{oops');
+    assert.deepEqual(loadSeenPhotos(), []);
+  } finally {
+    delete globalThis.localStorage;
+  }
 });
 
 // ---- Script format

@@ -7,7 +7,7 @@
 import { buildLocalShowPlan } from './detective.js';
 import { generateGeminiShowPlan } from './gemini-host.js';
 import { createTimeline, nodeCues, repeatRemark, PACE } from './pacing.js';
-import { createPhotoDeck } from './photos.js';
+import { createPhotoDeck, loadSeenPhotos, markPhotoSeen } from './photos.js';
 import { ACT_LABELS, WAITS_FOR_TAP, buildScenes } from './scenes.js';
 import { createShowAudio } from './show-audio.js';
 import { renderConnectionGraph } from './show-graph.js';
@@ -82,6 +82,7 @@ export function createCouchShow({
   async function showPhoto(photo) {
     if (!photo || photo === shownPhoto) return;
     shownPhoto = photo;
+    markPhotoSeen(photo);
     const next = layers[1 - front];
     next.src = photo.src;
     next.style.objectPosition = `${photo.focus[0]}% ${photo.focus[1]}%`;
@@ -397,7 +398,7 @@ export function createCouchShow({
     paused = false;
     syncControls();
 
-    const photos = createPhotoDeck();
+    const photos = createPhotoDeck({ seen: loadSeenPhotos() });
     const listsMap = getLists();
     let plan = customPlan;
     canReroll = false;

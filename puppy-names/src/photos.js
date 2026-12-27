@@ -28,23 +28,51 @@ export const PHOTOS = [
   { file: 'evening-portrait', focus: [65, 45], moods: ['sleepy', 'curious'], alt: 'A dark golden retriever looking straight at the camera' },
 ].map((p) => ({ ...p, src: new URL(`../photos/${p.file}.webp`, import.meta.url).href }));
 
+/** How many of the longest-rested photos to choose between once every photo has been seen. */
+const RESTED_CHOICE = 12;
+
 /**
- * Deals out photos so the same dog never comes back soon: `next(mood)` picks from the half of the
- * deck that has rested longest, preferring one that suits the mood.
+ * Deals out photos so none comes back until every other one has had a turn. Photos this device has
+ * not seen go first (`seen` lists the others, oldest first), so a second show brings new dogs too.
+ * `next(mood)` prefers one that suits the mood.
  */
-export function createPhotoDeck(photos = PHOTOS, random = Math.random) {
-  const rested = [...photos];
-  for (let i = rested.length - 1; i > 0; i -= 1) {
+export function createPhotoDeck({ photos = PHOTOS, seen = [], random = Math.random } = {}) {
+  const lastSeen = (p) => seen.lastIndexOf(p.file);
+  const unseen = photos.filter((p) => lastSeen(p) < 0);
+  for (let i = unseen.length - 1; i > 0; i -= 1) {
     const j = Math.floor(random() * (i + 1));
-    [rested[i], rested[j]] = [rested[j], rested[i]];
+    [unseen[i], unseen[j]] = [unseen[j], unseen[i]];
   }
+  const rested = photos.filter((p) => lastSeen(p) >= 0).sort((a, b) => lastSeen(a) - lastSeen(b));
+  const dealt = [];
   return {
     next(mood) {
-      const pool = rested.slice(0, Math.ceil(rested.length / 2));
-      const pick = pool.find((p) => p.moods.includes(mood)) || pool[0];
-      rested.splice(rested.indexOf(pick), 1);
-      rested.push(pick);
+      if (!unseen.length && !rested.length) rested.push(...dealt.splice(0));
+      const from = unseen.length ? unseen : rested;
+      const choice = from === unseen ? unseen : rested.slice(0, RESTED_CHOICE);
+      const pick = choice.find((p) => p.moods.includes(mood)) || choice[0];
+      from.splice(from.indexOf(pick), 1);
+      dealt.push(pick);
       return pick;
     },
   };
+}
+
+// ---- Which photos this device has already shown, oldest first
+const SEEN_KEY = 'puppy-names-seen-photos';
+
+export function loadSeenPhotos() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SEEN_KEY) || '[]');
+    return Array.isArray(raw) ? raw.filter((f) => typeof f === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function markPhotoSeen(photo) {
+  try {
+    const files = [...loadSeenPhotos().filter((f) => f !== photo.file), photo.file];
+    localStorage.setItem(SEEN_KEY, JSON.stringify(files.slice(-PHOTOS.length)));
+  } catch { /* private browsing: the next show just shuffles from scratch */ }
 }
