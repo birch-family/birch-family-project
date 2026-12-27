@@ -1,7 +1,8 @@
 -- Healthstones for the raid (part of JB Warlock Sixty, Warlock only): who still needs one from you.
 --
--- In a raid group of up to 20 (not a battleground) everyone is owed a Healthstone, you too. The box in the buffs bar
--- (RaidBuffs.lua) shows how many have one, "3/10", and glows until it's everyone. You count as having one while
+-- The box in the buffs bar (RaidBuffs.lua) is always there: 1 or 0 for your own, and a click makes one.
+-- In a raid group of up to 20 (not a battleground) everyone is owed a Healthstone, you too. The box
+-- shows how many have one, "3/10", in red, yellow and green, and glows until it's everyone. You count as having one while
 -- there's one in your bags. The others count once a trade with a Healthstone from you went through.
 --   Click with none in your bags: casts Create Healthstone.
 --   Click with one: targets the nearest player you owe, opens the trade and puts the stone in. You press Trade.
@@ -200,7 +201,8 @@ function M.read(st)
   st.count, st.bestName = bag.n, bag.name
   if not M.on() then
     members = {}
-    st.unknown = true
+    st.active = bag.n > 0
+    st.macro = "/cast " .. createSpell()
   else
     store().at = clock()
     readRaid()

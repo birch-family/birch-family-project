@@ -76,7 +76,7 @@ function W:GetStringHeight() return 14 end
 function W:SetHeight(h) self.height = h end
 function W:SetWidth(w) self.width = w end
 function W:SetSize(w, h) self.width, self.height = w, h end
-function W:SetPoint(_, _, _, x, y) if type(x) == "number" then self.px, self.py = x, y end end
+function W:SetPoint(p, a, b, x, y) self.at = { p, a, b, x, y }; if type(x) == "number" then self.px, self.py = x, y end end
 function W:GetCenter() return 0, 0 end
 function W:GetEffectiveScale() return 1 end
 function W:GetName() return self.name end
@@ -1389,7 +1389,12 @@ Auctionator = nil
 local rbMod = ns.raidBuffs
 local rbUi = rbMod.ui()
 check(rbUi.bar and rbUi.bar.shown and #rbUi.buttons == 9 and rbUi.raidBtn, "the raid buffs bar shows on login with all 8 buff boxes, the Healthstones box and the raid-buffs summary")
-check(not rbUi.buttons[9].shown and rbUi.buttons[9].slot.id == "stones", "the Healthstones box is only there in a raid")
+do
+  local b = rbUi.buttons[9]
+  local function top(f) return f.at[3] end
+  local y, above, below = top(b), top(rbUi.buttons[8]), top(rbUi.raidBtn)
+  check(b.shown and b.slot.id == "stones" and rbUi.buttons[8].slot.id == "soulstone" and above > y and y > below, "the Healthstones box is there outside a raid, between the soulstone and the raid buffs")
+end
 do -- left and right click do the same thing on every box, on the same half of the click (here "cast on key down" is on)
   local both = true
   for _, b in ipairs(rbUi.buttons) do
@@ -1722,8 +1727,21 @@ end
   local function owed() local out = {}; for _, r in ipairs(L().rows) do if r.shown then out[#out + 1] = r.text.text end end return table.concat(out, ",") end
   local wasRaid = inRaidFlag
 
+  -- outside a raid: your own, nothing flagged, a click makes one
+  local function hue() local c = b.timer.textColor; return c[1] == 1 and (c[2] > 0.8 and "yellow" or "red") or "green" end
+  inRaidFlag = false; stone(false)
+  check(b.shown and b.timer.text == "0" and hue() == "red" and not b.glow.shown and not b.count.shown and b.attrs.macrotext == "/cast Create Healthstone", "outside a raid with none: a red 0, no glow, a click makes one")
+  stone(true)
+  check(b.timer.text == "1" and hue() == "green" and not b.glow.shown and b.attrs.macrotext == "/cast Create Healthstone", "...with one: a green 1")
+  local said = #chat; click(); check(#asked == 0 and #chat == said and b.attrs.macrotext == "/cast Create Healthstone", "...and a click there opens no trade")
+  stone(false)
+  -- after an update by /reload WoW hasn't found the new file yet
+  local was = ns.stones; ns.stones = nil; ns.raidBuffs.refresh()
+  check(b.shown and b.timer.text == "!", "without Stones.lua the box shows !")
+  b.scripts.OnEnter(b); check(table.concat(GameTooltip.lines, "|"):find("Quit WoW and start it again", 1, true), "...and says WoW needs a restart"); ns.stones = was
+
   inRaidFlag = true; fire("GROUP_JOINED", 1, party); fire("GROUP_ROSTER_UPDATE"); settle()
-  check(b.shown and b.timer.text == "0/10" and b.glow.shown and b.count.text == "0", "in a raid of 10 the Healthstones box is there, 0/10, and glows: " .. tostring(b.timer.text))
+  check(b.shown and b.timer.text == "0/10" and hue() == "red" and b.glow.shown and b.count.shown and b.count.text == "0", "in a raid of 10 the Healthstones box is there, 0/10, and glows: " .. tostring(b.timer.text))
   check(b.attrs.macrotext == "/cast Create Healthstone", "with none in your bags a click makes one")
   check(L().shown and L().head.text.text == "Healthstones 0/10" and owed():find("Testlock (you),Raider2,", 1, true) == 1 and owed():find("Raider10", 1, true), "the list names everyone you owe, you too: " .. owed())
   stone(true)
@@ -1756,7 +1774,7 @@ end
   -- by hand in the list
   local function row(n) for _, r in ipairs(L().rows) do if r.shown and r.who == n then return r end end end
   for i = 2, 10 do local r = row("Raider" .. i); if r then T = T + 1; r:Click(); settle() end end
-  check(b.timer.text == "10/10" and b.attrs.macrotext == "" and not b.glow.shown and owed() == "", "clicking the names ticks them off: 10/10, no glow, nothing left to click")
+  check(hue() == "green" and b.timer.text == "10/10" and b.attrs.macrotext == "" and not b.glow.shown and owed() == "", "clicking the names ticks them off: 10/10, no glow, nothing left to click")
   T = T + 1; click(); check(chat[#chat]:find("Everyone has a Healthstone", 1, true), "...and a click says so")
   -- somebody uses theirs, also in a fight
   T = T + 1; fire("UNIT_SPELLCAST_SUCCEEDED", "raid7", "c", 686); settle(); check(b.timer.text == "10/10", "any other spell is nothing")
@@ -1767,10 +1785,10 @@ end
   state.combat = false; T = T + 1; fire("PLAYER_REGEN_ENABLED"); settle()
   check(L().shown and owed() == "> Raider7", "after the fight the list names them, marked as the nearest: " .. owed())
   L().head:Click(); check(select(2, owed():gsub(",", "")) == 9, "the header shows everybody"); T = T + 1; row("Raider3"):Click(); settle(); L().head:Click()
-  check(b.timer.text == "8/10" and owed():find("Raider3", 1, true), "...so you can put back someone it missed")
+  check(b.timer.text == "8/10" and hue() == "yellow" and owed():find("Raider3", 1, true), "...so you can put back someone it missed")
   b.scripts.OnEnter(b); local tip = table.concat(GameTooltip.lines, "|"); check(tip:find("8 of 10 have one. You owe:|  Raider3|  Raider7", 1, true), "the box's tooltip lists them: " .. tip)
   -- your own
-  stone(false); check(b.timer.text == "7/10", "you use yours: you're owed one")
+  stone(false); check(b.timer.text == "7/10" and hue() == "red", "you use yours: you're owed one")
   -- offline and dead people aren't picked
   stone(true); raid[3].online, raid[7].dead = false, true; T = T + 1; before = #asked; m = click()
   check(m == "" and #asked == before and chat[#chat]:find("can be reached", 1, true), "nobody offline or dead is targeted"); raid[3].online, raid[7].dead = true, false
@@ -1781,13 +1799,13 @@ end
   -- a /reload keeps the list; another raid starts over
   check(WarlockSixtyDB.opt.stones.has["Player-1-5"] == true and WarlockSixtyDB.opt.stones.party == party, "it's saved for a /reload")
   T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle(); check(b.timer.text == "0/10", "another raid starts at 0: " .. b.timer.text)
-  place = "pvp"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(not b.shown and not L().shown, "not in a battleground"); place = "raid"
+  place = "pvp"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.shown and b.timer.text == "0" and not b.glow.shown and not L().shown, "a battleground is like outside a raid: " .. b.timer.text); place = "raid"
   for i = 11, 21 do raid[i] = { name = "Extra" .. i, guid = "Player-1-" .. i, yards = 90, online = true } end
-  T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(not b.shown, "nor in a raid of more than 20"); raid[21] = nil
+  T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "0" and not b.glow.shown, "and so is a raid of more than 20"); raid[21] = nil
   T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.shown and b.timer.text == "0/20", "a raid of 20: 0/20")
   check(WarlockSixtyDB.diag.stones:find("casts Create Healthstone; hidden by WoW: 11732 sometimes", 1, true), "Diagnostics: " .. WarlockSixtyDB.diag.stones)
   inRaidFlag = false; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle()
-  check(not b.shown and not L().shown and WarlockSixtyDB.opt.stones == nil, "leaving the raid clears it")
+  check(not b.timer.text:find("/", 1, true) and not b.glow.shown and not L().shown and WarlockSixtyDB.opt.stones == nil, "leaving the raid clears it")
   inRaidFlag, ns.simDeal = wasRaid, nil
   C_Container.PickupContainerItem = oldPickup
   for _, k in ipairs(names) do _G[k] = keep[k] end
