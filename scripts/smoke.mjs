@@ -162,6 +162,16 @@ async function puppyNamesHidesSecrets(p, vp) {
   const blurredCount = await p.locator('.member-card[data-member="dad"] .blur-glyphs').count();
   if (blurredCount !== 1) errs.push(`expected 1 blurred hint on Dad card, found ${blurredCount}`);
 
+  // Version history logs the change, keeps names hidden until asked, and purges them on close
+  await p.click('#historyBtn');
+  const historyText = () => p.locator('#historyList').textContent();
+  if (!(await historyText()).includes('Dad · 1 name')) errs.push('History did not log the change to Dad’s list');
+  if ((await historyText()).includes('GoldenSecretZephyr')) errs.push('History showed names before "Show names" was tapped');
+  await p.click('#historyList .btn-ghost');
+  if (!(await historyText()).includes('GoldenSecretZephyr')) errs.push('"Show names" did not show the names');
+  await p.click('#historyCloseBtn');
+  if (await p.evaluate(() => document.body.innerHTML.includes('GoldenSecretZephyr'))) errs.push('names leaked into the DOM after closing History');
+
   // Test adding a Special Guest list ("Grandma")
   await p.click('#addGuestBtn');
   await p.fill('#guestNameInput', 'Grandma');
