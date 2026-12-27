@@ -637,16 +637,17 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing,
   and click to post any missing buffs to `/p` and `/ra`). A line filled by another spell names it:
   `+ Arcane Intellect (Arcane Brilliance)`.
-  **Healthstones** (1.30.1, `Stones.lua`, Warlock only), between the soulstone and the raid buffs: a green 1 with one in your
-  bags, a red 0 without, and a click makes one. In a raid group of up to 20, not in a battleground, it shows how
-  many have a Healthstone ("3/10") and glows until everyone does: red, yellow with a quarter or less missing, then green.
+  **Healthstones** (1.30.2, `Stones.lua`, Warlock only), between the soulstone and the raid buffs. Solo: a green 1 in the corner
+  with one in your bags, a red 0 without, and a click makes one. In a party, or a raid group of up to 20, not in a battleground,
+  it shows how many have a Healthstone ("3/5") and glows until everyone does: red, yellow with two (or a quarter of a big
+  raid) still missing, then green.
   Everyone is owed one from the start; you count while
   one is in your bags, the others once a trade with your stone went through (or WoW says they have one already).
   - **Click** with none in your bags: Create Healthstone. With one: it targets the nearest player you owe, opens the trade
     and puts the stone in; you press Trade. In a raid WoW gives no positions, so "nearest" goes by steps: trading range,
     28, 40 yards, further. Too far to trade: it targets them and says so.
   - **The list** beside the bar names everyone you owe, with `>` at the nearest. Click a name to tick it off; click its header to
-    see everybody and put someone back. It's away during a fight. It's kept over a `/reload`, and cleared with the raid.
+    see everybody and put someone back. It's away during a fight. It's kept over a `/reload`, and cleared when you leave the group.
   - **Someone uses theirs:** the box glows again and chat names them, if WoW lets it be seen. Addons can't read the combat log
     on Forever, so it goes by each member's cast event, and WoW hides which spell another player cast unless
     Blizzard marked that spell as visible. Diagnostics' "Healthstones" line has the game's answer for each stone
@@ -719,7 +720,7 @@ You never copy files to the Deck by hand. **Merging to `main` is the deploy.**
    - `Disenchant.lua` works out which leather crafts to disenchant;
    - `Hunt.lua` draws the icons over quest mobs and runs the hunt list; `Rares.lua` has the rare beasts by zone;
    - `Tools.lua` is the tools window, Flag this and rumble; `Worth.lua` roll advice, bag tags and selling greys;
-     `Places.lua` the remembered places; `Dots.lua` the beacons on herbs and ore; `Recap.lua` the session recap; `Stones.lua` the raid's Healthstones;
+     `Places.lua` the remembered places; `Dots.lua` the beacons on herbs and ore; `Recap.lua` the session recap; `Stones.lua` the group's Healthstones;
    - `Shopping.lua` makes the Auctionator lists for items with `ah`;
    - `Data.lua` is **generated**: don't edit it. Change `src/items.js` and run
      `node game-checks/tools/addon-data.mjs`;
@@ -836,7 +837,7 @@ Other places to look:
 | `src/model.js` | Reset times, game vs manual ticks, newest tick wins, SavedVariables (Lua) parser, diagnostics |
 | `src/sync.js` | Passcode → key, Firebase REST + live stream, "Update the Deck now", demo store |
 | `src/demo.js` | Made-up sample data for `?demo` and tests |
-| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `Checklist.lua` window, `Rules.lua`, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator list, `Stones.lua` the raid's Healthstones, `Hunter.lua` Hunter route progress and quest mob matching, `Hunt.lua` icons over quest mobs and the hunt list, `Rares.lua` rare beasts by zone, `Tools.lua` tools window, flags and rumble, `Worth.lua` item advice, `Places.lua` remembered places, `Recap.lua` session recap, `Disenchant.lua` crafts worth disenchanting, generated `Data.lua`, key bindings), `sync.sh` (upload, page ticks into the game, updates, the update-now listener), `install-steamdeck.sh`, `version.json` |
+| `addon/` | What the Deck installs: `WarlockSixty/` (checklist recorder, `Checklist.lua` window, `Rules.lua`, `JB.lua` menu and revive helper, `Shopping.lua` Auctionator list, `Stones.lua` the group's Healthstones, `Hunter.lua` Hunter route progress and quest mob matching, `Hunt.lua` icons over quest mobs and the hunt list, `Rares.lua` rare beasts by zone, `Tools.lua` tools window, flags and rumble, `Worth.lua` item advice, `Places.lua` remembered places, `Recap.lua` session recap, `Disenchant.lua` crafts worth disenchanting, generated `Data.lua`, key bindings), `sync.sh` (upload, page ticks into the game, updates, the update-now listener), `install-steamdeck.sh`, `version.json` |
 | `tools/addon-manifest.mjs` | Rebuilds `addon/version.json` |
 | `tools/addon-data.mjs` | Rebuilds `addon/WarlockSixty/Data.lua` from `src/items.js` |
 | `tools/addon-sim.lua` | Plays the addon through a session against a fake WoW API, with checks |

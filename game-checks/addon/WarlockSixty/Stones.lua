@@ -1,7 +1,7 @@
--- Healthstones for the raid (part of JB Warlock Sixty, Warlock only): who still needs one from you.
+-- Healthstones for your group (part of JB Warlock Sixty, Warlock only): who still needs one from you.
 --
 -- The box in the buffs bar (RaidBuffs.lua) is always there: 1 or 0 for your own, and a click makes one.
--- In a raid group of up to 20 (not a battleground) everyone is owed a Healthstone, you too. The box
+-- In a party, or a raid group of up to 20 (not a battleground), everyone is owed a Healthstone, you too. The box
 -- shows how many have one, "3/10", in red, yellow and green, and glows until it's everyone. You count as having one while
 -- there's one in your bags. The others count once a trade with a Healthstone from you went through.
 --   Click with none in your bags: casts Create Healthstone.
@@ -10,7 +10,7 @@
 -- see everybody.
 --
 -- Someone using theirs: WoW doesn't let addons listen to the combat log (COMBAT_LOG_EVENT_UNFILTERED is restricted), so
--- this goes by the cast event of each raid member. For other players WoW hides which spell it was, unless Blizzard marked
+-- this goes by the cast event of each group member. For other players WoW hides which spell it was, unless Blizzard marked
 -- that spell as never hidden (C_Secrets.GetSpellCastSecrecy). Diagnostics' "Healthstones" line says which it is.
 -- When it's hidden nothing can be noticed, and a click on the name is the way to put someone back.
 
@@ -21,7 +21,7 @@ ns.stones = M
 
 local MAX = 20      -- bigger raids aren't tracked
 local TRADE = 2     -- CheckInteractDistance: near enough to trade
-local KEEP = 4 * 3600 -- an old raid's list is dropped after this many seconds unseen
+local KEEP = 4 * 3600 -- an old group's list is dropped after this many seconds unseen
 -- Best first. Forever can use other IDs, so anything named "...Healthstone" counts too.
 local STONES = { 19013, 19012, 9421, 19011, 19010, 5510, 19009, 19008, 5509, 19007, 19006, 5511, 19005, 19004, 5512 }
 local USES = { 11732, 23476, 23477, 5723, 23474, 23475, 5720, 23472, 23473, 6263, 23470, 23471, 6262, 23468, 23469 }
@@ -30,7 +30,7 @@ local isStone, isUse = {}, {}
 for _, id in ipairs(STONES) do isStone[id] = true end
 for _, id in ipairs(USES) do isUse[id] = true end
 
-local members = {}   -- the raid now: { unit, guid, name, class, online, me, has }
+local members = {}   -- the group now: { unit, guid, name, class, online, me, has }
 local bag = { n = 0 } -- your own: how many, the first one's bag, slot, name, id and icon
 local trade, last    -- the open trade { guid, name, offered, both, bag }, and the one that just closed
 local giving         -- the click that asked for a trade: { guid, unit, name, at }
@@ -80,11 +80,11 @@ local function forget()
   tried, giving, all = {}, nil, false
 end
 
---- In a raid group this keeps track of?
+--- In a group this keeps track of?
 function M.on()
-  if not (IsInRaid and IsInRaid()) then return false end
+  if not (IsInGroup and IsInGroup()) then return false end
   local n = ask(GetNumGroupMembers) or 0
-  if n < 1 or n > MAX then return false end
+  if n < 2 or n > MAX then return false end
   local _, kind = ask(IsInInstance)
   return kind ~= "pvp" and kind ~= "arena"
 end
@@ -110,11 +110,11 @@ local function readBag()
   bag = found
 end
 
-local function readRaid()
+local function readGroup()
   local has, out = store().has, {}
-  local me = ask(UnitGUID, "player")
+  local me, raid = ask(UnitGUID, "player"), IsInRaid and IsInRaid()
   for i = 1, ask(GetNumGroupMembers) or 0 do
-    local u = "raid" .. i
+    local u = raid and "raid" .. i or i == 1 and "player" or "party" .. (i - 1)
     local guid, name = ask(UnitGUID, u), ask(UnitName, u)
     if guid then
       local _, class = ask(UnitClass, u)
@@ -190,7 +190,7 @@ local function diag()
   end
   local n, of = tally()
   local line = ("%s; %d in bags%s; casts %s; hidden by WoW: %s; others' casts read %d, hidden %d, Healthstones used %d; last trade: %s"):format(
-    M.on() and ("%d/%d have one"):format(n, of) or "not in a raid of up to 20", bag.n, bag.name and (" (" .. bag.name .. ", item " .. bag.id .. ")") or "",
+    M.on() and ("%d/%d have one"):format(n, of) or "not in a group of up to 20", bag.n, bag.name and (" (" .. bag.name .. ", item " .. bag.id .. ")") or "",
     createSpell(), #levels > 0 and table.concat(levels, ", ") or "not said", seen.shown, seen.hidden, seen.used, note.trade or "none yet")
   if d.stones ~= line then d.stones = line end
 end
@@ -205,7 +205,7 @@ function M.read(st)
     st.macro = "/cast " .. createSpell()
   else
     store().at = clock()
-    readRaid()
+    readGroup()
     local n, of = tally()
     st.have, st.total = n, of
     st.active = of > 0 and n == of
@@ -308,7 +308,7 @@ local function done(t)
   local p = find(t.guid)
   if not p or p.me or not M.on() then return end
   set(t.guid, true)
-  readRaid()
+  readGroup()
   local n, of = tally()
   say(("Healthstone to %s: %d/%d%s"):format(t.name, n, of, n == of and ". Everyone has one!" or "."))
 end
@@ -471,11 +471,11 @@ end
 -- ---------- events ----------
 local ev = CreateFrame("Frame")
 local function checkLeft()
-  later(8, "group", function() if not (IsInRaid and IsInRaid()) then forget(); redraw() end end)
+  later(8, "group", function() if not (IsInGroup and IsInGroup()) then forget(); redraw() end end)
 end
 local handle = {
   UNIT_SPELLCAST_SUCCEEDED = function(unit, _, spell)
-    if #members > 0 and not secret(unit) and type(unit) == "string" and unit:find("^raid%d+$") then used(unit, spell) end
+    if #members > 0 and not secret(unit) and type(unit) == "string" and unit:find(IsInRaid and IsInRaid() and "^raid%d+$" or "^party%d$") then used(unit, spell) end
   end,
   GROUP_ROSTER_UPDATE = checkLeft, PLAYER_ENTERING_WORLD = checkLeft,
   GROUP_JOINED = function(_, party) -- another group: nobody in it has one from you yet

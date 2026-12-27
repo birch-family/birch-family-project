@@ -9,7 +9,7 @@
 --   7. Food (Well Fed)             (the bag food with the most Spell Damage, else Intellect, Stamina or
 --                                   Spirit, read from its tooltip; count, click to eat, countdown + glow)
 --   8. Soulstone                   (tracks cast/target + 30m cooldown; click to use or create)
---   9. Healthstones                (1 or 0 in your bags; in a raid group of up to 20, "3/10": who still needs one; Stones.lua)
+--   9. Healthstones                (1 or 0 in your bags; in a party or a raid of up to 20, "3/5": who still needs one; Stones.lua)
 --  10. Raid group buffs (X/Y)      (green/yellow/red summary; hover for missing list, click to post to /p & /ra)
 --
 -- On a Hunter the bar shows Hunter boxes instead (HUNTER_SLOTS below), which follow what the
@@ -1479,31 +1479,26 @@ local function setBorder(frame, r, g, b, a)
   for _, tex in ipairs(frame.borders) do tex:SetColorTexture(r, g, b, a or 1) end
 end
 
---- The Healthstones box: "0" or "1" from your bags, and in a raid "3/10" in the raid-buffs box's red, yellow
---- (a quarter or less still missing) and green. Only a raid turns the box itself red or yellow.
+--- The Healthstones box in a group: "3/10" in the raid-buffs box's red, yellow (two, or a quarter, still missing)
+--- and green. Solo it's a plain box like the soulstone's, with the 0 or 1 of your bags in its corner.
 local function drawStones(b, st)
   local v, missing = b.timer, st.total and st.total - st.have
-  v:SetText(st.restart and "!" or missing and (st.have .. "/" .. st.total) or tostring(st.count or 0))
+  v:SetText(st.restart and "!" or missing and (st.have .. "/" .. st.total) or "")
+  b.icon:SetAlpha((st.restart or missing) and 0.45 or 1) -- (dimmed, so the number on it and the colour behind it read)
+  if not missing and not st.restart then return end
   if st.active then
     v:SetTextColor(0.35, 1, 0.45)
     b.bg:SetColorTexture(0.08, 0.24, 0.10, 0.92)
     setBorder(b, 0.35, 0.90, 0.32, 1)
-  elseif st.restart or missing and missing <= math.max(2, st.total / 4) then
+  elseif st.restart or st.have > 0 and missing <= math.max(2, st.total / 4) then
     v:SetTextColor(1, 0.86, 0.28)
     b.bg:SetColorTexture(0.26, 0.20, 0.05, 0.92)
     setBorder(b, 1, 0.80, 0.20, 1)
   else
     v:SetTextColor(1, 0.38, 0.38)
-    if missing then
-      b.bg:SetColorTexture(0.28, 0.07, 0.08, 0.92)
-      setBorder(b, 0.95, 0.30, 0.30, 1)
-    else
-      b.bg:SetColorTexture(0.08, 0.07, 0.12, 0.92)
-      setBorder(b, 0.35, 0.30, 0.48, 0.9)
-    end
+    b.bg:SetColorTexture(0.28, 0.07, 0.08, 0.92)
+    setBorder(b, 0.95, 0.30, 0.30, 1)
   end
-  -- the picture dimmed, so the colour behind it and the number read
-  b.icon:SetAlpha(0.45)
 end
 
 local function updateTimers(now)
@@ -1518,7 +1513,7 @@ local function updateTimers(now)
       -- Nothing to do about a box you can't use yet, or Well Fed with no stat food in the bags.
       if st.unknown or (slot.restWhenNone and (st.count or 0) == 0) then low = false end
       if slot.kind == "feed" and (st.noPet or not st.happy) then low = false end
-      if slot.kind == "stones" and not st.total then low = false end -- (nothing to flag outside a raid)
+      if slot.kind == "stones" and not st.total then low = false end -- (nothing to flag solo)
       if slot.cooldown then low = false end -- (one to use in a fight, not to keep up)
       local shouldGlow = low and (not slot.raidOnlyGlow or raid)
       st.rem = rem
@@ -1882,9 +1877,9 @@ local function refresh()
           b.face:Hide()
         end
       end
-      if st.count ~= nil and (slot.kind ~= "stones" or st.total) then -- (outside a raid the big number is the count)
+      if st.count ~= nil then
         b.count:SetText(tostring(st.count))
-        if st.count == 0 then b.count:SetTextColor(1, 0.35, 0.35) else b.count:SetTextColor(1, 1, 1) end
+        if st.count == 0 then b.count:SetTextColor(1, 0.35, 0.35) elseif slot.kind == "stones" then b.count:SetTextColor(0.35, 1, 0.45) else b.count:SetTextColor(1, 1, 1) end
         b.count:Show()
       else
         b.count:Hide()
@@ -2133,7 +2128,7 @@ local function showSlotTooltip(self, slot)
     if st.restart then GameTooltip:AddLine("Quit WoW and start it again to finish the addon's update. A reload isn't enough this time.", 1, 0.82, 0.2, true)
     elseif not st.total then
       GameTooltip:AddLine(st.active and "You have one." or "You have none.", 1, 1, 1)
-      GameTooltip:AddLine("In a raid of up to 20 this shows who still needs one from you.", 0.75, 0.75, 0.75, true)
+      GameTooltip:AddLine("In a party, or a raid of up to 20, this shows who still needs one from you.", 0.75, 0.75, 0.75, true)
     elseif st.active then GameTooltip:AddLine("Everyone has one.", 0.35, 1, 0.45)
     else
       GameTooltip:AddLine(("%d of %d have one. You owe:"):format(st.have or 0, st.total or 0), 1, 0.82, 0.2)

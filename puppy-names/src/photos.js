@@ -139,7 +139,6 @@ export const PHOTOS = [
   { file: 'little-red', focus: [35, 40], moods: ['curious'], alt: 'A red-gold puppy lying on stone' },
   { file: 'fluffy-rug', focus: [42, 32], moods: ['cozy', 'curious'], alt: 'A cream golden puppy sitting on a fluffy rug' },
   { file: 'garden-hose', focus: [67, 33], moods: ['playful', 'outdoors'], alt: 'A golden puppy standing by a garden hose' },
-  { file: 'bright-lawn', focus: [50, 42], moods: ['outdoors'], alt: 'A pale golden resting on a bright lawn' },
   { file: 'surfer', focus: [64, 32], moods: ['playful'], alt: 'A curly-coated dog standing on a paddleboard' },
   { file: 'red-ball', focus: [42, 40], moods: ['playful'], alt: 'A cream golden puppy guarding a red ball' },
   { file: 'happy-portrait', focus: [42, 48], moods: ['playful'], alt: 'A golden retriever with its tongue out' },

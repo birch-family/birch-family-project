@@ -141,7 +141,6 @@ license here.
 | `little-red.webp` | [Golden Retriever puppy - 2010](https://commons.wikimedia.org/wiki/File:Golden_Retriever_puppy_-_2010.jpg) | epSos.de | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0) |
 | `fluffy-rug.webp` | [Golden Retriever puppy 2010](https://commons.wikimedia.org/wiki/File:Golden_Retriever_puppy_2010.jpg) | Mtlchung | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) |
 | `garden-hose.webp` | [Golden Retriever puppy standing](https://commons.wikimedia.org/wiki/File:Golden_Retriever_puppy_standing.jpg) | Scott | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0) |
-| `bright-lawn.webp` | [Golden Retriever puppy](https://commons.wikimedia.org/wiki/File:Golden_Retriever_puppy.jpg) | Unknown | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
 | `surfer.webp` | [Golden Retriever surfing.](https://commons.wikimedia.org/wiki/File:Golden_Retriever_surfing..jpg) | Mike Baird | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0) |
 | `red-ball.webp` | [Golden Retriever with red ball](https://commons.wikimedia.org/wiki/File:Golden_Retriever_with_red_ball.jpg) | Simona65 at Italian Wikipedia | Public domain |
 | `happy-portrait.webp` | [Golden Retriever with tongue out](https://commons.wikimedia.org/wiki/File:Golden_Retriever_with_tongue_out.jpg) | David Locke | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0) |
