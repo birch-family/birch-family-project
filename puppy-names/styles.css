@@ -407,6 +407,43 @@ body {
   color: var(--text);
 }
 
+/* What other devices changed (counts only) */
+.activity-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  max-width: 420px;
+  margin: 0.6rem auto 0;
+  padding: 0.7rem 0.85rem;
+  border-radius: 14px;
+  border: 1px solid var(--sky);
+  background: var(--surface-strong);
+  text-align: left;
+  font-size: 0.86rem;
+}
+
+.activity-box[hidden] {
+  display: none;
+}
+
+.activity-text {
+  flex: 1;
+}
+
+.activity-text ul {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.activity-time {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 .card-save {
   --tone: var(--text-muted);
   display: flex;
