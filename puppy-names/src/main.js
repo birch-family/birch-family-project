@@ -2,12 +2,16 @@ import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { registerPageCleanup } from '../../shared/page-nav.js';
 import { applyVersionPills } from '../../shared/version.js';
 import {
-  LISTS,
   MIN_NAMES,
   MAX_NAMES,
+  MAX_GUESTS,
   STORAGE_KEY,
   createEmptyState,
   createDemoState,
+  getAllMembers,
+  addGuest,
+  removeGuest,
+  setReadyOverride,
   addName,
   removeName,
   toggleFavorite,
@@ -26,17 +30,33 @@ import {
   saveGeminiKey,
   loadHostSettings,
   saveHostSettings,
+  loadSavedCustomScript,
+  saveCustomScript,
+  buildChatHandoffPrompt,
+  parseImportedShowScript,
   testGeminiHostKey,
 } from './gemini-host.js';
+import {
+  createPuppyCloud,
+  isCloudEligible,
+  loadFamilyCloudConfig,
+  saveFamilyCloudConfig,
+  takeFamilyCloudFromHash,
+  buildFamilyCloudLink,
+} from './cloud-sync.js';
 import { createGoldenMeadow } from './meadow.js';
 import { createCouchShow } from './show-ui.js';
 
 applyVersionPills();
+takeFamilyCloudFromHash();
 
 // DOM references
 const canvas = document.getElementById('puppyCanvas');
+const handoffBtn = document.getElementById('handoffBtn');
+const handoffBtnLabel = document.getElementById('handoffBtnLabel');
 const hostSetupBtn = document.getElementById('hostSetupBtn');
 const hostSetupLabel = document.getElementById('hostSetupLabel');
+const syncNowBtn = document.getElementById('syncNowBtn');
 const motionToggle = document.getElementById('motionToggle');
 const motionLabel = document.getElementById('motionLabel');
 const resetBtn = document.getElementById('resetBtn');
@@ -46,6 +66,8 @@ const overallText = document.getElementById('overallText');
 const statusBanner = document.getElementById('statusBanner');
 const bannerMsg = document.getElementById('bannerMsg');
 const startShowBtn = document.getElementById('startShowBtn');
+const openHandoffBannerBtn = document.getElementById('openHandoffBannerBtn');
+const addGuestBtn = document.getElementById('addGuestBtn');
 const revealAllBtn = document.getElementById('revealAllBtn');
 const revealEarlyBtn = document.getElementById('revealEarlyBtn');
 const demoBtn = document.getElementById('demoBtn');
@@ -63,9 +85,14 @@ const revealedGrid = document.getElementById('revealedGrid');
 // Show backdrop
 const showBackdrop = document.getElementById('showBackdrop');
 
-// Host setup modal
+// Host setup & Family Cloud modal
 const hostSetupBackdrop = document.getElementById('hostSetupBackdrop');
 const hostSetupCloseBtn = document.getElementById('hostSetupCloseBtn');
+const cloudUrlInput = document.getElementById('cloudUrlInput');
+const cloudCodeInput = document.getElementById('cloudCodeInput');
+const toggleCodeVisBtn = document.getElementById('toggleCodeVisBtn');
+const cloudSyncStatus = document.getElementById('cloudSyncStatus');
+const copyFamilyLinkBtn = document.getElementById('copyFamilyLinkBtn');
 const geminiKeyInput = document.getElementById('geminiKeyInput');
 const toggleKeyVisBtn = document.getElementById('toggleKeyVisBtn');
 const hostModelSelect = document.getElementById('hostModelSelect');
@@ -89,7 +116,29 @@ const addNameBtn = document.getElementById('addNameBtn');
 const entryError = document.getElementById('entryError');
 const entryShieldToggle = document.getElementById('entryShieldToggle');
 const entryList = document.getElementById('entryList');
+const overrideBar = document.getElementById('overrideBar');
+const readyOverrideBtn = document.getElementById('readyOverrideBtn');
 const lockHideBtn = document.getElementById('lockHideBtn');
+
+// Special Guest modal
+const guestBackdrop = document.getElementById('guestBackdrop');
+const guestCloseBtn = document.getElementById('guestCloseBtn');
+const guestForm = document.getElementById('guestForm');
+const guestNameInput = document.getElementById('guestNameInput');
+const guestError = document.getElementById('guestError');
+
+// Chat AI Handoff Studio modal
+const handoffBackdrop = document.getElementById('handoffBackdrop');
+const handoffCloseBtn = document.getElementById('handoffCloseBtn');
+const pathwayACopy = document.getElementById('pathwayACopy');
+const handoffRunLiveBtn = document.getElementById('handoffRunLiveBtn');
+const handoffOpenKeyBtn = document.getElementById('handoffOpenKeyBtn');
+const copyPromptBtn = document.getElementById('copyPromptBtn');
+const copyPromptStatus = document.getElementById('copyPromptStatus');
+const customScriptInput = document.getElementById('customScriptInput');
+const clearScriptBtn = document.getElementById('clearScriptBtn');
+const scriptParseStatus = document.getElementById('scriptParseStatus');
+const launchImportedBtn = document.getElementById('launchImportedBtn');
 
 // Confirm modal
 const confirmBackdrop = document.getElementById('confirmBackdrop');
@@ -123,9 +172,22 @@ motionToggle.addEventListener('click', () => {
   syncMotionBtn();
 });
 
-// Gemini Host config state (strictly local to this browser)
+// Birch Family Cloud + Gemini Host config state
+let cloudConfig = loadFamilyCloudConfig();
+let cloudConnected = false;
+let cloudHasGemini = false;
+let cloudAuthRequired = false;
+let cloudLastError = '';
+let cloudRev = 0;
+let cloudSyncing = false;
 let hostApiKey = loadSavedGeminiKey();
 let hostSettings = loadHostSettings();
+let customScriptRaw = loadSavedCustomScript();
+let parsedCustomPlan = null;
+
+const puppyCloud = createPuppyCloud({ getConfig: () => cloudConfig });
+const canUseCloud = () => !isDemoQuery && Boolean(cloudConfig.url) && isCloudEligible();
+const hasAnyGemini = () => Boolean(cloudHasGemini || hostApiKey);
 
 function populateHostSelects() {
   hostModelSelect.textContent = '';
@@ -145,10 +207,133 @@ function populateHostSelects() {
 }
 populateHostSelects();
 
-function syncHostBadge() {
-  hostSetupLabel.textContent = hostApiKey ? 'Gemini Ready ✓' : 'Gemini Host';
+function modelDisplayName(modelId) {
+  const m = HOST_MODELS.find((x) => x.id === modelId);
+  if (!m) return modelId || 'Gemini 4 Carbon';
+  return m.label.split(' (')[0];
 }
-syncHostBadge();
+
+function syncHostBadge() {
+  if (cloudConnected && cloudHasGemini) {
+    hostSetupLabel.textContent = 'Synced · Gemini ✓';
+  } else if (cloudConnected) {
+    hostSetupLabel.textContent = 'Cloud Synced ✓';
+  } else if (cloudAuthRequired) {
+    hostSetupLabel.textContent = 'Unlock Sync';
+  } else if (hostApiKey) {
+    hostSetupLabel.textContent = `${modelDisplayName(hostSettings.model)} ✓`;
+  } else {
+    hostSetupLabel.textContent = 'Family Cloud';
+  }
+  syncNowBtn.hidden = !canUseCloud();
+}
+
+function updateCloudStatusEl() {
+  if (!cloudConfig.url) {
+    cloudSyncStatus.hidden = true;
+    return;
+  }
+  cloudSyncStatus.hidden = false;
+  if (cloudConnected) {
+    cloudSyncStatus.className = 'setup-status is-ok';
+    cloudSyncStatus.textContent = cloudHasGemini
+      ? '✓ Synced across devices · Server-side Gemini API key active (no browser key needed!)'
+      : '✓ Synced across devices! Add GEMINI_API_KEY in Apps Script Properties to enable server-side Gemini.';
+  } else if (cloudAuthRequired) {
+    cloudSyncStatus.className = 'setup-status is-err';
+    cloudSyncStatus.textContent = '🔒 Enter your Family Passcode above to unlock cross-device sync.';
+  } else if (cloudLastError) {
+    cloudSyncStatus.className = 'setup-status is-err';
+    cloudSyncStatus.textContent = `✗ ${cloudLastError}`;
+  } else {
+    cloudSyncStatus.className = 'setup-status';
+    cloudSyncStatus.textContent = 'Ready to sync — click Save & Sync Now.';
+  }
+}
+
+async function pullFromCloud({ silent = false } = {}) {
+  if (!canUseCloud() || cloudSyncing) return false;
+  if (silent && activeListId) return false;
+  cloudSyncing = true;
+  if (!silent) syncNowBtn.disabled = true;
+  try {
+    const res = await puppyCloud.loadVault();
+    if (!res.ok) {
+      cloudConnected = false;
+      cloudHasGemini = false;
+      cloudAuthRequired = Boolean(res.authRequired);
+      cloudLastError = res.error || 'Sync failed.';
+      syncHostBadge();
+      updateCloudStatusEl();
+      return false;
+    }
+    cloudConnected = true;
+    cloudAuthRequired = false;
+    cloudLastError = '';
+    cloudHasGemini = Boolean(res.hasGeminiKey);
+
+    if (res.exists && res.state) {
+      if (res.rev !== cloudRev || !silent) {
+        cloudRev = res.rev;
+        state = res.state;
+        saveState();
+      }
+    } else if (getListProgress(state).totalEntered > 0 || (state.guests || []).length > 0) {
+      const seeded = await puppyCloud.saveFullState(state);
+      if (seeded.ok) cloudRev = seeded.rev;
+    }
+    syncHostBadge();
+    updateCloudStatusEl();
+    render();
+    return true;
+  } finally {
+    cloudSyncing = false;
+    syncNowBtn.disabled = false;
+  }
+}
+
+async function pushCloudList(listId) {
+  if (!canUseCloud() || !cloudConnected) return;
+  const names = state.lists[listId] || [];
+  const overridden = Boolean(state.readyOverrides?.[listId]);
+  const res = await puppyCloud.saveList(listId, names, overridden);
+  if (res.ok && res.state) {
+    cloudRev = res.rev;
+    state = res.state;
+    saveState();
+    render();
+  }
+}
+
+async function pushCloudGuestAdd(guest) {
+  if (!canUseCloud() || !cloudConnected) return;
+  const res = await puppyCloud.addGuest(guest);
+  if (res.ok && res.state) {
+    cloudRev = res.rev;
+    state = res.state;
+    saveState();
+    render();
+  }
+}
+
+async function pushCloudGuestRemove(guestId) {
+  if (!canUseCloud() || !cloudConnected) return;
+  const res = await puppyCloud.removeGuest(guestId);
+  if (res.ok && res.state) {
+    cloudRev = res.rev;
+    state = res.state;
+    saveState();
+    render();
+  }
+}
+
+async function pushCloudFullState() {
+  if (!canUseCloud() || !cloudConnected) return;
+  const res = await puppyCloud.saveFullState(state);
+  if (res.ok && res.state) {
+    cloudRev = res.rev;
+  }
+}
 
 // State management
 let state = loadState();
@@ -187,7 +372,8 @@ function announce(msg) {
 }
 
 function memberById(id) {
-  return LISTS.find((m) => m.id === id) || LISTS[0];
+  const all = getAllMembers(state);
+  return all.find((m) => m.id === id) || all[0];
 }
 
 function el(tag, className, text) {
@@ -197,12 +383,29 @@ function el(tag, className, text) {
   return node;
 }
 
+function refreshParsedCustomScript() {
+  if (!customScriptRaw.trim()) {
+    parsedCustomPlan = null;
+    handoffBtnLabel.textContent = 'Chat AI Studio';
+    return null;
+  }
+  const res = parseImportedShowScript(customScriptRaw, state.lists);
+  parsedCustomPlan = res.ok ? res.plan : null;
+  handoffBtnLabel.textContent = parsedCustomPlan ? 'Chat Script Ready ✓' : 'Chat AI Studio';
+  return res;
+}
+
+syncHostBadge();
+refreshParsedCustomScript();
+
 // 3-Act Couch Reveal Show controller
 const couchShow = createCouchShow({
   backdrop: showBackdrop,
   getLists: () => state.lists,
   getHostConfig: () => ({
     apiKey: hostApiKey,
+    cloudClient: cloudConnected ? puppyCloud : null,
+    cloudHasGemini: cloudConnected && cloudHasGemini,
     model: hostSettings.model,
     voice: hostSettings.voice,
     music: hostSettings.music,
@@ -213,16 +416,21 @@ const couchShow = createCouchShow({
   onOpenFullBoard: () => {
     state = { ...state, revealed: true };
     saveState();
+    pushCloudFullState();
     render();
-    announce('All four family lists are now revealed.');
+    announce('All lists are now revealed.');
     nav.refresh(true);
   },
   onRefreshNav: () => nav.refresh(true),
 });
 registerPageCleanup(() => couchShow.destroy());
 
-// Host Setup modal
+// ---- Birch Family Cloud & Gemini Host Setup modal
 function openHostSetup() {
+  cloudUrlInput.value = cloudConfig.url || '';
+  cloudCodeInput.value = cloudConfig.passcode || '';
+  cloudCodeInput.type = 'password';
+  toggleCodeVisBtn.textContent = 'Show';
   geminiKeyInput.value = hostApiKey;
   geminiKeyInput.type = 'password';
   toggleKeyVisBtn.textContent = 'Show';
@@ -231,6 +439,7 @@ function openHostSetup() {
   hostMusicCheck.checked = hostSettings.music !== false;
   hostTestStatus.hidden = true;
   hostTestStatus.textContent = '';
+  updateCloudStatusEl();
   hostSetupBackdrop.hidden = false;
   nav.refresh(true);
 }
@@ -241,9 +450,16 @@ function closeHostSetup() {
 }
 
 hostSetupBtn.addEventListener('click', openHostSetup);
+syncNowBtn.addEventListener('click', () => { pullFromCloud({ silent: false }); });
 hostSetupCloseBtn.addEventListener('click', closeHostSetup);
 hostSetupBackdrop.addEventListener('click', (e) => {
   if (e.target === hostSetupBackdrop) closeHostSetup();
+});
+
+toggleCodeVisBtn.addEventListener('click', () => {
+  const show = cloudCodeInput.type === 'password';
+  cloudCodeInput.type = show ? 'text' : 'password';
+  toggleCodeVisBtn.textContent = show ? 'Hide' : 'Show';
 });
 
 toggleKeyVisBtn.addEventListener('click', () => {
@@ -252,15 +468,40 @@ toggleKeyVisBtn.addEventListener('click', () => {
   toggleKeyVisBtn.textContent = show ? 'Hide' : 'Show';
 });
 
+copyFamilyLinkBtn.addEventListener('click', async () => {
+  const link = buildFamilyCloudLink({
+    origin: location.origin,
+    pathname: location.pathname,
+    passcode: cloudCodeInput.value.trim(),
+    url: cloudUrlInput.value.trim(),
+  });
+  try {
+    await navigator.clipboard.writeText(link);
+    copyFamilyLinkBtn.textContent = '✓ Family Link Copied!';
+    setTimeout(() => { copyFamilyLinkBtn.textContent = '🔗 Copy 1-Tap Device Link'; }, 2200);
+  } catch {
+    copyFamilyLinkBtn.textContent = 'Copy unavailable';
+    setTimeout(() => { copyFamilyLinkBtn.textContent = '🔗 Copy 1-Tap Device Link'; }, 2200);
+  }
+});
+
 hostTestBtn.addEventListener('click', async () => {
+  const url = cloudUrlInput.value.trim();
+  const passcode = cloudCodeInput.value.trim();
   const key = geminiKeyInput.value.trim();
   const model = hostModelSelect.value;
   hostTestStatus.hidden = false;
   hostTestStatus.className = 'setup-status';
-  hostTestStatus.textContent = 'Testing Gemini connection…';
+  hostTestStatus.textContent = `Testing ${modelDisplayName(model)}…`;
   hostTestBtn.disabled = true;
   try {
-    const res = await testGeminiHostKey({ apiKey: key, model });
+    let res;
+    if (url) {
+      const tempCloud = createPuppyCloud({ getConfig: () => ({ url, passcode }) });
+      res = await tempCloud.testGemini({ model });
+    } else {
+      res = await testGeminiHostKey({ apiKey: key, model });
+    }
     hostTestStatus.className = res.ok ? 'setup-status is-ok' : 'setup-status is-err';
     hostTestStatus.textContent = res.ok
       ? `✓ Connected (${res.model}): "${res.reply}"`
@@ -270,7 +511,12 @@ hostTestBtn.addEventListener('click', async () => {
   }
 });
 
-hostSaveBtn.addEventListener('click', () => {
+hostSaveBtn.addEventListener('click', async () => {
+  cloudConfig = {
+    url: cloudUrlInput.value.trim(),
+    passcode: cloudCodeInput.value.trim(),
+  };
+  saveFamilyCloudConfig(cloudConfig);
   hostApiKey = geminiKeyInput.value.trim();
   hostSettings = {
     model: hostModelSelect.value,
@@ -279,12 +525,203 @@ hostSaveBtn.addEventListener('click', () => {
   };
   saveGeminiKey(hostApiKey);
   saveHostSettings(hostSettings);
+  if (cloudConfig.url && !isDemoQuery) {
+    cloudConnected = false;
+    await pullFromCloud({ silent: false });
+    if (cloudAuthRequired) return;
+  } else {
+    cloudConnected = false;
+    cloudHasGemini = false;
+    cloudAuthRequired = false;
+  }
   syncHostBadge();
   closeHostSetup();
-  announce('Gemini Host settings saved.');
+  render();
+  announce('Birch Family Cloud & Host settings saved.');
 });
 
-// Private Entry modal (Honor system: click any blurred list to zoom right in!)
+// ---- Chat AI Show Studio modal (Pathway A & Pathway B side by side!)
+function syncHandoffModalState() {
+  const prog = getListProgress(state);
+  const modelLabel = modelDisplayName(hostSettings.model);
+  pathwayACopy.textContent = cloudHasGemini
+    ? `Birch Family Cloud active! Runs live with server-side ${modelLabel} + Gemini TTS voice (no browser key needed!).`
+    : hostApiKey
+      ? `Browser API key connected! Runs live right now using ${modelLabel} + expressive Gemini TTS voice.`
+      : `Connect Birch Family Cloud (or add a Gemini key) for live ${modelLabel} + Gemini TTS, or run immediately with the built-in detective.`;
+  handoffRunLiveBtn.textContent = hasAnyGemini()
+    ? `🎬 Run Live ${modelLabel}`
+    : '🎬 Run Built-in Detective Show';
+  handoffRunLiveBtn.disabled = prog.totalEntered < 2;
+
+  copyPromptBtn.disabled = prog.totalEntered < 1;
+  clearScriptBtn.hidden = !customScriptInput.value.trim();
+
+  if (!customScriptInput.value.trim()) {
+    scriptParseStatus.hidden = true;
+    launchImportedBtn.disabled = true;
+    return;
+  }
+
+  const res = refreshParsedCustomScript();
+  scriptParseStatus.hidden = false;
+  if (res?.ok) {
+    scriptParseStatus.className = 'setup-status is-ok';
+    scriptParseStatus.textContent = `✓ Script verified! ${res.connectionCount} connection webs & spoiler-free Act 1 clues ready.`;
+    launchImportedBtn.disabled = false;
+  } else {
+    scriptParseStatus.className = 'setup-status is-err';
+    scriptParseStatus.textContent = `✗ ${res?.error || 'Invalid script JSON.'}`;
+    launchImportedBtn.disabled = true;
+  }
+}
+
+function openHandoffModal() {
+  customScriptInput.value = customScriptRaw;
+  copyPromptStatus.textContent = '';
+  handoffBackdrop.hidden = false;
+  syncHandoffModalState();
+  nav.refresh(true);
+}
+
+function closeHandoffModal() {
+  handoffBackdrop.hidden = true;
+  render();
+  nav.refresh(true);
+}
+
+handoffBtn.addEventListener('click', openHandoffModal);
+openHandoffBannerBtn.addEventListener('click', openHandoffModal);
+handoffCloseBtn.addEventListener('click', closeHandoffModal);
+handoffBackdrop.addEventListener('click', (e) => {
+  if (e.target === handoffBackdrop) closeHandoffModal();
+});
+
+handoffRunLiveBtn.addEventListener('click', () => {
+  closeHandoffModal();
+  couchShow.start();
+});
+
+handoffOpenKeyBtn.addEventListener('click', () => {
+  closeHandoffModal();
+  openHostSetup();
+});
+
+copyPromptBtn.addEventListener('click', async () => {
+  const promptText = buildChatHandoffPrompt(state.lists);
+  try {
+    await navigator.clipboard.writeText(promptText);
+    copyPromptStatus.textContent = '✓ Anonymous prompt copied! Paste straight into chat.';
+  } catch {
+    // Fallback if clipboard API unavailable: copy via temporary textarea
+    const ta = document.createElement('textarea');
+    ta.value = promptText;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      copyPromptStatus.textContent = '✓ Anonymous prompt copied! Paste straight into chat.';
+    } catch {
+      copyPromptStatus.textContent = 'Clipboard blocked—try HTTPS or desktop browser.';
+    }
+    document.body.removeChild(ta);
+  }
+});
+
+customScriptInput.addEventListener('input', () => {
+  customScriptRaw = customScriptInput.value;
+  saveCustomScript(customScriptRaw);
+  syncHandoffModalState();
+});
+
+clearScriptBtn.addEventListener('click', () => {
+  customScriptRaw = '';
+  customScriptInput.value = '';
+  saveCustomScript('');
+  parsedCustomPlan = null;
+  syncHandoffModalState();
+});
+
+launchImportedBtn.addEventListener('click', () => {
+  const res = refreshParsedCustomScript();
+  if (!res?.ok || !res.plan) {
+    syncHandoffModalState();
+    return;
+  }
+  closeHandoffModal();
+  couchShow.start({ customPlan: res.plan });
+});
+
+// ---- Special Guest modal
+function openGuestModal() {
+  guestNameInput.value = '';
+  guestError.hidden = true;
+  guestError.textContent = '';
+  guestBackdrop.hidden = false;
+  setTimeout(() => guestNameInput.focus(), 30);
+  nav.refresh(true);
+}
+
+function closeGuestModal() {
+  guestBackdrop.hidden = true;
+  nav.refresh(true);
+}
+
+addGuestBtn.addEventListener('click', openGuestModal);
+guestCloseBtn.addEventListener('click', closeGuestModal);
+guestBackdrop.addEventListener('click', (e) => {
+  if (e.target === guestBackdrop) closeGuestModal();
+});
+
+guestForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const res = addGuest(state, guestNameInput.value);
+  if (!res.ok) {
+    guestError.textContent = res.error;
+    guestError.hidden = false;
+    guestNameInput.focus();
+    return;
+  }
+  state = res.state;
+  saveState();
+  pushCloudGuestAdd(res.guest);
+  closeGuestModal();
+  render();
+  announce(`Added special guest list for ${res.guest.label}.`);
+});
+
+guestNameInput.addEventListener('input', () => {
+  if (!guestError.hidden) guestError.hidden = true;
+});
+
+function promptRemoveGuest(guest) {
+  const count = (state.lists[guest.id] || []).length;
+  if (count === 0) {
+    state = removeGuest(state, guest.id);
+    saveState();
+    pushCloudGuestRemove(guest.id);
+    render();
+    announce(`Removed special guest ${guest.label}.`);
+    return;
+  }
+  openConfirm({
+    kicker: 'Remove Special Guest',
+    title: `Remove ${guest.label}’s list?`,
+    copy: `${guest.label} has ${count} ${count === 1 ? 'name' : 'names'} saved. Removing this guest list will erase those names.`,
+    okLabel: `Remove ${guest.label}`,
+    onOk: () => {
+      state = removeGuest(state, guest.id);
+      saveState();
+      pushCloudGuestRemove(guest.id);
+      render();
+      announce(`Removed special guest ${guest.label}.`);
+    },
+  });
+}
+
+// ---- Private Entry modal (Honor system: click any blurred list to zoom right in!)
 function openEntryModal(listId) {
   if (closeZoomTimer !== null) {
     clearTimeout(closeZoomTimer);
@@ -309,17 +746,20 @@ function openEntryModal(listId) {
 
 function closeEntryModal(submitted = false) {
   if (!activeListId) return;
-  const member = memberById(activeListId);
-  const count = state.lists[activeListId].length;
+  const closedListId = activeListId;
+  const member = memberById(closedListId);
+  const prog = getListProgress(state);
+  const info = prog.perList[closedListId];
   activeListId = null;
   entryShielded = false;
   nameInput.value = '';
   // Purge real names from entry DOM immediately before zooming back out!
   entryList.textContent = '';
-  if (submitted && count > 0) {
-    lastLockedMember = { label: member.label, count, ready: count >= MIN_NAMES };
+  if (submitted && info && info.count > 0) {
+    lastLockedMember = { label: member.label, count: info.count, ready: info.complete };
     announce(`${member.label}'s list is re-blurred.`);
   }
+  pushCloudList(closedListId);
   entryBackdrop.classList.add('is-closing');
   render();
   closeZoomTimer = window.setTimeout(() => {
@@ -355,21 +795,25 @@ function renderEntryModal() {
   const member = memberById(activeListId);
   const names = state.lists[activeListId] || [];
   const count = names.length;
-  const ready = count >= MIN_NAMES;
+  const overridden = count >= 1 && count < MIN_NAMES && Boolean(state.readyOverrides?.[activeListId]);
+  const ready = count >= MIN_NAMES || overridden;
   const capped = count >= MAX_NAMES;
 
   entryKicker.textContent = ready
-    ? '🟢 Ready for Act 1! Add more if you like, or submit to re-blur'
-    : `🔴 Honor System · Need ${MIN_NAMES - count} more to turn green`;
+    ? (overridden ? '🟢 Marked Ready Early! Add more anytime or submit to re-blur' : '🟢 Ready for Act 1! Add extras if you like, or submit to re-blur')
+    : `🔴 Honor System · Need ${MIN_NAMES - count} more (or call ready early below)`;
   entryTitle.textContent = `${member.label}’s Secret List`;
 
   pawMeter.textContent = '';
   for (let i = 0; i < MIN_NAMES; i += 1) {
-    pawMeter.appendChild(el('span', i < count ? (ready ? 'paw-dot is-ready' : 'paw-dot is-filled') : 'paw-dot'));
+    const filled = i < count;
+    pawMeter.appendChild(el('span', ready && (filled || overridden) ? 'paw-dot is-ready' : filled ? 'paw-dot is-filled' : 'paw-dot'));
   }
 
   entryCounter.textContent = ready
-    ? `${count} names entered (Green ✓) — add extras anytime or submit to blur!`
+    ? (overridden
+      ? `${count} ${count === 1 ? 'name' : 'names'} · Marked Ready Early (Green ✓)`
+      : `${count} names entered (Green ✓) — add extras anytime or submit to blur!`)
     : `${count} of ${MIN_NAMES} minimum names · ${MIN_NAMES - count} more to turn green`;
 
   nameInput.disabled = capped;
@@ -384,6 +828,17 @@ function renderEntryModal() {
   entryShieldToggle.setAttribute('aria-pressed', String(entryShielded));
   entryShieldToggle.textContent = entryShielded ? '👁 Show my list' : '🙈 Shield my list';
   entryShieldToggle.hidden = count === 0;
+
+  // Per-list Ready Early override button (shown when 1..9 names entered)
+  const showOverride = count >= 1 && count < MIN_NAMES;
+  overrideBar.hidden = !showOverride;
+  if (showOverride) {
+    readyOverrideBtn.setAttribute('aria-pressed', String(overridden));
+    readyOverrideBtn.classList.toggle('is-active', overridden);
+    readyOverrideBtn.textContent = overridden
+      ? `🟢 Marked Ready Early with ${count} ${count === 1 ? 'name' : 'names'} ✓ (Click to undo)`
+      : `🟢 Call My List Ready Early (${count} ${count === 1 ? 'name' : 'names'})`;
+  }
 
   entryList.textContent = '';
   if (!count) {
@@ -420,28 +875,28 @@ function renderEntryModal() {
   }
 
   if (ready) {
-    lockHideBtn.textContent = `✓ Submit & Blur ${member.label}’s ${count} Names`;
+    lockHideBtn.textContent = `✓ Submit & Blur ${member.label}’s ${count} ${count === 1 ? 'Name' : 'Names'}`;
     lockHideBtn.className = 'btn btn-primary btn-wide';
   } else if (count > 0) {
     lockHideBtn.textContent = `✓ Submit & Blur ${member.label}’s List (${count}/${MIN_NAMES})`;
     lockHideBtn.className = 'btn btn-primary btn-wide';
   } else {
-    lockHideBtn.textContent = 'Back to All 4 Lists';
+    lockHideBtn.textContent = 'Back to All Lists';
     lockHideBtn.className = 'btn btn-secondary btn-wide';
   }
 }
 
 function renderVaultCards(prog) {
   vaultView.textContent = '';
-  for (const member of LISTS) {
+  for (const member of prog.members) {
     const names = state.lists[member.id] || [];
     const info = prog.perList[member.id];
     const card = el('article', `member-card is-selectable ${info.complete ? 'is-ready-green' : 'is-needs-red'}`);
     card.dataset.accent = member.accent;
     card.dataset.member = member.id;
     card.dataset.ready = info.complete ? 'green' : 'red';
+    if (member.isGuest) card.dataset.guest = 'true';
 
-    // Clicking anywhere on the blurred list card zooms right into that person's list!
     card.addEventListener('click', (e) => {
       if (e.target.closest('button')) return;
       handleMemberOpen(member.id);
@@ -453,17 +908,34 @@ function renderVaultCards(prog) {
     dot.setAttribute('aria-hidden', 'true');
     titleWrap.appendChild(dot);
     titleWrap.appendChild(el('h2', 'member-name', member.label));
+    if (member.isGuest) {
+      titleWrap.appendChild(el('span', 'guest-badge', 'Guest'));
+    }
     head.appendChild(titleWrap);
 
+    const headRight = el('div', 'member-head-right');
     const pill = el(
       'span',
       `status-pill ${info.complete ? 'is-green' : 'is-red'}`,
       info.complete ? `${info.count} Ready ✓` : `${info.count}/${MIN_NAMES}`,
     );
-    head.appendChild(pill);
+    headRight.appendChild(pill);
+
+    if (member.isGuest) {
+      const rmGuest = el('button', 'guest-remove-btn', '✕');
+      rmGuest.type = 'button';
+      rmGuest.title = `Remove ${member.label}’s guest list`;
+      rmGuest.setAttribute('aria-label', `Remove special guest ${member.label}`);
+      rmGuest.addEventListener('click', (e) => {
+        e.stopPropagation();
+        promptRemoveGuest(member);
+      });
+      headRight.appendChild(rmGuest);
+    }
+
+    head.appendChild(headRight);
     card.appendChild(head);
 
-    // Always show blurred rows on the starting page so all 4 blurred lists are visible & selectable!
     const rowsToShow = Math.max(MIN_NAMES, names.length);
     const list = el('ol', 'blurred-list');
     list.setAttribute('aria-label', `${member.label}’s blurred list (${names.length} entered)`);
@@ -480,7 +952,6 @@ function renderVaultCards(prog) {
         li.appendChild(cap);
         li.appendChild(el('span', 'sr-only', 'Hidden name'));
       } else {
-        // Subtle blurred empty placeholder slot hinting where names go
         const emptyBar = el('span', 'empty-slot-bar');
         emptyBar.style.width = `${4.4 + ((i * 7 + member.label.length * 3) % 5) * 0.9}ch`;
         li.appendChild(emptyBar);
@@ -510,8 +981,10 @@ function renderVaultCards(prog) {
 }
 
 function renderRevealView() {
-  const analysis = analyzeOverlaps(state.lists);
+  const members = getAllMembers(state);
+  const analysis = analyzeOverlaps(state);
   const favSet = new Set(state.favorites);
+  const totalLists = analysis.totalLists;
 
   overlapStats.textContent = '';
   overlapStats.appendChild(el('span', 'stat-chip is-gold', `${analysis.exact.length} Exact ${analysis.exact.length === 1 ? 'Overlap' : 'Overlaps'}`));
@@ -525,16 +998,17 @@ function renderRevealView() {
   } else {
     const grid = el('div', 'overlap-list');
     for (const item of analysis.exact) {
-      const card = el('div', item.count === LISTS.length ? 'overlap-item is-unanimous' : 'overlap-item');
+      const unanimous = item.count >= totalLists && totalLists >= 2;
+      const card = el('div', unanimous ? 'overlap-item is-unanimous' : 'overlap-item');
       const top = el('div', 'overlap-item-top');
       top.appendChild(el('span', 'overlap-name', item.display));
 
       const right = el('div', 'who-pills');
-      const tierText = item.count === LISTS.length
-        ? '🏆 All 4!'
-        : item.count === 3
-          ? '⭐ 3 of 4'
-          : '💛 2 of 4';
+      const tierText = unanimous
+        ? `🏆 All ${totalLists}!`
+        : item.count >= 3
+          ? `⭐ ${item.count} of ${totalLists}`
+          : `💛 ${item.count} of ${totalLists}`;
       right.appendChild(el('span', 'match-tier', tierText));
 
       const isFav = favSet.has(item.key);
@@ -594,7 +1068,7 @@ function renderRevealView() {
   }
 
   revealedGrid.textContent = '';
-  for (const member of LISTS) {
+  for (const member of members) {
     const names = state.lists[member.id] || [];
     const card = el('article', 'member-card');
     card.dataset.accent = member.accent;
@@ -616,7 +1090,7 @@ function renderRevealView() {
         li.appendChild(el('span', 'slot-num', `${idx + 1}.`));
         li.appendChild(el('span', 'revealed-name', name));
         if (isOverlap) {
-          li.appendChild(el('span', 'overlap-badge', match.count === LISTS.length ? 'All 4!' : `${match.count}×`));
+          li.appendChild(el('span', 'overlap-badge', match.count >= totalLists ? `All ${totalLists}!` : `${match.count}×`));
         }
         const isFav = favSet.has(key);
         const fav = el('button', isFav ? 'fav-btn is-fav' : 'fav-btn', isFav ? '♥' : '♡');
@@ -639,15 +1113,16 @@ function renderRevealView() {
 
 function render() {
   const prog = getListProgress(state);
-  const pct = Math.min(100, Math.round((prog.listsComplete / LISTS.length) * 100));
-  overallFill.style.width = `${Math.max(pct, Math.min(100, Math.round((prog.totalEntered / prog.totalTarget) * 100)))}%`;
+  const totalLists = prog.members.length;
+  const pct = Math.min(100, Math.round((prog.listsComplete / Math.max(1, totalLists)) * 100));
+  overallFill.style.width = `${Math.max(pct, Math.min(100, Math.round((prog.totalEntered / Math.max(1, prog.totalTarget)) * 100)))}%`;
   overallText.textContent = prog.allComplete
-    ? `All 4 lights GREEN! (${prog.totalEntered} names ready for Act 1)`
-    : `${prog.listsComplete} of ${LISTS.length} lists green (${prog.totalEntered} total names entered)`;
+    ? `All ${totalLists} lights GREEN! (${prog.totalEntered} names ready for Act 1)`
+    : `${prog.listsComplete} of ${totalLists} lists green (${prog.totalEntered} total names entered)`;
 
-  // 4-light Red/Green Couch Readiness Strip right in the header!
+  // Red/Green Couch Readiness Strip right in the header!
   readinessStrip.textContent = '';
-  for (const member of LISTS) {
+  for (const member of prog.members) {
     const info = prog.perList[member.id];
     const chip = el('button', `readiness-pill ${info.complete ? 'is-green' : 'is-red'}`);
     chip.type = 'button';
@@ -665,7 +1140,16 @@ function render() {
     readinessStrip.appendChild(chip);
   }
 
-  resetBtn.hidden = prog.totalEntered === 0;
+  // Inline "+ Guest" pill right in the readiness strip when under cap
+  if (!state.revealed && (state.guests || []).length < MAX_GUESTS) {
+    const addPill = el('button', 'readiness-pill is-add-guest', '+ Special Guest');
+    addPill.type = 'button';
+    addPill.addEventListener('click', openGuestModal);
+    readinessStrip.appendChild(addPill);
+  }
+
+  resetBtn.hidden = prog.totalEntered === 0 && (state.guests || []).length === 0;
+  addGuestBtn.hidden = (state.guests || []).length >= MAX_GUESTS;
 
   vaultView.hidden = state.revealed;
   revealView.hidden = !state.revealed;
@@ -676,29 +1160,42 @@ function render() {
     return;
   }
 
-  // Purge revealed DOM nodes while hidden so no real names linger in the DOM.
   overlapsBody.textContent = '';
   shortlistChips.textContent = '';
   revealedGrid.textContent = '';
 
+  const modelLabel = modelDisplayName(hostSettings.model);
+  refreshParsedCustomScript();
+
   statusBanner.classList.toggle('is-ready', prog.allComplete);
   startShowBtn.hidden = !prog.allComplete;
+  startShowBtn.textContent = parsedCustomPlan
+    ? '✨ Play Imported Chat Script!'
+    : hasAnyGemini()
+      ? `🎬 Start Show (${modelDisplayName(hostSettings.model)})`
+      : '🎬 Start Couch Reveal Show!';
+  openHandoffBannerBtn.hidden = !prog.allComplete;
+  openHandoffBannerBtn.textContent = parsedCustomPlan
+    ? '🔄 Switch AI Pathway / Script'
+    : '📋 Copy Prompt / Chat AI Studio';
   revealAllBtn.hidden = !prog.allComplete;
   revealEarlyBtn.hidden = prog.allComplete || prog.listsStarted < 2;
   demoBtn.hidden = prog.totalEntered > 0;
 
   if (prog.allComplete) {
-    bannerMsg.textContent = `All 4 lights are GREEN (${prog.totalEntered} names locked & blurred)! Gather on the couch and start Act 1!`;
+    bannerMsg.textContent = parsedCustomPlan
+      ? `All ${totalLists} lights GREEN (${prog.totalEntered} names) & your custom Chat AI script is loaded! Ready for Act 1!`
+      : `All ${totalLists} lights are GREEN (${prog.totalEntered} names blurred)! Run live ${modelLabel} or copy the anonymous prompt to Chat AI!`;
   } else if (lastLockedMember) {
-    const nextWaiting = LISTS.find((m) => !prog.perList[m.id].complete);
+    const nextWaiting = prog.members.find((m) => !prog.perList[m.id].complete);
     bannerMsg.textContent = nextWaiting
-      ? `${lastLockedMember.label}’s list is re-blurred! Click ${nextWaiting.label}’s card next (still red until 10 names).`
+      ? `${lastLockedMember.label}’s list is re-blurred! Click ${nextWaiting.label}’s card next (still red until 10 names or ready override).`
       : `${lastLockedMember.label}’s list is re-blurred!`;
   } else if (prog.totalEntered === 0) {
-    bannerMsg.textContent = 'Click Dad, Mom, Boy, or Girl below to zoom in and add 10+ girl dog names. All 4 lights turn green when ready for Act 1!';
+    bannerMsg.textContent = 'Click any blurred list below to zoom in and add 10+ girl dog names—or add a Special Guest! All lights turn green when ready for Act 1.';
   } else {
-    const redLists = LISTS.filter((m) => !prog.perList[m.id].complete).map((m) => m.label);
-    bannerMsg.textContent = `Still red (under 10 names): ${redLists.join(', ')}. Click any blurred list to add more!`;
+    const redLists = prog.members.filter((m) => !prog.perList[m.id].complete).map((m) => m.label);
+    bannerMsg.textContent = `Still red: ${redLists.join(', ')}. Click any blurred list to add more (or call ready early)!`;
   }
 
   renderVaultCards(prog);
@@ -736,6 +1233,21 @@ entryShieldToggle.addEventListener('click', () => {
   renderEntryModal();
 });
 
+readyOverrideBtn.addEventListener('click', () => {
+  if (!activeListId) return;
+  const currentlyOverridden = Boolean(state.readyOverrides?.[activeListId]);
+  const res = setReadyOverride(state, activeListId, !currentlyOverridden);
+  if (!res.ok) {
+    entryError.textContent = res.error;
+    entryError.hidden = false;
+    return;
+  }
+  state = res.state;
+  saveState();
+  renderEntryModal();
+  announce(!currentlyOverridden ? 'List marked ready early.' : 'Ready early override removed.');
+});
+
 lockHideBtn.addEventListener('click', () => closeEntryModal(true));
 entryCloseBtn.addEventListener('click', () => closeEntryModal(true));
 
@@ -750,18 +1262,27 @@ confirmBackdrop.addEventListener('click', (e) => {
 });
 
 startShowBtn.addEventListener('click', () => {
-  couchShow.start();
+  if (parsedCustomPlan) {
+    couchShow.start({ customPlan: parsedCustomPlan });
+  } else {
+    couchShow.start();
+  }
 });
 
 replayShowFromBoardBtn.addEventListener('click', () => {
-  couchShow.start();
+  if (parsedCustomPlan) {
+    couchShow.start({ customPlan: parsedCustomPlan });
+  } else {
+    couchShow.start();
+  }
 });
 
 revealAllBtn.addEventListener('click', () => {
   state = { ...state, revealed: true };
   saveState();
+  pushCloudFullState();
   render();
-  announce('All four family lists are now revealed.');
+  announce('All lists are now revealed.');
   nav.refresh(true);
 });
 
@@ -769,11 +1290,12 @@ revealEarlyBtn.addEventListener('click', () => {
   const prog = getListProgress(state);
   openConfirm({
     kicker: 'Start Couch Show Early?',
-    title: 'Not all 40 names are in yet',
-    copy: `You have ${prog.totalEntered} of ${prog.totalTarget} names entered so far. Start the mystery reveal show now anyway?`,
+    title: 'Not every light is green yet',
+    copy: `You have ${prog.totalEntered} names entered (${prog.listsComplete} of ${prog.members.length} lists green). Start the mystery reveal show anyway?`,
     okLabel: '🎬 Yes, Start Show!',
     onOk: () => {
-      couchShow.start();
+      if (parsedCustomPlan) couchShow.start({ customPlan: parsedCustomPlan });
+      else couchShow.start();
     },
   });
 });
@@ -781,6 +1303,7 @@ revealEarlyBtn.addEventListener('click', () => {
 hideAgainBtn.addEventListener('click', () => {
   state = { ...state, revealed: false };
   saveState();
+  pushCloudFullState();
   render();
   announce('All lists are hidden and blurred again.');
   nav.refresh(true);
@@ -791,22 +1314,26 @@ demoBtn.addEventListener('click', () => {
   lastLockedMember = null;
   saveState();
   render();
-  announce('Sample lists loaded and blurred. Tap Start the Couch Reveal Show!');
+  announce('Sample lists loaded and blurred. All 4 lights are green!');
   nav.refresh(true);
 });
 
 resetBtn.addEventListener('click', () => {
   openConfirm({
     kicker: 'Start Fresh',
-    title: 'Clear all four family lists?',
-    copy: 'This erases Dad, Mom, Boy, and Girl’s saved dog names on this device so you can start a brand-new round.',
-    okLabel: 'Clear All Lists',
+    title: 'Clear all saved lists & guests?',
+    copy: 'This erases Dad, Mom, Boy, Girl, and any Special Guest lists on this device so you can start a brand-new round.',
+    okLabel: 'Clear Everything',
     onOk: () => {
       state = createEmptyState();
       lastLockedMember = null;
+      customScriptRaw = '';
+      parsedCustomPlan = null;
+      saveCustomScript('');
       saveState();
+      pushCloudFullState();
       render();
-      announce('All four lists have been cleared.');
+      announce('All lists have been cleared.');
       nav.refresh(true);
     },
   });
@@ -827,7 +1354,9 @@ copyResultsBtn.addEventListener('click', async () => {
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (couchShow.isOpen()) return;
-  if (!hostSetupBackdrop.hidden) closeHostSetup();
+  if (!handoffBackdrop.hidden) closeHandoffModal();
+  else if (!guestBackdrop.hidden) closeGuestModal();
+  else if (!hostSetupBackdrop.hidden) closeHostSetup();
   else if (!confirmBackdrop.hidden) closeConfirm();
   else if (!entryBackdrop.hidden) closeEntryModal(true);
 });
@@ -837,6 +1366,12 @@ const nav = createGamepadMenuNav({
   getItems: () => {
     if (!confirmBackdrop.hidden) {
       return Array.from(confirmBackdrop.querySelectorAll('button:not(:disabled)'));
+    }
+    if (!handoffBackdrop.hidden) {
+      return Array.from(handoffBackdrop.querySelectorAll('button:not([hidden]):not(:disabled)'));
+    }
+    if (!guestBackdrop.hidden) {
+      return Array.from(guestBackdrop.querySelectorAll('button:not([hidden]):not(:disabled)'));
     }
     if (!hostSetupBackdrop.hidden) {
       return Array.from(hostSetupBackdrop.querySelectorAll('button:not([hidden]):not(:disabled)'));
@@ -855,6 +1390,8 @@ const nav = createGamepadMenuNav({
   },
   onBack: () => {
     if (!confirmBackdrop.hidden) closeConfirm();
+    else if (!handoffBackdrop.hidden) closeHandoffModal();
+    else if (!guestBackdrop.hidden) closeGuestModal();
     else if (!hostSetupBackdrop.hidden) closeHostSetup();
     else if (!showBackdrop.hidden) couchShow.close();
     else if (!entryBackdrop.hidden) closeEntryModal(true);
@@ -865,3 +1402,25 @@ const nav = createGamepadMenuNav({
 registerPageCleanup(() => nav.destroy());
 
 render();
+
+// Auto-connect to Birch Family Cloud when running on GitHub Pages or ?cloud
+if (canUseCloud()) {
+  pullFromCloud({ silent: true });
+  const syncTimer = window.setInterval(() => {
+    if (!document.hidden && !activeListId && !couchShow.isOpen()) {
+      pullFromCloud({ silent: true });
+    }
+  }, 30000);
+  const onFocusSync = () => {
+    if (!document.hidden && !activeListId && !couchShow.isOpen()) {
+      pullFromCloud({ silent: true });
+    }
+  };
+  window.addEventListener('focus', onFocusSync);
+  document.addEventListener('visibilitychange', onFocusSync);
+  registerPageCleanup(() => {
+    clearInterval(syncTimer);
+    window.removeEventListener('focus', onFocusSync);
+    document.removeEventListener('visibilitychange', onFocusSync);
+  });
+}

@@ -158,8 +158,9 @@ export function createShowAudio({ getConfig }) {
   async function fetchGeminiClip(text) {
     const cfg = getConfig();
     const apiKey = String(cfg?.apiKey || '').trim();
+    const cloudClient = cfg?.cloudHasGemini ? cfg.cloudClient : null;
     const clean = String(text || '').trim();
-    if (!apiKey || !clean) return null;
+    if ((!apiKey && !cloudClient) || !clean) return null;
     const spec = voiceSpecFor(cfg?.voice);
     const cacheKey = `${spec.id}::${clean}`;
     if (cache.has(cacheKey)) return cache.get(cacheKey);
@@ -168,6 +169,7 @@ export function createShowAudio({ getConfig }) {
     const p = (async () => {
       const res = await synthesizeGeminiVoice({
         apiKey,
+        cloudClient,
         text: clean,
         voice: spec.id,
         style: spec.style,
@@ -184,7 +186,7 @@ export function createShowAudio({ getConfig }) {
 
   function prefetch(text) {
     const cfg = getConfig();
-    if (!cfg?.apiKey || !String(text || '').trim()) return;
+    if ((!cfg?.apiKey && !cfg?.cloudHasGemini) || !String(text || '').trim()) return;
     fetchGeminiClip(text).catch(() => {});
   }
 
@@ -244,7 +246,7 @@ export function createShowAudio({ getConfig }) {
     }
 
     const cfg = getConfig();
-    if (cfg?.apiKey) {
+    if (cfg?.apiKey || cfg?.cloudHasGemini) {
       onLoading?.(true);
       const blobUrl = await fetchGeminiClip(clean);
       if (myRun !== speakRun) return;

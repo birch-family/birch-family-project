@@ -5,6 +5,10 @@ import {
   MIN_NAMES,
   MAX_NAMES,
   createEmptyState,
+  getAllMembers,
+  addGuest,
+  removeGuest,
+  setReadyOverride,
   cleanName,
   normalizeKey,
   addName,
@@ -163,5 +167,61 @@ describe('favorites, share text, and obfuscated storage round-trip', () => {
   it('normalizes tricky whitespace and diacritics cleanly', () => {
     assert.equal(cleanName('  Chloé   Mae  '), 'Chloé Mae');
     assert.equal(normalizeKey('  Chloé   Mae! '), 'chloe mae');
+  });
+});
+
+describe('special guests and per-list Ready Early override', () => {
+  it('adds and removes special guests, persists them, and scales overlap counts to 5 lists', () => {
+    let s = createDemoState();
+    assert.equal(addGuest(s, 'Dad').ok, false);
+    const added = addGuest(s, 'Grandma');
+    assert.equal(added.ok, true);
+    s = added.state;
+    assert.equal(getAllMembers(s).length, 5);
+    assert.equal(getListProgress(s).allComplete, false);
+
+    // Add 2 names for Grandma, including Sunny so it's unanimous across all 5 lists
+    s = addName(s, added.guest.id, 'Sunny').state;
+    s = addName(s, added.guest.id, 'Biscuit').state;
+
+    // Grandma calls her list ready early with 2 names -> all 5 lights turn green!
+    const ov = setReadyOverride(s, added.guest.id, true);
+    assert.equal(ov.ok, true);
+    s = ov.state;
+    const prog = getListProgress(s);
+    assert.equal(prog.perList[added.guest.id].complete, true);
+    assert.equal(prog.perList[added.guest.id].overridden, true);
+    assert.equal(prog.allComplete, true);
+
+    // Overlap analysis recognizes 5 total lists and Sunny unanimous 5/5
+    const analysis = analyzeOverlaps(s);
+    assert.equal(analysis.totalLists, 5);
+    assert.equal(analysis.unanimousCount, 1);
+    assert.equal(analysis.exact[0].count, 5);
+
+    // Storage round-trip preserves guest & ready override
+    const roundTrip = decodeStoragePayload(encodeStoragePayload(s));
+    assert.equal(getAllMembers(roundTrip).length, 5);
+    assert.equal(roundTrip.readyOverrides[added.guest.id], true);
+
+    // Cannot remove core list, CAN remove guest
+    assert.equal(getAllMembers(removeGuest(s, 'dad')).length, 5);
+    s = removeGuest(s, added.guest.id);
+    assert.equal(getAllMembers(s).length, 4);
+  });
+
+  it('requires at least 1 name to mark ready early and clears override if emptied', () => {
+    let s = createEmptyState();
+    assert.equal(setReadyOverride(s, 'dad', true).ok, false);
+    s = addName(s, 'dad', 'Maple').state;
+    const ov = setReadyOverride(s, 'dad', true);
+    assert.equal(ov.ok, true);
+    s = ov.state;
+    assert.equal(getListProgress(s).perList.dad.complete, true);
+
+    // Deleting the last name clears the ready override automatically
+    s = removeName(s, 'dad', 0);
+    assert.equal(getListProgress(s).perList.dad.complete, false);
+    assert.equal(Boolean(s.readyOverrides.dad), false);
   });
 });

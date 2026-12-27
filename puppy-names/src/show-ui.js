@@ -31,6 +31,7 @@ export function createCouchShow({
   // Stage DOM references inside #showBackdrop
   const phasePills = backdrop.querySelectorAll('[data-show-act]');
   const sourceBadge = backdrop.querySelector('#showSourceBadge');
+  const rerollBtn = backdrop.querySelector('#showRerollBtn');
   const musicBtn = backdrop.querySelector('#showMusicBtn');
   const exitBtn = backdrop.querySelector('#showExitBtn');
   const stageBody = backdrop.querySelector('#showStageBody');
@@ -122,23 +123,24 @@ export function createCouchShow({
   }
 
   // ---- Renderers for each phase ----
-  function renderLoading(usingGemini) {
+  function renderLoading(usingGemini, modelLabel = 'Gemini 4 Carbon') {
     phase = 'loading';
     clearTimers();
     audio.stopVoice();
     navBar.hidden = true;
     voiceBar.hidden = true;
+    if (rerollBtn) rerollBtn.hidden = true;
     syncTopControls();
 
     stageBody.textContent = '';
     const box = el('div', 'show-loading');
     box.appendChild(el('div', 'show-spinner', '🐾'));
-    box.appendChild(el('h2', 'show-title', usingGemini ? 'Gemini Host is Studying Your Secret Lists…' : 'Brewing Your Mystery Puppy Name Show…'));
+    box.appendChild(el('h2', 'show-title', usingGemini ? `${modelLabel} is Studying Your Secret Lists…` : 'Brewing Your Mystery Puppy Name Show…'));
     box.appendChild(el(
       'p',
       'show-sub',
       usingGemini
-        ? 'Hunting for sneaky nicknames, shared themes, and hilarious wordplay—keeping every list 100% anonymous!'
+        ? 'Digging deep for sneaky multi-hop nicknames, hidden themes, and hilarious wordplay—keeping every list 100% anonymous!'
         : 'Scanning for sneaky nicknames, shared themes, and playful word links—keeping every list 100% anonymous!',
     ));
     stageBody.appendChild(box);
@@ -205,7 +207,7 @@ export function createCouchShow({
     box.appendChild(el(
       'p',
       'show-sub',
-      `We’ll mix all ${plan.totalEntries} picks together in random order—keeping Dad, Mom, Boy, and Girl completely anonymous—and then walk through our graphical map of every nickname & theme connection!`,
+      `We’ll mix all ${plan.totalEntries} picks together in random order—keeping every family member and special guest completely anonymous—and then walk through our graphical map of every nickname & theme connection!`,
     ));
 
     const actions = el('div', 'show-cta-row');
@@ -511,36 +513,48 @@ export function createCouchShow({
     }
   }
 
-  async function start() {
+  async function start({ customPlan = null } = {}) {
     open = true;
     backdrop.hidden = false;
     const cfg = getHostConfig();
     audio.setMusicEnabled(cfg.music !== false);
     audio.startMusic();
-    renderLoading(Boolean(cfg.apiKey));
     onRefreshNav?.();
 
     const listsMap = getLists();
     let built = null;
 
-    if (cfg.apiKey) {
-      const res = await generateGeminiShowPlan({
-        apiKey: cfg.apiKey,
-        model: cfg.model,
-        listsMap,
-      });
-      if (!open) return; // User closed while loading
-      if (res.ok && res.plan) {
-        built = res.plan;
-        sourceBadge.textContent = `✨ Powered by ${res.model}`;
+    if (customPlan) {
+      built = customPlan;
+      sourceBadge.textContent = '✨ Custom Chat AI Script';
+      if (rerollBtn) rerollBtn.hidden = true;
+    } else {
+      const canCallGemini = Boolean(cfg.apiKey || cfg.cloudHasGemini);
+      renderLoading(canCallGemini, cfg.model || 'gemini-4-carbon');
+      if (canCallGemini) {
+        const res = await generateGeminiShowPlan({
+          apiKey: cfg.apiKey,
+          cloudClient: cfg.cloudHasGemini ? cfg.cloudClient : null,
+          model: cfg.model,
+          listsMap,
+        });
+        if (!open) return;
+        if (res.ok && res.plan) {
+          built = res.plan;
+          sourceBadge.textContent = res.viaCloud
+            ? `☁️ Live ${res.model} (Family Cloud)`
+            : `✨ Live ${res.model}`;
+          if (rerollBtn) rerollBtn.hidden = false;
+        }
       }
-    }
 
-    if (!built) {
-      built = buildLocalShowPlan(listsMap);
-      sourceBadge.textContent = cfg.apiKey
-        ? '🐾 Local Detective (Gemini offline fallback)'
-        : '🐾 Built-in Detective · Add Gemini key for AI voice!';
+      if (!built) {
+        built = buildLocalShowPlan(listsMap);
+        sourceBadge.textContent = canCallGemini
+          ? '🐾 Built-in Detective (Gemini fallback)'
+          : '🐾 Built-in Detective · Connect Family Cloud or paste Chat script!';
+        if (rerollBtn) rerollBtn.hidden = true;
+      }
     }
 
     if (!open) return;
@@ -579,6 +593,11 @@ export function createCouchShow({
     audio.setMusicEnabled(!audio.isMusicEnabled());
     syncTopControls();
   });
+  if (rerollBtn) {
+    rerollBtn.addEventListener('click', () => {
+      if (open) start();
+    });
+  }
   exitBtn.addEventListener('click', close);
 
   window.addEventListener('keydown', (e) => {

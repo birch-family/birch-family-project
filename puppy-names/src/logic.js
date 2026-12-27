@@ -1,16 +1,20 @@
-// Pure logic for Golden Puppy Names: list management, non-reversible length hints,
-// overlap & sound-alike matching, shortlist favorites, and safe persistence.
+// Pure logic for Puppy Names: core 4 + dynamic Special Guests, 10+ name readiness
+// with per-list Ready Early override, non-reversible length hints, overlap &
+// sound-alike matching, shortlist favorites, and safe persistence.
 
 export const LISTS = [
-  { id: 'dad', label: 'Dad', accent: 'pine', tag: 'Dad’s Top 10' },
-  { id: 'mom', label: 'Mom', accent: 'berry', tag: 'Mom’s Top 10' },
-  { id: 'boy', label: 'Boy', accent: 'sky', tag: 'Boy’s Top 10' },
-  { id: 'girl', label: 'Girl', accent: 'honey', tag: 'Girl’s Top 10' },
+  { id: 'dad', label: 'Dad', accent: 'pine', tag: 'Dad’s List', isGuest: false },
+  { id: 'mom', label: 'Mom', accent: 'berry', tag: 'Mom’s List', isGuest: false },
+  { id: 'boy', label: 'Boy', accent: 'sky', tag: 'Boy’s List', isGuest: false },
+  { id: 'girl', label: 'Girl', accent: 'honey', tag: 'Girl’s List', isGuest: false },
 ];
 
+export const GUEST_ACCENTS = ['plum', 'teal', 'coral', 'sage'];
 export const MIN_NAMES = 10;
 export const MAX_NAMES = 30;
 export const MAX_NAME_LEN = 28;
+export const MAX_GUESTS = 6;
+export const MAX_GUEST_LABEL = 18;
 export const STORAGE_KEY = 'birch-puppy-names-v1';
 
 // Uniform x-height neutral glyphs (no ascenders or descenders) so blurred text
@@ -21,15 +25,27 @@ export function createEmptyState() {
   const lists = {};
   for (const member of LISTS) lists[member.id] = [];
   return {
-    version: 1,
+    version: 2,
     lists,
+    guests: [],
+    readyOverrides: {},
     revealed: false,
     favorites: [],
   };
 }
 
-export function isValidListId(listId) {
+export function getAllMembers(state) {
+  const guests = Array.isArray(state?.guests) ? state.guests : [];
+  return [...LISTS, ...guests];
+}
+
+export function isCoreListId(listId) {
   return LISTS.some((m) => m.id === listId);
+}
+
+export function isValidListId(listId, state = null) {
+  if (state) return getAllMembers(state).some((m) => m.id === listId);
+  return isCoreListId(listId);
 }
 
 export function cleanName(raw) {
@@ -50,8 +66,91 @@ export function normalizeKey(name) {
     .trim();
 }
 
+export function addGuest(state, rawLabel) {
+  const label = cleanName(rawLabel);
+  if (!label) return { ok: false, error: 'Type a name for the special guest.' };
+  if (label.length > MAX_GUEST_LABEL) {
+    return { ok: false, error: `Keep guest labels under ${MAX_GUEST_LABEL} characters.` };
+  }
+  const key = normalizeKey(label);
+  if (!key) return { ok: false, error: 'Use letters or numbers for the guest name.' };
+
+  const currentGuests = Array.isArray(state.guests) ? state.guests : [];
+  if (currentGuests.length >= MAX_GUESTS) {
+    return { ok: false, error: `You can add up to ${MAX_GUESTS} special guests.` };
+  }
+  const all = getAllMembers(state);
+  if (all.some((m) => normalizeKey(m.label) === key)) {
+    return { ok: false, error: `"${label}" already has a list!` };
+  }
+
+  const slug = key.replace(/\s+/g, '-').slice(0, 14) || 'guest';
+  let id = `guest-${slug}`;
+  let suffix = 2;
+  while (all.some((m) => m.id === id)) {
+    id = `guest-${slug}-${suffix}`;
+    suffix += 1;
+  }
+
+  const accent = GUEST_ACCENTS[currentGuests.length % GUEST_ACCENTS.length];
+  const guest = { id, label, accent, tag: `${label}’s List`, isGuest: true };
+  return {
+    ok: true,
+    guest,
+    state: {
+      ...state,
+      guests: [...currentGuests, guest],
+      lists: {
+        ...state.lists,
+        [id]: [],
+      },
+    },
+  };
+}
+
+export function removeGuest(state, guestId) {
+  if (isCoreListId(guestId)) return state;
+  const currentGuests = Array.isArray(state.guests) ? state.guests : [];
+  if (!currentGuests.some((g) => g.id === guestId)) return state;
+
+  const nextLists = { ...state.lists };
+  delete nextLists[guestId];
+  const nextOverrides = { ...(state.readyOverrides || {}) };
+  delete nextOverrides[guestId];
+
+  return {
+    ...state,
+    guests: currentGuests.filter((g) => g.id !== guestId),
+    lists: nextLists,
+    readyOverrides: nextOverrides,
+  };
+}
+
+export function setReadyOverride(state, listId, ready) {
+  if (!isValidListId(listId, state)) {
+    return { ok: false, error: 'Unknown family list.' };
+  }
+  const count = (state.lists[listId] || []).length;
+  const nextOverrides = { ...(state.readyOverrides || {}) };
+  if (ready) {
+    if (count < 1) {
+      return { ok: false, error: 'Add at least 1 name before marking this list ready.' };
+    }
+    nextOverrides[listId] = true;
+  } else {
+    delete nextOverrides[listId];
+  }
+  return {
+    ok: true,
+    state: {
+      ...state,
+      readyOverrides: nextOverrides,
+    },
+  };
+}
+
 export function addName(state, listId, rawName) {
-  if (!isValidListId(listId)) {
+  if (!isValidListId(listId, state)) {
     return { ok: false, error: 'Unknown family list.' };
   }
   const cleaned = cleanName(rawName);
@@ -67,7 +166,7 @@ export function addName(state, listId, rawName) {
   }
   const current = state.lists[listId] || [];
   if (current.length >= MAX_NAMES) {
-    return { ok: false, error: `This list already has all ${MAX_NAMES} names.` };
+    return { ok: false, error: `This list already has the maximum ${MAX_NAMES} names.` };
   }
   if (current.some((existing) => normalizeKey(existing) === key)) {
     return { ok: false, error: `"${cleaned}" is already on this list.` };
@@ -86,16 +185,19 @@ export function addName(state, listId, rawName) {
 }
 
 export function removeName(state, listId, index) {
-  if (!isValidListId(listId)) return state;
+  if (!isValidListId(listId, state)) return state;
   const current = state.lists[listId] || [];
   if (index < 0 || index >= current.length) return state;
   const nextList = current.filter((_, i) => i !== index);
+  const nextOverrides = { ...(state.readyOverrides || {}) };
+  if (nextList.length === 0) delete nextOverrides[listId];
   return {
     ...state,
     lists: {
       ...state.lists,
       [listId]: nextList,
     },
+    readyOverrides: nextOverrides,
   };
 }
 
@@ -128,7 +230,6 @@ export function createObscuredHint(name, slotIndex = 0) {
   const words = wordLengths.map((len, wIdx) => {
     let out = '';
     for (let i = 0; i < len; i += 1) {
-      // Deterministic mix of slotIndex, wordIndex, wordLength, and char position only.
       const seed = (slotIndex + 1) * 31 + (wIdx + 1) * 17 + len * 13 + i * 7;
       out += MASK_GLYPHS[Math.abs(seed) % MASK_GLYPHS.length];
     }
@@ -146,29 +247,35 @@ export function createObscuredHint(name, slotIndex = 0) {
 }
 
 export function getListProgress(state) {
+  const members = getAllMembers(state);
+  const overrides = state.readyOverrides || {};
   let totalEntered = 0;
   let listsComplete = 0;
   let listsStarted = 0;
   const perList = {};
-  for (const member of LISTS) {
+  for (const member of members) {
     const count = (state.lists[member.id] || []).length;
+    const overridden = count >= 1 && count < MIN_NAMES && Boolean(overrides[member.id]);
+    const complete = count >= MIN_NAMES || overridden;
     totalEntered += count;
     if (count > 0) listsStarted += 1;
-    if (count >= MIN_NAMES) listsComplete += 1;
+    if (complete) listsComplete += 1;
     perList[member.id] = {
       count,
-      remaining: Math.max(0, MIN_NAMES - count),
-      complete: count >= MIN_NAMES,
+      remaining: complete ? 0 : Math.max(0, MIN_NAMES - count),
+      complete,
+      overridden,
       started: count > 0,
     };
   }
   return {
+    members,
     perList,
     totalEntered,
-    totalTarget: LISTS.length * MIN_NAMES,
+    totalTarget: members.length * MIN_NAMES,
     listsStarted,
     listsComplete,
-    allComplete: listsComplete === LISTS.length,
+    allComplete: members.length > 0 && listsComplete === members.length,
   };
 }
 
@@ -196,22 +303,35 @@ function isCloseNamePair(keyA, keyB) {
   if (Math.min(a.length, b.length) < 3) return false;
   if (Math.abs(a.length - b.length) > 2) return false;
   if (Math.min(a.length, b.length) >= 4 && editDistance(a, b) === 1) return true;
-  // Common dog-name diminutive pairs (e.g. Rose/Rosie, Bell/Bella, Gold/Goldie, Sun/Sunny)
   const [short, long] = a.length <= b.length ? [a, b] : [b, a];
   const stem = short.endsWith('e') && short.length >= 4 ? short.slice(0, -1) : short;
   if (stem.length >= 3 && long.startsWith(stem)) {
     const tail = long.slice(stem.length);
     if (['y', 'ie', 'ey', 'a', 'e', 'i'].includes(tail)) return true;
-    // Doubled final consonant + y/ie (e.g. Sun -> Sunny, Pen -> Penny)
     if (tail.length >= 2 && tail[0] === stem[stem.length - 1] && ['y', 'ie'].includes(tail.slice(1))) return true;
   }
   return false;
 }
 
-export function analyzeOverlaps(listsMap) {
+/**
+ * Analyzes exact overlaps and close sound-alikes across all active family + guest lists.
+ * Accepts either a plain `listsMap` (with optional `members` array) or a full `state` object.
+ */
+export function analyzeOverlaps(listsOrState, membersArg = null) {
+  const isState = listsOrState && typeof listsOrState === 'object' && 'lists' in listsOrState;
+  const listsMap = isState ? listsOrState.lists : (listsOrState || {});
+  let members = membersArg || (isState ? getAllMembers(listsOrState) : null);
+  if (!members) {
+    const extraKeys = Object.keys(listsMap).filter((id) => !isCoreListId(id));
+    members = [
+      ...LISTS,
+      ...extraKeys.map((id, i) => ({ id, label: id, accent: GUEST_ACCENTS[i % GUEST_ACCENTS.length], isGuest: true })),
+    ];
+  }
+
   const groups = new Map();
 
-  for (const member of LISTS) {
+  for (const member of members) {
     const names = listsMap[member.id] || [];
     for (const raw of names) {
       const cleaned = cleanName(raw);
@@ -254,42 +374,45 @@ export function analyzeOverlaps(listsMap) {
     .filter((e) => e.count >= 2)
     .sort((a, b) => b.count - a.count || a.display.localeCompare(b.display));
 
+  const memberOrder = members.map((m) => m.id);
   const closeMatches = [];
   for (let i = 0; i < allEntries.length; i += 1) {
     for (let j = i + 1; j < allEntries.length; j += 1) {
       const a = allEntries[i];
       const b = allEntries[j];
       if (!isCloseNamePair(a.key, b.key)) continue;
-      // Only surface close matches that bridge at least two different family members.
       const combined = new Set([...a.pickedBy, ...b.pickedBy]);
       if (combined.size < 2) continue;
       closeMatches.push({
         a,
         b,
-        members: LISTS.map((m) => m.id).filter((id) => combined.has(id)),
+        members: memberOrder.filter((id) => combined.has(id)),
       });
     }
   }
 
+  const totalLists = Math.max(1, members.length);
   return {
     exact,
     closeMatches,
     byKey,
+    totalLists,
     uniqueCount: allEntries.length,
-    unanimousCount: exact.filter((e) => e.count === LISTS.length).length,
+    unanimousCount: exact.filter((e) => e.count === totalLists).length,
   };
 }
 
 export function buildShareText(state) {
-  const analysis = analyzeOverlaps(state.lists);
-  const labelFor = (id) => LISTS.find((m) => m.id === id)?.label || id;
+  const members = getAllMembers(state);
+  const analysis = analyzeOverlaps(state);
+  const labelFor = (id) => members.find((m) => m.id === id)?.label || id;
   const lines = ['Golden Retriever Girl Puppy Names', '================================='];
 
   if (analysis.exact.length) {
     lines.push('', 'Overlaps:');
     for (const item of analysis.exact) {
       const who = item.pickedBy.map(labelFor).join(', ');
-      lines.push(`- ${item.display} (${item.count}/4: ${who})`);
+      lines.push(`- ${item.display} (${item.count}/${members.length}: ${who})`);
     }
   } else {
     lines.push('', 'Overlaps: None yet!');
@@ -311,7 +434,7 @@ export function buildShareText(state) {
     }
   }
 
-  for (const member of LISTS) {
+  for (const member of members) {
     const items = state.lists[member.id] || [];
     lines.push('', `${member.label} (${items.length}):`);
     if (!items.length) lines.push('  (none yet)');
@@ -322,13 +445,15 @@ export function buildShareText(state) {
 
 export function createDemoState() {
   return {
-    version: 1,
+    version: 2,
     lists: {
       dad: ['Sunny', 'Maple', 'Willow', 'Honey', 'Clover', 'Sadie', 'Waffles', 'Georgia', 'Scout', 'Piper'],
       mom: ['Sunny', 'Daisy', 'Honey', 'Poppy', 'Rosie', 'Hazel', 'Winnie', 'Pearl', 'Olive', 'Juniper'],
       boy: ['Sunny', 'Maple', 'Biscuit', 'Peaches', 'Buttercup', 'Nugget', 'Bella', 'Mochi', 'Cookie', 'Ginger'],
       girl: ['Sunny', 'Honey', 'Daisy', 'Clover', 'Rose', 'Belle', 'Luna', 'Lily', 'Clementine', 'Marigold'],
     },
+    guests: [],
+    readyOverrides: {},
     revealed: false,
     favorites: [],
   };
@@ -367,8 +492,30 @@ export function decodeStoragePayload(raw) {
 export function sanitizeState(raw) {
   const base = createEmptyState();
   if (!raw || typeof raw !== 'object') return base;
+
+  // Sanitize special guests first so we know which list IDs are valid
+  if (Array.isArray(raw.guests)) {
+    const usedIds = new Set(LISTS.map((m) => m.id));
+    const usedLabels = new Set(LISTS.map((m) => normalizeKey(m.label)));
+    for (const g of raw.guests) {
+      if (base.guests.length >= MAX_GUESTS) break;
+      const id = String(g?.id || '').trim();
+      const label = cleanName(g?.label).slice(0, MAX_GUEST_LABEL);
+      const labelKey = normalizeKey(label);
+      if (!id || !label || !labelKey || usedIds.has(id) || usedLabels.has(labelKey)) continue;
+      usedIds.add(id);
+      usedLabels.add(labelKey);
+      const accent = GUEST_ACCENTS.includes(g?.accent)
+        ? g.accent
+        : GUEST_ACCENTS[base.guests.length % GUEST_ACCENTS.length];
+      base.guests.push({ id, label, accent, tag: `${label}’s List`, isGuest: true });
+      base.lists[id] = [];
+    }
+  }
+
+  const allMembers = getAllMembers(base);
   if (raw.lists && typeof raw.lists === 'object') {
-    for (const member of LISTS) {
+    for (const member of allMembers) {
       const arr = Array.isArray(raw.lists[member.id]) ? raw.lists[member.id] : [];
       const seen = new Set();
       const cleaned = [];
@@ -383,6 +530,15 @@ export function sanitizeState(raw) {
       base.lists[member.id] = cleaned;
     }
   }
+
+  if (raw.readyOverrides && typeof raw.readyOverrides === 'object') {
+    for (const member of allMembers) {
+      if (raw.readyOverrides[member.id] && (base.lists[member.id] || []).length >= 1) {
+        base.readyOverrides[member.id] = true;
+      }
+    }
+  }
+
   base.revealed = Boolean(raw.revealed);
   if (Array.isArray(raw.favorites)) {
     base.favorites = [...new Set(raw.favorites.map(normalizeKey).filter(Boolean))];

@@ -9,10 +9,14 @@ import {
   buildLocalShowPlan,
 } from '../src/detective.js';
 import {
+  HOST_MODELS,
+  loadHostSettings,
+  buildChatHandoffPrompt,
+  parseImportedShowScript,
   compileGeminiShowPlan,
   generateGeminiShowPlan,
 } from '../src/gemini-host.js';
-import { createDemoState } from '../src/logic.js';
+import { createDemoState, addGuest, addName } from '../src/logic.js';
 
 describe('nickname & theme detective engine', () => {
   it('links Hazel and Buttercup via the shared "nut" nickname chain (Hazelnut / Butternut)', () => {
@@ -153,5 +157,62 @@ describe('Gemini host show compilation & spoiler guardrails', () => {
     const fallback = compileGeminiShowPlan({}, demo.lists, { seed: 5 });
     assert.equal(fallback.source, 'local');
     assert.equal(fallback.paradeDeck.length, 40);
+  });
+
+  it('defaults to gemini-4-carbon and supports anonymous Chat AI Handoff prompt + script import with guests', () => {
+    assert.equal(HOST_MODELS[0].id, 'gemini-4-carbon');
+    assert.equal(loadHostSettings().model, 'gemini-4-carbon');
+
+    let demo = createDemoState();
+    const g = addGuest(demo, 'Grandma');
+    demo = addName(g.state, g.guest.id, 'Nutmeg').state;
+
+    // Anonymous prompt includes all 5 buckets (List A..List E) and NEVER exposes owner names
+    const prompt = buildChatHandoffPrompt(demo.lists, { seed: 11 });
+    assert.match(prompt, /List E/);
+    assert.match(prompt, /Nutmeg/);
+    assert.equal(/\b(Dad|Mom|Boy|Girl|Grandma)\b/.test(prompt), false);
+
+    // Parsing a fenced JSON response from chat succeeds, scrubs Act 1 spoilers, and keeps Act 3 nodes
+    const pasted = [
+      'Here is your custom show script!',
+      '```json',
+      JSON.stringify({
+        welcomeNarration: 'Welcome! Even Nutmeg stays secret in Act 1!',
+        intermissionPrompt: 'Ready for the scrambled anonymous names?',
+        paradeIntro: 'Here they come!',
+        paradeOutro: 'Time for the connection web!',
+        connections: [
+          {
+            kind: 'nickname',
+            emoji: '🥜',
+            bridgeLabel: 'Nutty Spice Trio',
+            clueTitle: 'A Secret Nutmeg & Hazel Surprise!',
+            clueNarration: 'Three different lists all sneak into the nutty nickname club!',
+            walkthroughNarration: 'Hazel -> Hazelnut, Buttercup -> Butternut, and Nutmeg -> Nut!',
+            nodes: [
+              { name: 'Hazel', hop: 'Hazelnut → Nut' },
+              { name: 'Buttercup', hop: 'Butternut → Nut' },
+              { name: 'Nutmeg', hop: 'Nut-meg → Nut' },
+            ],
+          },
+        ],
+      }),
+      '```',
+    ].join('\n');
+
+    const imported = parseImportedShowScript(pasted, demo.lists, { seed: 11 });
+    assert.equal(imported.ok, true);
+    assert.equal(imported.plan.source, 'chat-import');
+    assert.equal(imported.plan.totalEntries, 41);
+    assert.equal(/nutmeg/i.test(imported.plan.clueSlides[0].narration), false);
+    assert.equal(/hazel/i.test(imported.plan.clueSlides[1].title), false);
+    assert.deepEqual(
+      imported.plan.connections[0].nodes.map((n) => n.name),
+      ['Hazel', 'Buttercup', 'Nutmeg'],
+    );
+
+    // Bad JSON returns friendly error
+    assert.equal(parseImportedShowScript('not json at all', demo.lists).ok, false);
   });
 });
