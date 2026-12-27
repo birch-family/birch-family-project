@@ -625,10 +625,10 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   bags it casts Create Spellstone; with one, it applies it to your main hand like Wizard Oil. Any
   bag item named "…Spellstone…" counts, whatever its item ID, and Diagnostics shows which stone it
   found), **Wizard Oil**
-  (applied straight to main hand; the oil and a spellstone replace each other on the main hand, so
-  only the box whose enchant is on the weapon shows the timer. The addon tells them apart by the
-  weapon tooltip, else by the enchant's ID, which it learns from the box you clicked just before
-  it appeared; Diagnostics shows "Main-hand enchant: …"), **Food (Well Fed)**
+  (applied straight to main hand. A weapon can hold the oil and a spellstone at once on Forever, so each
+  box shows its own timer. The addon tells them apart by the weapon tooltip, else by the enchant's ID,
+  which it learns from the box you clicked just before it appeared, else by its type (imbue or
+  temporary); Diagnostics shows "Main-hand enchant: …"), **Food (Well Fed)**
   (reads each bag food's Well Fed bonus from its tooltip and eats the one with the most Spell Damage,
   such as Baked Salmon or Nightfin Soup, else Intellect, else Stamina, else Spirit. Hover to see
   which food; Diagnostics shows "Food box: …"), **Soulstone**

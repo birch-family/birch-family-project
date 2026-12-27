@@ -837,60 +837,115 @@ local function mainHandText()
   return mhTextCache
 end
 
--- Wizard Oil and a spellstone both go on the main hand and replace each other, so exactly one of the
--- two boxes owns the main-hand timer. Which one is decided once per new enchant (a new enchant ID or
--- a re-application): the tooltip naming it, else what that enchant ID was the last time, else which
--- of the two boxes was clicked just before it appeared, else the classic oil enchant IDs, else oil.
+-- Wizard Oil and a spellstone both go on the main hand. On Forever a weapon holds both at once (an "imbue" and a
+-- "temporary" enchant), so each box shows its own. Which enchant is whose is worked out when one changes: the
+-- tooltip naming it (with two on, the one whose time fits that line), else which of the two boxes was clicked just
+-- before it appeared, else what that enchant ID was the last time, else the classic oil enchant IDs, else its type.
 local OIL_ENCHANTS = { [2623] = true, [2626] = true, [2627] = true, [2628] = true, [2685] = true }
 local MH_KIND_LABEL = { oil = "Wizard Oil box", spellstone = "Spellstone box" }
-local mhSeen = { exp = 0 }  -- the main-hand enchant last seen: id, absolute expiry, kind, how
+local ENCHANT_PERMANENT, ENCHANT_IMBUE = 1, 3 -- Enum.ItemEnchantType
+local ENCHANT_TYPE = { [2] = " (temporary)", [3] = " (imbue)" }
+local mhSeen = {}            -- the main-hand enchants last seen: enchant ID (or "?") -> { exp, kind, sure }
 local applying               -- { kind, at }: the oil or spellstone box was just clicked to apply
 
 local function enchantKinds()
   local o = opt()
-  if type(o.mhKinds) ~= "table" then o.mhKinds = {} end
-  return o.mhKinds
+  o.mhKinds = nil -- (until 1.29.4: learned while only one of two enchants could be seen, so it may be wrong)
+  if type(o.mhIds) ~= "table" then o.mhIds = {} end
+  return o.mhIds
 end
 
--- The tooltip's temporary-enchant line, without its "(25 min)" timer, for Diagnostics.
-local function enchantLine(text)
+-- The tooltip's lines with a timer such as "(25 min)": { text without it, minutes }.
+local function timedLines(text)
+  local out = {}
   for line in (text or ""):gmatch("[^\n]+") do
-    if line:find("%(%d+ min%)") or line:find("%(%d+ sec%)") or line:find("%(%d+ hours?%)") then
-      return (line:gsub("%s*%(.-%)", ""))
+    local h, m, sec = line:match("%((%d+) hours?%)"), line:match("%((%d+) min%)"), line:match("%((%d+) sec%)")
+    if h or m or sec then
+      out[#out + 1] = { (line:gsub("%s*%(.-%)", "")), h and h * 60 or m and tonumber(m) or sec / 60 }
+    end
+  end
+  return out
+end
+
+-- The enchants with a timer on the main hand: { id, left (seconds), type }. The old GetWeaponEnchantInfo() says only
+-- one, the imbue, so with a spellstone on it never mentions the oil.
+local function mainHandEnchants(oldHas, oldMs, oldId)
+  local get = C_Item and C_Item.GetWeaponEnchantInfo
+  local ok, list = pcall(get or error, (Enum and Enum.WeaponSlot and Enum.WeaponSlot.MainHand) or 0)
+  if ok and type(list) == "table" and not isSecret(list) then
+    local out = {}
+    for _, e in pairs(list) do
+      local left, id, kind = safeNum(e.timeLeft) / 1000, safeNum(e.enchantID), safeNum(e.enchantType)
+      if left > 0 and kind ~= ENCHANT_PERMANENT then out[#out + 1] = { id = id ~= 0 and id or nil, left = left, type = kind } end
+    end
+    if #out > 0 or not oldHas then return out end
+  end
+  return oldHas and (oldMs or 0) > 0 and { { id = oldId, left = oldMs / 1000 } } or {}
+end
+
+-- With two on: which one the tooltip's line with this name is, by its time (nil when their times are too close).
+local function byTime(list, lines, name)
+  for _, l in ipairs(lines) do
+    if l[1]:find(name, 1, true) then
+      local a, b = math.abs(list[1].left / 60 - l[2]), math.abs(list[2].left / 60 - l[2])
+      if math.abs(a - b) >= 2 then return a < b and 1 or 2 end
     end
   end
 end
 
-local function mainHandKind(hasMH, mhExpMs, mhId, now)
-  if not hasMH or (mhExpMs or 0) <= 0 then
-    mhSeen.id, mhSeen.exp, mhSeen.kind = nil, 0, nil
-    return nil
+--- Seconds left on the main hand's oil and spellstone: { oil = n, spellstone = n }, either nil when it isn't on.
+local function mainHandKinds(list, now)
+  local seen, fresh = {}, false
+  for _, e in ipairs(list) do
+    local was = mhSeen[e.id or "?"]
+    e.new = not was or now + e.left > was.exp + 5
+    e.kind, e.sure = was and was.kind, was and was.sure
+    fresh = fresh or e.new
+    seen[e.id or "?"] = { exp = now + e.left, kind = e.kind, sure = e.sure }
   end
-  local exp = now + mhExpMs / 1000
-  local fresh = mhId ~= mhSeen.id or exp > mhSeen.exp + 5 or not mhSeen.kind
-  mhSeen.id, mhSeen.exp = mhId, exp
-  if not fresh then return mhSeen.kind end
-  mhTextCache = nil
-  local text = mainHandText()
-  local kinds = enchantKinds()
-  local clicked = applying and now - applying.at <= 20 and applying.kind or nil
-  applying = nil
-  local kind, how
-  if text:find("spellstone", 1, true) then kind, how = "spellstone", "tooltip"
-  elseif text:find("wizard oil", 1, true) then kind, how = "oil", "tooltip"
-  elseif clicked then kind, how = clicked, "box clicked"
-  elseif mhId and kinds[mhId] then kind, how = kinds[mhId], "remembered"
-  elseif mhId and OIL_ENCHANTS[mhId] then kind, how = "oil", "classic oil ID"
-  else kind, how = "oil", "unknown, assumed oil" end
-  if mhId and how ~= "unknown, assumed oil" then kinds[mhId] = kind end
-  mhSeen.kind = kind
-  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
-  if diag then
-    local line = enchantLine(text)
-    diag.mainhand = ("enchant %s%s: %s (%s)"):format(tostring(mhId or "?"),
-      line and (" \"" .. line .. "\"") or "", MH_KIND_LABEL[kind], how)
+  for id in pairs(mhSeen) do if not seen[id] then fresh = true end end
+  mhSeen = seen
+  if fresh and #list > 0 then
+    mhTextCache = nil
+    local text = mainHandText()
+    local lines, kinds, notes = timedLines(text), enchantKinds(), {}
+    local clicked = applying and now - applying.at <= 20 and applying.kind or nil
+    applying = nil
+    local named = {} -- index in the list -> kind, from the tooltip
+    if #list == 1 then
+      named[1] = text:find("spellstone", 1, true) and "spellstone" or text:find("wizard oil", 1, true) and "oil" or nil
+      -- (the tooltip can lag a moment: a line about the one that just went isn't about the one that's left)
+      for _, l in ipairs(lines) do
+        if named[1] and l[1]:find(named[1] == "oil" and "wizard oil" or "spellstone", 1, true) and math.abs(l[2] - list[1].left / 60) > 2 then named[1] = nil end
+      end
+      if not list[1].new and list[1].sure then named[1] = list[1].kind end
+    elseif #list == 2 then
+      local stone, oil = byTime(list, lines, "spellstone"), byTime(list, lines, "wizard oil")
+      if stone then named[stone] = "spellstone"; named[3 - stone] = "oil"
+      elseif oil then named[oil] = "oil" end
+    end
+    for i, e in ipairs(list) do
+      local how
+      if named[i] then e.kind, how = named[i], "tooltip"
+      elseif clicked and e.new then e.kind, how = clicked, "box clicked"
+      elseif e.id and kinds[e.id] then e.kind, how = kinds[e.id], "remembered"
+      elseif e.id and OIL_ENCHANTS[e.id] then e.kind, how = "oil", "classic oil ID"
+      elseif e.type == ENCHANT_IMBUE and (#list > 1 or #lines == 0) then e.kind, how = "spellstone", "an imbue, assumed spellstone"
+      else e.kind, how = "oil", "unknown, assumed oil" end
+      local sure = not how:find("assumed", 1, true)
+      if e.id and sure then kinds[e.id] = e.kind end
+      seen[e.id or "?"].kind, seen[e.id or "?"].sure = e.kind, sure
+      local line
+      for _, l in ipairs(lines) do if #list == 1 or math.abs(l[2] - e.left / 60) < 2 then line = line or l[1] end end
+      notes[i] = ("enchant %s%s%s: %s (%s)"):format(tostring(e.id or "?"), ENCHANT_TYPE[e.type or 0] or "",
+        line and (" \"" .. line .. "\"") or "", MH_KIND_LABEL[e.kind], how)
+    end
+    local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+    if diag then diag.mainhand = table.concat(notes, " + ") end
   end
-  return kind
+  local out = {}
+  for _, e in ipairs(list) do out[e.kind] = math.max(out[e.kind] or 0, e.left) end
+  return out
 end
 
 -- The oil and spellstone boxes call this just before their click applies an item.
@@ -1500,7 +1555,7 @@ local function refresh()
     if mhId == 0 then mhId = nil end
   end
   if isSecret(hasMH) then hasMH = false end
-  local mhKind = mainHandKind(hasMH, mhExpMs, mhId, now)
+  local onMainHand = mainHandKinds(mainHandEnchants(hasMH, mhExpMs, mhId), now)
 
   local camps = readCampBuffs(auras)
   if #camps == 0 and (inCombat or hadSecret) then
@@ -1752,8 +1807,8 @@ local function refresh()
         st.exp = prevExp
         st.dur = prevDur
         st.matched = prevMatched
-      elseif slot.weaponMatch and mhKind == "spellstone" then
-        local rem = (mhExpMs or 0) / 1000
+      elseif slot.weaponMatch and onMainHand.spellstone then
+        local rem = onMainHand.spellstone
         st.active = rem > 0
         st.exp = now + rem
         st.dur = math.max(rem, 1800)
@@ -1764,9 +1819,9 @@ local function refresh()
         st.exp = now + rem
         st.dur = math.max(rem, 1800)
         st.matched = slot.label
-      elseif slot.weaponEnchant and mhKind == "oil" then
-        -- Active main-hand temporary enchant that is Wizard Oil (see mainHandKind).
-        local rem = (mhExpMs or 0) / 1000
+      elseif slot.weaponEnchant and onMainHand.oil then
+        -- Active main-hand temporary enchant that is Wizard Oil (see mainHandKinds).
+        local rem = onMainHand.oil
         st.active = rem > 0
         st.exp = now + rem
         st.dur = math.max(rem, slot.defaultDur or 1800)
@@ -2442,7 +2497,7 @@ evFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     end
     if event == "SPELLS_CHANGED" then forgetSpells() end
     if event == "BAG_UPDATE_DELAYED" then forgetBags()
-    elseif event == "UNIT_INVENTORY_CHANGED" or event == "PLAYER_ENTERING_WORLD" or event == "SPELLS_CHANGED" then forgetGear()
+    elseif event == "UNIT_INVENTORY_CHANGED" or event == "WEAPON_ENCHANT_CHANGED" or event == "PLAYER_ENTERING_WORLD" or event == "SPELLS_CHANGED" then forgetGear()
     elseif event == "GROUP_ROSTER_UPDATE" then forgetSoulstoneHolder() end
     requestRefresh()
   end)
@@ -2452,7 +2507,7 @@ end)
 for _, e in ipairs({
   "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UNIT_AURA", "BAG_UPDATE_DELAYED",
   "UNIT_INVENTORY_CHANGED", "SPELLS_CHANGED", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED",
-  "SPELL_UPDATE_COOLDOWN", "UNIT_SPELLCAST_SUCCEEDED",
+  "SPELL_UPDATE_COOLDOWN", "UNIT_SPELLCAST_SUCCEEDED", "WEAPON_ENCHANT_CHANGED",
 }) do
   pcall(evFrame.RegisterEvent, evFrame, e)
 end

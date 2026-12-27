@@ -1,10 +1,10 @@
 {
-  "addon": "1.29.3",
+  "addon": "1.29.4",
   "files": [
     {
       "path": "addon/WarlockSixty/WarlockSixty.toc",
       "to": "addon",
-      "sha256": "78466ff7138d2245ef9ea5fbc17d31cf01a86374d611555dcf6fe84eb39842cb"
+      "sha256": "d22fd9f21f9abb439b56010259815192ec4cfdaa61f0ba2799055d0df6294f80"
     },
     {
       "path": "addon/WarlockSixty/Data.lua",
@@ -24,7 +24,7 @@
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "a1600af26b957f244661daf2df405d1b9897e36cf135d31b09935088c3545683"
+      "sha256": "9f305f2ecaaf8754caf3b5211cf53a2f4ae7e3104fcbcdb39c49e6bcc0db8f56"
     },
     {
       "path": "addon/WarlockSixty/Hunter.lua",
@@ -59,7 +59,7 @@
     {
       "path": "addon/WarlockSixty/RaidBuffs.lua",
       "to": "addon",
-      "sha256": "0ba800aaeff37a66b8239f8e6771236213e082fe1376b29a9448502506dbe2a1"
+      "sha256": "a14643400cc7352108089a704ed2b60f80ce0f4109588c7e0afdc79f7fe7011b"
     },
     {
       "path": "addon/WarlockSixty/Tools.lua",
