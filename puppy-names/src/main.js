@@ -45,6 +45,7 @@ import {
   buildFamilyCloudLink,
 } from './cloud-sync.js';
 import { buildVersions, describeDevice, sameNames } from './history.js';
+import { describeUpdate } from './activity.js';
 import { createVaultSync } from './vault-sync.js';
 import { describeListStatus, describeSaveStatus } from './save-status.js';
 import { createGoldenMeadow } from './meadow.js';
@@ -79,6 +80,9 @@ const saveStatus = document.getElementById('saveStatus');
 const saveStatusTitle = document.getElementById('saveStatusTitle');
 const saveStatusDetail = document.getElementById('saveStatusDetail');
 const saveStatusBtn = document.getElementById('saveStatusBtn');
+const activityBox = document.getElementById('activityBox');
+const activityList = document.getElementById('activityList');
+const activityCloseBtn = document.getElementById('activityCloseBtn');
 const entrySaveNote = document.getElementById('entrySaveNote');
 const vaultView = document.getElementById('vaultView');
 const revealView = document.getElementById('revealView');
@@ -332,7 +336,47 @@ async function syncListChange(listId, before, kind = 'saved') {
   if (kind !== 'saved') vaultSync.tag(listId, kind);
   const synced = await syncWithCloud({ silent: true });
   if (!synced && member && !sameNames(before, after)) vaultSync.record({ member, before, after, kind });
+  if (synced && vaultSync.needsRecheck()) scheduleRecheck();
 }
+
+// Looks again shortly after a save, in case someone saved the same list at the same moment.
+let recheckTimer = null;
+function scheduleRecheck() {
+  clearTimeout(recheckTimer);
+  recheckTimer = window.setTimeout(autoSync, 5000);
+}
+
+function autoSync() {
+  if (!document.hidden && !activeListId && !couchShow.isOpen()) syncWithCloud({ silent: true });
+}
+
+// ---- Notes about other devices' changes (counts only, so nothing is spoiled)
+const MAX_ACTIVITY = 4;
+let activityNotes = [];
+
+function addActivity(updates) {
+  const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  activityNotes = [...updates.map((u) => ({ text: describeUpdate(u, deviceName), time })), ...activityNotes].slice(0, MAX_ACTIVITY);
+  renderActivity();
+}
+
+function renderActivity() {
+  const refocus = activityBox.contains(document.activeElement);
+  activityBox.hidden = !activityNotes.length;
+  activityList.textContent = '';
+  for (const note of activityNotes) {
+    const li = el('li', '', note.text);
+    li.appendChild(el('span', 'activity-time', ` ${note.time}`));
+    activityList.appendChild(li);
+  }
+  if (refocus && activityBox.hidden) historyBtn.focus();
+  nav.refresh();
+}
+
+activityCloseBtn.addEventListener('click', () => {
+  activityNotes = [];
+  renderActivity();
+});
 
 // State management
 let hadSavedState = false;
@@ -374,6 +418,12 @@ function saveState() {
   } catch { /* ignore quota/private mode */ }
 }
 
+const deviceName = describeDevice({
+  userAgent: navigator.userAgent,
+  touchPoints: navigator.maxTouchPoints,
+  standalone: Boolean(navigator.standalone) || window.matchMedia('(display-mode: standalone)').matches,
+});
+
 const vaultSync = createVaultSync({
   cloud: puppyCloud,
   getState: () => state,
@@ -385,11 +435,8 @@ const vaultSync = createVaultSync({
   },
   storage: isDemoQuery ? null : safeStorage(),
   isExisting: hadSavedState,
-  device: describeDevice({
-    userAgent: navigator.userAgent,
-    touchPoints: navigator.maxTouchPoints,
-    standalone: Boolean(navigator.standalone) || window.matchMedia('(display-mode: standalone)').matches,
-  }),
+  device: deviceName,
+  onRemoteChange: addActivity,
 });
 
 function safeStorage() {
@@ -931,6 +978,7 @@ const HISTORY_KIND_TEXT = {
   removed: 'Guest list removed',
   before: 'Before that change',
   device: 'This device’s names before they were combined',
+  rechecked: 'Combined after two devices saved at once',
   replaced: 'Kept from this device before an update',
 };
 
@@ -1589,21 +1637,13 @@ render();
 // Auto-connect to Birch Family Cloud when running on GitHub Pages or ?cloud
 if (canUseCloud()) {
   syncWithCloud({ silent: true });
-  const syncTimer = window.setInterval(() => {
-    if (!document.hidden && !activeListId && !couchShow.isOpen()) {
-      syncWithCloud({ silent: true });
-    }
-  }, 30000);
-  const onFocusSync = () => {
-    if (!document.hidden && !activeListId && !couchShow.isOpen()) {
-      syncWithCloud({ silent: true });
-    }
-  };
-  window.addEventListener('focus', onFocusSync);
-  document.addEventListener('visibilitychange', onFocusSync);
+  const syncTimer = window.setInterval(autoSync, 30000);
+  window.addEventListener('focus', autoSync);
+  document.addEventListener('visibilitychange', autoSync);
   registerPageCleanup(() => {
     clearInterval(syncTimer);
-    window.removeEventListener('focus', onFocusSync);
-    document.removeEventListener('visibilitychange', onFocusSync);
+    clearTimeout(recheckTimer);
+    window.removeEventListener('focus', autoSync);
+    document.removeEventListener('visibilitychange', autoSync);
   });
 }
