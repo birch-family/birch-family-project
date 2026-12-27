@@ -104,62 +104,62 @@ const THEME_META = {
   nutty: {
     label: 'The Nutty Nickname Club',
     emoji: '🥜',
-    tease: 'More than one list secretly sneaks into the nutty-nickname corner — cozy, crunchy, and totally adorable for a golden puppy!',
+    tease: 'More than one list secretly sneaks into the nutty-nickname corner — cozy, crunchy, and just right for a golden puppy.',
   },
   sweet: {
     label: 'Sweet Bakery & Kitchen Treats',
     emoji: '🍯',
-    tease: 'Somebody was definitely hungry while writing their list! Multiple lists are packed with delicious bakery and sweet-treat energy.',
+    tease: 'Somebody was definitely hungry while writing their list. Several of these smell like a bakery.',
   },
   flower: {
     label: 'The Sunlit Flower Garden',
     emoji: '🌼',
-    tease: 'Your family is clearly picturing a golden puppy frolicking through a blooming meadow — multiple lists planted flower names!',
+    tease: 'Your family is clearly picturing a golden puppy frolicking through a blooming meadow — multiple lists planted flower names.',
   },
   golden: {
     label: 'Pure Golden Glow',
     emoji: '✨',
-    tease: 'Multiple lists leaned right into that warm, shimmering honey-gold retriever coat color!',
+    tease: 'Multiple lists leaned right into the warm, glowing color of a retriever’s coat.',
   },
   sunshine: {
     label: 'Sunshine & Sky Vibes',
     emoji: '☀️',
-    tease: 'Bright, cheerful sky-and-sunshine energy showed up across the family lists!',
+    tease: 'Bright, cheerful sky-and-sunshine energy showed up across the family lists.',
   },
   nature: {
     label: 'Woodland & Outdoor Explorers',
     emoji: '🌿',
-    tease: 'A bunch of picks sound ready for forest trails, backyard adventures, and crisp fresh air!',
+    tease: 'A bunch of picks sound ready for forest trails, backyard adventures, and crisp fresh air.',
   },
   autumn: {
     label: 'Cozy Autumn Sweater Weather',
     emoji: '🍁',
-    tease: 'Several picks feel like crisp October leaves, cinnamon air, and cozy golden-hour walks!',
+    tease: 'Several picks feel like crisp October leaves, cinnamon air, and cozy golden-hour walks.',
   },
   fruity: {
     label: 'Orchard & Sweet Fruit Picks',
     emoji: '🍑',
-    tease: 'Sweet orchard-fresh fruit flavors popped up across more than one person’s list!',
+    tease: 'Sweet orchard-fresh fruit flavors popped up across more than one person’s list.',
   },
   gem: {
     label: 'Sparkling Treasures & Gems',
     emoji: '💎',
-    tease: 'More than one family member picked a sparkling treasure worthy of a prized pup!',
+    tease: 'More than one family member picked a sparkling treasure worthy of a prized pup.',
   },
   royal: {
     label: 'Storybook Princess Energy',
     emoji: '👑',
-    tease: 'Looks like this puppy might be treated like absolute royalty—storybook charm showed up across the lists!',
+    tease: 'This puppy may be treated like royalty. Storybook charm showed up across the lists.',
   },
   spunky: {
     label: 'Spunky Playful Sidekicks',
     emoji: '🐾',
-    tease: 'High-energy, tail-wagging, tennis-ball-chasing spunk popped up on multiple lists!',
+    tease: 'Some of these names already sound like they are chasing a tennis ball.',
   },
   classic: {
     label: 'Timeless Beloved Classics',
     emoji: '💛',
-    tease: 'Warm, timeless girl dog names that feel instantly like family appeared across the lists!',
+    tease: 'Warm, timeless girl dog names that feel instantly like family appeared across the lists.',
   },
 };
 
@@ -242,6 +242,34 @@ function hopLabelFor(rawName, nick) {
   if (key === nick) return `"${capNick}"`;
   return `${cleanName(rawName)} → "${capNick}"`;
 }
+
+/** Reads a hop chain aloud: "Hazel → Hazelnut → Nut" becomes "Hazel… Hazelnut… Nut." */
+function spokenHops(rawName, nick) {
+  const steps = hopLabelFor(rawName, nick).split('→').map((s) => s.replace(/["()]/g, '').trim()).filter(Boolean);
+  const name = cleanName(rawName);
+  if (steps[0]?.toLowerCase() !== name.toLowerCase()) steps.unshift(name);
+  return `${steps.join(', ')}.`;
+}
+
+const countWord = (n) => ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight'][n] || String(n);
+
+export const WELCOME_TITLE = 'Somewhere in Here Is Her Name';
+/** The most names one connection shows; Act 1 counts must match what Act 3 reveals. */
+export const MAX_NODES = 8;
+const FINALE_NARRATION = 'Somewhere out there is a puppy who doesn’t know it yet, but one of these names is hers. Sleep on it. The right one will still be here in the morning.';
+
+const KIND_LABEL = { nickname: 'A Shared Nickname', theme: 'A Shared Theme', wordplay: 'A Play on Words', exact: 'A Perfect Match' };
+const KIND_QUESTION = {
+  nickname: 'Which names could shrink down to that?',
+  theme: 'Which of your own picks might belong here?',
+  wordplay: 'Say a few of your favorites out loud. Do you hear it?',
+  exact: 'Which name do you think more than one of you chose?',
+};
+const KIND_MOOD = { nickname: 'playful', theme: 'outdoors', wordplay: 'curious', exact: 'together' };
+
+export const clueKicker = (kind, index, total) => `Clue ${index + 1} of ${total} · ${KIND_LABEL[kind] || KIND_LABEL.theme}`;
+export const couchQuestionFor = (kind) => KIND_QUESTION[kind] || KIND_QUESTION.theme;
+export const moodForKind = (kind) => KIND_MOOD[kind] || KIND_MOOD.theme;
 
 /**
  * Strictly scrubs any actual entered name from an Act 1 spoiler-free clue string!
@@ -399,8 +427,9 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
     return b[0].length - a[0].length;
   });
 
-  for (const [nick, group] of sortedNicks) {
-    if (group.length < 2) continue;
+  for (const [nick, everyone] of sortedNicks) {
+    if (everyone.length < 2) continue;
+    const group = everyone.slice(0, MAX_NODES);
     // Must span at least 2 different family lists
     const allLists = new Set();
     for (const g of group) for (const id of g.listIds) allLists.add(id);
@@ -418,14 +447,16 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
       kind: 'nickname',
       emoji: specialNut ? '🥜' : '🏷️',
       bridgeLabel: specialNut ? 'Little "Nut"' : `"${capNick}"`,
-      clueTitle: specialNut ? 'The Secret "Little Nut" Connection!' : `Shared Nickname Alert: "${capNick}"!`,
+      clueTitle: specialNut ? 'The Secret Little Nut' : nicknameLinks.length % 2 ? `Somebody Answers to "${capNick}"` : `They’d Come Running to "${capNick}"`,
       clueNarration: specialNut
-        ? `Hold onto your couch pillows—${group.length} completely different names across your lists can both sneak into the exact same goofy nickname: "Little Nut"! We aren't saying which names yet, so start guessing!`
-        : `Even without saying the real names yet, ${group.length} different picks across your lists could all end up being called "${capNick}" around the house!`,
+        ? `${countWord(group.length)} completely different names. One very silly nickname. Somehow they could ${group.length === 2 ? 'both' : 'all'} end up being called Little Nut.`
+        : nicknameLinks.length % 2
+          ? `Nicknames have a way of finding each other. ${countWord(group.length)} of your names could ${group.length === 2 ? 'both' : 'all'} become "${capNick}" on a sleepy morning.`
+          : `Picture calling her in from the yard. ${countWord(group.length)} different names on your lists could turn into the same nickname: "${capNick}".`,
       walkthroughNarration: specialNut
-        ? `Remember that mystery "Little Nut" clue? Here is how the wordplay chain connects them: ${group.map((g) => hopLabelFor(g.name, nick)).join(', and ')}!`
-        : `Here is how those ${group.length} different picks all converge on the nickname "${capNick}": ${group.map((g) => hopLabelFor(g.name, nick)).join(', and ')}.`,
-      nodes: group.slice(0, 4).map((g) => ({
+        ? `Remember Little Nut? Here is how we got there. ${group.map((g) => spokenHops(g.name, nick)).join(' ')}`
+        : `Here is how they come home to "${capNick}". ${group.map((g) => spokenHops(g.name, nick)).join(' ')}`,
+      nodes: group.map((g) => ({
         name: g.name,
         hop: hopLabelFor(g.name, nick),
         count: g.listCount,
@@ -458,17 +489,17 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
     const meta = THEME_META[t.themeId] || {
       label: t.themeId,
       emoji: '✨',
-      tease: 'A fun shared theme popped up across multiple lists!',
+      tease: 'A fun shared theme popped up across multiple lists.',
     };
-    const picked = t.group.slice(0, 6);
+    const picked = t.group.slice(0, MAX_NODES);
     themeLinks.push({
       id: `theme-${t.themeId}`,
       kind: 'theme',
       emoji: meta.emoji,
       bridgeLabel: meta.label,
-      clueTitle: `Theme Spotted: ${meta.label}`,
-      clueNarration: `${meta.tease} We counted ${t.group.length} different names across ${t.listsCount} separate lists fitting this vibe!`,
-      walkthroughNarration: `For our "${meta.label}" theme, look at all ${picked.length} names your family picked in this cluster: ${picked.map((g) => g.name).join(', ')}.`,
+      clueTitle: meta.label,
+      clueNarration: `${meta.tease} ${countWord(picked.length)} names, from ${t.listsCount} different lists, belong together here.`,
+      walkthroughNarration: `These are the names that share it. ${picked.map((g) => `${g.name}.`).join(' ')}`,
       nodes: picked.map((g) => ({
         name: g.name,
         hop: meta.label,
@@ -483,15 +514,15 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
   const doubleLists = new Set();
   for (const e of doubleLetter) for (const id of e.listIds) doubleLists.add(id);
   if (doubleLetter.length >= 3 && doubleLists.size >= 2) {
-    const picked = doubleLetter.slice(0, 6);
+    const picked = doubleLetter.slice(0, MAX_NODES);
     wordplayLinks.push({
       id: 'wordplay-double-letters',
       kind: 'wordplay',
       emoji: '✨',
       bridgeLabel: 'Double-Letter Charm',
-      clueTitle: 'Double-Letter Puppy Charm!',
-      clueNarration: `Fun little pattern: ${doubleLetter.length} different names across your lists have a bouncy double letter right in the middle—the kind that sounds extra happy when you call a puppy across the yard!`,
-      walkthroughNarration: `Here are the bouncy double-letter names that popped up across your lists: ${picked.map((g) => g.name).join(', ')}.`,
+      clueTitle: 'Something Hides in the Spelling',
+      clueNarration: `Look closely at how they’re spelled. ${countWord(picked.length)} of your names have a double letter tucked inside, the kind that makes a name fun to say out loud.`,
+      walkthroughNarration: `Say these ones slowly and you’ll hear it. ${picked.map((g) => `${g.name}.`).join(' ')}`,
       nodes: picked.map((g) => ({
         name: g.name,
         hop: 'Double letter',
@@ -501,15 +532,15 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
   } else {
     const endingY = entries.filter((e) => /(y|ie)$/i.test(e.name));
     if (endingY.length >= 3) {
-      const picked = endingY.slice(0, 6);
+      const picked = endingY.slice(0, MAX_NODES);
       wordplayLinks.push({
         id: 'wordplay-ie-ending',
         kind: 'wordplay',
         emoji: '🎵',
         bridgeLabel: 'Sweet "-ie / -y" Endings',
-        clueTitle: 'The Happy "-ie" Call-Out Club!',
-        clueNarration: `Dog trainers love names ending in a bright "ee" sound—and your family naturally picked ${endingY.length} of them without even comparing notes!`,
-        walkthroughNarration: `Look at all the upbeat "-ie" and "-y" names your family came up with: ${picked.map((g) => g.name).join(', ')}.`,
+        clueTitle: 'Names You Can Call Across a Field',
+        clueNarration: `Names that end in a bright "ee" carry a long way outdoors. Without comparing notes, you picked ${picked.length} of them.`,
+        walkthroughNarration: `Imagine calling each of these across the grass. ${picked.map((g) => `${g.name}.`).join(' ')}`,
         nodes: picked.map((g) => ({
           name: g.name,
           hop: '"-ee" ending',
@@ -525,15 +556,15 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
         id: 'exact-overlaps',
         kind: 'exact',
         emoji: '🏆',
-        bridgeLabel: 'Exact Family Overlaps',
+        bridgeLabel: 'Perfect Matches',
         clueTitle: exactOverlaps[0].listCount >= totalLists && totalLists >= 2
-          ? 'HOLD EVERYTHING: A Unanimous Match?!'
-          : `We Found ${exactOverlaps.length} Exact ${exactOverlaps.length === 1 ? 'Overlap' : 'Overlaps'}!`,
+          ? 'One Name Is on Every List'
+          : exactOverlaps.length === 1 ? 'Great Minds Sniff Alike' : `${exactOverlaps.length} Perfect Matches`,
         clueNarration: exactOverlaps[0].listCount >= totalLists && totalLists >= 2
-          ? `Before we reveal a single word—get ready to cheer! Out of all ${totalEntries} picks, you actually have an exact match that showed up on ALL ${totalLists} lists, plus ${Math.max(0, exactOverlaps.length - 1)} more multi-list overlaps!`
-          : `Good news for the future puppy! Without spoiling any names yet, we spotted ${exactOverlaps.length} exact ${exactOverlaps.length === 1 ? 'name that appeared' : 'names that appeared'} on more than one person's secret list!`,
-        walkthroughNarration: `And here is the golden crown of tonight's show—your exact overlaps! ${exactOverlaps.slice(0, 5).map((e) => `${e.name} appeared on ${e.listCount} lists`).join('; ')}.`,
-        nodes: exactOverlaps.slice(0, 6).map((e) => ({
+          ? `This one is worth sitting up for. Out of all ${totalEntries} picks, there is a name that every single person chose. ${exactOverlaps.length > 1 ? `And ${exactOverlaps.length - 1} more turned up on at least two lists.` : ''}`.trim()
+          : `Nobody compared notes. And still, ${exactOverlaps.length === 1 ? 'one name was' : `${exactOverlaps.length} names were`} written down by more than one person, letter for letter.`,
+        walkthroughNarration: `Here are the names more than one of you chose. ${exactOverlaps.slice(0, MAX_NODES).map((e) => `${e.name}, on ${e.listCount} lists.`).join(' ')} Nobody peeked, and you found each other anyway.`,
+        nodes: exactOverlaps.slice(0, MAX_NODES).map((e) => ({
           name: e.name,
           hop: e.listCount >= totalLists && totalLists >= 2 ? `All ${totalLists} lists! 🏆` : `${e.listCount} lists ⭐`,
           count: e.listCount,
@@ -544,10 +575,10 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
         id: 'exact-none',
         kind: 'exact',
         emoji: '💫',
-        bridgeLabel: 'Zero Exact Copies — Tons of Vibes!',
-        clueTitle: 'Every Single Name Was Unique!',
-        clueNarration: `Plot twist! Nobody typed the exact same spelling—which means you have ${entries.length} totally distinct ideas, and our nickname and theme detective links are about to be your superpower!`,
-        walkthroughNarration: `Even with zero exact duplicates, your family's instincts overlapped through nicknames and themes—giving you an awesome shortlist to mix and match!`,
+        bridgeLabel: 'All One of a Kind',
+        clueTitle: 'Every Name Is One of a Kind',
+        clueNarration: `Here is a quiet surprise. No two people wrote down the same name, so there are ${entries.length} completely different ideas in this room.`,
+        walkthroughNarration: `No exact matches, and that is a good problem to have. The nicknames and themes you share are a lovely place to start a shortlist.`,
         nodes: entries.slice(0, 5).map((e) => ({
           name: e.name,
           hop: 'Unique contender',
@@ -555,12 +586,13 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
         })),
       }];
 
+  // The exact matches are the biggest surprise, so they close each act.
   const connections = [
-    ...exactConnections,
     ...nicknameLinks,
     ...themeLinks,
     ...wordplayLinks,
-  ];
+    ...exactConnections,
+  ].map((conn) => ({ ...conn, photoMood: conn.photoMood || moodForKind(conn.kind) }));
 
   // Build Act 1 spoiler-free mystery slides
   const clueSlides = [
@@ -568,9 +600,9 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
       id: 'welcome',
       kind: 'welcome',
       emoji: '🐾',
-      kicker: 'Act 1 · Couch Mystery Show',
-      title: 'Welcome to the Golden Puppy Name Show!',
-      narration: `Everybody get cozy on the couch! All ${totalEntries} secret girl dog names are locked inside the vault. We are NOT revealing a single real name yet—first, let's explore your sneaky nickname overlaps, shared themes, and hidden patterns!`,
+      kicker: 'Act One · The Clues',
+      title: WELCOME_TITLE,
+      narration: `Get cozy, everyone. There are ${totalEntries} names tucked away here, and nobody has said a single one out loud. Before we do, let’s look at what they secretly have in common.`,
       mysteryCount: totalEntries,
       bridgeLabel: `${totalEntries} Secret Picks Locked`,
       connectionId: null,
@@ -579,9 +611,11 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
       id: `clue-${conn.id}`,
       kind: conn.kind,
       emoji: conn.emoji,
-      kicker: `Clue ${idx + 1} of ${connections.length} · ${conn.kind === 'nickname' ? 'Nickname Link' : conn.kind === 'theme' ? 'Shared Theme' : conn.kind === 'wordplay' ? 'Word Fun' : 'Mystery Check'}`,
+      kicker: clueKicker(conn.kind, idx, connections.length),
       title: sanitizeClueText(conn.clueTitle, allNames),
       narration: sanitizeClueText(conn.clueNarration, allNames),
+      couchQuestion: couchQuestionFor(conn.kind),
+      photoMood: conn.photoMood,
       mysteryCount: conn.nodes.length,
       bridgeLabel: sanitizeClueText(conn.bridgeLabel, allNames),
       connectionId: conn.id,
@@ -593,9 +627,10 @@ export function buildLocalShowPlan(listsMap, { seed = null } = {}) {
     totalLists,
     totalEntries,
     uniqueCount: entries.length,
-    intermissionPrompt: `That wraps up all our secret clues, nicknames, and shared themes! Ready to hear all ${totalEntries} names completely scrambled up and anonymous, with no clue whose list is whose?`,
-    paradeIntro: `Here we go! All ${totalEntries} puppy names, totally shuffled up in random order—listen closely for any repeats!`,
-    paradeOutro: `That's all ${totalEntries} anonymous names! Ready to see our graphical map showing how every single nickname and theme clue connected them?`,
+    intermissionPrompt: `Those are all the clues. Stretch, top up your drinks, and settle back in. Are you ready to hear the names?`,
+    paradeIntro: `All ${totalEntries} names, one at a time, in no particular order. Listen for the one that makes you smile.`,
+    paradeOutro: `That’s every one of them. Now let’s go back to those clues, and see which names were hiding behind each.`,
+    finaleNarration: FINALE_NARRATION,
     clueSlides,
     paradeDeck,
     connections,

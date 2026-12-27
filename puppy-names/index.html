@@ -26,7 +26,7 @@
       <div class="topbar-inner">
         <a href="../" class="chip-btn" id="hubLink" aria-label="Back to Birch Family Hub">‹ Hub</a>
         <div class="topbar-right">
-          <span class="version-pill" data-repo-version title="Birch Family Hub build version">v0.32.3</span>
+          <span class="version-pill" data-repo-version title="Birch Family Hub build version">v0.33.0</span>
           <button type="button" class="chip-btn" id="handoffBtn" title="Copy anonymous lists for Chat AI or paste a custom show script">
             <span aria-hidden="true">✨</span> <span id="handoffBtnLabel">Chat AI Studio</span>
           </button>
@@ -123,38 +123,28 @@
     </main>
   </div>
 
-  <!-- 3-Act Couch Reveal Show Stage -->
+  <!-- Couch Reveal Show: a full-screen photo beside (or above) one scene at a time -->
   <div class="show-backdrop" id="showBackdrop" role="dialog" aria-modal="true" aria-label="Golden Puppy Names Couch Reveal Show" hidden>
-    <div class="show-shell">
+    <div class="show-shell" id="showShell" data-scene="loading">
+      <div class="show-photo" id="showPhoto"></div>
+
       <header class="show-header">
-        <div class="show-acts" role="list" aria-label="Show acts">
-          <span class="act-pill" data-show-act="1" role="listitem">1 · Mystery Clues</span>
-          <span class="act-pill" data-show-act="2" role="listitem">2 · Scrambled Parade</span>
-          <span class="act-pill" data-show-act="3" role="listitem">3 · Connection Web</span>
-        </div>
+        <span class="show-act-label" id="showActLabel"></span>
         <div class="show-top-tools">
-          <span class="show-source-badge" id="showSourceBadge">🐾 Ready</span>
-          <button type="button" class="chip-btn" id="showRerollBtn" hidden title="Ask Gemini 4 Carbon to brainstorm fresh clues">🎲 Dig Deeper</button>
-          <button type="button" class="chip-btn" id="showMusicBtn" aria-pressed="true">🎵 Music On</button>
+          <button type="button" class="chip-btn" id="showVoiceBtn" aria-pressed="true">Voice On</button>
+          <button type="button" class="chip-btn" id="showMusicBtn" aria-pressed="true">Guitar On</button>
           <button type="button" class="icon-close" id="showExitBtn" aria-label="Exit Couch Show">✕</button>
         </div>
       </header>
 
       <div class="show-stage-body" id="showStageBody"></div>
 
-      <div class="show-voice-bar" id="showVoiceBar" data-state="idle" hidden>
-        <div class="voice-head">
-          <span class="voice-eq" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span class="voice-status" id="showVoiceStatus">🎙 Show Host</span>
-        </div>
-        <p class="voice-caption" id="showVoiceCaption"></p>
-      </div>
-
       <footer class="show-nav-bar" id="showNavBar" hidden>
-        <button type="button" class="btn btn-secondary" id="showPrevBtn">⏮ Back</button>
-        <button type="button" class="btn btn-secondary" id="showReplayBtn">🔊 Replay Voice</button>
-        <button type="button" class="btn btn-secondary" id="showAutoBtn" aria-pressed="true">⏸ Auto-Play</button>
-        <button type="button" class="btn btn-primary" id="showNextBtn">Next ⏭</button>
+        <span class="show-hold" aria-hidden="true"><i id="showHoldBar"></i></span>
+        <button type="button" class="btn btn-ghost" id="showPrevBtn">Back</button>
+        <button type="button" class="btn btn-ghost" id="showReplayBtn">Say It Again</button>
+        <button type="button" class="btn btn-ghost" id="showAutoBtn">❚❚ Pause</button>
+        <button type="button" class="btn btn-secondary" id="showNextBtn">Next</button>
       </footer>
     </div>
   </div>
@@ -205,8 +195,12 @@
       </div>
 
       <label class="setup-check">
+        <input type="checkbox" id="hostNarrateCheck" checked>
+        <span>Read the Couch Show aloud (turn off for just the words and guitar)</span>
+      </label>
+      <label class="setup-check">
         <input type="checkbox" id="hostMusicCheck" checked>
-        <span>Play cozy background music during the Couch Show</span>
+        <span>Play quiet acoustic guitar during the Couch Show</span>
       </label>
 
       <details class="setup-details">
@@ -293,7 +287,7 @@
         <button type="button" class="icon-close" id="guestCloseBtn" aria-label="Close add guest dialog">✕</button>
       </div>
       <p class="modal-copy">
-        Add another blurred list (like Grandma, Grandpa, Aunt, or Cousin) to join the mystery clues, scrambled parade, and connection web!
+        Add another blurred list (like Grandma, Grandpa, Aunt, or Cousin) to join the clues, the names and the connections.
       </p>
       <form id="guestForm" class="entry-form" novalidate autocomplete="off">
         <label class="sr-only" for="guestNameInput">Special guest name</label>

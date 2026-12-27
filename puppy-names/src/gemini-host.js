@@ -8,10 +8,16 @@
 import {
   buildAnonymousBuckets,
   buildLocalShowPlan,
+  clueKicker,
+  couchQuestionFor,
+  MAX_NODES,
+  moodForKind,
   sanitizeClueText,
   shuffleAnonymousParade,
+  WELCOME_TITLE,
 } from './detective.js';
 import { cleanName, normalizeKey } from './logic.js';
+import { PHOTO_MOODS } from './photos.js';
 
 const INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
@@ -31,8 +37,8 @@ export const HOST_MODELS = [
 export const HOST_VOICES = [
   {
     id: 'laomedeia',
-    label: 'Laomedeia · Bright Game-Show Host',
-    style: 'Warm, playful, enthusiastic family game-show host speaking to parents and kids on the couch about naming their future golden retriever puppy. Upbeat, cozy, witty, with gentle suspense before each clue.',
+    label: 'Laomedeia · Warm Family Host',
+    style: 'Warm, bright, gently witty host speaking to parents and kids on the couch about naming their future golden retriever puppy. Cozy and smiling, with quiet suspense before each clue.',
   },
   {
     id: 'kore',
@@ -42,7 +48,7 @@ export const HOST_VOICES = [
   {
     id: 'puck',
     label: 'Puck · Playful & Witty Sidekick',
-    style: 'Playful, light-hearted, cheeky family party host who loves clever wordplay and dog puns. Energetic and fun for kids and parents.',
+    style: 'Playful, light-hearted, a little cheeky, and fond of clever wordplay and dog puns. Relaxed and fun for kids and parents.',
   },
   {
     id: 'algenib',
@@ -81,13 +87,14 @@ export function saveGeminiKey(key) {
 }
 
 export function loadHostSettings() {
-  const defaults = { model: 'gemini-4-carbon', voice: 'laomedeia', music: true };
+  const defaults = { model: 'gemini-4-carbon', voice: 'laomedeia', narrate: true, music: true };
   try {
     const raw = JSON.parse(localStorage.getItem(GEMINI_SETTINGS_STORAGE) || 'null');
     if (!raw || typeof raw !== 'object') return defaults;
     return {
       model: HOST_MODELS.some((m) => m.id === raw.model) ? raw.model : defaults.model,
       voice: HOST_VOICES.some((v) => v.id === raw.voice) ? raw.voice : defaults.voice,
+      narrate: raw.narrate !== false,
       music: raw.music !== undefined ? Boolean(raw.music) : true,
     };
   } catch {
@@ -179,6 +186,7 @@ const SHOW_SCHEMA = {
     intermissionPrompt: { type: 'string' },
     paradeIntro: { type: 'string' },
     paradeOutro: { type: 'string' },
+    finaleNarration: { type: 'string' },
     connections: {
       type: 'array',
       items: {
@@ -189,6 +197,8 @@ const SHOW_SCHEMA = {
           bridgeLabel: { type: 'string' },
           clueTitle: { type: 'string' },
           clueNarration: { type: 'string' },
+          couchQuestion: { type: 'string' },
+          photoMood: { type: 'string', enum: PHOTO_MOODS },
           walkthroughNarration: { type: 'string' },
           nodes: {
             type: 'array',
@@ -202,28 +212,33 @@ const SHOW_SCHEMA = {
             },
           },
         },
-        required: ['kind', 'emoji', 'bridgeLabel', 'clueTitle', 'clueNarration', 'walkthroughNarration', 'nodes'],
+        required: ['kind', 'emoji', 'bridgeLabel', 'clueTitle', 'clueNarration', 'couchQuestion', 'photoMood', 'walkthroughNarration', 'nodes'],
       },
     },
   },
-  required: ['welcomeNarration', 'intermissionPrompt', 'paradeIntro', 'paradeOutro', 'connections'],
+  required: ['welcomeNarration', 'intermissionPrompt', 'paradeIntro', 'paradeOutro', 'finaleNarration', 'connections'],
 };
 
-const SYSTEM_PROMPT = `You are the joyful, wildly clever, family-friendly game-show host for a family sitting on the couch choosing a girl dog name for their future Golden Retriever puppy.
+const SYSTEM_PROMPT = `You are the warm, witty, unhurried host for a family sitting on the couch choosing a girl dog name for their future Golden Retriever puppy.
 You are given anonymous lists (List A, List B, List C, List D, and possibly Special Guest lists List E, List F…). Never guess or mention who owns any list.
 
-Your job is to craft an unforgettable, hilarious 3-act reveal show in JSON:
+Your job is to craft an unforgettable 3-act reveal show in JSON. It plays slowly, over photographs of real golden retriever puppies and quiet acoustic guitar:
 1. Act 1 (Mystery Clues — STRICT NO SPOILERS!):
    - Dig deep across DIFFERENT anonymous lists and find 5 to 8 awesome connections:
      - "exact": tease exact duplicate matches across lists (how many / if unanimous) WITHOUT naming them! If there are zero exact duplicates, celebrate that every spelling is unique and hype up the nickname & theme bridges!
      - "nickname": look hard for creative nickname overlaps, rhyming nicknames, AND multi-hop nickname wordplay! For example: "Hazel -> Hazelnut -> Nut" and "Buttercup -> Butternut -> Nut" connect through the goofy shared nickname "Little Nut"! Look for playful leaps like that across ANY unexpected names!
      - "theme": discover surprising shared themes across lists (food/bakery, flowers/nature, golden glow, movies/books/pop culture, mythology, cozy autumn, travel/places, gemstones, retro grandma names, spunky sidekicks, etc.).
      - "wordplay": fun phonetic echoes, rhymes, double letters, bouncy endings, or silly two-name combos.
-   - CRITICAL RULE FOR ACT 1: In welcomeNarration, clueTitle, clueNarration, and bridgeLabel, NEVER say or include ANY of the actual entered dog names! Only talk about the nicknames, themes, puns, and mystery counts so the family can laugh and guess on the couch!
+   - couchQuestion: one short, open question the family can talk over in the quiet after each clue, for example "What do a squirrel and a baker have in common?".
+   - photoMood: the kind of puppy photo that suits the clue.
+   - CRITICAL RULE FOR ACT 1: In welcomeNarration, clueTitle, clueNarration, couchQuestion, and bridgeLabel, NEVER say or include ANY of the actual entered dog names! Only talk about the nicknames, themes, puns, and mystery counts so the family can laugh and guess on the couch!
 2. Act 3 (Graphical Connection Walkthrough):
    - In walkthroughNarration and nodes[], DO reveal the real dog names from the lists and explain step-by-step how you drew each connection (e.g., "Hazel becomes Hazelnut — Nut! And Buttercup becomes Butternut — Nut!").
    - Every node.name MUST be an exact name that appeared in the input lists, and node.hop is a short 2–5 word label showing the bridge hop (e.g. "Hazelnut → Nut" or "Picked 3×").
-   - Keep every narration punchy and joyful (1–2 crisp spoken sentences that sound amazing read aloud!).`;
+   - In walkthroughNarration, name the dogs in the same order as nodes[]: each one appears on screen as it is spoken.
+3. finaleNarration: a tender one- or two-sentence goodnight to close the show.
+
+Voice: warm, wry and calm, like a story told by the fire. Use 2–3 short sentences per narration, with room to breathe between them. No shouting, no ALL CAPS, at most one exclamation mark per narration.`;
 
 /**
  * Builds a complete, ready-to-paste prompt for handing off the anonymous lists to
@@ -233,7 +248,7 @@ export function buildChatHandoffPrompt(listsMap, { seed = null } = {}) {
   const buckets = buildAnonymousBuckets(listsMap, { seed });
   const totalPicks = buckets.reduce((sum, b) => sum + b.names.length, 0);
   return [
-    'Please act as our witty, joyful Golden Retriever Puppy Names Couch Show Detective!',
+    'Please act as our warm, witty Golden Retriever Puppy Names Couch Show Detective!',
     `Below are ${buckets.length} ANONYMOUS lists (${totalPicks} total picks). Do NOT reveal or guess who owns any list.`,
     '',
     'Find our best connections across DIFFERENT lists:',
@@ -242,7 +257,9 @@ export function buildChatHandoffPrompt(listsMap, { seed = null } = {}) {
     '3. Shared themes (food, nature, books/movies, sunshine, cozy vibes, etc.)',
     '4. Fun wordplay / sound patterns',
     '',
-    'CRITICAL RULE: In `welcomeNarration`, `clueTitle`, `clueNarration`, `bridgeLabel`, `intermissionPrompt`, and `paradeIntro`, DO NOT mention ANY of the actual entered dog names! Only reveal the real names inside `walkthroughNarration` and `nodes[].name` (which appear in Act 3 after the scrambled parade). Every `nodes[].name` must exactly match a name from the lists below.',
+    'The show plays slowly, over photographs of real golden retriever puppies and quiet acoustic guitar. Write like a story told by the fire: warm, wry and calm, 2-3 short sentences per narration, no ALL CAPS, at most one exclamation mark each. Find 5 to 8 connections.',
+    '',
+    'CRITICAL RULE: In `welcomeNarration`, `clueTitle`, `clueNarration`, `couchQuestion`, `bridgeLabel`, `intermissionPrompt`, and `paradeIntro`, DO NOT mention ANY of the actual entered dog names! Only reveal the real names inside `walkthroughNarration` and `nodes[].name` (which appear in Act 3 after the scrambled parade). Every `nodes[].name` must exactly match a name from the lists below.',
     '',
     'Anonymous lists:',
     JSON.stringify(buckets, null, 2),
@@ -252,16 +269,19 @@ export function buildChatHandoffPrompt(listsMap, { seed = null } = {}) {
     JSON.stringify({
       welcomeNarration: '1-2 warm couch-show welcome sentences (NO real dog names!)',
       intermissionPrompt: 'Ask if we are ready to hear all the names scrambled anonymously!',
-      paradeIntro: 'Short hype intro before reading the jumbled names',
-      paradeOutro: 'Short transition from the jumbled parade to the graphical connection web',
+      paradeIntro: 'Short, quiet intro before the names are read one at a time (NO real dog names!)',
+      paradeOutro: 'Short transition from the names to how they connect',
+      finaleNarration: 'Tender 1-2 sentence goodnight that closes the show',
       connections: [
         {
           kind: 'exact | nickname | theme | wordplay',
           emoji: '🥜',
           bridgeLabel: 'Short bridge/theme label (NO real dog names!)',
           clueTitle: 'Fun Act 1 slide headline (NO real dog names!)',
-          clueNarration: '1-2 playful spoken Act 1 clue sentences (NO real dog names!)',
-          walkthroughNarration: 'Act 3 payoff narration explaining HOW you connected the real names!',
+          clueNarration: '2-3 short spoken Act 1 clue sentences (NO real dog names!)',
+          couchQuestion: 'One short question for the family to talk over in the quiet after the clue (NO real dog names!)',
+          photoMood: PHOTO_MOODS.join(' | '),
+          walkthroughNarration: 'Act 3 payoff explaining HOW the real names connect. Say the names in the same order as nodes[]: each appears as it is spoken.',
           nodes: [
             { name: 'Exact Name From Lists', hop: 'Short hop e.g. Hazelnut → Nut' },
           ],
@@ -327,8 +347,10 @@ export function compileGeminiShowPlan(raw, listsMap, { seed = null, source = 'ge
       bridgeLabel: sanitizeClueText(String(c.bridgeLabel || 'Connection').slice(0, 42), allNames),
       clueTitle: sanitizeClueText(String(c.clueTitle || 'Mystery Link!').slice(0, 76), allNames),
       clueNarration: sanitizeClueText(String(c.clueNarration || ''), allNames),
+      couchQuestion: sanitizeClueText(String(c.couchQuestion || couchQuestionFor(kind)).slice(0, 140), allNames),
+      photoMood: PHOTO_MOODS.includes(c.photoMood) ? c.photoMood : moodForKind(kind),
       walkthroughNarration: String(c.walkthroughNarration || '').trim(),
-      nodes: nodes.slice(0, 6),
+      nodes: nodes.slice(0, MAX_NODES),
     });
   });
 
@@ -336,15 +358,14 @@ export function compileGeminiShowPlan(raw, listsMap, { seed = null, source = 'ge
 
   const paradeDeck = shuffleAnonymousParade(listsMap, { seed });
   const totalEntries = paradeDeck.length;
-  const hostLabel = source === 'chat-import' ? 'Act 1 · Custom AI Show Script' : 'Act 1 · Gemini Mystery Host';
-
+  
   const clueSlides = [
     {
       id: 'welcome',
       kind: 'welcome',
       emoji: '🐾',
-      kicker: hostLabel,
-      title: 'Welcome to the Golden Puppy Name Show!',
+      kicker: 'Act One · The Clues',
+      title: WELCOME_TITLE,
       narration: sanitizeClueText(raw.welcomeNarration || local.clueSlides[0].narration, allNames),
       mysteryCount: totalEntries,
       bridgeLabel: `${totalEntries} Secret Picks Locked`,
@@ -354,9 +375,11 @@ export function compileGeminiShowPlan(raw, listsMap, { seed = null, source = 'ge
       id: `clue-${conn.id}`,
       kind: conn.kind,
       emoji: conn.emoji,
-      kicker: `Clue ${idx + 1} of ${compiledConnections.length} · ${conn.kind === 'nickname' ? 'Nickname Link' : conn.kind === 'theme' ? 'Shared Theme' : conn.kind === 'wordplay' ? 'Word Fun' : 'Mystery Check'}`,
+      kicker: clueKicker(conn.kind, idx, compiledConnections.length),
       title: conn.clueTitle,
       narration: conn.clueNarration,
+      couchQuestion: conn.couchQuestion,
+      photoMood: conn.photoMood,
       mysteryCount: conn.nodes.length,
       bridgeLabel: conn.bridgeLabel,
       connectionId: conn.id,
@@ -371,6 +394,7 @@ export function compileGeminiShowPlan(raw, listsMap, { seed = null, source = 'ge
     intermissionPrompt: sanitizeClueText(raw.intermissionPrompt || local.intermissionPrompt, allNames),
     paradeIntro: sanitizeClueText(raw.paradeIntro || local.paradeIntro, allNames),
     paradeOutro: String(raw.paradeOutro || local.paradeOutro).trim(),
+    finaleNarration: String(raw.finaleNarration || local.finaleNarration).trim(),
     clueSlides,
     paradeDeck,
     connections: compiledConnections,
@@ -418,7 +442,7 @@ export async function generateGeminiShowPlan({
   timeoutMs = 45000,
 }) {
   const buckets = buildAnonymousBuckets(listsMap, { seed });
-  const userPrompt = `Here are the ${buckets.length} anonymous family & guest girl dog name lists for our future Golden Retriever puppy:\n${JSON.stringify(buckets, null, 2)}\n\nCreate a joyful, hilarious, deeply creative 3-act reveal show JSON following the schema. Remember: NEVER reveal any actual entered dog names in Act 1 clues!`;
+  const userPrompt = `Here are the ${buckets.length} anonymous family & guest girl dog name lists for our future Golden Retriever puppy:\n${JSON.stringify(buckets, null, 2)}\n\nCreate a warm, funny, deeply creative 3-act reveal show JSON following the schema. Remember: NEVER reveal any actual entered dog names in Act 1 clues!`;
 
   // Pathway 1: Server-side Birch Family Cloud proxy (no browser API key needed!)
   if (cloudClient) {

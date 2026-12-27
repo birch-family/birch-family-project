@@ -1,307 +1,386 @@
-// Cute Web Audio cozy background music + chimes + Gemini Live TTS voice player
-// (with instant per-session audio caching, next-slide prefetch, smooth music ducking,
-// and automatic browser speechSynthesis fallback when offline or without an API key).
+// Sound for the Couch Show: a recorded acoustic-guitar track that drops back whenever the host
+// talks, plus the host's voice (Gemini TTS when connected, otherwise the browser's own voice).
+// Everything can be paused mid-word and picked up again.
 
 import { synthesizeGeminiVoice, voiceSpecFor } from './gemini-host.js';
+import { createTimeline, readingMs, splitSentences, PACE } from './pacing.js';
+import { splitSpokenList } from './voice-split.js';
 
-// Gentle sunlit major-pentatonic puppy waltz (frequencies in Hz)
-const MELODY = [
-  523.25, 659.25, 783.99, 659.25, 880.0, 783.99, 659.25, 587.33,
-  523.25, 587.33, 659.25, 783.99, 659.25, 0, 587.33, 0,
-  440.0, 523.25, 659.25, 783.99, 698.46, 659.25, 587.33, 523.25,
-  587.33, 659.25, 783.99, 587.33, 523.25, 0, 0, 0,
-];
-const BASS = [
-  261.63, 0, 0, 0, 220.0, 0, 0, 0,
-  174.61, 0, 0, 0, 196.0, 0, 0, 0,
-  220.0, 0, 0, 0, 174.61, 0, 0, 0,
-  196.0, 0, 0, 0, 261.63, 0, 0, 0,
-];
+const MUSIC_URL = new URL('../music/couch-guitar.mp3', import.meta.url).href;
+const MUSIC_LEVEL = { open: 0.6, names: 0.32, talking: 0.17 };
+const MUSIC_FADE_SEC = 0.9; // slow enough that the guitar breathes instead of jumping
+
+const UNHURRIED = 'Speak slowly and gently, like telling a story on the couch. Leave a real pause after every sentence. Never rush and never shout.';
+const NAME_LIST_STYLE = 'Read this list of puppy names slowly and tenderly, one at a time, with the same calm tone for each. Leave two full seconds of silence after every name.';
+
+const DECODED_KEEP = 4; // decoded clips are large, so only the latest few stay decoded
+const VOICE_RETRY_MS = 60000; // after a failed Gemini clip, use the browser voice for a while
+
+const spokenName = (name) => String(name || '').replace(/\s*\/\s*/g, ' or ');
 
 export function createShowAudio({ getConfig }) {
   let ctx = null;
   let musicGain = null;
-  let sfxGain = null;
-  let musicTimer = null;
-  let stepIdx = 0;
+  let musicEl = null;
+  let musicStopTimer = null;
   let musicEnabled = true;
   let musicPlaying = false;
-  let ducked = false;
+  let duringNames = false;
+  let talking = false;
 
-  // Voice playback state
-  const cache = new Map(); // cacheKey -> blobUrl
-  const inflight = new Map(); // cacheKey -> Promise<blobUrl | null>
-  let activeAudio = null;
+  const clips = new Map(); // key -> WAV bytes
+  const inflight = new Map(); // key -> Promise<bytes | null>
+  const decoded = new Map(); // key -> AudioBuffer (most recent last)
+  let voiceDownUntil = 0;
+
   let speakRun = 0;
-  let synthWatchdog = null;
+  let voice = null; // what is speaking now: { pause, resume, stop, progress }
+  let voicePaused = false;
 
   function ensureContext() {
     if (ctx) {
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (ctx.state !== 'running') ctx.resume().catch(() => {}); // iOS also has "interrupted"
       return ctx;
     }
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return null;
     try {
+      // Without this, an iPhone with its ring switch on silent plays nothing.
+      if (navigator.audioSession) navigator.audioSession.type = 'playback';
       ctx = new AudioCtx();
-      musicGain = ctx.createGain();
-      musicGain.gain.value = 0.0001;
-      musicGain.connect(ctx.destination);
-
-      sfxGain = ctx.createGain();
-      sfxGain.gain.value = 0.14;
-      sfxGain.connect(ctx.destination);
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
       return ctx;
     } catch {
       return null;
     }
   }
 
+  // ---- Guitar
   function updateMusicVolume() {
-    if (!ctx || !musicGain) return;
-    const target = !musicEnabled || !musicPlaying ? 0.0001 : ducked ? 0.038 : 0.11;
-    try {
-      musicGain.gain.setTargetAtTime(target, ctx.currentTime, 0.18);
-    } catch { /* ignore */ }
+    if (!musicEl) return;
+    const level = !musicEnabled || !musicPlaying ? 0
+      : talking && !duringNames ? MUSIC_LEVEL.talking
+        : duringNames ? MUSIC_LEVEL.names
+          : MUSIC_LEVEL.open;
+    if (ctx && musicGain) musicGain.gain.setTargetAtTime(level, ctx.currentTime, MUSIC_FADE_SEC / 2);
+    else musicEl.volume = level;
   }
 
-  function pluckNote(freq, duration, vol, type = 'triangle', dest = musicGain) {
-    if (!ctx || !dest || !freq) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const env = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.exponentialRampToValueAtTime(vol, now + 0.025);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-
-    osc.connect(env);
-    env.connect(dest);
-    osc.start(now);
-    osc.stop(now + duration + 0.04);
+  function playMusicElement() {
+    if (musicStopTimer !== null) { clearTimeout(musicStopTimer); musicStopTimer = null; }
+    musicEl.play().catch(() => { /* the browser may refuse until the next tap */ });
   }
 
   function startMusic() {
     musicPlaying = true;
     const c = ensureContext();
-    if (!c) return;
+    if (!musicEnabled) return;
+    if (!musicEl) {
+      musicEl = new Audio(MUSIC_URL);
+      musicEl.loop = true;
+      if (c) {
+        musicGain = c.createGain();
+        musicGain.gain.value = 0;
+        c.createMediaElementSource(musicEl).connect(musicGain).connect(c.destination);
+      }
+    }
+    playMusicElement();
     updateMusicVolume();
-    if (musicTimer !== null) return;
-    stepIdx = 0;
-    const beatMs = 350;
-    musicTimer = window.setInterval(() => {
-      if (!musicPlaying || !musicEnabled || !ctx || ctx.state !== 'running') return;
-      const m = MELODY[stepIdx % MELODY.length];
-      const b = BASS[stepIdx % BASS.length];
-      if (m) pluckNote(m, 0.42, 0.24, 'triangle', musicGain);
-      if (b) pluckNote(b, 1.15, 0.18, 'sine', musicGain);
-      stepIdx = (stepIdx + 1) % MELODY.length;
-    }, beatMs);
+  }
+
+  function fadeMusicAway() {
+    updateMusicVolume();
+    if (!musicEl || musicStopTimer !== null) return;
+    musicStopTimer = setTimeout(() => {
+      musicStopTimer = null;
+      musicEl.pause();
+    }, 2200);
   }
 
   function stopMusic() {
     musicPlaying = false;
-    if (musicTimer !== null) {
-      clearInterval(musicTimer);
-      musicTimer = null;
-    }
-    updateMusicVolume();
+    fadeMusicAway();
   }
 
   function setMusicEnabled(enabled) {
     musicEnabled = Boolean(enabled);
     if (musicEnabled && musicPlaying) startMusic();
+    else fadeMusicAway();
+  }
+
+  /** Act 2 keeps the guitar at one steady level instead of dipping for every single name. */
+  function setDuringNames(on) {
+    duringNames = Boolean(on);
     updateMusicVolume();
   }
 
-  function playChime(kind = 'clue') {
-    if (!musicEnabled) return;
-    const c = ensureContext();
-    if (!c) return;
-    const notes = kind === 'fanfare'
-      ? [523.25, 659.25, 783.99, 1046.5]
-      : kind === 'reveal'
-        ? [587.33, 739.99, 880.0]
-        : [523.25, 659.25];
-    notes.forEach((freq, i) => {
-      setTimeout(() => {
-        if (ctx && sfxGain) pluckNote(freq, 0.36, 0.22, 'sine', sfxGain);
-      }, i * 90);
-    });
-  }
+  /** With the voice off, words stay up for as long as they take to read and only the guitar plays. */
+  const narrating = () => getConfig()?.narrate !== false;
 
-  function cleanupActiveVoice() {
-    if (synthWatchdog !== null) {
-      clearInterval(synthWatchdog);
-      synthWatchdog = null;
-    }
-    if (activeAudio) {
-      const a = activeAudio;
-      activeAudio = null;
-      a.onended = null;
-      a.onerror = null;
-      try {
-        a.pause();
-        a.removeAttribute('src');
-        a.load();
-      } catch { /* ignore */ }
-    }
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
-    }
-    ducked = false;
-    updateMusicVolume();
-  }
-
-  async function fetchGeminiClip(text) {
+  // ---- Gemini voice clips
+  const usesGemini = () => {
     const cfg = getConfig();
-    const apiKey = String(cfg?.apiKey || '').trim();
-    const cloudClient = cfg?.cloudHasGemini ? cfg.cloudClient : null;
-    const clean = String(text || '').trim();
-    if ((!apiKey && !cloudClient) || !clean) return null;
-    const spec = voiceSpecFor(cfg?.voice);
-    const cacheKey = `${spec.id}::${clean}`;
-    if (cache.has(cacheKey)) return cache.get(cacheKey);
-    if (inflight.has(cacheKey)) return inflight.get(cacheKey);
+    return narrating() && Boolean(cfg?.apiKey || cfg?.cloudHasGemini);
+  };
 
-    const p = (async () => {
-      const res = await synthesizeGeminiVoice({
-        apiKey,
-        cloudClient,
-        text: clean,
-        voice: spec.id,
-        style: spec.style,
-      });
-      inflight.delete(cacheKey);
-      if (!res.ok || !res.bytes) return null;
-      const url = URL.createObjectURL(new Blob([res.bytes], { type: 'audio/wav' }));
-      cache.set(cacheKey, url);
-      return url;
-    })();
-    inflight.set(cacheKey, p);
-    return p;
+  function fetchClip(text, pacing = UNHURRIED) {
+    const cfg = getConfig();
+    const clean = String(text || '').trim();
+    if (!clean || !usesGemini() || Date.now() < voiceDownUntil) return Promise.resolve(null);
+    const spec = voiceSpecFor(cfg.voice);
+    const key = `${spec.id}::${pacing === UNHURRIED ? 'talk' : 'list'}::${clean}`;
+    if (clips.has(key)) return Promise.resolve({ key, bytes: clips.get(key) });
+    if (inflight.has(key)) return inflight.get(key);
+    const job = synthesizeGeminiVoice({
+      apiKey: String(cfg.apiKey || '').trim(),
+      cloudClient: cfg.cloudHasGemini ? cfg.cloudClient : null,
+      text: clean,
+      voice: spec.id,
+      style: `${spec.style} ${pacing}`,
+    }).catch(() => ({ ok: false })).then((res) => {
+      inflight.delete(key);
+      if (!res.ok || !res.bytes) {
+        voiceDownUntil = Date.now() + VOICE_RETRY_MS;
+        return null;
+      }
+      clips.set(key, res.bytes);
+      return { key, bytes: res.bytes };
+    });
+    inflight.set(key, job);
+    return job;
   }
+
+  async function decodeClip(clip) {
+    if (!clip || !ensureContext()) return null;
+    let buffer = decoded.get(clip.key);
+    if (!buffer) {
+      try {
+        buffer = await ctx.decodeAudioData(new Uint8Array(clip.bytes).buffer);
+      } catch {
+        return null;
+      }
+    }
+    decoded.delete(clip.key);
+    decoded.set(clip.key, buffer);
+    if (decoded.size > DECODED_KEEP) decoded.delete(decoded.keys().next().value);
+    return buffer;
+  }
+
+  const listText = (names) => names.map((n) => `${spokenName(n)}.`).join('\n\n');
 
   function prefetch(text) {
-    const cfg = getConfig();
-    if ((!cfg?.apiKey && !cfg?.cloudHasGemini) || !String(text || '').trim()) return;
-    fetchGeminiClip(text).catch(() => {});
+    fetchClip(text);
   }
 
-  function speakWithBrowserSynth(text, myRun, { onStart, onEnd }) {
-    const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
-    if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
-      onStart?.('silent');
-      setTimeout(() => {
-        if (myRun === speakRun) onEnd?.('done');
-      }, Math.min(4500, Math.max(1600, text.length * 32)));
-      return;
-    }
-    try {
-      const u = new SpeechSynthesisUtterance(text);
-      const voices = synth.getVoices?.() || [];
-      const warm = voices.find((v) => /en[-_](US|GB)/i.test(v.lang) && /samantha|ava|allison|google us|aria|jenny|natural/i.test(v.name))
-        || voices.find((v) => /^en/i.test(v.lang));
-      if (warm) { u.voice = warm; u.lang = warm.lang; }
-      u.rate = 1.02;
-      u.pitch = 1.05;
-      u.onstart = () => {
-        if (myRun !== speakRun) return;
-        ducked = true;
-        updateMusicVolume();
-        onStart?.('browser');
-      };
-      u.onend = () => {
-        if (myRun !== speakRun) return;
-        cleanupActiveVoice();
-        onEnd?.('done');
-      };
-      u.onerror = () => {
-        if (myRun !== speakRun) return;
-        cleanupActiveVoice();
-        onEnd?.('error');
-      };
-      synth.speak(u);
-      synthWatchdog = setInterval(() => {
-        if (myRun !== speakRun) { clearInterval(synthWatchdog); synthWatchdog = null; return; }
-        if (!synth.speaking && !synth.pending) {
-          cleanupActiveVoice();
-          onEnd?.('done');
-        }
-      }, 1400);
-    } catch {
-      onEnd?.('error');
-    }
+  function prefetchNames(names) {
+    if (names?.length) fetchClip(listText(names), NAME_LIST_STYLE);
   }
 
-  async function speak(text, { onLoading, onStart, onEnd } = {}) {
-    stopVoice();
-    const myRun = ++speakRun;
-    const clean = String(text || '').trim();
-    if (!clean) {
-      onEnd?.('done');
-      return;
-    }
+  // ---- Speakers. Each returns { done, pause, resume, stop, progress }
+  function bufferSpeaker(buffer, from = 0, to = buffer.duration) {
+    let finish;
+    const done = new Promise((r) => { finish = r; });
+    let at = from;
+    let startedAt = 0;
+    let node = null;
+    const halt = () => {
+      if (!node) return;
+      at += ctx.currentTime - startedAt;
+      node.onended = null;
+      try { node.stop(); } catch { /* already ended */ }
+      node.disconnect();
+      node = null;
+    };
+    const resume = () => {
+      if (node) return;
+      node = ctx.createBufferSource();
+      node.buffer = buffer;
+      node.connect(ctx.destination);
+      node.onended = () => { node = null; at = to; finish(); };
+      startedAt = ctx.currentTime;
+      node.start(0, at, Math.max(0.01, to - at));
+    };
+    return {
+      done,
+      resume,
+      pause: halt,
+      stop: () => { halt(); finish(); },
+      progress: () => Math.min(1, (at + (node ? ctx.currentTime - startedAt : 0) - from) / Math.max(0.01, to - from)),
+    };
+  }
 
-    const cfg = getConfig();
-    if (cfg?.apiKey || cfg?.cloudHasGemini) {
-      onLoading?.(true);
-      const blobUrl = await fetchGeminiClip(clean);
-      if (myRun !== speakRun) return;
-      onLoading?.(false);
+  function pickBrowserVoice(synth) {
+    const voices = synth.getVoices?.() || [];
+    return voices.find((v) => /en[-_](US|GB)/i.test(v.lang) && /samantha|ava|allison|google us|aria|jenny|natural/i.test(v.name))
+      || voices.find((v) => /^en/i.test(v.lang))
+      || null;
+  }
 
-      if (blobUrl) {
-        const audio = new Audio(blobUrl);
-        activeAudio = audio;
-        audio.onplaying = () => {
-          if (myRun !== speakRun) return;
-          ducked = true;
-          updateMusicVolume();
-          onStart?.('gemini');
-        };
-        audio.onended = () => {
-          if (myRun !== speakRun) return;
-          cleanupActiveVoice();
-          onEnd?.('done');
-        };
-        audio.onerror = () => {
-          if (myRun !== speakRun) return;
-          cleanupActiveVoice();
-          speakWithBrowserSynth(clean, myRun, { onStart, onEnd });
-        };
-        try {
-          await audio.play();
-          return;
-        } catch {
-          if (myRun !== speakRun) return;
-          cleanupActiveVoice();
-        }
+  // Reads one sentence at a time with a breath between them. If the voice is off, or the browser has
+  // no working one, each sentence simply stays up for as long as it takes to read.
+  function browserSpeaker(text) {
+    const synth = window.speechSynthesis;
+    const canSpeak = Boolean(narrating() && synth && typeof SpeechSynthesisUtterance !== 'undefined');
+    const sentences = splitSentences(text);
+    const total = Math.max(1, sentences.join('').length);
+    let finish;
+    const done = new Promise((r) => { finish = r; });
+    let index = 0;
+    let spokenChars = 0;
+    let inSentence = 0;
+    let turn = 0; // bumping this drops callbacks from an utterance that was paused or stopped
+    let clock = null;
+
+    async function readSilently(sentence, mine) {
+      const ms = readingMs(sentence);
+      for (let i = 1; i <= 10; i += 1) {
+        await clock.wait(ms / 10);
+        if (mine !== turn) return;
+        inSentence = (sentence.length * i) / 10;
       }
     }
 
-    if (myRun !== speakRun) return;
-    speakWithBrowserSynth(clean, myRun, { onStart, onEnd });
+    function sayAloud(sentence, mine) {
+      return new Promise((r) => {
+        let heard = false;
+        let check = null;
+        const end = (ok) => { clearInterval(check); r(ok); };
+        const u = new SpeechSynthesisUtterance(spokenName(sentence));
+        const v = pickBrowserVoice(synth);
+        if (v) { u.voice = v; u.lang = v.lang; }
+        u.rate = 0.88;
+        u.pitch = 1;
+        u.onstart = () => { heard = true; };
+        u.onboundary = (e) => { if (mine === turn) inSentence = Math.min(sentence.length, e.charIndex || 0); };
+        u.onend = () => end(heard);
+        u.onerror = () => end(heard);
+        synth.speak(u);
+        // Some browsers never fire onstart/onend; don't let the show hang on them.
+        check = setInterval(() => {
+          if (mine !== turn) end(true);
+          else if (!synth.speaking && !synth.pending) end(heard);
+        }, 1500);
+      });
+    }
+
+    async function run() {
+      const mine = turn;
+      clock = createTimeline();
+      while (index < sentences.length) {
+        const sentence = sentences[index];
+        inSentence = 0;
+        const spoken = canSpeak && await sayAloud(sentence, mine);
+        if (mine !== turn) return;
+        if (!spoken) await readSilently(sentence, mine);
+        if (mine !== turn) return;
+        spokenChars += sentence.length;
+        inSentence = 0;
+        index += 1;
+        if (index < sentences.length) await clock.wait(PACE.sentenceGapMs);
+        if (mine !== turn) return;
+      }
+      finish();
+    }
+
+    const halt = () => {
+      turn += 1;
+      clock?.cancel();
+      if (canSpeak) synth.cancel();
+    };
+    return {
+      done,
+      resume: run, // starts the interrupted sentence over
+      pause: halt,
+      stop: () => { halt(); finish(); },
+      progress: () => Math.min(1, (spokenChars + inSentence) / total),
+    };
   }
 
+  // ---- Speaking
   function stopVoice() {
     speakRun += 1;
-    cleanupActiveVoice();
+    voicePaused = false;
+    voice?.stop();
+    voice = null;
+    talking = false;
+    updateMusicVolume();
+  }
+
+  async function play(makeSpeaker, { onStart }) {
+    stopVoice();
+    const run = speakRun;
+    const speaker = await makeSpeaker();
+    if (run !== speakRun) return false;
+    voice = speaker;
+    talking = narrating();
+    updateMusicVolume();
+    onStart?.();
+    if (!voicePaused) speaker.resume();
+    await speaker.done;
+    if (run !== speakRun) return false;
+    voice = null;
+    talking = false;
+    updateMusicVolume();
+    return true;
+  }
+
+  const canPlayClips = () => narrating() && ensureContext()?.state === 'running';
+
+  /** Speaks a narration line. Resolves true when it was heard to the end, false if stopped. */
+  function speak(text, callbacks = {}) {
+    return play(async () => {
+      const buffer = canPlayClips() ? await decodeClip(await fetchClip(text)) : null;
+      return buffer
+        ? bufferSpeaker(buffer)
+        : browserSpeaker(text);
+    }, callbacks);
+  }
+
+  /** Speaks one name out of a group that shares a voice clip. */
+  function speakName({ names, position }, callbacks = {}) {
+    return play(async () => {
+      const name = names[position];
+      if (canPlayClips()) {
+        const group = await decodeClip(await fetchClip(listText(names), NAME_LIST_STYLE));
+        const pieces = group && splitSpokenList(group.getChannelData(0), group.sampleRate, names.length);
+        if (pieces) {
+          const { start, end } = pieces[position];
+          return bufferSpeaker(group, start, end);
+        }
+        // The clip could not be cut cleanly: ask for this name alone.
+        const single = group && await decodeClip(await fetchClip(`${spokenName(name)}.`, NAME_LIST_STYLE));
+        if (single) return bufferSpeaker(single);
+      }
+      return browserSpeaker(name);
+    }, callbacks);
+  }
+
+  function pauseVoice() {
+    voicePaused = true;
+    voice?.pause();
+    talking = false;
+    updateMusicVolume();
+  }
+
+  function resumeVoice() {
+    if (!voicePaused) return;
+    voicePaused = false;
+    voice?.resume();
+    talking = Boolean(voice) && narrating();
+    updateMusicVolume();
   }
 
   function destroy() {
     stopVoice();
-    stopMusic();
-    for (const url of cache.values()) {
-      try { URL.revokeObjectURL(url); } catch { /* ignore */ }
-    }
-    cache.clear();
-    inflight.clear();
-    if (ctx) {
-      try { ctx.close(); } catch { /* ignore */ }
-      ctx = null;
-    }
+    musicPlaying = false;
+    if (musicStopTimer !== null) clearTimeout(musicStopTimer);
+    musicEl?.pause();
+    clips.clear();
+    decoded.clear();
+    if (ctx) ctx.close().catch(() => {});
+    ctx = null;
+    musicEl = null;
+    musicGain = null;
   }
 
   return {
@@ -309,10 +388,16 @@ export function createShowAudio({ getConfig }) {
     stopMusic,
     setMusicEnabled,
     isMusicEnabled: () => musicEnabled,
-    playChime,
+    setDuringNames,
     speak,
+    speakName,
     prefetch,
+    prefetchNames,
     stopVoice,
+    pauseVoice,
+    resumeVoice,
+    /** How far through the current line the host is, 0–1. */
+    voiceProgress: () => voice?.progress() ?? 0,
     destroy,
   };
 }
