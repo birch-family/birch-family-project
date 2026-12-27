@@ -1677,8 +1677,8 @@ end
   ERR_TRADE_COMPLETE, ERR_TRADE_TARGET_MAX_COUNT_EXCEEDED = "Trade complete.", "Too many."
   local raid, party = {}, "Party-0-1"
   for i = 1, 10 do raid[i] = { name = i == 1 and "Testlock" or "Raider" .. i, guid = "Player-1-" .. i, yards = i * 6, online = true } end
-  local function who(u) if u == "player" then return raid[1] end if u == "NPC" then return ns.simDeal end return raid[tonumber(tostring(u):match("^raid(%d+)$"))] end
-  GetNumGroupMembers = function() return inRaidFlag and #raid or 0 end
+  local function who(u) if u == "player" then return raid[1] end if not inRaidFlag and u:match("^party%d$") then return raid[u:match("%d") + 1] end if u == "NPC" then return ns.simDeal end return raid[tonumber(tostring(u):match("^raid(%d+)$"))] end
+  GetNumGroupMembers = function() return (inRaidFlag or inGroupFlag) and #raid or 0 end
   UnitGUID = function(u) local p = who(u); return p and p.guid end
   UnitName = function(u) local p = who(u); if p then return p.name end return keep.UnitName(u) end
   UnitClass = function(u) return "Warlock", "WARLOCK" end
@@ -1729,10 +1729,11 @@ end
 
   -- outside a raid: your own, nothing flagged, a click makes one
   local function hue() local c = b.timer.textColor; return c[1] == 1 and (c[2] > 0.8 and "yellow" or "red") or "green" end
+  local function small() local c = b.count.textColor; return c[1] == 1 and (c[2] == 1 and "white" or "red") or "green" end
   inRaidFlag = false; stone(false)
-  check(b.shown and b.timer.text == "0" and hue() == "red" and not b.glow.shown and not b.count.shown and b.attrs.macrotext == "/cast Create Healthstone", "outside a raid with none: a red 0, no glow, a click makes one")
+  check(b.shown and b.timer.text == "" and b.count.shown and b.count.text == "0" and small() == "red" and b.icon.alpha == 1 and not b.glow.shown and b.attrs.macrotext == "/cast Create Healthstone", "solo with none: a red 0 in the corner like the soulstone's, no glow, a click makes one")
   stone(true)
-  check(b.timer.text == "1" and hue() == "green" and not b.glow.shown and b.attrs.macrotext == "/cast Create Healthstone", "...with one: a green 1")
+  check(b.timer.text == "" and b.count.text == "1" and small() == "green" and not b.glow.shown and b.attrs.macrotext == "/cast Create Healthstone", "...with one: a green 1")
   local said = #chat; click(); check(#asked == 0 and #chat == said and b.attrs.macrotext == "/cast Create Healthstone", "...and a click there opens no trade")
   stone(false)
   -- after an update by /reload WoW hasn't found the new file yet
@@ -1799,13 +1800,32 @@ end
   -- a /reload keeps the list; another raid starts over
   check(WarlockSixtyDB.opt.stones.has["Player-1-5"] == true and WarlockSixtyDB.opt.stones.party == party, "it's saved for a /reload")
   T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle(); check(b.timer.text == "0/10", "another raid starts at 0: " .. b.timer.text)
-  place = "pvp"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.shown and b.timer.text == "0" and not b.glow.shown and not L().shown, "a battleground is like outside a raid: " .. b.timer.text); place = "raid"
+  place = "pvp"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.shown and b.timer.text == "" and b.count.text == "0" and not b.glow.shown and not L().shown, "a battleground is like solo: " .. b.timer.text); place = "raid"
   for i = 11, 21 do raid[i] = { name = "Extra" .. i, guid = "Player-1-" .. i, yards = 90, online = true } end
-  T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "0" and not b.glow.shown, "and so is a raid of more than 20"); raid[21] = nil
+  T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "" and b.count.text == "0" and not b.glow.shown, "and so is a raid of more than 20"); raid[21] = nil
   T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.shown and b.timer.text == "0/20", "a raid of 20: 0/20")
   check(WarlockSixtyDB.diag.stones:find("casts Create Healthstone; hidden by WoW: 11732 sometimes", 1, true), "Diagnostics: " .. WarlockSixtyDB.diag.stones)
   inRaidFlag = false; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle()
   check(not b.timer.text:find("/", 1, true) and not b.glow.shown and not L().shown and WarlockSixtyDB.opt.stones == nil, "leaving the raid clears it")
+  -- a party
+  while #raid > 5 do raid[#raid] = nil end
+  local wasGroup = inGroupFlag
+  inGroupFlag = true; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-3"); fire("GROUP_ROSTER_UPDATE"); settle()
+  check(b.timer.text == "0/5" and hue() == "red" and b.glow.shown and L().shown and L().head.text.text == "Healthstones 0/5", "a party of 5: 0/5, red: " .. b.timer.text)
+  for i = 2, 5 do
+    stone(true); raid[i].yards = 4; T = T + 30; m = click(); settle()
+    check(ns.simDeal and m == "/target [@party" .. ns.simDeal.guid:match("%d+$") - 1 .. "]", "a click in a party targets someone owed: " .. m); accept()
+  end
+  check(b.timer.text == "4/5" and hue() == "yellow" and owed() == "Testlock (you)", "all four have theirs: 4/5, yellow, only you left: " .. owed())
+  stone(true); check(b.timer.text == "5/5" and hue() == "green" and not b.glow.shown, "one for yourself: 5/5, green, no glow")
+  fire("UNIT_SPELLCAST_SUCCEEDED", "raid3", "c", 11732); settle(); check(b.timer.text == "5/5", "(not a unit of this party)")
+  fire("UNIT_SPELLCAST_SUCCEEDED", "party2", "c", 11732); settle()
+  check(b.timer.text == "4/5" and owed():find("Raider3", 1, true) and chat[#chat]:find("Raider3 used their Healthstone", 1, true), "someone in the party uses theirs")
+  inRaidFlag = true; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "4/5", "the party made a raid keeps the list"); inRaidFlag = false
+  raid[5], raid[4], raid[3], raid[2] = nil, nil, nil, nil
+  T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "" and b.count.text == "1" and not L().shown, "alone in a party is solo")
+  inGroupFlag = false; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(WarlockSixtyDB.opt.stones == nil and not b.glow.shown, "leaving the party clears it"); stone(false)
+  inGroupFlag = wasGroup
   inRaidFlag, ns.simDeal = wasRaid, nil
   C_Container.PickupContainerItem = oldPickup
   for _, k in ipairs(names) do _G[k] = keep[k] end
