@@ -94,7 +94,7 @@ export const PHOTOS = [
   { file: 'stolen-sock', focus: [62, 42], moods: ['playful'], alt: 'A fluffy golden puppy chewing something small' },
   { file: 'red-towel', focus: [50, 28], moods: ['playful'], alt: 'A golden retriever holding a red towel' },
   { file: 'quiet-lake', focus: [47, 34], moods: ['outdoors', 'sleepy'], alt: 'A golden retriever sitting beside a quiet lake' },
-  { file: 'city-rest', focus: [60, 32], moods: ['curious'], alt: 'A golden retriever resting on a sunny pavement' },
+  { file: 'city-rest', focus: [60, 32], moods: ['curious'], alt: 'A golden retriever resting on a sunlit pavement' },
   { file: 'snowy-deck', focus: [73, 42], moods: ['playful', 'outdoors'], alt: 'A bright golden smiling on a snowy deck' },
   { file: 'big-armchair', focus: [45, 28], moods: ['cozy'], alt: 'A golden puppy lounging on a chair' },
   { file: 'dappled-lawn', focus: [58, 35], moods: ['outdoors', 'playful'], alt: 'A golden puppy lying in dappled sunlight' },
@@ -168,7 +168,7 @@ export const PHOTOS = [
   { file: 'something-over-there', focus: [50, 32], moods: ['playful', 'curious'], alt: 'A yellow Labrador puppy looking off to the side' },
   { file: 'big-yawn', focus: [58, 45], moods: ['sleepy', 'playful'], alt: 'A yellow Labrador puppy in the middle of a yawn' },
   { file: 'tongue-out', focus: [58, 28], moods: ['playful'], alt: 'A yellow Labrador puppy with its tongue out' },
-  { file: 'maple-leaf', focus: [46, 40], moods: ['curious', 'playful'], alt: 'A pale puppy sniffing a big maple leaf' },
+  { file: 'maple-leaf', focus: [46, 40], moods: ['curious', 'playful'], alt: 'A pale puppy sniffing a big autumn leaf' },
   { file: 'under-the-deck', focus: [45, 45], moods: ['curious'], alt: 'A puppy peeking out from under a deck' },
   { file: 'river-bank', focus: [48, 25], moods: ['outdoors'], alt: 'A wet golden smiling on a river bank' },
   { file: 'late-snow', focus: [60, 40], moods: ['outdoors', 'sleepy'], alt: 'A golden retriever lying in the last of the snow' },
@@ -200,7 +200,7 @@ export const PHOTOS = [
   { file: 'looking-for-you', focus: [48, 40], moods: ['curious', 'together'], alt: 'A golden retriever looking up at someone' },
   { file: 'look-up', focus: [48, 42], moods: ['playful'], alt: 'A golden retriever looking straight up at the camera' },
   { file: 'snack-thief', focus: [47, 18], moods: ['playful'], alt: 'A puppy caught with an empty snack bag' },
-  { file: 'warm-step', focus: [40, 30], moods: ['sleepy', 'outdoors'], alt: 'A golden retriever lying on a sunny step' },
+  { file: 'warm-step', focus: [40, 30], moods: ['sleepy', 'outdoors'], alt: 'A golden retriever lying on a sunlit step' },
   { file: 'bone-tag', focus: [40, 33], moods: ['playful'], alt: 'A golden puppy with a blue bone-shaped tag' },
 ].map((p) => ({ ...p, src: new URL(`../photos/${p.file}.webp`, import.meta.url).href }));
 

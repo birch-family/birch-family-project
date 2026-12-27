@@ -117,6 +117,11 @@ test('nothing shown in Act 1 contains a real name', () => {
   for (const { name } of plan.paradeDeck) assert.doesNotMatch(act1, new RegExp(`\\b${name.toLowerCase()}\\b`));
 });
 
+test('no photo description gives away a sample name (any photo can land in Act 1)', () => {
+  const { plan } = demoScenes();
+  for (const { name } of plan.paradeDeck) for (const p of PHOTOS) assert.doesNotMatch(p.alt.toLowerCase(), new RegExp(`\\b${name.toLowerCase()}\\b`), p.file);
+});
+
 test('Act 1 counts match the names Act 3 reveals', () => {
   const { scenes } = demoScenes();
   const clues = scenes.filter((s) => s.type === 'clue');
