@@ -9,10 +9,12 @@
 #     A listener holds one idle connection to the family database for this; it uses no CPU while
 #     it waits, and Firebase only sends a tiny keep-alive every 30 seconds. It reconnects by
 #     itself within seconds after a dropped connection or the Deck waking from sleep.
-# Manual use:  ~/.config/warlocksixty/sync.sh [upload|update|status|board]
+#   - with each of these: sends WoW's own crash reports (its Errors folder) that are new to the page's
+#     Saved logs, shortened and without account, character and computer names. The newest 4 are kept there.
+# Manual use:  ~/.config/warlocksixty/sync.sh [upload|update|status|board|crashes]
 # Log: ~/.config/warlocksixty/sync.log
 set -u
-SYNC_VERSION="8"
+SYNC_VERSION="9"
 CONF="$HOME/.config/warlocksixty"
 SITE="$(cat "$CONF/site" 2>/dev/null || echo https://birch-family.github.io/birch-family-project/game-checks)"
 DB="$(cat "$CONF/db" 2>/dev/null)"
@@ -22,6 +24,8 @@ ROOT="$DB/gamechecks/k/$KEY"
 UPDATE_MSG=""
 UPDATE_CHANGED=0
 BOARD_MSG=""
+CRASH_MSG=""
+CRASH_NEW=0
 
 log() {
   printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$CONF/sync.log"
@@ -119,6 +123,93 @@ PY
   else
     log "upload: FAILED (offline, or the checklist's database rules aren't published?)"
     return 1
+  fi
+}
+
+# WoW writes a report when it crashes: a .txt in its Errors folder, or in a folder of its own there. New ones from
+# the last two weeks go to the page's Saved logs, the oldest of the newest 3 first. Sets CRASH_MSG for the page.
+# "crashes-sent" lists what was sent, so nothing goes twice (also not after you delete it on the page).
+crashes() {
+  local tmp id file sent="$CONF/crashes-sent" n=0 found old
+  CRASH_MSG=""
+  CRASH_NEW=0
+  [ -n "$GAME" ] && [ -d "$GAME" ] && [ -n "$KEY" ] || return 0
+  touch "$sent"
+  tmp="$(mktemp -d)"
+  python3 - "$GAME" "$sent" "$tmp" > "$tmp/plan" 2>>"$CONF/sync.log" <<'PY'
+import hashlib, json, os, re, sys, time
+game, sent_file, tmp = sys.argv[1:4]
+LIMIT = 19000
+sent = set(open(sent_file).read().split())
+found = []
+for top in os.listdir(game):
+    root = os.path.join(game, top)
+    if top.lower() != "errors" or not os.path.isdir(root): continue
+    for name in os.listdir(root):
+        p = os.path.join(root, name)
+        inside = [os.path.join(p, f) for f in os.listdir(p)] if os.path.isdir(p) else [p]
+        for f in inside:
+            if f.lower().endswith(".txt") and os.path.isfile(f) and time.time() - os.path.getmtime(f) < 14 * 86400:
+                found.append((os.path.getmtime(f), f))
+found.sort()
+print("found\t%d" % len(found))
+
+HIDE = [
+    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "[email]"),
+    (re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b(?=:\d|\s*$)", re.M), "[address]"),
+    (re.compile(r"(?i)((?:users|home)[\\/]+)[^\\/\s\"]+"), r"\1[name]"),
+    (re.compile(r"(?i)(wtf[\\/]+account[\\/]+)[^\r\n\"]+"), r"\1[left out]"),
+    (re.compile(r"\bPlayer-\d+-[0-9A-Fa-f]+"), "Player-[left out]"),
+    (re.compile(r"\b[^\W\d_]\w{1,15}#\d{4,}"), "[battletag]"),
+    (re.compile(r"(?im)^([^\S\n]*[<\[\"]?[^\S\n]*(?:computer|user|account|realm|server|character|player|local ?player|battle ?(?:tag|net)|guild|host)[ _]?(?:name|id|guid|tag)?[>\]\"]?[^\S\n]*[:=>])[^\n]+"), r"\1 [left out]"),
+]
+HEX = re.compile(r"(?:\b[0-9A-Fa-f]{2}[ -]){8}")
+TELLS = re.compile(r"(?i)addon|plater|warlocksixty|mageportals|\blua\b|zone|gx|adapter|driver|vulkan|d3d|dxvk|memory|error|exception|build")
+
+def short(text):
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", text)
+    for pat, by in HIDE: text = pat.sub(by, text)
+    lines = [l.rstrip()[:600] for l in text.split("\n") if not HEX.search(l)]
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    if len(text) <= LIMIT: return text
+    head, rest = text[:12000], text[12000:]
+    tells = "\n".join(l[:300] for l in rest.split("\n") if TELLS.search(l))
+    return head + "\n[...]\n" + tells[:LIMIT - 12010]
+
+for at, f in found[-3:]:
+    key = "mcrash" + hashlib.sha1((os.path.relpath(f, game) + str(int(at))).encode("utf-8", "replace")).hexdigest()[:12]
+    if key in sent: continue
+    raw = open(f, "rb").read(4000000)
+    text = short(raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace"))
+    if not text:
+        text = "WoW left this report empty. In its folder: " + ", ".join(sorted(os.listdir(os.path.dirname(f)))[:20])
+    first = re.search(r"(?im)^.*(?:error\s*#\s*\d+|exception).*$", text)
+    note = re.sub(r"\s+", " ", "WoW crash report from the Deck" + (": " + first.group(0) if first else "")).strip()[:180]
+    json.dump({"t": text[:LIMIT], "a": int(at * 1000), "n": note}, open(os.path.join(tmp, key), "w"))
+    print(key + "\t" + os.path.join(tmp, key))
+PY
+  found="$(sed -n 's/^found\t//p' "$tmp/plan")"
+  while IFS=$'\t' read -r id file; do
+    [ -f "$file" ] || continue
+    if curl -fsS -m 30 -X PUT --data-binary "@$file" "$ROOT/logs/$id.json" >/dev/null 2>>"$CONF/sync.log"; then
+      printf '%s\n' "$id" >> "$sent"
+      n=$((n + 1))
+      # Room for the logs you paste: the one before the newest 4 goes.
+      old="$(tail -n 5 "$sent" | head -n 1)"
+      if [ "$(wc -l < "$sent")" -gt 4 ]; then curl -fsS -m 30 -X DELETE "$ROOT/logs/$old.json" >/dev/null 2>&1; fi
+    else
+      log "crashes: couldn't send $id"
+      CRASH_MSG="Couldn't send a WoW crash report."
+    fi
+  done < "$tmp/plan"
+  rm -rf "$tmp"
+  CRASH_NEW="$n"
+  if [ "$n" -gt 0 ]; then
+    CRASH_MSG="Sent $n WoW crash report$([ "$n" -gt 1 ] && echo s)."
+    log "crashes: sent $n"
+  elif [ -z "$CRASH_MSG" ]; then
+    if [ "${found:-0}" -gt 0 ]; then CRASH_MSG="No new WoW crash reports."; else CRASH_MSG="No WoW crash reports found."; fi
   fi
 }
 
@@ -380,6 +471,8 @@ remote_update() {
   ensure_units
   msg="${UPDATE_MSG:-Checked for updates.}"
   [ -n "$BOARD_MSG" ] && msg="$msg $BOARD_MSG"
+  crashes || true
+  [ -n "$CRASH_MSG" ] && msg="$msg $CRASH_MSG"
   report "$msg"
   after="$(sha256sum "$CONF/sync.sh" 2>/dev/null)"
   # A new sync script: restart the listener so it runs the new one (this ends this run too).
@@ -400,6 +493,13 @@ listen() {
   [ -n "$GAME" ] && [ -d "$GAME/Interface/AddOns/WarlockSixty" ] && board >/dev/null 2>&1 || true
   # Send WoW's file again if a new version of this script would send it differently.
   [ -n "$GAME" ] && upload >/dev/null 2>&1 || true
+  # The first time (this script just arrived) the page hears how it went, also when there's nothing to send.
+  local first=0
+  [ -f "$CONF/crashes-sent" ] || first=1
+  crashes >/dev/null 2>&1 || true
+  if [ "$CRASH_NEW" -gt 0 ] || { [ "$first" -eq 1 ] && [ -n "$CRASH_MSG" ]; }; then
+    report "Deck addon $(installed_addon) is installed. $CRASH_MSG" || true
+  fi
   python3 - "$ROOT/cmd.json" "$CONF/cmd-seen" "$CONF/sync.sh" <<'PY'
 import http.client, json, socket, subprocess, sys, threading, time
 from urllib.parse import urljoin, urlsplit
@@ -542,13 +642,14 @@ status() {
 }
 
 case "${1:-auto}" in
-  upload) upload; report_installed_if_changed ;;
+  upload) upload; crashes; report_installed_if_changed ;;
+  crashes) crashes; echo "$CRASH_MSG" ;;
   update) update force; ensure_units; [ -n "$UPDATE_MSG" ] && { echo "$UPDATE_MSG"; report "$UPDATE_MSG" || true; } ;;
   status) status ;;
   board) board ;;
   board-wait) board_wait ;;
   remote-update) remote_update ;;
   listen) listen ;;
-  auto) sleep 3; upload; board_soon; update; ensure_units; if [ "$UPDATE_CHANGED" -gt 0 ]; then report "$UPDATE_MSG"; else report_installed_if_changed; fi ;;
-  *) echo "usage: $0 [upload|update|status|board]"; exit 2 ;;
+  auto) sleep 3; upload; crashes; board_soon; update; ensure_units; if [ "$UPDATE_CHANGED" -gt 0 ]; then report "$UPDATE_MSG"; else report_installed_if_changed; fi ;;
+  *) echo "usage: $0 [upload|update|status|board|crashes]"; exit 2 ;;
 esac

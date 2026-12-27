@@ -104,7 +104,7 @@
     {
       "path": "addon/sync.sh",
       "to": "sync",
-      "sha256": "04572edf3970fc818e09778a1e713b550928759dff5a72e61377e2db2cab85ee"
+      "sha256": "537951abbedd967e0e69de2bbc986aa3b3d8ff08b6de1f1ea606a4be6cf469f3"
     },
     {
       "path": "../mage-portals/addon/MagePortals/MagePortals.toc",

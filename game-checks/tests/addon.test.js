@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, mkdirSync, rmSync, chmodSync, statSync, utimesSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, existsSync, mkdtempSync, mkdirSync, rmSync, chmodSync, statSync, utimesSync } from 'node:fs';
 import { spawnSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,7 @@ import { buildData, ahListName, luaString } from '../tools/addon-data.mjs';
 import { ITEMS } from '../src/items.js';
 import { CHECKLIST_DB } from '../src/config.js';
 import { lastDaily, lastWeekly, isDone, parseSavedVariables, readGame } from '../src/model.js';
-import { SALT, ITERATIONS, KEY_LEN, DB_ROOT } from '../src/sync.js';
+import { cleanLog, isCustomId, SALT, ITERATIONS, KEY_LEN, DB_ROOT } from '../src/sync.js';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(app, p), 'utf8').replace(/\r\n/g, '\n');
@@ -218,10 +218,11 @@ function fakeDeck() {
   writeFileSync(join(conf, 'key'), 'a'.repeat(48));
   writeFileSync(join(conf, 'db'), 'https://db.invalid\n');
   writeFileSync(join(dir, 'bin/curl'), `#!/bin/bash
-out=""; url=""; put=""
-while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; -X) [ "$2" = PUT ] && put=1; shift;; http*) url="$1";; esac; shift; done
+out=""; url=""; put=""; data=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; -X) put="$2"; shift;; --data-binary) data="\${2#@}"; shift;; http*) url="$1";; esac; shift; done
 b="$(basename "\${url%%\\?*}")"
-if [ -n "$put" ]; then tee "${dir}/srv/put-$b" >> "${dir}/srv/puts-$b"; echo >> "${dir}/srv/puts-$b"; exit 0; fi
+if [ "$put" = DELETE ]; then echo "$b" >> "${dir}/srv/deleted"; exit 0; fi
+if [ -n "$put" ]; then [ "$data" = - ] || exec < "$data"; tee "${dir}/srv/put-$b" >> "${dir}/srv/puts-$b"; echo >> "${dir}/srv/puts-$b"; exit 0; fi
 f="${dir}/srv/$b"; [ -f "$f" ] || exit 22
 if [ -n "$out" ]; then cp "$f" "$out"; else cat "$f"; fi
 `);
@@ -283,6 +284,54 @@ test('a saved file longer than the database takes still arrives whole, with all 
     utimesSync(join(d.conf, 'uploaded'), atime, mtime);
     d.run('upload');
     assert.equal(puts(), n + 1, 'the new script sends it again');
+  } finally {
+    rmSync(d.dir, { recursive: true, force: true });
+  }
+});
+
+test('the Deck sends WoW’s crash reports to Saved logs once, short and without names', (t) => {
+  if (!hasDeckShell()) { t.skip('POSIX bash + python3 required'); return; }
+  const d = fakeDeck();
+  try {
+    const sent = () => readdirSync(join(d.dir, 'srv')).filter((f) => /^put-mcrash/.test(f)).map((f) => ({ id: f.slice(4, -5), ...JSON.parse(readFileSync(join(d.dir, 'srv', f), 'utf8')) }));
+    assert.match(d.run('crashes').stdout, /No WoW crash reports found/);
+    const errors = join(d.dir, 'game/Errors');
+    mkdirSync(join(errors, '2026-12-27 18.01.02'), { recursive: true });
+    const report = [
+      'World of Warcraft: Forever (build 71619)', 'Exe:      C:\\users\\steamuser\\Wow.exe', 'Computer Name: my-deck', 'Realm: Somerealm', 'Account: 12345#1', 'Player Name: Testlock', 'Contact: someone@example.com Birchy#12345 Player-4-00AB12CD',
+      'ERROR #132 (0x85100084) Fatal exception!', 'Exception: 0xC0000005 (ACCESS_VIOLATION) at 0033:00007FF6A1B2C3D4', 'The instruction at "0x00007FF6A1B2C3D4" referenced memory at "0x0000000000000000".', 'Zone: The Barrow Deeps',
+      ...Array.from({ length: 900 }, (_, i) => `00007FF6A1B2${i} C3 48 8B 05 11 22 33 44 55 66 ........`),
+      ...Array.from({ length: 900 }, (_, i) => `DBG-MODULE<module${i}.dll> 0x00007FF6 loaded from the system folder`),
+      'AddOns loaded: Plater, WarlockSixty, MagePortals',
+    ].join('\r\n');
+    const file = join(errors, '2026-12-27 18.01.02', 'Crash.txt');
+    writeFileSync(file, report);
+    writeFileSync(join(errors, 'old.txt'), 'ERROR #1');
+    utimesSync(join(errors, 'old.txt'), new Date(Date.now() - 20 * 864e5), new Date(Date.now() - 20 * 864e5));
+    assert.match(d.run('crashes').stdout, /Sent 1 WoW crash report\./, 'one from weeks ago stays');
+    const [log] = sent();
+    assert.ok(isCustomId(log.id), log.id);
+    assert.deepEqual(cleanLog(log), { t: log.t, a: log.a, n: log.n }, 'as the page and the database take it');
+    assert.equal(log.a, Math.floor(statSync(file).mtimeMs), 'the time of the crash');
+    assert.match(log.n, /^WoW crash report from the Deck: ERROR #132/);
+    for (const keep of ['0xC0000005', 'referenced memory at "0x0000000000000000"', 'Zone: The Barrow Deeps', 'AddOns loaded: Plater, WarlockSixty', 'build 71619']) assert.ok(log.t.includes(keep), keep);
+    for (const name of ['steamuser', 'my-deck', 'Somerealm', '12345', 'Testlock', 'someone@', 'Birchy', '00AB12CD', 'C3 48 8B']) assert.ok(!log.t.includes(name), name);
+
+    rmSync(join(d.dir, 'srv', `put-${log.id}.json`));
+    assert.match(d.run('crashes').stdout, /No new WoW crash reports/);
+    assert.equal(sent().length, 0, 'not twice');
+
+    // WoW can leave an empty report; more crashes push the oldest out.
+    for (let i = 1; i <= 4; i++) {
+      mkdirSync(join(errors, `c${i}`));
+      writeFileSync(join(errors, `c${i}`, 'crash.txt'), i === 1 ? '' : `ERROR #134 number ${i}`);
+      writeFileSync(join(errors, `c${i}`, 'info.dmp'), 'x');
+      utimesSync(join(errors, `c${i}`, 'crash.txt'), new Date(Date.now() + i * 1000), new Date(Date.now() + i * 1000));
+      assert.match(d.run('upload').stderr + d.run('crashes').stdout, /No new WoW crash reports/, 'sent along when WoW saves');
+    }
+    assert.equal(sent().length, 4);
+    assert.ok(sent().some((l) => l.t === 'WoW left this report empty. In its folder: crash.txt, info.dmp'));
+    assert.deepEqual(readFileSync(join(d.dir, 'srv/deleted'), 'utf8').trim().split('\n'), [`${log.id}.json`], 'the page keeps the newest 4');
   } finally {
     rmSync(d.dir, { recursive: true, force: true });
   }
@@ -368,6 +417,25 @@ async function runListener(d, ready) {
   return { ok, stillRunning: running };
 }
 
+test('a listener started by the sync script that brought crash reports sends the ones already there, and says so once', async (t) => {
+  if (!hasDeckShell()) { t.skip('POSIX bash + python3 required'); return; }
+  const d = fakeDeck();
+  try {
+    const addonDir = join(d.dir, 'game/Interface/AddOns/WarlockSixty');
+    mkdirSync(addonDir, { recursive: true });
+    writeFileSync(join(addonDir, 'WarlockSixty.toc'), '## Version: 9.9.8\n');
+    mkdirSync(join(d.dir, 'game/Errors'));
+    writeFileSync(join(d.dir, 'game/Errors/a Crash.txt'), 'ERROR #132 one');
+    writeFileSync(join(d.dir, 'game/Errors/b Crash.txt'), 'ERROR #132 two');
+    const puts = join(d.dir, 'srv/puts-deck.json');
+    assert.ok((await runListener(d, () => existsSync(puts))).ok, 'it reported');
+    assert.equal(JSON.parse(readFileSync(puts, 'utf8')).msg, 'Deck addon 9.9.8 is installed. Sent 2 WoW crash reports.');
+    assert.equal(readdirSync(join(d.dir, 'srv')).filter((f) => /^put-mcrash/.test(f)).length, 2);
+  } finally {
+    rmSync(d.dir, { recursive: true, force: true });
+  }
+});
+
 test('"Update the Deck now": the Deck acts on a new request once, not on an old one, answers at once, then with the result', async (t) => {
   if (!hasDeckShell()) { t.skip('POSIX bash + python3 required'); return; }
   const d = fakeDeck();
@@ -397,6 +465,7 @@ test('"Update the Deck now": the Deck acts on a new request once, not on an old 
     mkdirSync(addonDir, { recursive: true });
     writeFileSync(join(addonDir, 'WarlockSixty.toc'), '## Interface: 16001\n## Version: 9.9.8\n');
     const puts = join(d.dir, 'srv/puts-deck.json');
+    writeFileSync(join(d.conf, 'crashes-sent'), ''); // not this script's first start (that one tells about crash reports, see below)
     const run = await runListener(d, () => connections >= 2 && existsSync(puts) && /Already up to date/.test(readFileSync(puts, 'utf8')));
     assert.ok(run.stillRunning, 'the listener keeps running after the connection drops');
     assert.ok(run.ok, `it reconnected (${connections} connections) and answered`);
@@ -404,7 +473,7 @@ test('"Update the Deck now": the Deck acts on a new request once, not on an old 
     assert.ok(existsSync(join(d.dir, 'srv/put-game.json')), 'a listener started by a new sync script sends the saved file again by itself');
     const answers = readFileSync(puts, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
     assert.equal(answers.length, 2, 'one "Got it", then one result');
-    assert.equal(answers[0].v, '8');
+    assert.equal(answers[0].v, '9');
     assert.equal(answers[0].msg, 'Got it: checking the Birch hub for updates. Deck addon 9.9.8 is installed.');
     assert.match(answers[1].msg, /^Already up to date: addon 9\.9\.9\./);
     const asked = readFileSync(join(d.conf, 'sync.log'), 'utf8').match(/asked for from the checklist page/g) || [];

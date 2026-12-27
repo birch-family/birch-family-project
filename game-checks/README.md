@@ -49,6 +49,10 @@ WoW on the Deck ──(log out or /reload)──► SavedVariables/WarlockSixty.
   time, an optional note; the last 20,000 characters of a long one). A paste is kept on the device first
   and sent when the database takes it, so nothing is lost offline. The panel also has the Konsole
   command for the Deck's own log after a freeze; it copies the lines that matter to the clipboard.
+- **WoW's crash reports arrive there by themselves** (sync script 9, `crashes()` in `sync.sh`): new `.txt` files in the game's
+  `Errors` folder, up to two weeks old, go along with the next upload or "Update the Deck now". They're cut to what
+  tells about the crash, with account, realm, character and computer names, emails and addresses left out. The newest 4
+  are kept, so there's room for pasted ones; one you delete doesn't come back.
 - **When it updates.** WoW only writes addon data when you **log out or `/reload`**. The checklist
   updates a few seconds after that, not mid-dungeon.
 
