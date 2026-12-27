@@ -44,6 +44,8 @@ const PAGES = [
   { name: 'crawl-lab', path: '/crawl/lab/', heavy: true, done: labPlaysATurn },
   { name: 'game-checks', path: '/game-checks/' },
   { name: 'game-checks-demo', path: '/game-checks/?demo' },
+  { name: 'puppy-names', path: '/puppy-names/', heavy: true, done: puppyNamesHidesSecrets },
+  { name: 'puppy-names-demo', path: '/puppy-names/?demo', heavy: true, done: puppyNamesRevealsOverlaps },
 ];
 
 // Press Play, pick a different bowler, wind up with Space, let go, and see the ball leave their hand.
@@ -138,6 +140,76 @@ async function labPlaysATurn(p, vp) {
   if (!round.startsWith('Round 2')) errs.push(`after ending the turn it says "${round}"`);
   const wide = await p.evaluate(() => document.documentElement.scrollWidth);
   if (wide > vp.width) errs.push(`the page is ${wide}px wide on a ${vp.width}px screen`);
+  return errs;
+}
+
+// Honor-system click on Dad's blurred card, add a secret name, submit to zoom back out & re-blur,
+// verify the real name never leaks in the DOM and the red indicator shows 1/10.
+async function puppyNamesHidesSecrets(p, vp) {
+  const errs = [];
+  const dadCard = p.locator('.member-card[data-member="dad"]');
+  if (await dadCard.getAttribute('data-ready') !== 'red') errs.push('empty Dad list did not show red readiness state');
+  await dadCard.click();
+  await p.fill('#nameInput', 'GoldenSecretZephyr');
+  await p.click('#addNameBtn');
+  await p.click('#lockHideBtn');
+  await p.waitForSelector('#entryBackdrop', { state: 'hidden', timeout: 5000 });
+  const leaked = await p.evaluate(() => document.body.innerHTML.includes('GoldenSecretZephyr'));
+  if (leaked) errs.push('secret name leaked into the DOM after hiding');
+  const blurredCount = await p.locator('.member-card[data-member="dad"] .blur-glyphs').count();
+  if (blurredCount !== 1) errs.push(`expected 1 blurred hint on Dad card, found ${blurredCount}`);
+  const wide = await p.evaluate(() => document.documentElement.scrollWidth);
+  if (wide > vp.width) errs.push(`the page is ${wide}px wide on a ${vp.width}px screen`);
+  return errs;
+}
+
+// In demo mode (40 blurred names), run the 3-Act Couch Show: verify Act 1 hides real names,
+// verify Act 2 scrambles anonymously, verify Act 3 draws the SVG connection graph, then open board.
+async function puppyNamesRevealsOverlaps(p, vp) {
+  const errs = [];
+  const leakedBefore = await p.evaluate(() => document.body.innerHTML.includes('Clementine'));
+  if (leakedBefore) errs.push('demo name leaked into the DOM before show');
+
+  await p.click('#startShowBtn');
+  await p.waitForSelector('.mystery-svg', { timeout: 15000 });
+  // Act 1 MUST stay spoiler-free (no real names in the DOM)
+  const leakedAct1 = await p.evaluate(() => {
+    const html = document.getElementById('showBackdrop')?.innerHTML || '';
+    return /\b(Hazel|Buttercup|Clementine|Waffles)\b/i.test(html);
+  });
+  if (leakedAct1) errs.push('real dog name leaked into Act 1 mystery clue');
+
+  // Step through Act 1 slides until the Intermission Checkpoint asks if we're ready
+  for (let i = 0; i < 12; i += 1) {
+    if (await p.locator('#startParadeBtn').count()) break;
+    await p.click('#showNextBtn');
+  }
+  if (!await p.locator('#startParadeBtn').count()) {
+    errs.push('Act 1 did not reach the Intermission ready-check before revealing names');
+    return errs;
+  }
+
+  // Start Act 2 Anonymous Scrambled Parade
+  await p.click('#startParadeBtn');
+  await p.waitForSelector('.parade-card', { timeout: 10000 });
+  const paradeOwnersLeaked = await p.evaluate(() => {
+    const txt = document.getElementById('showStageBody')?.textContent || '';
+    return /\b(Dad|Mom|Boy|Girl)\b/.test(txt);
+  });
+  if (paradeOwnersLeaked) errs.push('list owner label leaked into anonymous Act 2 parade');
+
+  // Jump to Act 3 Graphical Connection Web
+  await p.locator('#showStageBody button', { hasText: /Connection Map/i }).click();
+  await p.waitForSelector('.revealed-svg', { timeout: 10000 });
+  const graphNodes = await p.locator('.revealed-svg .graph-node').count();
+  if (graphNodes < 2) errs.push(`expected graphical connection nodes in Act 3, found ${graphNodes}`);
+
+  // Transition to full board & verify unanimous overlap Sunny
+  await p.click('#showOpenBoardBtn');
+  const hasSunny = await p.locator('.overlap-item.is-unanimous .overlap-name', { hasText: 'Sunny' }).count();
+  if (!hasSunny) errs.push('unanimous overlap Sunny did not appear on reveal board');
+  const wide = await p.evaluate(() => document.documentElement.scrollWidth);
+  if (wide > vp.width) errs.push(`reveal view is ${wide}px wide on a ${vp.width}px screen`);
   return errs;
 }
 

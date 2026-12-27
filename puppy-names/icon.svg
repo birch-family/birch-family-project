@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Golden Puppy Names">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff8e6"/>
+      <stop offset="100%" stop-color="#dfe9c5"/>
+    </linearGradient>
+    <linearGradient id="fur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f2cc80"/>
+      <stop offset="100%" stop-color="#de9f49"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+  <ellipse cx="64" cy="108" rx="44" ry="12" fill="#9fb575" opacity="0.3"/>
+  <!-- Floppy ears -->
+  <path d="M36 42 C18 48, 16 82, 32 88 C42 90, 46 72, 44 52 Z" fill="#c78a3a" stroke="#8a5a1f" stroke-width="2.5"/>
+  <path d="M92 42 C110 48, 112 82, 96 88 C86 90, 82 72, 84 52 Z" fill="#c78a3a" stroke="#8a5a1f" stroke-width="2.5"/>
+  <!-- Fluffy puppy head -->
+  <circle cx="64" cy="60" r="34" fill="url(#fur)" stroke="#8a5a1f" stroke-width="2.5"/>
+  <!-- Soft cream muzzle -->
+  <ellipse cx="64" cy="72" rx="18" ry="14" fill="#fdf1d6"/>
+  <!-- Shiny eyes -->
+  <circle cx="50" cy="54" r="5" fill="#2d1e15"/>
+  <circle cx="51.7" cy="52.3" r="1.7" fill="#ffffff"/>
+  <circle cx="78" cy="54" r="5" fill="#2d1e15"/>
+  <circle cx="79.7" cy="52.3" r="1.7" fill="#ffffff"/>
+  <!-- Button nose -->
+  <ellipse cx="64" cy="67" rx="7.5" ry="5.5" fill="#322116"/>
+  <ellipse cx="62" cy="65.5" rx="2.2" ry="1.1" fill="#ffffff" opacity="0.35"/>
+  <!-- Happy smile & pink tongue -->
+  <path d="M55 76 Q64 83 73 76" fill="none" stroke="#5a3a25" stroke-width="2.6" stroke-linecap="round"/>
+  <ellipse cx="64" cy="83.5" rx="5.5" ry="6.5" fill="#ef8b97"/>
+  <!-- Cute coral bow / heart collar accent -->
+  <circle cx="64" cy="100" r="7" fill="#d96b6b"/>
+  <path d="M50 96 Q64 104 78 96" fill="none" stroke="#d96b6b" stroke-width="5" stroke-linecap="round"/>
+</svg>
