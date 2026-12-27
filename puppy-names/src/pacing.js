@@ -68,7 +68,7 @@ export function clipGroup(deck, index, size = NAMES_PER_CLIP) {
 /** What the host adds when a name comes around again (blank the first time). */
 export function repeatRemark(occurrence) {
   if (occurrence === 2) return 'We’ve heard that one before.';
-  if (occurrence === 3) return 'There she is again. That makes three.';
+  if (occurrence === 3) return 'There it is again. That makes three.';
   if (occurrence >= 4) return `And again. That makes ${occurrence}.`;
   return '';
 }
