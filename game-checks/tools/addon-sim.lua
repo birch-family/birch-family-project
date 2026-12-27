@@ -1388,7 +1388,8 @@ Auctionator = nil
 -- ---------- raid buffs bar ----------
 local rbMod = ns.raidBuffs
 local rbUi = rbMod.ui()
-check(rbUi.bar and rbUi.bar.shown and #rbUi.buttons == 8 and rbUi.raidBtn, "the raid buffs bar shows on login with all 8 buff boxes plus the raid-buffs summary")
+check(rbUi.bar and rbUi.bar.shown and #rbUi.buttons == 9 and rbUi.raidBtn, "the raid buffs bar shows on login with all 8 buff boxes, the Healthstones box and the raid-buffs summary")
+check(not rbUi.buttons[9].shown and rbUi.buttons[9].slot.id == "stones", "the Healthstones box is only there in a raid")
 do -- left and right click do the same thing on every box, on the same half of the click (here "cast on key down" is on)
   local both = true
   for _, b in ipairs(rbUi.buttons) do
@@ -1656,6 +1657,145 @@ do
   mh(2628, 25)
   fire("UNIT_INVENTORY_CHANGED", "player"); settle()
 end
+-- Healthstones for the raid (Stones.lua): who is owed one, the trade, and someone using theirs
+;(function()
+  local startT, settleOnce = T, settle
+  local function copy(t) if type(t) ~= "table" then return t end local o = {}; for k, v in pairs(t) do o[k] = copy(v) end return o end
+  local diagWas = { copy(WarlockSixtyDB.diag.errs), copy(WarlockSixtyDB.diag.redErrs), WarlockSixtyDB.diag.rumble }
+  local function settle() for _ = 1, 3 do T = T + 1; settleOnce() end end -- (a second for each round of timers)
+  local names = { "GetNumGroupMembers", "UnitGUID", "UnitName", "UnitClass", "UnitIsConnected", "UnitIsDeadOrGhost", "CheckInteractDistance", "UnitDistanceSquared", "UnitInRange", "UnitIsVisible",
+    "IsInInstance", "C_Item", "InitiateTrade", "ClickTradeButton", "GetTradePlayerItemInfo", "CursorHasItem", "ClearCursor", "issecretvalue", "ERR_TRADE_COMPLETE", "ERR_TRADE_TARGET_MAX_COUNT_EXCEEDED", "C_Secrets", "GetSpellInfo", "IsPlayerSpell" }
+  local keep = {}
+  for _, k in ipairs(names) do keep[k] = _G[k] end
+  local SECRET = setmetatable({}, { __eq = function() error("a hidden value was used") end })
+  issecretvalue = function(v) return rawequal(v, SECRET) end
+  ERR_TRADE_COMPLETE, ERR_TRADE_TARGET_MAX_COUNT_EXCEEDED = "Trade complete.", "Too many."
+  local raid, party = {}, "Party-0-1"
+  for i = 1, 10 do raid[i] = { name = i == 1 and "Testlock" or "Raider" .. i, guid = "Player-1-" .. i, yards = i * 6, online = true } end
+  local function who(u) if u == "player" then return raid[1] end if u == "NPC" then return ns.simDeal end return raid[tonumber(tostring(u):match("^raid(%d+)$"))] end
+  GetNumGroupMembers = function() return inRaidFlag and #raid or 0 end
+  UnitGUID = function(u) local p = who(u); return p and p.guid end
+  UnitName = function(u) local p = who(u); if p then return p.name end return keep.UnitName(u) end
+  UnitClass = function(u) return "Warlock", "WARLOCK" end
+  UnitIsConnected = function(u) local p = who(u); return p and p.online end
+  UnitIsDeadOrGhost = function(u) local p = who(u); return p and p.dead or false end
+  UnitDistanceSquared = function() return 0, false end -- (in a raid WoW doesn't say)
+  CheckInteractDistance = function(u, i) check(not state.combat, "distance isn't asked in a fight"); return who(u).yards <= (i == 2 and 11 or 28) end
+  UnitInRange = function() return SECRET end
+  UnitIsVisible = function() return true end
+  local place = "raid"
+  IsInInstance = function() return true, place end
+  GetSpellInfo = function(id) return ({ [11732] = "Major Healthstone", [11730] = "Create Healthstone", [686] = "Shadow Bolt" })[id] end
+  IsPlayerSpell = function(id) return id == 11730 end
+  C_Secrets = { GetSpellCastSecrecy = function() return 2 end }
+  -- a small trade window: what's on the cursor, dropped on somebody, opens it with the item in
+  local cursor, slot1, asked, refuse, slow = nil, nil, {}, nil, false
+  local oldPickup = C_Container.PickupContainerItem
+  C_Container.PickupContainerItem = function(b, s) cursor = bagSlots[s] end
+  CursorHasItem = function() return cursor ~= nil end
+  ClearCursor = function() cursor = nil end
+  local function open(u, item) ns.simDeal = who(u); slot1 = item; fire("TRADE_SHOW") end
+  C_Item = setmetatable({ DropItemOnUnit = function(u)
+    if refuse then fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "DropItemOnUnit()"); return end
+    asked[#asked + 1] = "drop " .. u; if not slow then local c = cursor; cursor = nil; open(u, c) end
+  end }, { __index = keep.C_Item })
+  InitiateTrade = function(u) asked[#asked + 1] = "ask " .. u; if not slow then open(u, nil) end end
+  ClickTradeButton = function(i) if i == 1 and cursor then slot1, cursor = cursor, nil end end
+  GetTradePlayerItemInfo = function(i) if i == 1 and slot1 then return "Major Healthstone", 1, 1, 1, nil, false, false, slot1 end end
+  local function stone(on)
+    for i = #bagSlots, 1, -1 do if bagSlots[i] == 9421 then table.remove(bagSlots, i) end end
+    if on then bagSlots[#bagSlots + 1] = 9421 end
+    bagSlotNames[9421] = "Major Healthstone"
+    fire("BAG_UPDATE_DELAYED"); settle()
+  end
+  local function accept(silent) -- both press Trade
+    fire("TRADE_ACCEPT_UPDATE", 1, 0); fire("TRADE_ACCEPT_UPDATE", 1, 1)
+    slot1, ns.simDeal = nil, nil
+    fire("TRADE_ACCEPT_UPDATE", 0, 0)
+    if not silent then fire("UI_INFO_MESSAGE", 1, "Trade complete.") end
+    fire("TRADE_CLOSED"); fire("TRADE_CLOSED")
+    stone(false)
+  end
+  local b = byId.stones
+  local function click() b.scripts.PreClick(b, "LeftButton"); local m = b.attrs.macrotext; b.scripts.PostClick(b, "LeftButton"); return m end
+  local L = function() return ns.stones.ui().list end
+  local function owed() local out = {}; for _, r in ipairs(L().rows) do if r.shown then out[#out + 1] = r.text.text end end return table.concat(out, ",") end
+  local wasRaid = inRaidFlag
+
+  inRaidFlag = true; fire("GROUP_JOINED", 1, party); fire("GROUP_ROSTER_UPDATE"); settle()
+  check(b.shown and b.timer.text == "0/10" and b.glow.shown and b.count.text == "0", "in a raid of 10 the Healthstones box is there, 0/10, and glows: " .. tostring(b.timer.text))
+  check(b.attrs.macrotext == "/cast Create Healthstone", "with none in your bags a click makes one")
+  check(L().shown and L().head.text.text == "Healthstones 0/10" and owed():find("Testlock (you),Raider2,", 1, true) == 1 and owed():find("Raider10", 1, true), "the list names everyone you owe, you too: " .. owed())
+  stone(true)
+  check(b.timer.text == "1/10" and not owed():find("Testlock", 1, true), "one in your bags counts for you: 1/10")
+  raid[2].yards, raid[5].yards = 20, 5
+  T = T + 1
+  local m = click()
+  check(m == "/target [@raid5]" and asked[1] == "drop raid5" and ns.simDeal == raid[5] and slot1 == 9421, "a click targets the nearest one you owe and opens the trade with the stone in it: " .. m .. " " .. tostring(asked[1]))
+  check(b.timer.text == "1/10", "not counted before the trade is done")
+  accept()
+  check(b.timer.text == "1/10" and not owed():find("Raider5", 1, true) and owed():find("Testlock", 1, true), "traded: Raider5 has one, and you need one again")
+  check(b.attrs.macrotext == "/cast Create Healthstone", "...so the next click makes one")
+  -- a trade that's cancelled counts for nothing, and the next click goes to another one as near
+  raid[3].yards, raid[4].yards = 9, 10
+  stone(true); click(); local first = ns.simDeal
+  slot1 = nil; ns.simDeal = nil; fire("TRADE_CLOSED"); settle()
+  check(b.timer.text == "2/10", "a cancelled trade doesn't count")
+  m = click(); check(ns.simDeal ~= first and (ns.simDeal == raid[3] or ns.simDeal == raid[4]), "the next click tries the other one in reach"); accept(true)
+  check(b.timer.text == "2/10", "WoW doesn't say the trade is complete: both accepted and the stone is gone, so it counts: " .. b.timer.text)
+  -- they had one already
+  stone(true); click(); fire("TRADE_ACCEPT_UPDATE", 1, 0); fire("UI_ERROR_MESSAGE", 1, "Too many."); slot1, ns.simDeal = nil, nil; fire("TRADE_CLOSED"); settle()
+  check(b.timer.text == "4/10", "someone who can't take it because they have one is ticked off: " .. b.timer.text)
+  -- nobody in reach
+  local far = {}; for i = 2, 10 do far[i] = raid[i].yards; raid[i].yards = 25 end
+  T = T + 30; local before = #asked
+  m = click(); settle(); check(m:find("/target [@raid", 1, true) == 1 and #asked == before and chat[#chat]:find("too far away", 1, true), "out of trading range it targets them and says to step closer")
+  for i = 2, 10 do raid[i].yards = far[i] end
+  -- somebody else puts a stone in WoW's own way: right-clicking it in a trade you opened yourself
+  open("raid8", 9421); accept(); stone(true); check(not owed():find("Raider8", 1, true), "a stone you trade by hand counts too")
+  -- by hand in the list
+  local function row(n) for _, r in ipairs(L().rows) do if r.shown and r.who == n then return r end end end
+  for i = 2, 10 do local r = row("Raider" .. i); if r then T = T + 1; r:Click(); settle() end end
+  check(b.timer.text == "10/10" and b.attrs.macrotext == "" and not b.glow.shown and owed() == "", "clicking the names ticks them off: 10/10, no glow, nothing left to click")
+  T = T + 1; click(); check(chat[#chat]:find("Everyone has a Healthstone", 1, true), "...and a click says so")
+  -- somebody uses theirs, also in a fight
+  T = T + 1; fire("UNIT_SPELLCAST_SUCCEEDED", "raid7", "c", 686); settle(); check(b.timer.text == "10/10", "any other spell is nothing")
+  fire("UNIT_SPELLCAST_SUCCEEDED", "raid7", "c", SECRET); settle(); check(b.timer.text == "10/10" and ns.stones.ui().seen.hidden == 1, "a spell WoW hides is only counted, and is no error")
+  state.combat = true; fire("PLAYER_REGEN_DISABLED"); T = T + 1
+  fire("UNIT_SPELLCAST_SUCCEEDED", "raid7", "c", 11732); settle()
+  check(b.timer.text == "9/10" and b.glow.shown and chat[#chat]:find("Raider7 used their Healthstone", 1, true) and not L().shown, "someone uses theirs in a fight: the box glows, chat names them, and the list stays away")
+  state.combat = false; T = T + 1; fire("PLAYER_REGEN_ENABLED"); settle()
+  check(L().shown and owed() == "> Raider7", "after the fight the list names them, marked as the nearest: " .. owed())
+  L().head:Click(); check(select(2, owed():gsub(",", "")) == 9, "the header shows everybody"); T = T + 1; row("Raider3"):Click(); settle(); L().head:Click()
+  check(b.timer.text == "8/10" and owed():find("Raider3", 1, true), "...so you can put back someone it missed")
+  b.scripts.OnEnter(b); local tip = table.concat(GameTooltip.lines, "|"); check(tip:find("8 of 10 have one. You owe:|  Raider3|  Raider7", 1, true), "the box's tooltip lists them: " .. tip)
+  -- your own
+  stone(false); check(b.timer.text == "7/10", "you use yours: you're owed one")
+  -- offline and dead people aren't picked
+  stone(true); raid[3].online, raid[7].dead = false, true; T = T + 1; before = #asked; m = click()
+  check(m == "" and #asked == before and chat[#chat]:find("can be reached", 1, true), "nobody offline or dead is targeted"); raid[3].online, raid[7].dead = true, false
+  -- WoW refuses the drop: it's not tried again, and the trade opens the plain way with the stone put in after
+  refuse = true; raid[3].yards = 5; ns.hunt.plates = nil; T = T + 1; before = #asked; click(); settle()
+  check(asked[#asked] == "ask raid3" and slot1 == 9421 and WarlockSixtyDB.bodyPlatesOff == nil, "WoW refuses one way: the other opens the trade and puts the stone in"); accept(); refuse = false
+  check(not owed():find("Raider3", 1, true), "...and it counts")
+  -- a /reload keeps the list; another raid starts over
+  check(WarlockSixtyDB.opt.stones.has["Player-1-5"] == true and WarlockSixtyDB.opt.stones.party == party, "it's saved for a /reload")
+  T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle(); check(b.timer.text == "0/10", "another raid starts at 0: " .. b.timer.text)
+  place = "pvp"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(not b.shown and not L().shown, "not in a battleground"); place = "raid"
+  for i = 11, 21 do raid[i] = { name = "Extra" .. i, guid = "Player-1-" .. i, yards = 90, online = true } end
+  T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(not b.shown, "nor in a raid of more than 20"); raid[21] = nil
+  T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.shown and b.timer.text == "0/20", "a raid of 20: 0/20")
+  check(WarlockSixtyDB.diag.stones:find("casts Create Healthstone; hidden by WoW: 11732 sometimes", 1, true), "Diagnostics: " .. WarlockSixtyDB.diag.stones)
+  inRaidFlag = false; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle()
+  check(not b.shown and not L().shown and WarlockSixtyDB.opt.stones == nil, "leaving the raid clears it")
+  inRaidFlag, ns.simDeal = wasRaid, nil
+  C_Container.PickupContainerItem = oldPickup
+  for _, k in ipairs(names) do _G[k] = keep[k] end
+  WarlockSixtyDB.diag.errs, WarlockSixtyDB.diag.redErrs, WarlockSixtyDB.diag.rumble = unpack(diagWas, 1, 3)
+  T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle()
+  T = startT; fire("GROUP_ROSTER_UPDATE"); settleOnce(); settleOnce()
+  WarlockSixtyDB.diag.stones, WarlockSixtyDB.opt.stones = nil, nil
+end)()
 check(not byId.food.glow.shown and byId.food.timer.text == "15m" and byId.food.icon.texture == "Interface\\Icons\\Spell_Misc_Food",
   "Well Fed stops glowing, keeps the Swiss cheese icon, and shows countdown")
 check(byId.elixir.glow.shown, "still-missing Elixir of Shadow Power keeps glowing in raid")
