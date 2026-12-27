@@ -162,6 +162,10 @@ async function puppyNamesHidesSecrets(p, vp) {
   const blurredCount = await p.locator('.member-card[data-member="dad"] .blur-glyphs').count();
   if (blurredCount !== 1) errs.push(`expected 1 blurred hint on Dad card, found ${blurredCount}`);
 
+  // No cloud on localhost, so the save status must not claim names were saved to it
+  const saveTitle = await p.locator('#saveStatusTitle').textContent();
+  if (saveTitle !== 'Saved on this device only') errs.push(`save status says "${saveTitle}" with no cloud in use`);
+
   // Version history logs the change, keeps names hidden until asked, and purges them on close
   await p.click('#historyBtn');
   const historyText = () => p.locator('#historyList').textContent();

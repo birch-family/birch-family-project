@@ -15,6 +15,7 @@ import {
   normalizeKey,
   sanitizeState,
 } from './logic.js';
+import { countUnsaved } from './save-status.js';
 import {
   HISTORY_STORAGE_KEY,
   MAX_HISTORY,
@@ -116,6 +117,7 @@ export function createVaultSync({ cloud, getState, setState, storage = null, isE
     write(HISTORY_STORAGE_KEY, encodeStoragePayload(entries));
   };
 
+  let confirmedAt = 0; // when the vault last confirmed `base` during this visit
   const kinds = new Map();
   let lastAt = 0;
   function record(change, { localOnly = false } = {}) {
@@ -194,6 +196,7 @@ export function createVaultSync({ cloud, getState, setState, storage = null, isE
     const next = mergeVault(local, current, latest).state;
     keepReplacedNames(current, next);
     setBase(latest);
+    confirmedAt = now();
     setState(next);
     await flushHistory();
     return res;
@@ -225,6 +228,15 @@ export function createVaultSync({ cloud, getState, setState, storage = null, isE
     /** Treats `state` as already in step with the vault, so none of it is uploaded as new names. */
     markSynced(state) { setBase(state); },
     localEntries: () => entries,
+    /** What the vault has confirmed holding, compared with what is on screen right now. */
+    savedState() {
+      const local = getState();
+      return {
+        confirmedAt,
+        unsaved: countUnsaved(base, local),
+        otherUnsaved: mergeVault(base, local, base).ops.length > 0,
+      };
+    },
     async loadHistory() {
       const res = await cloud.loadHistory();
       if (!res.ok) return { ...res, entries };

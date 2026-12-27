@@ -18,6 +18,7 @@ A cozy family honor-system vault and interactive **Couch Reveal Show** for choos
 5. **Animated Golden Retriever Meadow:** Slow, subtle animated Golden Retriever puppies and playful grown goldens roam the sunlit (or twilight dark-mode) meadow in the background, with a one-tap **Meadow On / Calm** toggle and `prefers-reduced-motion` support.
 6. **List History & Restore (`🕘 History`):** Every saved change is logged with the time, the kind of device, and the names before and after. Open **History** at the top for all lists, or inside a list for just that one. Names stay hidden until you tap **Show names**, and **Restore** brings a version back (including a removed guest list) after a confirmation. The newest 80 changes are kept in Family Cloud, separately from the lists.
 7. **Merging sync:** Each device remembers the lists as it last saw them in Family Cloud and sends only what changed on that device. Names typed before a device was connected, or before tapping **Submit**, are added to the shared list instead of being replaced by it.
+8. **Save status:** The box under the progress bar turns green with **All lists saved to Family Cloud** only when the names on screen match the copy Family Cloud last sent back, with the time it was confirmed. Otherwise it says what isn't saved and offers **Try again** or **Enter passcode**. Each card shows the same for its own list.
 
 ## Demo & tests
 
