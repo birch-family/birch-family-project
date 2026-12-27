@@ -110,6 +110,7 @@ const geminiKeyInput = document.getElementById('geminiKeyInput');
 const toggleKeyVisBtn = document.getElementById('toggleKeyVisBtn');
 const hostModelSelect = document.getElementById('hostModelSelect');
 const hostVoiceSelect = document.getElementById('hostVoiceSelect');
+const hostNarrateCheck = document.getElementById('hostNarrateCheck');
 const hostMusicCheck = document.getElementById('hostMusicCheck');
 const hostTestStatus = document.getElementById('hostTestStatus');
 const hostTestBtn = document.getElementById('hostTestBtn');
@@ -475,6 +476,7 @@ syncHostBadge();
 refreshParsedCustomScript();
 
 // 3-Act Couch Reveal Show controller
+let meadowWasPaused = false;
 const couchShow = createCouchShow({
   backdrop: showBackdrop,
   getLists: () => state.lists,
@@ -484,9 +486,19 @@ const couchShow = createCouchShow({
     cloudHasGemini: cloudConnected && cloudHasGemini,
     model: hostSettings.model,
     voice: hostSettings.voice,
+    narrate: hostSettings.narrate,
     music: hostSettings.music,
   }),
+  onNarrateChange: (narrate) => {
+    hostSettings = { ...hostSettings, narrate };
+    saveHostSettings(hostSettings);
+  },
+  onEnterShow: () => {
+    meadowWasPaused = meadow.isPaused();
+    meadow.setPaused(true); // hidden behind the show, so don't spend frames on it
+  },
   onExitToVault: () => {
+    meadow.setPaused(meadowWasPaused);
     render();
   },
   onOpenFullBoard: () => {
@@ -512,6 +524,7 @@ function openHostSetup() {
   toggleKeyVisBtn.textContent = 'Show';
   hostModelSelect.value = hostSettings.model;
   hostVoiceSelect.value = hostSettings.voice;
+  hostNarrateCheck.checked = hostSettings.narrate !== false;
   hostMusicCheck.checked = hostSettings.music !== false;
   hostTestStatus.hidden = true;
   hostTestStatus.textContent = '';
@@ -600,6 +613,7 @@ hostSaveBtn.addEventListener('click', async () => {
   hostSettings = {
     model: hostModelSelect.value,
     voice: hostVoiceSelect.value,
+    narrate: hostNarrateCheck.checked,
     music: hostMusicCheck.checked,
   };
   saveGeminiKey(hostApiKey);

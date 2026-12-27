@@ -201,41 +201,54 @@ async function puppyNamesRevealsOverlaps(p, vp) {
   await p.waitForSelector('#handoffBackdrop', { state: 'hidden', timeout: 5000 });
 
   await p.click('#startShowBtn');
-  await p.waitForSelector('.mystery-svg', { timeout: 15000 });
-  // Act 1 MUST stay spoiler-free (no real names in the DOM)
-  const leakedAct1 = await p.evaluate(() => {
-    const html = document.getElementById('showBackdrop')?.innerHTML || '';
-    return /\b(Hazel|Buttercup|Clementine|Waffles)\b/i.test(html);
-  });
-  if (leakedAct1) errs.push('real dog name leaked into Act 1 mystery clue');
+  await p.waitForSelector('.scene-welcome', { timeout: 15000 });
+  const photoShown = await p.waitForFunction(() => document.querySelector('.photo-layer.is-in')?.naturalWidth > 0, null, { timeout: 10000 }).catch(() => null);
+  if (!photoShown) errs.push('the show opened without a puppy photo');
 
-  // Step through Act 1 slides until the Intermission Checkpoint asks if we're ready
+  // Voice Off: words and guitar only, and nothing left to say again
+  await p.click('#showVoiceBtn');
+  if (await p.textContent('#showVoiceBtn') !== 'Voice Off' || await p.isVisible('#showReplayBtn')) errs.push('Voice Off did not turn the voice off');
+  await p.click('#showVoiceBtn');
+
+  // Pause holds the scene still; Resume carries on
+  await p.click('#showAutoBtn');
+  if (await p.getAttribute('#showShell', 'data-paused') !== 'true') errs.push('Pause did not pause the show');
+  await p.click('#showAutoBtn');
+
+  // Step through Act 1 until the break asks if we're ready. Every clue MUST stay spoiler-free.
   for (let i = 0; i < 12; i += 1) {
+    const leakedAct1 = await p.evaluate(() => /\b(Hazel|Buttercup|Clementine|Waffles)\b/i.test(document.getElementById('showBackdrop')?.innerHTML || ''));
+    if (leakedAct1) errs.push('real dog name leaked into an Act 1 clue');
     if (await p.locator('#startParadeBtn').count()) break;
     await p.click('#showNextBtn');
   }
   if (!await p.locator('#startParadeBtn').count()) {
-    errs.push('Act 1 did not reach the Intermission ready-check before revealing names');
+    errs.push('Act 1 did not reach the break before revealing names');
     return errs;
   }
 
-  // Start Act 2 Anonymous Scrambled Parade
-  await p.click('#startParadeBtn');
-  await p.waitForSelector('.parade-card', { timeout: 10000 });
+  // Act 2: one name at a time, owners secret. The words fade in, so wait for the button to show.
+  await p.click('#startParadeBtn', { timeout: 15000 });
+  await p.waitForSelector('.scene-names-intro', { timeout: 10000 });
+  await p.click('#showNextBtn');
+  await p.waitForSelector('.scene-name .pup-name.is-in', { timeout: 15000 }).catch(() => errs.push('the first name never appeared'));
   const paradeOwnersLeaked = await p.evaluate(() => {
     const txt = document.getElementById('showStageBody')?.textContent || '';
     return /\b(Dad|Mom|Boy|Girl)\b/.test(txt);
   });
-  if (paradeOwnersLeaked) errs.push('list owner label leaked into anonymous Act 2 parade');
+  if (paradeOwnersLeaked) errs.push('list owner label leaked into the anonymous names');
 
-  // Jump to Act 3 Graphical Connection Web
-  await p.locator('#showStageBody button', { hasText: /Connection Map/i }).click();
+  // Act 3: the connection web, then the closing scene
+  await p.locator('#showStageBody button', { hasText: /Skip to the connections/i }).click();
   await p.waitForSelector('.revealed-svg', { timeout: 10000 });
   const graphNodes = await p.locator('.revealed-svg .graph-node').count();
-  if (graphNodes < 2) errs.push(`expected graphical connection nodes in Act 3, found ${graphNodes}`);
+  if (graphNodes < 2) errs.push(`expected connection nodes in Act 3, found ${graphNodes}`);
+  const stageWide = await p.evaluate(() => { const s = document.getElementById('showStageBody'); return s.scrollWidth - s.clientWidth; });
+  if (stageWide > 0) errs.push(`the connection scene is ${stageWide}px too wide`);
+  for (let i = 0; i < 12 && !await p.locator('#showOpenBoardBtn').count(); i += 1) await p.click('#showNextBtn');
 
   // Transition to full board & verify unanimous overlap Sunny
-  await p.click('#showOpenBoardBtn');
+  await p.click('#showOpenBoardBtn', { timeout: 15000 });
   const hasSunny = await p.locator('.overlap-item.is-unanimous .overlap-name', { hasText: 'Sunny' }).count();
   if (!hasSunny) errs.push('unanimous overlap Sunny did not appear on reveal board');
   const wide = await p.evaluate(() => document.documentElement.scrollWidth);
@@ -251,7 +264,7 @@ const VIEWPORTS = [
 const MAX_LAYOUT_READS_PER_FRAME = 0.5;
 const MAX_GAMEPAD_READS_WITHOUT_PAD = 2;
 
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav' };
 const server = createServer(async (req, res) => {
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (p.endsWith('/')) p += 'index.html';

@@ -1,15 +1,23 @@
-// Interactive 3-Act Couch Reveal Show Stage for Golden Puppy Names:
-//  - Act 1: Spoiler-free Mystery Clues (nicknames, themes, wordplay, overlap teases — zero real names!)
-//  - Checkpoint: Asks the family if they're ready to hear all 40+ names anonymously
-//  - Act 2: Anonymous Scrambled Parade (all 40+ names jumbled up in random order, owners kept secret!)
-//  - Act 3: Graphical Connection Walkthrough (animated SVG connection web showing how Act 1 links were drawn)
+// The Couch Reveal Show, played as one calm run of scenes over photographs of real puppies:
+//  - Act 1: clues, with no real names anywhere on the page
+//  - Act 2: every name on its own, in random order, owners kept secret
+//  - Act 3: how the names connect, drawn as the host explains it
+// What happens in each scene is in scenes.js; how long everything takes is in pacing.js.
 
 import { buildLocalShowPlan } from './detective.js';
 import { generateGeminiShowPlan } from './gemini-host.js';
+import { createTimeline, nodeCues, repeatRemark, PACE } from './pacing.js';
+import { createPhotoDeck } from './photos.js';
+import { ACT_LABELS, WAITS_FOR_TAP, buildScenes } from './scenes.js';
 import { createShowAudio } from './show-audio.js';
-import { renderMysteryDiagram, renderConnectionGraph } from './show-graph.js';
+import { renderConnectionGraph } from './show-graph.js';
 
-const PARADE_BATCH_SIZE = 5;
+const HOLD_MS = {
+  welcome: PACE.welcomeHoldMs,
+  clue: PACE.clueHoldMs,
+  'names-intro': PACE.welcomeHoldMs / 2,
+  connection: PACE.connectionHoldMs,
+};
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -18,520 +26,389 @@ function el(tag, className, text) {
   return node;
 }
 
+function button(className, text, onClick) {
+  const node = el('button', className, text);
+  node.type = 'button';
+  node.addEventListener('click', onClick);
+  return node;
+}
+
 export function createCouchShow({
   backdrop,
   getLists,
   getHostConfig,
+  onEnterShow,
   onExitToVault,
   onOpenFullBoard,
+  onNarrateChange,
   onRefreshNav,
 }) {
   const audio = createShowAudio({ getConfig: getHostConfig });
-
-  // Stage DOM references inside #showBackdrop
-  const phasePills = backdrop.querySelectorAll('[data-show-act]');
-  const sourceBadge = backdrop.querySelector('#showSourceBadge');
-  const rerollBtn = backdrop.querySelector('#showRerollBtn');
-  const musicBtn = backdrop.querySelector('#showMusicBtn');
-  const exitBtn = backdrop.querySelector('#showExitBtn');
-  const stageBody = backdrop.querySelector('#showStageBody');
-  const voiceBar = backdrop.querySelector('#showVoiceBar');
-  const voiceStatus = backdrop.querySelector('#showVoiceStatus');
-  const voiceCaption = backdrop.querySelector('#showVoiceCaption');
-  const prevBtn = backdrop.querySelector('#showPrevBtn');
-  const replayBtn = backdrop.querySelector('#showReplayBtn');
-  const autoBtn = backdrop.querySelector('#showAutoBtn');
-  const nextBtn = backdrop.querySelector('#showNextBtn');
-  const navBar = backdrop.querySelector('#showNavBar');
+  const $ = (id) => backdrop.querySelector(`#${id}`);
+  const shell = $('showShell');
+  const actLabel = $('showActLabel');
+  const photoBox = $('showPhoto');
+  const stageBody = $('showStageBody');
+  const holdBar = $('showHoldBar');
+  const navBar = $('showNavBar');
+  const voiceBtn = $('showVoiceBtn');
+  const musicBtn = $('showMusicBtn');
+  const prevBtn = $('showPrevBtn');
+  const replayBtn = $('showReplayBtn');
+  const pauseBtn = $('showAutoBtn');
+  const nextBtn = $('showNextBtn');
 
   let open = false;
-  let plan = null;
-  let phase = 'loading'; // 'loading' | 'act1' | 'checkpoint' | 'act2' | 'act3'
-  let slideIdx = 0;
-  let paradeBatchIdx = 0;
-  let graphIdx = 0;
-  let autoPlay = true;
-  let autoTimer = null;
-  let spotlightTimer = null;
-  let lastSpokenLine = '';
+  let scenes = [];
+  let index = 0;
+  let paused = false;
+  let timeline = createTimeline();
+  let sourceNote = '';
+  let canReroll = false;
+  let speaking = false;
+  let sayAgain = false;
+  let cueTimer = null;
+  let wakeLock = null;
 
-  function clearTimers() {
-    if (autoTimer !== null) { clearTimeout(autoTimer); autoTimer = null; }
-    if (spotlightTimer !== null) { clearInterval(spotlightTimer); spotlightTimer = null; }
+  // ---- Photo: two stacked images cross-fade, and the next one loads ahead of time
+  const layers = [el('img', 'photo-layer'), el('img', 'photo-layer')];
+  for (const img of layers) {
+    img.alt = '';
+    photoBox.appendChild(img);
+  }
+  let front = 0;
+  let shownPhoto = null;
+
+  async function showPhoto(photo) {
+    if (!photo || photo === shownPhoto) return;
+    shownPhoto = photo;
+    const next = layers[1 - front];
+    next.src = photo.src;
+    next.style.objectPosition = `${photo.focus[0]}% ${photo.focus[1]}%`;
+    try { await next.decode(); } catch { /* a missing photo must not stop the show */ }
+    if (shownPhoto !== photo) return;
+    layers[front].classList.remove('is-in');
+    layers[front].alt = '';
+    next.classList.add('is-in');
+    next.alt = photo.alt;
+    front = 1 - front;
   }
 
-  function syncTopControls() {
+  function preload(photo) {
+    if (photo) new Image().src = photo.src;
+  }
+
+  // ---- Controls
+  function syncControls() {
     const on = audio.isMusicEnabled();
     musicBtn.setAttribute('aria-pressed', String(on));
-    musicBtn.textContent = on ? '🎵 Music On' : '🔇 Music Off';
-    autoBtn.setAttribute('aria-pressed', String(autoPlay));
-    autoBtn.textContent = autoPlay ? '⏸ Auto-Play' : '▶ Auto-Play';
-
-    const actMap = { loading: '1', act1: '1', checkpoint: '1', act2: '2', act3: '3' };
-    const activeAct = actMap[phase] || '1';
-    for (const pill of phasePills) {
-      const a = pill.dataset.showAct;
-      pill.classList.toggle('is-active', a === activeAct);
-      pill.classList.toggle('is-done', Number(a) < Number(activeAct));
-    }
+    musicBtn.textContent = on ? 'Guitar On' : 'Guitar Off';
+    const narrating = getHostConfig().narrate !== false;
+    voiceBtn.setAttribute('aria-pressed', String(narrating));
+    voiceBtn.textContent = narrating ? 'Voice On' : 'Voice Off';
+    replayBtn.hidden = !narrating;
+    pauseBtn.textContent = paused ? '▶ Resume' : '❚❚ Pause';
+    shell.dataset.paused = String(paused);
   }
 
-  function setVoiceUi(state, caption, modeLabel = '') {
-    voiceBar.dataset.state = state; // 'idle' | 'loading' | 'speaking'
-    voiceCaption.textContent = caption || '';
-    if (state === 'loading') {
-      voiceStatus.textContent = '🎙 Preparing Gemini voice…';
-    } else if (state === 'speaking') {
-      voiceStatus.textContent = modeLabel === 'gemini' ? '🎙 Gemini Host Speaking' : '🔊 Host Speaking';
+  function setPaused(on) {
+    paused = on;
+    if (on) {
+      timeline.pause();
+      audio.pauseVoice();
     } else {
-      voiceStatus.textContent = modeLabel === 'gemini' ? '🎙 Gemini Host Ready' : '🎙 Show Host';
+      audio.resumeVoice();
+      timeline.resume();
     }
+    syncControls();
   }
 
-  function speakCurrent(line, { prefetchNext = null, onFinished = null } = {}) {
-    clearTimers();
-    lastSpokenLine = line || '';
-    if (prefetchNext) audio.prefetch(prefetchNext);
-    setVoiceUi('idle', lastSpokenLine);
-
-    if (!lastSpokenLine) {
-      onFinished?.();
-      return;
-    }
-
-    audio.speak(lastSpokenLine, {
-      onLoading: (busy) => {
-        if (busy) setVoiceUi('loading', lastSpokenLine);
-      },
-      onStart: (mode) => {
-        setVoiceUi('speaking', lastSpokenLine, mode);
-      },
-      onEnd: () => {
-        setVoiceUi('idle', lastSpokenLine);
-        onFinished?.();
-      },
-    });
-  }
-
-  function scheduleAutoAdvance(fn, delayMs = 1500) {
-    clearTimers();
-    if (!autoPlay || !open) return;
-    autoTimer = window.setTimeout(() => {
-      autoTimer = null;
-      if (autoPlay && open) fn();
-    }, delayMs);
-  }
-
-  // ---- Renderers for each phase ----
-  function renderLoading(usingGemini, modelLabel = 'Gemini 4 Carbon') {
-    phase = 'loading';
-    clearTimers();
+  function stopScene() {
+    timeline.cancel();
+    clearInterval(cueTimer);
+    cueTimer = null;
+    speaking = false;
+    sayAgain = false;
     audio.stopVoice();
-    navBar.hidden = true;
-    voiceBar.hidden = true;
-    if (rerollBtn) rerollBtn.hidden = true;
-    syncTopControls();
-
-    stageBody.textContent = '';
-    const box = el('div', 'show-loading');
-    box.appendChild(el('div', 'show-spinner', '🐾'));
-    box.appendChild(el('h2', 'show-title', usingGemini ? `${modelLabel} is Studying Your Secret Lists…` : 'Brewing Your Mystery Puppy Name Show…'));
-    box.appendChild(el(
-      'p',
-      'show-sub',
-      usingGemini
-        ? 'Digging deep for sneaky multi-hop nicknames, hidden themes, and hilarious wordplay—keeping every list 100% anonymous!'
-        : 'Scanning for sneaky nicknames, shared themes, and playful word links—keeping every list 100% anonymous!',
-    ));
-    stageBody.appendChild(box);
+    holdBar.classList.remove('is-filling');
   }
 
-  function renderAct1Slide() {
-    phase = 'act1';
-    clearTimers();
-    navBar.hidden = false;
-    voiceBar.hidden = false;
-    syncTopControls();
+  const appear = (...nodes) => { for (const n of nodes) n?.classList.add('is-in'); };
 
-    const slides = plan.clueSlides;
-    const slide = slides[slideIdx];
-    prevBtn.disabled = slideIdx === 0;
-    nextBtn.disabled = false;
-    nextBtn.textContent = slideIdx >= slides.length - 1 ? 'To Name Reveal? ⏭' : 'Next Clue ⏭';
+  // Speaks a line, and starts it over if someone taps Say It Again halfway through.
+  async function say(t, speak) {
+    do {
+      sayAgain = false;
+      await t.wait(0); // stays here while the show is paused
+      speaking = true;
+      await speak();
+      speaking = false;
+    } while (sayAgain && t.alive());
+  }
 
-    audio.playChime('clue');
+  async function replayLine() {
+    const scene = scenes[index];
+    if (!scene) return;
+    if (paused) setPaused(false);
+    if (speaking) {
+      sayAgain = true;
+      audio.stopVoice();
+      return;
+    }
+    // Between lines: hold the scene while the host repeats, then carry on.
+    const t = timeline;
+    t.pause();
+    shell.dataset.paused = 'true';
+    if (scene.type === 'name') await audio.speakName(scene.group);
+    else await audio.speak(scene.line);
+    if (t.alive() && !paused) {
+      t.resume();
+      shell.dataset.paused = 'false';
+    }
+  }
 
-    stageBody.textContent = '';
-    const wrap = el('div', 'show-slide');
-    wrap.appendChild(el('p', 'show-kicker', slide.kicker));
-    wrap.appendChild(el('h2', 'show-title', slide.title));
-
-    const diagramBox = el('div', 'show-diagram-box');
-    diagramBox.appendChild(renderMysteryDiagram(slide));
-    wrap.appendChild(diagramBox);
-
-    const dots = el('div', 'show-dots');
-    slides.forEach((_, idx) => {
-      dots.appendChild(el('span', idx === slideIdx ? 'show-dot is-now' : idx < slideIdx ? 'show-dot is-past' : 'show-dot'));
-    });
-    wrap.appendChild(dots);
-    stageBody.appendChild(wrap);
-
-    const nextNarration = slideIdx + 1 < slides.length
-      ? slides[slideIdx + 1].narration
-      : plan.intermissionPrompt;
-
-    speakCurrent(slide.narration, {
-      prefetchNext: nextNarration,
-      onFinished: () => {
-        scheduleAutoAdvance(() => goNext(), 1600);
-      },
-    });
+  // Voice off plays the whole show as pictures, words and guitar. Mid-line, the line starts over
+  // the new way, so nobody misses it.
+  function toggleVoice() {
+    onNarrateChange?.(getHostConfig().narrate === false);
+    syncControls();
+    if (speaking) {
+      sayAgain = true;
+      audio.stopVoice();
+    }
     onRefreshNav?.();
   }
 
-  function renderCheckpoint() {
-    phase = 'checkpoint';
-    clearTimers();
-    navBar.hidden = true;
-    voiceBar.hidden = false;
-    syncTopControls();
+  async function hold(t, ms) {
+    holdBar.style.animationDuration = `${ms}ms`;
+    holdBar.classList.add('is-filling');
+    await t.wait(ms);
+    holdBar.classList.remove('is-filling');
+  }
 
-    audio.playChime('reveal');
-
+  // ---- What each scene puts on the page. Parts tagged `soak` fade in later, on cue.
+  function drawScene(scene) {
     stageBody.textContent = '';
-    const box = el('div', 'show-checkpoint');
-    box.appendChild(el('div', 'show-big-emoji', '🎉🐾'));
-    box.appendChild(el('p', 'show-kicker', 'Intermission · Couch Check-In'));
-    box.appendChild(el('h2', 'show-title', 'Ready for the Actual Names?'));
-    box.appendChild(el(
-      'p',
-      'show-sub',
-      `We’ll mix all ${plan.totalEntries} picks together in random order—keeping every family member and special guest completely anonymous—and then walk through our graphical map of every nickname & theme connection!`,
-    ));
+    const parts = {};
+    const box = el('div', `scene scene-${scene.type}`);
+    if (scene.type === 'name') {
+      parts.title = el('h2', 'pup-name soak', scene.name);
+      parts.title.style.setProperty('--letters', Math.max(4, scene.name.length));
+      parts.note = el('p', 'scene-note soak', repeatRemark(scene.occurrence));
+      box.append(parts.title, parts.note, el('p', 'scene-count', `${scene.number} of ${scene.total}`));
+      if (scene.number === 1) box.append(button('text-btn', 'Skip to the connections', () => play(scenes.findIndex((s) => s.type === 'connection'))));
+      stageBody.append(box);
+      return parts;
+    }
 
-    const actions = el('div', 'show-cta-row');
-    const goBtn = el('button', 'btn btn-primary btn-lg', `✨ Yes! Start the Anonymous ${plan.totalEntries}-Name Parade`);
-    goBtn.type = 'button';
-    goBtn.id = 'startParadeBtn';
-    goBtn.addEventListener('click', () => {
-      paradeBatchIdx = 0;
-      renderAct2Parade();
-    });
+    parts.title = el('div', 'scene-heading soak');
+    parts.title.append(el('p', 'show-kicker', scene.kicker), el('h2', 'show-title', scene.title));
+    parts.caption = el('p', 'scene-caption soak', scene.line);
+    box.append(parts.title);
 
-    const againBtn = el('button', 'btn btn-secondary', '🔁 Replay Mystery Clues');
-    againBtn.type = 'button';
-    againBtn.addEventListener('click', () => {
-      slideIdx = 0;
-      renderAct1Slide();
-    });
-
-    actions.appendChild(goBtn);
-    actions.appendChild(againBtn);
-    box.appendChild(actions);
-    stageBody.appendChild(box);
-
-    const firstBatchLine = buildParadeBatchLine(0);
-    speakCurrent(plan.intermissionPrompt, { prefetchNext: firstBatchLine });
-    onRefreshNav?.();
-  }
-
-  function totalParadeBatches() {
-    return Math.max(1, Math.ceil(plan.paradeDeck.length / PARADE_BATCH_SIZE));
-  }
-
-  function buildParadeBatchLine(batchIdx) {
-    const start = batchIdx * PARADE_BATCH_SIZE;
-    const slice = plan.paradeDeck.slice(start, start + PARADE_BATCH_SIZE);
-    if (!slice.length) return plan.paradeOutro;
-    const spoken = slice.map((item) => {
-      if (item.occurrence === 2) return `${item.name} — ooh, we heard that one already!`;
-      if (item.occurrence === 3) return `${item.name} — a third time!`;
-      if (item.occurrence >= 4) return `${item.name} — FOUR times, unanimous!!`;
-      return item.name;
-    }).join('... ');
-    if (batchIdx === 0) return `${plan.paradeIntro} ${spoken}.`;
-    return spoken;
-  }
-
-  function renderAct2Parade() {
-    phase = 'act2';
-    clearTimers();
-    navBar.hidden = false;
-    voiceBar.hidden = false;
-    syncTopControls();
-
-    const batches = totalParadeBatches();
-    const isOutro = paradeBatchIdx >= batches;
-    prevBtn.disabled = false;
-    nextBtn.disabled = false;
-    nextBtn.textContent = isOutro ? 'Connection Map ⏭' : (paradeBatchIdx === batches - 1 ? 'Finish Parade ⏭' : 'Next Names ⏭');
-
-    const start = paradeBatchIdx * PARADE_BATCH_SIZE;
-    const currentBatch = isOutro ? [] : plan.paradeDeck.slice(start, start + PARADE_BATCH_SIZE);
-    const revealedSoFar = isOutro
-      ? plan.paradeDeck
-      : plan.paradeDeck.slice(0, start + currentBatch.length);
-
-    stageBody.textContent = '';
-    const wrap = el('div', 'show-parade');
-
-    if (isOutro) {
-      audio.playChime('fanfare');
-      wrap.appendChild(el('p', 'show-kicker', 'Act 2 Complete · All Owners Still Secret!'));
-      wrap.appendChild(el('h2', 'show-title', `All ${plan.totalEntries} Scrambled Names Heard!`));
-
-      const wall = el('div', 'parade-wall');
-      for (const item of plan.paradeDeck) {
+    if (scene.type === 'connection') {
+      parts.graph = renderConnectionGraph(scene.connection);
+      parts.web = el('div', 'scene-web soak');
+      parts.web.append(parts.graph.svg);
+      box.append(parts.web, parts.caption, connectionDots(scene));
+    } else if (scene.type === 'names-wall') {
+      parts.web = el('div', 'parade-wall soak');
+      for (const item of scene.deck) {
         const chip = el('span', item.occurrence >= 2 ? 'parade-chip is-repeat' : 'parade-chip', item.name);
-        if (item.occurrence >= 2) {
-          chip.appendChild(el('em', 'parade-mult', ` ×${item.occurrence}`));
-        }
-        wall.appendChild(chip);
+        parts.web.append(chip);
       }
-      wrap.appendChild(wall);
+      box.append(parts.caption, parts.web);
+    } else {
+      box.append(parts.caption);
+    }
 
-      const ctaRow = el('div', 'show-cta-row');
-      const graphBtn = el('button', 'btn btn-primary btn-lg', '🕸️ Show Graphical Connection Walkthrough!');
-      graphBtn.type = 'button';
-      graphBtn.id = 'startGraphBtn';
-      graphBtn.addEventListener('click', () => {
-        graphIdx = 0;
-        renderAct3Graph();
-      });
-      ctaRow.appendChild(graphBtn);
-      wrap.appendChild(ctaRow);
+    if (scene.type === 'clue') {
+      parts.extra = el('div', 'scene-question soak');
+      const paws = el('p', 'mystery-paws', `${scene.emoji} ${scene.count} hidden ${scene.count === 1 ? 'name' : 'names'}`);
+      parts.extra.append(el('p', 'scene-question-text', scene.question), paws);
+    } else if (scene.type === 'welcome') {
+      parts.extra = el('div', 'scene-source soak');
+      parts.extra.append(el('span', 'show-source-badge', sourceNote));
+      if (canReroll) parts.extra.append(button('text-btn', 'Ask for fresh clues', () => start()));
+    } else if (scene.type === 'intermission') {
+      parts.extra = ctaRow([['btn-primary', 'We’re Ready', 'startParadeBtn', goNext], ['btn-ghost', 'Hear the clues again', '', () => play(1)]]);
+    } else if (scene.type === 'names-wall') {
+      parts.extra = ctaRow([['btn-primary', 'Show Us the Connections', 'startGraphBtn', goNext]]);
+    } else if (scene.type === 'finale') {
+      parts.extra = ctaRow([
+        ['btn-primary', 'See Who Picked What', 'showOpenBoardBtn', () => { close(); onOpenFullBoard?.(); }],
+        ['btn-ghost', 'Watch it again', '', () => play(0)],
+      ]);
+    }
+    if (parts.extra) box.append(parts.extra);
+    stageBody.append(box);
+    return parts;
+  }
 
-      stageBody.appendChild(wrap);
-      const firstWalk = plan.connections[0]?.walkthroughNarration || '';
-      speakCurrent(plan.paradeOutro, { prefetchNext: firstWalk });
-      onRefreshNav?.();
+  function ctaRow(buttons) {
+    const row = el('div', 'show-cta-row soak');
+    for (const [style, text, id, onClick] of buttons) {
+      const b = button(`btn ${style}`, text, onClick);
+      if (id) b.id = id;
+      row.append(b);
+    }
+    return row;
+  }
+
+  function connectionDots(scene) {
+    const row = el('div', 'show-dots');
+    const first = index - scene.index;
+    scenes.filter((s) => s.type === 'connection').forEach((s, i) => {
+      const dot = button(i === scene.index ? 'show-dot is-now' : 'show-dot', '', () => play(first + i));
+      dot.setAttribute('aria-label', `Connection ${i + 1}: ${s.title}`);
+      if (i === scene.index) dot.setAttribute('aria-current', 'true');
+      row.append(dot);
+    });
+    return row;
+  }
+
+  function prefetchAhead(scene) {
+    const next = scenes[index + 1];
+    if (!next) return;
+    preload(next.photo);
+    if (next.type !== 'name') {
+      audio.prefetch(next.line);
+    } else if (scene.type !== 'name') {
+      audio.prefetchNames(next.group.names);
+    } else if (scene.group.position === 0) {
+      const later = scenes[index + scene.group.names.length];
+      if (later?.type === 'name') audio.prefetchNames(later.group.names);
+      else if (later) audio.prefetch(later.line);
+    }
+  }
+
+  // Draws connections in step with the host's words.
+  function followVoice(scene, graph) {
+    const cues = nodeCues(scene.line, scene.connection.nodes.map((n) => n.name));
+    let shown = 0;
+    clearInterval(cueTimer);
+    cueTimer = setInterval(() => {
+      const at = audio.voiceProgress();
+      while (shown < cues.length && at >= cues[shown]) graph.reveal(shown++);
+      if (shown >= cues.length) clearInterval(cueTimer);
+    }, 150);
+  }
+
+  async function playName(t, scene, parts, quick) {
+    await t.wait(quick ? 350 : PACE.nameArrivesMs);
+    await say(t, () => audio.speakName(scene.group, { onStart: () => appear(parts.title) }));
+    if (!t.alive()) return;
+    appear(parts.title);
+    const remark = repeatRemark(scene.occurrence);
+    if (remark) {
+      await t.wait(500);
+      await audio.speak(remark, { onStart: () => appear(parts.note) });
+      if (!t.alive()) return;
+      appear(parts.note);
+    }
+    await t.wait(remark ? PACE.repeatHoldMs : PACE.nameHoldMs);
+    goNext();
+  }
+
+  async function play(at, { quick = false } = {}) {
+    stopScene();
+    index = Math.max(0, Math.min(scenes.length - 1, at));
+    const scene = scenes[index];
+    const t = createTimeline();
+    timeline = t;
+    if (paused) setPaused(false);
+
+    shell.dataset.scene = scene.type;
+    actLabel.textContent = ACT_LABELS[scene.act];
+    navBar.hidden = false;
+    prevBtn.disabled = index === 0;
+    nextBtn.disabled = index === scenes.length - 1;
+    audio.setDuringNames(scene.type === 'name');
+    const parts = drawScene(scene);
+    onRefreshNav?.();
+    prefetchAhead(scene);
+    if (scene.type === 'names-intro') [2, 3].forEach((n) => audio.prefetch(repeatRemark(n)));
+
+    await Promise.race([showPhoto(scene.photo), new Promise((r) => { setTimeout(r, 2500); })]);
+    if (!t.alive()) return;
+    if (scene.type === 'name') {
+      await playName(t, scene, parts, quick);
       return;
     }
 
-    audio.playChime('reveal');
-    wrap.appendChild(el(
-      'p',
-      'show-kicker',
-      `Act 2 · Anonymous Scrambled Parade (${start + 1}–${start + currentBatch.length} of ${plan.totalEntries})`,
-    ));
-
-    // Spotlight row for the current batch of 5 jumbled names
-    const spotGrid = el('div', 'parade-spotlight-grid');
-    const spotCards = currentBatch.map((item, i) => {
-      const card = el('div', item.occurrence >= 2 ? 'parade-card is-repeat' : 'parade-card');
-      if (i === 0) card.classList.add('is-lit');
-      card.appendChild(el('span', 'parade-num', `#${item.index + 1}`));
-      card.appendChild(el('strong', 'parade-name', item.name));
-      if (item.occurrence >= 2) {
-        card.appendChild(el(
-          'span',
-          'parade-repeat-tag',
-          item.occurrence >= 4 ? '🏆 4th Time!!' : `✨ Repeat ×${item.occurrence}!`,
-        ));
-      }
-      spotGrid.appendChild(card);
-      return card;
-    });
-    wrap.appendChild(spotGrid);
-
-    // Gently highlight each card in the batch as the voice reads them
-    let litIdx = 0;
-    spotlightTimer = window.setInterval(() => {
-      litIdx = (litIdx + 1) % spotCards.length;
-      spotCards.forEach((c, idx) => c.classList.toggle('is-lit', idx === litIdx));
-    }, 1150);
-
-    // Compact anonymous wall of names already heard
-    if (revealedSoFar.length > currentBatch.length) {
-      const earlier = revealedSoFar.slice(0, start);
-      const wallHead = el('p', 'parade-wall-label', `Heard so far (${earlier.length} anonymous picks):`);
-      const wall = el('div', 'parade-wall is-compact');
-      for (const item of earlier) {
-        wall.appendChild(el('span', item.occurrence >= 2 ? 'parade-chip is-repeat' : 'parade-chip', item.name));
-      }
-      wrap.appendChild(wallHead);
-      wrap.appendChild(wall);
-    }
-
-    const skipRow = el('div', 'parade-skip-row');
-    const skipBtn = el('button', 'text-btn', 'Skip straight to Connection Map ⏭');
-    skipBtn.type = 'button';
-    skipBtn.addEventListener('click', () => {
-      graphIdx = 0;
-      renderAct3Graph();
-    });
-    skipRow.appendChild(skipBtn);
-    wrap.appendChild(skipRow);
-
-    stageBody.appendChild(wrap);
-
-    const line = buildParadeBatchLine(paradeBatchIdx);
-    const nextLine = paradeBatchIdx + 1 < batches
-      ? buildParadeBatchLine(paradeBatchIdx + 1)
-      : plan.paradeOutro;
-
-    speakCurrent(line, {
-      prefetchNext: nextLine,
-      onFinished: () => {
-        scheduleAutoAdvance(() => goNext(), 1300);
+    await t.wait(quick ? 350 : PACE.photoFirstMs);
+    appear(parts.title);
+    await t.wait(quick ? 700 : PACE.titleSettleMs);
+    appear(parts.web);
+    // Someone who has already seen enough can tap straight away.
+    if (WAITS_FOR_TAP.has(scene.type)) appear(parts.extra);
+    await say(t, () => audio.speak(scene.line, {
+      onStart: () => {
+        appear(parts.caption);
+        if (parts.graph) followVoice(scene, parts.graph);
       },
-    });
-    onRefreshNav?.();
+    }));
+    if (!t.alive()) return;
+    appear(parts.caption);
+    if (parts.graph) scene.connection.nodes.forEach((_, i) => parts.graph.reveal(i));
+
+    await t.wait(PACE.afterVoiceMs);
+    appear(parts.extra);
+    if (WAITS_FOR_TAP.has(scene.type)) return;
+    await hold(t, HOLD_MS[scene.type]);
+    goNext();
   }
 
-  function renderAct3Graph() {
-    phase = 'act3';
-    clearTimers();
-    navBar.hidden = false;
-    voiceBar.hidden = false;
-    syncTopControls();
+  function goNext(options) {
+    if (open && index < scenes.length - 1) play(index + 1, options);
+  }
 
-    const conns = plan.connections;
-    const conn = conns[graphIdx] || conns[0];
-    const isLast = graphIdx >= conns.length - 1;
+  function goPrev(options) {
+    if (open && index > 0) play(index - 1, options);
+  }
 
-    prevBtn.disabled = false;
-    nextBtn.disabled = isLast;
-    nextBtn.textContent = isLast ? 'Finale ✓' : 'Next Connection ⏭';
+  // ---- Opening and closing
+  async function keepScreenOn() {
+    try {
+      wakeLock = await navigator.wakeLock?.request('screen');
+    } catch { /* low battery or unsupported: the screen may dim */ }
+  }
 
-    audio.playChime(isLast ? 'fanfare' : 'reveal');
-
+  function showLoading(photo) {
+    stopScene();
+    shell.dataset.scene = 'loading';
+    actLabel.textContent = '';
+    navBar.hidden = true;
+    showPhoto(photo);
     stageBody.textContent = '';
-    const wrap = el('div', 'show-graph-stage');
-
-    // Clickable pills to hop between every connection from Act 1
-    const tabs = el('div', 'graph-tabs');
-    conns.forEach((c, idx) => {
-      const btn = el('button', idx === graphIdx ? 'graph-tab is-active' : 'graph-tab', `${c.emoji} ${c.bridgeLabel}`);
-      btn.type = 'button';
-      btn.addEventListener('click', () => {
-        graphIdx = idx;
-        renderAct3Graph();
-      });
-      tabs.appendChild(btn);
-    });
-    wrap.appendChild(tabs);
-
-    wrap.appendChild(el(
-      'p',
-      'show-kicker',
-      `Act 3 · Connection ${graphIdx + 1} of ${conns.length} (${conn.kind === 'nickname' ? 'Nickname Bridge' : conn.kind === 'theme' ? 'Shared Theme' : conn.kind === 'wordplay' ? 'Wordplay Link' : 'Exact Overlaps'})`,
-    ));
-    wrap.appendChild(el('h2', 'show-title', `${conn.emoji} ${conn.bridgeLabel}`));
-
-    const diagramBox = el('div', 'show-diagram-box is-revealed');
-    diagramBox.appendChild(renderConnectionGraph(conn));
-    wrap.appendChild(diagramBox);
-
-    // Finale action row (always available on Act 3, highlighted on last slide)
-    const finaleRow = el('div', 'show-cta-row');
-    const boardBtn = el(
-      'button',
-      isLast ? 'btn btn-primary btn-lg' : 'btn btn-secondary',
-      '📋 Reveal Who Picked What & Build Shortlist',
-    );
-    boardBtn.type = 'button';
-    boardBtn.id = 'showOpenBoardBtn';
-    boardBtn.addEventListener('click', () => {
-      close();
-      onOpenFullBoard?.();
-    });
-
-    const replayShowBtn = el('button', 'btn btn-ghost', '🔁 Replay Show');
-    replayShowBtn.type = 'button';
-    replayShowBtn.addEventListener('click', () => {
-      slideIdx = 0;
-      renderAct1Slide();
-    });
-
-    finaleRow.appendChild(boardBtn);
-    finaleRow.appendChild(replayShowBtn);
-    wrap.appendChild(finaleRow);
-
-    stageBody.appendChild(wrap);
-
-    const nextWalk = graphIdx + 1 < conns.length ? conns[graphIdx + 1].walkthroughNarration : null;
-    speakCurrent(conn.walkthroughNarration, {
-      prefetchNext: nextWalk,
-      onFinished: () => {
-        if (!isLast) scheduleAutoAdvance(() => goNext(), 1900);
-      },
-    });
-    onRefreshNav?.();
-  }
-
-  // ---- Navigation helpers ----
-  function goNext() {
-    if (!plan) return;
-    if (phase === 'act1') {
-      if (slideIdx + 1 < plan.clueSlides.length) {
-        slideIdx += 1;
-        renderAct1Slide();
-      } else {
-        renderCheckpoint();
-      }
-    } else if (phase === 'act2') {
-      const batches = totalParadeBatches();
-      if (paradeBatchIdx < batches) {
-        paradeBatchIdx += 1;
-        renderAct2Parade();
-      } else {
-        graphIdx = 0;
-        renderAct3Graph();
-      }
-    } else if (phase === 'act3') {
-      if (graphIdx + 1 < plan.connections.length) {
-        graphIdx += 1;
-        renderAct3Graph();
-      }
-    }
-  }
-
-  function goPrev() {
-    if (!plan) return;
-    if (phase === 'act1') {
-      if (slideIdx > 0) {
-        slideIdx -= 1;
-        renderAct1Slide();
-      }
-    } else if (phase === 'act2') {
-      if (paradeBatchIdx > 0) {
-        paradeBatchIdx -= 1;
-        renderAct2Parade();
-      } else {
-        renderCheckpoint();
-      }
-    } else if (phase === 'act3') {
-      if (graphIdx > 0) {
-        graphIdx -= 1;
-        renderAct3Graph();
-      } else {
-        paradeBatchIdx = totalParadeBatches();
-        renderAct2Parade();
-      }
-    }
+    const box = el('div', 'scene scene-loading');
+    box.append(el('p', 'show-kicker', 'One moment'), el('h2', 'show-title', 'Reading Your Lists'), el('p', 'scene-caption is-in', 'Looking for the nicknames, themes and small coincidences that tie them together.'));
+    stageBody.append(box);
   }
 
   async function start({ customPlan = null } = {}) {
     open = true;
     backdrop.hidden = false;
+    onEnterShow?.();
+    keepScreenOn();
     const cfg = getHostConfig();
     audio.setMusicEnabled(cfg.music !== false);
     audio.startMusic();
-    onRefreshNav?.();
+    paused = false;
+    syncControls();
 
+    const photos = createPhotoDeck();
     const listsMap = getLists();
-    let built = null;
+    let plan = customPlan;
+    canReroll = false;
+    sourceNote = 'Written with your chat AI';
 
-    if (customPlan) {
-      built = customPlan;
-      sourceBadge.textContent = '✨ Custom Chat AI Script';
-      if (rerollBtn) rerollBtn.hidden = true;
-    } else {
+    if (!plan) {
       const canCallGemini = Boolean(cfg.apiKey || cfg.cloudHasGemini);
-      renderLoading(canCallGemini, cfg.model || 'gemini-4-carbon');
+      sourceNote = canCallGemini ? 'Built-in clues (Gemini wasn’t available)' : 'Built-in clues';
       if (canCallGemini) {
+        showLoading(photos.next('curious'));
+        onRefreshNav?.();
         const res = await generateGeminiShowPlan({
           apiKey: cfg.apiKey,
           cloudClient: cfg.cloudHasGemini ? cfg.cloudClient : null,
@@ -540,71 +417,53 @@ export function createCouchShow({
         });
         if (!open) return;
         if (res.ok && res.plan) {
-          built = res.plan;
-          sourceBadge.textContent = res.viaCloud
-            ? `☁️ Live ${res.model} (Family Cloud)`
-            : `✨ Live ${res.model}`;
-          if (rerollBtn) rerollBtn.hidden = false;
+          plan = res.plan;
+          sourceNote = `Written by ${res.model}`;
+          canReroll = true;
         }
       }
-
-      if (!built) {
-        built = buildLocalShowPlan(listsMap);
-        sourceBadge.textContent = canCallGemini
-          ? '🐾 Built-in Detective (Gemini fallback)'
-          : '🐾 Built-in Detective · Connect Family Cloud or paste Chat script!';
-        if (rerollBtn) rerollBtn.hidden = true;
-      }
+      plan ||= buildLocalShowPlan(listsMap);
     }
 
-    if (!open) return;
-    plan = built;
-    slideIdx = 0;
-    paradeBatchIdx = 0;
-    graphIdx = 0;
-    renderAct1Slide();
+    scenes = buildScenes(plan, photos);
+    play(0);
   }
 
   function close() {
     if (!open) return;
     open = false;
-    clearTimers();
-    audio.stopVoice();
+    stopScene();
+    scenes = [];
     audio.stopMusic();
+    wakeLock?.release().catch(() => {});
+    wakeLock = null;
     backdrop.hidden = true;
     stageBody.textContent = '';
-    voiceCaption.textContent = '';
     onExitToVault?.();
     onRefreshNav?.();
   }
 
-  // Event wiring
-  prevBtn.addEventListener('click', goPrev);
-  nextBtn.addEventListener('click', goNext);
-  replayBtn.addEventListener('click', () => {
-    if (lastSpokenLine) speakCurrent(lastSpokenLine);
-  });
-  autoBtn.addEventListener('click', () => {
-    autoPlay = !autoPlay;
-    if (!autoPlay) clearTimers();
-    syncTopControls();
-  });
+  prevBtn.addEventListener('click', () => goPrev({ quick: true }));
+  nextBtn.addEventListener('click', () => goNext({ quick: true }));
+  replayBtn.addEventListener('click', replayLine);
+  pauseBtn.addEventListener('click', () => setPaused(!paused));
+  voiceBtn.addEventListener('click', toggleVoice);
   musicBtn.addEventListener('click', () => {
     audio.setMusicEnabled(!audio.isMusicEnabled());
-    syncTopControls();
+    syncControls();
   });
-  if (rerollBtn) {
-    rerollBtn.addEventListener('click', () => {
-      if (open) start();
-    });
-  }
-  exitBtn.addEventListener('click', close);
+  $('showExitBtn').addEventListener('click', close);
 
   window.addEventListener('keydown', (e) => {
     if (!open) return;
     if (e.key === 'Escape') close();
-    else if (e.key === 'ArrowRight') goNext();
-    else if (e.key === 'ArrowLeft') goPrev();
+    else if (e.key === 'ArrowRight') goNext({ quick: true });
+    else if (e.key === 'ArrowLeft') goPrev({ quick: true });
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!open) return;
+    if (document.hidden) setPaused(true);
+    else keepScreenOn(); // the browser drops the lock whenever the page is hidden
   });
 
   return {
