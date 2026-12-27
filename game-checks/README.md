@@ -632,13 +632,15 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   (reads each bag food's Well Fed bonus from its tooltip and eats the one with the most Spell Damage,
   such as Baked Salmon or Nightfin Soup, else Intellect, else Stamina, else Spirit. Hover to see
   which food; Diagnostics shows "Food box: …"), **Soulstone**
-  (tracks target + 30-minute cooldown), **Healthstones** (only in a raid; below), and a color-coded **Raid group buffs**
+  (tracks target + 30-minute cooldown), **Healthstones** (below), and a color-coded **Raid group buffs**
   summary (`X/6`, green/yellow/red; hover to see which raid buffs—including variants like Arcane
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing,
   and click to post any missing buffs to `/p` and `/ra`). A line filled by another spell names it:
   `+ Arcane Intellect (Arcane Brilliance)`.
-  **Healthstones** (1.30.0, `Stones.lua`, Warlock only): in a raid group of up to 20, not in a battleground, the box shows how
-  many have a Healthstone ("3/10") and glows until everyone does. Everyone is owed one from the start; you count while
+  **Healthstones** (1.30.1, `Stones.lua`, Warlock only), between the soulstone and the raid buffs: a green 1 with one in your
+  bags, a red 0 without, and a click makes one. In a raid group of up to 20, not in a battleground, it shows how
+  many have a Healthstone ("3/10") and glows until everyone does: red, yellow with a quarter or less missing, then green.
+  Everyone is owed one from the start; you count while
   one is in your bags, the others once a trade with your stone went through (or WoW says they have one already).
   - **Click** with none in your bags: Create Healthstone. With one: it targets the nearest player you owe, opens the trade
     and puts the stone in; you press Trade. In a raid WoW gives no positions, so "nearest" goes by steps: trading range,
