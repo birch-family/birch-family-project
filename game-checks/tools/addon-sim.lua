@@ -1566,7 +1566,7 @@ check(not byId.armor.glow.shown and byId.armor.timer.text == "20m",
 check(not byId.oil.glow.shown and byId.oil.timer.text == "25m",
   "active main-hand Wizard Oil stops glowing and shows countdown")
 
--- Wizard Oil and a spellstone share the main hand and replace each other: exactly one box shows the
+-- Wizard Oil and a spellstone share the main hand. With one enchant on it exactly one box shows the
 -- main-hand timer, also when the game's tooltip doesn't name the enchant.
 do
   local tip = {} -- the main-hand tooltip's lines
@@ -1590,7 +1590,7 @@ do
   fire("UNIT_INVENTORY_CHANGED", "player"); settle()
   check(owner() == "spellstone" and byId.oil.timer.text ~= "1h00" and byId.spellstone.cd.cdDur == 3600
     and WarlockSixtyDB.diag.mainhand == "enchant 9001: Spellstone box (box clicked)"
-    and WarlockSixtyDB.opt.mhKinds[9001] == "spellstone",
+    and WarlockSixtyDB.opt.mhIds[9001] == "spellstone",
     "a spellstone applied over Wizard Oil moves the timer to the Spellstone box, not both")
 
   byId.oil.scripts.PreClick(byId.oil, "LeftButton")
@@ -1615,6 +1615,42 @@ do
   mh(nil)
   fire("UNIT_INVENTORY_CHANGED", "player"); settle()
   check(owner() == "", "with no main-hand enchant neither box shows a timer")
+
+  -- Forever's weapons hold both at once: an imbue (the spellstone) and a temporary enchant (the oil). The old call
+  -- says only the imbue, so the oil box said "missing" with the oil on (the owner's report of 2026-12-27).
+  ;(function()
+  local both, keepItem = {}, C_Item
+  local oilText = function() return "Brilliant Wizard Oil (28 min)" end
+  C_Item = setmetatable({ GetWeaponEnchantInfo = function(slot) return slot == 0 and both or {} end }, { __index = keepItem })
+  local function on(list, lines) -- { id, minutes, type }
+    both = {}
+    for _, e in ipairs(list) do both[#both + 1] = { hasEnchant = true, enchantType = e[3], timeLeft = e[2] * 60000, charges = 0, enchantID = e[1], enchantIconID = 1 } end
+    local top = list[1] or {}
+    mh(top[1], top[2], lines)
+    fire("WEAPON_ENCHANT_CHANGED"); settle()
+  end
+  on({ { 8061, 58, 3 }, { 8100, 28, 2 } }, { "Staff", "Spellstone 3 (58 min)", oilText() })
+  check(rbs.oil.active and rbs.spellstone.active and not byId.oil.glow.shown and byId.oil.timer.text == "28m" and byId.spellstone.timer.text == "58m",
+    "a spellstone and wizard oil on one weapon: both boxes show their own time (oil " .. tostring(byId.oil.timer.text) .. ", stone " .. tostring(byId.spellstone.timer.text) .. ")")
+  check(WarlockSixtyDB.diag.mainhand:find("8061", 1, true) and WarlockSixtyDB.diag.mainhand:find("8100", 1, true), "Diagnostics names both: " .. WarlockSixtyDB.diag.mainhand)
+  on({ { 8100, 28, 2 }, { 8061, 58, 3 } }, { "Staff", "Spellstone 3 (58 min)", "+36 spell damage (28 min)" })
+  check(byId.oil.timer.text == "28m" and byId.spellstone.timer.text == "58m", "...in either order, and when the tooltip doesn't say it's an oil")
+  on({ { 8300, 20, 3 }, { 8301, 50, 2 } }, { "Staff", "Spellstone 3 (50 min)", "Wizard Oil (20 min)" })
+  check(byId.oil.timer.text == "20m" and byId.spellstone.timer.text == "50m", "...the tooltip's own times decide, whatever kind WoW calls each")
+  on({ { 8061, 40, 3 }, { 8100, 28, 2 } }, {})
+  check(rbs.oil.active and rbs.spellstone.active and byId.oil.timer.text == "28m", "...and with no tooltip at all")
+  on({ { 8061, 40, 3 } }, { "Staff", "Spellstone 3 (40 min)" })
+  check(rbs.spellstone.active and not rbs.oil.active, "the oil runs out: only its box says so")
+  on({ { 8061, 28, 3 }, { 8100, 28, 2 } }, { "Staff", "Spellstone 3 (28 min)", oilText() })
+  check(rbs.spellstone.active and rbs.oil.active, "both put on in the same minute")
+  on({ { 8100, 28, 2 } }, { "Staff", "Spellstone 3 (28 min)" })
+  check(rbs.oil.active and not rbs.spellstone.active, "the spellstone goes, and a tooltip that lags doesn't turn the oil into one")
+  on({ { 8100, 30, 2 } }, { "Staff", oilText() })
+  check(rbs.oil.active and not rbs.spellstone.active, "oil alone")
+  on({ { 1900, 0, 1 } }, { "Staff", "Enchanted: Spirit +9" })
+  check(not rbs.oil.active and not rbs.spellstone.active, "an enchanter's own enchant is neither")
+  C_Item = keepItem
+  end)()
 
   W.SetInventoryItem, W.NumLines = nil, nil
   mh(2628, 25)
