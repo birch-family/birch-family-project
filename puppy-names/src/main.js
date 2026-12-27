@@ -46,6 +46,7 @@ import {
 } from './cloud-sync.js';
 import { buildVersions, describeDevice, sameNames } from './history.js';
 import { createVaultSync } from './vault-sync.js';
+import { describeListStatus, describeSaveStatus } from './save-status.js';
 import { createGoldenMeadow } from './meadow.js';
 import { createCouchShow } from './show-ui.js';
 
@@ -74,6 +75,11 @@ const addGuestBtn = document.getElementById('addGuestBtn');
 const revealAllBtn = document.getElementById('revealAllBtn');
 const revealEarlyBtn = document.getElementById('revealEarlyBtn');
 const demoBtn = document.getElementById('demoBtn');
+const saveStatus = document.getElementById('saveStatus');
+const saveStatusTitle = document.getElementById('saveStatusTitle');
+const saveStatusDetail = document.getElementById('saveStatusDetail');
+const saveStatusBtn = document.getElementById('saveStatusBtn');
+const entrySaveNote = document.getElementById('entrySaveNote');
 const vaultView = document.getElementById('vaultView');
 const revealView = document.getElementById('revealView');
 const replayShowFromBoardBtn = document.getElementById('replayShowFromBoardBtn');
@@ -189,6 +195,7 @@ let cloudConnected = false;
 let cloudHasGemini = false;
 let cloudAuthRequired = false;
 let cloudLastError = '';
+let syncsInFlight = 0;
 let hostApiKey = loadSavedGeminiKey();
 let hostSettings = loadHostSettings();
 let customScriptRaw = loadSavedCustomScript();
@@ -223,17 +230,8 @@ function modelDisplayName(modelId) {
 }
 
 function syncHostBadge() {
-  if (cloudConnected && cloudHasGemini) {
-    hostSetupLabel.textContent = 'Synced · Gemini ✓';
-  } else if (cloudConnected) {
-    hostSetupLabel.textContent = 'Cloud Synced ✓';
-  } else if (cloudAuthRequired) {
-    hostSetupLabel.textContent = 'Unlock Sync';
-  } else if (hostApiKey) {
-    hostSetupLabel.textContent = `${modelDisplayName(hostSettings.model)} ✓`;
-  } else {
-    hostSetupLabel.textContent = 'Family Cloud';
-  }
+  // Only a settings button: whether names are saved is reported by renderSaveStatus().
+  hostSetupLabel.textContent = cloudAuthRequired ? 'Unlock Sync' : 'Cloud & AI Settings';
   syncNowBtn.hidden = !canUseCloud();
 }
 
@@ -264,6 +262,8 @@ function updateCloudStatusEl() {
 async function syncWithCloud({ silent = false } = {}) {
   if (!canUseCloud()) return false;
   if (!silent) syncNowBtn.disabled = true;
+  syncsInFlight += 1;
+  renderSaveStatus();
   try {
     const res = await vaultSync.sync();
     cloudConnected = Boolean(res.ok);
@@ -275,9 +275,55 @@ async function syncWithCloud({ silent = false } = {}) {
     if (res.ok) render();
     return cloudConnected;
   } finally {
+    syncsInFlight -= 1;
     syncNowBtn.disabled = false;
+    renderSaveStatus();
   }
 }
+
+const SAVE_ACTION_TEXT = { passcode: 'Enter passcode', retry: 'Try again', save: 'Save now' };
+
+function currentSaveStatus() {
+  const { confirmedAt, unsaved, otherUnsaved } = vaultSync.savedState();
+  const status = describeSaveStatus({
+    mode: isDemoQuery ? 'demo' : canUseCloud() ? 'cloud' : 'device',
+    unsaved,
+    otherUnsaved,
+    busy: syncsInFlight > 0,
+    authRequired: cloudAuthRequired,
+    failed: Boolean(cloudLastError),
+    confirmedAt,
+    time: confirmedAt ? new Date(confirmedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '',
+  });
+  return { status, unsaved, confirmed: confirmedAt > 0 };
+}
+
+function renderSaveStatus() {
+  const { status, unsaved, confirmed } = currentSaveStatus();
+  saveStatus.dataset.tone = status.tone;
+  if (saveStatusTitle.textContent !== status.title) saveStatusTitle.textContent = status.title; // announced once, not every check
+  saveStatusDetail.textContent = status.detail;
+  saveStatusBtn.hidden = !status.action;
+  saveStatusBtn.dataset.action = status.action || '';
+  saveStatusBtn.textContent = SAVE_ACTION_TEXT[status.action] || '';
+
+  for (const line of vaultView.querySelectorAll('.card-save')) {
+    const id = line.dataset.list;
+    const info = describeListStatus(status, unsaved[id] || 0, (state.lists[id] || []).length, confirmed);
+    line.hidden = !info;
+    line.dataset.tone = info?.tone || '';
+    line.textContent = info?.text || '';
+  }
+
+  const waiting = activeListId ? unsaved[activeListId] || 0 : 0;
+  entrySaveNote.hidden = !waiting || status.tone === 'muted';
+  entrySaveNote.textContent = `${waiting} ${waiting === 1 ? 'change' : 'changes'} not saved yet. Tap Submit to save to Family Cloud.`;
+}
+
+saveStatusBtn.addEventListener('click', () => {
+  if (saveStatusBtn.dataset.action === 'passcode') openHostSetup();
+  else syncWithCloud({ silent: false });
+});
 
 // Syncs a list edit; when the cloud can't be reached, logs the edit here so History still has it.
 async function syncListChange(listId, before, kind = 'saved') {
@@ -782,6 +828,7 @@ function handleMemberOpen(listId) {
 
 function renderEntryModal() {
   if (!activeListId) return;
+  renderSaveStatus();
   const member = memberById(activeListId);
   const names = state.lists[activeListId] || [];
   const count = names.length;
@@ -1089,6 +1136,9 @@ function renderVaultCards(prog) {
     actionBtn.type = 'button';
     actionBtn.addEventListener('click', () => handleMemberOpen(member.id));
     foot.appendChild(actionBtn);
+    const saveLine = el('p', 'card-save');
+    saveLine.dataset.list = member.id;
+    foot.appendChild(saveLine);
     card.appendChild(foot);
 
     vaultView.appendChild(card);
@@ -1272,6 +1322,7 @@ function render() {
 
   if (state.revealed) {
     renderRevealView();
+    renderSaveStatus();
     return;
   }
 
@@ -1314,6 +1365,7 @@ function render() {
   }
 
   renderVaultCards(prog);
+  renderSaveStatus();
 }
 
 // Form & button event handlers

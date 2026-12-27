@@ -350,6 +350,104 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Save status: is what's on screen really in Family Cloud? */
+.save-status {
+  --tone: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 0.75rem;
+  max-width: 420px;
+  margin: 0.95rem auto 0;
+  padding: 0.7rem 0.85rem;
+  border-radius: 14px;
+  border: 2px solid var(--tone);
+  background: var(--surface-strong);
+  text-align: left;
+}
+
+.save-status[data-tone='good'],
+.card-save[data-tone='good'] { --tone: var(--led-green); }
+
+.save-status[data-tone='bad'],
+.card-save[data-tone='bad'] { --tone: var(--led-red); }
+
+.save-status[data-tone='warn'],
+.save-status[data-tone='busy'],
+.card-save[data-tone='busy'] { --tone: var(--gold); }
+
+.save-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--tone);
+  color: #fff;
+  font-weight: 800;
+}
+
+.save-icon::before { content: '–'; }
+.save-status[data-tone='good'] .save-icon::before { content: '✓'; }
+.save-status[data-tone='bad'] .save-icon::before,
+.save-status[data-tone='warn'] .save-icon::before { content: '!'; }
+.save-status[data-tone='busy'] .save-icon::before { content: '…'; }
+
+.save-text {
+  flex: 1 1 180px;
+  display: flex;
+  flex-direction: column;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.save-text strong {
+  font-size: 0.98rem;
+  color: var(--text);
+}
+
+.card-save {
+  --tone: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  margin: 0.55rem 0 0;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.card-save[hidden] {
+  display: none;
+}
+
+.card-save::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--tone);
+}
+
+.entry-modal .modal-foot {
+  position: sticky;
+  bottom: -1.35rem; /* cancels the card's own padding so Submit stays in view on long lists */
+  margin: 0 -1.35rem -1.35rem;
+  padding: 0.75rem 1.35rem 1.35rem;
+  background: var(--surface-strong);
+}
+
+.entry-save-note {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text);
+  text-align: center;
+}
+
 /* Status banner */
 .banner-card {
   display: flex;
@@ -1108,6 +1206,7 @@ body {
   flex-direction: column;
   gap: 0.4rem;
   min-height: 110px;
+  flex-shrink: 0; /* let the dialog scroll instead of sliding rows under the buttons */
 }
 
 .entry-item {
