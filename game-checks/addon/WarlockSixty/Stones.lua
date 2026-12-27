@@ -6,13 +6,13 @@
 -- there's one in your bags. The others count once a trade with a Healthstone from you went through.
 --   Click with none in your bags: casts Create Healthstone.
 --   Click with one: targets the nearest player you owe, opens the trade and puts the stone in. You press Trade.
--- The list next to the bar names everyone you owe. Click a name to tick it off or put it back; click its header to
--- see everybody.
+-- The box's tooltip names who has one and who needs one. Right-click: puts your target back on (or takes them off).
 --
--- Someone using theirs: WoW doesn't let addons listen to the combat log (COMBAT_LOG_EVENT_UNFILTERED is restricted), so
--- this goes by the cast event of each group member. For other players WoW hides which spell it was, unless Blizzard marked
--- that spell as never hidden (C_Secrets.GetSpellCastSecrecy). Diagnostics' "Healthstones" line says which it is.
--- When it's hidden nothing can be noticed, and a click on the name is the way to put someone back.
+-- Someone using theirs: WoW hides from addons what other players cast (1.30.2 listened: 74 of 74 casts hidden), and the
+-- combat log is closed to addons. What an addon may read, out of combat, is WoW's own damage meter: the spells each
+-- player healed with, fight by fight. A Healthstone is one of them, so this looks there after each fight. A use
+-- outside a fight probably isn't in it. The meter has to be on (Settings, Advanced: damageMeterEnabled); Diagnostics' "Healthstones"
+-- line says what it gave.
 
 local _, ns = ...
 ns = ns or {}
@@ -35,10 +35,10 @@ local bag = { n = 0 } -- your own: how many, the first one's bag, slot, name, id
 local trade, last    -- the open trade { guid, name, offered, both, bag }, and the one that just closed
 local giving         -- the click that asked for a trade: { guid, unit, name, at }
 local tried = {}     -- guid -> when a trade was last asked for
-local seen = { shown = 0, hidden = 0, used = 0 } -- other players' casts: readable or not, and Healthstones among them
+local FIGHTS = 4 -- how many of the meter's fights are looked at
+local meter = { fights = 0, players = 0, stones = 0, hidden = 0, used = 0 } -- the last look at WoW's meter
+local scan, toggleTarget -- (below)
 local note = {}      -- for Diagnostics: how the last trade went
-local all = false    -- the list shows everybody, not only those you owe
-local list
 
 local function secret(v) return issecretvalue ~= nil and issecretvalue(v) and true or false end
 local function ask(fn, ...)
@@ -77,7 +77,7 @@ end
 local function forget()
   local o = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.opt
   if type(o) == "table" then o.stones = nil end
-  tried, giving, all = {}, nil, false
+  tried, giving = {}, nil
 end
 
 --- In a group this keeps track of?
@@ -134,6 +134,7 @@ local function tally()
 end
 
 local function set(guid, on)
+  if on then scan(true) end
   store().has[guid] = on and true or nil
   redraw()
 end
@@ -183,15 +184,12 @@ end
 local function diag()
   local d = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.diag
   if type(d) ~= "table" then return end
-  local levels, had = {}, {}
-  for _, id in ipairs({ bag.id and select(2, ask(GetItemSpell or (C_Item and C_Item.GetItemSpell), bag.id)) or 0, USES[1], USES[4], USES[7] }) do
-    local v = id ~= 0 and not had[id] and ask(C_Secrets and C_Secrets.GetSpellCastSecrecy, id)
-    if v then had[id] = true; levels[#levels + 1] = id .. " " .. (({ [0] = "never", [1] = "always", [2] = "sometimes" })[v] or tostring(v)) end
-  end
   local n, of = tally()
-  local line = ("%s; %d in bags%s; casts %s; hidden by WoW: %s; others' casts read %d, hidden %d, Healthstones used %d; last trade: %s"):format(
+  local on = ask(C_CVar and C_CVar.GetCVar or GetCVar, "damageMeterEnabled")
+  local line = ("%s; %d in bags%s; casts %s; last trade: %s; WoW's meter: %s, %d fights, read %d players, %d Healthstones in them, %d hidden, other heals: %s; uses noticed %d"):format(
     M.on() and ("%d/%d have one"):format(n, of) or "not in a group of up to 20", bag.n, bag.name and (" (" .. bag.name .. ", item " .. bag.id .. ")") or "",
-    createSpell(), #levels > 0 and table.concat(levels, ", ") or "not said", seen.shown, seen.hidden, seen.used, note.trade or "none yet")
+    createSpell(), note.trade or "none yet", not C_DamageMeter and "none" or on == "1" and "on" or "setting " .. tostring(on), meter.fights, meter.players, meter.stones, meter.hidden,
+    meter.names and #meter.names > 0 and table.concat(meter.names, ", ") or "none", meter.used)
   if d.stones ~= line then d.stones = line end
 end
 
@@ -209,8 +207,8 @@ function M.read(st)
     local n, of = tally()
     st.have, st.total = n, of
     st.active = of > 0 and n == of
-    st.owe = {}
-    for _, p in ipairs(members) do if not p.has then st.owe[#st.owe + 1] = p end end
+    st.members = members
+    st.meterOff = ask(C_CVar and C_CVar.GetCVar or GetCVar, "damageMeterEnabled") == "0"
     if bag.n == 0 then st.macro = "/cast " .. createSpell()
     else
       local p = nearest()
@@ -218,12 +216,14 @@ function M.read(st)
     end
   end
   diag()
-  M.draw()
 end
 
 --- Just before the click acts: with a stone in the bags, aim it at whoever is nearest now.
-function M.before(button)
+function M.before(button, click)
   giving = nil
+  M.right = click == "RightButton" and M.on()
+  if not fighting() then button:SetAttribute("type2", M.on() and "none" or "macro") end
+  if M.right then return end
   if fighting() or bag.n == 0 or (IsShiftKeyDown and IsShiftKeyDown()) or not M.on() then return end
   local p = nearest()
   local macro = p and "/target [@" .. p.unit .. "]" or ""
@@ -265,6 +265,7 @@ end
 
 --- Just after the click: open the trade with the one it targeted, the stone on the cursor.
 function M.after()
+  if M.right then M.right = nil; toggleTarget(); return end
   local g = giving
   if not g then
     if bag.n > 0 and not fighting() and M.on() and not (IsShiftKeyDown and IsShiftKeyDown()) then
@@ -350,122 +351,90 @@ local function closed()
   end)
 end
 
--- ---------- someone uses theirs ----------
-local function used(unit, spell)
-  if secret(spell) then seen.hidden = seen.hidden + 1; return end
-  seen.shown = seen.shown + 1
-  if isUse[spell] == nil then -- each spell's name is looked up once
-    local info = ask(C_Spell and C_Spell.GetSpellInfo, spell)
-    local name = type(info) == "table" and info.name or ask(GetSpellInfo, spell)
-    isUse[spell] = isName(name) and not name:lower():find("create", 1, true) or false
+-- ---------- someone used theirs ----------
+local function isStoneSpell(id)
+  if isUse[id] == nil then -- each spell's name is looked up once
+    local info = ask(C_Spell and C_Spell.GetSpellInfo, id)
+    local name = type(info) == "table" and info.name or ask(GetSpellInfo, id)
+    isUse[id] = isName(name) and not name:lower():find("create", 1, true) or false
   end
-  if not isUse[spell] then return end
-  local p = find(ask(UnitGUID, unit))
-  if not p or p.me then return end -- (your own: the bags say)
-  seen.used = seen.used + 1
-  if not p.has then return end
-  if ns.tools and ns.tools.buzz then ns.tools.buzz("care") end
-  say(p.name .. " used their Healthstone and needs a new one.")
-  set(p.guid, false)
+  return isUse[id]
 end
 
--- ---------- the list ----------
-local ROW = 15
-local function color(class)
-  local c = RAID_CLASS_COLORS and class and RAID_CLASS_COLORS[class]
-  return c and c.r or 1, c and c.g or 1, c and c.b or 1
+-- The newest few fights the meter has.
+local function fights()
+  local list, ids = ask(C_DamageMeter and C_DamageMeter.GetAvailableCombatSessions), {}
+  for _, f in ipairs(type(list) == "table" and list or {}) do
+    if type(f) == "table" and not secret(f.sessionID) and type(f.sessionID) == "number" then ids[#ids + 1] = f.sessionID end
+  end
+  table.sort(ids, function(a, b) return a > b end)
+  meter.fights = #ids
+  for i = #ids, FIGHTS + 1, -1 do ids[i] = nil end
+  return ids
 end
 
-local function buildList()
-  local anchor = ns.raidBuffs.ui().bar
-  if not anchor then return end
-  list = CreateFrame("Frame", "JBStonesList", UIParent)
-  list:SetFrameStrata("MEDIUM")
-  list:SetClampedToScreen(true)
-  list:EnableMouse(true)
-  local bg = list:CreateTexture(nil, "BACKGROUND")
-  bg:SetAllPoints()
-  bg:SetColorTexture(0.06, 0.04, 0.10, 0.82)
-  local function row(y)
-    local r = CreateFrame("Button", nil, list)
-    r:SetSize(136, ROW)
-    r:SetPoint("TOPLEFT", list, "TOPLEFT", 2, y)
-    r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    r:SetHighlightTexture("Interface\\Buttons\\UI-Listbox-Highlight")
-    r.text = r:CreateFontString(nil, "OVERLAY")
-    r.text:SetFont("Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
-    r.text:SetPoint("LEFT", 3, 0)
-    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    return r
-  end
-  list.head = row(-3)
-  list.head:SetScript("OnClick", safe("list", function() all = not all; M.draw() end))
-  list.head:SetScript("OnEnter", safe("list", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText("Healthstones", 1, 0.82, 0)
-    GameTooltip:AddLine(all and "Click to list only those you owe." or "Click to list everybody, to put someone back who used theirs.", 0.7, 0.9, 1, true)
-    if seen.used == 0 and seen.hidden > 0 then
-      GameTooltip:AddLine("WoW hides from addons what other players cast, so someone using theirs may not show here by itself.", 1, 0.82, 0.2, true)
-    end
-    GameTooltip:Show()
-  end))
-  list.rows = {}
-  for i = 1, MAX do
-    local r = row(-3 - i * (ROW + 1))
-    r:SetScript("OnClick", safe("list", function(self)
-      if self.guid then set(self.guid, not self.has) end
-    end))
-    r:SetScript("OnEnter", safe("list", function(self)
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-      GameTooltip:SetText(self.who or "", 1, 1, 1)
-      GameTooltip:AddLine(self.me and "You: counts while there's one in your bags." or self.has and "Has one. Click when they need a new one." or "Click if they have one already.", 0.7, 0.9, 1, true)
-      GameTooltip:Show()
-    end))
-    list.rows[i] = r
-  end
-  -- Who is nearest changes as people move: looked at once a second while the list is up.
-  local since = 0
-  list:SetScript("OnUpdate", safe("list", function(_, dt)
-    since = since + (tonumber(dt) or 0)
-    if since < 1 then return end
-    since = 0
-    M.draw()
-  end))
-end
-
---- Draws the list. Away in a fight, so it's not in the way (the box still glows, and chat says who).
-function M.draw()
-  local on = #members > 0 and not fighting() and ns.raidBuffs and ns.raidBuffs.ui().bar and ns.raidBuffs.ui().bar:IsShown()
-  if not on then if list then list:Hide() end return end
-  if not list then buildList() end
-  if not list then return end
-  local n, of = tally()
-  list.head.text:SetText(("Healthstones %d/%d"):format(n, of))
-  if n == of then list.head.text:SetTextColor(0.35, 1, 0.45) else list.head.text:SetTextColor(1, 0.82, 0.2) end
-  local near = bag.n > 0 and nearest()
-  local shown = 0
-  for _, p in ipairs(members) do
-    if (all or not p.has) and shown < MAX then
-      shown = shown + 1
-      local r = list.rows[shown]
-      r.guid, r.has, r.me, r.who = not p.me and p.guid or nil, p.has, p.me, p.name
-      r.text:SetText((near == p and "> " or p.has and "+ " or "") .. p.name .. (p.me and " (you)" or "") .. (p.online and "" or " (offline)"))
-      r.text:SetTextColor(color(p.class))
-      r:SetAlpha(p.has and 0.55 or 1)
-      r:Show()
+--- Reads who healed with a Healthstone in the last fights. What's new since the last look (s.heals) and by somebody who
+--- had one is a use. quiet: only takes note, so an earlier use doesn't count against a stone given now.
+function scan(quiet)
+  if fighting() or #members == 0 or not (C_DamageMeter and C_DamageMeter.GetCombatSessionSourceFromID) then return end
+  local s, kind = store(), Enum and Enum.DamageMeterType and Enum.DamageMeterType.HealingDone or 2
+  local was, heals, out = type(s.heals) == "table" and s.heals or {}, {}, {}
+  local names = {}
+  meter.hidden, meter.players, meter.stones, meter.names = 0, 0, 0, names
+  for _, id in ipairs(fights()) do
+    for _, p in ipairs(members) do
+      local src = not p.me and ask(C_DamageMeter.GetCombatSessionSourceFromID, id, kind, p.guid)
+      local spells = type(src) == "table" and src.combatSpells
+      if secret(spells) then meter.hidden = meter.hidden + 1
+      elseif type(spells) == "table" and #spells > 0 then
+        meter.players = meter.players + 1
+        for _, sp in ipairs(spells) do
+          if secret(sp) or type(sp) ~= "table" or secret(sp.spellID) or secret(sp.totalAmount) then meter.hidden = meter.hidden + 1
+          elseif sp.spellID and not isStoneSpell(sp.spellID) then
+            if #names < 6 and not names[sp.spellID] then -- (for Diagnostics: what it's called, should a Healthstone be missed)
+              names[sp.spellID] = true
+              names[#names + 1] = tostring(ask(C_Spell and C_Spell.GetSpellName, sp.spellID) or ask(GetSpellInfo, sp.spellID) or "?") .. " " .. sp.spellID
+            end
+          elseif sp.spellID then
+            meter.stones = meter.stones + 1
+            local key, n = id .. " " .. p.guid, tonumber(sp.totalAmount) or 0
+            heals[key] = (heals[key] or 0) + n
+          end
+        end
+      end
+      local key = id .. " " .. p.guid
+      if heals[key] and heals[key] ~= was[key] then out[p.guid] = p end
     end
   end
-  for i = shown + 1, MAX do list.rows[i]:Hide() end
-  list:SetSize(140, 6 + (shown + 1) * (ROW + 1))
-  local bar = ns.raidBuffs.ui().bar
-  local x, mid = bar:GetCenter(), UIParent:GetCenter()
-  local side = x and mid and x > mid and "RIGHT" or "LEFT"
-  if list.side ~= side then
-    list.side = side
-    list:ClearAllPoints()
-    if side == "LEFT" then list:SetPoint("LEFT", bar, "RIGHT", 4, 0) else list:SetPoint("RIGHT", bar, "LEFT", -4, 0) end
+  if meter.hidden > 0 and meter.players == 0 then return end -- nothing to read yet: what was seen stays
+  s.heals = heals
+  if quiet then return end
+  local who = {}
+  for guid, p in pairs(out) do
+    if s.has[guid] then s.has[guid] = nil; who[#who + 1] = p.name end
   end
-  list:Show()
+  if #who > 0 then
+    table.sort(who)
+    meter.used = meter.used + #who
+    if ns.tools and ns.tools.buzz then ns.tools.buzz("care") end
+    say(table.concat(who, ", ") .. (#who == 1 and " used their Healthstone and needs a new one." or " used their Healthstones and need new ones."))
+  end
+  redraw()
+end
+
+local waiting
+local function lookSoon(s)
+  if waiting or not M.on() then return end
+  waiting = true
+  later(s, "meter", function() waiting = nil; scan() end)
+end
+
+--- Right-click: your target used theirs (or has one after all).
+function toggleTarget()
+  local p = find(ask(UnitGUID, "target"))
+  if not p or p.me then say("Target someone in your group, then right-click to mark whether they need a Healthstone."); return end
+  set(p.guid, not p.has)
+  say(p.name .. (p.has and " needs a new Healthstone." or " has a Healthstone."))
 end
 
 -- ---------- events ----------
@@ -474,9 +443,6 @@ local function checkLeft()
   later(8, "group", function() if not (IsInGroup and IsInGroup()) then forget(); redraw() end end)
 end
 local handle = {
-  UNIT_SPELLCAST_SUCCEEDED = function(unit, _, spell)
-    if #members > 0 and not secret(unit) and type(unit) == "string" and unit:find(IsInRaid and IsInRaid() and "^raid%d+$" or "^party%d$") then used(unit, spell) end
-  end,
   GROUP_ROSTER_UPDATE = checkLeft, PLAYER_ENTERING_WORLD = checkLeft,
   GROUP_JOINED = function(_, party) -- another group: nobody in it has one from you yet
     if secret(party) or type(party) ~= "string" then return end
@@ -505,7 +471,9 @@ local handle = {
       if t.guid and find(t.guid) then set(t.guid, true); say(t.name .. " already has a Healthstone.") end
     end
   end,
-  PLAYER_REGEN_DISABLED = function() if list then list:Hide() end end,
+  -- The meter can be read once you're out of the fight; it's updated a moment later, and while others still fight.
+  PLAYER_REGEN_ENABLED = function() lookSoon(2) end,
+  DAMAGE_METER_COMBAT_SESSION_UPDATED = function() if not fighting() then lookSoon(3) end end,
 }
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:SetScript("OnEvent", function(_, e, ...)
@@ -518,4 +486,4 @@ ev:SetScript("OnEvent", function(_, e, ...)
 end)
 
 -- for tools/addon-sim.lua
-function M.ui() return { list = list, members = members, seen = seen, trade = trade, giving = giving } end
+function M.ui() return { members = members, meter = meter, trade = trade, giving = giving } end
