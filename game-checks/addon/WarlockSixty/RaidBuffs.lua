@@ -9,7 +9,8 @@
 --   7. Food (Well Fed)             (the bag food with the most Spell Damage, else Intellect, Stamina or
 --                                   Spirit, read from its tooltip; count, click to eat, countdown + glow)
 --   8. Soulstone                   (tracks cast/target + 30m cooldown; click to use or create)
---   9. Raid group buffs (X/Y)      (green/yellow/red summary; hover for missing list, click to post to /p & /ra)
+--   9. Healthstones (3/10)         (only in a raid group of up to 20: who still needs one from you; Stones.lua)
+--  10. Raid group buffs (X/Y)      (green/yellow/red summary; hover for missing list, click to post to /p & /ra)
 --
 -- On a Hunter the bar shows Hunter boxes instead (HUNTER_SLOTS below), which follow what the
 -- character knows as it levels: Aspect (Hawk, or Monkey before 10), Pet (call, revive or
@@ -113,6 +114,11 @@ local SLOTS = {
     fixedIcon = true,
     noLowGlow = true,
     icon = "Interface\\Icons\\Spell_Shadow_SoulGem",
+  },
+  {
+    id = "stones", label = "Healthstones", kind = "stones", appear = true, -- (Stones.lua)
+    fixedIcon = true,
+    icon = "Interface\\Icons\\INV_Stone_04",
   },
 }
 
@@ -1490,7 +1496,10 @@ local function updateTimers(now)
       st.rem = rem
       st.low = low
       st.glow = shouldGlow
-      if st.active and rem > 0 then
+      if slot.kind == "stones" then
+        b.timer:SetText(st.total and (st.have .. "/" .. st.total) or "")
+        if st.active then b.timer:SetTextColor(0.35, 1, 0.45) else b.timer:SetTextColor(1, 0.82, 0.2) end
+      elseif st.active and rem > 0 then
         b.timer:SetText(fmtTime(rem))
         if rem <= LOW_SECS then b.timer:SetTextColor(1, 0.82, 0.2) else b.timer:SetTextColor(1, 1, 1) end
       else
@@ -1514,7 +1523,7 @@ local function updateTimers(now)
       end
       if b.icon and b.icon.SetDesaturated then
         b.icon:SetDesaturated((st.unknown or (slot.kind == "gem" and st.count == 0) or (slot.kind == "tracking" and not st.active)
-          or (not st.active and st.cdExp and st.cdExp > now) or (not st.active and st.count == 0 and slot.kind ~= "spell" and slot.kind ~= "spellstone" and slot.kind ~= "soulstone" and slot.kind ~= "gem")) and true or false)
+          or (not st.active and st.cdExp and st.cdExp > now) or (not st.active and st.count == 0 and slot.kind ~= "spell" and slot.kind ~= "spellstone" and slot.kind ~= "soulstone" and slot.kind ~= "gem" and slot.kind ~= "stones")) and true or false)
       end
     end
   end
@@ -1703,6 +1712,9 @@ local function refresh()
             HAPPY_WORD[st.happy]:lower(), f.name and (" (" .. f.name .. ")") or ""))
         end
       end
+    elseif slot.kind == "stones" then
+      st.icon, st.unknown, st.have, st.total, st.owe = slot.icon, true, nil, nil, nil
+      if ns.stones then st.unknown = nil; ns.stones.read(st) end
     elseif slot.kind == "ammo" then
       local a = ammoInfo()
       st.icon = a.icon or slot.icon
@@ -2089,6 +2101,12 @@ local function showSlotTooltip(self, slot)
     elseif p.exists and not p.dead then
       GameTooltip:AddLine("No food in your bags that it eats (Well Fed food is kept for you).", 1, 0.45, 0.45, true)
     end
+  elseif slot.kind == "stones" then
+    if st.active then GameTooltip:AddLine("Everyone has one.", 0.35, 1, 0.45)
+    else
+      GameTooltip:AddLine(("%d of %d have one. You owe:"):format(st.have or 0, st.total or 0), 1, 0.82, 0.2)
+      for _, p in ipairs(st.owe or {}) do GameTooltip:AddLine("  " .. p.name .. (p.me and " (you)" or "") .. (p.online and "" or " (offline)"), 1, 1, 1) end
+    end
   elseif slot.kind == "ammo" then
     local good = st.active
     GameTooltip:AddLine(("%d in bags%s"):format(st.count or 0, st.bestName and (" · best: " .. st.bestName) or ""),
@@ -2136,6 +2154,7 @@ local function showSlotTooltip(self, slot)
       or (slot.kind == "food" and ("Click to eat " .. tostring(st.bestName)))
       or (slot.kind == "spellstone" and (st.bestName and ("Click to apply " .. st.bestName) or "Click to create Spellstone"))
       or (slot.kind == "soulstone" and (st.bestName and ("Click to cast " .. st.bestName .. " on target") or "Click to create Soulstone"))
+      or (slot.kind == "stones" and ((st.count or 0) == 0 and "Click to create a Healthstone" or "Click to target the nearest one you owe and open the trade"))
       or (slot.kind == "oil" and ("Click to apply " .. (st.bestName or "Wizard Oil") .. " to main hand"))
       or ("Click to use " .. (st.bestName or slot.label))
     GameTooltip:AddLine(action, 0.7, 0.9, 1)
@@ -2306,6 +2325,11 @@ local function build()
     b.count:SetFont("Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
     b.count:SetPoint("BOTTOMRIGHT", -1, 1)
 
+    if slot.kind == "stones" and ns.stones then
+      b:HookScript("PreClick", function(self) local ok, err = pcall(ns.stones.before, self); if not ok and ns.noteError then ns.noteError("Stones click", err) end end)
+      b:HookScript("PostClick", function() local ok, err = pcall(ns.stones.after); if not ok and ns.noteError then ns.noteError("Stones click", err) end end)
+    end
+
     -- Tracking is a minimap setting, not a spell to cast, so this box has no macro.
     if slot.kind == "tracking" then b:HookScript("PostClick", function() switchTracking(slot) end) end
 
@@ -2397,7 +2421,8 @@ local function debugAuras()
     local rem = a.exp > now and fmtTime(a.exp - now) or "perm"
     lines[#lines + 1] = ("%d: %s [%d] (%s)"):format(i, a.name, a.spellId or 0, rem)
   end
-  local ssSlot = SLOTS[#SLOTS]
+  local ssSlot
+  for _, s in ipairs(SLOTS) do if s.kind == "soulstone" then ssSlot = s end end
   local ssS, ssD = itemCooldown(16896)
   local bs, bd = bagItemCooldown(ssSlot and ssSlot.items or {})
   local cast = opt().ssCast
@@ -2516,6 +2541,7 @@ ns.raidBuffs = {
   toggle = toggle,
   setVisible = setVisible,
   refresh = refresh,
+  update = function() requestRefresh() end, -- (at most one every REFRESH_GAP seconds)
   debugAuras = debugAuras,
   SLOTS = SLOTS,
   RAID_BUFFS = RAID_BUFFS,

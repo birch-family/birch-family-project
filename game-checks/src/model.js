@@ -449,6 +449,7 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
     `Food box: ${d.food || 'not checked yet'}`,
     `Rank Points: ${d.rankcap || 'not checked yet'}`,
     `Main-hand enchant: ${d.mainhand || 'none seen yet'}`,
+    ...(d.stones ? [`Healthstones: ${d.stones}`] : []),
     ...(d.hunterBar ? [`Hunter buffs bar: ${d.hunterBar}`] : []),
     ...(d.mageBar ? [`Mage buffs bar: ${d.mageBar}`] : []),
     ...(d.camp ? [`Camp buffs: ${d.camp}`] : []),
