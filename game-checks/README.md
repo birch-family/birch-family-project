@@ -641,7 +641,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing,
   and click to post any missing buffs to `/p` and `/ra`). A line filled by another spell names it:
   `+ Arcane Intellect (Arcane Brilliance)`.
-  **Healthstones** (1.30.2, `Stones.lua`, Warlock only), between the soulstone and the raid buffs. Solo: a green 1 in the corner
+  **Healthstones** (1.30.3, `Stones.lua`, Warlock only), between the soulstone and the raid buffs. Solo: a green 1 in the corner
   with one in your bags, a red 0 without, and a click makes one. In a party, or a raid group of up to 20, not in a battleground,
   it shows how many have a Healthstone ("3/5") and glows until everyone does: red, yellow with two (or a quarter of a big
   raid) still missing, then green.
@@ -650,12 +650,14 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   - **Click** with none in your bags: Create Healthstone. With one: it targets the nearest player you owe, opens the trade
     and puts the stone in; you press Trade. In a raid WoW gives no positions, so "nearest" goes by steps: trading range,
     28, 40 yards, further. Too far to trade: it targets them and says so.
-  - **The list** beside the bar names everyone you owe, with `>` at the nearest. Click a name to tick it off; click its header to
-    see everybody and put someone back. It's away during a fight. It's kept over a `/reload`, and cleared when you leave the group.
-  - **Someone uses theirs:** the box glows again and chat names them, if WoW lets it be seen. Addons can't read the combat log
-    on Forever, so it goes by each member's cast event, and WoW hides which spell another player cast unless
-    Blizzard marked that spell as visible. Diagnostics' "Healthstones" line has the game's answer for each stone
-    ("hidden by WoW: 11732 never/sometimes/always") and how many casts were read or hidden.
+  - **Its tooltip** lists everyone, like the raid buffs': `+` has one, `-` needs one. The count is kept over a `/reload`, and
+    cleared when you leave the group.
+  - **Right-click** with someone in the group targeted: they need a new one (or have one after all).
+  - **Someone uses theirs:** after a fight the box glows again and chat names them. Addons can't read the combat log on Forever, and
+    WoW hides what other players cast (1.30.2 tried: 74 of 74 hidden). What they may read out of combat is WoW's own
+    **Damage Meter** (Settings, Advanced Options; the tooltip says so when it's off): this looks for a Healthstone among
+    each member's heals in its newest four fights. During a fight it's hidden, and a use outside a fight probably isn't in it.
+    Diagnostics' "Healthstones" line has what the meter gave.
 
   **Camp buffs** (on every character): a Forever camp object's buff doesn't stack with one class
   buff, so it fills that buff's line, naming the benefit with its stat under it

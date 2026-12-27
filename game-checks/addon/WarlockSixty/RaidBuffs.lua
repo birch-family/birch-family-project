@@ -1573,6 +1573,7 @@ local function layout()
   bar:SetSize(SIZE + PAD * 2, PAD + HEAD + n * (SIZE + GAP) - GAP + PAD)
 end
 
+local showSlotTooltip -- (below)
 local function refresh()
   if not bar then return end
   local now = (GetTime and GetTime()) or 0
@@ -1734,7 +1735,7 @@ local function refresh()
         end
       end
     elseif slot.kind == "stones" then
-      st.icon, st.have, st.total, st.owe = slot.icon, nil, nil, nil
+      st.icon, st.have, st.total, st.members = slot.icon, nil, nil, nil
       -- WoW only finds an addon's new files when it starts, not on /reload: until then Stones.lua isn't there.
       st.restart = not ns.stones or nil
       if ns.stones then ns.stones.read(st) end
@@ -1895,6 +1896,18 @@ local function refresh()
           if b.cd.Clear then b.cd:Clear() else b.cd:SetCooldown(0, 0) end
           b.cdStart, b.cdDur = 0, 0
         end
+      end
+    end
+  end
+
+  -- The Healthstones tooltip follows while the cursor stays on the box (you click it again and again to hand them out).
+  for i, slot in ipairs(SLOTS) do
+    local st, b = state[slot.id], buttons[i]
+    if slot.kind == "stones" and b and st then
+      local key = tostring(st.have) .. "/" .. tostring(st.total) .. " " .. tostring(st.count)
+      if st.tipKey ~= key then
+        st.tipKey = key
+        if GameTooltip.IsOwned and GameTooltip:IsOwned(b) and GameTooltip:IsShown() then showSlotTooltip(b, slot) end
       end
     end
   end
@@ -2062,7 +2075,7 @@ local function attachDrag(frame, needShift)
   end)
 end
 
-local function showSlotTooltip(self, slot)
+function showSlotTooltip(self, slot)
   local st = state[slot.id] or {}
   local now = (GetTime and GetTime()) or 0
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -2129,10 +2142,15 @@ local function showSlotTooltip(self, slot)
     elseif not st.total then
       GameTooltip:AddLine(st.active and "You have one." or "You have none.", 1, 1, 1)
       GameTooltip:AddLine("In a party, or a raid of up to 20, this shows who still needs one from you.", 0.75, 0.75, 0.75, true)
-    elseif st.active then GameTooltip:AddLine("Everyone has one.", 0.35, 1, 0.45)
     else
-      GameTooltip:AddLine(("%d of %d have one. You owe:"):format(st.have or 0, st.total or 0), 1, 0.82, 0.2)
-      for _, p in ipairs(st.owe or {}) do GameTooltip:AddLine("  " .. p.name .. (p.me and " (you)" or "") .. (p.online and "" or " (offline)"), 1, 1, 1) end
+      GameTooltip:SetText(("Healthstones (%d/%d)"):format(st.have or 0, st.total), 1, 0.82, 0)
+      for _, p in ipairs(st.members or {}) do
+        local who = p.name .. (p.me and " (you)" or "") .. (p.online and "" or " (offline)")
+        if p.has then GameTooltip:AddLine("  + " .. who, 0.35, 1, 0.45)
+        else GameTooltip:AddLine("  - " .. who .. " needs one", 1, 0.38, 0.38) end
+      end
+      if st.meterOff then GameTooltip:AddLine("To notice when someone uses theirs, turn on WoW's Damage Meter: Settings, Advanced Options.", 1, 0.82, 0.2, true) end
+      GameTooltip:AddLine("Right-click: your target used theirs (or has one)", 0.7, 0.9, 1)
     end
   elseif slot.kind == "ammo" then
     local good = st.active
@@ -2358,7 +2376,7 @@ local function build()
     b.count:SetPoint("BOTTOMRIGHT", -1, 1)
 
     if slot.kind == "stones" and ns.stones then
-      b:HookScript("PreClick", function(self) local ok, err = pcall(ns.stones.before, self); if not ok and ns.noteError then ns.noteError("Stones click", err) end end)
+      b:HookScript("PreClick", function(self, click) local ok, err = pcall(ns.stones.before, self, click); if not ok and ns.noteError then ns.noteError("Stones click", err) end end)
       b:HookScript("PostClick", function() local ok, err = pcall(ns.stones.after); if not ok and ns.noteError then ns.noteError("Stones click", err) end end)
     end
 
