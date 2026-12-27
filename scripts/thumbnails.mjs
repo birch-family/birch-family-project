@@ -251,6 +251,322 @@ const SHOTS = [
       return { pair: [monster, hero], bg };
     },
   },
+  {
+    name: 'puppy-names',
+    async shoot(page) {
+      // Dedicated Golden Retriever puppy-themed hub banner drawn at 2x resolution
+      await page.goto(url(BLANK));
+      await page.evaluate(() => {
+        const W = 1600, H = 900;
+        const c = document.createElement('canvas');
+        c.width = W; c.height = H;
+        c.style.cssText = 'display:block;width:100vw;height:100vh';
+        document.body.style.margin = '0';
+        document.body.appendChild(c);
+        const g = c.getContext('2d');
+
+        // Sunlit warm sky + golden glow
+        const sky = g.createLinearGradient(0, 0, 0, H);
+        sky.addColorStop(0, '#fff7e0');
+        sky.addColorStop(0.42, '#fcebc3');
+        sky.addColorStop(1, '#dce7bc');
+        g.fillStyle = sky;
+        g.fillRect(0, 0, W, H);
+
+        const sun = g.createRadialGradient(W * 0.84, H * 0.16, 20, W * 0.84, H * 0.16, 420);
+        sun.addColorStop(0, 'rgba(255, 222, 125, 0.85)');
+        sun.addColorStop(0.55, 'rgba(255, 228, 152, 0.25)');
+        sun.addColorStop(1, 'rgba(255, 228, 152, 0)');
+        g.fillStyle = sun;
+        g.fillRect(0, 0, W, H);
+
+        // Rolling sunlit meadow hills
+        const hills = [
+          { y: 470, amp: 52, freq: 1.5, color: '#cfe0a8' },
+          { y: 580, amp: 44, freq: 1.25, color: '#bdd48f' },
+          { y: 710, amp: 34, freq: 1.4, color: '#acc87b' },
+        ];
+        hills.forEach((hill, idx) => {
+          g.beginPath();
+          g.moveTo(0, H);
+          for (let s = 0; s <= 20; s += 1) {
+            const x = (s / 20) * W;
+            const y = hill.y + Math.sin((s / 20) * Math.PI * hill.freq + idx * 1.3) * hill.amp;
+            g.lineTo(x, y);
+          }
+          g.lineTo(W, H);
+          g.closePath();
+          g.fillStyle = hill.color;
+          g.fill();
+        });
+
+        // Scattered daisies & buttercups
+        for (let i = 0; i < 24; i += 1) {
+          const fx = ((i * 211 + 80) % 1480) + 60;
+          const fy = 540 + ((i * 137) % 310);
+          g.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.85)' : 'rgba(255,210,80,0.85)';
+          g.beginPath();
+          g.arc(fx, fy, i % 2 === 0 ? 10 : 8, 0, Math.PI * 2);
+          g.fill();
+          if (i % 2 === 0) {
+            g.fillStyle = '#eab338';
+            g.beginPath();
+            g.arc(fx, fy, 4.5, 0, Math.PI * 2);
+            g.fill();
+          }
+        }
+
+        // Cute subtle floating paw prints in upper left
+        const drawPaw = (px, py, sc, rot, alpha) => {
+          g.save();
+          g.translate(px, py);
+          g.rotate(rot);
+          g.scale(sc, sc);
+          g.fillStyle = `rgba(198, 139, 44, ${alpha})`;
+          g.beginPath();
+          g.ellipse(0, 12, 17, 13, 0, 0, Math.PI * 2);
+          g.fill();
+          for (const [tx, ty] of [[-18, -8], [-6, -16], [8, -16], [19, -7]]) {
+            g.beginPath();
+            g.ellipse(tx, ty, 6.5, 8.5, 0, 0, Math.PI * 2);
+            g.fill();
+          }
+          g.restore();
+        };
+        drawPaw(135, 145, 1.4, -0.3, 0.2);
+        drawPaw(245, 240, 1.0, 0.2, 0.16);
+        drawPaw(1450, 210, 1.35, 0.25, 0.2);
+
+        // Adorable large hero Golden Retriever puppy sitting center-left!
+        const drawHeroPuppy = (cx, cy, sc) => {
+          g.save();
+          g.translate(cx, cy);
+          g.scale(sc, sc);
+
+          // Ground shadow
+          g.fillStyle = 'rgba(72, 102, 46, 0.28)';
+          g.beginPath();
+          g.ellipse(0, 146, 150, 34, 0, 0, Math.PI * 2);
+          g.fill();
+
+          // Fluffy wagging tail
+          g.save();
+          g.translate(-95, 78);
+          g.rotate(-0.55);
+          g.fillStyle = '#f9e3b4';
+          g.strokeStyle = '#8b5c22';
+          g.lineWidth = 6;
+          g.beginPath();
+          g.ellipse(-36, -18, 52, 24, -0.3, 0, Math.PI * 2);
+          g.fill();
+          g.stroke();
+          g.restore();
+
+          // Plump sitting golden body
+          g.fillStyle = '#e7b562';
+          g.strokeStyle = '#8b5c22';
+          g.lineWidth = 6;
+          g.beginPath();
+          g.ellipse(-8, 62, 92, 84, -0.1, 0, Math.PI * 2);
+          g.fill();
+          g.stroke();
+
+          // Cream fluffy chest
+          g.fillStyle = '#fdf1d4';
+          g.beginPath();
+          g.ellipse(16, 60, 56, 62, 0.08, 0, Math.PI * 2);
+          g.fill();
+
+          // Front paws
+          for (const [px, py] of [[-26, 128], [40, 128]]) {
+            g.fillStyle = '#e7b562';
+            g.strokeStyle = '#8b5c22';
+            g.lineWidth = 6;
+            g.beginPath();
+            g.roundRect(px - 24, 58, 48, 74, 22);
+            g.fill();
+            g.stroke();
+            g.fillStyle = '#fdf1d4';
+            g.beginPath();
+            g.ellipse(px + 4, py, 29, 17, 0, 0, Math.PI * 2);
+            g.fill();
+            g.stroke();
+          }
+
+          // Coral ribbon collar + golden heart tag
+          g.strokeStyle = '#d95f66';
+          g.lineWidth = 18;
+          g.lineCap = 'round';
+          g.beginPath();
+          g.moveTo(-56, -4);
+          g.quadraticCurveTo(8, 22, 72, -4);
+          g.stroke();
+          g.fillStyle = '#f6c851';
+          g.strokeStyle = '#8b5c22';
+          g.lineWidth = 4.5;
+          g.beginPath();
+          g.arc(8, 24, 17, 0, Math.PI * 2);
+          g.fill();
+          g.stroke();
+
+          // Big velvety floppy Golden Retriever ears
+          const drawEar = (side) => {
+            g.save();
+            g.scale(side, 1);
+            g.fillStyle = '#c98c3a';
+            g.strokeStyle = '#8b5c22';
+            g.lineWidth = 6;
+            g.beginPath();
+            g.moveTo(64, -124);
+            g.bezierCurveTo(138, -108, 152, 8, 96, 26);
+            g.bezierCurveTo(58, 34, 48, -28, 56, -98);
+            g.closePath();
+            g.fill();
+            g.stroke();
+            g.restore();
+          };
+          drawEar(-1);
+          drawEar(1);
+
+          // Big round puppy head
+          const headGrad = g.createLinearGradient(0, -180, 0, 0);
+          headGrad.addColorStop(0, '#f5d289');
+          headGrad.addColorStop(1, '#e1a64e');
+          g.fillStyle = headGrad;
+          g.strokeStyle = '#8b5c22';
+          g.lineWidth = 6;
+          g.beginPath();
+          g.arc(6, -86, 98, 0, Math.PI * 2);
+          g.fill();
+          g.stroke();
+
+          // Cream muzzle
+          g.fillStyle = '#fdf2d8';
+          g.beginPath();
+          g.ellipse(6, -50, 54, 40, 0, 0, Math.PI * 2);
+          g.fill();
+
+          // Big expressive glossy eyes
+          for (const ex of [-34, 46]) {
+            g.fillStyle = '#2c1d13';
+            g.beginPath();
+            g.arc(ex, -102, 14.5, 0, Math.PI * 2);
+            g.fill();
+            g.fillStyle = '#ffffff';
+            g.beginPath();
+            g.arc(ex + 5, -107, 5, 0, Math.PI * 2);
+            g.fill();
+          }
+
+          // Soft blush cheeks
+          g.fillStyle = 'rgba(240, 140, 145, 0.35)';
+          g.beginPath();
+          g.ellipse(-56, -72, 18, 10, 0, 0, Math.PI * 2);
+          g.ellipse(68, -72, 18, 10, 0, 0, Math.PI * 2);
+          g.fill();
+
+          // Cute button nose
+          g.fillStyle = '#312016';
+          g.beginPath();
+          g.ellipse(6, -64, 21, 15, 0, 0, Math.PI * 2);
+          g.fill();
+          g.fillStyle = 'rgba(255,255,255,0.35)';
+          g.beginPath();
+          g.ellipse(0, -69, 6, 3, -0.2, 0, Math.PI * 2);
+          g.fill();
+
+          // Happy smile & bouncing pink tongue
+          g.strokeStyle = '#5c3b24';
+          g.lineWidth = 6;
+          g.lineCap = 'round';
+          g.beginPath();
+          g.moveTo(-22, -40);
+          g.quadraticCurveTo(6, -18, 34, -40);
+          g.stroke();
+          g.fillStyle = '#f28b98';
+          g.strokeStyle = '#b95866';
+          g.lineWidth = 4;
+          g.beginPath();
+          g.ellipse(6, -18, 16, 20, 0, 0, Math.PI * 2);
+          g.fill();
+          g.stroke();
+
+          g.restore();
+        };
+
+        // Playful smaller cream puppy trotting right-side chasing a bouncing tennis ball
+        drawHeroPuppy(500, 560, 1.55);
+
+        // Tennis ball bouncing in the grass
+        g.fillStyle = 'rgba(72, 102, 46, 0.26)';
+        g.beginPath();
+        g.ellipse(865, 760, 44, 14, 0, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = '#cde44c';
+        g.strokeStyle = '#8fa829';
+        g.lineWidth = 5;
+        g.beginPath();
+        g.arc(865, 695, 34, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+        g.strokeStyle = 'rgba(255,255,255,0.9)';
+        g.lineWidth = 4.5;
+        g.beginPath();
+        g.arc(846, 695, 22, -0.8, 0.8);
+        g.stroke();
+
+        // Warm playful badge on right: "PUPPY NAMES" + 4 colored readiness dots
+        const bx = 940, by = 225, bw = 560, bh = 370;
+        g.save();
+        g.shadowColor = 'rgba(74, 54, 24, 0.16)';
+        g.shadowBlur = 32;
+        g.shadowOffsetY = 12;
+        g.fillStyle = 'rgba(255, 253, 246, 0.94)';
+        g.strokeStyle = '#d69c36';
+        g.lineWidth = 7;
+        g.beginPath();
+        g.roundRect(bx, by, bw, bh, 38);
+        g.fill();
+        g.stroke();
+        g.restore();
+
+        g.textAlign = 'center';
+        g.fillStyle = '#c48322';
+        g.font = '800 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        g.fillText('GOLDEN RETRIEVER VAULT', bx + bw / 2, by + 76);
+
+        g.fillStyle = '#251d13';
+        g.font = '900 72px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        g.fillText('Puppy Names', bx + bw / 2, by + 162);
+
+        // Four cute family tags with green lights
+        const tags = ['Dad', 'Mom', 'Boy', 'Girl'];
+        tags.forEach((label, i) => {
+          const tx = bx + 84 + i * 130;
+          const ty = by + 245;
+          g.fillStyle = '#eef6e8';
+          g.strokeStyle = '#47a467';
+          g.lineWidth = 3.5;
+          g.beginPath();
+          g.roundRect(tx - 54, ty - 28, 108, 56, 28);
+          g.fill();
+          g.stroke();
+          g.fillStyle = '#22c55e';
+          g.beginPath();
+          g.arc(tx - 30, ty, 9, 0, Math.PI * 2);
+          g.fill();
+          g.fillStyle = '#1f2e22';
+          g.font = '800 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          g.fillText(label, tx + 10, ty + 8);
+        });
+
+        g.fillStyle = '#6c5c46';
+        g.font = '700 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        g.fillText('Blurred Lists · Gemini Couch Show', bx + bw / 2, by + 332);
+      });
+      return { png: await page.screenshot() };
+    },
+  },
 ];
 
 function url(p) { return `http://hub.test${p}`; }

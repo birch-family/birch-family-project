@@ -18,6 +18,7 @@ a place for our family to try out ai-built applications to help run our house an
 | Boardwalk Skeeball | [`skeeball/`](skeeball/index.html) | Static; scores stay on the device ([`skeeball/README.md`](skeeball/README.md)) | New game (mouse, keyboard, touch or controller) |
 | Open Roadster | [`open-roadster/`](open-roadster/index.html) | Static (GitHub Pages) | New game (keyboard, touch or controller); tune the feel in [`open-roadster/src/tuning.js`](open-roadster/src/tuning.js) |
 | Space Trio | [`space-trio/`](space-trio/index.html) | Static + Firebase for playing on several devices ([`space-trio/README.md`](space-trio/README.md)) | New game: three players together (joysticks, keyboard or controllers) |
+| Golden Puppy Names | [`puppy-names/`](puppy-names/index.html) | Static; lists stay on the device ([`puppy-names/README.md`](puppy-names/README.md)) | New family tool: secret 10-name lists for Dad, Mom, Boy &amp; Girl with blurred length hints and overlap reveal |
 | Mage Portals (WoW: Forever addon) | [`mage-portals/`](mage-portals/README.md) | None; opens from the Warlock Sixty addon, and the Steam Deck updater installs it | First version, being tried in game |
 
 *(New apps will live in their own subfolder—e.g. `calendar/`, `chores/`—and be linked from the Family Hub.)*

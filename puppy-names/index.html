@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6edd9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#122119" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Puppy Names">
+  <title>Puppy Names · Birch Family Hub</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <script>
+    if (!location.pathname.endsWith('/') && !location.pathname.endsWith('.html')) {
+      location.replace(location.pathname + '/' + location.search + location.hash);
+    }
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <canvas id="puppyCanvas" class="meadow-canvas" aria-hidden="true"></canvas>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="../" class="chip-btn" id="hubLink" aria-label="Back to Birch Family Hub">‹ Hub</a>
+        <div class="topbar-right">
+          <span class="version-pill" data-repo-version title="Birch Family Hub build version">v0.31.0</span>
+          <button type="button" class="chip-btn" id="hostSetupBtn" title="Configure Gemini AI show host and TTS voice">
+            <span aria-hidden="true">🎙</span> <span id="hostSetupLabel">Gemini Host</span>
+          </button>
+          <button type="button" class="chip-btn" id="motionToggle" aria-pressed="false" title="Pause or play background golden retrievers">
+            <span aria-hidden="true">🐾</span> <span id="motionLabel">Meadow On</span>
+          </button>
+          <button type="button" class="chip-btn chip-danger" id="resetBtn" hidden>Reset</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-wrap">
+      <section class="hero" aria-labelledby="appTitle">
+        <p class="hero-kicker">Future Golden Retriever · Girl Name Vault</p>
+        <h1 id="appTitle">Puppy Names</h1>
+        <p class="hero-sub">
+          Honor system! Click your blurred list below to add at least 10 favorite girl dog names, then submit to re-blur. Once all four lights turn green, start Act 1 of the Couch Reveal Show!
+        </p>
+        <div class="readiness-strip" id="readinessStrip" aria-live="polite"></div>
+        <div class="hero-progress" aria-live="polite">
+          <div class="progress-track" aria-hidden="true">
+            <div class="progress-fill" id="overallFill"></div>
+          </div>
+          <span class="progress-text" id="overallText">0 / 40 names entered</span>
+        </div>
+      </section>
+
+      <section class="banner-card" id="statusBanner" aria-live="polite">
+        <p class="banner-msg" id="bannerMsg">Tap Dad, Mom, Boy, or Girl below to enter your 10 secret names one at a time.</p>
+        <div class="banner-actions" id="bannerActions">
+          <button type="button" class="btn btn-primary" id="startShowBtn" hidden>🎬 Start the Couch Reveal Show!</button>
+          <button type="button" class="btn btn-secondary" id="revealAllBtn" hidden>Quick Reveal Lists</button>
+          <button type="button" class="btn btn-secondary" id="revealEarlyBtn" hidden>Start Show Early…</button>
+          <button type="button" class="btn btn-ghost" id="demoBtn">Try Sample Lists</button>
+        </div>
+      </section>
+
+      <!-- Hidden/Blurred Dashboard View -->
+      <section id="vaultView" class="vault-grid" aria-label="Family name lists"></section>
+
+      <!-- Revealed Overlaps & Full Lists View -->
+      <section id="revealView" class="reveal-view" hidden aria-label="Revealed family name lists and overlaps">
+        <div class="reveal-toolbar">
+          <button type="button" class="btn btn-primary" id="replayShowFromBoardBtn">🎬 Play Couch Show</button>
+          <button type="button" class="btn btn-secondary" id="hideAgainBtn">🔒 Hide &amp; Blur Again</button>
+          <button type="button" class="btn btn-secondary" id="copyResultsBtn">📋 Copy Results</button>
+        </div>
+
+        <article class="glass-card overlaps-card" aria-labelledby="overlapsHeading">
+          <div class="overlaps-head">
+            <div>
+              <p class="section-kicker">The Big Reveal</p>
+              <h2 id="overlapsHeading">Family Name Overlaps</h2>
+            </div>
+            <div class="overlap-stats" id="overlapStats"></div>
+          </div>
+          <div id="overlapsBody"></div>
+        </article>
+
+        <article class="glass-card shortlist-card" id="shortlistCard" hidden aria-labelledby="shortlistHeading">
+          <div class="shortlist-head">
+            <h2 id="shortlistHeading">💛 Family Shortlist</h2>
+            <span class="shortlist-hint">Tap the heart on any name below to add or remove finalists</span>
+          </div>
+          <div class="shortlist-chips" id="shortlistChips"></div>
+        </article>
+
+        <div class="vault-grid revealed-grid" id="revealedGrid"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 3-Act Couch Reveal Show Stage -->
+  <div class="show-backdrop" id="showBackdrop" role="dialog" aria-modal="true" aria-label="Golden Puppy Names Couch Reveal Show" hidden>
+    <div class="show-shell">
+      <header class="show-header">
+        <div class="show-acts" role="list" aria-label="Show acts">
+          <span class="act-pill" data-show-act="1" role="listitem">1 · Mystery Clues</span>
+          <span class="act-pill" data-show-act="2" role="listitem">2 · Scrambled Parade</span>
+          <span class="act-pill" data-show-act="3" role="listitem">3 · Connection Web</span>
+        </div>
+        <div class="show-top-tools">
+          <span class="show-source-badge" id="showSourceBadge">🐾 Ready</span>
+          <button type="button" class="chip-btn" id="showMusicBtn" aria-pressed="true">🎵 Music On</button>
+          <button type="button" class="icon-close" id="showExitBtn" aria-label="Exit Couch Show">✕</button>
+        </div>
+      </header>
+
+      <div class="show-stage-body" id="showStageBody"></div>
+
+      <div class="show-voice-bar" id="showVoiceBar" data-state="idle" hidden>
+        <div class="voice-head">
+          <span class="voice-eq" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="voice-status" id="showVoiceStatus">🎙 Show Host</span>
+        </div>
+        <p class="voice-caption" id="showVoiceCaption"></p>
+      </div>
+
+      <footer class="show-nav-bar" id="showNavBar" hidden>
+        <button type="button" class="btn btn-secondary" id="showPrevBtn">⏮ Back</button>
+        <button type="button" class="btn btn-secondary" id="showReplayBtn">🔊 Replay Voice</button>
+        <button type="button" class="btn btn-secondary" id="showAutoBtn" aria-pressed="true">⏸ Auto-Play</button>
+        <button type="button" class="btn btn-primary" id="showNextBtn">Next ⏭</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Gemini Host & Voice Setup Modal -->
+  <div class="modal-backdrop" id="hostSetupBackdrop" role="dialog" aria-modal="true" aria-labelledby="hostSetupTitle" hidden>
+    <div class="modal-card setup-modal">
+      <div class="modal-head">
+        <div>
+          <p class="section-kicker">Couch Show Narration</p>
+          <h2 id="hostSetupTitle">🎙 Gemini AI Host &amp; Voice</h2>
+        </div>
+        <button type="button" class="icon-close" id="hostSetupCloseBtn" aria-label="Close Gemini Host setup">✕</button>
+      </div>
+
+      <p class="modal-copy">
+        Connect a Gemini API key so Gemini invents witty nickname &amp; theme clues (like <em>Hazel → Hazelnut → Nut ← Butternut ← Buttercup</em>) and narrates the couch show with live expressive TTS! Without a key, the built-in detective and device voice still run offline.
+      </p>
+
+      <div class="setup-field">
+        <label class="setup-label" for="geminiKeyInput">Gemini API Key (saved only in this browser)</label>
+        <div class="setup-key-row">
+          <input type="password" id="geminiKeyInput" class="name-input setup-input" autocomplete="off" spellcheck="false" placeholder="AIza…">
+          <button type="button" class="btn btn-secondary" id="toggleKeyVisBtn" aria-label="Show or hide API key">Show</button>
+        </div>
+      </div>
+
+      <div class="setup-grid">
+        <div class="setup-field">
+          <label class="setup-label" for="hostModelSelect">Detective Model</label>
+          <select id="hostModelSelect" class="setup-select"></select>
+        </div>
+        <div class="setup-field">
+          <label class="setup-label" for="hostVoiceSelect">Host TTS Voice</label>
+          <select id="hostVoiceSelect" class="setup-select"></select>
+        </div>
+      </div>
+
+      <label class="setup-check">
+        <input type="checkbox" id="hostMusicCheck" checked>
+        <span>Play cozy background music during the Couch Show</span>
+      </label>
+
+      <p class="setup-status" id="hostTestStatus" role="status" hidden></p>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="hostTestBtn">Test Key</button>
+        <button type="button" class="btn btn-primary" id="hostSaveBtn">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Private One-at-a-Time Entry Overlay -->
+  <div class="modal-backdrop" id="entryBackdrop" role="dialog" aria-modal="true" aria-labelledby="entryTitle" hidden>
+    <div class="modal-card entry-modal">
+      <div class="modal-head">
+        <div>
+          <p class="section-kicker" id="entryKicker">Private Entry · No Peeking!</p>
+          <h2 id="entryTitle">Dad’s Secret List</h2>
+        </div>
+        <button type="button" class="icon-close" id="entryCloseBtn" aria-label="Save and hide list">✕</button>
+      </div>
+
+      <div class="paw-meter" id="pawMeter" aria-hidden="true"></div>
+      <p class="entry-counter" id="entryCounter" aria-live="polite">0 of 10 names entered</p>
+
+      <form id="entryForm" class="entry-form" novalidate autocomplete="off">
+        <label class="sr-only" for="nameInput" id="nameInputLabel">Enter a girl dog name</label>
+        <input
+          type="text"
+          id="nameInput"
+          class="name-input"
+          maxlength="28"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="words"
+          spellcheck="false"
+          enterkeyhint="done"
+          placeholder="Type name #1 (e.g., Sunny)…"
+        >
+        <button type="submit" class="btn btn-primary" id="addNameBtn">Add Name</button>
+      </form>
+      <p class="form-error" id="entryError" role="alert" hidden></p>
+
+      <div class="entry-list-head">
+        <h3 class="entry-list-title" id="entryListTitle">Your names so far</h3>
+        <button type="button" class="text-btn" id="entryShieldToggle" aria-pressed="false">🙈 Shield my list</button>
+      </div>
+
+      <ol class="entry-list" id="entryList"></ol>
+
+      <div class="modal-foot">
+        <button type="button" class="btn btn-primary btn-wide" id="lockHideBtn">✓ Submit &amp; Blur List</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic Confirm Modal (Start Early / Reset All) -->
+  <div class="modal-backdrop" id="confirmBackdrop" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" hidden>
+    <div class="modal-card confirm-modal">
+      <p class="section-kicker" id="confirmKicker">Just checking</p>
+      <h2 id="confirmTitle">Are you sure?</h2>
+      <p class="modal-copy" id="confirmCopy"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary" id="confirmOkBtn">Confirm</button>
+        <button type="button" class="btn btn-secondary" id="confirmCancelBtn">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <p class="sr-only" id="liveAnnounce" role="status" aria-live="polite"></p>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
