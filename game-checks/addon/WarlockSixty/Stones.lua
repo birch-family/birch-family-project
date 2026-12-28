@@ -10,7 +10,8 @@
 -- Click a name in that list: they're skipped (another warlock looks after them), not counted and never traded. A whisper
 -- tells them, and a reply like "Healthstone please" puts them back, or another click on the name.
 -- After a fight everyone who used one of yours gets a whisper: what it healed, and that you'll bring a new one.
--- The first trade click in a group posts an intro: the full one if anybody there hasn't seen it, else a short one. The
+-- The first trade click in a group posts an intro: the full one if anybody there hasn't seen it (saying so if
+-- others have), else a short one. The
 -- list's last line switches all of these messages off. WoW hides chat from addons where InChatMessagingLockdown is on
 -- (dungeons and raids, says Blizzard's documentation): a reply can't be read there, so then it takes the click.
 -- WarlockSixtyDB.opt.hs keeps what your Healthstones healed, and who has seen the intro.
@@ -351,6 +352,7 @@ local INTRO = {
   "JB just activated his HS Helper Assistant. He built me with Claude to help ensure everyone has access to one of these sweet green cookies. While he focuses on the fight, I'll be diligently watching the dmg/heal charts to remind him to refresh your HS after the fight.",
   "Environmental Sustainability Message: For anyone concerned about the environmental resources used to make this addon - we get you! The hours JB spent making this addon with me pale in comparison to the resources required to run WoW servers for the additional time it would have required without the healing from these stones. So, please enjoy chomping these down guilt-free!",
 }
+local MIXED = "JB has grouped with some of you before, but some of you are new. " -- (goes before the full intro)
 local AGAIN = "JB's HS Helper Assistant is back on duty! You've all met me, so same deal: I watch the heal charts, and he brings you a fresh cookie after the fight."
 local SKIPPED = "JB's HS Helper Assistant here! JB marked you as covered by another warlock, so I won't track your healthstone or trade you one. Want one from JB after all? Just whisper back \"Healthstone please\"."
 
@@ -358,22 +360,22 @@ local SKIPPED = "JB's HS Helper Assistant here! JB marked you as covered by anot
 function M.intro()
   local s, h = store(), book()
   if s.intro or h.quiet then return end
-  local here, new = {}, false
+  local here, new, met = {}, false, false
   for _, p in ipairs(members) do
     if not p.me and p.online then
       here[#here + 1] = p.guid
-      if not (h.people[p.guid] and h.people[p.guid].seen) then new = true end
+      if h.people[p.guid] and h.people[p.guid].seen then met = true else new = true end
     end
   end
   local ok = true
-  if new then for _, text in ipairs(INTRO) do ok = ok and post(text) end
+  if new then for i, text in ipairs(INTRO) do ok = ok and post((i == 1 and met and MIXED or "") .. text) end
   else ok = post(AGAIN .. (h.sum > 0 and (" So far his healthstones have restored %s health."):format(commas(h.sum)) or "")) end
   if not ok then
     if not s.introNo then s.introNo = true; say("WoW didn't let the intro message through here.") end
     return
   end
   s.intro = true
-  note.chat = (new and "full" or "short") .. " intro posted"
+  note.chat = (new and (met and "mixed" or "full") or "short") .. " intro posted"
   for _, guid in ipairs(here) do person(guid).seen = true end
 end
 

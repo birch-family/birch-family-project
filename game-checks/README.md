@@ -665,7 +665,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
     meter doesn't say when in the fight a stone was used, so the whisper gives the fight's length.
     Diagnostics' "Healthstones" line has what the meter gave and how the chat went.
   - **Intro:** the first trade click in a group posts one to party or raid chat: the full one if anybody there hasn't seen it
-    yet, otherwise a short one with what your Healthstones have healed so far. Texts: `INTRO`, `AGAIN`, `SKIPPED` and `thanks` in
+    yet (in a mixed group it first says that some have been grouped with before and some are new), otherwise a short one with what your Healthstones have healed so far. Texts: `INTRO`, `MIXED`, `AGAIN`, `SKIPPED` and `thanks` in
     `Stones.lua`. The list's last line switches all these messages off and on.
   - `opt.hs` in the saved data keeps, for good, what your Healthstones healed (uses, total, best, per player ID) and which
     player IDs have seen the intro (the last 600 met).

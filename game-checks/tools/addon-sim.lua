@@ -1868,6 +1868,11 @@ end
   T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle(); check(b.timer.text == "0/10", "another raid starts at 0: " .. b.timer.text)
   n2 = #sent; stone(true); raid[4].yards = 3; T = T + 30; mute = true; click(); check(#sent == n2 and chat[#chat]:find("didn't let the intro", 1, true), "WoW refuses the intro: it says so"); accept(); mute = false
   stone(true); T = T + 30; click(); check(#sent == n2 + 1 and sent[#sent]:find("RAID: JB's HS Helper Assistant is back on duty!", 1, true) == 1 and sent[#sent]:find("restored 3,", 1, true), "everybody has met it: the short one, with the total: " .. sent[#sent]); accept()
+  -- some have met it, one hasn't
+  hs().people["Player-1-9"].seen = nil; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-4"); settle(); n2 = #sent
+  stone(true); raid[4].yards = 3; T = T + 30; click()
+  check(#sent == n2 + 4 and sent[n2 + 1]:find("RAID: JB has grouped with some of you before, but some of you are new. JB just activated his HS Helper Assistant.", 1, true) == 1 and sent[n2 + 4]:find("guilt-free!", 1, true), "a mixed group: it says so, then the whole intro: " .. sent[n2 + 1]); accept()
+  T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle()
   place = "pvp"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.shown and b.timer.text == "" and b.count.text == "0" and not b.glow.shown, "a battleground is like solo: " .. b.timer.text); place = "raid"
   for i = 11, 21 do raid[i] = { name = "Extra" .. i, guid = "Player-1-" .. i, yards = 90, online = true } end
   T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "" and b.count.text == "0" and not b.glow.shown, "and so is a raid of more than 20"); raid[21] = nil
