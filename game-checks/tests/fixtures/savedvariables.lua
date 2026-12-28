@@ -497,7 +497,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.30.3",
+		["addon"] = "1.31.0",
 		["build"] = "1.60.1.71346",
 		["camp"] = "Loom [1229741] covers spirit: Spirit increased by 32.; Camp Chair [1229741] extra: Critical strike chance increased by 1%.; Sharpening Wheel [0] extra: Strength increased by 34.; First Aid Kit [0] covers fort: Stamina increased by 56.",
 		["errs"] = {
@@ -512,7 +512,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.30.3",
+		["errsFor"] = "1.31.0",
 		["features"] = "checklist on, revive on (2 picks)",
 		["food"] = "no caster Well Fed food in bags",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
@@ -586,7 +586,7 @@ WarlockSixtyDB = {
 		},
 		["spellbook"] = "GetSpellTabInfo: 2 spells",
 		["spellstone"] = "Major Spellstone (item 13603) x1: click applies it",
-		["stones"] = "not in a group of up to 20; 0 in bags; casts Create Healthstone; last trade: done with Raider5; WoW's meter: none, 13 fights, read 1 players, 1 Healthstones in them, 0 hidden, other heals: none; uses noticed 4",
+		["stones"] = "not in a group of up to 20; 0 in bags; casts Create Healthstone; last trade: done with Raider5; WoW's meter: none, 2 fights, read 1 players, 1 Healthstones in them, 0 hidden, other heals: none; uses noticed 5; yours healed 0 in 0 uses, best 0; chat: open, 5 thanked, group and whispers read 4, hidden 1",
 		["toc"] = 16001,
 		["undercut"] = "checked=3 undercut=2 src=scan",
 	},
@@ -601,6 +601,12 @@ WarlockSixtyDB = {
 	["opt"] = {
 		["checklist"] = true,
 		["clClosed"] = {
+		},
+		["hs"] = {
+			["n"] = 0,
+			["people"] = {
+			},
+			["sum"] = 0,
 		},
 		["mhIds"] = {
 			[2628] = "oil",

@@ -1900,15 +1900,11 @@ local function refresh()
     end
   end
 
-  -- The Healthstones tooltip follows while the cursor stays on the box (you click it again and again to hand them out).
+  -- The Healthstones list follows while the cursor stays on it (you click it again and again to hand them out).
   for i, slot in ipairs(SLOTS) do
     local st, b = state[slot.id], buttons[i]
     if slot.kind == "stones" and b and st then
-      local key = tostring(st.have) .. "/" .. tostring(st.total) .. " " .. tostring(st.count)
-      if st.tipKey ~= key then
-        st.tipKey = key
-        if GameTooltip.IsOwned and GameTooltip:IsOwned(b) and GameTooltip:IsShown() then showSlotTooltip(b, slot) end
-      end
+      if ns.stones then ns.stones.follow(b, st) end
     end
   end
 
@@ -2076,6 +2072,12 @@ local function attachDrag(frame, needShift)
 end
 
 function showSlotTooltip(self, slot)
+  local hs = slot.kind == "stones" and state[slot.id]
+  if hs and hs.total and not hs.restart then -- in a group: a list with names to click (Stones.lua)
+    GameTooltip:Hide()
+    ns.stones.show(self, hs)
+    return
+  end
   local st = state[slot.id] or {}
   local now = (GetTime and GetTime()) or 0
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -2142,15 +2144,6 @@ function showSlotTooltip(self, slot)
     elseif not st.total then
       GameTooltip:AddLine(st.active and "You have one." or "You have none.", 1, 1, 1)
       GameTooltip:AddLine("In a party, or a raid of up to 20, this shows who still needs one from you.", 0.75, 0.75, 0.75, true)
-    else
-      GameTooltip:SetText(("Healthstones (%d/%d)"):format(st.have or 0, st.total), 1, 0.82, 0)
-      for _, p in ipairs(st.members or {}) do
-        local who = p.name .. (p.me and " (you)" or "") .. (p.online and "" or " (offline)")
-        if p.has then GameTooltip:AddLine("  + " .. who, 0.35, 1, 0.45)
-        else GameTooltip:AddLine("  - " .. who .. " needs one", 1, 0.38, 0.38) end
-      end
-      if st.meterOff then GameTooltip:AddLine("To notice when someone uses theirs, turn on WoW's Damage Meter: Settings, Advanced Options.", 1, 0.82, 0.2, true) end
-      GameTooltip:AddLine("Right-click: your target used theirs (or has one)", 0.7, 0.9, 1)
     end
   elseif slot.kind == "ammo" then
     local good = st.active

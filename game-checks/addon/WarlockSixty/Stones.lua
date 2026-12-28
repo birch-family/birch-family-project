@@ -6,7 +6,14 @@
 -- there's one in your bags. The others count once a trade with a Healthstone from you went through.
 --   Click with none in your bags: casts Create Healthstone.
 --   Click with one: targets the nearest player you owe, opens the trade and puts the stone in. You press Trade.
--- The box's tooltip names who has one and who needs one. Right-click: puts your target back on (or takes them off).
+-- Hovering over the box lists who has one and who needs one. Right-click: puts your target back on (or takes them off).
+-- Click a name in that list: they're skipped (another warlock looks after them), not counted and never traded. A whisper
+-- tells them, and a reply like "Healthstone please" puts them back, or another click on the name.
+-- After a fight everyone who used one of yours gets a whisper: what it healed, and that you'll bring a new one.
+-- The first trade click in a group posts an intro: the full one if anybody there hasn't seen it, else a short one. The
+-- list's last line switches all of these messages off. WoW hides chat from addons where InChatMessagingLockdown is on
+-- (dungeons and raids, says Blizzard's documentation): a reply can't be read there, so then it takes the click.
+-- WarlockSixtyDB.opt.hs keeps what your Healthstones healed, and who has seen the intro.
 --
 -- Someone using theirs: WoW hides from addons what other players cast (1.30.2 listened: 74 of 74 casts hidden), and the
 -- combat log is closed to addons. What an addon may read, out of combat, is WoW's own damage meter: the spells each
@@ -25,6 +32,7 @@ local KEEP = 4 * 3600 -- an old group's list is dropped after this many seconds 
 -- Best first. Forever can use other IDs, so anything named "...Healthstone" counts too.
 local STONES = { 19013, 19012, 9421, 19011, 19010, 5510, 19009, 19008, 5509, 19007, 19006, 5511, 19005, 19004, 5512 }
 local USES = { 11732, 23476, 23477, 5723, 23474, 23475, 5720, 23472, 23473, 6263, 23470, 23471, 6262, 23468, 23469 }
+local SHARD = 6265
 local CREATE = { 11730, 11729, 5699, 6202, 6201 }
 local isStone, isUse = {}, {}
 for _, id in ipairs(STONES) do isStone[id] = true end
@@ -74,6 +82,47 @@ local function store()
   end
   return s
 end
+-- Kept for good: { n, sum, best, bestName = what your Healthstones healed, people = { [guid] = { t = last met, seen = has
+-- seen the intro, n, sum } }, heals = "fight guid" -> what was counted already, top = the newest fight then, quiet = no chat }
+local PEOPLE = 600
+local function book()
+  local o = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.opt
+  local h = type(o) == "table" and o.hs
+  if type(h) ~= "table" then
+    h = {}
+    if type(o) == "table" then o.hs = h end
+  end
+  h.n, h.sum, h.people = tonumber(h.n) or 0, tonumber(h.sum) or 0, type(h.people) == "table" and h.people or {}
+  return h
+end
+local function person(guid)
+  local all = book().people
+  local r = all[guid]
+  if not r then
+    local ids = {}
+    for g in pairs(all) do ids[#ids + 1] = g end
+    if #ids >= PEOPLE then -- the ones not met for longest go
+      table.sort(ids, function(a, b) return (all[a].t or 0) < (all[b].t or 0) end)
+      for i = 1, #ids - PEOPLE + 50 do all[ids[i]] = nil end
+    end
+    r = {}
+    all[guid] = r
+  end
+  r.t = clock()
+  return r
+end
+local function commas(n)
+  local s = ("%d"):format(n)
+  repeat local k; s, k = s:gsub("^(%d+)(%d%d%d)", "%1,%2") until k == 0
+  return s
+end
+local function healed(p, amount)
+  local h, s, r = book(), store(), person(p.guid)
+  h.n, h.sum = h.n + 1, h.sum + amount
+  r.n, r.sum = (r.n or 0) + 1, (r.sum or 0) + amount
+  s.n, s.sum = (s.n or 0) + 1, (s.sum or 0) + amount
+  if amount > (h.best or 0) then h.best, h.bestName = amount, p.name end
+end
 local function forget()
   local o = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.opt
   if type(o) == "table" then o.stones = nil end
@@ -111,15 +160,18 @@ local function readBag()
 end
 
 local function readGroup()
-  local has, out = store().has, {}
+  local s, out = store(), {}
+  local has, skip = s.has, type(s.skip) == "table" and s.skip or {}
   local me, raid = ask(UnitGUID, "player"), IsInRaid and IsInRaid()
   for i = 1, ask(GetNumGroupMembers) or 0 do
     local u = raid and "raid" .. i or i == 1 and "player" or "party" .. (i - 1)
-    local guid, name = ask(UnitGUID, u), ask(UnitName, u)
+    local guid, name, realm = ask(UnitGUID, u), nil, nil
+    name, realm = ask(UnitName, u)
     if guid then
       local _, class = ask(UnitClass, u)
       local mine = guid == me
-      out[#out + 1] = { unit = u, guid = guid, name = name or "?", class = class, me = mine, online = ask(UnitIsConnected, u) ~= false,
+      out[#out + 1] = { unit = u, guid = guid, name = name or "?", class = class, me = mine, skip = not mine and skip[guid] ~= nil,
+        full = name and type(realm) == "string" and realm ~= "" and name .. "-" .. realm or name, online = ask(UnitIsConnected, u) ~= false,
         has = mine and bag.n > 0 or not mine and has[guid] == true }
     end
   end
@@ -128,13 +180,18 @@ end
 
 local function find(guid) for _, p in ipairs(members) do if p.guid == guid then return p end end end
 local function tally()
-  local n = 0
-  for _, p in ipairs(members) do if p.has then n = n + 1 end end
-  return n, #members
+  local n, of = 0, 0
+  for _, p in ipairs(members) do
+    if not p.skip then
+      of = of + 1
+      if p.has then n = n + 1 end
+    end
+  end
+  return n, of
 end
 
 local function set(guid, on)
-  if on then scan(true) end
+  if on then scan(guid) end
   store().has[guid] = on and true or nil
   redraw()
 end
@@ -158,7 +215,7 @@ end
 local function nearest()
   local best, bestAt
   for _, p in ipairs(members) do
-    if not p.has and not p.me and ask(UnitIsConnected, p.unit) ~= false and not ask(UnitIsDeadOrGhost, p.unit) then
+    if not p.has and not p.me and not p.skip and ask(UnitIsConnected, p.unit) ~= false and not ask(UnitIsDeadOrGhost, p.unit) then
       local yards, close = far(p.unit)
       -- somebody whose trade just failed waits while another one is as near
       local at = yards + (tried[p.guid] and now() - tried[p.guid] < 20 and 15 or 0)
@@ -186,10 +243,11 @@ local function diag()
   if type(d) ~= "table" then return end
   local n, of = tally()
   local on = ask(C_CVar and C_CVar.GetCVar or GetCVar, "damageMeterEnabled")
-  local line = ("%s; %d in bags%s; casts %s; last trade: %s; WoW's meter: %s, %d fights, read %d players, %d Healthstones in them, %d hidden, other heals: %s; uses noticed %d"):format(
+  local line = ("%s; %d in bags%s; casts %s; last trade: %s; WoW's meter: %s, %d fights, read %d players, %d Healthstones in them, %d hidden, other heals: %s; uses noticed %d; yours healed %s in %d uses, best %s; chat: %s, %s, group and whispers read %d, hidden %d"):format(
     M.on() and ("%d/%d have one"):format(n, of) or "not in a group of up to 20", bag.n, bag.name and (" (" .. bag.name .. ", item " .. bag.id .. ")") or "",
     createSpell(), note.trade or "none yet", not C_DamageMeter and "none" or on == "1" and "on" or "setting " .. tostring(on), meter.fights, meter.players, meter.stones, meter.hidden,
-    meter.names and #meter.names > 0 and table.concat(meter.names, ", ") or "none", meter.used)
+    meter.names and #meter.names > 0 and table.concat(meter.names, ", ") or "none", meter.used,
+    commas(book().sum), book().n, commas(book().best or 0), book().quiet and "off" or M.locked() and "WoW hides it here" or "open", note.chat or "nothing posted yet", note.read or 0, note.hid or 0)
   if d.stones ~= line then d.stones = line end
 end
 
@@ -246,7 +304,7 @@ local function try(what, fn, ...)
   M.doing = what
   local ok, err = pcall(fn, ...)
   M.doing = nil
-  if not ok then note.trade = what .. ": " .. tostring(err) end
+  if not ok then note[what:find("^posting") and "chat" or "trade"] = what .. ": " .. tostring(err) end
   return ok and not (M.refused and M.refused[what])
 end
 --- WoW blocked something: true when it was one of the calls here (not tried again until /reload).
@@ -254,13 +312,134 @@ function M.blocked()
   if not M.doing then return false end
   M.refused = M.refused or {}
   M.refused[M.doing] = true
-  note.trade = "WoW blocked: " .. M.doing
+  note[M.doing:find("^posting") and "chat" or "trade"] = "WoW blocked " .. M.doing
   return true
 end
 
 local function pickUp()
   if ask(CursorHasItem) then ask(ClearCursor) end
   return bag.n > 0 and try("taking the stone from the bag", C_Container and C_Container.PickupContainerItem, bag.bag, bag.slot)
+end
+
+-- ---------- chat ----------
+--- WoW hides chat from addons here?
+function M.locked() return ask(C_ChatInfo and C_ChatInfo.InChatMessagingLockdown) == true end
+
+-- One message holds 255 characters: a longer text is cut between sentences.
+local function cut(text)
+  local out = {}
+  for sentence in (text .. " "):gmatch("(.-[%.!%?])%s+") do
+    local at = #out
+    if at > 0 and #out[at] + 1 + #sentence <= 255 then out[at] = out[at] .. " " .. sentence else out[at + 1] = sentence end
+  end
+  return out
+end
+
+--- kind: nil for the group's own chat. alone: not from a click. False when WoW refuses (then it isn't tried again there).
+local function post(text, kind, to, alone)
+  if book().quiet then return false end
+  local what = alone and "posting by itself" or "posting"
+  if M.refused and not M.locked() then M.refused[what] = nil end
+  kind = kind or (IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and "INSTANCE_CHAT") or (IsInRaid and IsInRaid() and "RAID") or "PARTY"
+  for _, line in ipairs(cut(text)) do
+    if not try(what, C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage, line, kind, nil, to) then return false end
+  end
+  return true
+end
+
+local INTRO = {
+  "JB just activated his HS Helper Assistant. He built me with Claude to help ensure everyone has access to one of these sweet green cookies. While he focuses on the fight, I'll be diligently watching the dmg/heal charts to remind him to refresh your HS after the fight.",
+  "Environmental Sustainability Message: For anyone concerned about the environmental resources used to make this addon - we get you! The hours JB spent making this addon with me pale in comparison to the resources required to run WoW servers for the additional time it would have required without the healing from these stones. So, please enjoy chomping these down guilt-free!",
+}
+local AGAIN = "JB's HS Helper Assistant is back on duty! You've all met me, so same deal: I watch the heal charts, and he brings you a fresh cookie after the fight."
+local SKIPPED = "JB's HS Helper Assistant here! JB marked you as covered by another warlock, so I won't track your healthstone or trade you one. Want one from JB after all? Just whisper back \"Healthstone please\"."
+
+--- Once per group, on the first trade click.
+function M.intro()
+  local s, h = store(), book()
+  if s.intro or h.quiet then return end
+  local here, new = {}, false
+  for _, p in ipairs(members) do
+    if not p.me and p.online then
+      here[#here + 1] = p.guid
+      if not (h.people[p.guid] and h.people[p.guid].seen) then new = true end
+    end
+  end
+  local ok = true
+  if new then for _, text in ipairs(INTRO) do ok = ok and post(text) end
+  else ok = post(AGAIN .. (h.sum > 0 and (" So far his healthstones have restored %s health."):format(commas(h.sum)) or "")) end
+  if not ok then
+    if not s.introNo then s.introNo = true; say("WoW didn't let the intro message through here.") end
+    return
+  end
+  s.intro = true
+  note.chat = (new and "full" or "short") .. " intro posted"
+  for _, guid in ipairs(here) do person(guid).seen = true end
+end
+
+-- After the fight, to each one who used theirs. The meter says how long the fight took, not when in it the stone was used.
+local function thanks(p, amount, secs)
+  local fight = "the last fight"
+  if type(secs) == "number" and secs > 0 then
+    fight = secs < 90 and ("a %d-second fight"):format(math.max(1, math.floor(secs + 0.5))) or ("a %d-minute fight"):format(math.floor(secs / 60 + 0.5))
+  end
+  local count = C_Item and C_Item.GetItemCount or GetItemCount
+  local shards = tonumber(ask(count, SHARD)) or 0
+  if shards == 0 then shards = tonumber(ask(count, "Soul Shard")) or 0 end
+  return ("Thank you for using JB's Healthstone! You used it in %s and restored %s health. Hang tight and JB will find you for a refill before the next fight. He has %d soul shard%s."):format(
+    fight, commas(amount), shards, shards == 1 and "" or "s")
+end
+
+--- A click on a name in the list: skip them, or take them back.
+function M.skip(guid)
+  local p, s = find(guid), store()
+  if not p or p.me then return end
+  s.skip = type(s.skip) == "table" and s.skip or {}
+  if s.skip[guid] ~= nil then
+    s.skip[guid] = nil
+    say(p.name .. " is back on your Healthstone list.")
+  else
+    s.skip[guid] = true
+    if giving and giving.guid == guid then giving = nil end
+    s.told = type(s.told) == "table" and s.told or {}
+    local sent = s.told[guid] -- (one whisper each, however often the name is clicked)
+    if not sent and p.online and p.full and post(SKIPPED, "WHISPER", p.full) then
+      s.told[guid], sent = true, true
+      note.chat = "told someone they're skipped"
+    end
+    say(p.name .. " is skipped: no Healthstone from you." .. (sent and M.locked() and " WoW hides replies from addons in here, so if they ask for one, click their name again." or ""))
+  end
+  readGroup()
+  redraw()
+end
+
+--- "Healthstone please", or something like it?
+function M.wants(text, whisper)
+  local t = " " .. text:lower():gsub("[^%w']+", " ") .. " "
+  local function has(...) for _, w in ipairs({ ... }) do if t:find(" " .. w .. " ", 1, true) then return true end end return false end
+  if has("no", "not", "nope", "don't", "dont", "already", "got", "gave", "nah") then return false end
+  local stone = has("healthstone", "healthstones", "health stone", "health stones", "hs", "cookie", "cookies", "stone")
+  local please = has("please", "pls", "plz", "want", "need", "can", "could", "may", "give", "gimme", "yes", "yeah", "yep")
+  if not whisper then return stone and please end
+  local _, words = t:gsub("%S+", "")
+  return stone and (please or words <= 2) or not stone and please and words <= 3
+end
+
+-- Someone skipped asks for one after all: they're back, and need one.
+local function heard(whisper)
+  return function(text, _, _, _, _, _, _, _, _, _, _, guid)
+    local s = store()
+    if not M.on() or type(s.skip) ~= "table" or next(s.skip) == nil then return end
+    if secret(text) or secret(guid) then note.hid = (note.hid or 0) + 1; return end
+    note.read = (note.read or 0) + 1
+    if type(text) ~= "string" or not guid or not s.skip[guid] or not M.wants(text, whisper) then return end
+    s.skip[guid], s.has[guid] = nil, nil
+    readGroup()
+    local p = find(guid)
+    if ns.tools and ns.tools.buzz then ns.tools.buzz("care") end
+    say((p and p.name or "Someone") .. " asked for a Healthstone after all: back on your list.")
+    redraw()
+  end
 end
 
 --- Just after the click: open the trade with the one it targeted, the stone on the cursor.
@@ -286,8 +465,10 @@ function M.after()
   if not (pickUp() and try("dropping it on them", drop, g.unit)) then
     ask(ClearCursor)
     try("opening the trade", InitiateTrade, g.unit)
+    M.intro()
     return
   end
+  M.intro()
   later(1.5, "trade", function()
     if giving ~= g or trade then return end
     if ask(CursorHasItem) then ask(ClearCursor) end
@@ -363,27 +544,34 @@ end
 
 -- The newest few fights the meter has.
 local function fights()
-  local list, ids = ask(C_DamageMeter and C_DamageMeter.GetAvailableCombatSessions), {}
+  local list, ids, long = ask(C_DamageMeter and C_DamageMeter.GetAvailableCombatSessions), {}, {}
   for _, f in ipairs(type(list) == "table" and list or {}) do
-    if type(f) == "table" and not secret(f.sessionID) and type(f.sessionID) == "number" then ids[#ids + 1] = f.sessionID end
+    if type(f) == "table" and not secret(f.sessionID) and type(f.sessionID) == "number" then
+      ids[#ids + 1] = f.sessionID
+      long[f.sessionID] = not secret(f.durationSeconds) and f.durationSeconds or nil
+    end
   end
   table.sort(ids, function(a, b) return a > b end)
   meter.fights = #ids
   for i = #ids, FIGHTS + 1, -1 do ids[i] = nil end
-  return ids
+  return ids, long
 end
 
 --- Reads who healed with a Healthstone in the last fights. What's new since the last look (s.heals) and by somebody who
---- had one is a use. quiet: only takes note, so an earlier use doesn't count against a stone given now.
-function scan(quiet)
+--- had one is a use, and what it healed is added up. fresh: someone given a stone just now, so an earlier use of theirs
+--- doesn't count against it. Your own uses only add to what's healed (your bags say whether you have one).
+function scan(fresh)
   if fighting() or #members == 0 or not (C_DamageMeter and C_DamageMeter.GetCombatSessionSourceFromID) then return end
-  local s, kind = store(), Enum and Enum.DamageMeterType and Enum.DamageMeterType.HealingDone or 2
-  local was, heals, out = type(s.heals) == "table" and s.heals or {}, {}, {}
+  local ids, long = fights()
+  if #ids == 0 then return end
+  local s, h, kind = store(), book(), Enum and Enum.DamageMeterType and Enum.DamageMeterType.HealingDone or 2
+  local was, heals, out = type(h.heals) == "table" and h.heals or type(s.heals) == "table" and s.heals or {}, {}, {}
+  if h.top and ids[1] < h.top then was = {} end -- the meter was emptied and counts its fights from 1 again
   local names = {}
   meter.hidden, meter.players, meter.stones, meter.names = 0, 0, 0, names
-  for _, id in ipairs(fights()) do
+  for _, id in ipairs(ids) do
     for _, p in ipairs(members) do
-      local src = not p.me and ask(C_DamageMeter.GetCombatSessionSourceFromID, id, kind, p.guid)
+      local src = ask(C_DamageMeter.GetCombatSessionSourceFromID, id, kind, p.guid)
       local spells = type(src) == "table" and src.combatSpells
       if secret(spells) then meter.hidden = meter.hidden + 1
       elseif type(spells) == "table" and #spells > 0 then
@@ -403,15 +591,33 @@ function scan(quiet)
         end
       end
       local key = id .. " " .. p.guid
-      if heals[key] and heals[key] ~= was[key] then out[p.guid] = p end
+      if heals[key] and heals[key] ~= was[key] then
+        local more = heals[key] - (was[key] or 0)
+        out[p.guid] = { p = p, secs = out[p.guid] and out[p.guid].secs or long[id], n = (out[p.guid] and out[p.guid].n or 0) + (more > 0 and more or heals[key]) }
+      elseif not heals[key] then heals[key] = was[key] end
     end
   end
   if meter.hidden > 0 and meter.players == 0 then return end -- nothing to read yet: what was seen stays
-  s.heals = heals
-  if quiet then return end
+  h.heals, h.top, s.heals = heals, ids[1], nil
   local who = {}
-  for guid, p in pairs(out) do
-    if s.has[guid] then s.has[guid] = nil; who[#who + 1] = p.name end
+  for guid, u in pairs(out) do
+    local p = u.p
+    if p.me then healed(p, u.n)
+    elseif s.has[guid] then
+      s.has[guid] = nil
+      if not p.skip then
+        healed(p, u.n)
+        if guid ~= fresh then
+          who[#who + 1] = p.name
+          if p.online and p.full then
+            local text = thanks(p, u.n, u.secs)
+            later(0.4 * #who, "thanks", function()
+              if post(text, "WHISPER", p.full, true) then note.thanks = (note.thanks or 0) + 1; note.chat = note.thanks .. " thanked" end
+            end)
+          end
+        end
+      end
+    end
   end
   if #who > 0 then
     table.sort(who)
@@ -435,6 +641,96 @@ function toggleTarget()
   if not p or p.me then say("Target someone in your group, then right-click to mark whether they need a Healthstone."); return end
   set(p.guid, not p.has)
   say(p.name .. (p.has and " needs a new Healthstone." or " has a Healthstone."))
+end
+
+-- ---------- the list while you hover over the box ----------
+-- Like a tooltip, but WoW's own can't be clicked and goes when you leave the box. This one stays while the cursor is on it.
+local tip, tipBox
+local ROW, WIDE = 16, 270
+local function inside(f) return f and f:IsShown() and f:IsMouseOver() and true or false end
+local function lineAt(i)
+  local r = tip.rows[i]
+  if r then return r end
+  r = CreateFrame("Button", nil, tip)
+  r:SetSize(WIDE - 12, ROW)
+  r.hl = r:CreateTexture(nil, "HIGHLIGHT")
+  r.hl:SetAllPoints()
+  r.hl:SetColorTexture(1, 1, 1, 0.16)
+  r.text = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  r.text:SetPoint("LEFT", 4, 0)
+  r.text:SetWidth(WIDE - 20)
+  r.text:SetJustifyH("LEFT")
+  r:SetScript("OnClick", safe("list click", function(self) if self.act then self.act() end end))
+  tip.rows[i] = r
+  return r
+end
+
+--- box: what it belongs to; st: from M.read.
+function M.show(box, st)
+  if not tip then
+    tip = CreateFrame("Frame", "JBHealthstoneTip", UIParent)
+    tip:SetFrameStrata("TOOLTIP")
+    tip:SetClampedToScreen(true)
+    tip:EnableMouse(true)
+    tip.bg = tip:CreateTexture(nil, "BACKGROUND")
+    tip.bg:SetAllPoints()
+    tip.bg:SetColorTexture(0.05, 0.05, 0.11, 0.95)
+    tip.rows = {}
+    tip:SetScript("OnUpdate", function(self, dt)
+      if inside(tipBox) or inside(self) then self.away = 0; return end
+      self.away = (self.away or 0) + (dt or 0)
+      if self.away > 0.35 then self:Hide() end
+    end)
+  end
+  local i, y = 0, 6
+  local function add(text, r, g, b, act, high)
+    i = i + 1
+    local l = lineAt(i)
+    l.text:SetText(text)
+    l.text:SetTextColor(r, g, b)
+    l.act = act
+    l:EnableMouse(act ~= nil)
+    l:SetHeight(high or ROW)
+    l:ClearAllPoints()
+    l:SetPoint("TOPLEFT", 6, -y)
+    l:Show()
+    y = y + (high or ROW)
+  end
+  local h = book()
+  add(("Healthstones (%d/%d)"):format(st.have or 0, st.total or 0), 1, 0.82, 0)
+  for _, p in ipairs(st.members or {}) do
+    local who = p.name .. (p.me and " (you)" or "") .. (p.online and "" or " (offline)")
+    local act = not p.me and function() M.skip(p.guid) end or nil
+    if p.skip then add("  x " .. who .. " skipped", 0.6, 0.6, 0.6, act)
+    elseif p.has then add("  + " .. who, 0.35, 1, 0.45, act)
+    else add("  - " .. who .. " needs one", 1, 0.38, 0.38, act) end
+  end
+  if h.n > 0 then add(("Yours have healed %s in %d use%s"):format(commas(h.sum), h.n, h.n == 1 and "" or "s"), 1, 1, 1) end
+  if st.meterOff then add("To notice when someone uses theirs, turn on WoW's Damage Meter: Settings, Advanced Options.", 1, 0.82, 0.2, nil, ROW * 2) end
+  add("In your bags: " .. (st.count or 0), 1, 1, 1)
+  add((st.count or 0) == 0 and "Click the box to create one" or "Click the box to trade the nearest one you owe", 0.7, 0.9, 1)
+  add("Right-click the box: your target used theirs (or has one)", 0.7, 0.9, 1)
+  add("Click a name: skip them, or take them back", 0.7, 0.9, 1)
+  add("Chat messages: " .. (h.quiet and "off" or "on") .. " (click to switch)", h.quiet and 0.6 or 0.35, h.quiet and 0.6 or 1, h.quiet and 0.6 or 0.45, function()
+    h.quiet = not h.quiet or nil
+    M.show(box, st)
+  end)
+  for k = i + 1, #tip.rows do tip.rows[k]:Hide() end
+  tip:SetSize(WIDE, y + 6)
+  if tipBox ~= box or not tip:IsShown() then
+    tipBox = box
+    local x, mid = ask(box.GetCenter, box), ask(UIParent.GetCenter, UIParent)
+    tip:ClearAllPoints() -- (touching the box, so the cursor can cross over)
+    if type(x) == "number" and type(mid) == "number" and x > mid then tip:SetPoint("TOPRIGHT", box, "TOPLEFT", 0, 0)
+    else tip:SetPoint("TOPLEFT", box, "TOPRIGHT", 0, 0) end
+  end
+  tip.away = 0
+  tip:Show()
+end
+--- Still showing: with what's new.
+function M.follow(box, st)
+  if not tip or not tip:IsShown() then return end
+  if st.total then M.show(box, st) else tip:Hide() end
 end
 
 -- ---------- events ----------
@@ -473,6 +769,9 @@ local handle = {
   end,
   -- The meter can be read once you're out of the fight; it's updated a moment later, and while others still fight.
   PLAYER_REGEN_ENABLED = function() lookSoon(2) end,
+  DAMAGE_METER_RESET = function() if #fights() == 0 then book().heals, book().top = {}, nil end end,
+  CHAT_MSG_WHISPER = heard(true), CHAT_MSG_PARTY = heard(), CHAT_MSG_PARTY_LEADER = heard(), CHAT_MSG_RAID = heard(),
+  CHAT_MSG_RAID_LEADER = heard(), CHAT_MSG_INSTANCE_CHAT = heard(), CHAT_MSG_INSTANCE_CHAT_LEADER = heard(),
   DAMAGE_METER_COMBAT_SESSION_UPDATED = function() if not fighting() then lookSoon(3) end end,
 }
 ev:RegisterEvent("PLAYER_LOGIN")
@@ -486,4 +785,4 @@ ev:SetScript("OnEvent", function(_, e, ...)
 end)
 
 -- for tools/addon-sim.lua
-function M.ui() return { members = members, meter = meter, trade = trade, giving = giving } end
+function M.ui() return { members = members, meter = meter, trade = trade, giving = giving, tip = tip, cut = cut } end

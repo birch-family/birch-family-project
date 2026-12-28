@@ -641,7 +641,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing,
   and click to post any missing buffs to `/p` and `/ra`). A line filled by another spell names it:
   `+ Arcane Intellect (Arcane Brilliance)`.
-  **Healthstones** (1.30.3, `Stones.lua`, Warlock only), between the soulstone and the raid buffs. Solo: a green 1 in the corner
+  **Healthstones** (1.31.0, `Stones.lua`, Warlock only), between the soulstone and the raid buffs. Solo: a green 1 in the corner
   with one in your bags, a red 0 without, and a click makes one. In a party, or a raid group of up to 20, not in a battleground,
   it shows how many have a Healthstone ("3/5") and glows until everyone does: red, yellow with two (or a quarter of a big
   raid) still missing, then green.
@@ -650,14 +650,25 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   - **Click** with none in your bags: Create Healthstone. With one: it targets the nearest player you owe, opens the trade
     and puts the stone in; you press Trade. In a raid WoW gives no positions, so "nearest" goes by steps: trading range,
     28, 40 yards, further. Too far to trade: it targets them and says so.
-  - **Its tooltip** lists everyone, like the raid buffs': `+` has one, `-` needs one. The count is kept over a `/reload`, and
-    cleared when you leave the group.
+  - **Hover over it** for a list of everyone: `+` has one, `-` needs one, `x` skipped. It stays while the cursor is on it. The
+    count is kept over a `/reload`, and cleared when you leave the group.
+  - **Click a name** to skip them (another warlock looks after them): not counted, not traded, their uses ignored. A whisper
+    tells them once. "Healthstone please", or something like it, whispered or in group chat puts them back, and so does
+    clicking the name again. Where WoW hides chat from addons (`InChatMessagingLockdown`: dungeons and raids, says
+    Blizzard's documentation) a reply can't be read, so there it takes the click.
   - **Right-click** with someone in the group targeted: they need a new one (or have one after all).
   - **Someone uses theirs:** after a fight the box glows again and chat names them. Addons can't read the combat log on Forever, and
     WoW hides what other players cast (1.30.2 tried: 74 of 74 hidden). What they may read out of combat is WoW's own
     **Damage Meter** (Settings, Advanced Options; the tooltip says so when it's off): this looks for a Healthstone among
     each member's heals in its newest four fights. During a fight it's hidden, and a use outside a fight probably isn't in it.
-    Diagnostics' "Healthstones" line has what the meter gave.
+    Each of them gets a whisper: what it healed, that you'll bring a new one, and how many soul shards you have. The
+    meter doesn't say when in the fight a stone was used, so the whisper gives the fight's length.
+    Diagnostics' "Healthstones" line has what the meter gave and how the chat went.
+  - **Intro:** the first trade click in a group posts one to party or raid chat: the full one if anybody there hasn't seen it
+    yet, otherwise a short one with what your Healthstones have healed so far. Texts: `INTRO`, `AGAIN`, `SKIPPED` and `thanks` in
+    `Stones.lua`. The list's last line switches all these messages off and on.
+  - `opt.hs` in the saved data keeps, for good, what your Healthstones healed (uses, total, best, per player ID) and which
+    player IDs have seen the intro (the last 600 met).
 
   **Camp buffs** (on every character): a Forever camp object's buff doesn't stack with one class
   buff, so it fills that buff's line, naming the benefit with its stat under it

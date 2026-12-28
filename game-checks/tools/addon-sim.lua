@@ -1669,7 +1669,7 @@ end
   local diagWas = { copy(WarlockSixtyDB.diag.errs), copy(WarlockSixtyDB.diag.redErrs), WarlockSixtyDB.diag.rumble }
   local function settle() for _ = 1, 3 do T = T + 1; settleOnce() end end -- (a second for each round of timers)
   local names = { "GetNumGroupMembers", "UnitGUID", "UnitName", "UnitClass", "UnitIsConnected", "UnitIsDeadOrGhost", "CheckInteractDistance", "UnitDistanceSquared", "UnitInRange", "UnitIsVisible",
-    "IsInInstance", "C_Item", "InitiateTrade", "ClickTradeButton", "GetTradePlayerItemInfo", "CursorHasItem", "ClearCursor", "issecretvalue", "ERR_TRADE_COMPLETE", "ERR_TRADE_TARGET_MAX_COUNT_EXCEEDED", "C_DamageMeter", "GetCVar", "GetSpellInfo", "IsPlayerSpell" }
+    "IsInInstance", "C_Item", "InitiateTrade", "ClickTradeButton", "GetTradePlayerItemInfo", "CursorHasItem", "ClearCursor", "issecretvalue", "ERR_TRADE_COMPLETE", "ERR_TRADE_TARGET_MAX_COUNT_EXCEEDED", "C_DamageMeter", "GetCVar", "C_ChatInfo", "SendChatMessage", "GetItemCount", "GetSpellInfo", "IsPlayerSpell" }
   local keep = {}
   for _, k in ipairs(names) do keep[k] = _G[k] end
   local SECRET = setmetatable({}, { __eq = function() error("a hidden value was used") end })
@@ -1696,7 +1696,7 @@ end
   -- WoW's damage meter: fight -> player -> what they healed with. Hidden while you fight, like the real one.
   local fought, asks, meterOn = {}, 0, "1"
   C_DamageMeter = {
-    GetAvailableCombatSessions = function() local out = {}; for id in pairs(fought) do out[#out + 1] = { sessionID = id, name = "x" } end return out end,
+    GetAvailableCombatSessions = function() local out = {}; for id in pairs(fought) do out[#out + 1] = { sessionID = id, name = "x", durationSeconds = id == 2 and 170 or id == 3 and 45 or nil } end return out end,
     GetCombatSessionSourceFromID = function(id, kind, guid)
       check(kind == 2, "(healing)"); asks = asks + 1
       if state.combat then return SECRET end
@@ -1711,7 +1711,8 @@ end
   CursorHasItem = function() return cursor ~= nil end
   ClearCursor = function() cursor = nil end
   local function open(u, item) ns.simDeal = who(u); slot1 = item; fire("TRADE_SHOW") end
-  C_Item = setmetatable({ DropItemOnUnit = function(u)
+  local oldCount = keep.C_Item and keep.C_Item.GetItemCount or GetItemCount
+  C_Item = setmetatable({ GetItemCount = function(id, ...) if id == 6265 then return 7 end return oldCount and oldCount(id, ...) or 0 end, DropItemOnUnit = function(u)
     if refuse then fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "DropItemOnUnit()"); return end
     asked[#asked + 1] = "drop " .. u; if not slow then local c = cursor; cursor = nil; open(u, c) end
   end }, { __index = keep.C_Item })
@@ -1734,7 +1735,19 @@ end
   end
   local b = byId.stones
   local function click() b.scripts.PreClick(b, "LeftButton"); local m = b.attrs.macrotext; b.scripts.PostClick(b, "LeftButton"); return m end
-  local function tip() b.scripts.OnEnter(b); return table.concat(GameTooltip.lines, "|") end
+  -- the list you get while hovering: its lines, and a click on one
+  local function rows() local f, out = ns.stones.ui().tip, {}; if f and f.shown then for _, l in ipairs(f.rows) do if l.shown then out[#out + 1] = l end end end return out end
+  local function tip() b.scripts.OnEnter(b); local out = {}; for _, l in ipairs(rows()) do out[#out + 1] = l.text.text end return table.concat(out, "|") end
+  local function press(what) tip(); for _, l in ipairs(rows()) do if l.text.text:find(what, 1, true) then T = T + 1; l.scripts.OnClick(l); settle(); return true end end return false end
+  -- the chat: what was sent, whether WoW hides it from addons here, and whether it refuses to send
+  local sent, locked, mute = {}, false, false
+  local function send(msg, kind, _, to)
+    if mute then fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "SendChatMessage()"); return end
+    check(#msg <= 255, "(a message fits: " .. #msg .. ")"); sent[#sent + 1] = kind .. (to and " " .. to or "") .. ": " .. msg
+  end
+  C_ChatInfo = { SendChatMessage = send, InChatMessagingLockdown = function() return locked end }
+  SendChatMessage = send
+  local function hear(event, p, text) fire(event, locked and SECRET or text, p.name, "", "", "", "", 0, 0, "", 0, 1, locked and SECRET or p.guid); settle() end
   local function owed() local out = {}; for w in tip():gmatch("  %- ([^|]-) needs one") do out[#out + 1] = w end return table.concat(out, ",") end
   local function mark(p) tgt = p; T = T + 1; b.scripts.PreClick(b, "RightButton"); local kind = b.attrs.type2; b.scripts.PostClick(b, "RightButton"); tgt = nil; settle(); return kind end
   local function fight(id, heals) -- a fight, and what the meter has after it
@@ -1742,6 +1755,8 @@ end
     state.combat = false; fire("PLAYER_REGEN_ENABLED"); settle()
   end
   local wasRaid = inRaidFlag
+  local hs = function() return WarlockSixtyDB.opt.hs end
+  WarlockSixtyDB.opt.hs = nil
 
   -- outside a raid: your own, nothing flagged, a click makes one
   local function hue() local c = b.timer.textColor; return c[1] == 1 and (c[2] > 0.8 and "yellow" or "red") or "green" end
@@ -1768,9 +1783,11 @@ end
   local m = click()
   check(m == "/target [@raid5]" and asked[1] == "drop raid5" and ns.simDeal == raid[5] and slot1 == 9421, "a click targets the nearest one you owe and opens the trade with the stone in it: " .. m .. " " .. tostring(asked[1]))
   check(b.timer.text == "1/10", "not counted before the trade is done")
+  check(#sent == 4 and sent[1]:find("RAID: JB just activated his HS Helper Assistant. He built me with Claude", 1, true) == 1 and sent[2]:find("after the fight.", 1, true) and sent[3]:find("RAID: Environmental Sustainability Message: ", 1, true) == 1 and sent[4]:find("guilt-free!", 1, true), "the first trade click in a new group posts the whole intro: " .. table.concat(sent, "|"))
   accept()
   check(b.timer.text == "1/10" and not owed():find("Raider5", 1, true) and owed():find("Testlock", 1, true), "traded: Raider5 has one, and you need one again")
   check(b.attrs.macrotext == "/cast Create Healthstone", "...so the next click makes one")
+  local intros = #sent
   -- a trade that's cancelled counts for nothing, and the next click goes to another one as near
   raid[3].yards, raid[4].yards = 9, 10
   stone(true); click(); local first = ns.simDeal
@@ -1788,6 +1805,7 @@ end
   for i = 2, 10 do raid[i].yards = far[i] end
   -- somebody else puts a stone in WoW's own way: right-clicking it in a trade you opened yourself
   open("raid8", 9421); accept(); stone(true); check(not owed():find("Raider8", 1, true), "a stone you trade by hand counts too")
+  check(#sent == intros, "the intro comes once in a group")
   -- by hand: a right-click with them targeted
   for i = 2, 10 do if owed():find("Raider" .. i, 1, true) then check(mark(raid[i]) == "none", "a right-click casts nothing") end end
   check(hue() == "green" and b.timer.text == "10/10" and b.attrs.macrotext == "" and not b.glow.shown and owed() == "", "right-clicking with each targeted ticks them off: 10/10, no glow")
@@ -1799,15 +1817,42 @@ end
   local n0 = asks; fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 2); settle(); check(asks == n0 and b.timer.text == "10/10", "during the fight the meter is hidden, so it isn't asked")
   state.combat = false; fire("PLAYER_REGEN_ENABLED"); settle()
   check(b.timer.text == "9/10" and b.glow.shown and chat[#chat]:find("Raider7 used their Healthstone and needs a new one", 1, true) and owed() == "Raider7", "after it the box glows, and chat and the tooltip name who used theirs: " .. owed())
+  check(#sent == intros + 1 and sent[#sent] == "WHISPER Raider7: Thank you for using JB's Healthstone! You used it in a 3-minute fight and restored 1,200 health. Hang tight and JB will find you for a refill before the next fight. He has 7 soul shards.", "they get a thank-you with what it healed: " .. sent[#sent])
   local said2 = #chat; mark(raid[7]); fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 2); settle(); check(b.timer.text == "10/10" and #chat == said2 + 1, "with a new one, that use doesn't count again")
   fight(3, { [raid[7].guid] = { { spellID = 11732, totalAmount = 1200 } }, [raid[3].guid] = { { spellID = 11732, totalAmount = 0 } }, [raid[1].guid] = { { spellID = 11732, totalAmount = 9 } } })
   check(b.timer.text == "8/10" and hue() == "yellow" and owed() == "Raider3,Raider7" and chat[#chat]:find("Raider3, Raider7 used their Healthstones", 1, true), "two in one fight, one of them at full health: " .. chat[#chat])
-  for id = 4, 12 do fought[id] = {} end; asks = 0; fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 12); settle(); check(asks == 36 and b.timer.text == "8/10", "only the newest four fights are looked at: " .. asks)
+  check(#sent == intros + 3 and table.concat(sent, "|"):find("WHISPER Raider3: Thank you for using JB's Healthstone! You used it in a 45-second fight and restored 0 health", 1, true), "each of them is thanked, you aren't")
+  check(hs().n == 4 and hs().sum == 2409 and hs().best == 1200 and hs().bestName == "Raider7" and tip():find("Yours have healed 2,409 in 4 uses", 1, true), "what they healed is added up, your own use too: " .. hs().sum)
+  for id = 4, 12 do fought[id] = {} end; asks = 0; fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 12); settle(); check(asks == 40 and b.timer.text == "8/10", "only the newest four fights are looked at: " .. asks)
   C_DamageMeter.GetCombatSessionSourceFromID = function() return { combatSpells = { { spellID = SECRET, totalAmount = SECRET } } } end
   fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 12); settle(); check(b.timer.text == "8/10" and ns.stones.ui().meter.hidden > 0, "a meter that's still hidden is no error")
   C_DamageMeter.GetCombatSessionSourceFromID = function() return { combatSpells = {} } end
   meterOn = "0"; T = T + 1; ns.raidBuffs.refresh(); check(tip():find("turn on WoW's Damage Meter", 1, true), "with the meter off the tooltip says to turn it on"); meterOn = "1"
   T = T + 1; ns.raidBuffs.refresh(); check(tip():find("Healthstones (8/10)|  + Testlock (you)|  + Raider2|  - Raider3 needs one|", 1, true) == 1 and not tip():find("Damage Meter", 1, true), "the tooltip lists everybody: " .. tip())
+  -- a name in the list: another warlock has them
+  C_DamageMeter.GetCombatSessionSourceFromID = function(id, _, guid) return { combatSpells = fought[id][guid] or {} } end
+  local n1 = #sent; check(press("Raider7 needs one") and b.timer.text == "8/9" and tip():find("  x Raider7 skipped", 1, true) and #sent == n1 + 1 and sent[#sent]:find("WHISPER Raider7: JB's HS Helper Assistant here!", 1, true) == 1, "a click on a name skips them, and tells them: " .. sent[#sent])
+  raid[7].yards = 1; T = T + 1; m = click(); check(ns.simDeal ~= raid[7] and m ~= "/target [@raid7]", "they aren't traded, though the nearest"); slot1, ns.simDeal, raid[7].yards = nil, nil, 42; fire("TRADE_CLOSED"); settle()
+  local n2, sum = #sent, hs().sum
+  fight(13, { [raid[7].guid] = { { spellID = 11732, totalAmount = 500 } } }); check(#sent == n2 and hs().sum == sum and b.timer.text == "8/9", "their use is nothing")
+  hear("CHAT_MSG_WHISPER", raid[7], "no thanks, already got a healthstone"); check(b.timer.text == "8/9", "a no is a no")
+  hear("CHAT_MSG_WHISPER", raid[8], "healthstone please"); check(b.timer.text == "8/9", "it's about whoever asks")
+  hear("CHAT_MSG_WHISPER", raid[7], "Healthstone please!"); check(b.timer.text == "8/10" and owed():find("Raider7", 1, true) and chat[#chat]:find("Raider7 asked for a Healthstone after all", 1, true), "\"Healthstone please\" puts them back")
+  n2 = #sent; press("Raider7 needs one"); check(b.timer.text == "8/9" and #sent == n2, "skipped again: told only once"); hear("CHAT_MSG_RAID", raid[7], "can I get an HS pls"); check(b.timer.text == "8/10", "asking in raid chat works too")
+  locked = true; press("Raider3 needs one"); check(b.timer.text == "8/9" and #sent == n2 + 1 and chat[#chat]:find("WoW hides replies", 1, true), "where WoW hides chat it says to click the name again")
+  hear("CHAT_MSG_WHISPER", raid[3], "healthstone please"); check(b.timer.text == "8/9", "...a hidden reply is no error"); press("Raider3 skipped"); check(b.timer.text == "8/10" and #sent == n2 + 1, "...and the click takes them back"); locked = false
+  check(not press("Testlock (you)") or b.timer.text == "8/10", "you can't skip yourself")
+  for text, yes in pairs({ ["Healthstone please"] = true, ["yes please"] = true, ["healthstone"] = true, ["hs?"] = true, ["could I have a health stone"] = true, ["ok"] = false, ["I don't need a healthstone"] = false,
+    ["the other lock gave me a healthstone"] = false, ["can you please move out of the fire"] = false, ["nice healthstone by the way"] = false }) do check(ns.stones.wants(text, true) == yes, "a whisper \"" .. text .. "\": " .. tostring(yes)) end
+  check(not ns.stones.wants("yes please") and ns.stones.wants("healthstone please"), "in group chat it has to name the stone")
+  -- the list stays while the cursor is on it, and its last line switches the messages off
+  local f = ns.stones.ui().tip; tip(); b.IsMouseOver, f.IsMouseOver = function() return false end, function() return true end
+  f.scripts.OnUpdate(f, 1); check(f.shown, "the list stays while you're on it"); f.IsMouseOver = function() return false end
+  f.scripts.OnUpdate(f, 0.2); check(f.shown, "...and a moment after"); f.scripts.OnUpdate(f, 0.2); check(not f.shown, "...then goes")
+  n2 = #sent; press("Chat messages: on"); check(hs().quiet and tip():find("Chat messages: off", 1, true), "messages off"); press("Raider3 needs one"); press("Raider3 skipped"); check(#sent == n2, "...then nothing is sent"); press("Chat messages: off"); check(not hs().quiet, "...and on again")
+  -- the meter emptied: its fights count from 1 again
+  for id in pairs(fought) do fought[id] = nil end; fire("DAMAGE_METER_RESET"); mark(raid[7]); sum = hs().sum
+  fight(1, { [raid[7].guid] = { { spellID = 11732, totalAmount = 1000 } } }); check(hs().sum == sum + 1000 and b.timer.text == "8/10", "after a reset of the meter a use counts in full: " .. hs().sum - sum)
   check(_G.JBStonesList == nil, "there's no second window")
   -- your own
   stone(false); check(b.timer.text == "7/10" and hue() == "red", "you use yours: you're owed one")
@@ -1821,6 +1866,8 @@ end
   -- a /reload keeps the list; another raid starts over
   check(WarlockSixtyDB.opt.stones.has["Player-1-5"] == true and WarlockSixtyDB.opt.stones.party == party, "it's saved for a /reload")
   T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle(); check(b.timer.text == "0/10", "another raid starts at 0: " .. b.timer.text)
+  n2 = #sent; stone(true); raid[4].yards = 3; T = T + 30; mute = true; click(); check(#sent == n2 and chat[#chat]:find("didn't let the intro", 1, true), "WoW refuses the intro: it says so"); accept(); mute = false
+  stone(true); T = T + 30; click(); check(#sent == n2 + 1 and sent[#sent]:find("RAID: JB's HS Helper Assistant is back on duty!", 1, true) == 1 and sent[#sent]:find("restored 3,", 1, true), "everybody has met it: the short one, with the total: " .. sent[#sent]); accept()
   place = "pvp"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.shown and b.timer.text == "" and b.count.text == "0" and not b.glow.shown, "a battleground is like solo: " .. b.timer.text); place = "raid"
   for i = 11, 21 do raid[i] = { name = "Extra" .. i, guid = "Player-1-" .. i, yards = 90, online = true } end
   T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "" and b.count.text == "0" and not b.glow.shown, "and so is a raid of more than 20"); raid[21] = nil
@@ -1846,6 +1893,7 @@ end
   raid[5], raid[4], raid[3], raid[2] = nil, nil, nil, nil
   T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "" and b.count.text == "1", "alone in a party is solo")
   inGroupFlag = false; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(WarlockSixtyDB.opt.stones == nil and not b.glow.shown, "leaving the party clears it"); stone(false)
+  WarlockSixtyDB.opt.hs = nil
   inGroupFlag = wasGroup
   inRaidFlag, ns.simDeal = wasRaid, nil
   C_Container.PickupContainerItem = oldPickup
