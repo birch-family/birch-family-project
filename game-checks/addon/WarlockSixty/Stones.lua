@@ -504,6 +504,20 @@ local function heard(whisper)
   end
 end
 
+--- The list's "not ready" line, for a ready check that comes while you're still handing them out.
+function M.hold()
+  if M.held and now() - M.held < 3 then return end -- (a double click)
+  readBag()
+  readGroup()
+  local n, of = tally()
+  if n >= of then say("Everyone has a Healthstone."); return end
+  M.held = now()
+  local left = of - n
+  if post(("Not ready yet! JB is still handing out healthstones: %d of %d people have one, %d still %s one. He has %s available."):format(n, of, left, left == 1 and "needs" or "need", shards())) then
+    note.chat = "not ready posted"
+  else say("WoW didn't let the message through here.") end
+end
+
 -- Who used the most in this group (as many: who got more health out of them). Not you.
 local function top()
   local best
@@ -845,6 +859,12 @@ function M.show(box, st)
       if p.skip then add("  x " .. who .. " skipped", 0.6, 0.6, 0.6, act)
       elseif p.has then add("  + " .. who, 0.35, 1, 0.45, act)
       else add("  - " .. who .. " needs one", 1, 0.38, 0.38, act) end
+    end
+    local left = (st.total or 0) - (st.have or 0)
+    if left > 0 and not h.quiet then
+      y = y + 4
+      add(("Ready check? Tell the group %d still need%s one"):format(left, left == 1 and "s" or ""), 1, 0.62, 0.2, M.hold)
+      y = y + 4
     end
     if h.n > 0 then add(("Yours have healed %s in %d use%s"):format(commas(h.sum), h.n, h.n == 1 and "" or "s"), 1, 1, 1) end
     if st.meterOff then add("To notice when someone uses theirs, turn on WoW's Damage Meter: Settings, Advanced Options.", 1, 0.82, 0.2, nil, ROW * 2) end
