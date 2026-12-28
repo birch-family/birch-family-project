@@ -653,8 +653,8 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   - **Hover over it** for a list of everyone: `+` has one, `-` needs one, `x` skipped. It stays while the cursor is on it. The
     count is kept over a `/reload`, and cleared when you leave the group.
   - **Click a name** to skip them (another warlock looks after them): not counted, not traded, their uses ignored. A whisper
-    tells them once. "Healthstone please", or something like it, whispered or in group chat puts them back, and so does
-    clicking the name again. Where WoW hides chat from addons (`InChatMessagingLockdown`: dungeons and raids, says
+    tells them. "Healthstone please", or something like it, whispered or in group chat puts them back, and so does
+    clicking the name again; another whisper says they're back on the list. Where WoW hides chat from addons (`InChatMessagingLockdown`: dungeons and raids, says
     Blizzard's documentation) a reply can't be read, so there it takes the click.
   - **Right-click** with someone in the group targeted: they need a new one (or have one after all).
   - **Someone uses theirs:** after a fight the box glows again and chat names them. Addons can't read the combat log on Forever, and
@@ -665,7 +665,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
     meter doesn't say when in the fight a stone was used, so the whisper gives the fight's length.
     Diagnostics' "Healthstones" line has what the meter gave and how the chat went.
   - **Intro:** the first trade click in a group posts one to party or raid chat: the full one if anybody there hasn't seen it
-    yet (in a mixed group it first says that some have been grouped with before and some are new), otherwise a short one with how many soul shards you have. Texts: `INTRO`, `MIXED`, `AGAIN`, `SKIPPED` and `thanks` in
+    yet (in a mixed group it first says that some have been grouped with before and some are new), otherwise a short one with how many soul shards you have. Texts: `INTRO`, `MIXED`, `AGAIN`, `SKIPPED`, `BACK` and `thanks` in
     `Stones.lua`. A line in the list switches all these messages off and on.
   - **Goodbye:** the list's last line posts a thank-you with this group's totals (uses and health restored), congratulates
     whoever used the most (not you; as many: who got more health out of them), and switches the tracker off for this group: the box is like solo, and nobody is thanked or counted. The list then has a line to switch it back on;

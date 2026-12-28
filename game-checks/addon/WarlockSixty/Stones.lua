@@ -8,7 +8,7 @@
 --   Click with one: targets the nearest player you owe, opens the trade and puts the stone in. You press Trade.
 -- Hovering over the box lists who has one and who needs one. Right-click: puts your target back on (or takes them off).
 -- Click a name in that list: they're skipped (another warlock looks after them), not counted and never traded. A whisper
--- tells them, and a reply like "Healthstone please" puts them back, or another click on the name.
+-- tells them, and a reply like "Healthstone please" puts them back, or another click on the name. They hear that too.
 -- After a fight everyone who used one of yours gets a whisper: what it healed, and that you'll bring a new one.
 -- The first trade click in a group posts an intro: the full one if anybody there hasn't seen it (saying so if
 -- others have), else a short one. The
@@ -405,6 +405,8 @@ local MIXED = "JB has grouped with some of you before, but some of you are new. 
 local AGAIN = "JB has activated his Healthstone tracker. He has %s available."
 local SKIPPED = "JB's HS Helper Assistant here! JB marked you as covered by another warlock, so I won't track your healthstone or trade you one. Want one from JB after all? Just whisper back \"Healthstone please\"."
 
+local BACK = "You're back on the list! JB will keep you stocked with healthstones."
+
 --- Once per group (see lead()), on the first trade click. Whoever joins later doesn't set it off again.
 function M.intro()
   local s, h = store(), book()
@@ -438,6 +440,14 @@ local function thanks(p, amount, secs)
     fight, commas(amount), shards())
 end
 
+-- Back on the list, by their reply (alone) or your click: they hear it if they were told they're skipped.
+local function welcome(p, alone)
+  local s = store()
+  if type(s.told) ~= "table" or not s.told[p.guid] then return end
+  s.told[p.guid] = nil
+  if p.online and p.full and post(BACK, "WHISPER", p.full, alone) then note.chat = "told someone they're back" end
+end
+
 --- A click on a name in the list: skip them, or take them back.
 function M.skip(guid)
   local p, s = find(guid), store()
@@ -445,13 +455,14 @@ function M.skip(guid)
   s.skip = type(s.skip) == "table" and s.skip or {}
   if s.skip[guid] ~= nil then
     s.skip[guid] = nil
+    welcome(p)
     say(p.name .. " is back on your Healthstone list.")
   else
     s.skip[guid] = true
     if giving and giving.guid == guid then giving = nil end
     s.told = type(s.told) == "table" and s.told or {}
-    local sent = s.told[guid] -- (one whisper each, however often the name is clicked)
-    if not sent and p.online and p.full and post(SKIPPED, "WHISPER", p.full) then
+    local sent
+    if p.online and p.full and post(SKIPPED, "WHISPER", p.full) then
       s.told[guid], sent = true, true
       note.chat = "told someone they're skipped"
     end
@@ -484,6 +495,7 @@ local function heard(whisper)
     s.skip[guid], s.has[guid] = nil, nil
     readGroup()
     local p = find(guid)
+    if p then welcome(p, true) end
     if ns.tools and ns.tools.buzz then ns.tools.buzz("care") end
     say((p and p.name or "Someone") .. " asked for a Healthstone after all: back on your list.")
     redraw()

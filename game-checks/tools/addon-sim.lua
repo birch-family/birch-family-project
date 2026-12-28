@@ -1841,9 +1841,10 @@ end
   hear("CHAT_MSG_WHISPER", raid[7], "no thanks, already got a healthstone"); check(b.timer.text == "8/9", "a no is a no")
   hear("CHAT_MSG_WHISPER", raid[8], "healthstone please"); check(b.timer.text == "8/9", "it's about whoever asks")
   hear("CHAT_MSG_WHISPER", raid[7], "Healthstone please!"); check(b.timer.text == "8/10" and owed():find("Raider7", 1, true) and chat[#chat]:find("Raider7 asked for a Healthstone after all", 1, true), "\"Healthstone please\" puts them back")
-  n2 = #sent; press("Raider7 needs one"); check(b.timer.text == "8/9" and #sent == n2, "skipped again: told only once"); hear("CHAT_MSG_RAID", raid[7], "can I get an HS pls"); check(b.timer.text == "8/10", "asking in raid chat works too")
+  check(#sent == n2 + 1 and sent[#sent] == "WHISPER Raider7: You're back on the list! JB will keep you stocked with healthstones.", "...and a whisper says so: " .. sent[#sent])
+  n2 = #sent; press("Raider7 needs one"); check(b.timer.text == "8/9" and #sent == n2 + 1 and sent[#sent]:find("WHISPER Raider7: JB's HS", 1, true), "skipped again: told again"); hear("CHAT_MSG_RAID", raid[7], "can I get an HS pls"); check(b.timer.text == "8/10", "asking in raid chat works too"); n2 = #sent
   locked = true; press("Raider3 needs one"); check(b.timer.text == "8/9" and #sent == n2 + 1 and chat[#chat]:find("WoW hides replies", 1, true), "where WoW hides chat it says to click the name again")
-  hear("CHAT_MSG_WHISPER", raid[3], "healthstone please"); check(b.timer.text == "8/9", "...a hidden reply is no error"); press("Raider3 skipped"); check(b.timer.text == "8/10" and #sent == n2 + 1, "...and the click takes them back"); locked = false
+  hear("CHAT_MSG_WHISPER", raid[3], "healthstone please"); check(b.timer.text == "8/9", "...a hidden reply is no error"); press("Raider3 skipped"); check(b.timer.text == "8/10" and #sent == n2 + 2 and sent[#sent]:find("WHISPER Raider3: You're back on the list!", 1, true), "...and the click takes them back, and tells them"); locked = false
   check(not press("Testlock (you)") or b.timer.text == "8/10", "you can't skip yourself")
   for text, yes in pairs({ ["Healthstone please"] = true, ["yes please"] = true, ["healthstone"] = true, ["hs?"] = true, ["could I have a health stone"] = true, ["ok"] = false, ["I don't need a healthstone"] = false,
     ["the other lock gave me a healthstone"] = false, ["can you please move out of the fire"] = false, ["nice healthstone by the way"] = false }) do check(ns.stones.wants(text, true) == yes, "a whisper \"" .. text .. "\": " .. tostring(yes)) end
@@ -1852,7 +1853,7 @@ end
   local f = ns.stones.ui().tip; tip(); b.IsMouseOver, f.IsMouseOver = function() return false end, function() return true end
   f.scripts.OnUpdate(f, 1); check(f.shown, "the list stays while you're on it"); f.IsMouseOver = function() return false end
   f.scripts.OnUpdate(f, 0.2); check(f.shown, "...and a moment after"); f.scripts.OnUpdate(f, 0.2); check(not f.shown, "...then goes")
-  n2 = #sent; press("Chat messages: on"); check(hs().quiet and tip():find("Chat messages: off", 1, true), "messages off"); press("Raider3 needs one"); press("Raider3 skipped"); check(#sent == n2, "...then nothing is sent"); press("Chat messages: off"); check(not hs().quiet, "...and on again")
+  n2 = #sent; press("Chat messages: on"); check(hs().quiet and tip():find("Chat messages: off", 1, true), "messages off"); press("Raider3 needs one"); press("Raider3 skipped"); check(#sent == n2, "...then nothing is sent"); press("Raider3 needs one"); press("Chat messages: off"); check(not hs().quiet, "...and on again"); press("Raider3 skipped"); check(#sent == n2, "somebody never told they were skipped isn't told they're back")
   -- the meter emptied: its fights count from 1 again
   for id in pairs(fought) do fought[id] = nil end; fire("DAMAGE_METER_RESET"); mark(raid[7]); sum = hs().sum
   fight(1, { [raid[7].guid] = { { spellID = 11732, totalAmount = 1000 } } }); check(hs().sum == sum + 1000 and b.timer.text == "8/10", "after a reset of the meter a use counts in full: " .. hs().sum - sum)
