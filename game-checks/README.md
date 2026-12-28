@@ -675,6 +675,10 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
     it's ten minutes, as they'd all count as the same one.
   - `opt.hs` in the saved data keeps, for good, what your Healthstones healed (uses, total, best, per player ID) and which
     player IDs have seen the intro (the last 600 met).
+  - `opt.hs.saves` logs the fights where at least five people used a Healthstone, whoever made it: probably lost without them. Each
+    has the time, how many used one and how many of those were yours, what they healed, how long the fight was, the group's size,
+    the zone and the fight's name (the last 300, and a total). Only kept, for the sustainability numbers later on: no message
+    uses it yet. Diagnostics has the total.
 
   **Camp buffs** (on every character): a Forever camp object's buff doesn't stack with one class
   buff, so it fills that buff's line, naming the benefit with its stat under it

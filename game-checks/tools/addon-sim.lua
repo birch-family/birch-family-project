@@ -1699,7 +1699,7 @@ end
   -- WoW's damage meter: fight -> player -> what they healed with. Hidden while you fight, like the real one.
   local fought, asks, meterOn = {}, 0, "1"
   C_DamageMeter = {
-    GetAvailableCombatSessions = function() local out = {}; for id in pairs(fought) do out[#out + 1] = { sessionID = id, name = "x" } end return out end,
+    GetAvailableCombatSessions = function() local out = {}; for id in pairs(fought) do out[#out + 1] = { sessionID = id, name = "Boss " .. id, durationSeconds = 100 + id } end return out end,
     GetCombatSessionSourceFromID = function(id, kind, guid)
       check(kind == 2, "(healing)"); asks = asks + 1
       if state.combat then return SECRET end
@@ -1855,9 +1855,23 @@ end
   f.scripts.OnUpdate(f, 1); check(f.shown, "the list stays while you're on it"); f.IsMouseOver = function() return false end
   f.scripts.OnUpdate(f, 0.2); check(f.shown, "...and a moment after"); f.scripts.OnUpdate(f, 0.2); check(not f.shown, "...then goes")
   n2 = #sent; press("Chat messages: on"); check(hs().quiet and tip():find("Chat messages: off", 1, true), "messages off"); press("Raider3 needs one"); press("Raider3 skipped"); check(#sent == n2, "...then nothing is sent"); press("Raider3 needs one"); press("Chat messages: off"); check(not hs().quiet, "...and on again"); press("Raider3 skipped"); check(#sent == n2, "somebody never told they were skipped isn't told they're back")
+  -- a fight that five people needed one for is kept
+  check(hs().saves == nil, "four are no close call")
+  local function uses(list) local out = {}; for k, i in ipairs(list) do out[raid[i].guid] = { { spellID = 11732, totalAmount = 100 * k } } end return out end
+  mark(raid[7]); for i = 8, 9 do if owed():find("Raider" .. i, 1, true) then mark(raid[i]) end end; press("Raider9"); press("Raider3 needs one")
+  fight(30, uses({ 3, 7, 8, 9 })); check(hs().saves == nil, "(still four)")
+  if owed():find("Raider7", 1, true) then mark(raid[7]) end; if owed():find("Raider8", 1, true) then mark(raid[8]) end
+  fight(31, uses({ 3, 7, 8, 9, 1 }))
+  local e = hs().saves and hs().saves.log[1] or {}
+  check(hs().saves.n == 1 and e.people == 5 and e.mine == 3 and e.sum == 1500 and e.secs == 131 and e.name == "Boss 31" and e.size == 10 and e.zone, ("five used one: kept, with three of yours: %s people, %s yours, %s health, %s s"):format(tostring(e.people), tostring(e.mine), tostring(e.sum), tostring(e.secs)))
+  fought[31] = uses({ 3, 7, 8, 9, 1, 2 }); fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 31); settle(); check(hs().saves.n == 1 and #hs().saves.log == 1 and e.people == 6 and e.sum == 2100, "one more in the same fight: the same entry")
+  press("Raider9"); press("Raider3 skipped")
+  for i = 2, 10 do if (("," .. owed() .. ","):find(",Raider" .. i .. ",", 1, true) ~= nil) ~= (i == 3 or i == 7) then mark(raid[i]) end end
+  check(owed() == "Raider3,Raider7" and b.timer.text == "8/10", "(as before those fights: " .. owed() .. ")")
   -- the meter emptied: its fights count from 1 again
-  for id in pairs(fought) do fought[id] = nil end; fire("DAMAGE_METER_RESET"); mark(raid[7]); sum = hs().sum
-  fight(1, { [raid[7].guid] = { { spellID = 11732, totalAmount = 1000 } } }); check(hs().sum == sum + 1000 and b.timer.text == "8/10", "after a reset of the meter a use counts in full: " .. hs().sum - sum)
+  for id in pairs(fought) do fought[id] = nil end; fire("DAMAGE_METER_RESET"); if owed():find("Raider7", 1, true) then mark(raid[7]) end; sum = hs().sum
+  check(e.fight == nil and not owed():find("Raider7", 1, true), "(the kept fight lets go of the meter's number)")
+  fight(1, { [raid[7].guid] = { { spellID = 11732, totalAmount = 1000 } } }); check(hs().sum == sum + 1000 and owed():find("Raider7", 1, true) and #hs().saves.log == 1, "after a reset of the meter a use counts in full: " .. hs().sum - sum)
   check(_G.JBStonesList == nil, "there's no second window")
   -- your own
   stone(false); check(b.timer.text == "7/10" and hue() == "red", "you use yours: you're owed one")

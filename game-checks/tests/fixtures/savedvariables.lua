@@ -586,7 +586,7 @@ WarlockSixtyDB = {
 		},
 		["spellbook"] = "GetSpellTabInfo: 2 spells",
 		["spellstone"] = "Major Spellstone (item 13603) x1: click applies it",
-		["stones"] = "not in a group of up to 20; 0 in bags; casts Create Healthstone; last trade: done with Raider5; WoW's meter: none, 4 fights, read 3 players, 3 Healthstones in them, 0 hidden, other heals: none; uses noticed 5; yours healed 0 in 0 uses, best 0; chat: open, goodbye posted, group and whispers read 4, hidden 1",
+		["stones"] = "not in a group of up to 20; 0 in bags; casts Create Healthstone; last trade: done with Raider5; WoW's meter: none, 4 fights, read 3 players, 3 Healthstones in them, 0 hidden, other heals: none; uses noticed 10; yours healed 0 in 0 uses, best 0; fights with 5 or more using one: 0; chat: open, goodbye posted, group and whispers read 4, hidden 1",
 		["toc"] = 16001,
 		["undercut"] = "checked=3 undercut=2 src=scan",
 	},

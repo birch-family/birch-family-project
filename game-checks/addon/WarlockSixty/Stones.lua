@@ -84,7 +84,7 @@ local function store()
   return s
 end
 -- Kept for good: { n, sum, best, bestName = what your Healthstones healed, people = { [guid] = { t = last met, seen = has
--- seen the intro, n, sum } }, heals = "fight guid" -> what was counted already, top = the newest fight then, quiet = no chat, lead = the leader of the group the intro was posted in }
+-- seen the intro, n, sum } }, heals = "fight guid" -> what was counted already, top = the newest fight then, mine and saves: see close(), quiet = no chat, lead = the leader of the group the intro was posted in }
 local PEOPLE = 600
 local function book()
   local o = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.opt
@@ -252,11 +252,11 @@ local function diag()
   if type(d) ~= "table" then return end
   local n, of = tally()
   local on = ask(C_CVar and C_CVar.GetCVar or GetCVar, "damageMeterEnabled")
-  local line = ("%s; %d in bags%s; casts %s; last trade: %s; WoW's meter: %s, %d fights, read %d players, %d Healthstones in them, %d hidden, other heals: %s; uses noticed %d; yours healed %s in %d uses, best %s; chat: %s, %s, group and whispers read %d, hidden %d"):format(
+  local line = ("%s; %d in bags%s; casts %s; last trade: %s; WoW's meter: %s, %d fights, read %d players, %d Healthstones in them, %d hidden, other heals: %s; uses noticed %d; yours healed %s in %d uses, best %s; fights with %d or more using one: %d; chat: %s, %s, group and whispers read %d, hidden %d"):format(
     M.on() and ("%d/%d have one"):format(n, of) or "not in a group of up to 20", bag.n, bag.name and (" (" .. bag.name .. ", item " .. bag.id .. ")") or "",
     createSpell(), note.trade or "none yet", not C_DamageMeter and "none" or on == "1" and "on" or "setting " .. tostring(on), meter.fights, meter.players, meter.stones, meter.hidden,
     meter.names and #meter.names > 0 and table.concat(meter.names, ", ") or "none", meter.used,
-    commas(book().sum), book().n, commas(book().best or 0), book().quiet and "off" or M.locked() and "WoW hides it here" or "open", note.chat or "nothing posted yet", note.read or 0, note.hid or 0)
+    commas(book().sum), book().n, commas(book().best or 0), M.CLOSE, type(book().saves) == "table" and book().saves.n or 0, book().quiet and "off" or M.locked() and "WoW hides it here" or "open", note.chat or "nothing posted yet", note.read or 0, note.hid or 0)
   if d.stones ~= line then d.stones = line end
 end
 
@@ -640,14 +640,53 @@ end
 
 -- The newest few fights the meter has.
 local function fights()
-  local list, ids = ask(C_DamageMeter and C_DamageMeter.GetAvailableCombatSessions), {}
+  local list, ids, info = ask(C_DamageMeter and C_DamageMeter.GetAvailableCombatSessions), {}, {}
   for _, f in ipairs(type(list) == "table" and list or {}) do
-    if type(f) == "table" and not secret(f.sessionID) and type(f.sessionID) == "number" then ids[#ids + 1] = f.sessionID end
+    if type(f) == "table" and not secret(f.sessionID) and type(f.sessionID) == "number" then
+      ids[#ids + 1] = f.sessionID
+      info[f.sessionID] = { secs = not secret(f.durationSeconds) and tonumber(f.durationSeconds) or nil, name = not secret(f.name) and f.name or nil }
+    end
   end
   table.sort(ids, function(a, b) return a > b end)
   meter.fights = #ids
   for i = #ids, FIGHTS + 1, -1 do ids[i] = nil end
-  return ids
+  return ids, info
+end
+
+-- The meter was emptied: its fights count from 1 again.
+local function emptied(h)
+  h.heals, h.top = {}, nil
+  for _, e in ipairs(type(h.saves) == "table" and h.saves.log or {}) do e.fight = nil end
+end
+
+-- Fights where at least CLOSE people used a Healthstone, whoever made it: probably lost without them. Only kept, for
+-- numbers later on. book().saves = { n = how many ever, log = the last KEPT: { at, people, mine = of those, with one of
+-- yours, sum = what the stones healed, secs = how long the fight was, size = of the group, zone, name = the fight's, fight = the meter's ID } }
+local CLOSE, KEPT = 5, 300
+M.CLOSE = CLOSE
+local function close(h, id, info, heals, mine)
+  local people, sum, yours = 0, 0, 0
+  for _, p in ipairs(members) do
+    local key = id .. " " .. p.guid
+    if heals[key] then
+      people, sum = people + 1, sum + heals[key]
+      if mine[key] then yours = yours + 1 end
+    end
+  end
+  if people < CLOSE then return end
+  h.saves = type(h.saves) == "table" and h.saves or { n = 0, log = {} }
+  local log, e = h.saves.log, nil
+  for i = #log, math.max(1, #log - 2 * FIGHTS), -1 do if log[i].fight == id then e = log[i] end end
+  if not e then
+    e = { fight = id, at = clock(), people = 0, mine = 0, sum = 0 }
+    log[#log + 1] = e
+    h.saves.n = h.saves.n + 1
+    if #log > KEPT then table.remove(log, 1) end
+  end
+  -- (the same fight again: more of them used one, or somebody has left the group since)
+  e.people, e.mine, e.sum = math.max(e.people, people), math.max(e.mine, yours), math.max(e.sum, sum)
+  e.secs, e.name = info and info.secs or e.secs, info and info.name or e.name
+  e.size, e.zone = e.size or #members, e.zone or ask(GetInstanceInfo) or ask(GetRealZoneText)
 end
 
 --- Reads who healed with a Healthstone in the last fights. What's new since the last look (s.heals) and by somebody who
@@ -655,11 +694,12 @@ end
 --- doesn't count against it. true: nobody is told or thanked. Your own uses only add to what's healed (your bags say whether you have one).
 function scan(fresh)
   if fighting() or #members == 0 or not (C_DamageMeter and C_DamageMeter.GetCombatSessionSourceFromID) then return end
-  local ids = fights()
+  local ids, info = fights()
   if #ids == 0 then return end
   local s, h, kind = store(), book(), Enum and Enum.DamageMeterType and Enum.DamageMeterType.HealingDone or 2
+  if h.top and ids[1] < h.top then emptied(h) end
   local was, heals, out = type(h.heals) == "table" and h.heals or type(s.heals) == "table" and s.heals or {}, {}, {}
-  if h.top and ids[1] < h.top then was = {} end -- the meter was emptied and counts its fights from 1 again
+  local mine = type(h.mine) == "table" and h.mine or {} -- "fight guid" -> with one of yours
   local names = {}
   meter.hidden, meter.players, meter.stones, meter.names = 0, 0, 0, names
   for _, id in ipairs(ids) do
@@ -686,7 +726,9 @@ function scan(fresh)
       local key = id .. " " .. p.guid
       if heals[key] and heals[key] ~= was[key] then
         local more = heals[key] - (was[key] or 0)
-        out[p.guid] = { p = p, n = (out[p.guid] and out[p.guid].n or 0) + (more > 0 and more or heals[key]) }
+        local at = out[p.guid] and out[p.guid].at or {}
+        at[#at + 1] = key
+        out[p.guid] = { p = p, at = at, n = (out[p.guid] and out[p.guid].n or 0) + (more > 0 and more or heals[key]) }
       elseif not heals[key] then heals[key] = was[key] end
     end
   end
@@ -695,6 +737,7 @@ function scan(fresh)
   local who = {}
   for guid, u in pairs(out) do
     local p = u.p
+    if p.me or s.has[guid] and not p.skip then for _, key in ipairs(u.at) do mine[key] = true end end
     if p.me then healed(p, u.n)
     elseif s.has[guid] then
       s.has[guid] = nil
@@ -709,6 +752,9 @@ function scan(fresh)
       end
     end
   end
+  h.mine = {}
+  for key in pairs(heals) do h.mine[key] = mine[key] end
+  for i = #ids, 1, -1 do close(h, ids[i], info[ids[i]], heals, h.mine) end
   if #who > 0 then
     table.sort(who)
     meter.used = meter.used + #who
@@ -867,7 +913,7 @@ local handle = {
   end,
   -- The meter can be read once you're out of the fight; it's updated a moment later, and while others still fight.
   PLAYER_REGEN_ENABLED = function() lookSoon(2) end,
-  DAMAGE_METER_RESET = function() if #fights() == 0 then book().heals, book().top = {}, nil end end,
+  DAMAGE_METER_RESET = function() if #fights() == 0 then emptied(book()) end end,
   CHAT_MSG_WHISPER = heard(true), CHAT_MSG_PARTY = heard(), CHAT_MSG_PARTY_LEADER = heard(), CHAT_MSG_RAID = heard(),
   CHAT_MSG_RAID_LEADER = heard(), CHAT_MSG_INSTANCE_CHAT = heard(), CHAT_MSG_INSTANCE_CHAT_LEADER = heard(),
   DAMAGE_METER_COMBAT_SESSION_UPDATED = function() if not fighting() then lookSoon(3) end end,
