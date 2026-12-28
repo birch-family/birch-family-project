@@ -1699,7 +1699,7 @@ end
   -- WoW's damage meter: fight -> player -> what they healed with. Hidden while you fight, like the real one.
   local fought, asks, meterOn = {}, 0, "1"
   C_DamageMeter = {
-    GetAvailableCombatSessions = function() local out = {}; for id in pairs(fought) do out[#out + 1] = { sessionID = id, name = "x", durationSeconds = id == 2 and 170 or id == 3 and 45 or nil } end return out end,
+    GetAvailableCombatSessions = function() local out = {}; for id in pairs(fought) do out[#out + 1] = { sessionID = id, name = "x" } end return out end,
     GetCombatSessionSourceFromID = function(id, kind, guid)
       check(kind == 2, "(healing)"); asks = asks + 1
       if state.combat then return SECRET end
@@ -1820,11 +1820,11 @@ end
   local n0 = asks; fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 2); settle(); check(asks == n0 and b.timer.text == "10/10", "during the fight the meter is hidden, so it isn't asked")
   state.combat = false; fire("PLAYER_REGEN_ENABLED"); settle()
   check(b.timer.text == "9/10" and b.glow.shown and chat[#chat]:find("Raider7 used their Healthstone and needs a new one", 1, true) and owed() == "Raider7", "after it the box glows, and chat and the tooltip name who used theirs: " .. owed())
-  check(#sent == intros + 1 and sent[#sent] == "WHISPER Raider7: Thank you for using JB's Healthstone! You used it in a 3-minute fight and restored 1,200 health. Hang tight and JB will find you for a refill before the next fight. He has 7 soul shards.", "they get a thank-you with what it healed: " .. sent[#sent])
+  check(#sent == intros + 1 and sent[#sent] == "WHISPER Raider7: Thank you for using JB's Healthstone! It restored 1,200 health. Hang tight and JB will find you for a refill before the next fight. He has 7 soul shards.", "they get a thank-you with what it healed: " .. sent[#sent])
   local said2 = #chat; mark(raid[7]); fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 2); settle(); check(b.timer.text == "10/10" and #chat == said2 + 1, "with a new one, that use doesn't count again")
   fight(3, { [raid[7].guid] = { { spellID = 11732, totalAmount = 1200 } }, [raid[3].guid] = { { spellID = 11732, totalAmount = 0 } }, [raid[1].guid] = { { spellID = 11732, totalAmount = 9 } } })
   check(b.timer.text == "8/10" and hue() == "yellow" and owed() == "Raider3,Raider7" and chat[#chat]:find("Raider3, Raider7 used their Healthstones", 1, true), "two in one fight, one of them at full health: " .. chat[#chat])
-  check(#sent == intros + 3 and table.concat(sent, "|"):find("WHISPER Raider3: Thank you for using JB's Healthstone! You used it in a 45-second fight and restored 0 health", 1, true), "each of them is thanked, you aren't")
+  check(#sent == intros + 3 and table.concat(sent, "|"):find("WHISPER Raider3: Thank you for using JB's Healthstone! It restored 0 health", 1, true), "each of them is thanked, you aren't")
   check(hs().n == 4 and hs().sum == 2409 and hs().best == 1200 and hs().bestName == "Raider7" and tip():find("Yours have healed 2,409 in 4 uses", 1, true), "what they healed is added up, your own use too: " .. hs().sum)
   for id = 4, 12 do fought[id] = {} end; asks = 0; fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 12); settle(); check(asks == 40 and b.timer.text == "8/10", "only the newest four fights are looked at: " .. asks)
   C_DamageMeter.GetCombatSessionSourceFromID = function() return { combatSpells = { { spellID = SECRET, totalAmount = SECRET } } } end

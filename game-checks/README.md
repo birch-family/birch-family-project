@@ -661,8 +661,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
     WoW hides what other players cast (1.30.2 tried: 74 of 74 hidden). What they may read out of combat is WoW's own
     **Damage Meter** (Settings, Advanced Options; the tooltip says so when it's off): this looks for a Healthstone among
     each member's heals in its newest four fights. During a fight it's hidden, and a use outside a fight probably isn't in it.
-    Each of them gets a whisper: what it healed, that you'll bring a new one, and how many soul shards you have. The
-    meter doesn't say when in the fight a stone was used, so the whisper gives the fight's length.
+    Each of them gets a whisper: what it healed, that you'll bring a new one, and how many soul shards you have.
     Diagnostics' "Healthstones" line has what the meter gave and how the chat went.
   - **Intro:** the first trade click in a group posts one to party or raid chat: the full one if anybody there hasn't seen it
     yet (in a mixed group it first says that some have been grouped with before and some are new), otherwise a short one with how many soul shards you have. Texts: `INTRO`, `MIXED`, `AGAIN`, `SKIPPED`, `BACK` and `thanks` in

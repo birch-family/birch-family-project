@@ -430,14 +430,9 @@ function M.intro()
   for _, guid in ipairs(here) do person(guid).seen = true end
 end
 
--- After the fight, to each one who used theirs. The meter says how long the fight took, not when in it the stone was used.
-local function thanks(p, amount, secs)
-  local fight = "the last fight"
-  if type(secs) == "number" and secs > 0 then
-    fight = secs < 90 and ("a %d-second fight"):format(math.max(1, math.floor(secs + 0.5))) or ("a %d-minute fight"):format(math.floor(secs / 60 + 0.5))
-  end
-  return ("Thank you for using JB's Healthstone! You used it in %s and restored %s health. Hang tight and JB will find you for a refill before the next fight. He has %s."):format(
-    fight, commas(amount), shards())
+-- After the fight, to each one who used theirs.
+local function thanks(amount)
+  return ("Thank you for using JB's Healthstone! It restored %s health. Hang tight and JB will find you for a refill before the next fight. He has %s."):format(commas(amount), shards())
 end
 
 -- Back on the list, by their reply (alone) or your click: they hear it if they were told they're skipped.
@@ -638,17 +633,14 @@ end
 
 -- The newest few fights the meter has.
 local function fights()
-  local list, ids, long = ask(C_DamageMeter and C_DamageMeter.GetAvailableCombatSessions), {}, {}
+  local list, ids = ask(C_DamageMeter and C_DamageMeter.GetAvailableCombatSessions), {}
   for _, f in ipairs(type(list) == "table" and list or {}) do
-    if type(f) == "table" and not secret(f.sessionID) and type(f.sessionID) == "number" then
-      ids[#ids + 1] = f.sessionID
-      long[f.sessionID] = not secret(f.durationSeconds) and f.durationSeconds or nil
-    end
+    if type(f) == "table" and not secret(f.sessionID) and type(f.sessionID) == "number" then ids[#ids + 1] = f.sessionID end
   end
   table.sort(ids, function(a, b) return a > b end)
   meter.fights = #ids
   for i = #ids, FIGHTS + 1, -1 do ids[i] = nil end
-  return ids, long
+  return ids
 end
 
 --- Reads who healed with a Healthstone in the last fights. What's new since the last look (s.heals) and by somebody who
@@ -656,7 +648,7 @@ end
 --- doesn't count against it. true: nobody is told or thanked. Your own uses only add to what's healed (your bags say whether you have one).
 function scan(fresh)
   if fighting() or #members == 0 or not (C_DamageMeter and C_DamageMeter.GetCombatSessionSourceFromID) then return end
-  local ids, long = fights()
+  local ids = fights()
   if #ids == 0 then return end
   local s, h, kind = store(), book(), Enum and Enum.DamageMeterType and Enum.DamageMeterType.HealingDone or 2
   local was, heals, out = type(h.heals) == "table" and h.heals or type(s.heals) == "table" and s.heals or {}, {}, {}
@@ -687,7 +679,7 @@ function scan(fresh)
       local key = id .. " " .. p.guid
       if heals[key] and heals[key] ~= was[key] then
         local more = heals[key] - (was[key] or 0)
-        out[p.guid] = { p = p, secs = out[p.guid] and out[p.guid].secs or long[id], n = (out[p.guid] and out[p.guid].n or 0) + (more > 0 and more or heals[key]) }
+        out[p.guid] = { p = p, n = (out[p.guid] and out[p.guid].n or 0) + (more > 0 and more or heals[key]) }
       elseif not heals[key] then heals[key] = was[key] end
     end
   end
@@ -704,7 +696,7 @@ function scan(fresh)
         if fresh ~= true and guid ~= fresh then
           who[#who + 1] = p.name
           if p.online and p.full then
-            local text = thanks(p, u.n, u.secs)
+            local text = thanks(u.n)
             later(0.4 * #who, "thanks", function()
               if post(text, "WHISPER", p.full, true) then note.thanks = (note.thanks or 0) + 1; note.chat = note.thanks .. " thanked" end
             end)
