@@ -663,6 +663,8 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
     each member's heals in its newest four fights. During a fight it's hidden, and a use outside a fight probably isn't in it.
     Each of them gets a whisper: what it healed, that you'll bring a new one, and how many soul shards you have;
     from the second one in the same group on, only what it healed.
+    When in the fight it was used isn't in the meter. `diag.timing` keeps, for the last 12 fights, whether the meter could be read
+    during the fight (if so, uses are timed to about 3 seconds) and when you used your own.
     Diagnostics' "Healthstones" line has what the meter gave and how the chat went.
   - **Intro:** the first trade click in a group posts one to party or raid chat: the full one if anybody there hasn't seen it
     yet (in a mixed group it first says that some have been grouped with before and some are new), otherwise a short one. Each says how many soul shards you have. Texts: `INTRO`, `MIXED`, `AGAIN`, `SKIPPED`, `BACK` and `thanks` in
@@ -676,7 +678,9 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
     for the average): stars from a whisper or the group's chat ("5 stars", "five stars", `*****`; in a whisper also "4/5",
     "9/10" or just "5"), and words from a whisper that's about it ("feedback", "suggestion", "addon"...) or follows
     fewer than 5 stars. Other whispers aren't kept. One review per person and goodbye. The page's **Healthstone reviews** panel
-    shows the average and the newest 30 (`diag.reviews`). Where WoW hides chat from addons, a review can't be read.
+    shows the average and the newest 30 (`diag.reviews`). Where WoW hides chat from addons, a review can't be read:
+    `diag.chat` counts messages read, hidden and sent by kind of place (never their words), `diag.locks` has when WoW's restrictions
+    went on and off, and `diag.asked` how many whispers came after the last goodbye and how many were kept.
     A group is known by its leader: people joining, a party turned into a raid or the group built up again doesn't bring the
     intro back, for four hours after you were last in it, and passing lead on doesn't either. In groups you lead yourself
     it's ten minutes, as they'd all count as the same one.

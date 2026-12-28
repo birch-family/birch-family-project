@@ -260,6 +260,8 @@ local function diag()
     meter.names and #meter.names > 0 and table.concat(meter.names, ", ") or "none", meter.used,
     commas(book().sum), book().n, commas(book().best or 0), M.CLOSE, type(book().saves) == "table" and book().saves.n or 0, book().quiet and "off" or M.locked() and "WoW hides it here" or "open", note.chat or "nothing posted yet", note.read or 0, note.hid or 0)
   if d.stones ~= line then d.stones = line end
+  local a = book().asked
+  d.asked = type(a) == "table" and { t = a.at, zone = a.zone, heard = a.heard or 0, kept = a.kept or 0 } or nil -- (whispers after the goodbye)
   -- the reviews, for the page: all counted, the newest with their words (player IDs stay here)
   local v = book().reviews
   if type(v) ~= "table" or type(v.list) ~= "table" then d.reviews = nil; return end
@@ -378,6 +380,19 @@ end
 --- WoW hides chat from addons here?
 function M.locked() return ask(C_ChatInfo and C_ChatInfo.InChatMessagingLockdown) == true end
 
+-- For working out what WoW lets through here (diag.chat): how many messages were readable, hidden or sent, by the kind of
+-- place, whether chat is locked there, and in or out of a fight. Counts only, never the words or who wrote them.
+local function logChat(what, bad, err)
+  local d = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.diag
+  if type(d) ~= "table" then return end
+  if type(d.chat) ~= "table" then d.chat = {} end
+  local _, kind = ask(IsInInstance)
+  local key = ("%s / %s, %s%s"):format(what, type(kind) == "string" and kind or "none", M.locked() and "locked" or "open", fighting() and ", fight" or "")
+  local c = d.chat[key] or { n = 0, bad = 0 }
+  c.n, c.bad, c.t, c.err = c.n + 1, c.bad + (bad and 1 or 0), clock(), err and tostring(err):sub(1, 160) or c.err
+  d.chat[key] = c
+end
+
 -- One message holds 255 characters: a longer text is cut between sentences.
 local function cut(text)
   local out = {}
@@ -395,7 +410,8 @@ local function post(text, kind, to, alone)
   if M.refused and not M.locked() then M.refused[what] = nil end
   kind = kind or ns.groupChat and ns.groupChat() or "PARTY"
   for _, line in ipairs(cut(text)) do
-    if not try(what, C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage, line, kind, nil, to) then return false end
+    if not try(what, C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage, line, kind, nil, to) then logChat("send " .. kind, true, note.chat); return false end
+    logChat("send " .. kind)
   end
   return true
 end
@@ -522,18 +538,19 @@ end
 -- whispers are none of this addon's business. One review per person and goodbye; saying more adds to it.
 local ASKED, REVIEWS = 2 * 3600, 300
 local ABOUT = { "feedback", "review", "suggestion", "suggest", "improve", "improvement", "addon", "healthstone", "healthstones" }
-local function waiting()
+local function answering()
   local a = book().asked
   return type(a) == "table" and type(a.who) == "table" and clock() - (tonumber(a.at) or 0) < ASKED and a or nil
 end
 function M.review(text, guid, whisper)
-  local a = waiting()
+  local a = answering()
   if not a or not a.who[guid] then return end
   local h = book()
   local v = type(h.reviews) == "table" and h.reviews or { n = 0, sum = 0, list = {} }
   local r
   for _, x in ipairs(v.list) do if x.guid == guid and x.ask == a.at then r = x end end
   local stars = M.stars(text, whisper)
+  if whisper then a.heard = (a.heard or 0) + 1 end
   if not stars then
     if not whisper then return end
     local more = r and r.stars and r.stars < 5 and clock() - r.t < 600
@@ -553,6 +570,7 @@ function M.review(text, guid, whisper)
   end
   if #(r.text or "") < 250 then r.text = (r.text and r.text .. " / " or "") .. text:gsub("|", "") end
   h.reviews = v
+  if whisper then a.kept = (a.kept or 0) + 1 end
   say(("%s left %s.%s"):format(r.name, stars and ("a %s-star review"):format(stars) or "feedback",
     v.n > 0 and (" Your average: %.1f out of 5, from %d."):format(v.sum / v.n, v.n) or ""))
   redraw()
@@ -562,8 +580,9 @@ end
 local function heard(whisper)
   return function(text, _, _, _, _, _, _, _, _, _, _, guid)
     local s = store()
+    if M.on() or answering() then logChat(whisper and "read WHISPER" or "read group", secret(text) or secret(guid)) end
     local skips = M.on() and type(s.skip) == "table" and next(s.skip) ~= nil
-    if not skips and not waiting() then return end
+    if not skips and not answering() then return end
     if secret(text) or secret(guid) then note.hid = (note.hid or 0) + 1; return end
     note.read = (note.read or 0) + 1
     if type(text) == "string" and guid then M.review(text, guid, whisper) end
@@ -862,6 +881,59 @@ function scan(fresh)
   redraw()
 end
 
+-- When in a fight was it used? The meter has only totals, and Blizzard's documentation says it's hidden during a fight. This
+-- looks anyway, every few seconds, and keeps what came of it for the last fights (diag.timing). Should it be readable, a
+-- use is timed to within those seconds. Your own is timed by your own cast.
+local fightNow
+local PEEK, TIMED = 3, 12
+local function peek(event)
+  local f = fightNow
+  if not f or not fighting() then return end
+  f.events[event] = (f.events[event] or 0) + 1
+  if f.last and now() - f.last < PEEK then return end
+  f.last, f.looks = now(), f.looks + 1
+  local fn = C_DamageMeter and C_DamageMeter.GetCombatSessionSourceFromType
+  local kind = Enum and Enum.DamageMeterType and Enum.DamageMeterType.HealingDone or 2
+  local current = Enum and Enum.DamageMeterSessionType and Enum.DamageMeterSessionType.Current or 1
+  for _, p in ipairs(members) do
+    local ok, src = pcall(fn, current, kind, p.guid)
+    local spells = ok and not secret(src) and type(src) == "table" and src.combatSpells
+    local first = not secret(spells) and type(spells) == "table" and spells[1]
+    local got = not ok and "error" or (secret(src) or secret(spells)) and "hidden" or not first and "nothing"
+      or (secret(first) or type(first) ~= "table" or secret(first.spellID)) and "hidden" or "read"
+    f[got] = (f[got] or 0) + 1
+    if got == "error" then f.err = tostring(src):sub(1, 160) end
+    if got == "read" then
+      for _, sp in ipairs(spells) do
+        if not secret(sp) and type(sp) == "table" and not secret(sp.spellID) and sp.spellID and isStoneSpell(sp.spellID) and not f.seen[p.guid] then
+          f.seen[p.guid] = true
+          f.uses[#f.uses + 1] = math.floor(now() - f.at)
+        end
+      end
+    end
+  end
+end
+local function fightStarts()
+  fightNow = M.on() and { t = clock(), at = now(), zone = ask(GetRealZoneText), size = #members, looks = 0, events = {}, uses = {}, seen = {} } or nil
+end
+local function fightEnds()
+  local f, d = fightNow, type(WarlockSixtyDB) == "table" and WarlockSixtyDB.diag
+  fightNow = nil
+  if not f or type(d) ~= "table" then return end
+  f.secs = math.floor(now() - f.at)
+  if f.secs < 10 and not f.own then return end
+  f.at, f.last, f.seen = nil, nil, nil
+  if type(d.timing) ~= "table" then d.timing = {} end
+  d.timing[#d.timing + 1] = f
+  while #d.timing > TIMED do table.remove(d.timing, 1) end
+end
+local function castByYou(unit, _, spell)
+  local f = fightNow
+  if not f or secret(unit) or unit ~= "player" then return end
+  if secret(spell) then f.castHidden = (f.castHidden or 0) + 1
+  elseif spell and isStoneSpell(spell) then f.own = math.floor(now() - f.at) end
+end
+
 local waiting
 local function lookSoon(s)
   if waiting or not M.on() then return end
@@ -1016,20 +1088,32 @@ local handle = {
     end
   end,
   -- The meter can be read once you're out of the fight; it's updated a moment later, and while others still fight.
-  PLAYER_REGEN_ENABLED = function() lookSoon(2) end,
+  PLAYER_REGEN_DISABLED = fightStarts,
+  PLAYER_REGEN_ENABLED = function() fightEnds(); lookSoon(2) end,
+  DAMAGE_METER_CURRENT_SESSION_UPDATED = function() peek("current") end,
   DAMAGE_METER_RESET = function() if #fights() == 0 then emptied(book()) end end,
   CHAT_MSG_WHISPER = heard(true), CHAT_MSG_PARTY = heard(), CHAT_MSG_PARTY_LEADER = heard(), CHAT_MSG_RAID = heard(),
   CHAT_MSG_RAID_LEADER = heard(), CHAT_MSG_INSTANCE_CHAT = heard(), CHAT_MSG_INSTANCE_CHAT_LEADER = heard(),
-  DAMAGE_METER_COMBAT_SESSION_UPDATED = function() if not fighting() then lookSoon(3) end end,
+  CHAT_MSG_WHISPER_INFORM = function(text) if M.on() or answering() then logChat("sent WHISPER arrived", secret(text)) end end,
+  -- which of WoW's restrictions went on or off, and where (type 5 is chat, 1 a boss fight, 4 the map)
+  ADDON_RESTRICTION_STATE_CHANGED = function(kind, state)
+    local d = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.diag
+    if type(d) ~= "table" or secret(kind) or secret(state) or kind == 0 then return end
+    if type(d.locks) ~= "table" then d.locks = {} end
+    d.locks[#d.locks + 1] = { t = clock(), kind = kind, state = state, zone = ask(GetRealZoneText) }
+    while #d.locks > 30 do table.remove(d.locks, 1) end
+  end,
+  DAMAGE_METER_COMBAT_SESSION_UPDATED = function() peek("session"); if not fighting() then lookSoon(3) end end,
 }
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:SetScript("OnEvent", function(_, e, ...)
   if e == "PLAYER_LOGIN" then
     local _, class = UnitClass("player")
     if class == "WARLOCK" then for name in pairs(handle) do pcall(ev.RegisterEvent, ev, name) end end
+    if class == "WARLOCK" and ev.RegisterUnitEvent then pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player") end
     return
   end
-  safe(e, handle[e])(...)
+  safe(e, e == "UNIT_SPELLCAST_SUCCEEDED" and castByYou or handle[e])(...)
 end)
 
 -- for tools/addon-sim.lua

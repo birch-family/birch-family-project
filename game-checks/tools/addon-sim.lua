@@ -1960,6 +1960,33 @@ end
   locked = true; hear("CHAT_MSG_WHISPER", raid[2], "5 stars"); locked = false; check(rv().n == 2, "a hidden one is no error")
   local d = WarlockSixtyDB.diag.reviews; check(d and d.n == 2 and d.sum == 9 and #d.list == 3 and d.list[2].name == "Raider4" and d.list[2].guid == nil, "the page gets them, without player IDs")
   hours = hours + 3; hear("CHAT_MSG_WHISPER", raid[2], "5 stars"); check(rv().n == 2, "hours later it's no answer"); press("turn it back on")
+  -- the logs for what WoW lets through
+  local dg = WarlockSixtyDB.diag; dg.chat, dg.timing, dg.locks = nil, nil, nil
+  hear("CHAT_MSG_WHISPER", raid[4], "secret plans"); locked = true; hear("CHAT_MSG_WHISPER", raid[4], "secret plans"); locked = false
+  fire("CHAT_MSG_WHISPER_INFORM", "secret plans", "Raider4")
+  local function sum(what) local n, bad = 0, 0; for k, c in pairs(dg.chat or {}) do if k:find(what, 1, true) then n, bad = n + c.n, bad + c.bad end; check(not (c.err or ""):find("plans", 1, true) and not k:find("Raider", 1, true), "counts only: " .. k) end; return n .. " " .. bad end
+  check(sum("read WHISPER") == "2 1" and sum("open") == "2 0" and sum(", locked") == "1 1" and sum("sent WHISPER arrived") == "1 0", "chat read and hidden is counted by place")
+  press("Ready check?"); check(sum("send PARTY") == "1 0", "...and what was sent")
+  local sendWas = SendChatMessage; local chatWas = C_ChatInfo.SendChatMessage
+  T = T + 5; local function no() error("not here") end; SendChatMessage = no; if chatWas then C_ChatInfo.SendChatMessage = no end
+  press("Ready check?"); check(sum("send PARTY") == "2 1", "...and what couldn't be"); SendChatMessage, C_ChatInfo.SendChatMessage = sendWas, chatWas
+  fire("ADDON_RESTRICTION_STATE_CHANGED", 0, 2); fire("ADDON_RESTRICTION_STATE_CHANGED", 5, 2); fire("ADDON_RESTRICTION_STATE_CHANGED", 5, 0)
+  check(#dg.locks == 2 and dg.locks[1].kind == 5 and dg.locks[2].state == 0, "chat locked and open again is logged, fights aren't")
+  local live = SECRET
+  C_DamageMeter.GetCombatSessionSourceFromType = function(_, _, guid) if live == SECRET then return SECRET end return { combatSpells = live[guid] or {} } end
+  local function during(secs, own)
+    state.combat = true; fire("PLAYER_REGEN_DISABLED"); T = T + secs; fire("DAMAGE_METER_CURRENT_SESSION_UPDATED"); fire("DAMAGE_METER_CURRENT_SESSION_UPDATED")
+    if own then fire("UNIT_SPELLCAST_SUCCEEDED", "player", "", own) end
+    T = T + 20; fire("DAMAGE_METER_CURRENT_SESSION_UPDATED"); state.combat = false; fire("PLAYER_REGEN_ENABLED"); settle()
+    return dg.timing[#dg.timing]
+  end
+  local f = during(40, 11732)
+  check(f.secs == 60 and f.own == 40 and f.looks == 2 and f.events.current == 3 and f.hidden and not f.read and #f.uses == 0, "a hidden meter in a fight: noted, your own use timed: " .. tostring(f.own))
+  live = { [raid[4].guid] = { { spellID = 11732, totalAmount = 5 } } }
+  f = during(75, SECRET); check(f.read == 2 and f.uses[1] == 75 and #f.uses == 1 and f.own == nil and f.castHidden == 1, "a readable one: the use is timed, once")
+  C_DamageMeter.GetCombatSessionSourceFromType = no; f = during(30); check(f.error and f.err:find("not here", 1, true), "an error in it is only noted")
+  for _ = 1, 15 do during(5) end; check(#dg.timing == 12, "the last 12 fights")
+  C_DamageMeter.GetCombatSessionSourceFromType = nil
   WarlockSixtyDB.opt.stones.by = nil; n2 = #sent; press("Done here"); check(not table.concat(sent, "|", n2 + 1):find("Congratulations", 1, true), "nobody used one: nobody is congratulated"); press("turn it back on")
   raid[5], raid[4], raid[3], raid[2] = nil, nil, nil, nil
   T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "" and b.count.text == "1", "alone in a party is solo")

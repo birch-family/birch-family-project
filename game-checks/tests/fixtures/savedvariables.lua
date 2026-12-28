@@ -500,6 +500,29 @@ WarlockSixtyDB = {
 		["addon"] = "1.31.0",
 		["build"] = "1.60.1.71346",
 		["camp"] = "Loom [1229741] covers spirit: Spirit increased by 32.; Camp Chair [1229741] extra: Critical strike chance increased by 1%.; Sharpening Wheel [0] extra: Strength increased by 34.; First Aid Kit [0] covers fort: Stamina increased by 56.",
+		["chat"] = {
+			["read WHISPER / raid, locked"] = {
+				["bad"] = 1,
+				["n"] = 1,
+				["t"] = 1797333853,
+			},
+			["read WHISPER / raid, open"] = {
+				["bad"] = 0,
+				["n"] = 1,
+				["t"] = 1797333850,
+			},
+			["send PARTY / raid, open"] = {
+				["bad"] = 1,
+				["err"] = "posting: tools/addon-sim.lua:1971: not here",
+				["n"] = 4,
+				["t"] = 1797334504,
+			},
+			["sent WHISPER arrived / raid, open"] = {
+				["bad"] = 0,
+				["n"] = 1,
+				["t"] = 1797333856,
+			},
+		},
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
 				["msg"] = "QUEST_TURNED_IN: simulated API change",
@@ -520,6 +543,18 @@ WarlockSixtyDB = {
 		["hunt"] = "0 icons drawn, 0 alarms (last: none yet); hunting 0; quest items and loot: 0, interact settings none/none/none/none/none (gamepad on); mob tooltips list kills: not seen, drops: not seen",
 		["iface"] = 16001,
 		["interact"] = "0 changes; last object: none yet; last body: none yet; bodies with loot found without facing them: 0 by asking; the game's loot event: 0 with loot, 0 emptied, 0 hidden; how far your last target was: not checked yet; dungeon nameplates on bodies: not now, asked 0x",
+		["locks"] = {
+			[1] = {
+				["kind"] = 5,
+				["state"] = 2,
+				["t"] = 1797333869,
+			},
+			[2] = {
+				["kind"] = 5,
+				["state"] = 0,
+				["t"] = 1797333869,
+			},
+		},
 		["luaErrs"] = {
 			[1] = {
 				["msg"] = "Blizzard_X.lua:1: oops",
@@ -587,6 +622,164 @@ WarlockSixtyDB = {
 		["spellbook"] = "GetSpellTabInfo: 2 spells",
 		["spellstone"] = "Major Spellstone (item 13603) x1: click applies it",
 		["stones"] = "not in a group of up to 20; 0 in bags; casts Create Healthstone; last trade: done with Raider5; WoW's meter: none, 4 fights, read 3 players, 3 Healthstones in them, 0 hidden, other heals: none; uses noticed 10; yours healed 0 in 0 uses, best 0; fights with 5 or more using one: 0; chat: open, goodbye posted, group and whispers read 13, hidden 2",
+		["timing"] = {
+			[1] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334167,
+				["uses"] = {
+				},
+			},
+			[10] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334419,
+				["uses"] = {
+				},
+			},
+			[11] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334447,
+				["uses"] = {
+				},
+			},
+			[12] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334475,
+				["uses"] = {
+				},
+			},
+			[2] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334195,
+				["uses"] = {
+				},
+			},
+			[3] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334223,
+				["uses"] = {
+				},
+			},
+			[4] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334251,
+				["uses"] = {
+				},
+			},
+			[5] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334279,
+				["uses"] = {
+				},
+			},
+			[6] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334307,
+				["uses"] = {
+				},
+			},
+			[7] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334335,
+				["uses"] = {
+				},
+			},
+			[8] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334363,
+				["uses"] = {
+				},
+			},
+			[9] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334391,
+				["uses"] = {
+				},
+			},
+		},
 		["toc"] = 16001,
 		["undercut"] = "checked=3 undercut=2 src=scan",
 	},
