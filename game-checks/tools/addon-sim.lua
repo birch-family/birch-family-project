@@ -1938,8 +1938,8 @@ end
   mark(raid[4]); if owed():find("Raider4", 1, true) then mark(raid[4]) end
   fought[21] = { [raid[4].guid] = { { spellID = 11732, totalAmount = 1300 } } }
   local n, all = WarlockSixtyDB.opt.stones.n, WarlockSixtyDB.opt.stones.sum
-  press("Done here"); local bye = sent[n2 + 1] .. (sent[n2 + 2] and sent[n2 + 2]:gsub("^PARTY:", "") or ""); n2 = #sent - 1
-  check(bye == "PARTY: JB has turned off his Healthstone tracker. Thank you for grouping! His healthstones were used " .. n + 1 .. " times and restored " .. ("%d,%03d"):format(math.floor((all + 1300) / 1000), (all + 1300) % 1000) .. " health. Congratulations to Raider4, our top healthstone user with 1! We hope you were pleased with this service. Feel free to drop a tip on your way out of here.", "the goodbye, the last fight counted, and the top user (as many uses, more health): " .. bye)
+  local bye0 = #sent; press("Done here"); local bye = sent[n2 + 1] .. (sent[n2 + 2] and sent[n2 + 2]:gsub("^PARTY:", "") or ""); n2 = #sent - 1
+  check(bye == "PARTY: JB has turned off his Healthstone tracker. Thank you for grouping! His healthstones were used " .. n + 1 .. " times and restored " .. ("%d,%03d"):format(math.floor((all + 1300) / 1000), (all + 1300) % 1000) .. " health. Congratulations to Raider4, our top healthstone user with 1! We hope you were pleased with this service! Feel free to drop a tip on your way out: gold, gratitude and soul shards accepted. Or at least leave a 5-star review! Under 5 stars? Whisper JB your feedback and he'll work it into the next patch." and n2 == #sent - 1 and #sent - bye0 == 2, "the goodbye in two messages, the last fight counted, and the top user (as many uses, more health): " .. bye)
   check(b.timer.text == "" and not b.glow.shown and tip():find("off for this group", 1, true) and not tip():find("Raider3", 1, true), "off: the box is like solo: " .. tip())
   fight(22, { [raid[5].guid] = { { spellID = 11732, totalAmount = 900 } } }); check(#sent == n2 + 1, "nobody is thanked while it's off")
   WarlockSixtyDB.opt.stones.by = { a = { n = 2, sum = 9, name = "Raider3" }, b = { n = 1, sum = 5000, name = "Raider4" } }

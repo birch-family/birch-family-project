@@ -539,7 +539,7 @@ function M.bye()
   local text = "JB has turned off his Healthstone tracker. Thank you for grouping! "
     .. (n > 0 and ("His healthstones were used %s and restored %s health. "):format(n == 1 and "once" or n .. " times", commas(s.sum or 0)) or "")
     .. (star and ("Congratulations to %s, our top healthstone user with %d! "):format(star.name, star.n) or "")
-    .. "We hope you were pleased with this service. Feel free to drop a tip on your way out of here."
+    .. "We hope you were pleased with this service! Feel free to drop a tip on your way out: gold, gratitude and soul shards accepted. Or at least leave a 5-star review! Under 5 stars? Whisper JB your feedback and he'll work it into the next patch."
   local quiet = book().quiet
   local ok = not quiet and post(text)
   if ok then note.chat = "goodbye posted" end
