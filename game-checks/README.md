@@ -665,7 +665,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
     from the second one in the same group on, only what it healed.
     Diagnostics' "Healthstones" line has what the meter gave and how the chat went.
   - **Intro:** the first trade click in a group posts one to party or raid chat: the full one if anybody there hasn't seen it
-    yet (in a mixed group it first says that some have been grouped with before and some are new), otherwise a short one with how many soul shards you have. Texts: `INTRO`, `MIXED`, `AGAIN`, `SKIPPED`, `BACK` and `thanks` in
+    yet (in a mixed group it first says that some have been grouped with before and some are new), otherwise a short one. Each says how many soul shards you have. Texts: `INTRO`, `MIXED`, `AGAIN`, `SKIPPED`, `BACK` and `thanks` in
     `Stones.lua`. A line in the list switches all these messages off and on.
   - **Goodbye:** the list's last line posts a thank-you with this group's totals (uses and health restored), congratulates
     whoever used the most (not you; as many: who got more health out of them), and switches the tracker off for this group: the box is like solo, and nobody is thanked or counted. The list then has a line to switch it back on;

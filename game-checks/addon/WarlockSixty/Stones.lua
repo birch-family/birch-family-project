@@ -398,7 +398,7 @@ local function shards()
 end
 
 local INTRO = {
-  "JB just activated his HS Helper Assistant. He built me with Claude to help ensure everyone has access to one of these sweet green cookies. While he focuses on the fight, I'll be diligently watching the dmg/heal charts to remind him to refresh your HS after the fight.",
+  "JB just activated his HS Helper Assistant. He built me with Claude to help ensure everyone has access to one of these sweet green cookies. While he focuses on the fight, I'll be diligently watching the dmg/heal charts to remind him to refresh your HS after the fight. JB has %s available.",
   "Environmental Sustainability Message: For anyone concerned about the environmental resources used to make this addon - we get you! The hours JB spent making this addon with me pale in comparison to the resources required to run WoW servers for the additional time it would have required without the healing from these stones. So, please enjoy chomping these down guilt-free!",
 }
 local MIXED = "JB has grouped with some of you before, but some of you are new. " -- (goes before the full intro)
@@ -419,7 +419,7 @@ function M.intro()
     end
   end
   local ok = true
-  if new then for i, text in ipairs(INTRO) do ok = ok and post((i == 1 and met and MIXED or "") .. text) end
+  if new then for i, text in ipairs(INTRO) do ok = ok and post((i == 1 and met and MIXED or "") .. (i == 1 and text:format(shards()) or text)) end
   else ok = post(AGAIN:format(shards())) end
   if not ok then
     if not s.introNo then s.introNo = true; say("WoW didn't let the intro message through here.") end

@@ -1786,7 +1786,7 @@ end
   local m = click()
   check(m == "/target [@raid5]" and asked[1] == "drop raid5" and ns.simDeal == raid[5] and slot1 == 9421, "a click targets the nearest one you owe and opens the trade with the stone in it: " .. m .. " " .. tostring(asked[1]))
   check(b.timer.text == "1/10", "not counted before the trade is done")
-  check(#sent == 4 and sent[1]:find("RAID: JB just activated his HS Helper Assistant. He built me with Claude", 1, true) == 1 and sent[2]:find("after the fight.", 1, true) and sent[3]:find("RAID: Environmental Sustainability Message: ", 1, true) == 1 and sent[4]:find("guilt-free!", 1, true), "the first trade click in a new group posts the whole intro: " .. table.concat(sent, "|"))
+  check(#sent == 4 and sent[1]:find("RAID: JB just activated his HS Helper Assistant. He built me with Claude", 1, true) == 1 and sent[2]:find("HS after the fight. JB has 7 soul shards available.", 1, true) and sent[3]:find("RAID: Environmental Sustainability Message: ", 1, true) == 1 and sent[4]:find("guilt-free!", 1, true), "the first trade click in a new group posts the whole intro: " .. table.concat(sent, "|"))
   accept()
   check(b.timer.text == "1/10" and not owed():find("Raider5", 1, true) and owed():find("Testlock", 1, true), "traded: Raider5 has one, and you need one again")
   check(b.attrs.macrotext == "/cast Create Healthstone", "...so the next click makes one")
@@ -1890,7 +1890,7 @@ end
   -- some have met it, one hasn't
   hs().people["Player-1-9"].seen = nil; T = T + 1; boss = "Player-1-4"; fire("GROUP_JOINED", 1, "Party-0-4"); settle(); n2 = #sent
   stone(true); raid[4].yards = 3; T = T + 30; click()
-  check(#sent == n2 + 4 and sent[n2 + 1]:find("RAID: JB has grouped with some of you before, but some of you are new. JB just activated his HS Helper Assistant.", 1, true) == 1 and sent[n2 + 4]:find("guilt-free!", 1, true), "a mixed group: it says so, then the whole intro: " .. sent[n2 + 1]); accept()
+  check(#sent == n2 + 4 and sent[n2 + 1]:find("RAID: JB has grouped with some of you before, but some of you are new. JB just activated his HS Helper Assistant.", 1, true) == 1 and sent[n2 + 2]:find("JB has 7 soul shards available.", 1, true) and sent[n2 + 4]:find("guilt-free!", 1, true), "a mixed group: it says so, then the whole intro: " .. sent[n2 + 1]); accept()
   -- the same leader is the same group: nothing is posted twice
   local function hand() n2 = #sent; stone(true); raid[4].yards, raid[5].yards = 3, 4; T = T + 30; click(); accept(); return #sent - n2 end
   local function again() inRaidFlag = false; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); for _ = 1, 4 do settle() end; check(WarlockSixtyDB.opt.stones == nil, "(left)"); inRaidFlag = true; fire("GROUP_JOINED", 1, "Party-0-" .. T); fire("GROUP_ROSTER_UPDATE"); settle() end
