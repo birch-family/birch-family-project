@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lastDaily, lastWeekly, nextDaily, dailyKey, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, validRec, compareSemver, deckReportedAddon, deckVersionState, deckBusy, deckRequestState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut, recapView, playedText } from '../src/model.js';
+import { lastDaily, lastWeekly, nextDaily, dailyKey, since, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, validRec, compareSemver, deckReportedAddon, deckVersionState, deckBusy, deckRequestState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut, recapView, reviewView, playedText } from '../src/model.js';
 import { ITEMS, SECS, GROUPS, DEFAULT_DONE } from '../src/items.js';
 import { demoSavedVariables, demoTree } from '../src/demo.js';
 
@@ -411,4 +411,18 @@ test('play sessions from the addon are ready to show', () => {
   assert.equal(odd[0].sessions[0].gold, 0);
   assert.equal(odd[0].sessions[0].deaths, 1);
   assert.match(odd[0].sessions[0].killers[0].name, /couldn't see/);
+});
+
+test('Healthstone reviews: the average counts every rating, newest first, feedback without stars is listed', () => {
+  assert.equal(reviewView(undefined), null);
+  assert.equal(reviewView({ n: 0, sum: 0, list: {} }), null);
+  const v = reviewView(readGame(parseSavedVariables(demoSavedVariables(Date.UTC(2026, 11, 14, 20)))).diag.reviews);
+  assert.equal(v.rated, 3);
+  assert.equal(v.average, 4.5);
+  assert.deepEqual(v.list.map((r) => r.stars), [null, 3.5, 5, 5]);
+  assert.match(v.list[1].text, /too many chat messages/);
+  // broken saves
+  const odd = reviewView({ n: 'x', list: { 1: { stars: 'x' }, 2: 'y', 3: { stars: 9, t: 5 } } });
+  assert.equal(odd.average, null);
+  assert.deepEqual(odd.list.map((r) => r.stars), [5, null]);
 });

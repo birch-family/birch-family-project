@@ -672,6 +672,11 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   - **Goodbye:** the list's last line posts a thank-you with this group's totals (uses and health restored), congratulates
     whoever used the most (not you; as many: who got more health out of them), and switches the tracker off for this group: the box is like solo, and nobody is thanked or counted. The list then has a line to switch it back on;
     another group starts with it on.
+    It also asks for a review. For two hours, what those players answer is kept in `opt.hs.reviews` (the last 300, with the total
+    for the average): stars from a whisper or the group's chat ("5 stars", "five stars", `*****`; in a whisper also "4/5",
+    "9/10" or just "5"), and words from a whisper that's about it ("feedback", "suggestion", "addon"...) or follows
+    fewer than 5 stars. Other whispers aren't kept. One review per person and goodbye. The page's **Healthstone reviews** panel
+    shows the average and the newest 30 (`diag.reviews`). Where WoW hides chat from addons, a review can't be read.
     A group is known by its leader: people joining, a party turned into a raid or the group built up again doesn't bring the
     intro back, for four hours after you were last in it, and passing lead on doesn't either. In groups you lead yourself
     it's ten minutes, as they'd all count as the same one.

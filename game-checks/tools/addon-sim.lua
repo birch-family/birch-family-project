@@ -1939,12 +1939,27 @@ end
   fought[21] = { [raid[4].guid] = { { spellID = 11732, totalAmount = 1300 } } }
   local n, all = WarlockSixtyDB.opt.stones.n, WarlockSixtyDB.opt.stones.sum
   local bye0 = #sent; press("Done here"); local bye = sent[n2 + 1] .. (sent[n2 + 2] and sent[n2 + 2]:gsub("^PARTY:", "") or ""); n2 = #sent - 1
-  check(bye == "PARTY: JB has turned off his Healthstone tracker. Thank you for grouping! His healthstones were used " .. n + 1 .. " times and restored " .. ("%d,%03d"):format(math.floor((all + 1300) / 1000), (all + 1300) % 1000) .. " health. Congratulations to Raider4, our top healthstone user with 1! We hope you were pleased with this service! Feel free to drop a tip on your way out: gold, gratitude and soul shards accepted. Or at least leave a 5-star review! Under 5 stars? Whisper JB your feedback and he'll work it into the next patch." and n2 == #sent - 1 and #sent - bye0 == 2, "the goodbye in two messages, the last fight counted, and the top user (as many uses, more health): " .. bye)
+  check(bye == "PARTY: JB has turned off his Healthstone tracker. Thank you for grouping! His healthstones were used " .. n + 1 .. " times and restored " .. ("%d,%03d"):format(math.floor((all + 1300) / 1000), (all + 1300) % 1000) .. " health. Congratulations to Raider4, our top healthstone user with 1! We hope you were pleased with this service! Feel free to drop a tip on your way out: gold and gratitude both accepted. Or at least leave a 5-star review! Under 5 stars? Whisper JB your feedback and he'll work it into the next patch." and n2 == #sent - 1 and #sent - bye0 == 2, "the goodbye in two messages, the last fight counted, and the top user (as many uses, more health): " .. bye)
   check(b.timer.text == "" and not b.glow.shown and tip():find("off for this group", 1, true) and not tip():find("Raider3", 1, true), "off: the box is like solo: " .. tip())
   fight(22, { [raid[5].guid] = { { spellID = 11732, totalAmount = 900 } } }); check(#sent == n2 + 1, "nobody is thanked while it's off")
   WarlockSixtyDB.opt.stones.by = { a = { n = 2, sum = 9, name = "Raider3" }, b = { n = 1, sum = 5000, name = "Raider4" } }
   press("turn it back on"); check(b.timer.text:find("/5", 1, true) and #sent == n2 + 1, "back on, without a word: " .. b.timer.text)
   n2 = #sent; press("Done here"); check(table.concat(sent, "|", n2 + 1):find("Congratulations to Raider3, our top healthstone user with 2!", 1, true), "more uses count before more health"); press("turn it back on")
+  -- reviews: what the group answers
+  for text, n in pairs({ ["5 stars"] = 5, ["4.5-star run"] = 4.5, ["Five stars!"] = 5, ["*****"] = 5, ["100 stars"] = 5, ["0 stars"] = 0 }) do check(ns.stones.stars(text) == n and ns.stones.stars(text, true) == n, "stars in \"" .. text .. "\"") end
+  for text, n in pairs({ ["4/5"] = 4, ["9/10 would eat again"] = 4.5, ["4 out of 5"] = 4, ["5"] = 5, ["3!"] = 3 }) do check(ns.stones.stars(text, true) == n and ns.stones.stars(text) == nil, "stars only in a whisper: \"" .. text .. "\"") end
+  for _, text in ipairs({ "thanks for the run", "15/50", "inv 5 more", "7", "start", "nice stars", "" }) do check(ns.stones.stars(text, true) == nil, "no stars in \"" .. text .. "\"") end
+  press("Done here"); local function rv() return hs().reviews or { n = 0, sum = 0, list = {} } end
+  hear("CHAT_MSG_WHISPER", raid[3], "hey, dinner tonight?"); hear("CHAT_MSG_PARTY", raid[3], "3/5 ready"); hear("CHAT_MSG_WHISPER", { name = "Stranger", guid = "Player-9-9" }, "5 stars")
+  check(rv().n == 0 and #rv().list == 0, "other whispers, other numbers and other players aren't reviews")
+  hear("CHAT_MSG_PARTY", raid[3], "5 stars!"); check(rv().n == 1 and rv().sum == 5 and chat[#chat]:find("Raider3 left a 5-star review. Your average: 5.0 out of 5, from 1.", 1, true), "stars in party chat: " .. chat[#chat])
+  hear("CHAT_MSG_WHISPER", raid[3], "movie after?"); check(rv().list[1].text == "5 stars!", "after 5 stars, other whispers stay private")
+  hear("CHAT_MSG_WHISPER", raid[4], "3/5"); hear("CHAT_MSG_WHISPER", raid[4], "too much chat"); check(rv().n == 2 and rv().sum == 8 and rv().list[2].stars == 3 and rv().list[2].text == "3/5 / too much chat", "under 5: the next words are the feedback")
+  hear("CHAT_MSG_WHISPER", raid[4], "ok make it 4 stars"); check(rv().n == 2 and rv().sum == 9 and #rv().list == 2, "a changed mind isn't a second review")
+  hear("CHAT_MSG_WHISPER", raid[5], "Suggestion: a bigger cookie"); check(rv().n == 2 and #rv().list == 3 and rv().list[3].stars == nil, "feedback without stars is kept, not averaged")
+  locked = true; hear("CHAT_MSG_WHISPER", raid[2], "5 stars"); locked = false; check(rv().n == 2, "a hidden one is no error")
+  local d = WarlockSixtyDB.diag.reviews; check(d and d.n == 2 and d.sum == 9 and #d.list == 3 and d.list[2].name == "Raider4" and d.list[2].guid == nil, "the page gets them, without player IDs")
+  hours = hours + 3; hear("CHAT_MSG_WHISPER", raid[2], "5 stars"); check(rv().n == 2, "hours later it's no answer"); press("turn it back on")
   WarlockSixtyDB.opt.stones.by = nil; n2 = #sent; press("Done here"); check(not table.concat(sent, "|", n2 + 1):find("Congratulations", 1, true), "nobody used one: nobody is congratulated"); press("turn it back on")
   raid[5], raid[4], raid[3], raid[2] = nil, nil, nil, nil
   T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "" and b.count.text == "1", "alone in a party is solo")

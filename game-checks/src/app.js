@@ -7,7 +7,7 @@ import { createGamepadMenuNav } from '../../shared/gamepad-nav.js';
 import { navigateSafely, registerPageCleanup } from '../../shared/page-nav.js';
 import { createPullTracker } from '../../shared/pull-refresh-core.js';
 import { SECS, GROUPS, ITEMS, DEFAULT_DONE } from './items.js';
-import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, deckVersionState, deckRequestState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut, recapView, playedText } from './model.js';
+import { nextDaily, nextWeekly, since, evAt, autoAt, isDone, untilText, parseSavedVariables, readGame, diagnosticsText, pickRec, deckVersionState, deckRequestState, moonclothState, formatCopper, itemAhMetrics, profitSummary, undercutItems, formatUndercut, recapView, reviewView, playedText } from './model.js';
 import { checklistKey, createStore, createDemoStore, isKey, makeCustomId, cleanCustom, cleanLog, isCustomId, parseAhList, MAX_LOGS, MAX_LOG_CHARS, SECTIONS } from './sync.js';
 import { CHECKLIST_DB } from './config.js';
 import { demoTree } from './demo.js';
@@ -401,6 +401,7 @@ function render() {
     $(bar).style.width = `${t ? (d / t) * 100 : 0}%`;
   }
   renderRecap();
+  renderReviews();
   renderGame(now);
   renderDeck(now);
   renderProfitModal(now);
@@ -440,6 +441,17 @@ function renderRecap() {
         ${part('Earlier', older)}
       </div></section>`;
   }).join('');
+}
+
+// ---------- Healthstone reviews (the addon's Stones.lua) ----------
+function renderReviews() {
+  const v = reviewView(game && game.diag && game.diag.reviews);
+  $('reviews').hidden = !v;
+  if (!v) return;
+  $('reviewsHead').textContent = v.rated
+    ? `Healthstone reviews: ${v.average.toFixed(1)} out of 5 stars, from ${v.rated}`
+    : 'Healthstone reviews: feedback, no stars yet';
+  $('reviewsBody').innerHTML = `<ul>${v.list.map((r) => `<li><div><b>${r.stars === null ? 'Feedback' : `${r.stars} / 5 stars`}</b> · ${esc(r.name)}</div><span>${esc([r.zone, when(r.t)].filter(Boolean).join(' · '))}</span><q>${esc(r.text)}</q></li>`).join('')}</ul>`;
 }
 
 function renderGame(now) {

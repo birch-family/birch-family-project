@@ -64,6 +64,15 @@ export function demoSavedVariables(now = Date.now()) {
           },
         ],
       },
+      reviews: {
+        n: 3, sum: 13.5,
+        list: [
+          { t: ago(1500), name: 'Sampletank', stars: 5, text: '5 stars', zone: 'Stratholme' },
+          { t: ago(60), name: 'Samplepriest', stars: 5, text: '5/5 best cookies', zone: 'Scholomance' },
+          { t: ago(55), name: 'Samplerogue', stars: 3.5, text: '3.5 stars / too many chat messages at the start', zone: 'Scholomance' },
+          { t: ago(50), name: 'Samplemage', text: 'suggestion: say who needs one', zone: 'Scholomance' },
+        ],
+      },
       fullScan: 'ran via DBUpdate (REPLICATE_ITEM_LIST_UPDATE)',
     },
     chars: {

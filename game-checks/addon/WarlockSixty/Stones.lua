@@ -14,6 +14,7 @@
 -- others have), else a short one. The
 -- list also switches all of these messages off, and its last line says goodbye with the totals and stops for this group. WoW hides chat from addons where InChatMessagingLockdown is on
 -- (dungeons and raids, says Blizzard's documentation): a reply can't be read there, so then it takes the click.
+-- The goodbye asks for a review: stars and feedback that come back are kept (M.review) and shown on the checklist page.
 -- WarlockSixtyDB.opt.hs keeps what your Healthstones healed, and who has seen the intro.
 --
 -- Someone using theirs: WoW hides from addons what other players cast (1.30.2 listened: 74 of 74 casts hidden), and the
@@ -44,6 +45,7 @@ local bag = { n = 0 } -- your own: how many, the first one's bag, slot, name, id
 local trade, last    -- the open trade { guid, name, offered, both, bag }, and the one that just closed
 local giving         -- the click that asked for a trade: { guid, unit, name, at }
 local tried = {}     -- guid -> when a trade was last asked for
+local SENT = 30 -- how many reviews go to the page with their words
 local FIGHTS = 4 -- how many of the meter's fights are looked at
 local meter = { fights = 0, players = 0, stones = 0, hidden = 0, used = 0 } -- the last look at WoW's meter
 local scan, toggleTarget -- (below)
@@ -258,6 +260,15 @@ local function diag()
     meter.names and #meter.names > 0 and table.concat(meter.names, ", ") or "none", meter.used,
     commas(book().sum), book().n, commas(book().best or 0), M.CLOSE, type(book().saves) == "table" and book().saves.n or 0, book().quiet and "off" or M.locked() and "WoW hides it here" or "open", note.chat or "nothing posted yet", note.read or 0, note.hid or 0)
   if d.stones ~= line then d.stones = line end
+  -- the reviews, for the page: all counted, the newest with their words (player IDs stay here)
+  local v = book().reviews
+  if type(v) ~= "table" or type(v.list) ~= "table" then d.reviews = nil; return end
+  local out = { n = v.n, sum = v.sum, list = {} }
+  for i = math.max(1, #v.list - SENT + 1), #v.list do
+    local r = v.list[i]
+    out.list[#out.list + 1] = { t = r.t, name = r.name, stars = r.stars, text = r.text, zone = r.zone }
+  end
+  d.reviews = out
 end
 
 -- Which group is this? The one its leader leads: people joining, a party made a raid or built up again is still the one you
@@ -486,13 +497,77 @@ function M.wants(text, whisper)
   return stone and (please or words <= 2) or not stone and please and words <= 3
 end
 
--- Someone skipped asks for one after all: they're back, and need one.
+--- The stars out of 5 in a message, or nil: "5 stars", "4.5-star", "five stars", "*****"; in a whisper also "4/5", "9/10", "5".
+local NUMBERS = { zero = 0, one = 1, two = 2, three = 3, four = 4, five = 5 }
+function M.stars(text, whisper)
+  local t = text:lower()
+  local n = tonumber(t:match("(%d+%.?%d*)[%s%-]*stars?%f[%W]"))
+  if not n then
+    local word = t:match("(%a+)[%s%-]+stars?%f[%W]")
+    n = word and NUMBERS[word]
+  end
+  local row = t:match("^%s*(%*+)%s*$")
+  if not n and row then n = #row end
+  if not n and whisper then
+    local a, of = t:match("%f[%d](%d+%.?%d*)%s*/%s*(%d+)%f[%D]")
+    if not a then a, of = t:match("%f[%d](%d+%.?%d*)%s+out%s+of%s+(%d+)%f[%D]") end
+    if of == "5" then n = tonumber(a) elseif of == "10" then n = tonumber(a) / 2 end
+    n = n or tonumber(t:match("^%s*([0-5])[%s!%.%*]*$"))
+  end
+  return n and math.min(5, n) or nil
+end
+
+-- Reviews: what those in the group say in the hours after the goodbye asked for one. Stars count from a whisper or the
+-- group's chat. Words without stars only from a whisper that's about this, or right after fewer than 5 stars: their other
+-- whispers are none of this addon's business. One review per person and goodbye; saying more adds to it.
+local ASKED, REVIEWS = 2 * 3600, 300
+local ABOUT = { "feedback", "review", "suggestion", "suggest", "improve", "improvement", "addon", "healthstone", "healthstones" }
+local function waiting()
+  local a = book().asked
+  return type(a) == "table" and type(a.who) == "table" and clock() - (tonumber(a.at) or 0) < ASKED and a or nil
+end
+function M.review(text, guid, whisper)
+  local a = waiting()
+  if not a or not a.who[guid] then return end
+  local h = book()
+  local v = type(h.reviews) == "table" and h.reviews or { n = 0, sum = 0, list = {} }
+  local r
+  for _, x in ipairs(v.list) do if x.guid == guid and x.ask == a.at then r = x end end
+  local stars = M.stars(text, whisper)
+  if not stars then
+    if not whisper then return end
+    local more = r and r.stars and r.stars < 5 and clock() - r.t < 600
+    local t, about = " " .. text:lower():gsub("[^%w']+", " ") .. " ", false
+    for _, w in ipairs(ABOUT) do about = about or t:find(" " .. w .. " ", 1, true) ~= nil end
+    if not more and (not about or M.wants(text, whisper)) then return end
+  end
+  if not r then
+    r = { guid = guid, name = a.who[guid], ask = a.at, zone = a.zone }
+    v.list[#v.list + 1] = r
+    while #v.list > REVIEWS do table.remove(v.list, 1) end
+  end
+  r.t = clock()
+  if stars then
+    v.n, v.sum = v.n + (r.stars and 0 or 1), v.sum + stars - (r.stars or 0)
+    r.stars = stars
+  end
+  if #(r.text or "") < 250 then r.text = (r.text and r.text .. " / " or "") .. text:gsub("|", "") end
+  h.reviews = v
+  say(("%s left %s.%s"):format(r.name, stars and ("a %s-star review"):format(stars) or "feedback",
+    v.n > 0 and (" Your average: %.1f out of 5, from %d."):format(v.sum / v.n, v.n) or ""))
+  redraw()
+end
+
+-- A review, or someone skipped asks for one after all: they're back, and need one.
 local function heard(whisper)
   return function(text, _, _, _, _, _, _, _, _, _, _, guid)
     local s = store()
-    if not M.on() or type(s.skip) ~= "table" or next(s.skip) == nil then return end
+    local skips = M.on() and type(s.skip) == "table" and next(s.skip) ~= nil
+    if not skips and not waiting() then return end
     if secret(text) or secret(guid) then note.hid = (note.hid or 0) + 1; return end
     note.read = (note.read or 0) + 1
+    if type(text) == "string" and guid then M.review(text, guid, whisper) end
+    if not skips then return end
     if type(text) ~= "string" or not guid or not s.skip[guid] or not M.wants(text, whisper) then return end
     s.skip[guid], s.has[guid] = nil, nil
     readGroup()
@@ -539,10 +614,16 @@ function M.bye()
   local text = "JB has turned off his Healthstone tracker. Thank you for grouping! "
     .. (n > 0 and ("His healthstones were used %s and restored %s health. "):format(n == 1 and "once" or n .. " times", commas(s.sum or 0)) or "")
     .. (star and ("Congratulations to %s, our top healthstone user with %d! "):format(star.name, star.n) or "")
-    .. "We hope you were pleased with this service! Feel free to drop a tip on your way out: gold, gratitude and soul shards accepted. Or at least leave a 5-star review! Under 5 stars? Whisper JB your feedback and he'll work it into the next patch."
+    .. "We hope you were pleased with this service! Feel free to drop a tip on your way out: gold and gratitude both accepted. Or at least leave a 5-star review! Under 5 stars? Whisper JB your feedback and he'll work it into the next patch."
   local quiet = book().quiet
   local ok = not quiet and post(text)
-  if ok then note.chat = "goodbye posted" end
+  if ok then
+    note.chat = "goodbye posted"
+    readGroup()
+    local a = { at = clock(), zone = ask(GetRealZoneText), who = {} }
+    for _, p in ipairs(members) do if not p.me then a.who[p.guid] = p.name end end
+    book().asked = a -- (their answers: M.review)
+  end
   s.off = true
   say("Healthstone tracker off for this group." .. (not ok and not quiet and " WoW didn't let the goodbye message through here." or ""))
   redraw()
