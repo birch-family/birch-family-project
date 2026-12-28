@@ -84,7 +84,7 @@ local function store()
   return s
 end
 -- Kept for good: { n, sum, best, bestName = what your Healthstones healed, people = { [guid] = { t = last met, seen = has
--- seen the intro, n, sum } }, heals = "fight guid" -> what was counted already, top = the newest fight then, quiet = no chat }
+-- seen the intro, n, sum } }, heals = "fight guid" -> what was counted already, top = the newest fight then, quiet = no chat, lead = the leader of the group the intro was posted in }
 local PEOPLE = 600
 local function book()
   local o = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.opt
@@ -252,6 +252,31 @@ local function diag()
   if d.stones ~= line then d.stones = line end
 end
 
+-- Which group is this? The one its leader leads: people joining, a party made a raid or built up again is still the one you
+-- started handing out in, for KEEP after you were last in it. Lead passed on within the group moves the mark along. With you
+-- as the leader that would be every group of yours, so then only what comes within minutes is the same one.
+local MINE = 600
+local function lead()
+  local leader
+  for _, p in ipairs(members) do if ask(UnitIsGroupLeader, p.unit) == true then leader = p end end
+  if not leader then return end -- (not known yet)
+  local s, h = store(), book()
+  local function same(guid, at) return guid == leader.guid and clock() - (tonumber(at) or 0) < (leader.me and MINE or KEEP) end
+  if s.joined then -- WoW calls it another group
+    if not same(s.leader, s.at) then
+      local party = s.joined
+      forget()
+      s = store()
+      s.party = party
+      readGroup()
+    end
+    s.joined = nil
+  end
+  s.leader = leader.guid
+  if not s.intro and type(h.lead) == "table" and h.lead.me == s.me and same(h.lead.guid, h.lead.at) then s.intro = true end
+  if s.intro then h.lead = { guid = leader.guid, at = clock(), me = s.me } end
+end
+
 --- What the box shows, for RaidBuffs' refresh.
 function M.read(st)
   readBag()
@@ -261,8 +286,10 @@ function M.read(st)
     st.active = bag.n > 0
     st.macro = "/cast " .. createSpell()
   else
-    store().at = clock()
     readGroup()
+    lead()
+    local s = store()
+    if not s.joined then s.at = clock() end
     local n, of = tally()
     st.have, st.total = n, of
     st.active = of > 0 and n == of
@@ -356,7 +383,7 @@ local MIXED = "JB has grouped with some of you before, but some of you are new. 
 local AGAIN = "JB's HS Helper Assistant is back on duty! You've all met me, so same deal: I watch the heal charts, and he brings you a fresh cookie after the fight."
 local SKIPPED = "JB's HS Helper Assistant here! JB marked you as covered by another warlock, so I won't track your healthstone or trade you one. Want one from JB after all? Just whisper back \"Healthstone please\"."
 
---- Once per group, on the first trade click.
+--- Once per group (see lead()), on the first trade click. Whoever joins later doesn't set it off again.
 function M.intro()
   local s, h = store(), book()
   if s.intro or h.quiet then return end
@@ -742,10 +769,10 @@ local function checkLeft()
 end
 local handle = {
   GROUP_ROSTER_UPDATE = checkLeft, PLAYER_ENTERING_WORLD = checkLeft,
-  GROUP_JOINED = function(_, party) -- another group: nobody in it has one from you yet
+  GROUP_JOINED = function(_, party) -- another group, perhaps
     if secret(party) or type(party) ~= "string" then return end
     local s = store()
-    if s.party and s.party ~= party then forget(); s = store() end
+    if s.party and s.party ~= party then s.joined = party end -- (lead() sees whether it really is)
     s.party = party
     redraw()
   end,

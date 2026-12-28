@@ -667,6 +667,9 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   - **Intro:** the first trade click in a group posts one to party or raid chat: the full one if anybody there hasn't seen it
     yet (in a mixed group it first says that some have been grouped with before and some are new), otherwise a short one with what your Healthstones have healed so far. Texts: `INTRO`, `MIXED`, `AGAIN`, `SKIPPED` and `thanks` in
     `Stones.lua`. The list's last line switches all these messages off and on.
+    A group is known by its leader: people joining, a party turned into a raid or the group built up again doesn't bring the
+    intro back, for four hours after you were last in it, and passing lead on doesn't either. In groups you lead yourself
+    it's ten minutes, as they'd all count as the same one.
   - `opt.hs` in the saved data keeps, for good, what your Healthstones healed (uses, total, best, per player ID) and which
     player IDs have seen the intro (the last 600 met).
 

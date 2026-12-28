@@ -1669,7 +1669,7 @@ end
   local diagWas = { copy(WarlockSixtyDB.diag.errs), copy(WarlockSixtyDB.diag.redErrs), WarlockSixtyDB.diag.rumble }
   local function settle() for _ = 1, 3 do T = T + 1; settleOnce() end end -- (a second for each round of timers)
   local names = { "GetNumGroupMembers", "UnitGUID", "UnitName", "UnitClass", "UnitIsConnected", "UnitIsDeadOrGhost", "CheckInteractDistance", "UnitDistanceSquared", "UnitInRange", "UnitIsVisible",
-    "IsInInstance", "C_Item", "InitiateTrade", "ClickTradeButton", "GetTradePlayerItemInfo", "CursorHasItem", "ClearCursor", "issecretvalue", "ERR_TRADE_COMPLETE", "ERR_TRADE_TARGET_MAX_COUNT_EXCEEDED", "C_DamageMeter", "GetCVar", "C_ChatInfo", "SendChatMessage", "GetItemCount", "GetSpellInfo", "IsPlayerSpell" }
+    "IsInInstance", "C_Item", "InitiateTrade", "ClickTradeButton", "GetTradePlayerItemInfo", "CursorHasItem", "ClearCursor", "issecretvalue", "ERR_TRADE_COMPLETE", "ERR_TRADE_TARGET_MAX_COUNT_EXCEEDED", "C_DamageMeter", "GetCVar", "C_ChatInfo", "SendChatMessage", "UnitIsGroupLeader", "GetServerTime", "GetItemCount", "GetSpellInfo", "IsPlayerSpell" }
   local keep = {}
   for _, k in ipairs(names) do keep[k] = _G[k] end
   local SECRET = setmetatable({}, { __eq = function() error("a hidden value was used") end })
@@ -1678,6 +1678,9 @@ end
   local raid, party = {}, "Party-0-1"
   for i = 1, 10 do raid[i] = { name = i == 1 and "Testlock" or "Raider" .. i, guid = "Player-1-" .. i, yards = i * 6, online = true } end
   local tgt -- your target
+  local boss, hours = "Player-1-2", 0 -- the group's leader; hours gone by
+  UnitIsGroupLeader = function(u) local p = raid[1] and u ~= "target" and (u == "player" and raid[1] or u:match("^party%d$") and raid[u:match("%d") + 1] or raid[tonumber(u:match("^raid(%d+)$") or 0)]); return p and p.guid == boss or false end
+  GetServerTime = function() return (keep.GetServerTime and keep.GetServerTime() or 1700000000) + hours * 3600 end
   local function who(u) if u == "player" then return raid[1] end if not inRaidFlag and u:match("^party%d$") then return raid[u:match("%d") + 1] end if u == "NPC" then return ns.simDeal end if u == "target" then return tgt end return raid[tonumber(tostring(u):match("^raid(%d+)$"))] end
   GetNumGroupMembers = function() return (inRaidFlag or inGroupFlag) and #raid or 0 end
   UnitGUID = function(u) local p = who(u); return p and p.guid end
@@ -1865,14 +1868,25 @@ end
   check(not owed():find("Raider3", 1, true), "...and it counts")
   -- a /reload keeps the list; another raid starts over
   check(WarlockSixtyDB.opt.stones.has["Player-1-5"] == true and WarlockSixtyDB.opt.stones.party == party, "it's saved for a /reload")
-  T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle(); check(b.timer.text == "0/10", "another raid starts at 0: " .. b.timer.text)
+  boss = "Player-1-3"; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle(); check(b.timer.text == "0/10", "another raid starts at 0: " .. b.timer.text)
   n2 = #sent; stone(true); raid[4].yards = 3; T = T + 30; mute = true; click(); check(#sent == n2 and chat[#chat]:find("didn't let the intro", 1, true), "WoW refuses the intro: it says so"); accept(); mute = false
   stone(true); T = T + 30; click(); check(#sent == n2 + 1 and sent[#sent]:find("RAID: JB's HS Helper Assistant is back on duty!", 1, true) == 1 and sent[#sent]:find("restored 3,", 1, true), "everybody has met it: the short one, with the total: " .. sent[#sent]); accept()
   -- some have met it, one hasn't
-  hs().people["Player-1-9"].seen = nil; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-4"); settle(); n2 = #sent
+  hs().people["Player-1-9"].seen = nil; T = T + 1; boss = "Player-1-4"; fire("GROUP_JOINED", 1, "Party-0-4"); settle(); n2 = #sent
   stone(true); raid[4].yards = 3; T = T + 30; click()
   check(#sent == n2 + 4 and sent[n2 + 1]:find("RAID: JB has grouped with some of you before, but some of you are new. JB just activated his HS Helper Assistant.", 1, true) == 1 and sent[n2 + 4]:find("guilt-free!", 1, true), "a mixed group: it says so, then the whole intro: " .. sent[n2 + 1]); accept()
-  T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle()
+  -- the same leader is the same group: nothing is posted twice
+  local function hand() n2 = #sent; stone(true); raid[4].yards, raid[5].yards = 3, 4; T = T + 30; click(); accept(); return #sent - n2 end
+  local function again() inRaidFlag = false; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); for _ = 1, 4 do settle() end; check(WarlockSixtyDB.opt.stones == nil, "(left)"); inRaidFlag = true; fire("GROUP_JOINED", 1, "Party-0-" .. T); fire("GROUP_ROSTER_UPDATE"); settle() end
+  local had = b.timer.text; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-5"); settle(); check(b.timer.text == had and hand() == 0, "WoW calls it another group, the leader is the same: the list stays and no intro: " .. b.timer.text)
+  raid[11] = { name = "Late11", guid = "Player-1-11", yards = 80, online = true }; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text:find("/11", 1, true) and hand() == 0, "somebody new joins: no intro"); raid[11] = nil
+  boss = "Player-1-6"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(hand() == 0, "lead passed on: no intro")
+  again(); check(b.timer.text == "0/10" and hand() == 0, "left and back with that leader: the list is new, the intro isn't repeated")
+  hours = 5; again(); check(hand() == 1, "five hours later it's another evening: the short intro")
+  boss = "Player-1-7"; again(); check(hand() == 1, "another leader is another group")
+  boss = "Player-1-1"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); again(); check(hand() == 0, "you lead, back within minutes: the same group")
+  hours = 6; again(); check(hand() == 1, "...and an hour later another one")
+  boss = "Player-1-3"; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle()
   place = "pvp"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.shown and b.timer.text == "" and b.count.text == "0" and not b.glow.shown, "a battleground is like solo: " .. b.timer.text); place = "raid"
   for i = 11, 21 do raid[i] = { name = "Extra" .. i, guid = "Player-1-" .. i, yards = 90, online = true } end
   T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "" and b.count.text == "0" and not b.glow.shown, "and so is a raid of more than 20"); raid[21] = nil
@@ -1883,7 +1897,7 @@ end
   -- a party
   while #raid > 5 do raid[#raid] = nil end
   local wasGroup = inGroupFlag
-  inGroupFlag = true; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-3"); fire("GROUP_ROSTER_UPDATE"); settle()
+  boss = "Player-1-2"; inGroupFlag = true; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-3"); fire("GROUP_ROSTER_UPDATE"); settle()
   check(b.timer.text == "0/5" and hue() == "red" and b.glow.shown, "a party of 5: 0/5, red: " .. b.timer.text)
   for i = 2, 5 do
     stone(true); raid[i].yards = 4; T = T + 30; m = click(); settle()
