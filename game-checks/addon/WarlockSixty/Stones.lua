@@ -283,9 +283,9 @@ local function lead()
   s.leader = leader.guid
   if not s.intro and type(h.lead) == "table" and h.lead.me == s.me and same(h.lead.guid, h.lead.at) then
     s.intro, s.n, s.sum = true, (s.n or 0) + (h.lead.n or 0), (s.sum or 0) + (h.lead.sum or 0) -- (what was used before you left counts)
-    s.by = s.by or h.lead.by
+    s.by, s.thanked = s.by or h.lead.by, s.thanked or h.lead.thanked
   end
-  if s.intro then h.lead = { guid = leader.guid, at = clock(), me = s.me, n = s.n, sum = s.sum, by = s.by } end
+  if s.intro then h.lead = { guid = leader.guid, at = clock(), me = s.me, n = s.n, sum = s.sum, by = s.by, thanked = s.thanked } end
 end
 
 --- What the box shows, for RaidBuffs' refresh.
@@ -430,9 +430,16 @@ function M.intro()
   for _, guid in ipairs(here) do person(guid).seen = true end
 end
 
--- After the fight, to each one who used theirs.
-local function thanks(amount)
-  return ("Thank you for using JB's Healthstone! It restored %s health. Hang tight and JB will find you for a refill before the next fight. He has %s."):format(commas(amount), shards())
+-- After the fight, to each one who used theirs: the whole text the first time in this group, then only what it healed.
+local function thanks(p, amount)
+  local s = store()
+  s.thanked = type(s.thanked) == "table" and s.thanked or {}
+  local text = ("Thank you for using JB's Healthstone! It restored %s health."):format(commas(amount))
+  if not s.thanked[p.guid] then text = text .. (" Hang tight and JB will find you for a refill before the next fight. He has %s."):format(shards()) end
+  if not post(text, "WHISPER", p.full, true) then return end
+  s.thanked[p.guid] = true
+  note.thanks = (note.thanks or 0) + 1
+  note.chat = note.thanks .. " thanked"
 end
 
 -- Back on the list, by their reply (alone) or your click: they hear it if they were told they're skipped.
@@ -696,10 +703,7 @@ function scan(fresh)
         if fresh ~= true and guid ~= fresh then
           who[#who + 1] = p.name
           if p.online and p.full then
-            local text = thanks(u.n)
-            later(0.4 * #who, "thanks", function()
-              if post(text, "WHISPER", p.full, true) then note.thanks = (note.thanks or 0) + 1; note.chat = note.thanks .. " thanked" end
-            end)
+            later(0.4 * #who, "thanks", function() thanks(p, u.n) end)
           end
         end
       end
