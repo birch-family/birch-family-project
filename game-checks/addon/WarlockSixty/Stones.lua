@@ -12,7 +12,7 @@
 -- After a fight everyone who used one of yours gets a whisper: what it healed, and that you'll bring a new one.
 -- The first trade click in a group posts an intro: the full one if anybody there hasn't seen it (saying so if
 -- others have), else a short one. The
--- list's last line switches all of these messages off. WoW hides chat from addons where InChatMessagingLockdown is on
+-- list also switches all of these messages off, and its last line says goodbye with the totals and stops for this group. WoW hides chat from addons where InChatMessagingLockdown is on
 -- (dungeons and raids, says Blizzard's documentation): a reply can't be read there, so then it takes the click.
 -- WarlockSixtyDB.opt.hs keeps what your Healthstones healed, and who has seen the intro.
 --
@@ -130,14 +130,16 @@ local function forget()
   tried, giving = {}, nil
 end
 
---- In a group this keeps track of?
-function M.on()
+-- A group this can keep track of?
+local function group()
   if not (IsInGroup and IsInGroup()) then return false end
   local n = ask(GetNumGroupMembers) or 0
   if n < 2 or n > MAX then return false end
   local _, kind = ask(IsInInstance)
   return kind ~= "pvp" and kind ~= "arena"
 end
+--- ...and does: not switched off with the list's goodbye line.
+function M.on() return group() and not store().off end
 
 local function readBag()
   local C = C_Container
@@ -273,23 +275,28 @@ local function lead()
     s.joined = nil
   end
   s.leader = leader.guid
-  if not s.intro and type(h.lead) == "table" and h.lead.me == s.me and same(h.lead.guid, h.lead.at) then s.intro = true end
-  if s.intro then h.lead = { guid = leader.guid, at = clock(), me = s.me } end
+  if not s.intro and type(h.lead) == "table" and h.lead.me == s.me and same(h.lead.guid, h.lead.at) then
+    s.intro, s.n, s.sum = true, (s.n or 0) + (h.lead.n or 0), (s.sum or 0) + (h.lead.sum or 0) -- (what was used before you left counts)
+  end
+  if s.intro then h.lead = { guid = leader.guid, at = clock(), me = s.me, n = s.n, sum = s.sum } end
 end
 
 --- What the box shows, for RaidBuffs' refresh.
 function M.read(st)
   readBag()
   st.count, st.bestName = bag.n, bag.name
-  if not M.on() then
-    members = {}
-    st.active = bag.n > 0
-    st.macro = "/cast " .. createSpell()
-  else
+  st.off = nil
+  if group() then
     readGroup()
     lead()
     local s = store()
     if not s.joined then s.at = clock() end
+    st.off = s.off
+  else members = {} end
+  if not M.on() then
+    st.active = bag.n > 0
+    st.macro = "/cast " .. createSpell()
+  else
     local n, of = tally()
     st.have, st.total = n, of
     st.active = of > 0 and n == of
@@ -476,6 +483,30 @@ local function heard(whisper)
   end
 end
 
+--- The list's goodbye line: a thank-you with this group's totals, and the tracker is off for this group.
+function M.bye()
+  if fighting() then say("After the fight, so the totals are right."); return end
+  scan(true) -- (the last fight counts too)
+  local s = store()
+  local n = s.n or 0
+  local text = "JB has turned off his Healthstone tracker. Thank you for grouping! "
+    .. (n > 0 and ("His healthstones were used %s and restored %s health. "):format(n == 1 and "once" or n .. " times", commas(s.sum or 0)) or "")
+    .. "We hope you were pleased with this service. Feel free to drop a tip on your way out of here."
+  local quiet = book().quiet
+  local ok = not quiet and post(text)
+  if ok then note.chat = "goodbye posted" end
+  s.off = true
+  say("Healthstone tracker off for this group." .. (not ok and not quiet and " WoW didn't let the goodbye message through here." or ""))
+  redraw()
+end
+--- ...and on again. Fights since then are only taken note of.
+function M.back()
+  store().off = nil
+  scan(true)
+  say("Healthstone tracker on again.")
+  redraw()
+end
+
 --- Just after the click: open the trade with the one it targeted, the stone on the cursor.
 function M.after()
   if M.right then M.right = nil; toggleTarget(); return end
@@ -593,7 +624,7 @@ end
 
 --- Reads who healed with a Healthstone in the last fights. What's new since the last look (s.heals) and by somebody who
 --- had one is a use, and what it healed is added up. fresh: someone given a stone just now, so an earlier use of theirs
---- doesn't count against it. Your own uses only add to what's healed (your bags say whether you have one).
+--- doesn't count against it. true: nobody is told or thanked. Your own uses only add to what's healed (your bags say whether you have one).
 function scan(fresh)
   if fighting() or #members == 0 or not (C_DamageMeter and C_DamageMeter.GetCombatSessionSourceFromID) then return end
   local ids, long = fights()
@@ -641,7 +672,7 @@ function scan(fresh)
       s.has[guid] = nil
       if not p.skip then
         healed(p, u.n)
-        if guid ~= fresh then
+        if fresh ~= true and guid ~= fresh then
           who[#who + 1] = p.name
           if p.online and p.full then
             local text = thanks(p, u.n, u.secs)
@@ -730,25 +761,33 @@ function M.show(box, st)
     l:Show()
     y = y + (high or ROW)
   end
-  local h = book()
-  add(("Healthstones (%d/%d)"):format(st.have or 0, st.total or 0), 1, 0.82, 0)
-  for _, p in ipairs(st.members or {}) do
-    local who = p.name .. (p.me and " (you)" or "") .. (p.online and "" or " (offline)")
-    local act = not p.me and function() M.skip(p.guid) end or nil
-    if p.skip then add("  x " .. who .. " skipped", 0.6, 0.6, 0.6, act)
-    elseif p.has then add("  + " .. who, 0.35, 1, 0.45, act)
-    else add("  - " .. who .. " needs one", 1, 0.38, 0.38, act) end
+  local h, s = book(), store()
+  if st.off then
+    add("Healthstone tracker: off for this group", 1, 0.82, 0)
+    if (s.n or 0) > 0 then add(("Here: %s healed in %d use%s"):format(commas(s.sum or 0), s.n, s.n == 1 and "" or "s"), 1, 1, 1) end
+    add("Click here to turn it back on", 0.35, 1, 0.45, M.back)
+  else
+    add(("Healthstones (%d/%d)"):format(st.have or 0, st.total or 0), 1, 0.82, 0)
+    for _, p in ipairs(st.members or {}) do
+      local who = p.name .. (p.me and " (you)" or "") .. (p.online and "" or " (offline)")
+      local act = not p.me and function() M.skip(p.guid) end or nil
+      if p.skip then add("  x " .. who .. " skipped", 0.6, 0.6, 0.6, act)
+      elseif p.has then add("  + " .. who, 0.35, 1, 0.45, act)
+      else add("  - " .. who .. " needs one", 1, 0.38, 0.38, act) end
+    end
+    if h.n > 0 then add(("Yours have healed %s in %d use%s"):format(commas(h.sum), h.n, h.n == 1 and "" or "s"), 1, 1, 1) end
+    if st.meterOff then add("To notice when someone uses theirs, turn on WoW's Damage Meter: Settings, Advanced Options.", 1, 0.82, 0.2, nil, ROW * 2) end
+    add("In your bags: " .. (st.count or 0), 1, 1, 1)
+    add((st.count or 0) == 0 and "Click the box to create one" or "Click the box to trade the nearest one you owe", 0.7, 0.9, 1)
+    add("Right-click the box: your target used theirs (or has one)", 0.7, 0.9, 1)
+    add("Click a name: skip them, or take them back", 0.7, 0.9, 1)
+    add("Chat messages: " .. (h.quiet and "off" or "on") .. " (click to switch)", h.quiet and 0.6 or 0.35, h.quiet and 0.6 or 1, h.quiet and 0.6 or 0.45, function()
+      h.quiet = not h.quiet or nil
+      M.show(box, st)
+    end)
+    y = y + 6 -- (apart from the rest: it posts)
+    add(h.quiet and "Done here: tracker off" or "Done here: say thanks with the totals, tracker off", 1, 0.62, 0.2, M.bye)
   end
-  if h.n > 0 then add(("Yours have healed %s in %d use%s"):format(commas(h.sum), h.n, h.n == 1 and "" or "s"), 1, 1, 1) end
-  if st.meterOff then add("To notice when someone uses theirs, turn on WoW's Damage Meter: Settings, Advanced Options.", 1, 0.82, 0.2, nil, ROW * 2) end
-  add("In your bags: " .. (st.count or 0), 1, 1, 1)
-  add((st.count or 0) == 0 and "Click the box to create one" or "Click the box to trade the nearest one you owe", 0.7, 0.9, 1)
-  add("Right-click the box: your target used theirs (or has one)", 0.7, 0.9, 1)
-  add("Click a name: skip them, or take them back", 0.7, 0.9, 1)
-  add("Chat messages: " .. (h.quiet and "off" or "on") .. " (click to switch)", h.quiet and 0.6 or 0.35, h.quiet and 0.6 or 1, h.quiet and 0.6 or 0.45, function()
-    h.quiet = not h.quiet or nil
-    M.show(box, st)
-  end)
   for k = i + 1, #tip.rows do tip.rows[k]:Hide() end
   tip:SetSize(WIDE, y + 6)
   if tipBox ~= box or not tip:IsShown() then
@@ -764,7 +803,7 @@ end
 --- Still showing: with what's new.
 function M.follow(box, st)
   if not tip or not tip:IsShown() then return end
-  if st.total then M.show(box, st) else tip:Hide() end
+  if st.total or st.off then M.show(box, st) else tip:Hide() end
 end
 
 -- ---------- events ----------

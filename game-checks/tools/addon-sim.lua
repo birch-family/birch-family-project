@@ -1909,6 +1909,17 @@ end
   fight(20, { [raid[3].guid] = { { spellID = 11732, totalAmount = 700 } } })
   check(b.timer.text == "4/5" and owed():find("Raider3", 1, true) and chat[#chat]:find("Raider3 used their Healthstone", 1, true), "someone in the party uses theirs")
   inRaidFlag = true; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "4/5", "the party made a raid keeps the list"); inRaidFlag = false
+  -- the end of the run: a thank-you with this group's totals, and it's off
+  T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); n2 = #sent
+  state.combat = true; press("Done here"); check(#sent == n2 and not WarlockSixtyDB.opt.stones.off, "not in a fight"); state.combat = false
+  mark(raid[4]); if owed():find("Raider4", 1, true) then mark(raid[4]) end
+  fought[21] = { [raid[4].guid] = { { spellID = 11732, totalAmount = 1300 } } }
+  local n, all = WarlockSixtyDB.opt.stones.n, WarlockSixtyDB.opt.stones.sum
+  press("Done here"); local bye = sent[#sent]
+  check(#sent == n2 + 1 and bye == "PARTY: JB has turned off his Healthstone tracker. Thank you for grouping! His healthstones were used " .. n + 1 .. " times and restored " .. ("%d,%03d"):format(math.floor((all + 1300) / 1000), (all + 1300) % 1000) .. " health. We hope you were pleased with this service. Feel free to drop a tip on your way out of here.", "the goodbye, the last fight counted, one message: " .. bye)
+  check(b.timer.text == "" and not b.glow.shown and tip():find("off for this group", 1, true) and not tip():find("Raider3", 1, true), "off: the box is like solo: " .. tip())
+  fight(22, { [raid[5].guid] = { { spellID = 11732, totalAmount = 900 } } }); check(#sent == n2 + 1, "nobody is thanked while it's off")
+  press("turn it back on"); check(b.timer.text:find("/5", 1, true) and #sent == n2 + 1, "back on, without a word: " .. b.timer.text)
   raid[5], raid[4], raid[3], raid[2] = nil, nil, nil, nil
   T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "" and b.count.text == "1", "alone in a party is solo")
   inGroupFlag = false; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(WarlockSixtyDB.opt.stones == nil and not b.glow.shown, "leaving the party clears it"); stone(false)

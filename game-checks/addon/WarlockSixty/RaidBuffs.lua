@@ -2073,7 +2073,7 @@ end
 
 function showSlotTooltip(self, slot)
   local hs = slot.kind == "stones" and state[slot.id]
-  if hs and hs.total and not hs.restart then -- in a group: a list with names to click (Stones.lua)
+  if hs and (hs.total or hs.off) and not hs.restart then -- in a group: a list with names to click (Stones.lua)
     GameTooltip:Hide()
     ns.stones.show(self, hs)
     return

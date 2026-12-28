@@ -59,12 +59,12 @@
     {
       "path": "addon/WarlockSixty/RaidBuffs.lua",
       "to": "addon",
-      "sha256": "fc4f1f3c80a5d445ccb701ee43c80a1a8d1e9fc2b655d2a08f92353ffc11472b"
+      "sha256": "609552883f03314b6a2dccf1aa91a70eef77cb4fcbe80a1dc6475d0463ed92bc"
     },
     {
       "path": "addon/WarlockSixty/Stones.lua",
       "to": "addon",
-      "sha256": "a18cfb06da834d9ed5310a74f20da331ec4b7308639ae9f8b6dfe4799ba45121"
+      "sha256": "b027038c7427920832eebfc96e54b1ef4ee4eedd7b426b245697f90f71737371"
     },
     {
       "path": "addon/WarlockSixty/Tools.lua",
