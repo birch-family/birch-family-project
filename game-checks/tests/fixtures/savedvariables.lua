@@ -6,96 +6,96 @@ WarlockSixtyDB = {
 			},
 			["checks"] = {
 				["h-pet"] = {
-					["a"] = 1797300471000,
+					["a"] = 1797300479000,
 					["d"] = true,
 				},
 			},
 			["class"] = "HUNTER",
 			["ev"] = {
-				["has:drakefire"] = 1797300471,
-				["indemand"] = 1797300471,
-				["raid:onyxia"] = 1797300471,
-				["spell:tamebeast"] = 1797300471,
+				["has:drakefire"] = 1797300479,
+				["indemand"] = 1797300479,
+				["raid:onyxia"] = 1797300479,
+				["spell:tamebeast"] = 1797300479,
 			},
 			["level"] = 11,
 			["log"] = {
 				[1] = {
 					["npc"] = "Testhunt",
 					["q"] = 1483,
-					["t"] = 1797300471,
+					["t"] = 1797300479,
 					["title"] = "",
 				},
 				[10] = {
 					["npc"] = "Testhunt",
 					["q"] = 887,
-					["t"] = 1797300471,
+					["t"] = 1797300479,
 					["title"] = "",
 				},
 				[11] = {
 					["npc"] = "Testhunt",
 					["q"] = 424242,
-					["t"] = 1797300471,
+					["t"] = 1797300479,
 					["title"] = "",
 				},
 				[12] = {
 					["npc"] = "Testhunt",
 					["q"] = 751,
-					["t"] = 1797300471,
+					["t"] = 1797300479,
 					["title"] = "",
 				},
 				[2] = {
 					["npc"] = "Testhunt",
 					["q"] = 858,
-					["t"] = 1797300471,
+					["t"] = 1797300479,
 					["title"] = "",
 				},
 				[3] = {
 					["npc"] = "Testhunt",
 					["q"] = 865,
-					["t"] = 1797300471,
+					["t"] = 1797300479,
 					["title"] = "",
 				},
 				[4] = {
 					["npc"] = "Testhunt",
 					["q"] = 901,
-					["t"] = 1797300471,
+					["t"] = 1797300479,
 					["title"] = "",
 				},
 				[5] = {
 					["npc"] = "Testhunt",
 					["q"] = 900,
-					["t"] = 1797300471,
+					["t"] = 1797300479,
 					["title"] = "",
 				},
 				[6] = {
 					["npc"] = "Testhunt",
 					["q"] = 894,
-					["t"] = 1797300471,
+					["t"] = 1797300479,
 					["title"] = "",
 				},
 				[7] = {
 					["npc"] = "Testhunt",
 					["q"] = 895,
-					["t"] = 1797300471,
+					["t"] = 1797300479,
 					["title"] = "",
 				},
 				[8] = {
 					["npc"] = "Testhunt",
 					["q"] = 892,
-					["t"] = 1797300471,
+					["t"] = 1797300479,
 					["title"] = "",
 				},
 				[9] = {
 					["npc"] = "Testhunt",
 					["q"] = 890,
-					["t"] = 1797300471,
+					["t"] = 1797300479,
 					["title"] = "",
 				},
 			},
 			["mooncloth"] = {
-				["checkedAt"] = 1797301502,
+				["checkedAt"] = 1797301510,
 				["known"] = true,
-				["readyAt"] = 1797310502,
+				["readyAt"] = 1797310510,
 			},
 			["profs"] = {
 				[1] = {
@@ -132,18 +132,18 @@ WarlockSixtyDB = {
 				["barrow"] = {
 					["locked"] = true,
 					["progress"] = 2,
-					["resetAt"] = 1797701502,
+					["resetAt"] = 1797701510,
 					["total"] = 5,
 				},
 				["onyraid"] = {
 					["locked"] = true,
 					["progress"] = 1,
-					["resetAt"] = 1797701502,
+					["resetAt"] = 1797701510,
 					["total"] = 1,
 				},
 			},
 			["rankPts"] = {
-				["at"] = 1797301502,
+				["at"] = 1797301510,
 				["m"] = 5000,
 				["q"] = 12000,
 				["w"] = 3000,
@@ -175,7 +175,7 @@ WarlockSixtyDB = {
 				["gem3"] = true,
 				["unadorned"] = false,
 			},
-			["updated"] = 1797300471,
+			["updated"] = 1797300479,
 		},
 		["Testlock - Forever"] = {
 			["activeWeekly"] = {
@@ -340,9 +340,9 @@ WarlockSixtyDB = {
 				},
 			},
 			["mooncloth"] = {
-				["checkedAt"] = 1797300471,
+				["checkedAt"] = 1797300479,
 				["known"] = true,
-				["readyAt"] = 1797309471,
+				["readyAt"] = 1797309479,
 			},
 			["profits"] = {
 				[1] = {
@@ -433,18 +433,18 @@ WarlockSixtyDB = {
 				["barrow"] = {
 					["locked"] = true,
 					["progress"] = 2,
-					["resetAt"] = 1797700471,
+					["resetAt"] = 1797700479,
 					["total"] = 5,
 				},
 				["onyraid"] = {
 					["locked"] = true,
 					["progress"] = 1,
-					["resetAt"] = 1797700471,
+					["resetAt"] = 1797700479,
 					["total"] = 1,
 				},
 			},
 			["rankPts"] = {
-				["at"] = 1797300471,
+				["at"] = 1797300479,
 				["m"] = 5000,
 				["q"] = 12000,
 				["w"] = 3000,
@@ -497,9 +497,32 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.30.3",
+		["addon"] = "1.31.0",
 		["build"] = "1.60.1.71346",
 		["camp"] = "Loom [1229741] covers spirit: Spirit increased by 32.; Camp Chair [1229741] extra: Critical strike chance increased by 1%.; Sharpening Wheel [0] extra: Strength increased by 34.; First Aid Kit [0] covers fort: Stamina increased by 56.",
+		["chat"] = {
+			["read WHISPER / raid, locked"] = {
+				["bad"] = 1,
+				["n"] = 1,
+				["t"] = 1797333853,
+			},
+			["read WHISPER / raid, open"] = {
+				["bad"] = 0,
+				["n"] = 1,
+				["t"] = 1797333850,
+			},
+			["send PARTY / raid, open"] = {
+				["bad"] = 1,
+				["err"] = "posting: tools/addon-sim.lua:1971: not here",
+				["n"] = 4,
+				["t"] = 1797334504,
+			},
+			["sent WHISPER arrived / raid, open"] = {
+				["bad"] = 0,
+				["n"] = 1,
+				["t"] = 1797333856,
+			},
+		},
 		["errs"] = {
 			["QUEST_TURNED_IN: simulated API change"] = {
 				["msg"] = "QUEST_TURNED_IN: simulated API change",
@@ -512,7 +535,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.30.3",
+		["errsFor"] = "1.31.0",
 		["features"] = "checklist on, revive on (2 picks)",
 		["food"] = "no caster Well Fed food in bags",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
@@ -520,6 +543,18 @@ WarlockSixtyDB = {
 		["hunt"] = "0 icons drawn, 0 alarms (last: none yet); hunting 0; quest items and loot: 0, interact settings none/none/none/none/none (gamepad on); mob tooltips list kills: not seen, drops: not seen",
 		["iface"] = 16001,
 		["interact"] = "0 changes; last object: none yet; last body: none yet; bodies with loot found without facing them: 0 by asking; the game's loot event: 0 with loot, 0 emptied, 0 hidden; how far your last target was: not checked yet; dungeon nameplates on bodies: not now, asked 0x",
+		["locks"] = {
+			[1] = {
+				["kind"] = 5,
+				["state"] = 2,
+				["t"] = 1797333869,
+			},
+			[2] = {
+				["kind"] = 5,
+				["state"] = 0,
+				["t"] = 1797333869,
+			},
+		},
 		["luaErrs"] = {
 			[1] = {
 				["msg"] = "Blizzard_X.lua:1: oops",
@@ -586,7 +621,165 @@ WarlockSixtyDB = {
 		},
 		["spellbook"] = "GetSpellTabInfo: 2 spells",
 		["spellstone"] = "Major Spellstone (item 13603) x1: click applies it",
-		["stones"] = "not in a group of up to 20; 0 in bags; casts Create Healthstone; last trade: done with Raider5; WoW's meter: none, 13 fights, read 1 players, 1 Healthstones in them, 0 hidden, other heals: none; uses noticed 4",
+		["stones"] = "not in a group of up to 20; 0 in bags; casts Create Healthstone; last trade: done with Raider5; WoW's meter: none, 4 fights, read 3 players, 3 Healthstones in them, 0 hidden, other heals: none; uses noticed 10; yours healed 0 in 0 uses, best 0; fights with 5 or more using one: 0; chat: open, goodbye posted, group and whispers read 13, hidden 2",
+		["timing"] = {
+			[1] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334167,
+				["uses"] = {
+				},
+			},
+			[10] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334419,
+				["uses"] = {
+				},
+			},
+			[11] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334447,
+				["uses"] = {
+				},
+			},
+			[12] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334475,
+				["uses"] = {
+				},
+			},
+			[2] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334195,
+				["uses"] = {
+				},
+			},
+			[3] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334223,
+				["uses"] = {
+				},
+			},
+			[4] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334251,
+				["uses"] = {
+				},
+			},
+			[5] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334279,
+				["uses"] = {
+				},
+			},
+			[6] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334307,
+				["uses"] = {
+				},
+			},
+			[7] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334335,
+				["uses"] = {
+				},
+			},
+			[8] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334363,
+				["uses"] = {
+				},
+			},
+			[9] = {
+				["err"] = "tools/addon-sim.lua:1971: not here",
+				["error"] = 10,
+				["events"] = {
+					["current"] = 3,
+				},
+				["looks"] = 2,
+				["secs"] = 25,
+				["size"] = 5,
+				["t"] = 1797334391,
+				["uses"] = {
+				},
+			},
+		},
 		["toc"] = 16001,
 		["undercut"] = "checked=3 undercut=2 src=scan",
 	},
@@ -601,6 +794,12 @@ WarlockSixtyDB = {
 	["opt"] = {
 		["checklist"] = true,
 		["clClosed"] = {
+		},
+		["hs"] = {
+			["n"] = 0,
+			["people"] = {
+			},
+			["sum"] = 0,
 		},
 		["mhIds"] = {
 			[2628] = "oil",

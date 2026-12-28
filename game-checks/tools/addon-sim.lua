@@ -1669,7 +1669,7 @@ end
   local diagWas = { copy(WarlockSixtyDB.diag.errs), copy(WarlockSixtyDB.diag.redErrs), WarlockSixtyDB.diag.rumble }
   local function settle() for _ = 1, 3 do T = T + 1; settleOnce() end end -- (a second for each round of timers)
   local names = { "GetNumGroupMembers", "UnitGUID", "UnitName", "UnitClass", "UnitIsConnected", "UnitIsDeadOrGhost", "CheckInteractDistance", "UnitDistanceSquared", "UnitInRange", "UnitIsVisible",
-    "IsInInstance", "C_Item", "InitiateTrade", "ClickTradeButton", "GetTradePlayerItemInfo", "CursorHasItem", "ClearCursor", "issecretvalue", "ERR_TRADE_COMPLETE", "ERR_TRADE_TARGET_MAX_COUNT_EXCEEDED", "C_DamageMeter", "GetCVar", "GetSpellInfo", "IsPlayerSpell" }
+    "IsInInstance", "C_Item", "InitiateTrade", "ClickTradeButton", "GetTradePlayerItemInfo", "CursorHasItem", "ClearCursor", "issecretvalue", "ERR_TRADE_COMPLETE", "ERR_TRADE_TARGET_MAX_COUNT_EXCEEDED", "C_DamageMeter", "GetCVar", "C_ChatInfo", "SendChatMessage", "UnitIsGroupLeader", "GetServerTime", "GetItemCount", "GetSpellInfo", "IsPlayerSpell" }
   local keep = {}
   for _, k in ipairs(names) do keep[k] = _G[k] end
   local SECRET = setmetatable({}, { __eq = function() error("a hidden value was used") end })
@@ -1678,6 +1678,9 @@ end
   local raid, party = {}, "Party-0-1"
   for i = 1, 10 do raid[i] = { name = i == 1 and "Testlock" or "Raider" .. i, guid = "Player-1-" .. i, yards = i * 6, online = true } end
   local tgt -- your target
+  local boss, hours = "Player-1-2", 0 -- the group's leader; hours gone by
+  UnitIsGroupLeader = function(u) local p = raid[1] and u ~= "target" and (u == "player" and raid[1] or u:match("^party%d$") and raid[u:match("%d") + 1] or raid[tonumber(u:match("^raid(%d+)$") or 0)]); return p and p.guid == boss or false end
+  GetServerTime = function() return (keep.GetServerTime and keep.GetServerTime() or 1700000000) + hours * 3600 end
   local function who(u) if u == "player" then return raid[1] end if not inRaidFlag and u:match("^party%d$") then return raid[u:match("%d") + 1] end if u == "NPC" then return ns.simDeal end if u == "target" then return tgt end return raid[tonumber(tostring(u):match("^raid(%d+)$"))] end
   GetNumGroupMembers = function() return (inRaidFlag or inGroupFlag) and #raid or 0 end
   UnitGUID = function(u) local p = who(u); return p and p.guid end
@@ -1696,7 +1699,7 @@ end
   -- WoW's damage meter: fight -> player -> what they healed with. Hidden while you fight, like the real one.
   local fought, asks, meterOn = {}, 0, "1"
   C_DamageMeter = {
-    GetAvailableCombatSessions = function() local out = {}; for id in pairs(fought) do out[#out + 1] = { sessionID = id, name = "x" } end return out end,
+    GetAvailableCombatSessions = function() local out = {}; for id in pairs(fought) do out[#out + 1] = { sessionID = id, name = "Boss " .. id, durationSeconds = 100 + id } end return out end,
     GetCombatSessionSourceFromID = function(id, kind, guid)
       check(kind == 2, "(healing)"); asks = asks + 1
       if state.combat then return SECRET end
@@ -1711,7 +1714,8 @@ end
   CursorHasItem = function() return cursor ~= nil end
   ClearCursor = function() cursor = nil end
   local function open(u, item) ns.simDeal = who(u); slot1 = item; fire("TRADE_SHOW") end
-  C_Item = setmetatable({ DropItemOnUnit = function(u)
+  local oldCount = keep.C_Item and keep.C_Item.GetItemCount or GetItemCount
+  C_Item = setmetatable({ GetItemCount = function(id, ...) if id == 6265 then return 7 end return oldCount and oldCount(id, ...) or 0 end, DropItemOnUnit = function(u)
     if refuse then fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "DropItemOnUnit()"); return end
     asked[#asked + 1] = "drop " .. u; if not slow then local c = cursor; cursor = nil; open(u, c) end
   end }, { __index = keep.C_Item })
@@ -1734,7 +1738,19 @@ end
   end
   local b = byId.stones
   local function click() b.scripts.PreClick(b, "LeftButton"); local m = b.attrs.macrotext; b.scripts.PostClick(b, "LeftButton"); return m end
-  local function tip() b.scripts.OnEnter(b); return table.concat(GameTooltip.lines, "|") end
+  -- the list you get while hovering: its lines, and a click on one
+  local function rows() local f, out = ns.stones.ui().tip, {}; if f and f.shown then for _, l in ipairs(f.rows) do if l.shown then out[#out + 1] = l end end end return out end
+  local function tip() b.scripts.OnEnter(b); local out = {}; for _, l in ipairs(rows()) do out[#out + 1] = l.text.text end return table.concat(out, "|") end
+  local function press(what) tip(); for _, l in ipairs(rows()) do if l.text.text:find(what, 1, true) then T = T + 1; l.scripts.OnClick(l); settle(); return true end end return false end
+  -- the chat: what was sent, whether WoW hides it from addons here, and whether it refuses to send
+  local sent, locked, mute = {}, false, false
+  local function send(msg, kind, _, to)
+    if mute then fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "SendChatMessage()"); return end
+    check(#msg <= 255, "(a message fits: " .. #msg .. ")"); sent[#sent + 1] = kind .. (to and " " .. to or "") .. ": " .. msg
+  end
+  C_ChatInfo = { SendChatMessage = send, InChatMessagingLockdown = function() return locked end }
+  SendChatMessage = send
+  local function hear(event, p, text) fire(event, locked and SECRET or text, p.name, "", "", "", "", 0, 0, "", 0, 1, locked and SECRET or p.guid); settle() end
   local function owed() local out = {}; for w in tip():gmatch("  %- ([^|]-) needs one") do out[#out + 1] = w end return table.concat(out, ",") end
   local function mark(p) tgt = p; T = T + 1; b.scripts.PreClick(b, "RightButton"); local kind = b.attrs.type2; b.scripts.PostClick(b, "RightButton"); tgt = nil; settle(); return kind end
   local function fight(id, heals) -- a fight, and what the meter has after it
@@ -1742,6 +1758,8 @@ end
     state.combat = false; fire("PLAYER_REGEN_ENABLED"); settle()
   end
   local wasRaid = inRaidFlag
+  local hs = function() return WarlockSixtyDB.opt.hs end
+  WarlockSixtyDB.opt.hs = nil
 
   -- outside a raid: your own, nothing flagged, a click makes one
   local function hue() local c = b.timer.textColor; return c[1] == 1 and (c[2] > 0.8 and "yellow" or "red") or "green" end
@@ -1768,9 +1786,11 @@ end
   local m = click()
   check(m == "/target [@raid5]" and asked[1] == "drop raid5" and ns.simDeal == raid[5] and slot1 == 9421, "a click targets the nearest one you owe and opens the trade with the stone in it: " .. m .. " " .. tostring(asked[1]))
   check(b.timer.text == "1/10", "not counted before the trade is done")
+  check(#sent == 4 and sent[1]:find("RAID: JB just activated his HS Helper Assistant. He built me with Claude", 1, true) == 1 and sent[2]:find("HS after the fight. JB has 7 soul shards available.", 1, true) and sent[3]:find("RAID: Environmental Sustainability Message: ", 1, true) == 1 and sent[4]:find("guilt-free!", 1, true), "the first trade click in a new group posts the whole intro: " .. table.concat(sent, "|"))
   accept()
   check(b.timer.text == "1/10" and not owed():find("Raider5", 1, true) and owed():find("Testlock", 1, true), "traded: Raider5 has one, and you need one again")
   check(b.attrs.macrotext == "/cast Create Healthstone", "...so the next click makes one")
+  local intros = #sent
   -- a trade that's cancelled counts for nothing, and the next click goes to another one as near
   raid[3].yards, raid[4].yards = 9, 10
   stone(true); click(); local first = ns.simDeal
@@ -1788,8 +1808,13 @@ end
   for i = 2, 10 do raid[i].yards = far[i] end
   -- somebody else puts a stone in WoW's own way: right-clicking it in a trade you opened yourself
   open("raid8", 9421); accept(); stone(true); check(not owed():find("Raider8", 1, true), "a stone you trade by hand counts too")
+  check(#sent == intros, "the intro comes once in a group")
+  local n0
   -- by hand: a right-click with them targeted
   for i = 2, 10 do if owed():find("Raider" .. i, 1, true) then check(mark(raid[i]) == "none", "a right-click casts nothing") end end
+  n0 = #sent; press("Ready check? Tell the group everyone has one")
+  check(#sent == n0 + 1 and sent[#sent] == "RAID: 10 / 10 people have been supplied JB's Healthstones - he has 7 Soul Shards Available.", "everyone has one: the group hears that: " .. sent[#sent])
+  intros = #sent
   check(hue() == "green" and b.timer.text == "10/10" and b.attrs.macrotext == "" and not b.glow.shown and owed() == "", "right-clicking with each targeted ticks them off: 10/10, no glow")
   mark(nil); check(b.timer.text == "10/10" and chat[#chat]:find("Target someone in your group", 1, true), "with nobody targeted it says how")
   T = T + 1; click(); check(chat[#chat]:find("Everyone has a Healthstone", 1, true), "...and a click says so")
@@ -1799,15 +1824,61 @@ end
   local n0 = asks; fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 2); settle(); check(asks == n0 and b.timer.text == "10/10", "during the fight the meter is hidden, so it isn't asked")
   state.combat = false; fire("PLAYER_REGEN_ENABLED"); settle()
   check(b.timer.text == "9/10" and b.glow.shown and chat[#chat]:find("Raider7 used their Healthstone and needs a new one", 1, true) and owed() == "Raider7", "after it the box glows, and chat and the tooltip name who used theirs: " .. owed())
+  check(#sent == intros + 1 and sent[#sent] == "WHISPER Raider7: Thank you for using JB's Healthstone! It restored 1,200 health. Hang tight and JB will find you for a refill before the next fight. He has 7 soul shards.", "they get a thank-you with what it healed: " .. sent[#sent])
   local said2 = #chat; mark(raid[7]); fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 2); settle(); check(b.timer.text == "10/10" and #chat == said2 + 1, "with a new one, that use doesn't count again")
   fight(3, { [raid[7].guid] = { { spellID = 11732, totalAmount = 1200 } }, [raid[3].guid] = { { spellID = 11732, totalAmount = 0 } }, [raid[1].guid] = { { spellID = 11732, totalAmount = 9 } } })
   check(b.timer.text == "8/10" and hue() == "yellow" and owed() == "Raider3,Raider7" and chat[#chat]:find("Raider3, Raider7 used their Healthstones", 1, true), "two in one fight, one of them at full health: " .. chat[#chat])
-  for id = 4, 12 do fought[id] = {} end; asks = 0; fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 12); settle(); check(asks == 36 and b.timer.text == "8/10", "only the newest four fights are looked at: " .. asks)
+  check(#sent == intros + 3 and table.concat(sent, "|"):find("WHISPER Raider3: Thank you for using JB's Healthstone! It restored 0 health", 1, true), "each of them is thanked, you aren't")
+  check(table.concat(sent, "|"):find("WHISPER Raider3: Thank you for using JB's Healthstone! It restored 0 health. Hang tight", 1, true) and (sent[#sent] == "WHISPER Raider7: Thank you for using JB's Healthstone! It restored 1,200 health." or sent[#sent - 1] == "WHISPER Raider7: Thank you for using JB's Healthstone! It restored 1,200 health."), "the first time it's the whole text, after that the short one: " .. sent[#sent - 1] .. "|" .. sent[#sent])
+  check(hs().n == 4 and hs().sum == 2409 and hs().best == 1200 and hs().bestName == "Raider7" and tip():find("Yours have healed 2,409 in 4 uses", 1, true), "what they healed is added up, your own use too: " .. hs().sum)
+  for id = 4, 12 do fought[id] = {} end; asks = 0; fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 12); settle(); check(asks == 40 and b.timer.text == "8/10", "only the newest four fights are looked at: " .. asks)
   C_DamageMeter.GetCombatSessionSourceFromID = function() return { combatSpells = { { spellID = SECRET, totalAmount = SECRET } } } end
   fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 12); settle(); check(b.timer.text == "8/10" and ns.stones.ui().meter.hidden > 0, "a meter that's still hidden is no error")
   C_DamageMeter.GetCombatSessionSourceFromID = function() return { combatSpells = {} } end
   meterOn = "0"; T = T + 1; ns.raidBuffs.refresh(); check(tip():find("turn on WoW's Damage Meter", 1, true), "with the meter off the tooltip says to turn it on"); meterOn = "1"
   T = T + 1; ns.raidBuffs.refresh(); check(tip():find("Healthstones (8/10)|  + Testlock (you)|  + Raider2|  - Raider3 needs one|", 1, true) == 1 and not tip():find("Damage Meter", 1, true), "the tooltip lists everybody: " .. tip())
+  -- a ready check while two still need one
+  n0 = #sent; press("Ready check? Tell the group 2 still need one")
+  check(#sent == n0 + 1 and sent[#sent] == "RAID: Not ready yet! JB is still handing out healthstones: 8 of 10 people have one, 2 still need one. He has 7 soul shards available.", "the group hears how far you are: " .. sent[#sent])
+  -- a name in the list: another warlock has them
+  C_DamageMeter.GetCombatSessionSourceFromID = function(id, _, guid) return { combatSpells = fought[id][guid] or {} } end
+  local n1 = #sent; check(press("Raider7 needs one") and b.timer.text == "8/9" and tip():find("  x Raider7 skipped", 1, true) and #sent == n1 + 1 and sent[#sent]:find("WHISPER Raider7: JB's HS Helper Assistant here!", 1, true) == 1, "a click on a name skips them, and tells them: " .. sent[#sent])
+  raid[7].yards = 1; T = T + 1; m = click(); check(ns.simDeal ~= raid[7] and m ~= "/target [@raid7]", "they aren't traded, though the nearest"); slot1, ns.simDeal, raid[7].yards = nil, nil, 42; fire("TRADE_CLOSED"); settle()
+  local n2, sum = #sent, hs().sum
+  fight(13, { [raid[7].guid] = { { spellID = 11732, totalAmount = 500 } } }); check(#sent == n2 and hs().sum == sum and b.timer.text == "8/9", "their use is nothing")
+  hear("CHAT_MSG_WHISPER", raid[7], "no thanks, already got a healthstone"); check(b.timer.text == "8/9", "a no is a no")
+  hear("CHAT_MSG_WHISPER", raid[8], "healthstone please"); check(b.timer.text == "8/9", "it's about whoever asks")
+  hear("CHAT_MSG_WHISPER", raid[7], "Healthstone please!"); check(b.timer.text == "8/10" and owed():find("Raider7", 1, true) and chat[#chat]:find("Raider7 asked for a Healthstone after all", 1, true), "\"Healthstone please\" puts them back")
+  check(#sent == n2 + 1 and sent[#sent] == "WHISPER Raider7: You're back on the list! JB will keep you stocked with healthstones.", "...and a whisper says so: " .. sent[#sent])
+  n2 = #sent; press("Raider7 needs one"); check(b.timer.text == "8/9" and #sent == n2 + 1 and sent[#sent]:find("WHISPER Raider7: JB's HS", 1, true), "skipped again: told again"); hear("CHAT_MSG_RAID", raid[7], "can I get an HS pls"); check(b.timer.text == "8/10", "asking in raid chat works too"); n2 = #sent
+  locked = true; press("Raider3 needs one"); check(b.timer.text == "8/9" and #sent == n2 + 1 and chat[#chat]:find("WoW hides replies", 1, true), "where WoW hides chat it says to click the name again")
+  hear("CHAT_MSG_WHISPER", raid[3], "healthstone please"); check(b.timer.text == "8/9", "...a hidden reply is no error"); press("Raider3 skipped"); check(b.timer.text == "8/10" and #sent == n2 + 2 and sent[#sent]:find("WHISPER Raider3: You're back on the list!", 1, true), "...and the click takes them back, and tells them"); locked = false
+  check(not press("Testlock (you)") or b.timer.text == "8/10", "you can't skip yourself")
+  for text, yes in pairs({ ["Healthstone please"] = true, ["yes please"] = true, ["healthstone"] = true, ["hs?"] = true, ["could I have a health stone"] = true, ["ok"] = false, ["I don't need a healthstone"] = false,
+    ["the other lock gave me a healthstone"] = false, ["can you please move out of the fire"] = false, ["nice healthstone by the way"] = false }) do check(ns.stones.wants(text, true) == yes, "a whisper \"" .. text .. "\": " .. tostring(yes)) end
+  check(not ns.stones.wants("yes please") and ns.stones.wants("healthstone please"), "in group chat it has to name the stone")
+  -- the list stays while the cursor is on it, and its last line switches the messages off
+  local f = ns.stones.ui().tip; tip(); b.IsMouseOver, f.IsMouseOver = function() return false end, function() return true end
+  f.scripts.OnUpdate(f, 1); check(f.shown, "the list stays while you're on it"); f.IsMouseOver = function() return false end
+  f.scripts.OnUpdate(f, 0.2); check(f.shown, "...and a moment after"); f.scripts.OnUpdate(f, 0.2); check(not f.shown, "...then goes")
+  n2 = #sent; press("Chat messages: on"); check(hs().quiet and tip():find("Chat messages: off", 1, true) and not tip():find("Ready check", 1, true), "messages off"); press("Raider3 needs one"); press("Raider3 skipped"); check(#sent == n2, "...then nothing is sent"); press("Raider3 needs one"); press("Chat messages: off"); check(not hs().quiet, "...and on again"); press("Raider3 skipped"); check(#sent == n2, "somebody never told they were skipped isn't told they're back")
+  -- a fight that five people needed one for is kept
+  check(hs().saves == nil, "four are no close call")
+  local function uses(list) local out = {}; for k, i in ipairs(list) do out[raid[i].guid] = { { spellID = 11732, totalAmount = 100 * k } } end return out end
+  mark(raid[7]); for i = 8, 9 do if owed():find("Raider" .. i, 1, true) then mark(raid[i]) end end; press("Raider9"); press("Raider3 needs one")
+  fight(30, uses({ 3, 7, 8, 9 })); check(hs().saves == nil, "(still four)")
+  if owed():find("Raider7", 1, true) then mark(raid[7]) end; if owed():find("Raider8", 1, true) then mark(raid[8]) end
+  fight(31, uses({ 3, 7, 8, 9, 1 }))
+  local e = hs().saves and hs().saves.log[1] or {}
+  check(hs().saves.n == 1 and e.people == 5 and e.mine == 3 and e.sum == 1500 and e.secs == 131 and e.name == "Boss 31" and e.size == 10 and e.zone, ("five used one: kept, with three of yours: %s people, %s yours, %s health, %s s"):format(tostring(e.people), tostring(e.mine), tostring(e.sum), tostring(e.secs)))
+  fought[31] = uses({ 3, 7, 8, 9, 1, 2 }); fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 31); settle(); check(hs().saves.n == 1 and #hs().saves.log == 1 and e.people == 6 and e.sum == 2100, "one more in the same fight: the same entry")
+  press("Raider9"); press("Raider3 skipped")
+  for i = 2, 10 do if (("," .. owed() .. ","):find(",Raider" .. i .. ",", 1, true) ~= nil) ~= (i == 3 or i == 7) then mark(raid[i]) end end
+  check(owed() == "Raider3,Raider7" and b.timer.text == "8/10", "(as before those fights: " .. owed() .. ")")
+  -- the meter emptied: its fights count from 1 again
+  for id in pairs(fought) do fought[id] = nil end; fire("DAMAGE_METER_RESET"); if owed():find("Raider7", 1, true) then mark(raid[7]) end; sum = hs().sum
+  check(e.fight == nil and not owed():find("Raider7", 1, true), "(the kept fight lets go of the meter's number)")
+  fight(1, { [raid[7].guid] = { { spellID = 11732, totalAmount = 1000 } } }); check(hs().sum == sum + 1000 and owed():find("Raider7", 1, true) and #hs().saves.log == 1, "after a reset of the meter a use counts in full: " .. hs().sum - sum)
   check(_G.JBStonesList == nil, "there's no second window")
   -- your own
   stone(false); check(b.timer.text == "7/10" and hue() == "red", "you use yours: you're owed one")
@@ -1820,7 +1891,25 @@ end
   check(not owed():find("Raider3", 1, true), "...and it counts")
   -- a /reload keeps the list; another raid starts over
   check(WarlockSixtyDB.opt.stones.has["Player-1-5"] == true and WarlockSixtyDB.opt.stones.party == party, "it's saved for a /reload")
-  T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle(); check(b.timer.text == "0/10", "another raid starts at 0: " .. b.timer.text)
+  boss = "Player-1-3"; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle(); check(b.timer.text == "0/10", "another raid starts at 0: " .. b.timer.text)
+  n2 = #sent; stone(true); raid[4].yards = 3; T = T + 30; mute = true; click(); check(#sent == n2 and chat[#chat]:find("didn't let the intro", 1, true), "WoW refuses the intro: it says so"); accept(); mute = false
+  stone(true); T = T + 30; click(); check(#sent == n2 + 1 and sent[#sent] == "RAID: JB has activated his Healthstone tracker. He has 7 soul shards available.", "everybody has met it: the short one, with your soul shards: " .. sent[#sent]); accept()
+  -- some have met it, one hasn't
+  hs().people["Player-1-9"].seen = nil; T = T + 1; boss = "Player-1-4"; fire("GROUP_JOINED", 1, "Party-0-4"); settle(); n2 = #sent
+  stone(true); raid[4].yards = 3; T = T + 30; click()
+  check(#sent == n2 + 4 and sent[n2 + 1]:find("RAID: JB has grouped with some of you before, but some of you are new. JB just activated his HS Helper Assistant.", 1, true) == 1 and sent[n2 + 2]:find("JB has 7 soul shards available.", 1, true) and sent[n2 + 4]:find("guilt-free!", 1, true), "a mixed group: it says so, then the whole intro: " .. sent[n2 + 1]); accept()
+  -- the same leader is the same group: nothing is posted twice
+  local function hand() n2 = #sent; stone(true); raid[4].yards, raid[5].yards = 3, 4; T = T + 30; click(); accept(); return #sent - n2 end
+  local function again() inRaidFlag = false; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); for _ = 1, 4 do settle() end; check(WarlockSixtyDB.opt.stones == nil, "(left)"); inRaidFlag = true; fire("GROUP_JOINED", 1, "Party-0-" .. T); fire("GROUP_ROSTER_UPDATE"); settle() end
+  local had = b.timer.text; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-5"); settle(); check(b.timer.text == had and hand() == 0, "WoW calls it another group, the leader is the same: the list stays and no intro: " .. b.timer.text)
+  raid[11] = { name = "Late11", guid = "Player-1-11", yards = 80, online = true }; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text:find("/11", 1, true) and hand() == 0, "somebody new joins: no intro"); raid[11] = nil
+  boss = "Player-1-6"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(hand() == 0, "lead passed on: no intro")
+  again(); check(b.timer.text == "0/10" and hand() == 0, "left and back with that leader: the list is new, the intro isn't repeated")
+  hours = 5; again(); check(hand() == 1, "five hours later it's another evening: the short intro")
+  boss = "Player-1-7"; again(); check(hand() == 1, "another leader is another group")
+  boss = "Player-1-1"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); again(); check(hand() == 0, "you lead, back within minutes: the same group")
+  hours = 6; again(); check(hand() == 1, "...and an hour later another one")
+  boss = "Player-1-3"; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle()
   place = "pvp"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.shown and b.timer.text == "" and b.count.text == "0" and not b.glow.shown, "a battleground is like solo: " .. b.timer.text); place = "raid"
   for i = 11, 21 do raid[i] = { name = "Extra" .. i, guid = "Player-1-" .. i, yards = 90, online = true } end
   T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "" and b.count.text == "0" and not b.glow.shown, "and so is a raid of more than 20"); raid[21] = nil
@@ -1831,7 +1920,7 @@ end
   -- a party
   while #raid > 5 do raid[#raid] = nil end
   local wasGroup = inGroupFlag
-  inGroupFlag = true; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-3"); fire("GROUP_ROSTER_UPDATE"); settle()
+  boss = "Player-1-2"; inGroupFlag = true; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-3"); fire("GROUP_ROSTER_UPDATE"); settle()
   check(b.timer.text == "0/5" and hue() == "red" and b.glow.shown, "a party of 5: 0/5, red: " .. b.timer.text)
   for i = 2, 5 do
     stone(true); raid[i].yards = 4; T = T + 30; m = click(); settle()
@@ -1843,9 +1932,66 @@ end
   fight(20, { [raid[3].guid] = { { spellID = 11732, totalAmount = 700 } } })
   check(b.timer.text == "4/5" and owed():find("Raider3", 1, true) and chat[#chat]:find("Raider3 used their Healthstone", 1, true), "someone in the party uses theirs")
   inRaidFlag = true; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "4/5", "the party made a raid keeps the list"); inRaidFlag = false
+  -- the end of the run: a thank-you with this group's totals, and it's off
+  T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); n2 = #sent
+  state.combat = true; press("Done here"); check(#sent == n2 and not WarlockSixtyDB.opt.stones.off, "not in a fight"); state.combat = false
+  mark(raid[4]); if owed():find("Raider4", 1, true) then mark(raid[4]) end
+  fought[21] = { [raid[4].guid] = { { spellID = 11732, totalAmount = 1300 } } }
+  local n, all = WarlockSixtyDB.opt.stones.n, WarlockSixtyDB.opt.stones.sum
+  local bye0 = #sent; press("Done here"); local bye = sent[n2 + 1] .. (sent[n2 + 2] and sent[n2 + 2]:gsub("^PARTY:", "") or ""); n2 = #sent - 1
+  check(bye == "PARTY: JB has turned off his Healthstone tracker. Thank you for grouping! His healthstones were used " .. n + 1 .. " times and restored " .. ("%d,%03d"):format(math.floor((all + 1300) / 1000), (all + 1300) % 1000) .. " health. Congratulations to Raider4, our top healthstone user with 1! We hope you were pleased with this service! Feel free to drop a tip on your way out: gold and gratitude both accepted. Or at least leave a 5-star review! Under 5 stars? Whisper JB your feedback and he'll work it into the next patch." and n2 == #sent - 1 and #sent - bye0 == 2, "the goodbye in two messages, the last fight counted, and the top user (as many uses, more health): " .. bye)
+  check(b.timer.text == "" and not b.glow.shown and tip():find("off for this group", 1, true) and not tip():find("Raider3", 1, true), "off: the box is like solo: " .. tip())
+  fight(22, { [raid[5].guid] = { { spellID = 11732, totalAmount = 900 } } }); check(#sent == n2 + 1, "nobody is thanked while it's off")
+  WarlockSixtyDB.opt.stones.by = { a = { n = 2, sum = 9, name = "Raider3" }, b = { n = 1, sum = 5000, name = "Raider4" } }
+  press("turn it back on"); check(b.timer.text:find("/5", 1, true) and #sent == n2 + 1, "back on, without a word: " .. b.timer.text)
+  n2 = #sent; press("Done here"); check(table.concat(sent, "|", n2 + 1):find("Congratulations to Raider3, our top healthstone user with 2!", 1, true), "more uses count before more health"); press("turn it back on")
+  -- reviews: what the group answers
+  for text, n in pairs({ ["5 stars"] = 5, ["4.5-star run"] = 4.5, ["Five stars!"] = 5, ["*****"] = 5, ["100 stars"] = 5, ["0 stars"] = 0 }) do check(ns.stones.stars(text) == n and ns.stones.stars(text, true) == n, "stars in \"" .. text .. "\"") end
+  for text, n in pairs({ ["4/5"] = 4, ["9/10 would eat again"] = 4.5, ["4 out of 5"] = 4, ["5"] = 5, ["3!"] = 3 }) do check(ns.stones.stars(text, true) == n and ns.stones.stars(text) == nil, "stars only in a whisper: \"" .. text .. "\"") end
+  for _, text in ipairs({ "thanks for the run", "15/50", "inv 5 more", "7", "start", "nice stars", "" }) do check(ns.stones.stars(text, true) == nil, "no stars in \"" .. text .. "\"") end
+  press("Done here"); local function rv() return hs().reviews or { n = 0, sum = 0, list = {} } end
+  hear("CHAT_MSG_WHISPER", raid[3], "hey, dinner tonight?"); hear("CHAT_MSG_PARTY", raid[3], "3/5 ready"); hear("CHAT_MSG_WHISPER", { name = "Stranger", guid = "Player-9-9" }, "5 stars")
+  check(rv().n == 0 and #rv().list == 0, "other whispers, other numbers and other players aren't reviews")
+  hear("CHAT_MSG_PARTY", raid[3], "5 stars!"); check(rv().n == 1 and rv().sum == 5 and chat[#chat]:find("Raider3 left a 5-star review. Your average: 5.0 out of 5, from 1.", 1, true), "stars in party chat: " .. chat[#chat])
+  hear("CHAT_MSG_WHISPER", raid[3], "movie after?"); check(rv().list[1].text == "5 stars!", "after 5 stars, other whispers stay private")
+  hear("CHAT_MSG_WHISPER", raid[4], "3/5"); hear("CHAT_MSG_WHISPER", raid[4], "too much chat"); check(rv().n == 2 and rv().sum == 8 and rv().list[2].stars == 3 and rv().list[2].text == "3/5 / too much chat", "under 5: the next words are the feedback")
+  hear("CHAT_MSG_WHISPER", raid[4], "ok make it 4 stars"); check(rv().n == 2 and rv().sum == 9 and #rv().list == 2, "a changed mind isn't a second review")
+  hear("CHAT_MSG_WHISPER", raid[5], "Suggestion: a bigger cookie"); check(rv().n == 2 and #rv().list == 3 and rv().list[3].stars == nil, "feedback without stars is kept, not averaged")
+  locked = true; hear("CHAT_MSG_WHISPER", raid[2], "5 stars"); locked = false; check(rv().n == 2, "a hidden one is no error")
+  local d = WarlockSixtyDB.diag.reviews; check(d and d.n == 2 and d.sum == 9 and #d.list == 3 and d.list[2].name == "Raider4" and d.list[2].guid == nil, "the page gets them, without player IDs")
+  hours = hours + 3; hear("CHAT_MSG_WHISPER", raid[2], "5 stars"); check(rv().n == 2, "hours later it's no answer"); press("turn it back on")
+  -- the logs for what WoW lets through
+  local dg = WarlockSixtyDB.diag; dg.chat, dg.timing, dg.locks = nil, nil, nil
+  hear("CHAT_MSG_WHISPER", raid[4], "secret plans"); locked = true; hear("CHAT_MSG_WHISPER", raid[4], "secret plans"); locked = false
+  fire("CHAT_MSG_WHISPER_INFORM", "secret plans", "Raider4")
+  local function sum(what) local n, bad = 0, 0; for k, c in pairs(dg.chat or {}) do if k:find(what, 1, true) then n, bad = n + c.n, bad + c.bad end; check(not (c.err or ""):find("plans", 1, true) and not k:find("Raider", 1, true), "counts only: " .. k) end; return n .. " " .. bad end
+  check(sum("read WHISPER") == "2 1" and sum("open") == "2 0" and sum(", locked") == "1 1" and sum("sent WHISPER arrived") == "1 0", "chat read and hidden is counted by place")
+  press("Ready check?"); check(sum("send PARTY") == "1 0", "...and what was sent")
+  local sendWas = SendChatMessage; local chatWas = C_ChatInfo.SendChatMessage
+  T = T + 5; local function no() error("not here") end; SendChatMessage = no; if chatWas then C_ChatInfo.SendChatMessage = no end
+  press("Ready check?"); check(sum("send PARTY") == "2 1", "...and what couldn't be"); SendChatMessage, C_ChatInfo.SendChatMessage = sendWas, chatWas
+  fire("ADDON_RESTRICTION_STATE_CHANGED", 0, 2); fire("ADDON_RESTRICTION_STATE_CHANGED", 5, 2); fire("ADDON_RESTRICTION_STATE_CHANGED", 5, 0)
+  check(#dg.locks == 2 and dg.locks[1].kind == 5 and dg.locks[2].state == 0, "chat locked and open again is logged, fights aren't")
+  local live = SECRET
+  C_DamageMeter.GetCombatSessionSourceFromType = function(_, _, guid) if live == SECRET then return SECRET end return { combatSpells = live[guid] or {} } end
+  local function during(secs, own)
+    state.combat = true; fire("PLAYER_REGEN_DISABLED"); T = T + secs; fire("DAMAGE_METER_CURRENT_SESSION_UPDATED"); fire("DAMAGE_METER_CURRENT_SESSION_UPDATED")
+    if own then fire("UNIT_SPELLCAST_SUCCEEDED", "player", "", own) end
+    T = T + 20; fire("DAMAGE_METER_CURRENT_SESSION_UPDATED"); state.combat = false; fire("PLAYER_REGEN_ENABLED"); settle()
+    return dg.timing[#dg.timing]
+  end
+  local f = during(40, 11732)
+  check(f.secs == 60 and f.own == 40 and f.looks == 2 and f.events.current == 3 and f.hidden and not f.read and #f.uses == 0, "a hidden meter in a fight: noted, your own use timed: " .. tostring(f.own))
+  live = { [raid[4].guid] = { { spellID = 11732, totalAmount = 5 } } }
+  f = during(75, SECRET); check(f.read == 2 and f.uses[1] == 75 and #f.uses == 1 and f.own == nil and f.castHidden == 1, "a readable one: the use is timed, once")
+  C_DamageMeter.GetCombatSessionSourceFromType = no; f = during(30); check(f.error and f.err:find("not here", 1, true), "an error in it is only noted")
+  for _ = 1, 15 do during(5) end; check(#dg.timing == 12, "the last 12 fights")
+  C_DamageMeter.GetCombatSessionSourceFromType = nil
+  WarlockSixtyDB.opt.stones.by = nil; n2 = #sent; press("Done here"); check(not table.concat(sent, "|", n2 + 1):find("Congratulations", 1, true), "nobody used one: nobody is congratulated"); press("turn it back on")
   raid[5], raid[4], raid[3], raid[2] = nil, nil, nil, nil
   T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "" and b.count.text == "1", "alone in a party is solo")
   inGroupFlag = false; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(WarlockSixtyDB.opt.stones == nil and not b.glow.shown, "leaving the party clears it"); stone(false)
+  WarlockSixtyDB.opt.hs = nil
   inGroupFlag = wasGroup
   inRaidFlag, ns.simDeal = wasRaid, nil
   C_Container.PickupContainerItem = oldPickup
@@ -1921,7 +2067,7 @@ do
   check(rbUi.raidBtn.value.text == "4/6", "without the camp buffs it's back to 4/6")
 end
 
--- clicking raid X/6 box posts missing buffs: /p in a party, /p + /ra in a raid, debounced
+-- clicking raid X/6 box posts missing buffs: /p in a party, /ra in a raid, debounced
 sentChat = {}
 inGroupFlag = true
 rbUi.raidBtn:Click()
@@ -1932,8 +2078,8 @@ check(#sentChat == 1, "rapid double-click on the raid buffs box is debounced")
 T = T + 4
 inRaidFlag = true
 rbUi.raidBtn:Click()
-check(#sentChat == 3 and sentChat[2].channel == "PARTY" and sentChat[3].channel == "RAID" and sentChat[3].msg == "Missing buffs: Divine Spirit, Blessing of Wisdom",
-  "clicking the raid buffs box in a raid posts missing buffs to both /p and /ra")
+check(#sentChat == 2 and sentChat[2].channel == "RAID" and sentChat[2].msg == "Missing buffs: Divine Spirit, Blessing of Wisdom",
+  "clicking the raid buffs box in a raid posts missing buffs to /ra only")
 inRaidFlag = false
 inGroupFlag = false
 
@@ -1966,9 +2112,13 @@ T = T + 4
 sentChat = {}
 inRaidFlag = true
 rbUi.raidBtn:Click()
-check(#sentChat == 0 and chat[#chat]:find("All 6/6 raid buffs are active", 1, true),
-  "clicking the raid buffs box at 6/6 prints locally instead of spamming chat")
-inRaidFlag = false
+check(#sentChat == 1 and sentChat[1].channel == "RAID" and sentChat[1].msg == "JB has all 6 required raid buffs - Thank you!",
+  "clicking the raid buffs box at 6/6 thanks the raid")
+rbUi.raidBtn:Click(); check(#sentChat == 1, "...once for a double click")
+inRaidFlag = false; inGroupFlag = true; T = T + 4; rbUi.raidBtn:Click()
+check(#sentChat == 2 and sentChat[2].channel == "PARTY", "...and the party in a party")
+inGroupFlag = false; T = T + 4; rbUi.raidBtn:Click()
+check(#sentChat == 2 and chat[#chat]:find("All 6/6 raid buffs are active", 1, true), "...and solo it only tells you")
 
 -- combat safety + partial/secret combat aura stability + /w60 buffs toggle
 state.combat = true

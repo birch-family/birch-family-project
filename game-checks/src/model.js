@@ -505,6 +505,20 @@ export function diagnosticsText({ game, upload, latest, deckAnswer, now }) {
   return lines.join('\n');
 }
 
+/** The Healthstone reviews the addon kept (diag.reviews, written by Stones.lua), newest first; null without any. */
+export function reviewView(reviews) {
+  const all = list(reviews && reviews.list).map((r) => ({
+    t: amount(r.t) * 1000,
+    name: String(r.name || 'Someone'),
+    stars: typeof r.stars === 'number' ? Math.min(5, amount(r.stars)) : null,
+    text: String(r.text || ''),
+    zone: String(r.zone || ''),
+  })).sort((a, b) => b.t - a.t);
+  const rated = amount(reviews && reviews.n);
+  if (!all.length && !rated) return null;
+  return { rated, average: rated ? Math.min(5, amount(reviews.sum) / rated) : null, list: all };
+}
+
 const list = (v) => Object.values(v || {}).filter((x) => x && typeof x === 'object');
 const amount = (v) => Math.max(0, Number(v) || 0);
 
