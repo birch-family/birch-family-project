@@ -665,7 +665,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
     meter doesn't say when in the fight a stone was used, so the whisper gives the fight's length.
     Diagnostics' "Healthstones" line has what the meter gave and how the chat went.
   - **Intro:** the first trade click in a group posts one to party or raid chat: the full one if anybody there hasn't seen it
-    yet (in a mixed group it first says that some have been grouped with before and some are new), otherwise a short one with what your Healthstones have healed so far. Texts: `INTRO`, `MIXED`, `AGAIN`, `SKIPPED` and `thanks` in
+    yet (in a mixed group it first says that some have been grouped with before and some are new), otherwise a short one with how many soul shards you have. Texts: `INTRO`, `MIXED`, `AGAIN`, `SKIPPED` and `thanks` in
     `Stones.lua`. The list's last line switches all these messages off and on.
     A group is known by its leader: people joining, a party turned into a raid or the group built up again doesn't bring the
     intro back, for four hours after you were last in it, and passing lead on doesn't either. In groups you lead yourself

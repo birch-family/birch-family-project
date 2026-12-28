@@ -1870,7 +1870,7 @@ end
   check(WarlockSixtyDB.opt.stones.has["Player-1-5"] == true and WarlockSixtyDB.opt.stones.party == party, "it's saved for a /reload")
   boss = "Player-1-3"; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle(); check(b.timer.text == "0/10", "another raid starts at 0: " .. b.timer.text)
   n2 = #sent; stone(true); raid[4].yards = 3; T = T + 30; mute = true; click(); check(#sent == n2 and chat[#chat]:find("didn't let the intro", 1, true), "WoW refuses the intro: it says so"); accept(); mute = false
-  stone(true); T = T + 30; click(); check(#sent == n2 + 1 and sent[#sent]:find("RAID: JB's HS Helper Assistant is back on duty!", 1, true) == 1 and sent[#sent]:find("restored 3,", 1, true), "everybody has met it: the short one, with the total: " .. sent[#sent]); accept()
+  stone(true); T = T + 30; click(); check(#sent == n2 + 1 and sent[#sent] == "RAID: JB has activated his Healthstone tracker. He has 7 soul shards available.", "everybody has met it: the short one, with your soul shards: " .. sent[#sent]); accept()
   -- some have met it, one hasn't
   hs().people["Player-1-9"].seen = nil; T = T + 1; boss = "Player-1-4"; fire("GROUP_JOINED", 1, "Party-0-4"); settle(); n2 = #sent
   stone(true); raid[4].yards = 3; T = T + 30; click()

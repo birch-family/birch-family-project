@@ -375,12 +375,20 @@ local function post(text, kind, to, alone)
   return true
 end
 
+-- "12 soul shards": what's in your bags.
+local function shards()
+  local count = C_Item and C_Item.GetItemCount or GetItemCount
+  local n = tonumber(ask(count, SHARD)) or 0
+  if n == 0 then n = tonumber(ask(count, "Soul Shard")) or 0 end
+  return n .. (n == 1 and " soul shard" or " soul shards")
+end
+
 local INTRO = {
   "JB just activated his HS Helper Assistant. He built me with Claude to help ensure everyone has access to one of these sweet green cookies. While he focuses on the fight, I'll be diligently watching the dmg/heal charts to remind him to refresh your HS after the fight.",
   "Environmental Sustainability Message: For anyone concerned about the environmental resources used to make this addon - we get you! The hours JB spent making this addon with me pale in comparison to the resources required to run WoW servers for the additional time it would have required without the healing from these stones. So, please enjoy chomping these down guilt-free!",
 }
 local MIXED = "JB has grouped with some of you before, but some of you are new. " -- (goes before the full intro)
-local AGAIN = "JB's HS Helper Assistant is back on duty! You've all met me, so same deal: I watch the heal charts, and he brings you a fresh cookie after the fight."
+local AGAIN = "JB has activated his Healthstone tracker. He has %s available."
 local SKIPPED = "JB's HS Helper Assistant here! JB marked you as covered by another warlock, so I won't track your healthstone or trade you one. Want one from JB after all? Just whisper back \"Healthstone please\"."
 
 --- Once per group (see lead()), on the first trade click. Whoever joins later doesn't set it off again.
@@ -396,7 +404,7 @@ function M.intro()
   end
   local ok = true
   if new then for i, text in ipairs(INTRO) do ok = ok and post((i == 1 and met and MIXED or "") .. text) end
-  else ok = post(AGAIN .. (h.sum > 0 and (" So far his healthstones have restored %s health."):format(commas(h.sum)) or "")) end
+  else ok = post(AGAIN:format(shards())) end
   if not ok then
     if not s.introNo then s.introNo = true; say("WoW didn't let the intro message through here.") end
     return
@@ -412,11 +420,8 @@ local function thanks(p, amount, secs)
   if type(secs) == "number" and secs > 0 then
     fight = secs < 90 and ("a %d-second fight"):format(math.max(1, math.floor(secs + 0.5))) or ("a %d-minute fight"):format(math.floor(secs / 60 + 0.5))
   end
-  local count = C_Item and C_Item.GetItemCount or GetItemCount
-  local shards = tonumber(ask(count, SHARD)) or 0
-  if shards == 0 then shards = tonumber(ask(count, "Soul Shard")) or 0 end
-  return ("Thank you for using JB's Healthstone! You used it in %s and restored %s health. Hang tight and JB will find you for a refill before the next fight. He has %d soul shard%s."):format(
-    fight, commas(amount), shards, shards == 1 and "" or "s")
+  return ("Thank you for using JB's Healthstone! You used it in %s and restored %s health. Hang tight and JB will find you for a refill before the next fight. He has %s."):format(
+    fight, commas(amount), shards())
 end
 
 --- A click on a name in the list: skip them, or take them back.
