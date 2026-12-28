@@ -64,7 +64,7 @@
     {
       "path": "addon/WarlockSixty/Stones.lua",
       "to": "addon",
-      "sha256": "b027038c7427920832eebfc96e54b1ef4ee4eedd7b426b245697f90f71737371"
+      "sha256": "66c57332e976855bdb8fc3d4d06b5bb13c41248f1cab92451c7c72266d7aeeba"
     },
     {
       "path": "addon/WarlockSixty/Tools.lua",

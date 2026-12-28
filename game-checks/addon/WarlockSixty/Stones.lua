@@ -122,6 +122,12 @@ local function healed(p, amount)
   h.n, h.sum = h.n + 1, h.sum + amount
   r.n, r.sum = (r.n or 0) + 1, (r.sum or 0) + amount
   s.n, s.sum = (s.n or 0) + 1, (s.sum or 0) + amount
+  if not p.me then -- (for the goodbye: this group's top user)
+    s.by = type(s.by) == "table" and s.by or {}
+    local u = s.by[p.guid] or { n = 0, sum = 0 }
+    u.n, u.sum, u.name = u.n + 1, u.sum + amount, p.name
+    s.by[p.guid] = u
+  end
   if amount > (h.best or 0) then h.best, h.bestName = amount, p.name end
 end
 local function forget()
@@ -277,8 +283,9 @@ local function lead()
   s.leader = leader.guid
   if not s.intro and type(h.lead) == "table" and h.lead.me == s.me and same(h.lead.guid, h.lead.at) then
     s.intro, s.n, s.sum = true, (s.n or 0) + (h.lead.n or 0), (s.sum or 0) + (h.lead.sum or 0) -- (what was used before you left counts)
+    s.by = s.by or h.lead.by
   end
-  if s.intro then h.lead = { guid = leader.guid, at = clock(), me = s.me, n = s.n, sum = s.sum } end
+  if s.intro then h.lead = { guid = leader.guid, at = clock(), me = s.me, n = s.n, sum = s.sum, by = s.by } end
 end
 
 --- What the box shows, for RaidBuffs' refresh.
@@ -483,14 +490,24 @@ local function heard(whisper)
   end
 end
 
+-- Who used the most in this group (as many: who got more health out of them). Not you.
+local function top()
+  local best
+  for _, u in pairs(type(store().by) == "table" and store().by or {}) do
+    if not best or u.n > best.n or u.n == best.n and (u.sum > best.sum or u.sum == best.sum and u.name < best.name) then best = u end
+  end
+  return best
+end
+
 --- The list's goodbye line: a thank-you with this group's totals, and the tracker is off for this group.
 function M.bye()
   if fighting() then say("After the fight, so the totals are right."); return end
   scan(true) -- (the last fight counts too)
   local s = store()
-  local n = s.n or 0
+  local n, star = s.n or 0, top()
   local text = "JB has turned off his Healthstone tracker. Thank you for grouping! "
     .. (n > 0 and ("His healthstones were used %s and restored %s health. "):format(n == 1 and "once" or n .. " times", commas(s.sum or 0)) or "")
+    .. (star and ("Congratulations to %s, our top healthstone user with %d! "):format(star.name, star.n) or "")
     .. "We hope you were pleased with this service. Feel free to drop a tip on your way out of here."
   local quiet = book().quiet
   local ok = not quiet and post(text)

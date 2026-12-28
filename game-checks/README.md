@@ -667,8 +667,8 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   - **Intro:** the first trade click in a group posts one to party or raid chat: the full one if anybody there hasn't seen it
     yet (in a mixed group it first says that some have been grouped with before and some are new), otherwise a short one with how many soul shards you have. Texts: `INTRO`, `MIXED`, `AGAIN`, `SKIPPED` and `thanks` in
     `Stones.lua`. A line in the list switches all these messages off and on.
-  - **Goodbye:** the list's last line posts a thank-you with this group's totals (uses and health restored) and switches the
-    tracker off for this group: the box is like solo, and nobody is thanked or counted. The list then has a line to switch it back on;
+  - **Goodbye:** the list's last line posts a thank-you with this group's totals (uses and health restored), congratulates
+    whoever used the most (not you; as many: who got more health out of them), and switches the tracker off for this group: the box is like solo, and nobody is thanked or counted. The list then has a line to switch it back on;
     another group starts with it on.
     A group is known by its leader: people joining, a party turned into a raid or the group built up again doesn't bring the
     intro back, for four hours after you were last in it, and passing lead on doesn't either. In groups you lead yourself
