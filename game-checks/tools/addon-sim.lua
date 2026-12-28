@@ -1809,9 +1809,12 @@ end
   -- somebody else puts a stone in WoW's own way: right-clicking it in a trade you opened yourself
   open("raid8", 9421); accept(); stone(true); check(not owed():find("Raider8", 1, true), "a stone you trade by hand counts too")
   check(#sent == intros, "the intro comes once in a group")
+  local n0
   -- by hand: a right-click with them targeted
   for i = 2, 10 do if owed():find("Raider" .. i, 1, true) then check(mark(raid[i]) == "none", "a right-click casts nothing") end end
-  check(not tip():find("Ready check", 1, true), "everyone has one: no not-ready line")
+  n0 = #sent; press("Ready check? Tell the group everyone has one")
+  check(#sent == n0 + 1 and sent[#sent] == "RAID: 10 / 10 people have been supplied JB's Healthstones - he has 7 Soul Shards Available.", "everyone has one: the group hears that: " .. sent[#sent])
+  intros = #sent
   check(hue() == "green" and b.timer.text == "10/10" and b.attrs.macrotext == "" and not b.glow.shown and owed() == "", "right-clicking with each targeted ticks them off: 10/10, no glow")
   mark(nil); check(b.timer.text == "10/10" and chat[#chat]:find("Target someone in your group", 1, true), "with nobody targeted it says how")
   T = T + 1; click(); check(chat[#chat]:find("Everyone has a Healthstone", 1, true), "...and a click says so")
@@ -1835,7 +1838,7 @@ end
   meterOn = "0"; T = T + 1; ns.raidBuffs.refresh(); check(tip():find("turn on WoW's Damage Meter", 1, true), "with the meter off the tooltip says to turn it on"); meterOn = "1"
   T = T + 1; ns.raidBuffs.refresh(); check(tip():find("Healthstones (8/10)|  + Testlock (you)|  + Raider2|  - Raider3 needs one|", 1, true) == 1 and not tip():find("Damage Meter", 1, true), "the tooltip lists everybody: " .. tip())
   -- a ready check while two still need one
-  local n0 = #sent; press("Ready check? Tell the group 2 still need one")
+  n0 = #sent; press("Ready check? Tell the group 2 still need one")
   check(#sent == n0 + 1 and sent[#sent] == "RAID: Not ready yet! JB is still handing out healthstones: 8 of 10 people have one, 2 still need one. He has 7 soul shards available.", "the group hears how far you are: " .. sent[#sent])
   -- a name in the list: another warlock has them
   C_DamageMeter.GetCombatSessionSourceFromID = function(id, _, guid) return { combatSpells = fought[id][guid] or {} } end

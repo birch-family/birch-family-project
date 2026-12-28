@@ -504,17 +504,20 @@ local function heard(whisper)
   end
 end
 
---- The list's "not ready" line, for a ready check that comes while you're still handing them out.
+--- The list's ready-check line: how far you are with handing them out, or that everyone has one.
 function M.hold()
   if M.held and now() - M.held < 3 then return end -- (a double click)
   readBag()
   readGroup()
   local n, of = tally()
-  if n >= of then say("Everyone has a Healthstone."); return end
   M.held = now()
-  local left = of - n
-  if post(("Not ready yet! JB is still handing out healthstones: %d of %d people have one, %d still %s one. He has %s available."):format(n, of, left, left == 1 and "needs" or "need", shards())) then
-    note.chat = "not ready posted"
+  local left, text = of - n, nil
+  if left > 0 then
+    text = ("Not ready yet! JB is still handing out healthstones: %d of %d people have one, %d still %s one. He has %s available."):format(n, of, left, left == 1 and "needs" or "need", shards())
+  else
+    text = ("%d / %d people have been supplied JB's Healthstones - he has %s Available."):format(n, of, (shards():gsub("soul shard", "Soul Shard")))
+  end
+  if post(text) then note.chat = left > 0 and "not ready posted" or "all supplied posted"
   else say("WoW didn't let the message through here.") end
 end
 
@@ -861,9 +864,9 @@ function M.show(box, st)
       else add("  - " .. who .. " needs one", 1, 0.38, 0.38, act) end
     end
     local left = (st.total or 0) - (st.have or 0)
-    if left > 0 and not h.quiet then
+    if not h.quiet then
       y = y + 4
-      add(("Ready check? Tell the group %d still need%s one"):format(left, left == 1 and "s" or ""), 1, 0.62, 0.2, M.hold)
+      add(left > 0 and ("Ready check? Tell the group %d still need%s one"):format(left, left == 1 and "s" or "") or "Ready check? Tell the group everyone has one", 1, 0.62, 0.2, M.hold)
       y = y + 4
     end
     if h.n > 0 then add(("Yours have healed %s in %d use%s"):format(commas(h.sum), h.n, h.n == 1 and "" or "s"), 1, 1, 1) end
