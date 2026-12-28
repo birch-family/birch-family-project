@@ -428,7 +428,9 @@ test('a listener started by the sync script that brought crash reports sends the
     writeFileSync(join(d.dir, 'game/Errors/a Crash.txt'), 'ERROR #132 one');
     writeFileSync(join(d.dir, 'game/Errors/b Crash.txt'), 'ERROR #132 two');
     const puts = join(d.dir, 'srv/puts-deck.json');
-    assert.ok((await runListener(d, () => existsSync(puts))).ok, 'it reported');
+    // (there, and written to the end: it's empty for a moment first)
+    const written = () => { try { return !!JSON.parse(readFileSync(puts, 'utf8')); } catch { return false; } };
+    assert.ok((await runListener(d, written)).ok, 'it reported');
     assert.equal(JSON.parse(readFileSync(puts, 'utf8')).msg, 'Deck addon 9.9.8 is installed. Sent 2 WoW crash reports.');
     assert.equal(readdirSync(join(d.dir, 'srv')).filter((f) => /^put-mcrash/.test(f)).length, 2);
   } finally {
