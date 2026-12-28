@@ -382,7 +382,7 @@ local function post(text, kind, to, alone)
   if book().quiet then return false end
   local what = alone and "posting by itself" or "posting"
   if M.refused and not M.locked() then M.refused[what] = nil end
-  kind = kind or (IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and "INSTANCE_CHAT") or (IsInRaid and IsInRaid() and "RAID") or "PARTY"
+  kind = kind or ns.groupChat and ns.groupChat() or "PARTY"
   for _, line in ipairs(cut(text)) do
     if not try(what, C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage, line, kind, nil, to) then return false end
   end

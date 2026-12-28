@@ -2025,7 +2025,7 @@ do
   check(rbUi.raidBtn.value.text == "4/6", "without the camp buffs it's back to 4/6")
 end
 
--- clicking raid X/6 box posts missing buffs: /p in a party, /p + /ra in a raid, debounced
+-- clicking raid X/6 box posts missing buffs: /p in a party, /ra in a raid, debounced
 sentChat = {}
 inGroupFlag = true
 rbUi.raidBtn:Click()
@@ -2036,8 +2036,8 @@ check(#sentChat == 1, "rapid double-click on the raid buffs box is debounced")
 T = T + 4
 inRaidFlag = true
 rbUi.raidBtn:Click()
-check(#sentChat == 3 and sentChat[2].channel == "PARTY" and sentChat[3].channel == "RAID" and sentChat[3].msg == "Missing buffs: Divine Spirit, Blessing of Wisdom",
-  "clicking the raid buffs box in a raid posts missing buffs to both /p and /ra")
+check(#sentChat == 2 and sentChat[2].channel == "RAID" and sentChat[2].msg == "Missing buffs: Divine Spirit, Blessing of Wisdom",
+  "clicking the raid buffs box in a raid posts missing buffs to /ra only")
 inRaidFlag = false
 inGroupFlag = false
 
@@ -2070,9 +2070,13 @@ T = T + 4
 sentChat = {}
 inRaidFlag = true
 rbUi.raidBtn:Click()
-check(#sentChat == 0 and chat[#chat]:find("All 6/6 raid buffs are active", 1, true),
-  "clicking the raid buffs box at 6/6 prints locally instead of spamming chat")
-inRaidFlag = false
+check(#sentChat == 1 and sentChat[1].channel == "RAID" and sentChat[1].msg == "JB has all 6 required raid buffs - Thank you!",
+  "clicking the raid buffs box at 6/6 thanks the raid")
+rbUi.raidBtn:Click(); check(#sentChat == 1, "...once for a double click")
+inRaidFlag = false; inGroupFlag = true; T = T + 4; rbUi.raidBtn:Click()
+check(#sentChat == 2 and sentChat[2].channel == "PARTY", "...and the party in a party")
+inGroupFlag = false; T = T + 4; rbUi.raidBtn:Click()
+check(#sentChat == 2 and chat[#chat]:find("All 6/6 raid buffs are active", 1, true), "...and solo it only tells you")
 
 -- combat safety + partial/secret combat aura stability + /w60 buffs toggle
 state.combat = true

@@ -10,7 +10,7 @@
 --                                   Spirit, read from its tooltip; count, click to eat, countdown + glow)
 --   8. Soulstone                   (tracks cast/target + 30m cooldown; click to use or create)
 --   9. Healthstones                (1 or 0 in your bags; in a party or a raid of up to 20, "3/5": who still needs one; Stones.lua)
---  10. Raid group buffs (X/Y)      (green/yellow/red summary; hover for missing list, click to post to /p & /ra)
+--  10. Raid group buffs (X/Y)      (green/yellow/red summary; hover for missing list, click to post to party or raid chat)
 --
 -- On a Hunter the bar shows Hunter boxes instead (HUNTER_SLOTS below), which follow what the
 -- character knows as it levels: Aspect (Hawk, or Monkey before 10), Pet (call, revive or
@@ -421,6 +421,12 @@ local function inGroup()
   if GetNumGroupMembers and (GetNumGroupMembers() or 0) > 1 then return true end
   if GetNumPartyMembers and (GetNumPartyMembers() or 0) > 0 then return true end
   return false
+end
+
+--- Your group's own chat: the raid's, the party's, or that of a group WoW put together. Nil without a group.
+function ns.groupChat()
+  if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT" end
+  return inRaid() and "RAID" or inGroup() and "PARTY" or nil
 end
 
 local function sendChat(msg, channel)
@@ -2207,19 +2213,18 @@ local function announceMissingRaidBuffs()
   for _, entry in ipairs(raidState.list) do
     if not entry.have then missing[#missing + 1] = entry.name end
   end
-  if #missing == 0 then
+  local channel = ns.groupChat()
+  if #missing == 0 and not channel then
     say(("All %d/%d raid buffs are active!"):format(raidState.have, raidState.total))
     return
   end
   local now = (GetTime and GetTime()) or 0
   if lastAnnounce > 0 and (now - lastAnnounce) < 3 then return end
   lastAnnounce = now
-  local msg = "Missing buffs: " .. table.concat(missing, ", ")
-  if inRaid() then
-    sendChat(msg, "PARTY")
-    sendChat(msg, "RAID")
-  elseif inGroup() then
-    sendChat(msg, "PARTY")
+  local msg = #missing > 0 and "Missing buffs: " .. table.concat(missing, ", ")
+    or ("JB has all %d required raid buffs - Thank you!"):format(raidState.total)
+  if channel then
+    sendChat(msg, channel)
   else
     say(msg .. " (not in a party or raid)")
   end
@@ -2254,9 +2259,10 @@ local function showRaidTooltip(self)
     if c.text and c.text ~= "" then GameTooltip:AddLine("      " .. c.text, 0.9, 0.78, 0.45, true) end
   end
   if raidState.have < raidState.total then
-    GameTooltip:AddLine("Click to post missing buffs to /p & /ra", 0.7, 0.9, 1)
+    GameTooltip:AddLine("Click to post missing buffs to " .. (inRaid() and "raid" or "party") .. " chat", 0.7, 0.9, 1)
   else
     GameTooltip:AddLine("All raid buffs active!", 0.35, 1, 0.45)
+    if inGroup() then GameTooltip:AddLine("Click to thank the " .. (inRaid() and "raid" or "party"), 0.7, 0.9, 1) end
   end
   GameTooltip:AddLine("Shift-drag to move · /w60 buffs to hide", 0.65, 0.65, 0.65)
   GameTooltip:Show()
@@ -2390,7 +2396,7 @@ local function build()
     buttons[i] = b
   end
 
-  -- Final box: Raid group buffs summary (X/Y, green/yellow/red, hover to expand missing list, click to post to /p & /ra).
+  -- Final box: Raid group buffs summary (X/Y, green/yellow/red, hover to expand missing list, click to post to party or raid chat).
   local ry = -(PAD + HEAD + #SLOTS * (SIZE + GAP))
   raidBtn = CreateFrame("Button", "JBRaidBuffsGroupBox", bar)
   raidBtn:SetSize(SIZE, SIZE)

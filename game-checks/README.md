@@ -639,7 +639,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   (tracks target + 30-minute cooldown), **Healthstones** (below), and a color-coded **Raid group buffs**
   summary (`X/6`, green/yellow/red; hover to see which raid buffs—including variants like Arcane
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing,
-  and click to post any missing buffs to `/p` and `/ra`). A line filled by another spell names it:
+  and click to post any missing buffs to raid chat in a raid, party chat in a party, or a thank-you there when you have them all). A line filled by another spell names it:
   `+ Arcane Intellect (Arcane Brilliance)`.
   **Healthstones** (1.31.0, `Stones.lua`, Warlock only), between the soulstone and the raid buffs. Solo: a green 1 in the corner
   with one in your bags, a red 0 without, and a click makes one. In a party, or a raid group of up to 20, not in a battleground,
