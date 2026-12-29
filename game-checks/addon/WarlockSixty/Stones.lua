@@ -10,8 +10,8 @@
 -- Click a name in that list: they're skipped (another warlock looks after them), not counted and never traded. A whisper
 -- tells them, and a reply like "Healthstone please" puts them back, or another click on the name. They hear that too.
 -- After a fight everyone who used one of yours gets a whisper, once per group: what it healed, and that you'll bring a new one.
--- The first trade click in a group posts an intro: the full one if anybody there hasn't seen it (saying so if
--- others have), else a short one. The
+-- The first trade click in a group posts an intro: how many players are tracked, and your soul shards. The list has a line
+-- that posts the environmental message, and one for a ready check. The
 -- list also switches all of these messages off, and its last line says goodbye with the totals and stops for this group. WoW hides chat from addons where InChatMessagingLockdown is on:
 -- in a dungeon only during a boss fight (seen in 1.31.0's log). A reply can't be read then, so it takes the click.
 -- The goodbye asks for a review: stars and feedback that come back are kept (M.review) and shown on the checklist page.
@@ -43,6 +43,7 @@ for _, id in ipairs(USES) do isUse[id] = true end
 local members = {}   -- the group now: { unit, guid, name, class, online, me, has }
 local bag = { n = 0 } -- your own: how many, the first one's bag, slot, name, id and icon
 local trade, last    -- the open trade { guid, name, offered, both, bag }, and the one that just closed
+local tip            -- the list you get while hovering over the box
 local giving         -- the click that asked for a trade: { guid, unit, name, at }
 local tried = {}     -- guid -> when a trade was last asked for
 local SENT = 30 -- how many reviews go to the page with their words
@@ -424,12 +425,9 @@ local function shards()
   return n .. (n == 1 and " soul shard" or " soul shards")
 end
 
-local INTRO = { -- (each fits in one message, the first one with MIXED before it too)
-  "JB just activated his HS Helper Assistant, built with Claude so everyone gets a sweet green cookie, and a fresh one after the fight. He has %s available.",
-  "Environmental Sustainability Message: The hours spent making this addon pale in comparison to running WoW servers for the extra time you'd need without these stones. So chomp them down guilt-free!",
-}
-local MIXED = "JB has grouped with some of you before, but some of you are new. " -- (goes before the full intro)
-local AGAIN = "JB has activated his Healthstone tracker. He has %s available."
+local INTRO = "JB activated his HS Assistant. Tracking %d players for cookies - he has %s available."
+-- (posted only from the list)
+local PLANET = "Environmental Sustainability Message: The hours spent making this addon pale in comparison to running WoW servers for the extra time you'd need without these stones. So chomp them down guilt-free!"
 local SKIPPED = "JB's HS Helper Assistant here! Another warlock has you covered, so JB won't trade you a healthstone. Want one anyway? Whisper back \"Healthstone please\"."
 
 local BACK = "You're back on the list! JB will keep you stocked with healthstones."
@@ -438,23 +436,21 @@ local BACK = "You're back on the list! JB will keep you stocked with healthstone
 function M.intro()
   local s, h = store(), book()
   if s.intro or h.quiet then return end
-  local here, new, met = {}, false, false
-  for _, p in ipairs(members) do
-    if not p.me and p.online then
-      here[#here + 1] = p.guid
-      if h.people[p.guid] and h.people[p.guid].seen then met = true else new = true end
-    end
-  end
-  local ok = true
-  if new then for i, text in ipairs(INTRO) do ok = ok and post((i == 1 and met and MIXED or "") .. (i == 1 and text:format(shards()) or text)) end
-  else ok = post(AGAIN:format(shards())) end
-  if not ok then
+  local _, of = tally()
+  if not post(INTRO:format(of, shards())) then
     if not s.introNo then s.introNo = true; say("WoW didn't let the intro message through here.") end
     return
   end
   s.intro = true
-  note.chat = (new and (met and "mixed" or "full") or "short") .. " intro posted"
-  for _, guid in ipairs(here) do person(guid).seen = true end
+  note.chat = "intro posted"
+  for _, p in ipairs(members) do if not p.me and p.online then person(p.guid).seen = true end end
+end
+
+--- The list's line for the environmental message.
+function M.planet()
+  if M.greened and now() - M.greened < 3 then return end -- (a double click)
+  M.greened = now()
+  if post(PLANET) then note.chat = "environmental message posted" else say("WoW didn't let the message through here.") end
 end
 
 -- After the fight, to each one who used theirs, once per person in a group. WoW lets no addon write during a boss fight, and you
@@ -663,6 +659,8 @@ end
 
 --- Just after the click: open the trade with the one it targeted, the stone on the cursor.
 function M.after()
+  if tip then tip:Hide() end -- (it would cover the trade window; hovering again brings it back)
+  if GameTooltip then GameTooltip:Hide() end
   if M.right then M.right = nil; toggleTarget(); return end
   local g = giving
   if not g then
@@ -929,7 +927,7 @@ end
 
 -- ---------- the list while you hover over the box ----------
 -- Like a tooltip, but WoW's own can't be clicked and goes when you leave the box. This one stays while the cursor is on it.
-local tip, tipBox
+local tipBox
 local ROW, WIDE = 16, 270
 local function inside(f) return f and f:IsShown() and f:IsMouseOver() and true or false end
 local function lineAt(i)
@@ -998,6 +996,7 @@ function M.show(box, st)
     if not h.quiet then
       y = y + 4
       add(left > 0 and ("Ready check? Tell the group %d still need%s one"):format(left, left == 1 and "s" or "") or "Ready check? Tell the group everyone has one", 1, 0.62, 0.2, M.hold)
+      add("Post the environmental message", 1, 0.62, 0.2, M.planet)
       y = y + 4
     end
     if h.n > 0 then add(("Yours have healed %s in %d use%s"):format(commas(h.sum), h.n, h.n == 1 and "" or "s"), 1, 1, 1) end

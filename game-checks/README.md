@@ -666,9 +666,11 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
     When in the fight it was used can't be known: the meter has only totals and is hidden during a fight (1.31.0 looked, in 12
     fights). `diag.timing` has when you used your own, in the last 12 fights with one.
     Diagnostics' "Healthstones" line has what the meter gave and how the chat went.
-  - **Intro:** the first trade click in a group posts one to party or raid chat: the full one if anybody there hasn't seen it
-    yet (in a mixed group it first says that some have been grouped with before and some are new), otherwise a short one. Each says how many soul shards you have. Texts: `INTRO`, `MIXED`, `AGAIN`, `SKIPPED`, `BACK` and `thanks` in
+  - **Intro:** the first trade click in a group posts one line to party or raid chat: how many players are tracked and how many
+    soul shards you have. The environmental message is only posted by its own line in the list. Texts: `INTRO`, `PLANET`,
+    `SKIPPED`, `BACK` and `thanks` in
     `Stones.lua`. A line in the list switches all these messages off and on.
+  - **Clicking the box** closes the list, so it doesn't cover the trade window. Hovering over the box again brings it back.
   - **Ready check:** a line in the list tells the group you're still handing them out: how many have one, how many still need
     one, and your soul shards. Once everyone has one it says that instead.
   - **Goodbye:** the list's last line posts a thank-you with this group's totals (uses and health restored), congratulates

@@ -1786,7 +1786,9 @@ end
   local m = click()
   check(m == "/target [@raid5]" and asked[1] == "drop raid5" and ns.simDeal == raid[5] and slot1 == 9421, "a click targets the nearest one you owe and opens the trade with the stone in it: " .. m .. " " .. tostring(asked[1]))
   check(b.timer.text == "1/10", "not counted before the trade is done")
-  check(#sent == 2 and sent[1]:find("RAID: JB just activated his HS Helper Assistant, built with Claude", 1, true) == 1 and sent[1]:find("after the fight. He has 7 soul shards available.", 1, true) and sent[2]:find("RAID: Environmental Sustainability Message: ", 1, true) == 1 and sent[2]:find("guilt-free!", 1, true), "the first trade click in a new group posts the whole intro: " .. table.concat(sent, "|"))
+  check(#sent == 1 and sent[1] == "RAID: JB activated his HS Assistant. Tracking 10 players for cookies - he has 7 soul shards available.", "the first trade click in a new group posts the intro: " .. table.concat(sent, "|"))
+  check(not ns.stones.ui().tip or not ns.stones.ui().tip.shown, "no list yet"); tip(); check(ns.stones.ui().tip.shown, "hovering shows the list")
+  T = T + 1; click(); check(not ns.stones.ui().tip.shown, "a click on the box closes it"); ns.raidBuffs.refresh(); check(not ns.stones.ui().tip.shown, "...and it stays closed until you hover again")
   accept()
   check(b.timer.text == "1/10" and not owed():find("Raider5", 1, true) and owed():find("Testlock", 1, true), "traded: Raider5 has one, and you need one again")
   check(b.attrs.macrotext == "/cast Create Healthstone", "...so the next click makes one")
@@ -1895,11 +1897,13 @@ end
   check(WarlockSixtyDB.opt.stones.has["Player-1-5"] == true and WarlockSixtyDB.opt.stones.party == party, "it's saved for a /reload")
   boss = "Player-1-3"; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle(); check(b.timer.text == "0/10", "another raid starts at 0: " .. b.timer.text)
   n2 = #sent; stone(true); raid[4].yards = 3; T = T + 30; mute = true; click(); check(#sent == n2 and chat[#chat]:find("didn't let the intro", 1, true), "WoW refuses the intro: it says so"); accept(); mute = false
-  stone(true); T = T + 30; click(); check(#sent == n2 + 1 and sent[#sent] == "RAID: JB has activated his Healthstone tracker. He has 7 soul shards available.", "everybody has met it: the short one, with your soul shards: " .. sent[#sent]); accept()
+  stone(true); T = T + 30; click(); check(#sent == n2 + 1 and sent[#sent]:find("RAID: JB activated his HS Assistant. Tracking %d+ players for cookies %- he has 7 soul shards available%.$") == 1, "another group: the same intro: " .. sent[#sent]); accept()
   -- some have met it, one hasn't
   hs().people["Player-1-9"].seen = nil; T = T + 1; boss = "Player-1-4"; fire("GROUP_JOINED", 1, "Party-0-4"); settle(); n2 = #sent
   stone(true); raid[4].yards = 3; T = T + 30; click()
-  check(#sent == n2 + 2 and sent[n2 + 1]:find("RAID: JB has grouped with some of you before, but some of you are new. JB just activated his HS Helper Assistant", 1, true) == 1 and sent[n2 + 1]:find("He has 7 soul shards available.", 1, true) and sent[n2 + 2]:find("guilt-free!", 1, true), "a mixed group: it says so, then the whole intro: " .. sent[n2 + 1]); accept()
+  check(#sent == n2 + 1 and sent[n2 + 1]:find("RAID: JB activated his HS Assistant.", 1, true) == 1, "a mixed group: the same one line: " .. sent[n2 + 1]); accept()
+  n2 = #sent; press("Post the environmental message"); check(#sent == n2 + 1 and sent[#sent]:find("RAID: Environmental Sustainability Message: ", 1, true) == 1 and sent[#sent]:find("guilt-free!", 1, true), "the environmental message is posted by its own line")
+  local green = sent[#sent]; T = T + 10; for _, l in ipairs(rows()) do if l.text.text:find("environmental", 1, true) then l.scripts.OnClick(l); T = T + 1; l.scripts.OnClick(l) end end; check(#sent == n2 + 2 and green == sent[#sent], "...once for a double click")
   -- the same leader is the same group: nothing is posted twice
   local function hand() n2 = #sent; stone(true); raid[4].yards, raid[5].yards = 3, 4; T = T + 30; click(); accept(); return #sent - n2 end
   local function again() inRaidFlag = false; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); for _ = 1, 4 do settle() end; check(WarlockSixtyDB.opt.stones == nil, "(left)"); inRaidFlag = true; fire("GROUP_JOINED", 1, "Party-0-" .. T); fire("GROUP_ROSTER_UPDATE"); settle() end
@@ -1907,7 +1911,7 @@ end
   raid[11] = { name = "Late11", guid = "Player-1-11", yards = 80, online = true }; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text:find("/11", 1, true) and hand() == 0, "somebody new joins: no intro"); raid[11] = nil
   boss = "Player-1-6"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(hand() == 0, "lead passed on: no intro")
   again(); check(b.timer.text == "0/10" and hand() == 0, "left and back with that leader: the list is new, the intro isn't repeated")
-  hours = 5; again(); check(hand() == 1, "five hours later it's another evening: the short intro")
+  hours = 5; again(); check(hand() == 1, "five hours later it's another evening: the intro again")
   boss = "Player-1-7"; again(); check(hand() == 1, "another leader is another group")
   boss = "Player-1-1"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); again(); check(hand() == 0, "you lead, back within minutes: the same group")
   hours = 6; again(); check(hand() == 1, "...and an hour later another one")
