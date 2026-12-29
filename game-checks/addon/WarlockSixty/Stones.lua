@@ -9,11 +9,11 @@
 -- Hovering over the box lists who has one and who needs one. Right-click: puts your target back on (or takes them off).
 -- Click a name in that list: they're skipped (another warlock looks after them), not counted and never traded. A whisper
 -- tells them, and a reply like "Healthstone please" puts them back, or another click on the name. They hear that too.
--- After a fight everyone who used one of yours gets a whisper: what it healed, and that you'll bring a new one.
--- The first trade click in a group posts an intro: the full one if anybody there hasn't seen it (saying so if
--- others have), else a short one. The
--- list also switches all of these messages off, and its last line says goodbye with the totals and stops for this group. WoW hides chat from addons where InChatMessagingLockdown is on
--- (dungeons and raids, says Blizzard's documentation): a reply can't be read there, so then it takes the click.
+-- After a fight everyone who used one of yours gets a whisper, once per group: what it healed, and that you'll bring a new one.
+-- The first trade click in a group posts an intro: how many players are tracked, and your soul shards. The list has a line
+-- that posts the environmental message, and one for a ready check. The
+-- list also switches all of these messages off, and its last line says goodbye with the totals and stops for this group. WoW hides chat from addons where InChatMessagingLockdown is on:
+-- in a dungeon only during a boss fight (seen in 1.31.0's log). A reply can't be read then, so it takes the click.
 -- The goodbye asks for a review: stars and feedback that come back are kept (M.review) and shown on the checklist page.
 -- WarlockSixtyDB.opt.hs keeps what your Healthstones healed, and who has seen the intro.
 --
@@ -43,6 +43,7 @@ for _, id in ipairs(USES) do isUse[id] = true end
 local members = {}   -- the group now: { unit, guid, name, class, online, me, has }
 local bag = { n = 0 } -- your own: how many, the first one's bag, slot, name, id and icon
 local trade, last    -- the open trade { guid, name, offered, both, bag }, and the one that just closed
+local tip            -- the list you get while hovering over the box
 local giving         -- the click that asked for a trade: { guid, unit, name, at }
 local tried = {}     -- guid -> when a trade was last asked for
 local SENT = 30 -- how many reviews go to the page with their words
@@ -424,13 +425,10 @@ local function shards()
   return n .. (n == 1 and " soul shard" or " soul shards")
 end
 
-local INTRO = {
-  "JB just activated his HS Helper Assistant. He built me with Claude to help ensure everyone has access to one of these sweet green cookies. While he focuses on the fight, I'll be diligently watching the dmg/heal charts to remind him to refresh your HS after the fight. JB has %s available.",
-  "Environmental Sustainability Message: For anyone concerned about the environmental resources used to make this addon - we get you! The hours JB spent making this addon with me pale in comparison to the resources required to run WoW servers for the additional time it would have required without the healing from these stones. So, please enjoy chomping these down guilt-free!",
-}
-local MIXED = "JB has grouped with some of you before, but some of you are new. " -- (goes before the full intro)
-local AGAIN = "JB has activated his Healthstone tracker. He has %s available."
-local SKIPPED = "JB's HS Helper Assistant here! JB marked you as covered by another warlock, so I won't track your healthstone or trade you one. Want one from JB after all? Just whisper back \"Healthstone please\"."
+local INTRO = "JB activated his HS Assistant. Tracking %d players for cookies - he has %s available."
+-- (posted only from the list)
+local PLANET = "Environmental Sustainability Message: The hours spent making this addon pale in comparison to running WoW servers for the extra time you'd need without these stones. So chomp them down guilt-free!"
+local SKIPPED = "JB's HS Helper Assistant here! Another warlock has you covered, so JB won't trade you a healthstone. Want one anyway? Whisper back \"Healthstone please\"."
 
 local BACK = "You're back on the list! JB will keep you stocked with healthstones."
 
@@ -438,31 +436,35 @@ local BACK = "You're back on the list! JB will keep you stocked with healthstone
 function M.intro()
   local s, h = store(), book()
   if s.intro or h.quiet then return end
-  local here, new, met = {}, false, false
-  for _, p in ipairs(members) do
-    if not p.me and p.online then
-      here[#here + 1] = p.guid
-      if h.people[p.guid] and h.people[p.guid].seen then met = true else new = true end
-    end
-  end
-  local ok = true
-  if new then for i, text in ipairs(INTRO) do ok = ok and post((i == 1 and met and MIXED or "") .. (i == 1 and text:format(shards()) or text)) end
-  else ok = post(AGAIN:format(shards())) end
-  if not ok then
+  local _, of = tally()
+  if not post(INTRO:format(of, shards())) then
     if not s.introNo then s.introNo = true; say("WoW didn't let the intro message through here.") end
     return
   end
   s.intro = true
-  note.chat = (new and (met and "mixed" or "full") or "short") .. " intro posted"
-  for _, guid in ipairs(here) do person(guid).seen = true end
+  note.chat = "intro posted"
+  for _, p in ipairs(members) do if not p.me and p.online then person(p.guid).seen = true end end
 end
 
--- After the fight, to each one who used theirs: the whole text the first time in this group, then only what it healed.
-local function thanks(p, amount)
+--- The list's line for the environmental message.
+function M.planet()
+  if M.greened and now() - M.greened < 3 then return end -- (a double click)
+  M.greened = now()
+  if post(PLANET) then note.chat = "environmental message posted" else say("WoW didn't let the message through here.") end
+end
+
+-- After the fight, to each one who used theirs, once per person in a group. WoW lets no addon write during a boss fight, and you
+-- can be out of the fight before the others (dead, say): then it waits for the boss to be done.
+local function thanks(p, amount, tries)
+  if not M.on() or store().off then return end
+  if M.locked() then
+    if (tries or 0) < 60 then later(10, "thanks", function() thanks(p, amount, (tries or 0) + 1) end) end
+    return
+  end
   local s = store()
   s.thanked = type(s.thanked) == "table" and s.thanked or {}
-  local text = ("Thank you for using JB's Healthstone! It restored %s health."):format(commas(amount))
-  if not s.thanked[p.guid] then text = text .. (" Hang tight and JB will find you for a refill before the next fight. He has %s."):format(shards()) end
+  if s.thanked[p.guid] then return end
+  local text = ("Thank you for using JB's Healthstone! It restored %s health. He'll find you for a refill before the next fight."):format(commas(amount))
   if not post(text, "WHISPER", p.full, true) then return end
   s.thanked[p.guid] = true
   note.thanks = (note.thanks or 0) + 1
@@ -657,6 +659,8 @@ end
 
 --- Just after the click: open the trade with the one it targeted, the stone on the cursor.
 function M.after()
+  if tip then tip:Hide() end -- (it would cover the trade window; hovering again brings it back)
+  if GameTooltip then GameTooltip:Hide() end
   if M.right then M.right = nil; toggleTarget(); return end
   local g = giving
   if not g then
@@ -881,48 +885,20 @@ function scan(fresh)
   redraw()
 end
 
--- When in a fight was it used? The meter has only totals, and Blizzard's documentation says it's hidden during a fight. This
--- looks anyway, every few seconds, and keeps what came of it for the last fights (diag.timing). Should it be readable, a
--- use is timed to within those seconds. Your own is timed by your own cast.
+-- When in a fight was it used? For others that can't be known: the meter has only totals, and during a fight it's hidden (1.31.0
+-- looked every 3 seconds through 12 fights: never readable). Your own is timed by your own cast (diag.timing, the last fights).
 local fightNow
-local PEEK, TIMED = 3, 12
-local function peek(event)
-  local f = fightNow
-  if not f or not fighting() then return end
-  f.events[event] = (f.events[event] or 0) + 1
-  if f.last and now() - f.last < PEEK then return end
-  f.last, f.looks = now(), f.looks + 1
-  local fn = C_DamageMeter and C_DamageMeter.GetCombatSessionSourceFromType
-  local kind = Enum and Enum.DamageMeterType and Enum.DamageMeterType.HealingDone or 2
-  local current = Enum and Enum.DamageMeterSessionType and Enum.DamageMeterSessionType.Current or 1
-  for _, p in ipairs(members) do
-    local ok, src = pcall(fn, current, kind, p.guid)
-    local spells = ok and not secret(src) and type(src) == "table" and src.combatSpells
-    local first = not secret(spells) and type(spells) == "table" and spells[1]
-    local got = not ok and "error" or (secret(src) or secret(spells)) and "hidden" or not first and "nothing"
-      or (secret(first) or type(first) ~= "table" or secret(first.spellID)) and "hidden" or "read"
-    f[got] = (f[got] or 0) + 1
-    if got == "error" then f.err = tostring(src):sub(1, 160) end
-    if got == "read" then
-      for _, sp in ipairs(spells) do
-        if not secret(sp) and type(sp) == "table" and not secret(sp.spellID) and sp.spellID and isStoneSpell(sp.spellID) and not f.seen[p.guid] then
-          f.seen[p.guid] = true
-          f.uses[#f.uses + 1] = math.floor(now() - f.at)
-        end
-      end
-    end
-  end
-end
+local TIMED = 12
 local function fightStarts()
-  fightNow = M.on() and { t = clock(), at = now(), zone = ask(GetRealZoneText), size = #members, looks = 0, events = {}, uses = {}, seen = {} } or nil
+  fightNow = M.on() and { t = clock(), at = now(), zone = ask(GetRealZoneText), size = #members } or nil
 end
 local function fightEnds()
   local f, d = fightNow, type(WarlockSixtyDB) == "table" and WarlockSixtyDB.diag
   fightNow = nil
   if not f or type(d) ~= "table" then return end
   f.secs = math.floor(now() - f.at)
-  if f.secs < 10 and not f.own then return end
-  f.at, f.last, f.seen = nil, nil, nil
+  if not f.own and not f.castHidden then return end
+  f.at = nil
   if type(d.timing) ~= "table" then d.timing = {} end
   d.timing[#d.timing + 1] = f
   while #d.timing > TIMED do table.remove(d.timing, 1) end
@@ -951,7 +927,7 @@ end
 
 -- ---------- the list while you hover over the box ----------
 -- Like a tooltip, but WoW's own can't be clicked and goes when you leave the box. This one stays while the cursor is on it.
-local tip, tipBox
+local tipBox
 local ROW, WIDE = 16, 270
 local function inside(f) return f and f:IsShown() and f:IsMouseOver() and true or false end
 local function lineAt(i)
@@ -1020,6 +996,7 @@ function M.show(box, st)
     if not h.quiet then
       y = y + 4
       add(left > 0 and ("Ready check? Tell the group %d still need%s one"):format(left, left == 1 and "s" or "") or "Ready check? Tell the group everyone has one", 1, 0.62, 0.2, M.hold)
+      add("Post the environmental message", 1, 0.62, 0.2, M.planet)
       y = y + 4
     end
     if h.n > 0 then add(("Yours have healed %s in %d use%s"):format(commas(h.sum), h.n, h.n == 1 and "" or "s"), 1, 1, 1) end
@@ -1090,7 +1067,6 @@ local handle = {
   -- The meter can be read once you're out of the fight; it's updated a moment later, and while others still fight.
   PLAYER_REGEN_DISABLED = fightStarts,
   PLAYER_REGEN_ENABLED = function() fightEnds(); lookSoon(2) end,
-  DAMAGE_METER_CURRENT_SESSION_UPDATED = function() peek("current") end,
   DAMAGE_METER_RESET = function() if #fights() == 0 then emptied(book()) end end,
   CHAT_MSG_WHISPER = heard(true), CHAT_MSG_PARTY = heard(), CHAT_MSG_PARTY_LEADER = heard(), CHAT_MSG_RAID = heard(),
   CHAT_MSG_RAID_LEADER = heard(), CHAT_MSG_INSTANCE_CHAT = heard(), CHAT_MSG_INSTANCE_CHAT_LEADER = heard(),
@@ -1103,7 +1079,7 @@ local handle = {
     d.locks[#d.locks + 1] = { t = clock(), kind = kind, state = state, zone = ask(GetRealZoneText) }
     while #d.locks > 30 do table.remove(d.locks, 1) end
   end,
-  DAMAGE_METER_COMBAT_SESSION_UPDATED = function() peek("session"); if not fighting() then lookSoon(3) end end,
+  DAMAGE_METER_COMBAT_SESSION_UPDATED = function() if not fighting() then lookSoon(3) end end,
 }
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:SetScript("OnEvent", function(_, e, ...)

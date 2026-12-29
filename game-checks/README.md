@@ -661,14 +661,16 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
     WoW hides what other players cast (1.30.2 tried: 74 of 74 hidden). What they may read out of combat is WoW's own
     **Damage Meter** (Settings, Advanced Options; the tooltip says so when it's off): this looks for a Healthstone among
     each member's heals in its newest four fights. During a fight it's hidden, and a use outside a fight probably isn't in it.
-    Each of them gets a whisper: what it healed, that you'll bring a new one, and how many soul shards you have;
-    from the second one in the same group on, only what it healed.
-    When in the fight it was used isn't in the meter. `diag.timing` keeps, for the last 12 fights, whether the meter could be read
-    during the fight (if so, uses are timed to about 3 seconds) and when you used your own.
+    Each of them gets a whisper, once per group: what it healed, and that you'll bring a new one. WoW blocks messages from
+    addons during a boss fight, so if you're out of it early (dead, say) the whisper waits until the boss is done.
+    When in the fight it was used can't be known: the meter has only totals and is hidden during a fight (1.31.0 looked, in 12
+    fights). `diag.timing` has when you used your own, in the last 12 fights with one.
     Diagnostics' "Healthstones" line has what the meter gave and how the chat went.
-  - **Intro:** the first trade click in a group posts one to party or raid chat: the full one if anybody there hasn't seen it
-    yet (in a mixed group it first says that some have been grouped with before and some are new), otherwise a short one. Each says how many soul shards you have. Texts: `INTRO`, `MIXED`, `AGAIN`, `SKIPPED`, `BACK` and `thanks` in
+  - **Intro:** the first trade click in a group posts one line to party or raid chat: how many players are tracked and how many
+    soul shards you have. The environmental message is only posted by its own line in the list. Texts: `INTRO`, `PLANET`,
+    `SKIPPED`, `BACK` and `thanks` in
     `Stones.lua`. A line in the list switches all these messages off and on.
+  - **Clicking the box** closes the list, so it doesn't cover the trade window. Hovering over the box again brings it back.
   - **Ready check:** a line in the list tells the group you're still handing them out: how many have one, how many still need
     one, and your soul shards. Once everyone has one it says that instead.
   - **Goodbye:** the list's last line posts a thank-you with this group's totals (uses and health restored), congratulates
@@ -678,7 +680,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
     for the average): stars from a whisper or the group's chat ("5 stars", "five stars", `*****`; in a whisper also "4/5",
     "9/10" or just "5"), and words from a whisper that's about it ("feedback", "suggestion", "addon"...) or follows
     fewer than 5 stars. Other whispers aren't kept. One review per person and goodbye. The page's **Healthstone reviews** panel
-    shows the average and the newest 30 (`diag.reviews`). Where WoW hides chat from addons, a review can't be read:
+    shows the average and the newest 30 (`diag.reviews`). WoW hides chat from addons only during boss fights, says 1.31.0's log; a review can't be read then:
     `diag.chat` counts messages read, hidden and sent by kind of place (never their words), `diag.locks` has when WoW's restrictions
     went on and off, and `diag.asked` how many whispers came after the last goodbye and how many were kept.
     A group is known by its leader: people joining, a party turned into a raid or the group built up again doesn't bring the

@@ -497,30 +497,30 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.31.0",
+		["addon"] = "1.31.1",
 		["build"] = "1.60.1.71346",
 		["camp"] = "Loom [1229741] covers spirit: Spirit increased by 32.; Camp Chair [1229741] extra: Critical strike chance increased by 1%.; Sharpening Wheel [0] extra: Strength increased by 34.; First Aid Kit [0] covers fort: Stamina increased by 56.",
 		["chat"] = {
 			["read WHISPER / raid, locked"] = {
 				["bad"] = 1,
 				["n"] = 1,
-				["t"] = 1797333853,
+				["t"] = 1797333872,
 			},
 			["read WHISPER / raid, open"] = {
 				["bad"] = 0,
 				["n"] = 1,
-				["t"] = 1797333850,
+				["t"] = 1797333869,
 			},
 			["send PARTY / raid, open"] = {
 				["bad"] = 1,
-				["err"] = "posting: tools/addon-sim.lua:1971: not here",
+				["err"] = "posting: tools/addon-sim.lua:1977: not here",
 				["n"] = 4,
-				["t"] = 1797334504,
+				["t"] = 1797334488,
 			},
 			["sent WHISPER arrived / raid, open"] = {
 				["bad"] = 0,
 				["n"] = 1,
-				["t"] = 1797333856,
+				["t"] = 1797333875,
 			},
 		},
 		["errs"] = {
@@ -535,7 +535,7 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.31.0",
+		["errsFor"] = "1.31.1",
 		["features"] = "checklist on, revive on (2 picks)",
 		["food"] = "no caster Well Fed food in bags",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
@@ -547,12 +547,12 @@ WarlockSixtyDB = {
 			[1] = {
 				["kind"] = 5,
 				["state"] = 2,
-				["t"] = 1797333869,
+				["t"] = 1797333888,
 			},
 			[2] = {
 				["kind"] = 5,
 				["state"] = 0,
-				["t"] = 1797333869,
+				["t"] = 1797333888,
 			},
 		},
 		["luaErrs"] = {
@@ -624,160 +624,76 @@ WarlockSixtyDB = {
 		["stones"] = "not in a group of up to 20; 0 in bags; casts Create Healthstone; last trade: done with Raider5; WoW's meter: none, 4 fights, read 3 players, 3 Healthstones in them, 0 hidden, other heals: none; uses noticed 10; yours healed 0 in 0 uses, best 0; fights with 5 or more using one: 0; chat: open, goodbye posted, group and whispers read 13, hidden 2",
 		["timing"] = {
 			[1] = {
-				["err"] = "tools/addon-sim.lua:1971: not here",
-				["error"] = 10,
-				["events"] = {
-					["current"] = 3,
-				},
-				["looks"] = 2,
+				["own"] = 5,
 				["secs"] = 25,
 				["size"] = 5,
-				["t"] = 1797334167,
-				["uses"] = {
-				},
+				["t"] = 1797334151,
 			},
 			[10] = {
-				["err"] = "tools/addon-sim.lua:1971: not here",
-				["error"] = 10,
-				["events"] = {
-					["current"] = 3,
-				},
-				["looks"] = 2,
+				["own"] = 5,
 				["secs"] = 25,
 				["size"] = 5,
-				["t"] = 1797334419,
-				["uses"] = {
-				},
+				["t"] = 1797334403,
 			},
 			[11] = {
-				["err"] = "tools/addon-sim.lua:1971: not here",
-				["error"] = 10,
-				["events"] = {
-					["current"] = 3,
-				},
-				["looks"] = 2,
+				["own"] = 5,
 				["secs"] = 25,
 				["size"] = 5,
-				["t"] = 1797334447,
-				["uses"] = {
-				},
+				["t"] = 1797334431,
 			},
 			[12] = {
-				["err"] = "tools/addon-sim.lua:1971: not here",
-				["error"] = 10,
-				["events"] = {
-					["current"] = 3,
-				},
-				["looks"] = 2,
+				["own"] = 5,
 				["secs"] = 25,
 				["size"] = 5,
-				["t"] = 1797334475,
-				["uses"] = {
-				},
+				["t"] = 1797334459,
 			},
 			[2] = {
-				["err"] = "tools/addon-sim.lua:1971: not here",
-				["error"] = 10,
-				["events"] = {
-					["current"] = 3,
-				},
-				["looks"] = 2,
+				["own"] = 5,
 				["secs"] = 25,
 				["size"] = 5,
-				["t"] = 1797334195,
-				["uses"] = {
-				},
+				["t"] = 1797334179,
 			},
 			[3] = {
-				["err"] = "tools/addon-sim.lua:1971: not here",
-				["error"] = 10,
-				["events"] = {
-					["current"] = 3,
-				},
-				["looks"] = 2,
+				["own"] = 5,
 				["secs"] = 25,
 				["size"] = 5,
-				["t"] = 1797334223,
-				["uses"] = {
-				},
+				["t"] = 1797334207,
 			},
 			[4] = {
-				["err"] = "tools/addon-sim.lua:1971: not here",
-				["error"] = 10,
-				["events"] = {
-					["current"] = 3,
-				},
-				["looks"] = 2,
+				["own"] = 5,
 				["secs"] = 25,
 				["size"] = 5,
-				["t"] = 1797334251,
-				["uses"] = {
-				},
+				["t"] = 1797334235,
 			},
 			[5] = {
-				["err"] = "tools/addon-sim.lua:1971: not here",
-				["error"] = 10,
-				["events"] = {
-					["current"] = 3,
-				},
-				["looks"] = 2,
+				["own"] = 5,
 				["secs"] = 25,
 				["size"] = 5,
-				["t"] = 1797334279,
-				["uses"] = {
-				},
+				["t"] = 1797334263,
 			},
 			[6] = {
-				["err"] = "tools/addon-sim.lua:1971: not here",
-				["error"] = 10,
-				["events"] = {
-					["current"] = 3,
-				},
-				["looks"] = 2,
+				["own"] = 5,
 				["secs"] = 25,
 				["size"] = 5,
-				["t"] = 1797334307,
-				["uses"] = {
-				},
+				["t"] = 1797334291,
 			},
 			[7] = {
-				["err"] = "tools/addon-sim.lua:1971: not here",
-				["error"] = 10,
-				["events"] = {
-					["current"] = 3,
-				},
-				["looks"] = 2,
+				["own"] = 5,
 				["secs"] = 25,
 				["size"] = 5,
-				["t"] = 1797334335,
-				["uses"] = {
-				},
+				["t"] = 1797334319,
 			},
 			[8] = {
-				["err"] = "tools/addon-sim.lua:1971: not here",
-				["error"] = 10,
-				["events"] = {
-					["current"] = 3,
-				},
-				["looks"] = 2,
+				["own"] = 5,
 				["secs"] = 25,
 				["size"] = 5,
-				["t"] = 1797334363,
-				["uses"] = {
-				},
+				["t"] = 1797334347,
 			},
 			[9] = {
-				["err"] = "tools/addon-sim.lua:1971: not here",
-				["error"] = 10,
-				["events"] = {
-					["current"] = 3,
-				},
-				["looks"] = 2,
+				["own"] = 5,
 				["secs"] = 25,
 				["size"] = 5,
-				["t"] = 1797334391,
-				["uses"] = {
-				},
+				["t"] = 1797334375,
 			},
 		},
 		["toc"] = 16001,
