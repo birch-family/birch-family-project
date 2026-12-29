@@ -641,7 +641,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing,
   and click to post any missing buffs to raid chat in a raid, party chat in a party, or a thank-you there when you have them all). A line filled by another spell names it:
   `+ Arcane Intellect (Arcane Brilliance)`.
-  **Healthstones** (1.31.0, `Stones.lua`, Warlock only), between the soulstone and the raid buffs. Solo: a green 1 in the corner
+  **Healthstones** (1.32.0, `Stones.lua`, Warlock only), between the soulstone and the raid buffs. Solo: a green 1 in the corner
   with one in your bags, a red 0 without, and a click makes one. In a party, or a raid group of up to 20, not in a battleground,
   it shows how many have a Healthstone ("3/5") and glows until everyone does: red, yellow with two (or a quarter of a big
   raid) still missing, then green.
@@ -692,6 +692,11 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
     has the time, how many used one and how many of those were yours, what they healed, how long the fight was, the group's size,
     the zone and the fight's name (the last 300, and a total). Only kept, for the sustainability numbers later on: no message
     uses it yet. Diagnostics has the total.
+  - `opt.hs.bosses` logs each boss fight in a tracked group: won or lost (WoW says so), how long, how many used a Healthstone (and yours),
+    what they healed, how many died. A close call that was a boss fight knows how it ended too.
+  - `opt.hs.deaths` counts deaths, and logs those with an unused Healthstone from you (or your own in your bags): who, how far into
+    the fight, which fight. Once per person and fight. The newest of these go to the upload (`diag.bosses`, `diag.deaths`,
+    `diag.saves`) without player IDs.
 
   **Camp buffs** (on every character): a Forever camp object's buff doesn't stack with one class
   buff, so it fills that buff's line, naming the benefit with its stat under it

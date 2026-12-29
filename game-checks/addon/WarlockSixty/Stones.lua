@@ -261,6 +261,20 @@ local function diag()
     meter.names and #meter.names > 0 and table.concat(meter.names, ", ") or "none", meter.used,
     commas(book().sum), book().n, commas(book().best or 0), M.CLOSE, type(book().saves) == "table" and book().saves.n or 0, book().quiet and "off" or M.locked() and "WoW hides it here" or "open", note.chat or "nothing posted yet", note.read or 0, note.hid or 0)
   if d.stones ~= line then d.stones = line end
+  -- the last boss fights and deaths with an unused one, for the numbers
+  local function newest(from, n)
+    local out = {}
+    for i = math.max(1, #from - n + 1), #from do
+      local e = {}
+      for k, v in pairs(from[i]) do if k ~= "guid" and k ~= "top" and k ~= "fight" then e[k] = v end end
+      out[#out + 1] = e
+    end
+    return out
+  end
+  local bs, ds, cs = book().bosses, book().deaths, book().saves
+  d.bosses = type(bs) == "table" and { won = bs.won, lost = bs.lost, log = newest(bs.log, 20) } or nil
+  d.deaths = type(ds) == "table" and { n = ds.n, all = ds.all, hidden = ds.hidden, log = newest(ds.log, 20) } or nil
+  d.saves = type(cs) == "table" and { n = cs.n, log = newest(cs.log, 10) } or nil
   local a = book().asked
   d.asked = type(a) == "table" and { t = a.at, zone = a.zone, heard = a.heard or 0, kept = a.kept or 0 } or nil -- (whispers after the goodbye)
   -- the reviews, for the page: all counted, the newest with their words (player IDs stay here)
@@ -778,14 +792,12 @@ end
 local function emptied(h)
   h.heals, h.top = {}, nil
   for _, e in ipairs(type(h.saves) == "table" and h.saves.log or {}) do e.fight = nil end
+  for _, e in ipairs(type(h.bosses) == "table" and h.bosses.log or {}) do if e.fight then e.fight = false end; e.top = 0 end
+  h.dead = {}
 end
 
--- Fights where at least CLOSE people used a Healthstone, whoever made it: probably lost without them. Only kept, for
--- numbers later on. book().saves = { n = how many ever, log = the last KEPT: { at, people, mine = of those, with one of
--- yours, sum = what the stones healed, secs = how long the fight was, size = of the group, zone, name = the fight's, fight = the meter's ID } }
-local CLOSE, KEPT = 5, 300
-M.CLOSE = CLOSE
-local function close(h, id, info, heals, mine)
+-- Who of the group used one in that fight: how many, what it healed, and how many of them had yours.
+local function used(id, heals, mine)
   local people, sum, yours = 0, 0, 0
   for _, p in ipairs(members) do
     local key = id .. " " .. p.guid
@@ -794,6 +806,16 @@ local function close(h, id, info, heals, mine)
       if mine[key] then yours = yours + 1 end
     end
   end
+  return people, sum, yours
+end
+
+-- Fights where at least CLOSE people used a Healthstone, whoever made it: probably lost without them. Only kept, for
+-- numbers later on. book().saves = { n = how many ever, log = the last KEPT: { at, people, mine = of those, with one of
+-- yours, sum = what the stones healed, secs = how long the fight was, size = of the group, zone, name = the fight's, fight = the meter's ID } }
+local CLOSE, KEPT = 5, 300
+M.CLOSE = CLOSE
+local function close(h, id, info, heals, mine)
+  local people, sum, yours = used(id, heals, mine)
   if people < CLOSE then return end
   h.saves = type(h.saves) == "table" and h.saves or { n = 0, log = {} }
   local log, e = h.saves.log, nil
@@ -808,6 +830,94 @@ local function close(h, id, info, heals, mine)
   e.people, e.mine, e.sum = math.max(e.people, people), math.max(e.mine, yours), math.max(e.sum, sum)
   e.secs, e.name = info and info.secs or e.secs, info and info.name or e.name
   e.size, e.zone = e.size or #members, e.zone or ask(GetInstanceInfo) or ask(GetRealZoneText)
+end
+
+-- Those who died with a Healthstone from you they hadn't used (you too, with one in your bags). The meter has each death and
+-- when in the fight it was. book().deaths = { n = how many ever, all = every death in your groups, log = the last KEPT: { t, guid,
+-- name, secs = into the fight, fight = the meter's ID, what = the fight's name, zone } }, book().dead = the deaths counted already.
+local function deaths(h, s, ids, info, heals)
+  local first, was, seen = type(h.dead) ~= "table", type(h.dead) == "table" and h.dead or {}, {}
+  local kind = Enum and Enum.DamageMeterType and Enum.DamageMeterType.Deaths or 9
+  h.deaths = type(h.deaths) == "table" and h.deaths or { n = 0, all = 0, log = {} }
+  for _, id in ipairs(ids) do
+    for _, p in ipairs(members) do local key = id .. " " .. p.guid; seen[key] = was[key] end
+    local fight = ask(C_DamageMeter.GetCombatSessionFromID, id, kind)
+    local list = type(fight) == "table" and fight.combatSources
+    if secret(list) or type(list) ~= "table" then list = {} end
+    for _, d in ipairs(list) do
+      local guid = not secret(d) and type(d) == "table" and d.sourceGUID
+      if secret(guid) then h.deaths.hidden = (h.deaths.hidden or 0) + 1; guid = nil end
+      local p = guid and find(guid)
+      local key = p and id .. " " .. guid
+      if p and not seen[key] then
+        seen[key] = true
+        if not first then -- (the first look ever: who had one back then isn't known)
+          h.deaths.all = h.deaths.all + 1
+          local had
+          if p.me then had = bag.n > 0 else had = s.has[guid] and not p.skip end
+          if had and not heals[key] then
+            local at = not secret(d.deathTimeSeconds) and tonumber(d.deathTimeSeconds) or nil
+            h.deaths.n = h.deaths.n + 1
+            h.deaths.log[#h.deaths.log + 1] = { t = clock(), guid = guid, name = p.name, me = p.me or nil, secs = at and at >= 0 and math.floor(at) or nil,
+              fight = id, what = info[id] and info[id].name, zone = ask(GetInstanceInfo) or ask(GetRealZoneText) }
+            if #h.deaths.log > KEPT then table.remove(h.deaths.log, 1) end
+          end
+        end
+      end
+    end
+  end
+  h.dead = seen
+end
+
+-- Boss fights: won or lost, says WoW, and how many used a Healthstone in it, once the meter can be read. book().bosses = { won, lost,
+-- log = the last KEPT: { t, id, name, win, secs, size, zone, people, mine, sum = see close(), died, unused = died with one of
+-- yours, fight = the meter's ID (nil: not found yet, false: emptied since), top = the meter's newest fight as it ended } }
+local boss
+local function bossStarts(id, name)
+  boss = M.on() and not secret(id) and { id = id, name = not secret(name) and name or nil, at = now() } or nil
+end
+local function bossEnds(id, name, _, _, success)
+  local b = boss
+  boss = nil
+  if not M.on() or secret(id) or secret(success) then return end
+  local h, win, ids = book(), success == 1 or success == true, fights()
+  h.bosses = type(h.bosses) == "table" and h.bosses or { won = 0, lost = 0, log = {} }
+  local v = h.bosses
+  if win then v.won = v.won + 1 else v.lost = v.lost + 1 end
+  v.log[#v.log + 1] = { t = clock(), id = id, name = not secret(name) and name or nil, win = win, secs = b and b.id == id and math.floor(now() - b.at) or nil,
+    size = #members, zone = ask(GetInstanceInfo) or ask(GetRealZoneText), top = ids[1] or 0 }
+  if #v.log > KEPT then table.remove(v.log, 1) end
+end
+-- Which of the meter's fights was it? The one with its name, else the one about as long.
+local function bossFight(e, ids, info)
+  local best, off
+  for i = #ids, 1, -1 do
+    local f = info[ids[i]] or {}
+    if ids[i] >= (e.top or 0) then
+      if e.name and f.name == e.name then return ids[i] end
+      local d = e.secs and f.secs and math.abs(f.secs - e.secs)
+      if d and d <= math.max(15, e.secs * 0.3) and (not off or d < off) then best, off = ids[i], d end
+    end
+  end
+  return best
+end
+local function bosses(h, ids, info, heals)
+  local log = type(h.bosses) == "table" and h.bosses.log or {}
+  for i = #log, math.max(1, #log - FIGHTS), -1 do
+    local e = log[i]
+    if e.fight == nil and clock() - e.t < 900 then e.fight = bossFight(e, ids, info) end
+    for _, id in ipairs(ids) do
+      if e.fight == id then
+        local people, sum, yours = used(id, heals, h.mine)
+        e.people, e.mine, e.sum = math.max(e.people or 0, people), math.max(e.mine or 0, yours), math.max(e.sum or 0, sum)
+        local died, unused = 0, 0
+        for _, p in ipairs(members) do if h.dead[id .. " " .. p.guid] then died = died + 1 end end
+        for _, d in ipairs(h.deaths.log) do if d.fight == id and d.t >= e.t - 1800 then unused = unused + 1 end end
+        e.died, e.unused = math.max(e.died or 0, died), math.max(e.unused or 0, unused)
+        for _, c in ipairs(type(h.saves) == "table" and h.saves.log or {}) do if c.fight == id then c.win, c.boss = e.win, e.name end end
+      end
+    end
+  end
 end
 
 --- Reads who healed with a Healthstone in the last fights. What's new since the last look (s.heals) and by somebody who
@@ -876,6 +986,8 @@ function scan(fresh)
   h.mine = {}
   for key in pairs(heals) do h.mine[key] = mine[key] end
   for i = #ids, 1, -1 do close(h, ids[i], info[ids[i]], heals, h.mine) end
+  deaths(h, s, ids, info, heals)
+  bosses(h, ids, info, heals)
   if #who > 0 then
     table.sort(who)
     meter.used = meter.used + #who
@@ -1070,6 +1182,8 @@ local handle = {
   DAMAGE_METER_RESET = function() if #fights() == 0 then emptied(book()) end end,
   CHAT_MSG_WHISPER = heard(true), CHAT_MSG_PARTY = heard(), CHAT_MSG_PARTY_LEADER = heard(), CHAT_MSG_RAID = heard(),
   CHAT_MSG_RAID_LEADER = heard(), CHAT_MSG_INSTANCE_CHAT = heard(), CHAT_MSG_INSTANCE_CHAT_LEADER = heard(),
+  ENCOUNTER_START = bossStarts,
+  ENCOUNTER_END = function(...) bossEnds(...); lookSoon(4) end, -- (you may be out of the fight already)
   CHAT_MSG_WHISPER_INFORM = function(text) if M.on() or answering() then logChat("sent WHISPER arrived", secret(text)) end end,
   -- which of WoW's restrictions went on or off, and where (type 5 is chat, 1 a boss fight, 4 the map)
   ADDON_RESTRICTION_STATE_CHANGED = function(kind, state)
