@@ -1786,7 +1786,7 @@ end
   local m = click()
   check(m == "/target [@raid5]" and asked[1] == "drop raid5" and ns.simDeal == raid[5] and slot1 == 9421, "a click targets the nearest one you owe and opens the trade with the stone in it: " .. m .. " " .. tostring(asked[1]))
   check(b.timer.text == "1/10", "not counted before the trade is done")
-  check(#sent == 4 and sent[1]:find("RAID: JB just activated his HS Helper Assistant. He built me with Claude", 1, true) == 1 and sent[2]:find("HS after the fight. JB has 7 soul shards available.", 1, true) and sent[3]:find("RAID: Environmental Sustainability Message: ", 1, true) == 1 and sent[4]:find("guilt-free!", 1, true), "the first trade click in a new group posts the whole intro: " .. table.concat(sent, "|"))
+  check(#sent == 2 and sent[1]:find("RAID: JB just activated his HS Helper Assistant, built with Claude", 1, true) == 1 and sent[1]:find("after the fight. He has 7 soul shards available.", 1, true) and sent[2]:find("RAID: Environmental Sustainability Message: ", 1, true) == 1 and sent[2]:find("guilt-free!", 1, true), "the first trade click in a new group posts the whole intro: " .. table.concat(sent, "|"))
   accept()
   check(b.timer.text == "1/10" and not owed():find("Raider5", 1, true) and owed():find("Testlock", 1, true), "traded: Raider5 has one, and you need one again")
   check(b.attrs.macrotext == "/cast Create Healthstone", "...so the next click makes one")
@@ -1824,12 +1824,14 @@ end
   local n0 = asks; fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 2); settle(); check(asks == n0 and b.timer.text == "10/10", "during the fight the meter is hidden, so it isn't asked")
   state.combat = false; fire("PLAYER_REGEN_ENABLED"); settle()
   check(b.timer.text == "9/10" and b.glow.shown and chat[#chat]:find("Raider7 used their Healthstone and needs a new one", 1, true) and owed() == "Raider7", "after it the box glows, and chat and the tooltip name who used theirs: " .. owed())
-  check(#sent == intros + 1 and sent[#sent] == "WHISPER Raider7: Thank you for using JB's Healthstone! It restored 1,200 health. Hang tight and JB will find you for a refill before the next fight. He has 7 soul shards.", "they get a thank-you with what it healed: " .. sent[#sent])
+  check(#sent == intros + 1 and sent[#sent] == "WHISPER Raider7: Thank you for using JB's Healthstone! It restored 1,200 health. He'll find you for a refill before the next fight.", "they get a thank-you with what it healed: " .. sent[#sent])
   local said2 = #chat; mark(raid[7]); fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 2); settle(); check(b.timer.text == "10/10" and #chat == said2 + 1, "with a new one, that use doesn't count again")
+  locked = true -- (a boss the others are still fighting)
   fight(3, { [raid[7].guid] = { { spellID = 11732, totalAmount = 1200 } }, [raid[3].guid] = { { spellID = 11732, totalAmount = 0 } }, [raid[1].guid] = { { spellID = 11732, totalAmount = 9 } } })
   check(b.timer.text == "8/10" and hue() == "yellow" and owed() == "Raider3,Raider7" and chat[#chat]:find("Raider3, Raider7 used their Healthstones", 1, true), "two in one fight, one of them at full health: " .. chat[#chat])
-  check(#sent == intros + 3 and table.concat(sent, "|"):find("WHISPER Raider3: Thank you for using JB's Healthstone! It restored 0 health", 1, true), "each of them is thanked, you aren't")
-  check(table.concat(sent, "|"):find("WHISPER Raider3: Thank you for using JB's Healthstone! It restored 0 health. Hang tight", 1, true) and (sent[#sent] == "WHISPER Raider7: Thank you for using JB's Healthstone! It restored 1,200 health." or sent[#sent - 1] == "WHISPER Raider7: Thank you for using JB's Healthstone! It restored 1,200 health."), "the first time it's the whole text, after that the short one: " .. sent[#sent - 1] .. "|" .. sent[#sent])
+  check(#sent == intros + 1, "while a boss fight locks chat, the thank-you waits"); locked = false; settle()
+  check(#sent == intros + 2 and table.concat(sent, "|"):find("WHISPER Raider3: Thank you for using JB's Healthstone! It restored 0 health", 1, true), "each of them is thanked, you aren't")
+  check(table.concat(sent, "|"):find("WHISPER Raider3: Thank you for using JB's Healthstone! It restored 0 health. He'll find you", 1, true) and select(2, table.concat(sent, "|"):gsub("WHISPER Raider7: Thank you", "")) == 1, "once per person: a second use isn't thanked again")
   check(hs().n == 4 and hs().sum == 2409 and hs().best == 1200 and hs().bestName == "Raider7" and tip():find("Yours have healed 2,409 in 4 uses", 1, true), "what they healed is added up, your own use too: " .. hs().sum)
   for id = 4, 12 do fought[id] = {} end; asks = 0; fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 12); settle(); check(asks == 40 and b.timer.text == "8/10", "only the newest four fights are looked at: " .. asks)
   C_DamageMeter.GetCombatSessionSourceFromID = function() return { combatSpells = { { spellID = SECRET, totalAmount = SECRET } } } end
@@ -1897,7 +1899,7 @@ end
   -- some have met it, one hasn't
   hs().people["Player-1-9"].seen = nil; T = T + 1; boss = "Player-1-4"; fire("GROUP_JOINED", 1, "Party-0-4"); settle(); n2 = #sent
   stone(true); raid[4].yards = 3; T = T + 30; click()
-  check(#sent == n2 + 4 and sent[n2 + 1]:find("RAID: JB has grouped with some of you before, but some of you are new. JB just activated his HS Helper Assistant.", 1, true) == 1 and sent[n2 + 2]:find("JB has 7 soul shards available.", 1, true) and sent[n2 + 4]:find("guilt-free!", 1, true), "a mixed group: it says so, then the whole intro: " .. sent[n2 + 1]); accept()
+  check(#sent == n2 + 2 and sent[n2 + 1]:find("RAID: JB has grouped with some of you before, but some of you are new. JB just activated his HS Helper Assistant", 1, true) == 1 and sent[n2 + 1]:find("He has 7 soul shards available.", 1, true) and sent[n2 + 2]:find("guilt-free!", 1, true), "a mixed group: it says so, then the whole intro: " .. sent[n2 + 1]); accept()
   -- the same leader is the same group: nothing is posted twice
   local function hand() n2 = #sent; stone(true); raid[4].yards, raid[5].yards = 3, 4; T = T + 30; click(); accept(); return #sent - n2 end
   local function again() inRaidFlag = false; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); for _ = 1, 4 do settle() end; check(WarlockSixtyDB.opt.stones == nil, "(left)"); inRaidFlag = true; fire("GROUP_JOINED", 1, "Party-0-" .. T); fire("GROUP_ROSTER_UPDATE"); settle() end
@@ -1972,21 +1974,16 @@ end
   press("Ready check?"); check(sum("send PARTY") == "2 1", "...and what couldn't be"); SendChatMessage, C_ChatInfo.SendChatMessage = sendWas, chatWas
   fire("ADDON_RESTRICTION_STATE_CHANGED", 0, 2); fire("ADDON_RESTRICTION_STATE_CHANGED", 5, 2); fire("ADDON_RESTRICTION_STATE_CHANGED", 5, 0)
   check(#dg.locks == 2 and dg.locks[1].kind == 5 and dg.locks[2].state == 0, "chat locked and open again is logged, fights aren't")
-  local live = SECRET
-  C_DamageMeter.GetCombatSessionSourceFromType = function(_, _, guid) if live == SECRET then return SECRET end return { combatSpells = live[guid] or {} } end
   local function during(secs, own)
-    state.combat = true; fire("PLAYER_REGEN_DISABLED"); T = T + secs; fire("DAMAGE_METER_CURRENT_SESSION_UPDATED"); fire("DAMAGE_METER_CURRENT_SESSION_UPDATED")
+    state.combat = true; fire("PLAYER_REGEN_DISABLED"); T = T + secs
     if own then fire("UNIT_SPELLCAST_SUCCEEDED", "player", "", own) end
-    T = T + 20; fire("DAMAGE_METER_CURRENT_SESSION_UPDATED"); state.combat = false; fire("PLAYER_REGEN_ENABLED"); settle()
-    return dg.timing[#dg.timing]
+    T = T + 20; state.combat = false; fire("PLAYER_REGEN_ENABLED"); settle()
+    return dg.timing and dg.timing[#dg.timing]
   end
-  local f = during(40, 11732)
-  check(f.secs == 60 and f.own == 40 and f.looks == 2 and f.events.current == 3 and f.hidden and not f.read and #f.uses == 0, "a hidden meter in a fight: noted, your own use timed: " .. tostring(f.own))
-  live = { [raid[4].guid] = { { spellID = 11732, totalAmount = 5 } } }
-  f = during(75, SECRET); check(f.read == 2 and f.uses[1] == 75 and #f.uses == 1 and f.own == nil and f.castHidden == 1, "a readable one: the use is timed, once")
-  C_DamageMeter.GetCombatSessionSourceFromType = no; f = during(30); check(f.error and f.err:find("not here", 1, true), "an error in it is only noted")
-  for _ = 1, 15 do during(5) end; check(#dg.timing == 12, "the last 12 fights")
-  C_DamageMeter.GetCombatSessionSourceFromType = nil
+  check(during(30) == nil, "a fight without one of yours isn't logged")
+  local f = during(40, 11732); check(f.secs == 60 and f.own == 40, "your own use is timed: " .. tostring(f.own))
+  f = during(40, SECRET); check(f.own == nil and f.castHidden == 1, "...a hidden cast is only noted")
+  for _ = 1, 15 do during(5, 11732) end; check(#dg.timing == 12, "the last 12")
   WarlockSixtyDB.opt.stones.by = nil; n2 = #sent; press("Done here"); check(not table.concat(sent, "|", n2 + 1):find("Congratulations", 1, true), "nobody used one: nobody is congratulated"); press("turn it back on")
   raid[5], raid[4], raid[3], raid[2] = nil, nil, nil, nil
   T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "" and b.count.text == "1", "alone in a party is solo")
