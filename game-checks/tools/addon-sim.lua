@@ -1698,8 +1698,14 @@ end
   IsPlayerSpell = function(id) return id == 11730 end
   -- WoW's damage meter: fight -> player -> what they healed with. Hidden while you fight, like the real one.
   local fought, asks, meterOn = {}, 0, "1"
+  local died, called = {}, {} -- fight -> { { who, when } }, fight -> its name
   C_DamageMeter = {
-    GetAvailableCombatSessions = function() local out = {}; for id in pairs(fought) do out[#out + 1] = { sessionID = id, name = "Boss " .. id, durationSeconds = 100 + id } end return out end,
+    GetAvailableCombatSessions = function() local out = {}; for id in pairs(fought) do out[#out + 1] = { sessionID = id, name = called[id] or "Boss " .. id, durationSeconds = 100 + id } end return out end,
+    GetCombatSessionFromID = function(id, kind)
+      check(kind == 9, "(deaths)"); if state.combat then return SECRET end
+      local out = {}; for _, d in ipairs(died[id] or {}) do out[#out + 1] = { sourceGUID = d[1], name = "?", totalAmount = 1, deathTimeSeconds = d[2] } end
+      return { combatSources = out, maxAmount = 0, totalAmount = 0 }
+    end,
     GetCombatSessionSourceFromID = function(id, kind, guid)
       check(kind == 2, "(healing)"); asks = asks + 1
       if state.combat then return SECRET end
@@ -1879,10 +1885,34 @@ end
   press("Raider9"); press("Raider3 skipped")
   for i = 2, 10 do if (("," .. owed() .. ","):find(",Raider" .. i .. ",", 1, true) ~= nil) ~= (i == 3 or i == 7) then mark(raid[i]) end end
   check(owed() == "Raider3,Raider7" and b.timer.text == "8/10", "(as before those fights: " .. owed() .. ")")
+  -- bosses won and lost, and deaths with an unused one
+  local function pull(id, name, secs, win, heals, dead) -- the meter calls it by the boss's name, or not (name = nil)
+    died[id], called[id] = dead, name
+    fire("ENCOUNTER_START", 700 + id, "Boss of " .. id, 1, 10); T = T + secs
+    state.combat = true; fire("PLAYER_REGEN_DISABLED"); fought[id] = heals; fire("ENCOUNTER_END", 700 + id, "Boss of " .. id, 1, 10, win); state.combat = false; fire("PLAYER_REGEN_ENABLED"); settle(); settle()
+    return hs().bosses.log[#hs().bosses.log]
+  end
+  check(hs().bosses == nil and hs().deaths.n == 0, "no boss yet, no unused one")
+  local all = hs().deaths.all
+  local w = pull(32, "Boss of 32", 90, 1, uses({ 2, 4 }), { { raid[4].guid, 40 }, { raid[5].guid, 61.7 }, { raid[3].guid, 80 }, { "Player-9-9", 5 } })
+  check(w.win and w.secs == 90 and w.people == 2 and w.mine == 2 and w.sum == 300 and w.fight == 32 and w.size == 10, "a boss won, with who used one: " .. tostring(w.people) .. " in " .. tostring(w.secs) .. " s")
+  local d = hs().deaths; check(d.all == all + 3 and d.n == 1 and d.log[1].name == "Raider5" and d.log[1].secs == 61 and d.log[1].what == "Boss of 32", "died with an unused one: only Raider5 (4 used theirs, 3 had none)")
+  check(w.died == 3 and w.unused == 1, "...and the boss fight has both")
+  fire("DAMAGE_METER_COMBAT_SESSION_UPDATED", 2, 32); settle(); check(hs().deaths.n == 1 and hs().deaths.all == all + 3 and hs().bosses.won == 1, "looking again counts nothing twice")
+  died[33] = { { raid[1].guid, -1 }, { raid[6].guid, 3 } }; stone(true); press("Raider6"); fight(33, {}); press("Raider6 skipped")
+  check(hs().deaths.n == 2 and hs().deaths.log[2].me and hs().deaths.log[2].secs == nil, "yours counts while it's in your bags; someone skipped doesn't")
+  w = pull(34, nil, 134, 0, uses({ 5, 6, 8, 9, 10 }), {}); check(w.win == false and hs().bosses.lost == 1 and w.fight == 34 and w.people == 5, "a wipe; without its name it's found by its length")
+  local c = hs().saves.log[#hs().saves.log]; check(c.win == false and c.boss == "Boss of 34", "five used one there: the close call knows how it ended")
+  w = pull(35, nil, 500, 1, uses({ 5 }), {}); check(w.win and w.fight == nil and w.people == nil, "a fight that isn't it isn't guessed at")
+  C_DamageMeter.GetCombatSessionFromID = function() return { combatSources = { { sourceGUID = SECRET, deathTimeSeconds = SECRET } } } end
+  local n9 = hs().deaths.all; fight(36, {}); check(hs().deaths.all == n9 and hs().deaths.hidden > 0, "hidden deaths are no error")
+  C_DamageMeter.GetCombatSessionFromID = function() return { combatSources = {} } end
+  local up = WarlockSixtyDB.diag; check(up.bosses.won == 2 and up.bosses.lost == 1 and #up.bosses.log == 3 and up.deaths.n == 2 and up.deaths.log[1].guid == nil and up.deaths.log[1].name == "Raider5" and up.saves.n == 2, "it all goes to the upload, without player IDs")
+  stone(true); for i = 2, 10 do if ((",".. owed() .. ","):find(",Raider" .. i .. ",", 1, true) ~= nil) ~= (i == 3 or i == 7) then mark(raid[i]) end end
   -- the meter emptied: its fights count from 1 again
-  for id in pairs(fought) do fought[id] = nil end; fire("DAMAGE_METER_RESET"); if owed():find("Raider7", 1, true) then mark(raid[7]) end; sum = hs().sum
+  for id in pairs(fought) do fought[id] = nil end; fire("DAMAGE_METER_RESET"); if owed():find("Raider7", 1, true) then mark(raid[7]) end; sum = hs().sum; local kept = #hs().saves.log
   check(e.fight == nil and not owed():find("Raider7", 1, true), "(the kept fight lets go of the meter's number)")
-  fight(1, { [raid[7].guid] = { { spellID = 11732, totalAmount = 1000 } } }); check(hs().sum == sum + 1000 and owed():find("Raider7", 1, true) and #hs().saves.log == 1, "after a reset of the meter a use counts in full: " .. hs().sum - sum)
+  fight(1, { [raid[7].guid] = { { spellID = 11732, totalAmount = 1000 } } }); check(hs().sum == sum + 1000 and owed():find("Raider7", 1, true) and #hs().saves.log == kept, "after a reset of the meter a use counts in full: " .. hs().sum - sum)
   check(_G.JBStonesList == nil, "there's no second window")
   -- your own
   stone(false); check(b.timer.text == "7/10" and hue() == "red", "you use yours: you're owed one")
