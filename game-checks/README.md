@@ -653,7 +653,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   - **Hover over it** for a list of everyone: `+` has one, `-` needs one, `x` skipped. It stays while the cursor is on it. The
     count is kept over a `/reload`, and cleared when you leave the group.
   - **Click a name** to skip them (another warlock looks after them): not counted, not traded, their uses ignored. A whisper
-    tells them. "Healthstone please", or something like it, whispered or in group chat puts them back, and so does
+    tells them. "Healthstone please", or something like it that names the stone, whispered or in group chat puts them back, and so does
     clicking the name again; another whisper says they're back on the list. Where WoW hides chat from addons (`InChatMessagingLockdown`: dungeons and raids, says
     Blizzard's documentation) a reply can't be read, so there it takes the click.
   - **Right-click** with someone in the group targeted: they need a new one (or have one after all).
