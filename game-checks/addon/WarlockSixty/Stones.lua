@@ -231,7 +231,7 @@ local function nearest()
     if not p.has and not p.me and not p.skip and ask(UnitIsConnected, p.unit) ~= false and not ask(UnitIsDeadOrGhost, p.unit) then
       local yards, close = far(p.unit)
       -- somebody whose trade just failed waits while another one is as near
-      local at = yards + (tried[p.guid] and now() - tried[p.guid] < 20 and 15 or 0)
+      local at = yards + (tried[p.guid] and now() - tried[p.guid] < 60 and 15 or 0)
       if not best or at < bestAt then best, bestAt = p, at; p.close, p.yards = close, yards end
     end
   end
@@ -385,6 +385,22 @@ function M.blocked()
   M.refused[M.doing] = true
   note[M.doing:find("^posting") and "chat" or "trade"] = "WoW blocked " .. M.doing
   return true
+end
+
+-- A request the other player's game doesn't answer hangs: no window comes, and WoW refuses every other trade, whoever it's
+-- with, as "You are already trading" (1.33.1, in a raid of 35). So it's taken back before the next one.
+local hanging -- the GUID of who was asked, until the window opens or it's taken back
+-- For Diagnostics (diag.trades, the last 20 clicks): what was tried and what WoW said, with the seconds since the click.
+local attempt
+local function step(what)
+  if attempt and now() - attempt.at < 60 and #attempt.e.steps < 300 then attempt.e.steps = ("%s; %.1f %s"):format(attempt.e.steps, now() - attempt.at, what) end
+end
+local function takeBack()
+  if not hanging then return end
+  hanging = nil
+  step("taken back")
+  try("taking back the request", CloseTrade)
+  try("taking back the request", CancelTrade)
 end
 
 local function pickUp()
@@ -692,26 +708,38 @@ function M.after()
     say(("%s is the nearest you owe a Healthstone, but too far away to trade. Step closer and click again."):format(g.name))
     return
   end
+  takeBack() -- (the last one you clicked for never answered)
   tried[g.guid] = now()
   note.trade = "asked " .. g.name
+  local d = type(WarlockSixtyDB) == "table" and WarlockSixtyDB.diag
+  attempt = { at = now(), e = { t = clock(), name = g.name, size = #members, steps = "0.0 click" } }
+  if type(d) == "table" then
+    if type(d.trades) ~= "table" then d.trades = {} end
+    d.trades[#d.trades + 1] = attempt.e
+    while #d.trades > 20 do table.remove(d.trades, 1) end
+  end
+  hanging = g.guid
   local drop = C_Item and C_Item.DropItemOnUnit or DropItemOnUnit
   if not (pickUp() and try("dropping it on them", drop, g.unit)) then
     ask(ClearCursor)
+    step("asked")
     try("opening the trade", InitiateTrade, g.unit)
-    M.intro()
-    return
-  end
+  else step("dropped") end
   M.intro()
   later(1.5, "trade", function()
-    if giving ~= g or trade then return end
+    if giving ~= g or trade or g.again then return end
     if ask(CursorHasItem) then ask(ClearCursor) end
+    takeBack()
+    hanging = g.guid
+    step("asked again")
     try("opening the trade", InitiateTrade, g.unit)
   end)
-  later(6, "trade", function()
+  later(4, "trade", function()
     if giving ~= g or trade then return end
     giving = nil
+    takeBack()
     note.trade = "no trade window with " .. g.name
-    say(("The trade with %s didn't open. They may be busy. Click again for the next one."):format(g.name))
+    say(("%s's game didn't answer the trade. Click again for the next one."):format(g.name))
   end)
 end
 
@@ -719,6 +747,7 @@ end
 local function done(t)
   if t.done then return end
   t.done = true
+  step("done")
   note.trade = "done with " .. t.name
   local p = find(t.guid)
   if not p or p.me or not M.on() then return end
@@ -733,6 +762,8 @@ local function opened()
   local name = ask(UnitName, "NPC")
   if not guid then for _, p in ipairs(members) do if p.name == name then guid = p.guid end end end
   trade = { guid = guid, name = name or "?", bag = bag.n }
+  hanging = nil
+  step("open")
   local g = giving
   giving = nil
   if not g or g.guid ~= guid then return end
@@ -757,6 +788,7 @@ local function closed()
   local t = trade
   trade, last = nil, t
   t.closed = now()
+  step("closed")
   -- WoW normally says "Trade complete". If that didn't come: both had accepted, and a stone left the bags.
   later(1.5, "trade", function()
     if t.done then return end
@@ -1175,6 +1207,22 @@ local handle = {
   end,
   UI_ERROR_MESSAGE = function(_, msg) -- they can't take it because they have one
     local t = trade or last
+    if (giving or trade) and not secret(msg) and msg ~= nil then
+      step("WoW: " .. tostring(msg):sub(1, 60))
+      -- a request still hangs, perhaps one you made by hand: take it back and ask once more
+      local g = giving
+      if g and not trade and not g.again and (msg == ERR_ALREADY_TRADING or tostring(msg):lower():find("you are already trading", 1, true)) then
+        g.again = true
+        hanging = hanging or g.guid
+        takeBack()
+        later(0.5, "trade", function()
+          if giving ~= g or trade then return end
+          hanging = g.guid
+          step("asked again")
+          try("opening the trade", InitiateTrade, g.unit)
+        end)
+      end
+    end
     if secret(msg) or msg == nil or msg ~= ERR_TRADE_TARGET_MAX_COUNT_EXCEEDED or not t or (t.closed and now() - t.closed > 3) then return end
     if t.offered or offered() then
       note.trade = t.name .. " already had one"
