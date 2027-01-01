@@ -129,8 +129,8 @@ end
 local function saveFeatures()
   local diag = WarlockSixtyDB.diag or {}
   WarlockSixtyDB.diag = diag
-  diag.features = ("checklist %s, revive %s (%d picks)"):format(
-    opt.checklist and "on" or "off", opt.revive and "on" or "off", #picks)
+  diag.features = ("checklist %s, revive %s (%d picks), loot tracking %s"):format(
+    opt.checklist and "on" or "off", opt.revive and "on" or "off", #picks, opt.huntLoot and "on" or "off")
 end
 
 local refresh -- defined with the menu
@@ -448,6 +448,7 @@ local function checkbox(y, label, sub, key)
     saveFeatures()
     if key == "revive" and not opt.revive and pending then hideRevive() end
     if key == "raidBuffs" and ns.raidBuffs then ns.raidBuffs.setVisible(opt.raidBuffs) end
+    if key == "huntLoot" and ns.hunt then ns.hunt.setLoot(opt.huntLoot) end
     refresh()
   end))
   return cb
@@ -456,6 +457,7 @@ end
 local cbChecklist = checkbox(-66, "Record checklist progress", "Writs, kills, raids. Syncs on log out or /reload.", "checklist")
 local cbRevive = checkbox(-104, "Revive helper", "When you come back to life, pop up a button that casts your picks.", "revive")
 local cbRaidBuffs = checkbox(-142, "Raid buffs bar", "Your class's buffs and consumables in a column (/w60 buffs).", "raidBuffs")
+local cbLoot = checkbox(-180, "Loot tracking", "Bags and arrows for bodies and chests you could loot.", "huntLoot")
 
 local picksTitle = text(panel, "GameFontNormal", 12, -214)
 picksTitle:SetText("Revive picks")
@@ -735,6 +737,7 @@ function refresh()
   cbChecklist:SetChecked(opt.checklist)
   cbRevive:SetChecked(opt.revive)
   cbRaidBuffs:SetChecked(opt.raidBuffs ~= false)
+  cbLoot:SetChecked(opt.huntLoot == true)
   for i, row in ipairs(rows) do
     local p = picks[i]
     if p then
@@ -875,5 +878,5 @@ end
 
 -- For tools/addon-sim.lua only.
 ns.jb = { arm = arm, addPick = addPick, removePick = removePick, spellPick = spellPick, itemPick = itemPick, macroFor = macroFor,
-  button = rb, panel = panel, listButton = bList, huntButton = bHunt, toolsButton = bTools, portalsButton = bPortals, flagButton = fb, picker = picker, openPicker = openPicker, minimap = mb, status = status,
+  button = rb, panel = panel, listButton = bList, huntButton = bHunt, toolsButton = bTools, portalsButton = bPortals, flagButton = fb, picker = picker, openPicker = openPicker, loot = cbLoot, minimap = mb, status = status,
   pending = function() return pending end }

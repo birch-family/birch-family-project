@@ -98,7 +98,8 @@ function N.beamsOn() return opt().huntBeamOff ~= true end
 function N.listOn() return opt().huntListOff ~= true end
 function N.raresOn() return opt().huntRareOff ~= true end
 function N.itemsOn() return opt().huntItemOff ~= true and N.iconsOn() end
-function N.lootOn() return opt().huntLootOff ~= true end
+--- Loot tracking (bags, beam and arrow for what you could loot): off until you switch it on. (Until 1.33.0 it was on, with "huntLootOff".)
+function N.lootOn() return opt().huntLoot == true end
 --- How solid the quest and loot markers are: 0.1 to 1. Hunted and rare mobs are always fully solid.
 function N.opacity() return math.max(0.1, math.min(1, tonumber(opt().huntAlpha) or 1)) end
 
@@ -1913,6 +1914,7 @@ local function buildWindow()
     l:SetPoint("LEFT", cb, "RIGHT", 2, 0)
     l:SetText(text)
     cb:SetScript("OnClick", function(self)
+      if key == "huntLoot" then N.setLoot(self:GetChecked()); return end
       opt()[key] = (not self:GetChecked()) and true or nil
       refreshAll()
     end)
@@ -1932,7 +1934,7 @@ local function buildWindow()
     check(10, -372, "Nearby list on screen", "huntListOff", "What's around you, also behind you, and which hunted mobs haven't been seen."),
     check(204, -372, "Alarm for rare mobs", "huntRareOff", "Outdoors: a sound, a banner and a blue beam when a rare mob comes near."),
     check(10, -398, "Quest items on the ground", "huntItemOff", "The same icon over a herb, crate or other object your quests need. WoW only shows an addon the one its Interact feature would pick, so it's one at a time, close by and in front of you. Over it if WoW gives it a nameplate, else in the middle of the screen with its name."),
-    check(204, -398, "Loot bags on bodies, chests", "huntLootOff", "A pale loot bag for the body or chest in front of you, or your dead target, while it has loot for you (in a group: until WoW says it isn't yours). Green: in reach. Over it if WoW gives it a nameplate, else in the middle of the screen with its name (always so with a gamepad). What you turn or walk away from (bodies, chests, herbs, ore) shares one bag, with an arrow to the nearest and about how far it is. Outdoors the nearest body gets the bag and a beam over it, about where it lies."),
+    check(204, -398, "Loot bags on bodies, chests", "huntLoot", "Off until you switch it on (also in the JB menu: Loot tracking). A pale loot bag for the body or chest in front of you, or your dead target, while it has loot for you (in a group: until WoW says it isn't yours). Green: in reach. Over it if WoW gives it a nameplate, else in the middle of the screen with its name (always so with a gamepad). What you turn or walk away from (bodies, chests, herbs, ore) shares one bag, with an arrow to the nearest and about how far it is. Outdoors the nearest body gets the bag and a beam over it, about where it lies."),
   }
   win.size = button("", 180, function()
     opt().huntSize = (opt().huntSize or 2) % #SIZES + 1
@@ -1964,11 +1966,17 @@ function drawWin()
     r:SetShown(e ~= nil)
   end
   N.zone.draw()
-  for _, cb in ipairs(win.checks) do cb:SetChecked(opt()[cb.key] ~= true) end
+  for _, cb in ipairs(win.checks) do cb:SetChecked((opt()[cb.key] == true) == (cb.key == "huntLoot")) end -- (the others are saved as "off")
   win.size:SetText("Icon size: " .. SIZES[opt().huntSize or 2][1])
   win.sound:SetText("Alarm: " .. N.alarmSound()[1])
   win.foot:SetText((M.platesOff() and "|cffff6060Enemy nameplates are off, so nothing can be spotted: press V.|r " or "")
     .. (((N.itemsOn() or N.lootOn()) and not N.interactOn()) and "|cffff6060WoW's Interact Key is off, so quest items and loot can't be noticed: turn it on in WoW's Options.|r" or ""))
+end
+
+--- Loot tracking on or off, for all your characters. What's showing changes at once.
+function N.setLoot(on)
+  opt().huntLoot = on and true or false
+  refreshAll(); N.redraw(); drawWin()
 end
 
 function N.toggleWindow()

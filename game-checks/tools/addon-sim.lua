@@ -468,6 +468,7 @@ SlashCmdList.WARLOCKSIXTY("")
 local me = WarlockSixtyDB.chars["Testlock - Forever"]
 check(me.ev.q94265 and me.ev["kill:drakkisath"] and me.ev.dungeon, "writs and kills are recorded")
 check(WarlockSixtyDB.opt.checklist == true and WarlockSixtyDB.opt.revive == true, "both features start switched on")
+check(WarlockSixtyDB.opt.huntLoot == nil and not ns.hunt.lootOn(), "loot tracking starts switched off")
 
 -- switching recording off in the JB menu stops it
 WarlockSixtyDB.opt.checklist = false
@@ -544,7 +545,7 @@ check(#picks == 2 and picks[1].name == "Sense Demons" and picks[2].name == "Mote
 state.cursor = { "spell", 1, "spell", 5500 }
 jb.minimap.scripts.OnReceiveDrag(jb.minimap)
 check(#picks == 2, "the same pick isn't added twice")
-check(WarlockSixtyDB.diag.features == "checklist on, revive on (2 picks)", "the features are saved for the checklist's diagnostics")
+check(WarlockSixtyDB.diag.features == "checklist on, revive on (2 picks), loot tracking off", "the features are saved for the checklist's diagnostics")
 
 -- the spellbook picker reads both the newer C_SpellBook API and the older one
 jb.picker:Hide()
@@ -1416,6 +1417,25 @@ check(byId.sacrifice.attrs.macrotext == "/cast Demonic Sacrifice" and byId.sacri
   "Demonic Sacrifice clicks to cast and glows while missing even solo")
 check(byId.armor.attrs.macrotext == "/cast Demon Armor" and byId.armor.glow.shown,
   "Demon Armor clicks to cast and glows while missing even solo")
+do -- the rank you know is cast by its number, and what WoW answers to a click is kept
+  check(byId.armor.attrs.type == "macro", "knowing none of its ranks by number, Demon Armor is cast by name")
+  local real, b, red = IsPlayerSpell, byId.armor, {}
+  for i, e in ipairs(WarlockSixtyDB.diag.redErrs or {}) do red[i] = e end
+  IsPlayerSpell = function(id) return id == 11734 or id == 11733 or id == 706 end
+  rbMod.refresh()
+  check(b.attrs.type == "spell" and b.attrs.spell == 11734 and byId.sacrifice.attrs.type == "macro", "Demon Armor casts the best rank you know, by its number")
+  b.scripts.PreClick(b, "LeftButton", true)
+  fire("UNIT_SPELLCAST_SENT", "player", "", "Cast-1", 11734); fire("UNIT_SPELLCAST_FAILED", "player", "Cast-1", 11734); fire("UI_ERROR_MESSAGE", 50, "Not enough mana")
+  local l = WarlockSixtyDB.diag.buffClicks; local e = l[#l]
+  check(e.box == "armor" and e.cast == "11734" and e.set == "spell" and table.concat(e.said, "|") == "SENT 11734|FAILED 11734|UI_ERROR_MESSAGE Not enough mana", "a click on it is kept with WoW's answer: " .. table.concat(e.said, "|"))
+  for _, f in ipairs(frames) do if f.events.UNIT_SPELLCAST_FAILED_QUIET and f.scripts.OnUpdate then f.scripts.OnUpdate(f, 2) end end
+  fire("UI_ERROR_MESSAGE", 50, "Later"); check(#e.said == 3, "...for a second, no longer")
+  for _ = 1, 15 do byId.sacrifice.scripts.PreClick(byId.sacrifice, "LeftButton", true) end
+  check(#l == 12, "the last 12 clicks are kept")
+  for _, f in ipairs(frames) do if f.events.UNIT_SPELLCAST_FAILED_QUIET and f.scripts.OnUpdate then f.scripts.OnUpdate(f, 2) end end
+  IsPlayerSpell, WarlockSixtyDB.diag.buffClicks, WarlockSixtyDB.diag.redErrs = real, nil, red
+  rbMod.refresh(); check(b.attrs.type == "macro" and b.attrs.spell == nil, "...and back to the name")
+end
 check(byId.spellstone.count.text == "1" and byId.spellstone.attrs.macrotext == "/use item:13603\n/use 16\n/click StaticPopup1Button1" and byId.spellstone.glow.shown,
   "Major Spellstone uses item ID, applies to main hand with replace-confirm, and glows while missing")
 -- Forever can give the stone an item ID that isn't in the list: found by name in the bags, it is
@@ -3259,6 +3279,21 @@ do
 
     local hh = hns.hunt
     local near = hh.ui().near
+    do -- loot tracking: off until its box in the JB menu is ticked, and that's remembered
+      local cb = hns.jb.loot
+      WarlockSixtyDB.opt.huntLootOff = nil
+      fire("UNIT_LOOT", "Creature-0-900", true); settle()
+      check(not hh.lootOn() and not next(hh.ui().bodies) and hh.lootWants(8, 150) == nil, "with loot tracking off a body with loot isn't tracked")
+      cb:SetChecked(true); cb:Click()
+      check(hh.lootOn() and WarlockSixtyDB.opt.huntLoot == true and WarlockSixtyDB.diag.features:find("loot tracking on", 1, true), "ticking Loot tracking in the JB menu switches it on, and that's saved")
+      fire("UNIT_LOOT", "Creature-0-900", true); settle(); check(next(hh.ui().bodies) ~= nil, "...and a body with loot is tracked")
+      cb:SetChecked(false); cb:Click(); hh.toggleWindow()
+      check(not hh.lootOn() and WarlockSixtyDB.opt.huntLoot == false and hh.ui().win.checks[6].checked == false and hh.ui().win.checks[1].checked, "unticking it switches it off, in the hunt list window too")
+      hh.ui().win.checks[6]:SetChecked(true); hh.ui().win.checks[6]:Click()
+      check(hh.lootOn(), "the hunt list window's box is the same switch"); hh.toggleWindow()
+      fire("UNIT_LOOT", "Creature-0-900", false); settle()
+      local st = hh.ui().stats; st.lootYes, st.lootNo = 0, 0 -- (counted from here by the tests below)
+    end
     local function show(x, name, guid, more)
       u[x] = more or {}
       u[x][1], u[x][2] = name, guid
@@ -3665,9 +3700,9 @@ do
     u.target = nil; fire("PLAYER_TARGET_CHANGED"); second()
     check(count() == 0 and rowText() == "Kolkar Drudge x2 · loot", "bodies you aren't facing are counted in the Nearby list")
     check(WarlockSixtyDB.diag ~= nil and hh.ui().stats.far == 2, "...and in Diagnostics")
-    WarlockSixtyDB.opt.huntLootOff = true; second()
+    WarlockSixtyDB.opt.huntLoot = false; second()
     check(rowText() == "", "not with loot bags off")
-    WarlockSixtyDB.opt.huntLootOff = nil
+    WarlockSixtyDB.opt.huntLoot = true
     check(not w.shown, "with nothing left to watch, it stops")
     u.target = { "Kolkar Drudge", "Creature-0-25" }; dead["Creature-0-25"] = nil; fire("PLAYER_TARGET_CHANGED"); dead["Creature-0-25"] = true
     second(); check(near.target ~= nil, "watched again")
@@ -3805,9 +3840,9 @@ do
       check(p.art.shown and not guide().shown, "in a dungeon, where WoW doesn't say where you are, there's a bag but no arrow")
       fire("UNIT_LOOT", "GameObject-0-1", true)
       check(not p.art.count.text:find("+1", 1, true), "a chest isn't a body")
-      WarlockSixtyDB.opt.huntLootOff = true; second()
+      WarlockSixtyDB.opt.huntLoot = false; second()
       check(not p.art.shown and not w.shown, "with loot bags off, none")
-      WarlockSixtyDB.opt.huntLootOff = nil
+      WarlockSixtyDB.opt.huntLoot = true
       fire("UNIT_LOOT", "Creature-0-42", true)
       check(p.art.shown and p.art.count.text == "Loot: a body", "a body it can't name still gets a bag")
       T = T + 400; second(); check(p.art.shown, "it's kept for a good while")
@@ -4078,9 +4113,9 @@ do
     C_QuestLog.UnitIsRelatedToActiveQuest = function() return false end
     table.remove(objs); fire("QUEST_LOG_UPDATE"); settle()
     face("Battered Chest", "GameObject-0-35")
-    WarlockSixtyDB.opt.huntLootOff = true; hh.refresh()
+    WarlockSixtyDB.opt.huntLoot = false; hh.refresh()
     check(count() == 0, "with loot bags off, none")
-    WarlockSixtyDB.opt.huntLootOff, WarlockSixtyDB.lootPlaces = nil, nil
+    WarlockSixtyDB.opt.huntLoot, WarlockSixtyDB.lootPlaces = true, nil
     hh.toggleWindow()
     u.softinteract = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); settle()
     hunt.itemCvars = nil
@@ -5005,7 +5040,7 @@ check(select(1, worth.verdict(L(70012), 1, true)) == "SELL", "(a worse blue is t
     fire("UNIT_LOOT", "Creature-0-902", false); H.questThing = function() return true end
     obj = FLOWER; frames60(1); check(#markers() <= 1, "a quest's marker isn't doubled by a beacon"); H.questThing = qn
     obj = nil; fire("PLAYER_SOFT_INTERACT_CHANGED"); frames60(1); dies("Creature-0-902", "Kolkar Drudge", 60, 0)
-    WarlockSixtyDB.opt.huntLootOff = true; frames60(1); check(ui().beam.text.text == "Silverleaf", "not with loot bags off"); WarlockSixtyDB.opt.huntLootOff = nil
+    WarlockSixtyDB.opt.huntLoot = false; frames60(1); check(ui().beam.text.text == "Silverleaf", "not with loot bags off"); WarlockSixtyDB.opt.huntLoot = true
     D.clear(); on = nil; fire("MINIMAP_UPDATE_TRACKING"); frames60(2)
     check(not beamOn() and pinIs == nil and not ui().run.shown, "with nothing left it stops, and takes its pin down")
 
@@ -5115,6 +5150,7 @@ local function ser(v, ind)
   elseif type(v) == "string" then return string.format("%q", v)
   else return tostring(v) end
 end
+WarlockSixtyDB.opt.huntLoot = nil -- (as it starts)
 local fh = io.open(out, "w")
 fh:write("\nWarlockSixtyDB = " .. ser(WarlockSixtyDB, "") .. "\n")
 fh:write("WarlockSixtyBoard = " .. ser(WarlockSixtyBoard, "") .. "\n")
