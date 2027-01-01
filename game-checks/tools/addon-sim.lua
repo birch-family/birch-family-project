@@ -1858,13 +1858,15 @@ end
   fight(13, { [raid[7].guid] = { { spellID = 11732, totalAmount = 500 } } }); check(#sent == n2 and hs().sum == sum and b.timer.text == "8/9", "their use is nothing")
   hear("CHAT_MSG_WHISPER", raid[7], "no thanks, already got a healthstone"); check(b.timer.text == "8/9", "a no is a no")
   hear("CHAT_MSG_WHISPER", raid[8], "healthstone please"); check(b.timer.text == "8/9", "it's about whoever asks")
+  hear("CHAT_MSG_WHISPER", raid[7], "can you summon"); check(b.timer.text == "8/9" and #sent == n2, "a whisper about something else leaves them skipped")
   hear("CHAT_MSG_WHISPER", raid[7], "Healthstone please!"); check(b.timer.text == "8/10" and owed():find("Raider7", 1, true) and chat[#chat]:find("Raider7 asked for a Healthstone after all", 1, true), "\"Healthstone please\" puts them back")
   check(#sent == n2 + 1 and sent[#sent] == "WHISPER Raider7: You're back on the list! JB will keep you stocked with healthstones.", "...and a whisper says so: " .. sent[#sent])
   n2 = #sent; press("Raider7 needs one"); check(b.timer.text == "8/9" and #sent == n2 + 1 and sent[#sent]:find("WHISPER Raider7: JB's HS", 1, true), "skipped again: told again"); hear("CHAT_MSG_RAID", raid[7], "can I get an HS pls"); check(b.timer.text == "8/10", "asking in raid chat works too"); n2 = #sent
   locked = true; press("Raider3 needs one"); check(b.timer.text == "8/9" and #sent == n2 + 1 and chat[#chat]:find("WoW hides replies", 1, true), "where WoW hides chat it says to click the name again")
   hear("CHAT_MSG_WHISPER", raid[3], "healthstone please"); check(b.timer.text == "8/9", "...a hidden reply is no error"); press("Raider3 skipped"); check(b.timer.text == "8/10" and #sent == n2 + 2 and sent[#sent]:find("WHISPER Raider3: You're back on the list!", 1, true), "...and the click takes them back, and tells them"); locked = false
   check(not press("Testlock (you)") or b.timer.text == "8/10", "you can't skip yourself")
-  for text, yes in pairs({ ["Healthstone please"] = true, ["yes please"] = true, ["healthstone"] = true, ["hs?"] = true, ["could I have a health stone"] = true, ["ok"] = false, ["I don't need a healthstone"] = false,
+  for text, yes in pairs({ ["Healthstone please"] = true, ["hs pls"] = true, ["can I get an HS"] = true, ["yes please"] = false, ["yes"] = false, ["can you summon"] = false, ["need summon"] = false, ["want to quest?"] = false,
+    ["can you summon me to the stone"] = false, ["need to hs real quick"] = false, ["healthstone"] = true, ["hs?"] = true, ["could I have a health stone"] = true, ["ok"] = false, ["I don't need a healthstone"] = false,
     ["the other lock gave me a healthstone"] = false, ["can you please move out of the fire"] = false, ["nice healthstone by the way"] = false }) do check(ns.stones.wants(text, true) == yes, "a whisper \"" .. text .. "\": " .. tostring(yes)) end
   check(not ns.stones.wants("yes please") and ns.stones.wants("healthstone please"), "in group chat it has to name the stone")
   -- the list stays while the cursor is on it, and its last line switches the messages off

@@ -517,16 +517,17 @@ function M.skip(guid)
   redraw()
 end
 
---- "Healthstone please", or something like it?
+--- "Healthstone please", or something like it? It has to name the stone, also in a whisper: up to 1.32.0 a short "yes", "can you
+-- summon" or "need summon" was enough. "hs" is a hearthstone too ("need to hs"), and a "stone" one to summon with.
 function M.wants(text, whisper)
   local t = " " .. text:lower():gsub("[^%w']+", " ") .. " "
   local function has(...) for _, w in ipairs({ ... }) do if t:find(" " .. w .. " ", 1, true) then return true end end return false end
   if has("no", "not", "nope", "don't", "dont", "already", "got", "gave", "nah") then return false end
-  local stone = has("healthstone", "healthstones", "health stone", "health stones", "hs", "cookie", "cookies", "stone")
   local please = has("please", "pls", "plz", "want", "need", "can", "could", "may", "give", "gimme", "yes", "yeah", "yep")
-  if not whisper then return stone and please end
   local _, words = t:gsub("%S+", "")
-  return stone and (please or words <= 2) or not stone and please and words <= 3
+  if has("healthstone", "healthstones", "health stone", "health stones", "cookie", "cookies") then return please or whisper and words <= 2 or false end
+  return has("hs please", "hs pls", "hs plz", "please hs", "pls hs", "plz hs", "an hs", "a hs", "need hs", "want hs", "give hs", "gimme hs", "yes hs") and please
+    or whisper and words == 1 and has("hs") or false
 end
 
 --- The stars out of 5 in a message, or nil: "5 stars", "4.5-star", "five stars", "*****"; in a whisper also "4/5", "9/10", "5".
