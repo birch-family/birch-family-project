@@ -645,7 +645,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing,
   and click to post any missing buffs to raid chat in a raid, party chat in a party, or a thank-you there when you have them all). A line filled by another spell names it:
   `+ Arcane Intellect (Arcane Brilliance)`.
-  **Healthstones** (1.33.1, `Stones.lua`, Warlock only), between the soulstone and the raid buffs. Solo: a green 1 in the corner
+  **Healthstones** (1.33.2, `Stones.lua`, Warlock only), between the soulstone and the raid buffs. Solo: a green 1 in the corner
   with one in your bags, a red 0 without, and a click makes one. In a party or raid of any size, not in a battleground,
   it shows how many have a Healthstone ("3/5") and glows until everyone does: red, yellow with two (or a quarter of a big
   raid) still missing, then green.
@@ -654,6 +654,9 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   - **Click** with none in your bags: Create Healthstone. With one: it targets the nearest player you owe, opens the trade
     and puts the stone in; you press Trade. In a raid WoW gives no positions, so "nearest" goes by steps: trading range,
     28, 40 yards, further. Too far to trade: it targets them and says so.
+    When somebody's game doesn't answer, WoW keeps the request open and refuses every other trade ("You are already trading"),
+    so it's taken back: asked once more after 1.5 seconds, given up after 4, and the next click goes to someone else first.
+    The log keeps the last 20 clicks, step by step (`diag.trades`).
   - **Hover over it** for a list of everyone: `+` has one, `-` needs one, `x` skipped (two columns with more than 20). It stays while the cursor is on it. The
     count is kept over a `/reload`, and cleared when you leave the group.
   - **Click a name** to skip them (another warlock looks after them): not counted, not traded, their uses ignored. A whisper

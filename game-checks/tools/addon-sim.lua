@@ -1734,18 +1734,28 @@ end
   }
   GetCVar = function(n) if n == "damageMeterEnabled" then return meterOn end return keep.GetCVar and keep.GetCVar(n) end
   -- a small trade window: what's on the cursor, dropped on somebody, opens it with the item in
-  local cursor, slot1, asked, refuse, slow = nil, nil, {}, nil, false
+  local cursor, slot1, asked, refuse, slow, busy = nil, nil, {}, nil, false, nil
   local oldPickup = C_Container.PickupContainerItem
   C_Container.PickupContainerItem = function(b, s) cursor = bagSlots[s] end
   CursorHasItem = function() return cursor ~= nil end
   ClearCursor = function() cursor = nil end
+  -- somebody whose game doesn't answer (mute player): no window, and WoW refuses the next trade until it's taken back
+  local dead, hung
+  function busy(u)
+    if hung then fire("UI_ERROR_MESSAGE", 1, "You are already trading"); return true end
+    if who(u) == dead then hung = true; return true end
+  end
+  function CloseTrade() if hung then asked[#asked + 1] = "back" end hung = nil end
+  function CancelTrade() end
   local function open(u, item) ns.simDeal = who(u); slot1 = item; fire("TRADE_SHOW") end
   local oldCount = keep.C_Item and keep.C_Item.GetItemCount or GetItemCount
   C_Item = setmetatable({ GetItemCount = function(id, ...) if id == 6265 then return 7 end return oldCount and oldCount(id, ...) or 0 end, DropItemOnUnit = function(u)
     if refuse then fire("ADDON_ACTION_FORBIDDEN", "WarlockSixty", "DropItemOnUnit()"); return end
-    asked[#asked + 1] = "drop " .. u; if not slow then local c = cursor; cursor = nil; open(u, c) end
+    asked[#asked + 1] = "drop " .. u; if busy(u) then return end
+    if not slow then local c = cursor; cursor = nil; open(u, c) end
   end }, { __index = keep.C_Item })
-  InitiateTrade = function(u) asked[#asked + 1] = "ask " .. u; if not slow then open(u, nil) end end
+  InitiateTrade = function(u) asked[#asked + 1] = "ask " .. u; if busy(u) then return end
+    if not slow then open(u, nil) end end
   ClickTradeButton = function(i) if i == 1 and cursor then slot1, cursor = cursor, nil end end
   GetTradePlayerItemInfo = function(i) if i == 1 and slot1 then return "Major Healthstone", 1, 1, 1, nil, false, false, slot1 end end
   local function stone(on)
@@ -1829,6 +1839,29 @@ end
   -- they had one already
   stone(true); click(); fire("TRADE_ACCEPT_UPDATE", 1, 0); fire("UI_ERROR_MESSAGE", 1, "Too many."); slot1, ns.simDeal = nil, nil; fire("TRADE_CLOSED"); settle()
   check(b.timer.text == "4/10", "someone who can't take it because they have one is ticked off: " .. b.timer.text)
+  -- somebody's game doesn't answer: the request is taken back, so the next click isn't refused as "already trading"
+  do
+    local free = {}
+    for i = 2, 10 do free[i] = raid[i].yards; raid[i].yards = 25 end
+    local owing = {}
+    for i = 2, 10 do if owed():find("Raider" .. i .. ",", 1, true) or owed():find("Raider" .. i .. "$") then owing[#owing + 1] = raid[i] end end
+    local one, two = owing[1], owing[2]
+    one.yards, two.yards = 5, 6
+    dead = one; T = T + 100; stone(true); local from = #asked
+    click(); settle()
+    local did = table.concat(asked, "|", from + 1)
+    check(not hung and not did:find("already", 1, true) and select(2, did:gsub("back", "")) == 2 and ns.simDeal == nil, "no answer: taken back, asked once more, taken back again: " .. did)
+    check(chat[#chat]:find("didn't answer the trade", 1, true), "...and you're told: " .. chat[#chat])
+    T = T + 5; click(); check(ns.simDeal == two and slot1 == 9421, "the next click opens the trade with the next one")
+    slot1, ns.simDeal = nil, nil; fire("TRADE_CLOSED"); settle()
+    dead, hung = nil, true; T = T + 100; from = #asked; click(); settle()
+    check(not hung and ns.simDeal ~= nil and slot1 == 9421, "a request that hangs from before is taken back when WoW says so, and the trade opens: " .. table.concat(asked, "|", from + 1))
+    slot1, ns.simDeal = nil, nil; fire("TRADE_CLOSED"); settle()
+    local l = WarlockSixtyDB.diag.trades
+    check(l[#l].steps:find("WoW: You are already trading", 1, true) and l[#l].steps:find("open", 1, true), "each click's steps are kept: " .. l[#l].steps)
+    for i = 2, 10 do raid[i].yards = free[i] end
+    T = T + 100; WarlockSixtyDB.diag.trades = nil
+  end
   -- nobody in reach
   local far = {}; for i = 2, 10 do far[i] = raid[i].yards; raid[i].yards = 25 end
   T = T + 30; local before = #asked
