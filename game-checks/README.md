@@ -472,7 +472,9 @@ boxes found.
     shared word (`7?`). In a dungeon, where WoW can hide its name, the game's yes is enough: with one
     collect objective open it's taken for that one.
   - **It never shows an exclamation mark:** a quest object it can't match to an item still gets the bag.
-- **Loot bags on bodies and chests** (every character): a pale bag for whatever you could loot.
+- **Loot bags on bodies and chests** (every character): a pale bag for whatever you could loot. **Off until you
+  switch it on:** tick **Loot tracking** in the JB menu (right-click the minimap button), or the same switch in
+  the hunt list window. Your choice is saved for all your characters. Quest item, herb and ore markers don't depend on it.
   - **Which body:** the one your Interact button would pick, else your target once it's dead (so also one
     you shot from a distance). The game says whether it has loot for you, with the same check Blizzard's
     own gamepad Interact button uses (`UnitHasLootInteraction`, else `CanLootUnit`). The bag turns green once the body is
@@ -623,9 +625,11 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
 
   **Try it now** shows the revive button without dying. Picks are saved per character.
 - **Checklist** opens the checklist window.
+- **Loot tracking** (on/off, off to start with): see "Loot bags on bodies and chests".
 - **Raid buffs bar** (on/off, `/w60 buffs`). A vertical column of clickable boxes on the left edge of
   the screen tuned for an Affliction Warlock in Forever: **Flask of Supreme Power**, **Elixir of
-  Shadow Power**, **Demonic Sacrifice**, **Demon Armor**, **Major Spellstone** (with none in your
+  Shadow Power**, **Demonic Sacrifice**, **Demon Armor** (the best rank you know; what WoW answers to a click on
+  either of these two is kept in the log, the last 12), **Major Spellstone** (with none in your
   bags it casts Create Spellstone; with one, it applies it to your main hand like Wizard Oil. Any
   bag item named "…Spellstone…" counts, whatever its item ID, and Diagnostics shows which stone it
   found), **Wizard Oil**

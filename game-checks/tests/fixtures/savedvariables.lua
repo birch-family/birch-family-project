@@ -497,7 +497,7 @@ WarlockSixtyDB = {
 		},
 	},
 	["diag"] = {
-		["addon"] = "1.32.1",
+		["addon"] = "1.33.0",
 		["build"] = "1.60.1.71346",
 		["camp"] = "Loom [1229741] covers spirit: Spirit increased by 32.; Camp Chair [1229741] extra: Critical strike chance increased by 1%.; Sharpening Wheel [0] extra: Strength increased by 34.; First Aid Kit [0] covers fort: Stamina increased by 56.",
 		["chat"] = {
@@ -513,7 +513,7 @@ WarlockSixtyDB = {
 			},
 			["send PARTY / raid, open"] = {
 				["bad"] = 1,
-				["err"] = "posting: tools/addon-sim.lua:2009: not here",
+				["err"] = "posting: tools/addon-sim.lua:2029: not here",
 				["n"] = 4,
 				["t"] = 1797335290,
 			},
@@ -535,8 +535,8 @@ WarlockSixtyDB = {
 				["t"] = 1797300061,
 			},
 		},
-		["errsFor"] = "1.32.1",
-		["features"] = "checklist on, revive on (2 picks)",
+		["errsFor"] = "1.33.0",
+		["features"] = "checklist on, revive on (2 picks), loot tracking off",
 		["food"] = "no caster Well Fed food in bags",
 		["fullScan"] = "ran via ProcessScan (ProcessScan)",
 		["gamepad"] = "1",

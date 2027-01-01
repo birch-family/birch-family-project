@@ -1,10 +1,10 @@
 {
-  "addon": "1.32.1",
+  "addon": "1.33.0",
   "files": [
     {
       "path": "addon/WarlockSixty/WarlockSixty.toc",
       "to": "addon",
-      "sha256": "23be61f5605ff32a2390828668cb0807d897ef9ae02dd984cb67dfea4d696168"
+      "sha256": "a8eb37d3c639f9c1405115020223c77d5f67638458bf7177d608bb078993e73d"
     },
     {
       "path": "addon/WarlockSixty/Data.lua",
@@ -24,7 +24,7 @@
     {
       "path": "addon/WarlockSixty/WarlockSixty.lua",
       "to": "addon",
-      "sha256": "a05b5490f1b59cb48f82128afc1b6f2dca15799c0142398f0175e5cc37e3e1ff"
+      "sha256": "7efd653d37cfcc2aac2d0b620db4fe13d9df22fe3e88020dd782dbda8982f98e"
     },
     {
       "path": "addon/WarlockSixty/Hunter.lua",
@@ -39,7 +39,7 @@
     {
       "path": "addon/WarlockSixty/Hunt.lua",
       "to": "addon",
-      "sha256": "05f5d7a15d8cb7a09ea123616deb95d172c8d6772764bf1cf5311df7dcf7ab09"
+      "sha256": "49b523fa9ffa7639b0ef00fb91a5ff504caf992a4dd77369ab771478eef128f8"
     },
     {
       "path": "addon/WarlockSixty/Disenchant.lua",
@@ -59,7 +59,7 @@
     {
       "path": "addon/WarlockSixty/RaidBuffs.lua",
       "to": "addon",
-      "sha256": "d0dd1fffe6ae07c2605d5afb985fbfe8aff8b92ee94b0977045f47315d17201f"
+      "sha256": "0eea48f013deb5aa8a4e5fbecd4ed1839ae08f55f04b89da8a2c0c9fb61159f4"
     },
     {
       "path": "addon/WarlockSixty/Stones.lua",
@@ -94,7 +94,7 @@
     {
       "path": "addon/WarlockSixty/JB.lua",
       "to": "addon",
-      "sha256": "8aa132177db498c91bf4c91805cf2c5c5011e15767af9c6efcbe2dd1ca281336"
+      "sha256": "5b536b2e4ffb1220296c5b30802754eb2fe31d8c3edbb8850be5cf1a30a8aef6"
     },
     {
       "path": "addon/WarlockSixty/Bindings.xml",

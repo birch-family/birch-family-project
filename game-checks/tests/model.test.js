@@ -131,7 +131,7 @@ test('diagnostics text names versions, errors and recent turn-ins', () => {
   const addonVersion = /^local VERSION = "([\d.]+)"/m.exec(readFileSync(new URL('../addon/WarlockSixty/WarlockSixty.lua', import.meta.url), 'utf8'))[1];
   assert.ok(text.includes(`Addon on Steam Deck: ${addonVersion}`), `diagnostics name addon ${addonVersion}`);
   assert.match(text, /interface 16001, addon TOC 16001/);
-  assert.match(text, /Addon features: checklist on, revive on \(2 picks\)/);
+  assert.match(text, /Addon features: checklist on, revive on \(2 picks\), loot tracking off/);
   assert.match(text, /Gamepad mode: on/);
   assert.match(text, /Spellbook reader: GetSpellTabInfo: 2 spells/);
   assert.match(text, /Spellstone button: Major Spellstone \(item 13603\) x1: click applies it/);

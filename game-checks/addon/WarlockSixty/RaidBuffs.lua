@@ -66,6 +66,7 @@ local SLOTS = {
     id = "armor", label = "Demon Armor", kind = "spell",
     spell = "Demon Armor", spellID = 11735,
     auras = { "demon armor", "demon skin", "fel armor" },
+    ranks = { 11735, 11734, 11733, 1086, 706 }, -- best first: cast by number (in 1.32.1 a click on "/cast Demon Armor" did nothing)
     spellIDs = { 11735, 11734, 11733, 706, 696, 687 },
     icon = "Interface\\Icons\\Spell_Shadow_RagingScream",
   },
@@ -1471,10 +1472,11 @@ local function applyMacros()
   for i, slot in ipairs(SLOTS) do
     local b = buttons[i]
     local st = state[slot.id]
-    if b and st and b.lastMacro ~= st.macro then
-      b:SetAttribute("type", "macro")
+    if b and st and (b.lastMacro ~= st.macro or b.lastCast ~= st.castId) then
+      b:SetAttribute("type", st.castId and "spell" or "macro")
+      b:SetAttribute("spell", st.castId)
       b:SetAttribute("macrotext", st.macro or "")
-      b.lastMacro = st.macro
+      b.lastMacro, b.lastCast = st.macro, st.castId
     end
   end
 end
@@ -1579,7 +1581,7 @@ local function layout()
   bar:SetSize(SIZE + PAD * 2, PAD + HEAD + n * (SIZE + GAP) - GAP + PAD)
 end
 
-local showSlotTooltip -- (below)
+local showSlotTooltip, noteClick -- (below)
 local function refresh()
   if not bar then return end
   local now = (GetTime and GetTime()) or 0
@@ -1652,7 +1654,10 @@ local function refresh()
         local sp = bestKnownSpell(slot)
         name, id = sp and sp.name, sp and sp.ids[1]
       end
-      st.spell = name
+      st.spell, st.castId = name, nil
+      for _, rank in ipairs(slot.ranks or {}) do
+        if knownSpell({ rank }) then st.castId = rank; break end -- (none of them: by name, as the other boxes)
+      end
       if name then
         st.icon = (not slot.fixedIcon and spellIcon(id, name)) or slot.icon
         st.macro = "/cast " .. (slot.onSelf and "[@player] " or "") .. name
@@ -2390,6 +2395,10 @@ local function build()
       b.face:Hide()
     end
 
+    if slot.kind == "spell" then
+      b:HookScript("PreClick", function(self, click) local ok, err = pcall(noteClick, slot, self, click); if not ok and ns.noteError then ns.noteError("Buff click", err) end end)
+    end
+
     b:SetScript("OnEnter", function(self) showSlotTooltip(self, slot) end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     b.slot = slot
@@ -2533,6 +2542,49 @@ local function requestRefresh()
     if not ok and ns.noteError then ns.noteError("RaidBuffs refresh", err) end
   end)
 end
+
+-- What came of a click on a spell's box, for finding out why one does nothing (diag.buffClicks, the last 12): what the box
+-- was set to cast, whether WoW said you could, and what WoW answered in the second after.
+local clicks = CreateFrame("Frame")
+clicks:Hide()
+local CLICK_EVENTS = { "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_FAILED_QUIET", "UNIT_SPELLCAST_INTERRUPTED", "UI_ERROR_MESSAGE" }
+function noteClick(slot, by, button)
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  local st = state[slot.id]
+  if type(diag) ~= "table" or not st then return end
+  if type(diag.buffClicks) ~= "table" then diag.buffClicks = {} end
+  local cast = st.castId or st.spell
+  local can, poor
+  if C_Spell and C_Spell.IsSpellUsable and cast then
+    local ok, a, b = pcall(C_Spell.IsSpellUsable, cast)
+    if ok and not isSecret(a) and not isSecret(b) then can, poor = a, b end
+  end
+  local e = { at = date and date("%m-%dT%H:%M:%S") or nil, box = slot.id, cast = tostring(cast), set = tostring(by:GetAttribute("type")),
+    button = tostring(button), can = tostring(can), poor = poor and true or nil, fight = InCombatLockdown and InCombatLockdown() and true or nil, said = {} }
+  table.insert(diag.buffClicks, e)
+  while #diag.buffClicks > 12 do table.remove(diag.buffClicks, 1) end
+  clicks.entry, clicks.left = e, 1
+  for _, ev in ipairs(CLICK_EVENTS) do pcall(clicks.RegisterEvent, clicks, ev) end
+  clicks:Show()
+end
+clicks:SetScript("OnEvent", function(self, event, unit, arg2, arg3, arg4)
+  local e = self.entry
+  if not e or #e.said >= 6 then return end
+  local what
+  if event == "UI_ERROR_MESSAGE" then what = arg2
+  else
+    if isSecret(unit) or unit ~= "player" then return end
+    what = event == "UNIT_SPELLCAST_SENT" and arg4 or arg3
+  end
+  e.said[#e.said + 1] = event:gsub("^UNIT_SPELLCAST_", "") .. " " .. (isSecret(what) and "(hidden)" or tostring(what):sub(1, 80))
+end)
+clicks:SetScript("OnUpdate", function(self, dt)
+  self.left = (self.left or 0) - (tonumber(dt) or 0)
+  if self.left > 0 then return end
+  for _, ev in ipairs(CLICK_EVENTS) do pcall(self.UnregisterEvent, self, ev) end
+  self.entry = nil
+  self:Hide()
+end)
 
 -- ---------- events ----------
 local evFrame = CreateFrame("Frame")
