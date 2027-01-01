@@ -1,7 +1,7 @@
 -- Healthstones for your group (part of JB Warlock Sixty, Warlock only): who still needs one from you.
 --
 -- The box in the buffs bar (RaidBuffs.lua) is always there: 1 or 0 for your own, and a click makes one.
--- In a party, or a raid group of up to 20 (not a battleground), everyone is owed a Healthstone, you too. The box
+-- In a party or raid of any size (not a battleground; until 1.33.0 raids of more than 20 were left out), everyone is owed a Healthstone, you too. The box
 -- shows how many have one, "3/10", in red, yellow and green, and glows until it's everyone. You count as having one while
 -- there's one in your bags. The others count once a trade with a Healthstone from you went through.
 --   Click with none in your bags: casts Create Healthstone.
@@ -28,7 +28,6 @@ ns = ns or {}
 local M = {}
 ns.stones = M
 
-local MAX = 20      -- bigger raids aren't tracked
 local TRADE = 2     -- CheckInteractDistance: near enough to trade
 local KEEP = 4 * 3600 -- an old group's list is dropped after this many seconds unseen
 -- Best first. Forever can use other IDs, so anything named "...Healthstone" counts too.
@@ -140,12 +139,14 @@ local function forget()
 end
 
 -- A group this can keep track of?
+-- If not, the second result says why, for Diagnostics.
 local function group()
-  if not (IsInGroup and IsInGroup()) then return false end
+  if not (IsInGroup and IsInGroup()) then return false, "not in a group" end
   local n = ask(GetNumGroupMembers) or 0
-  if n < 2 or n > MAX then return false end
+  if n < 2 then return false, "a group of " .. n end
   local _, kind = ask(IsInInstance)
-  return kind ~= "pvp" and kind ~= "arena"
+  if kind == "pvp" or kind == "arena" then return false, "in a battleground or arena" end
+  return true
 end
 --- ...and does: not switched off with the list's goodbye line.
 function M.on() return group() and not store().off end
@@ -256,7 +257,7 @@ local function diag()
   local n, of = tally()
   local on = ask(C_CVar and C_CVar.GetCVar or GetCVar, "damageMeterEnabled")
   local line = ("%s; %d in bags%s; casts %s; last trade: %s; WoW's meter: %s, %d fights, read %d players, %d Healthstones in them, %d hidden, other heals: %s; uses noticed %d; yours healed %s in %d uses, best %s; fights with %d or more using one: %d; chat: %s, %s, group and whispers read %d, hidden %d"):format(
-    M.on() and ("%d/%d have one"):format(n, of) or "not in a group of up to 20", bag.n, bag.name and (" (" .. bag.name .. ", item " .. bag.id .. ")") or "",
+    M.on() and ("%d/%d have one"):format(n, of) or "not counting: " .. (select(2, group()) or "off for this group"), bag.n, bag.name and (" (" .. bag.name .. ", item " .. bag.id .. ")") or "",
     createSpell(), note.trade or "none yet", not C_DamageMeter and "none" or on == "1" and "on" or "setting " .. tostring(on), meter.fights, meter.players, meter.stones, meter.hidden,
     meter.names and #meter.names > 0 and table.concat(meter.names, ", ") or "none", meter.used,
     commas(book().sum), book().n, commas(book().best or 0), M.CLOSE, type(book().saves) == "table" and book().saves.n or 0, book().quiet and "off" or M.locked() and "WoW hides it here" or "open", note.chat or "nothing posted yet", note.read or 0, note.hid or 0)
@@ -1078,7 +1079,8 @@ function M.show(box, st)
     end)
   end
   local i, y = 0, 6
-  local function add(text, r, g, b, act, high)
+  local wide = not st.off and #(st.members or {}) > 20 and 2 or 1 -- (a big raid's names go in two columns, to fit the screen)
+  local function add(text, r, g, b, act, high, col)
     i = i + 1
     local l = lineAt(i)
     l.text:SetText(text)
@@ -1087,9 +1089,9 @@ function M.show(box, st)
     l:EnableMouse(act ~= nil)
     l:SetHeight(high or ROW)
     l:ClearAllPoints()
-    l:SetPoint("TOPLEFT", 6, -y)
+    l:SetPoint("TOPLEFT", 6 + ((col or 1) - 1) * WIDE, -y)
     l:Show()
-    y = y + (high or ROW)
+    if not col or col == wide then y = y + (high or ROW) end
   end
   local h, s = book(), store()
   if st.off then
@@ -1098,13 +1100,15 @@ function M.show(box, st)
     add("Click here to turn it back on", 0.35, 1, 0.45, M.back)
   else
     add(("Healthstones (%d/%d)"):format(st.have or 0, st.total or 0), 1, 0.82, 0)
-    for _, p in ipairs(st.members or {}) do
+    for k, p in ipairs(st.members or {}) do
+      local col = wide > 1 and (k - 1) % wide + 1 or nil
       local who = p.name .. (p.me and " (you)" or "") .. (p.online and "" or " (offline)")
       local act = not p.me and function() M.skip(p.guid) end or nil
-      if p.skip then add("  x " .. who .. " skipped", 0.6, 0.6, 0.6, act)
-      elseif p.has then add("  + " .. who, 0.35, 1, 0.45, act)
-      else add("  - " .. who .. " needs one", 1, 0.38, 0.38, act) end
+      if p.skip then add("  x " .. who .. " skipped", 0.6, 0.6, 0.6, act, nil, col)
+      elseif p.has then add("  + " .. who, 0.35, 1, 0.45, act, nil, col)
+      else add("  - " .. who .. " needs one", 1, 0.38, 0.38, act, nil, col) end
     end
+    if wide > 1 and #st.members % wide > 0 then y = y + ROW end -- (the last line was only half full)
     local left = (st.total or 0) - (st.have or 0)
     if not h.quiet then
       y = y + 4
@@ -1126,7 +1130,7 @@ function M.show(box, st)
     add(h.quiet and "Done here: tracker off" or "Done here: say thanks with the totals, tracker off", 1, 0.62, 0.2, M.bye)
   end
   for k = i + 1, #tip.rows do tip.rows[k]:Hide() end
-  tip:SetSize(WIDE, y + 6)
+  tip:SetSize(WIDE * wide, y + 6)
   if tipBox ~= box or not tip:IsShown() then
     tipBox = box
     local x, mid = ask(box.GetCenter, box), ask(UIParent.GetCenter, UIParent)

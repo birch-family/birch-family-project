@@ -9,7 +9,7 @@
 --   7. Food (Well Fed)             (the bag food with the most Spell Damage, else Intellect, Stamina or
 --                                   Spirit, read from its tooltip; count, click to eat, countdown + glow)
 --   8. Soulstone                   (tracks cast/target + 30m cooldown; click to use or create)
---   9. Healthstones                (1 or 0 in your bags; in a party or a raid of up to 20, "3/5": who still needs one; Stones.lua)
+--   9. Healthstones                (1 or 0 in your bags; in a party or raid, "3/5": who still needs one; Stones.lua)
 --  10. Raid group buffs (X/Y)      (green/yellow/red summary; hover for missing list, click to post to party or raid chat)
 --
 -- On a Hunter the bar shows Hunter boxes instead (HUNTER_SLOTS below), which follow what the
@@ -2154,7 +2154,7 @@ function showSlotTooltip(self, slot)
     if st.restart then GameTooltip:AddLine("Quit WoW and start it again to finish the addon's update. A reload isn't enough this time.", 1, 0.82, 0.2, true)
     elseif not st.total then
       GameTooltip:AddLine(st.active and "You have one." or "You have none.", 1, 1, 1)
-      GameTooltip:AddLine("In a party, or a raid of up to 20, this shows who still needs one from you.", 0.75, 0.75, 0.75, true)
+      GameTooltip:AddLine("In a party or raid this shows who still needs one from you.", 0.75, 0.75, 0.75, true)
     end
   elseif slot.kind == "ammo" then
     local good = st.active

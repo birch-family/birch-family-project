@@ -1970,8 +1970,18 @@ end
   boss = "Player-1-3"; T = T + 1; fire("GROUP_JOINED", 1, "Party-0-2"); settle()
   place = "pvp"; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.shown and b.timer.text == "" and b.count.text == "0" and not b.glow.shown, "a battleground is like solo: " .. b.timer.text); place = "raid"
   for i = 11, 21 do raid[i] = { name = "Extra" .. i, guid = "Player-1-" .. i, yards = 90, online = true } end
-  T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "" and b.count.text == "0" and not b.glow.shown, "and so is a raid of more than 20"); raid[21] = nil
+  T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "0/21" and b.glow.shown, "a raid of more than 20 counts too: " .. b.timer.text)
+  for i = 22, 40 do raid[i] = { name = "Extra" .. i, guid = "Player-1-" .. i, yards = 90, online = true } end
+  T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.timer.text == "0/40", "a raid of 40: " .. b.timer.text)
+  do
+    local function high() tip(); return JBHealthstoneTip.height, JBHealthstoneTip.width end
+    local all, w = high(); local text = tip()
+    check(text:find("Raider2", 1, true) and text:find("Extra40", 1, true) and w == 540 and all < 560, ("its list has everybody, in two columns that fit the screen: %s x %s"):format(tostring(w), tostring(all)))
+    raid[40] = nil; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(high() == all, "39: the half line counts")
+  end
+  for i = 21, 40 do raid[i] = nil end
   T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle(); check(b.shown and b.timer.text == "0/20", "a raid of 20: 0/20")
+  tip(); check(JBHealthstoneTip.width == 270, "...in one column")
   check(WarlockSixtyDB.diag.stones:find("casts Create Healthstone; last trade: ", 1, true), "Diagnostics: " .. WarlockSixtyDB.diag.stones)
   inRaidFlag = false; T = T + 1; fire("GROUP_ROSTER_UPDATE"); settle()
   check(not b.timer.text:find("/", 1, true) and not b.glow.shown and WarlockSixtyDB.opt.stones == nil, "leaving the raid clears it")

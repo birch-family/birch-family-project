@@ -645,8 +645,8 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   Brilliance, Prayer of Fortitude, Gift of the Wild, and Greater Blessings—are present or missing,
   and click to post any missing buffs to raid chat in a raid, party chat in a party, or a thank-you there when you have them all). A line filled by another spell names it:
   `+ Arcane Intellect (Arcane Brilliance)`.
-  **Healthstones** (1.32.0, `Stones.lua`, Warlock only), between the soulstone and the raid buffs. Solo: a green 1 in the corner
-  with one in your bags, a red 0 without, and a click makes one. In a party, or a raid group of up to 20, not in a battleground,
+  **Healthstones** (1.33.1, `Stones.lua`, Warlock only), between the soulstone and the raid buffs. Solo: a green 1 in the corner
+  with one in your bags, a red 0 without, and a click makes one. In a party or raid of any size, not in a battleground,
   it shows how many have a Healthstone ("3/5") and glows until everyone does: red, yellow with two (or a quarter of a big
   raid) still missing, then green.
   Everyone is owed one from the start; you count while
@@ -654,7 +654,7 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
   - **Click** with none in your bags: Create Healthstone. With one: it targets the nearest player you owe, opens the trade
     and puts the stone in; you press Trade. In a raid WoW gives no positions, so "nearest" goes by steps: trading range,
     28, 40 yards, further. Too far to trade: it targets them and says so.
-  - **Hover over it** for a list of everyone: `+` has one, `-` needs one, `x` skipped. It stays while the cursor is on it. The
+  - **Hover over it** for a list of everyone: `+` has one, `-` needs one, `x` skipped (two columns with more than 20). It stays while the cursor is on it. The
     count is kept over a `/reload`, and cleared when you leave the group.
   - **Click a name** to skip them (another warlock looks after them): not counted, not traded, their uses ignored. A whisper
     tells them. "Healthstone please", or something like it that names the stone, whispered or in group chat puts them back, and so does
