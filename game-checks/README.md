@@ -628,8 +628,10 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
 - **Loot tracking** (on/off, off to start with): see "Loot bags on bodies and chests".
 - **Raid buffs bar** (on/off, `/w60 buffs`). A vertical column of clickable boxes on the left edge of
   the screen tuned for an Affliction Warlock in Forever: **Flask of Supreme Power**, **Elixirs** (Elixir of Shadow
-  Power, Greater Arcane Elixir and Elixir of the Phalanx: "2/3" are on you, red with none, yellow with one or two, green with
-  all, and the shortest time left in the corner. Hover over it and a row opens to the right, in a fight too, with a box to
+  Power, Greater Arcane Elixir, Elixir of the Phalanx and any one of the five with +2% crit: Owl, Sages, Whale, Mongoose or
+  Grizzly. "2/4" are on you, red with none or one, yellow with two or three, green with all, and the shortest time left in the
+  corner. Without the raid buff itself, Owl also counts as Arcane Intellect in the raid buffs box, and Sages or Whale as Divine
+  Spirit. Hover over it and a row opens to the right, in a fight too, with a box to
   click for each: bag count, time left, green on you, yellow under 5 minutes, red missing. A click on the box itself drinks
   the first one missing that's in your bags; in a fight WoW keeps that choice as it was when the fight began),
   **Demonic Sacrifice**, **Demon Armor** (the best rank you know; what WoW answers to a click on
