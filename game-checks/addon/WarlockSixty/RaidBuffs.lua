@@ -1,7 +1,7 @@
 -- Raid buffs bar (part of JB Warlock Sixty): a vertical column of clickable boxes on the left
 -- side of the screen, tuned for an Affliction Warlock in World of Warcraft: Forever.
 --   1. Flask of Supreme Power      (bag count, click to drink, countdown + glow if missing/<5m)
---   2. Elixir of Shadow Power      (bag count, click to drink, countdown + glow if missing/<5m)
+--   2. Elixirs                     ("2/3" on you: Shadow Power, Greater Arcane, the Phalanx; hover for a box to drink each)
 --   3. Demonic Sacrifice           (click to cast, countdown + glow if missing/<5m)
 --   4. Demon Armor                 (click to cast, countdown + glow if missing/<5m)
 --   5. Major Spellstone            (bag count, click to apply or create, countdown + glow)
@@ -48,10 +48,16 @@ local SLOTS = {
     icon = "Interface\\Icons\\INV_Potion_41",
   },
   {
-    id = "elixir", label = "Elixir of Shadow Power", kind = "item",
-    items = { { 9264, "Elixir of Shadow Power" } },
-    auras = { "shadow power" },
-    spellIDs = { 11474 },
+    -- "2/3": how many of these are on you. Hovering opens a row with a box for each (buildElixirs).
+    id = "elixir", label = "Elixirs", kind = "elixirs",
+    elixirs = {
+      { label = "Elixir of Shadow Power", items = { { 9264, "Elixir of Shadow Power" } }, auras = { "shadow power" }, spellIDs = { 11474 },
+        icon = "Interface\\Icons\\INV_Potion_46" },
+      { label = "Greater Arcane Elixir", items = { { 13454, "Greater Arcane Elixir" } }, auras = { "greater arcane elixir" }, spellIDs = { 17539 },
+        icon = "Interface\\Icons\\INV_Potion_25" },
+      { label = "Elixir of the Phalanx", items = { { 250329, "Elixir of the Phalanx" } }, auras = { "phalanx" }, spellIDs = {},
+        icon = "Interface\\Icons\\INV_Potion_43" },
+    },
     raidOnlyGlow = true,
     icon = "Interface\\Icons\\INV_Potion_46",
   },
@@ -1509,6 +1515,69 @@ local function drawStones(b, st)
   end
 end
 
+--- The Elixirs box: "2/3" on you, coloured like the raid-buffs box, with the shortest time left in its corner; and the
+--- row that opens beside it: each one's bag count, time left, and green (on you), yellow (under 5 minutes) or red.
+local elixirRow -- { fly = the row's frame, boxes = {} }
+local function drawElixirs(b, st, now)
+  local parts, n, least = st.parts or {}, 0, nil
+  for i, p in ipairs(parts) do
+    local rem = p.active and p.exp > 0 and p.exp - now or 0
+    if p.active then
+      n = n + 1
+      if rem > 0 and (not least or rem < least) then least = rem end
+    end
+    local box = elixirRow and elixirRow.boxes[i]
+    if box then
+      local low = rem > 0 and rem <= LOW_SECS
+      box.icon:SetTexture(p.icon)
+      if box.icon.SetDesaturated then box.icon:SetDesaturated(not p.active and p.count == 0) end
+      box.count:SetText(tostring(p.count))
+      if p.count == 0 then box.count:SetTextColor(1, 0.35, 0.35) else box.count:SetTextColor(1, 1, 1) end
+      box.timer:SetText(rem > 0 and fmtTime(rem) or "")
+      if low then box.timer:SetTextColor(1, 0.82, 0.2) else box.timer:SetTextColor(1, 1, 1) end
+      if low then setBorder(box, 1, 0.80, 0.20, 1) elseif p.active then setBorder(box, 0.35, 0.90, 0.32, 1) else setBorder(box, 0.95, 0.30, 0.30, 1) end
+    end
+  end
+  local missing = #parts - n
+  b.icon:SetAlpha(0.45) -- (dimmed, so the number on it reads)
+  b.timer:SetText(n .. "/" .. #parts)
+  b.count:SetText(least and fmtTime(least) or "")
+  if least and least <= LOW_SECS then b.count:SetTextColor(1, 0.82, 0.2) else b.count:SetTextColor(1, 1, 1) end
+  b.count:Show()
+  if missing == 0 then
+    b.timer:SetTextColor(0.35, 1, 0.45); b.bg:SetColorTexture(0.08, 0.24, 0.10, 0.92); setBorder(b, 0.35, 0.90, 0.32, 1)
+  elseif missing <= 2 then
+    b.timer:SetTextColor(1, 0.86, 0.28); b.bg:SetColorTexture(0.26, 0.20, 0.05, 0.92); setBorder(b, 1, 0.80, 0.20, 1)
+  else
+    b.timer:SetTextColor(1, 0.38, 0.38); b.bg:SetColorTexture(0.28, 0.07, 0.08, 0.92); setBorder(b, 0.95, 0.30, 0.30, 1)
+  end
+end
+
+--- What's on you and in your bags, per elixir. unsure: WoW hides buffs now, so one that was on stays on until its time is up.
+local function readElixirs(slot, auras, now, unsure, was)
+  local parts, seen = {}, {}
+  for i, e in ipairs(slot.elixirs) do
+    local n, _, ic, id = scanItems(e.items)
+    -- the buff usually has the number of the spell drinking it casts: asked from WoW, as Forever's own aren't known here
+    local ask = not e.use and ((C_Item and C_Item.GetItemSpell) or GetItemSpell)
+    if ask then
+      local ok, _, spell = pcall(ask, e.items[1][1])
+      spell = ok and safeNum(spell) or 0
+      if spell > 0 then e.use = spell; e.spellIDs[#e.spellIDs + 1] = spell end
+    end
+    local hit, old = findAura(auras, e.auras, e.spellIDs), was and was[i]
+    local p = { count = n, id = id or e.items[1][1], icon = ic or e.icon, active = false, exp = 0 }
+    if hit then p.active, p.exp, p.name = true, hit.exp and hit.exp > 0 and hit.exp or (old and old.exp > now and old.exp or 0), hit.name
+    elseif unsure and old and old.active and (old.exp == 0 or old.exp > now) then p.active, p.exp, p.name = true, old.exp, old.name end
+    parts[i] = p
+    seen[i] = ("%s: %s, spell %s"):format(e.label, p.active and "on (" .. tostring(p.name) .. ")" or "off", tostring(e.use or "?"))
+  end
+  local diag = WarlockSixtyDB and WarlockSixtyDB.diag
+  local line = table.concat(seen, "; ")
+  if type(diag) == "table" and diag.elixirs ~= line then diag.elixirs = line end
+  return parts
+end
+
 local function updateTimers(now)
   if not bar or not bar:IsShown() then return end
   local raid = inRaid()
@@ -1550,6 +1619,7 @@ local function updateTimers(now)
         setBorder(b, 0.35, 0.30, 0.48, 0.9)
       end
       if slot.kind == "stones" then drawStones(b, st) end
+      if slot.kind == "elixirs" then drawElixirs(b, st, now) end
       if b.icon and b.icon.SetDesaturated then
         b.icon:SetDesaturated((st.unknown or (slot.kind == "gem" and st.count == 0) or (slot.kind == "tracking" and not st.active)
           or (not st.active and st.cdExp and st.cdExp > now) or (not st.active and st.count == 0 and slot.kind ~= "spell" and slot.kind ~= "spellstone" and slot.kind ~= "soulstone" and slot.kind ~= "gem" and slot.kind ~= "stones")) and true or false)
@@ -1581,7 +1651,7 @@ local function layout()
   bar:SetSize(SIZE + PAD * 2, PAD + HEAD + n * (SIZE + GAP) - GAP + PAD)
 end
 
-local showSlotTooltip, noteClick -- (below)
+local showSlotTooltip, noteClick, placeElixirs -- (below)
 local function refresh()
   if not bar then return end
   local now = (GetTime and GetTime()) or 0
@@ -1619,6 +1689,22 @@ local function refresh()
       st.count, st.bestName = n, best
       st.icon = (not slot.fixedIcon and ic) or slot.icon
       if best then st.macro = "/use " .. (bestId and ("item:" .. bestId) or best) end
+    elseif slot.kind == "elixirs" then
+      st.parts = readElixirs(slot, auras, now, inCombat or hadSecret, st.parts)
+      -- On when all are. A click on the box itself drinks the first one missing that's in your bags, else the one running out.
+      local all, first, last = true, nil, nil
+      for _, p in ipairs(st.parts) do
+        if not p.active then
+          all = false
+          if not first and p.count > 0 then first = p end
+        elseif p.exp > 0 and (not st.least or p.exp < st.least) then
+          st.least = p.exp
+          last = p.count > 0 and p.exp - now <= LOW_SECS and p or nil
+        end
+      end
+      st.active, st.exp, st.least = all, all and st.least or 0, nil
+      first = first or last
+      if first then st.macro = "/use item:" .. first.id end
     elseif slot.kind == "oil" then
       local n, best, ic, bestId = scanItems(slot.items, slot.countCharges)
       st.count, st.bestName = n, best
@@ -2035,6 +2121,7 @@ local function refresh()
     if diag and diag.hunterBar ~= seen then diag.hunterBar = seen end
   end
   layout()
+  placeElixirs()
   applyMacros()
   updateTimers(now)
 end
@@ -2082,7 +2169,87 @@ local function attachDrag(frame, needShift)
   end)
 end
 
+-- The row that opens to the right of the Elixirs box (to the left where the screen ends): a box to click for each elixir.
+-- WoW's own hover code opens and closes it, as an addon may not show or hide buttons that use items in a fight.
+local OPEN = [[
+  local fly = self:GetFrameRef("fly")
+  if fly then
+    fly:Show()
+    fly:RegisterAutoHide(0.35)
+    fly:AddToAutoHide(self)
+  end
+]]
+function placeElixirs()
+  if not elixirRow or elixirRow.fly:IsShown() or (InCombatLockdown and InCombatLockdown()) then return end
+  local b, fly = elixirRow.owner, elixirRow.fly
+  local right, edge = b:GetRight(), UIParent:GetRight()
+  local left = type(right) == "number" and type(edge) == "number" and right + fly.wide > edge
+  if elixirRow.left == left then return end
+  elixirRow.left = left
+  fly:ClearAllPoints()
+  if left then fly:SetPoint("RIGHT", b, "LEFT", 0, 0) else fly:SetPoint("LEFT", b, "RIGHT", 0, 0) end
+end
+local function buildElixirs(b, slot, half)
+  local fly = CreateFrame("Frame", "JBElixirRow", b, "SecureFrameTemplate")
+  local n = #slot.elixirs
+  fly.wide = PAD * 2 + n * (SIZE + GAP) - GAP + 4
+  fly:SetSize(fly.wide, SIZE + PAD * 2)
+  fly:SetFrameStrata("HIGH")
+  local bg = fly:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetColorTexture(0.06, 0.04, 0.10, 0.92)
+  elixirRow = { fly = fly, owner = b, boxes = {} }
+  for i, e in ipairs(slot.elixirs) do
+    local x = CreateFrame("Button", "JBElixirBtn" .. i, fly, "SecureActionButtonTemplate")
+    x:SetSize(SIZE, SIZE)
+    x:SetPoint("LEFT", fly, "LEFT", PAD + 2 + (i - 1) * (SIZE + GAP), 0)
+    x:RegisterForClicks("LeftButton" .. half, "RightButton" .. half)
+    x:SetAttribute("type", "macro")
+    x:SetAttribute("macrotext", "/use item:" .. e.items[1][1])
+    x.icon = x:CreateTexture(nil, "ARTWORK")
+    x.icon:SetAllPoints()
+    x.icon:SetTexture(e.icon)
+    x:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
+    addBorder(x, 2)
+    x.timer = x:CreateFontString(nil, "OVERLAY")
+    x.timer:SetFont("Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
+    x.timer:SetPoint("CENTER", 0, 2)
+    x.count = x:CreateFontString(nil, "OVERLAY")
+    x.count:SetFont("Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
+    x.count:SetPoint("BOTTOMRIGHT", -1, 1)
+    x:SetScript("OnEnter", function(self)
+      local p = state[slot.id] and state[slot.id].parts and state[slot.id].parts[i]
+      if not p then return end
+      GameTooltip:SetOwner(self, "ANCHOR_NONE") -- (above the row: beside the box it would cover the next one)
+      GameTooltip:ClearAllPoints()
+      GameTooltip:SetPoint("BOTTOMLEFT", fly, "TOPLEFT", 0, 4)
+      GameTooltip:SetText(e.label, 1, 0.82, 0)
+      local rem = p.active and p.exp > 0 and p.exp - ((GetTime and GetTime()) or 0) or 0
+      if p.active then GameTooltip:AddLine("Active" .. (rem > 0 and ", " .. fmtTime(rem) .. " left" or ""), 0.35, 1, 0.45)
+      else GameTooltip:AddLine("Not active", 1, 0.38, 0.38) end
+      GameTooltip:AddLine("In your bags: " .. p.count, 1, 1, 1)
+      if p.count > 0 then GameTooltip:AddLine("Click to drink", 0.7, 0.9, 1) end
+      GameTooltip:Show()
+    end)
+    x:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    elixirRow.boxes[i] = x
+  end
+  fly:Hide()
+  b:SetAttribute("_onenter", OPEN)
+  if SecureHandlerSetFrameRef then SecureHandlerSetFrameRef(b, "fly", fly) end
+  placeElixirs()
+end
+--- Crossing the box too fast for WoW's hover code would leave the row open: out of a fight it's closed here.
+local function tidyElixirs()
+  local r = elixirRow
+  if not r or not r.fly:IsShown() or (InCombatLockdown and InCombatLockdown()) then if r then r.out = nil end return end
+  if r.fly:IsMouseOver() or r.owner:IsMouseOver() then r.out = nil; return end
+  r.out = (r.out or 0) + 1
+  if r.out >= 3 then r.out = nil; r.fly:Hide() end
+end
+
 function showSlotTooltip(self, slot)
+  if slot.kind == "elixirs" then GameTooltip:Hide(); return end -- (the row that opens says it all)
   local hs = slot.kind == "stones" and state[slot.id]
   if hs and (hs.total or hs.off) and not hs.restart then -- in a group: a list with names to click (Stones.lua)
     GameTooltip:Hide()
@@ -2315,7 +2482,8 @@ local function build()
 
   for i, slot in ipairs(SLOTS) do
     local y = -(PAD + HEAD + (i - 1) * (SIZE + GAP))
-    local b = CreateFrame("Button", "JBRaidBuffsBtn" .. i, bar, "SecureActionButtonTemplate")
+    local b = CreateFrame("Button", "JBRaidBuffsBtn" .. i, bar,
+      slot.kind == "elixirs" and "SecureActionButtonTemplate,SecureHandlerEnterLeaveTemplate" or "SecureActionButtonTemplate")
     b:SetSize(SIZE, SIZE)
     b:SetPoint("TOPLEFT", PAD, y)
     b:RegisterForClicks("LeftButton" .. half, "RightButton" .. half)
@@ -2369,7 +2537,7 @@ local function build()
     b.timer = b:CreateFontString(nil, "OVERLAY")
     b.timer:SetFont("Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
     b.timer:SetPoint("CENTER", 0, 2)
-    if slot.kind == "stones" then -- (a colour behind the picture, like the raid-buffs box)
+    if slot.kind == "stones" or slot.kind == "elixirs" then -- (a colour behind the picture, like the raid-buffs box)
       b.bg = b:CreateTexture(nil, "BACKGROUND")
       b.bg:SetAllPoints()
       b.timer:SetFont("Fonts\\FRIZQT__.TTF", 13, "OUTLINE")
@@ -2399,8 +2567,13 @@ local function build()
       b:HookScript("PreClick", function(self, click) local ok, err = pcall(noteClick, slot, self, click); if not ok and ns.noteError then ns.noteError("Buff click", err) end end)
     end
 
-    b:SetScript("OnEnter", function(self) showSlotTooltip(self, slot) end)
-    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    if slot.kind == "elixirs" then
+      buildElixirs(b, slot, half)
+      b:HookScript("OnEnter", function(self) showSlotTooltip(self, slot) end) -- (WoW's own OnEnter opens the row: it has to stay)
+    else
+      b:SetScript("OnEnter", function(self) showSlotTooltip(self, slot) end)
+      b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
     b.slot = slot
     buttons[i] = b
   end
@@ -2442,6 +2615,7 @@ local function build()
     if elapsed >= 1 then
       elapsed = 0
       updateTimers((GetTime and GetTime()) or 0)
+      tidyElixirs()
     end
   end)
 
@@ -2647,5 +2821,5 @@ ns.raidBuffs = {
   SLOTS = SLOTS,
   RAID_BUFFS = RAID_BUFFS,
   -- for tools/addon-sim.lua
-  ui = function() return { bar = bar, buttons = buttons, raidBtn = raidBtn, state = state, raidState = raidState } end,
+  ui = function() return { bar = bar, buttons = buttons, raidBtn = raidBtn, elixirs = elixirRow, state = state, raidState = raidState } end,
 }
