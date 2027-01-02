@@ -627,8 +627,12 @@ shards than their materials cost, for **10 of each** (`Disenchant.lua`).
 - **Checklist** opens the checklist window.
 - **Loot tracking** (on/off, off to start with): see "Loot bags on bodies and chests".
 - **Raid buffs bar** (on/off, `/w60 buffs`). A vertical column of clickable boxes on the left edge of
-  the screen tuned for an Affliction Warlock in Forever: **Flask of Supreme Power**, **Elixir of
-  Shadow Power**, **Demonic Sacrifice**, **Demon Armor** (the best rank you know; what WoW answers to a click on
+  the screen tuned for an Affliction Warlock in Forever: **Flask of Supreme Power**, **Elixirs** (Elixir of Shadow
+  Power, Greater Arcane Elixir and Elixir of the Phalanx: "2/3" are on you, red with none, yellow with one or two, green with
+  all, and the shortest time left in the corner. Hover over it and a row opens to the right, in a fight too, with a box to
+  click for each: bag count, time left, green on you, yellow under 5 minutes, red missing. A click on the box itself drinks
+  the first one missing that's in your bags; in a fight WoW keeps that choice as it was when the fight began),
+  **Demonic Sacrifice**, **Demon Armor** (the best rank you know; what WoW answers to a click on
   either of these two is kept in the log, the last 12), **Major Spellstone** (with none in your
   bags it casts Create Spellstone; with one, it applies it to your main hand like Wizard Oil. Any
   bag item named "…Spellstone…" counts, whatever its item ID, and Diagnostics shows which stone it

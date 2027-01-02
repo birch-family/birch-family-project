@@ -88,6 +88,8 @@ function W:GetFrameLevel() return self.frameLevel or 1 end
 function W:SetFrameLevel(l) self.frameLevel = l end
 function W:RegisterForClicks(...) self.clicks = { ... } end
 function W:Click() if self.scripts.OnClick then self.scripts.OnClick(self, "LeftButton") end end
+refs = {} -- frames handed to WoW's secure code: [frame] = { label = frame }
+function SecureHandlerSetFrameRef(f, label, ref) refs[f] = refs[f] or {}; refs[f][label] = ref end
 function CreateFrame(_, name, parent)
   local w = widget(name)
   w.parent = parent
@@ -1411,8 +1413,57 @@ local byId = {}
 for _, b in ipairs(rbUi.buttons) do byId[b.slot.id] = b end
 check(byId.flask.count.text == "2" and byId.flask.attrs.macrotext == "/use item:13512" and not byId.flask.glow.shown,
   "Flask of Supreme Power shows bag count, clicks to drink, and does not glow solo/party")
-check(byId.elixir.count.text == "3" and byId.elixir.attrs.macrotext == "/use item:9264" and not byId.elixir.glow.shown,
-  "Elixir of Shadow Power shows bag count, clicks to drink, and does not glow solo/party")
+do -- three elixirs in one box, with a row of their own
+  local b, row = byId.elixir, rbMod.ui().elixirs
+  local function red(f) return f.borders[1].color[1] > 0.9 and f.borders[1].color[2] < 0.4 end
+  local function yellow(f) return f.borders[1].color[1] > 0.9 and f.borders[1].color[2] > 0.7 end
+  local function green(f) return f.borders[1].color[2] > 0.8 and f.borders[1].color[1] < 0.4 end
+  local function on(...) auras = { ... }; rbMod.refresh() end
+  local was = auras
+  check(b.timer.text == "0/3" and red(b) and not b.glow.shown and b.attrs.macrotext == "/use item:9264", "none of the three elixirs: 0/3, red, no glow solo, and a click drinks the one in your bags: " .. b.timer.text)
+  check(#row.boxes == 3 and row.boxes[1].attrs.macrotext == "/use item:9264" and row.boxes[2].attrs.macrotext == "/use item:13454" and row.boxes[3].attrs.macrotext == "/use item:250329", "the row has a box to drink each")
+  check(row.boxes[1].count.text == "3" and row.boxes[2].count.text == "0" and red(row.boxes[1]), "...with how many are in your bags, red while it's missing")
+  check(not row.fly.shown and b.attrs._onenter:find("fly:Show()", 1, true) and refs[b] and refs[b].fly == row.fly, "the row is closed until you hover: WoW's own hover code opens it")
+  check(row.fly.at[1] == "LEFT" and row.fly.at[2] == b and row.fly.at[3] == "RIGHT", "...to the right of the box")
+  on({ name = "Shadow Power", dur = 1800, exp = T + 1500 })
+  check(b.timer.text == "1/3" and yellow(b) and b.count.text == "25m" and green(row.boxes[1]) and row.boxes[1].timer.text == "25m" and b.attrs.macrotext == "", "one on: 1/3, yellow, its time in the corner; nothing else in the bags, so a click does nothing: " .. b.timer.text .. " " .. b.count.text)
+  bags[13454], bags[250329] = 2, 1; fire("BAG_UPDATE_DELAYED"); settle(); rbMod.refresh()
+  check(b.attrs.macrotext == "/use item:13454" and row.boxes[2].count.text == "2" and row.boxes[3].count.text == "1", "a click drinks the first one missing: " .. b.attrs.macrotext)
+  on({ name = "Shadow Power", dur = 1800, exp = T + 1500 }, { name = "Greater Arcane Elixir", dur = 3600, exp = T + 3000 })
+  check(b.timer.text == "2/3" and yellow(b) and b.attrs.macrotext == "/use item:250329", "two on: 2/3, still yellow")
+  on({ name = "Shadow Power", dur = 1800, exp = T + 1500 }, { name = "Arcane Elixir", dur = 1800, exp = T + 3000 })
+  check(b.timer.text == "1/3", "a plain Arcane Elixir isn't the Greater one")
+  local three = { { name = "Shadow Power", dur = 1800, exp = T + 1500 }, { name = "Greater Arcane Elixir", dur = 3600, exp = T + 3000 }, { name = "Elixir of the Phalanx", dur = 1800, exp = T + 1700 } }
+  on(unpack(three))
+  check(b.timer.text == "3/3" and green(b) and b.count.text == "25m" and b.attrs.macrotext == "", "all three: 3/3, green, and a click wastes none")
+  three[1].exp = T + 200; on(unpack(three))
+  check(green(b) and yellow(row.boxes[1]) and b.attrs.macrotext == "/use item:9264", "one running out: a click drinks it again")
+  -- a fight hides buffs: what was on stays on, until its time is up
+  three[1].exp = T + 1500; on(unpack(three))
+  local combat = InCombatLockdown; InCombatLockdown = function() return true end
+  on(); check(b.timer.text == "3/3", "in a fight, with the buffs hidden, they stay counted")
+  T = T + 1600; rbMod.refresh(); check(b.timer.text == "2/3", "...until their time is up: " .. b.timer.text); T = T - 1600
+  InCombatLockdown = combat; on(); check(b.timer.text == "0/3", "out of the fight it's looked at again")
+  -- the spell an elixir casts is asked from WoW, so a buff by another name is known by its number
+  local item = GetItemSpell
+  GetItemSpell = function(id) if id == 250329 then return "Drink", 1300001 end return item(id) end
+  on({ name = "Bulwark", spellId = 1300001, dur = 1800, exp = T + 900 })
+  check(b.timer.text == "1/3" and green(row.boxes[3]) and WarlockSixtyDB.diag.elixirs:find("Phalanx: on (Bulwark), spell 1300001", 1, true), "a buff by another name counts by its number: " .. WarlockSixtyDB.diag.elixirs)
+  GetItemSpell = item
+  -- the row left open by a quick pass of the cursor closes, and stays while you're on it
+  local function over(f, v) f.IsMouseOver = function() return v end end
+  row.fly:Show(); over(row.fly, true); over(b, false)
+  for _ = 1, 5 do rbMod.ui().bar.scripts.OnUpdate(rbMod.ui().bar, 1) end; check(row.fly.shown, "the row stays while you're on it")
+  over(row.fly, false); for _ = 1, 3 do rbMod.ui().bar.scripts.OnUpdate(rbMod.ui().bar, 1) end; check(not row.fly.shown, "...and doesn't stay open without the cursor")
+  -- at the right edge of the screen it opens to the left
+  b.GetRight, UIParent.GetRight = function() return 1200 end, function() return 1229 end; rbMod.refresh()
+  check(row.fly.at[1] == "RIGHT" and row.fly.at[3] == "LEFT", "at the right edge of the screen the row opens to the left")
+  b.GetRight, UIParent.GetRight = nil, nil; rbMod.refresh(); check(row.fly.at[1] == "LEFT", "...and back")
+  row.boxes[2].scripts.OnEnter(row.boxes[2])
+  bags[13454], bags[250329] = nil, nil; fire("BAG_UPDATE_DELAYED"); settle()
+  auras = was; rbMod.refresh()
+  check(b.timer.text == "0/3" and b.attrs.macrotext == "/use item:9264", "back to none")
+end
 check(byId.sacrifice.attrs.macrotext == "/cast Demonic Sacrifice" and byId.sacrifice.glow.shown,
   "Demonic Sacrifice clicks to cast and glows while missing even solo")
 check(byId.armor.attrs.macrotext == "/cast Demon Armor" and byId.armor.glow.shown,
