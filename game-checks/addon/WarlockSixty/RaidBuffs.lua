@@ -1,7 +1,7 @@
 -- Raid buffs bar (part of JB Warlock Sixty): a vertical column of clickable boxes on the left
 -- side of the screen, tuned for an Affliction Warlock in World of Warcraft: Forever.
 --   1. Flask of Supreme Power      (bag count, click to drink, countdown + glow if missing/<5m)
---   2. Elixirs                     ("2/3" on you: Shadow Power, Greater Arcane, the Phalanx; hover for a box to drink each)
+--   2. Elixirs                     ("2/4" on you: Shadow Power, Greater Arcane, the Phalanx, any +2% crit one; hover for a box each)
 --   3. Demonic Sacrifice           (click to cast, countdown + glow if missing/<5m)
 --   4. Demon Armor                 (click to cast, countdown + glow if missing/<5m)
 --   5. Major Spellstone            (bag count, click to apply or create, countdown + glow)
@@ -48,7 +48,7 @@ local SLOTS = {
     icon = "Interface\\Icons\\INV_Potion_41",
   },
   {
-    -- "2/3": how many of these are on you. Hovering opens a row with a box for each (buildElixirs).
+    -- "2/4": how many of these are on you. Hovering opens a row with a box for each (buildElixirs).
     id = "elixir", label = "Elixirs", kind = "elixirs",
     elixirs = {
       { label = "Elixir of Shadow Power", items = { { 9264, "Elixir of Shadow Power" } }, auras = { "shadow power" }, spellIDs = { 11474 },
@@ -57,6 +57,18 @@ local SLOTS = {
         icon = "Interface\\Icons\\INV_Potion_25" },
       { label = "Elixir of the Phalanx", items = { { 250329, "Elixir of the Phalanx" } }, auras = { "phalanx" }, spellIDs = {},
         icon = "Interface\\Icons\\INV_Potion_43" },
+      -- Any of the five with +2% crit, as only one's crit counts. The stat on it stands in for a raid buff that isn't on
+      -- you (raid = its camp kind in RAID_BUFFS); those that can come first. "Elixir of the Sages" (13447) has no crit.
+      { label = "Crit elixir (+2%)", icon = "Interface\\Icons\\INV_Potion_32",
+        items = { { 250337, "Elixir of the Owl" }, { 250338, "Elixir of Sages" }, { 250348, "Elixir of the Whale" },
+          { 13452, "Elixir of the Mongoose" }, { 250351, "Elixir of the Grizzly" } },
+        any = {
+          { raid = "int", auras = { "elixir of the owl" }, spellIDs = {} },
+          { raid = "spirit", auras = { "elixir of sages" }, spellIDs = {} },
+          { raid = "spirit", auras = { "elixir of the whale" }, spellIDs = {} },
+          { auras = { "elixir of the mongoose" }, spellIDs = { 17538 } },
+          { auras = { "elixir of the grizzly" }, spellIDs = {} },
+        } },
     },
     raidOnlyGlow = true,
     icon = "Interface\\Icons\\INV_Potion_46",
@@ -1472,6 +1484,7 @@ local function fmtTime(secs)
 end
 
 -- ---------- secure attributes (deferred if in combat) ----------
+local elixirRow -- the row beside the Elixirs box: { fly = its frame, boxes = {} }
 local function applyMacros()
   if InCombatLockdown and InCombatLockdown() then dirtyAttrs = true; return end
   dirtyAttrs = false
@@ -1483,6 +1496,12 @@ local function applyMacros()
       b:SetAttribute("spell", st.castId)
       b:SetAttribute("macrotext", st.macro or "")
       b.lastMacro, b.lastCast = st.macro, st.castId
+    end
+    if slot.kind == "elixirs" and elixirRow and st and st.parts then -- (the crit one drinks whichever is in your bags)
+      for k, p in ipairs(st.parts) do
+        local box = elixirRow.boxes[k]
+        if box and box.item ~= p.id then box.item = p.id; box:SetAttribute("macrotext", "/use item:" .. p.id) end
+      end
     end
   end
 end
@@ -1515,9 +1534,8 @@ local function drawStones(b, st)
   end
 end
 
---- The Elixirs box: "2/3" on you, coloured like the raid-buffs box, with the shortest time left in its corner; and the
+--- The Elixirs box: "2/4" on you, coloured like the raid-buffs box, with the shortest time left in its corner; and the
 --- row that opens beside it: each one's bag count, time left, and green (on you), yellow (under 5 minutes) or red.
-local elixirRow -- { fly = the row's frame, boxes = {} }
 local function drawElixirs(b, st, now)
   local parts, n, least = st.parts or {}, 0, nil
   for i, p in ipairs(parts) do
@@ -1554,28 +1572,51 @@ local function drawElixirs(b, st, now)
 end
 
 --- What's on you and in your bags, per elixir. unsure: WoW hides buffs now, so one that was on stays on until its time is up.
+--- on = { [n] = { name, exp, raid } }: which of its kinds are on you (only the crit one has more than one).
 local function readElixirs(slot, auras, now, unsure, was)
   local parts, seen = {}, {}
   for i, e in ipairs(slot.elixirs) do
     local n, _, ic, id = scanItems(e.items)
-    -- the buff usually has the number of the spell drinking it casts: asked from WoW, as Forever's own aren't known here
-    local ask = not e.use and ((C_Item and C_Item.GetItemSpell) or GetItemSpell)
-    if ask then
-      local ok, _, spell = pcall(ask, e.items[1][1])
-      spell = ok and safeNum(spell) or 0
-      if spell > 0 then e.use = spell; e.spellIDs[#e.spellIDs + 1] = spell end
+    local p = { count = n, id = id or e.items[1][1], icon = ic or e.icon, active = false, exp = 0, on = {} }
+    local old, names, spells = was and was[i], {}, {}
+    for k, v in ipairs(e.any or { e }) do
+      -- the buff usually has the number of the spell drinking it casts: asked from WoW, as Forever's own aren't known here
+      if not v.use then
+        local item = e.items[k][1]
+        if not v.asked and C_Item and C_Item.RequestLoadItemDataByID then v.asked = true; pcall(C_Item.RequestLoadItemDataByID, item) end
+        local ask = (C_Item and C_Item.GetItemSpell) or GetItemSpell
+        if ask then
+          local ok, _, spell = pcall(ask, item)
+          spell = ok and safeNum(spell) or 0
+          if spell > 0 then v.use = spell; v.spellIDs[#v.spellIDs + 1] = spell end
+        end
+      end
+      local hit, prev = findAura(auras, v.auras, v.spellIDs), old and old.on[k]
+      if prev and prev.exp > 0 and prev.exp <= now then prev = nil end
+      local on
+      if hit then on = { name = hit.name ~= "" and hit.name or e.items[k][2], exp = hit.exp and hit.exp > 0 and hit.exp or (prev and prev.exp or 0), raid = v.raid }
+      elseif unsure then on = prev end
+      if on then
+        p.on[k], p.active, p.exp = on, true, math.max(p.exp, on.exp)
+        names[#names + 1] = on.name
+        if n == 0 then p.icon = itemIcon(e.items[k][1]) or p.icon end
+      end
+      spells[k] = tostring(v.use or "?")
     end
-    local hit, old = findAura(auras, e.auras, e.spellIDs), was and was[i]
-    local p = { count = n, id = id or e.items[1][1], icon = ic or e.icon, active = false, exp = 0 }
-    if hit then p.active, p.exp, p.name = true, hit.exp and hit.exp > 0 and hit.exp or (old and old.exp > now and old.exp or 0), hit.name
-    elseif unsure and old and old.active and (old.exp == 0 or old.exp > now) then p.active, p.exp, p.name = true, old.exp, old.name end
+    p.name = table.concat(names, ", ")
     parts[i] = p
-    seen[i] = ("%s: %s, spell %s"):format(e.label, p.active and "on (" .. tostring(p.name) .. ")" or "off", tostring(e.use or "?"))
+    seen[i] = ("%s: %s, spell %s"):format(e.label, p.active and "on (" .. p.name .. ")" or "off", table.concat(spells, "/"))
   end
   local diag = WarlockSixtyDB and WarlockSixtyDB.diag
   local line = table.concat(seen, "; ")
   if type(diag) == "table" and diag.elixirs ~= line then diag.elixirs = line end
   return parts
+end
+--- The elixir whose stat stands in for this raid buff ("int" or "spirit"), if one is on you.
+local function elixirFor(kind)
+  for _, p in ipairs(state.elixir and state.elixir.parts or {}) do
+    for _, on in pairs(p.on) do if kind and on.raid == kind then return on end end
+  end
 end
 
 local function updateTimers(now)
@@ -2041,6 +2082,10 @@ local function refresh()
         camp = prev.camp,
         campText = prev.campText,
       }
+    elseif elixirFor(rb.camp) then -- (no raid buff, but the stat of a crit elixir)
+      local e = elixirFor(rb.camp)
+      have = have + 1
+      list[i] = { name = rb.name, have = true, matched = e.name, exp = e.exp }
     else
       list[i] = {
         name = rb.name,
@@ -2205,7 +2250,8 @@ local function buildElixirs(b, slot, half)
     x:SetPoint("LEFT", fly, "LEFT", PAD + 2 + (i - 1) * (SIZE + GAP), 0)
     x:RegisterForClicks("LeftButton" .. half, "RightButton" .. half)
     x:SetAttribute("type", "macro")
-    x:SetAttribute("macrotext", "/use item:" .. e.items[1][1])
+    x.item = e.items[1][1]
+    x:SetAttribute("macrotext", "/use item:" .. x.item)
     x.icon = x:CreateTexture(nil, "ARTWORK")
     x.icon:SetAllPoints()
     x.icon:SetTexture(e.icon)
@@ -2225,10 +2271,19 @@ local function buildElixirs(b, slot, half)
       GameTooltip:SetPoint("BOTTOMLEFT", fly, "TOPLEFT", 0, 4)
       GameTooltip:SetText(e.label, 1, 0.82, 0)
       local rem = p.active and p.exp > 0 and p.exp - ((GetTime and GetTime()) or 0) or 0
-      if p.active then GameTooltip:AddLine("Active" .. (rem > 0 and ", " .. fmtTime(rem) .. " left" or ""), 0.35, 1, 0.45)
+      if p.active then GameTooltip:AddLine((e.any and p.name or "Active") .. (rem > 0 and ", " .. fmtTime(rem) .. " left" or ""), 0.35, 1, 0.45)
       else GameTooltip:AddLine("Not active", 1, 0.38, 0.38) end
-      GameTooltip:AddLine("In your bags: " .. p.count, 1, 1, 1)
-      if p.count > 0 then GameTooltip:AddLine("Click to drink", 0.7, 0.9, 1) end
+      if e.any and p.count == 0 then
+        GameTooltip:AddLine("None in your bags. Any of these will do:", 1, 1, 1)
+        for _, it in ipairs(e.items) do GameTooltip:AddLine("  " .. it[2], 0.75, 0.75, 0.75) end
+      else
+        GameTooltip:AddLine("In your bags: " .. p.count, 1, 1, 1)
+      end
+      if p.count > 0 then
+        local name = ""
+        for _, it in ipairs(e.any and e.items or {}) do if it[1] == self.item then name = " " .. it[2] end end
+        GameTooltip:AddLine("Click to drink" .. name, 0.7, 0.9, 1)
+      end
       GameTooltip:Show()
     end)
     x:SetScript("OnLeave", function() GameTooltip:Hide() end)
